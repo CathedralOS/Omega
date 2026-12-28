@@ -506,9 +506,9 @@ fn prelude_for_bodies(bodies: &[&str]) -> String {
             if !needed[source_index] {
                 continue;
             }
-            let helper_src = HELPER_CATALOG[source_index].1;
+            let helper_source = HELPER_CATALOG[source_index].1;
             for (target_index, (name, _)) in HELPER_CATALOG.iter().enumerate() {
-                if !needed[target_index] && helper_src.contains(name) {
+                if !needed[target_index] && helper_source.contains(name) {
                     needed[target_index] = true;
                     changed = true;
                 }
@@ -519,28 +519,28 @@ fn prelude_for_bodies(bodies: &[&str]) -> String {
         }
     }
 
-    let mut out = String::from(BASE_TYPES);
-    for (index, (_, src)) in HELPER_CATALOG.iter().enumerate() {
+    let mut generated_source = String::from(BASE_TYPES);
+    for (index, (_, source_fragment)) in HELPER_CATALOG.iter().enumerate() {
         if needed[index] {
-            out.push_str(src);
+            generated_source.push_str(source_fragment);
         }
     }
     if bodies.iter().any(|body| body.contains("dispatch_")) {
-        out.push_str(PROVIDER_MACHINES);
-        for &(name, src) in PROVIDER_DISPATCHERS {
+        generated_source.push_str(PROVIDER_MACHINES);
+        for &(name, source_fragment) in PROVIDER_DISPATCHERS {
             if bodies.iter().any(|body| body.contains(name)) {
-                out.push_str(src);
+                generated_source.push_str(source_fragment);
             }
         }
     }
-    out
+    generated_source
 }
 
 fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
 
     // A1: Record -> fixed array -> static/runtime index -> field -> leaf field (4 layers)
-    for (index_mode, lane_expr, item_expr, guard_prefix) in [
+    for (index_mode, lane_expression, item_expression, guard_prefix) in [
         ("static", "0u64", "1u64", ""),
         (
             "runtime_item",
@@ -564,8 +564,8 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
             ),
             (
                 "sibling_leaf_second",
-                &format!("bank.lanes[{lane_expr}].items[{item_expr}].second = 777u64;"),
-                &format!("bank.lanes[{lane_expr}].items[{item_expr}].second == 777u64"),
+                &format!("bank.lanes[{lane_expression}].items[{item_expression}].second = 777u64;"),
+                &format!("bank.lanes[{lane_expression}].items[{item_expression}].second == 777u64"),
             ),
         ] {
             cases.push(GeneratedCase {
@@ -575,10 +575,10 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(10u64);
-    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expr}].items[{item_expr}].first;
+    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expression}].items[{item_expression}].first;
     {disjoint_stmt}
     $target = 555u64;
-    transition bank.lanes[{lane_expr}].items[{item_expr}].first == 555u64 && {disjoint_check} {{
+    transition bank.lanes[{lane_expression}].items[{item_expression}].first == 555u64 && {disjoint_check} {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -590,11 +590,13 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         for (conflict_label, conflict_stmt) in [
             (
                 "same_leaf_write",
-                format!("bank.lanes[{lane_expr}].items[{item_expr}].first = 123u64;"),
+                format!("bank.lanes[{lane_expression}].items[{item_expression}].first = 123u64;"),
             ),
             (
                 "read_while_mut_live",
-                format!("let peek: u64 = bank.lanes[{lane_expr}].items[{item_expr}].first;"),
+                format!(
+                    "let peek: u64 = bank.lanes[{lane_expression}].items[{item_expression}].first;"
+                ),
             ),
         ] {
             cases.push(GeneratedCase {
@@ -604,10 +606,10 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(10u64);
-    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expr}].items[{item_expr}].first;
+    {guard_prefix}    let target: @mutable u64 = @mutable bank.lanes[{lane_expression}].items[{item_expression}].first;
     {conflict_stmt}
     $target = 555u64;
-    transition bank.lanes[{lane_expr}].items[{item_expr}].first == 555u64 {{
+    transition bank.lanes[{lane_expression}].items[{item_expression}].first == 555u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -647,7 +649,7 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     machine conflict_runtime_elem(target_bank: @mutable Bank, lane_index: u64, item_index: u64)
         requires lane_index < 2u64 && item_index < 4u64
     {{
-        let target: @mutable u64 = @mutable target_bank.lanes[{lane_expr}].items[{item_expr}].first;
+        let target: @mutable u64 = @mutable target_bank.lanes[{lane_expression}].items[{item_expression}].first;
         target_bank.lanes[0u64].items[0u64].first = 123u64;
         $target = 555u64;
     }}"#
@@ -695,7 +697,7 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         ),
     ];
 
-    for (slice_kind, derive_code, write_offset, expected_backing_idx, allows_elem0_disjoint) in
+    for (slice_kind, derive_code, write_offset, expected_backing_index, allows_elem0_disjoint) in
         static_slice_shapes
     {
         for (disjoint_label, disjoint_stmt, disjoint_check) in [
@@ -721,7 +723,7 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     {derive_code}
     {disjoint_stmt}
     view[{write_offset}] = 77u8;
-    transition bank.lanes[0u64].bytes[{expected_backing_idx}] == 77u8 && {disjoint_check} {{
+    transition bank.lanes[0u64].bytes[{expected_backing_index}] == 77u8 && {disjoint_check} {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -740,7 +742,7 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     {derive_code}
     bank.lanes[0u64].bytes[0u64] = 51u8;
     view[{write_offset}] = 77u8;
-    transition bank.lanes[0u64].bytes[{expected_backing_idx}] == 77u8 && bank.lanes[0u64].bytes[0u64] == 51u8 {{
+    transition bank.lanes[0u64].bytes[{expected_backing_index}] == 77u8 && bank.lanes[0u64].bytes[0u64] == 51u8 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -768,7 +770,7 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     {derive_code}
     {conflict_stmt}
     view[{write_offset}] = 77u8;
-    transition bank.lanes[0u64].bytes[{expected_backing_idx}] == 77u8 {{
+    transition bank.lanes[0u64].bytes[{expected_backing_index}] == 77u8 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -830,17 +832,17 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
     }
 
     // A3: Shared nested subslices + dual-read + invalid write-while-shared & shared-to-mut upgrade
-    for lane_idx in ["0u64", "1u64"] {
+    for lane_index in ["0u64", "1u64"] {
         cases.push(GeneratedCase {
-            name: format!("a3_valid_shared_nested_subslice_lane{lane_idx}"),
+            name: format!("a3_valid_shared_nested_subslice_lane{lane_index}"),
             family: "A_proj_subslice",
             expect_valid: true,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(30u64);
-    let outer: @[u8] = @bank.lanes[{lane_idx}].bytes[1u64..7u64];
+    let outer: @[u8] = @bank.lanes[{lane_index}].bytes[1u64..7u64];
     let inner: @[u8] = outer[1u64..4u64];
-    let sibling_read: u8 = bank.lanes[{lane_idx}].bytes[0u64];
+    let sibling_read: u8 = bank.lanes[{lane_index}].bytes[0u64];
     bank.tag = 512u64;
     let total: u64 = read_slice_pair(inner) +% (sibling_read as u64);
     transition total > 0u64 && bank.tag == 512u64 {{
@@ -851,15 +853,15 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         });
 
         cases.push(GeneratedCase {
-            name: format!("a3_invalid_shared_nested_subslice_write_backing_lane{lane_idx}"),
+            name: format!("a3_invalid_shared_nested_subslice_write_backing_lane{lane_index}"),
             family: "A_proj_subslice",
             expect_valid: false,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(30u64);
-    let outer: @[u8] = @bank.lanes[{lane_idx}].bytes[1u64..7u64];
+    let outer: @[u8] = @bank.lanes[{lane_index}].bytes[1u64..7u64];
     let inner: @[u8] = outer[1u64..4u64];
-    bank.lanes[{lane_idx}].bytes[2u64] = 99u8;
+    bank.lanes[{lane_index}].bytes[2u64] = 99u8;
     let total: u64 = read_slice_pair(inner);
     transition total > 0u64 {{
         true -> ok(),
@@ -869,16 +871,16 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
         });
 
         cases.push(GeneratedCase {
-            name: format!("a3_invalid_shared_to_mut_upgrade_lane{lane_idx}"),
+            name: format!("a3_invalid_shared_to_mut_upgrade_lane{lane_index}"),
             family: "A_proj_subslice",
             expect_valid: false,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(30u64);
-    let outer: @[u8] = @bank.lanes[{lane_idx}].bytes[1u64..7u64];
+    let outer: @[u8] = @bank.lanes[{lane_index}].bytes[1u64..7u64];
     let inner: @mutable [u8] = @mutable outer[1u64..4u64];
     inner[0u64] = 99u8;
-    transition bank.lanes[{lane_idx}].bytes[2u64] == 99u8 {{
+    transition bank.lanes[{lane_index}].bytes[2u64] == 99u8 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -892,19 +894,19 @@ fn generate_family_a_projection_and_subslice_cases() -> Vec<GeneratedCase> {
 fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
 
-    for flag_val in ["true", "false"] {
-        let expected_lane = if flag_val == "true" { "0u64" } else { "1u64" };
-        let expected_byte_idx = if flag_val == "true" { "2u64" } else { "3u64" };
+    for flag_value in ["true", "false"] {
+        let expected_lane = if flag_value == "true" { "0u64" } else { "1u64" };
+        let expected_byte_index = if flag_value == "true" { "2u64" } else { "3u64" };
 
         // B1a: `match` joining runtime-indexed leaf fields across 2 lanes
         cases.push(GeneratedCase {
-            name: format!("b1a_valid_match_join_leaf_{flag_val}"),
+            name: format!("b1a_valid_match_join_leaf_{flag_value}"),
             family: "B_branch_join",
             expect_valid: true,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let item_index: u64 = 2u64;
     let chosen: @mutable u64 = match flag {{
         true -> @mutable bank.lanes[0u64].items[item_index].first,
@@ -929,13 +931,13 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             ),
         ] {
             cases.push(GeneratedCase {
-                name: format!("b1a_invalid_match_join_leaf_{flag_val}_{arm_label}"),
+                name: format!("b1a_invalid_match_join_leaf_{flag_value}_{arm_label}"),
                 family: "B_branch_join",
                 expect_valid: false,
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(40u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let item_index: u64 = 2u64;
     let chosen: @mutable u64 = match flag {{
         true -> @mutable bank.lanes[0u64].items[item_index].first,
@@ -953,13 +955,13 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
 
         // B1b: `match` joining subslices + post-join nested subslice (5 layers!)
         cases.push(GeneratedCase {
-            name: format!("b1b_valid_match_join_subslice_nested_{flag_val}"),
+            name: format!("b1b_valid_match_join_subslice_nested_{flag_value}"),
             family: "B_branch_join",
             expect_valid: true,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
@@ -967,7 +969,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
     bank.tag = 802u64;
     narrowed[0u64] = 91u8;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_idx}] == 91u8 && bank.tag == 802u64 {{
+    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 91u8 && bank.tag == 802u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -981,13 +983,13 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             ("arm1_read", "let peek: u8 = bank.lanes[1u64].bytes[3u64];"),
         ] {
             cases.push(GeneratedCase {
-                name: format!("b1b_invalid_match_join_subslice_nested_{flag_val}_{arm_label}"),
+                name: format!("b1b_invalid_match_join_subslice_nested_{flag_value}_{arm_label}"),
                 family: "B_branch_join",
                 expect_valid: false,
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(50u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
@@ -995,7 +997,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
     {conflict_stmt}
     narrowed[0u64] = 91u8;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_idx}] == 91u8 {{
+    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 91u8 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1004,20 +1006,20 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
         }
 
         // B1c: Two-root `match` join (`left_bank` vs `right_bank`) + disjoint write to both tags
-        let expected_check = if flag_val == "true" {
+        let expected_check = if flag_value == "true" {
             "left_bank.lanes[0u64].bytes[2u64] == 84u8"
         } else {
             "right_bank.lanes[0u64].bytes[2u64] == 84u8"
         };
         cases.push(GeneratedCase {
-            name: format!("b1c_valid_match_two_roots_{flag_val}"),
+            name: format!("b1c_valid_match_two_roots_{flag_value}"),
             family: "B_branch_join",
             expect_valid: true,
             needs_terminates: false,
             body: format!(
                 r#"    mutable left_bank: Bank = make_bank(60u64);
     mutable right_bank: Bank = make_bank(70u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]
@@ -1037,14 +1039,14 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             ("right_root", "right_bank.lanes[0u64].bytes[2u64] = 2u8;"),
         ] {
             cases.push(GeneratedCase {
-                name: format!("b1c_invalid_match_two_roots_{flag_val}_{root_label}"),
+                name: format!("b1c_invalid_match_two_roots_{flag_value}_{root_label}"),
                 family: "B_branch_join",
                 expect_valid: false,
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable left_bank: Bank = make_bank(60u64);
     mutable right_bank: Bank = make_bank(70u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let joined: @mutable [u8] = match flag {{
         true -> @mutable left_bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable right_bank.lanes[0u64].bytes[1u64..5u64]
@@ -1061,20 +1063,20 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
 
         // B1d: `transition`-returned views via helpers `pick_transition_bytes` & `pick_transition_leaf_first`
         cases.push(GeneratedCase {
-            name: format!("b1d_valid_transition_return_bytes_{flag_val}"),
+            name: format!("b1d_valid_transition_return_bytes_{flag_value}"),
             family: "B_branch_join",
             expect_valid: true,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(55u64);
     mutable other_bank: Bank = make_bank(56u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);
     let narrowed: @mutable [u8] = narrow_mut_slice(joined);
     other_bank.tag = 803u64;
     narrowed[0u64] = 92u8;
     bank.tag = 803u64;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_idx}] == 92u8 && bank.tag == 803u64 && other_bank.tag == 803u64 {{
+    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 92u8 && bank.tag == 803u64 && other_bank.tag == 803u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1086,17 +1088,17 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
             ("arm1_write", "bank.lanes[1u64].bytes[3u64] = 6u8;"),
         ] {
             cases.push(GeneratedCase {
-                name: format!("b1d_invalid_transition_return_bytes_{flag_val}_{arm_label}"),
+                name: format!("b1d_invalid_transition_return_bytes_{flag_value}_{arm_label}"),
                 family: "B_branch_join",
                 expect_valid: false,
                 needs_terminates: false,
                 body: format!(
                     r#"    mutable bank: Bank = make_bank(55u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let joined: @mutable [u8] = pick_transition_bytes(@mutable bank, flag);
     {conflict_stmt}
     joined[1u64] = 92u8;
-    transition bank.lanes[{expected_lane}].bytes[{expected_byte_idx}] == 92u8 {{
+    transition bank.lanes[{expected_lane}].bytes[{expected_byte_index}] == 92u8 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1105,13 +1107,13 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
         }
 
         cases.push(GeneratedCase {
-            name: format!("b1e_valid_transition_return_leaf_{flag_val}"),
+            name: format!("b1e_valid_transition_return_leaf_{flag_value}"),
             family: "B_branch_join",
             expect_valid: true,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));
     bank.tag = 804u64;
@@ -1124,13 +1126,13 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
         });
 
         cases.push(GeneratedCase {
-            name: format!("b1e_invalid_transition_return_leaf_{flag_val}_conflict"),
+            name: format!("b1e_invalid_transition_return_leaf_{flag_value}_conflict"),
             family: "B_branch_join",
             expect_valid: false,
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(56u64);
-    let flag: bool8 = {flag_val};
+    let flag: bool8 = {flag_value};
     let item_index: u64 = 1u64;
     let chosen: @mutable u64 = forward_mut_u64(pick_transition_leaf_first(@mutable bank, flag, item_index));
     bank.lanes[0u64].items[1u64].first = 3u64;
@@ -1144,7 +1146,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     }
 
     // B2: Nested 2-level `match` joins returning `@mutable u64` and `@mutable [u8]` across all 4 flag combinations!
-    for (outer_flag, inner_flag, expected_expr) in [
+    for (outer_flag, inner_flag, expected_expression) in [
         (
             "true",
             "true",
@@ -1185,7 +1187,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     }};
     bank.tag = 909u64;
     $chosen = 4242u64;
-    transition {expected_expr} && bank.tag == 909u64 {{
+    transition {expected_expression} && bank.tag == 909u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1226,7 +1228,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     }
 
     // B2b: Nested 2-level `match` join returning `@mutable [u8]` + post-join subslice
-    for (outer_flag, inner_flag, expected_expr) in [
+    for (outer_flag, inner_flag, expected_expression) in [
         ("true", "true", "bank.lanes[0u64].bytes[2u64] == 73u8"),
         ("true", "false", "bank.lanes[0u64].bytes[5u64] == 73u8"),
         ("false", "true", "bank.lanes[1u64].bytes[3u64] == 73u8"),
@@ -1250,7 +1252,7 @@ fn generate_family_b_branch_join_cases() -> Vec<GeneratedCase> {
     let narrowed: @mutable [u8] = @mutable joined[1u64..3u64];
     bank.tag = 910u64;
     narrowed[0u64] = 73u8;
-    transition {expected_expr} && bank.tag == 910u64 {{
+    transition {expected_expression} && bank.tag == 910u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1379,7 +1381,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
         ),
     ];
 
-    for (label, derive_code, use_code, check_expr, conflict_stmt, allows_same_bank_sibling) in
+    for (label, derive_code, use_code, check_expression, conflict_stmt, allows_same_bank_sibling) in
         helper_scenarios
     {
         if *allows_same_bank_sibling {
@@ -1401,7 +1403,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
     {derive_code}
     {disjoint_stmt}
     {use_code}
-    transition {check_expr} && {disjoint_check} {{
+    transition {check_expression} && {disjoint_check} {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1432,7 +1434,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
     {derive_code}
     {disjoint_stmt}
     {use_code}
-    transition {check_expr} && {disjoint_check} {{
+    transition {check_expression} && {disjoint_check} {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1451,7 +1453,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
     {derive_code}
     {conflict_stmt}
     {use_code}
-    transition {check_expr} {{
+    transition {check_expression} {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1603,7 +1605,7 @@ fn generate_family_c_helper_return_and_reborrow_cases() -> Vec<GeneratedCase> {
 fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
     let mut cases = Vec::new();
 
-    let arg_derivations: &[(&str, &str, &str, &str, bool)] = &[
+    let argument_derivations: &[(&str, &str, &str, &str, bool)] = &[
         (
             "nested_static_subslice",
             "let outer: @mutable [u8] = @mutable bank.lanes[0u64].bytes[1u64..7u64];\n    let view: @mutable [u8] = @mutable outer[1u64..5u64];",
@@ -1641,7 +1643,8 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
         ),
     ];
 
-    for (label, derive_code, check_expr, overlap_expr, allows_same_bank_sibling) in arg_derivations
+    for (label, derive_code, check_expression, overlap_expression, allows_same_bank_sibling) in
+        argument_derivations
     {
         if *allows_same_bank_sibling {
             cases.push(GeneratedCase {
@@ -1655,7 +1658,7 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
     {derive_code}
     let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);
     $tag_ref = sum;
-    transition {check_expr} && bank.tag == sum && sum > 0u64 {{
+    transition {check_expression} && bank.tag == sum && sum > 0u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1690,7 +1693,7 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
     {derive_code}
     let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);
     $tag_ref = sum;
-    transition {check_expr} && other_bank.tag == sum && sum > 0u64 {{
+    transition {check_expression} && other_bank.tag == sum && sum > 0u64 {{
         true -> ok(),
         false -> bad()
     }}"#
@@ -1722,7 +1725,7 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
             needs_terminates: false,
             body: format!(
                 r#"    mutable bank: Bank = make_bank(200u64);
-    let held: @mutable u8 = @mutable {overlap_expr};
+    let held: @mutable u8 = @mutable {overlap_expression};
     {derive_code}
     let sum: u64 = dispatch_apply::<LocalSliceProvider>(view, 5u8);
     $held = 99u8;
@@ -1733,7 +1736,7 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
             ),
         });
 
-        let second_arg_conflict = if *label == "runtime_full_slice" {
+        let second_argument_conflict = if *label == "runtime_full_slice" {
             "@mutable bank.lanes[1u64].bytes[0u64..4u64]"
         } else {
             "@mutable bank.lanes[0u64].bytes[0u64..4u64]"
@@ -1746,7 +1749,7 @@ fn generate_family_d_provider_dispatch_cases() -> Vec<GeneratedCase> {
             body: format!(
                 r#"    mutable bank: Bank = make_bank(210u64);
     {derive_code}
-    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, {second_arg_conflict});
+    let sum: u64 = dispatch_pair::<LocalSliceProvider>(view, {second_argument_conflict});
     transition sum > 0u64 {{
         true -> ok(),
         false -> bad()
@@ -1958,15 +1961,15 @@ public machine main() {terminates_clause}crashes? Trap {{
 
 fn render_batched_native_program(cases: &[&GeneratedCase]) -> String {
     let bodies: Vec<&str> = cases.iter().map(|case| case.body.as_str()).collect();
-    let mut out = prelude_for_bodies(&bodies);
-    out.push('\n');
+    let mut generated_source = prelude_for_bodies(&bodies);
+    generated_source.push('\n');
     for (case_index, case) in cases.iter().enumerate() {
         let terminates_clause = if case.needs_terminates {
             "terminates? "
         } else {
             ""
         };
-        out.push_str(&format!(
+        generated_source.push_str(&format!(
             r#"
 machine case_{case_index}() {terminates_clause}crashes? Trap {{
 {body}
@@ -1979,23 +1982,23 @@ machine case_{case_index}() {terminates_clause}crashes? Trap {{
     }
     let any_terminates = cases.iter().any(|case| case.needs_terminates);
     let main_terminates = if any_terminates { "terminates? " } else { "" };
-    out.push_str(&format!(
+    generated_source.push_str(&format!(
         "\npublic machine main() {main_terminates}crashes? Trap {{\n"
     ));
     for case_index in 0..cases.len() {
-        out.push_str(&format!("    case_{case_index}();\n"));
+        generated_source.push_str(&format!("    case_{case_index}();\n"));
     }
-    out.push_str("}\n");
-    out
+    generated_source.push_str("}\n");
+    generated_source
 }
 
 fn check_single_case_in_process(
     scratch_root: &Path,
     case: &GeneratedCase,
 ) -> Option<FailureRecord> {
-    let case_dir = scratch_root.join(&case.name);
-    std::fs::create_dir_all(&case_dir).expect("create case directory");
-    let source_path = case_dir.join("main.omg");
+    let case_directory = scratch_root.join(&case.name);
+    std::fs::create_dir_all(&case_directory).expect("create case directory");
+    let source_path = case_directory.join("main.omg");
     std::fs::write(&source_path, render_standalone_program(case)).expect("write case source");
 
     let mut request = ProjectBuildRequest::new(&source_path);
@@ -2122,7 +2125,7 @@ fn deterministic_stage06_composition_stress_suite() {
         }
         selected
     };
-    let neg_started = Instant::now();
+    let negative_started = Instant::now();
     let scratch = TemporaryDirectory::create("s06-comp-fuzzer", false).expect("create scratch dir");
     let worker_count = std::thread::available_parallelism()
         .map(|count| count.get().clamp(2, 4))
@@ -2149,7 +2152,7 @@ fn deterministic_stage06_composition_stress_suite() {
     eprintln!(
         "composition_stress_fuzzer: {} end-to-end negative twins checked in {:.2}s ({} failures, total {:.2}s)",
         sampled_negatives.len(),
-        neg_started.elapsed().as_secs_f64(),
+        negative_started.elapsed().as_secs_f64(),
         failures.len(),
         started.elapsed().as_secs_f64(),
     );
@@ -2276,7 +2279,7 @@ machine build(builder: @mutable BuildPlan) {{
             "let overlap_ref: @mutable u8 = @mutable bank.lanes[0u64].bytes[2u64];",
         )
         .replace("$tag_ref = first_sum;", "$overlap_ref = 99u8;");
-    let (ok, stderr) = project::check(
+    let (command_succeeded, stderr) = project::check(
         "s06-boundary-comp-invalid",
         &[
             ("main.omg", invalid_main.as_str()),
@@ -2292,7 +2295,7 @@ machine build(builder: @mutable BuildPlan) {{
         ],
     );
     assert!(
-        !ok,
+        !command_succeeded,
         "overlapping live borrow across boundary provider call must be rejected"
     );
     assert!(
@@ -2410,9 +2413,9 @@ public machine main() crashes? Trap {
     ];
 
     for (name, suffix) in gap_programs {
-        let dir = scratch.path().join(name);
-        std::fs::create_dir_all(&dir).expect("create gap dir");
-        let source_path = dir.join("main.omg");
+        let directory = scratch.path().join(name);
+        std::fs::create_dir_all(&directory).expect("create gap dir");
+        let source_path = directory.join("main.omg");
         std::fs::write(&source_path, format!("{BASE_TYPES}\n{suffix}")).expect("write gap source");
         let mut request = ProjectBuildRequest::new(&source_path);
         request.targets = TargetSelection::Host;

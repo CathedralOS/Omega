@@ -390,20 +390,20 @@ fn sorted_index_by_u64_id<T>(sorted: &[T], target: u64, key: impl Fn(&T) -> u64)
 
 fn contains_claim(
     types: &[terminal_psi::StructuralTypeDeclaration],
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     claim_types: &[StructuralTypeId],
     visiting: &mut Vec<StructuralTypeId>,
 ) -> bool {
-    if visiting.contains(&ty) {
+    if visiting.contains(&type_id) {
         return false;
     }
-    let Some(row) = terminal_psi::find_structural_type(types, ty) else {
+    let Some(row) = terminal_psi::find_structural_type(types, type_id) else {
         return false;
     };
-    if sorted_index_by_u64_id(claim_types, ty.get(), |row| row.get()).is_some() {
+    if sorted_index_by_u64_id(claim_types, type_id.get(), |row| row.get()).is_some() {
         return true;
     }
-    visiting.push(ty);
+    visiting.push(type_id);
     let result = row
         .quotient_carrier
         .is_some_and(|carrier| contains_claim(types, carrier, claim_types, visiting))
@@ -411,7 +411,7 @@ fn contains_claim(
             .shape
             .fields()
             .filter_map(|field| field.field_type.as_structural())
-            .any(|ty| contains_claim(types, ty, claim_types, visiting))
+            .any(|type_id| contains_claim(types, type_id, claim_types, visiting))
         || matches!(&row.shape, StructuralTypeShape::FixedArray {element, length} if *length != terminal_psi::ArrayExtent::Literal(0) && contains_claim(types, *element, claim_types, visiting));
     visiting.pop();
     result

@@ -279,12 +279,12 @@ public machine verify_opening_restoration_and_owned(
     opening_between_ops: @[|package_versions|::BetweenOpRow],
     restoration_storage_uses: @[|restoration_fields|::StorageUseRow],
     restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
-    restoration_call_write_args: @[|restoration_homes|::CallWriteArgRow],
+    restoration_call_write_arguments: @[|restoration_homes|::CallWriteArgRow],
     owned_reach_links: @[|package_owned|::ReachLink],
     owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
     let proj_result: |package_opening|::ProjectionCheckResult = |package_opening|::validate_package_projection(config.opening_projection);
-    let arg_result: |package_opening|::InvocationArgResult = |package_opening|::validate_opened_invocation_arg(config.opening_invocation_arg);
+    let argument_result: |package_opening|::InvocationArgResult = |package_opening|::validate_opened_invocation_arg(config.opening_invocation_arg);
     let witness_preserved: bool8 = |package_versions|::preserves_package_witness_op(config.opening_witness_preserve_op);
     let version_preserved: bool8 = |package_versions|::same_block_between_preserves_version(
         config.opening_same_block,
@@ -314,14 +314,14 @@ public machine verify_opening_restoration_and_owned(
         config.restoration_path_ends_with_referent,
         config.restoration_carrier_has_field_tail,
         config.restoration_location_root,
-        restoration_call_write_args,
+        restoration_call_write_arguments,
         config.restoration_homes_found,
         config.restoration_any_home_runtime_index
     );
     let write_source: |package_owned|::WriteSource = |package_owned|::classify_owned_write(config.owned_write_spec);
     let outcome: |refusals|::Verification = match {
         !proj_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED, proj_result.projected_kind as u64),
-        !arg_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
+        !argument_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, argument_result.role as u64),
         !witness_preserved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
         !version_preserved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_VERSION_NOT_PRESERVED, config.opening_use_ordinal as u64),
         access_status != |restoration_fields|::ACCESS_CHECK_OK -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED, access_status as u64),
@@ -358,8 +358,8 @@ machine verify_package_witnesses_stage(
     witness_observations_scratch: @mutable [|package_witnesses|::AnchorObservation],
     witness_opened_list: @[u64],
     witness_known_types: @[u64],
-    witness_required_params: @[u64],
-    witness_supplied_params: @[u64],
+    witness_required_parameters: @[u64],
+    witness_supplied_parameters: @[u64],
     witness_bindings_scratch: @mutable [|package_witnesses|::WitnessBinding]
 ) -> |refusals|::Verification {
     let build_result: |package_witnesses|::WitnessBuildResult = |package_witnesses|::build_witness_binders(
@@ -388,8 +388,8 @@ machine verify_package_witnesses_stage(
                     let bind_result: |package_witnesses|::CallableBindResult = |package_witnesses|::bind_opened_witnesses(
                         witness_opened_list,
                         witness_known_types,
-                        witness_required_params,
-                        witness_supplied_params,
+                        witness_required_parameters,
+                        witness_supplied_parameters,
                         witness_bindings_scratch
                     );
                     let witness_store_status: u64 = |package_witnesses|::validate_package_store(config.witness_store_check);
@@ -490,8 +490,8 @@ public machine verify_witnesses_and_supply(
     witness_observations_scratch: @mutable [|package_witnesses|::AnchorObservation],
     witness_opened_list: @[u64],
     witness_known_types: @[u64],
-    witness_required_params: @[u64],
-    witness_supplied_params: @[u64],
+    witness_required_parameters: @[u64],
+    witness_supplied_parameters: @[u64],
     witness_bindings_scratch: @mutable [|package_witnesses|::WitnessBinding],
     supply_services: @[|supply_services|::ServiceDeclRow],
     supply_call_edges: @[|supply_services|::CallEdgeRow],
@@ -517,8 +517,8 @@ public machine verify_witnesses_and_supply(
                 witness_observations_scratch,
                 witness_opened_list,
                 witness_known_types,
-                witness_required_params,
-                witness_supplied_params,
+                witness_required_parameters,
+                witness_supplied_parameters,
                 witness_bindings_scratch
             );
             match witness_verdict {

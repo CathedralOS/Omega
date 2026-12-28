@@ -8,7 +8,7 @@
 // primitive-loan reborrow matrix, bound byte-element storage, aggregate-view
 // encoding attachment, and primitive-home contract admission.
 
-use primitive_storage/primitive_storage.omg as ps;
+use primitive_storage/primitive_storage.omg;
 
 public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
 
@@ -162,7 +162,7 @@ public data PrimitiveHomeContractOutcome [copy] {
 
 public data AggregateViewEncodingOutcome [copy] {
     status: u8;
-    encoding: |ps|::PrimitiveStorageEncoding;
+    encoding: |primitive_storage|::PrimitiveStorageEncoding;
 }
 
 machine is_exclusive_borrow(
@@ -318,7 +318,7 @@ machine walk_scalar_view_steps_loop(
     ref_byte_region_hit_at_end: bool8,
     ref_byte_region_scalar_at_end: u8,
     tail_is_byte_array: bool8,
-    tail_byte_array_len: u64,
+    tail_byte_array_length: u64,
     tail_byte_array_index: u64,
     has_primitive_at_view: bool8,
     has_byte_prefix_at_view: bool8,
@@ -340,7 +340,7 @@ machine walk_scalar_view_steps_loop(
                         false ->
                             ViewStorageResolveOutcome {
                                 status: PSA_OK,
-                                endpoint_kind: |ps|::ENDPOINT_PROJECTION,
+                                endpoint_kind: |primitive_storage|::ENDPOINT_PROJECTION,
                                 field_namespace: FIELD_NS_MEMBER,
                                 shared_view: shared_view,
                                 ..
@@ -349,12 +349,12 @@ machine walk_scalar_view_steps_loop(
                 false ->
                     match tail_is_byte_array {
                         true ->
-                            match scalar_type != |ps|::SCALAR_TYPE_U8 || tail_byte_array_index >= tail_byte_array_len || has_primitive_at_view {
+                            match scalar_type != |primitive_storage|::SCALAR_TYPE_U8 || tail_byte_array_index >= tail_byte_array_length || has_primitive_at_view {
                                 true -> fail_view_resolve(),
                                 false ->
                                     ViewStorageResolveOutcome {
                                         status: PSA_OK,
-                                        endpoint_kind: |ps|::ENDPOINT_ARRAY_ELEMENT,
+                                        endpoint_kind: |primitive_storage|::ENDPOINT_ARRAY_ELEMENT,
                                         field_namespace: FIELD_NS_MEMBER,
                                         element_index: tail_byte_array_index,
                                         shared_view: shared_view,
@@ -369,7 +369,7 @@ machine walk_scalar_view_steps_loop(
                                         true ->
                                             ViewStorageResolveOutcome {
                                                 status: PSA_OK,
-                                                endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
+                                                endpoint_kind: |primitive_storage|::ENDPOINT_SCALAR_FIELD,
                                                 field_namespace: tail_field_namespace,
                                                 field_id: tail_field_id,
                                                 shared_view: shared_view,
@@ -378,7 +378,7 @@ machine walk_scalar_view_steps_loop(
                                         false ->
                                             ViewStorageResolveOutcome {
                                                 status: PSA_OK,
-                                                endpoint_kind: |ps|::ENDPOINT_SCALAR,
+                                                endpoint_kind: |primitive_storage|::ENDPOINT_SCALAR,
                                                 field_namespace: FIELD_NS_MEMBER,
                                                 shared_view: shared_view,
                                                 ..
@@ -410,7 +410,7 @@ machine walk_scalar_view_steps_loop(
                                 ref_byte_region_hit_at_end,
                                 ref_byte_region_scalar_at_end,
                                 tail_is_byte_array,
-                                tail_byte_array_len,
+                                tail_byte_array_length,
                                 tail_byte_array_index,
                                 has_primitive_at_view,
                                 has_byte_prefix_at_view,
@@ -439,7 +439,7 @@ machine walk_scalar_view_steps_loop(
                                                                 false ->
                                                                     ViewStorageResolveOutcome {
                                                                         status: PSA_OK,
-                                                                        endpoint_kind: |ps|::ENDPOINT_PROJECTION,
+                                                                        endpoint_kind: |primitive_storage|::ENDPOINT_PROJECTION,
                                                                         field_namespace: FIELD_NS_MEMBER,
                                                                         field_id: st.field_id,
                                                                         shared_view: shared_view,
@@ -453,7 +453,7 @@ machine walk_scalar_view_steps_loop(
                                                             };
                                                             ViewStorageResolveOutcome {
                                                                 status: PSA_OK,
-                                                                endpoint_kind: |ps|::ENDPOINT_SCALAR_FIELD,
+                                                                endpoint_kind: |primitive_storage|::ENDPOINT_SCALAR_FIELD,
                                                                 field_namespace: ns,
                                                                 field_id: st.field_id,
                                                                 shared_view: shared_view,
@@ -481,7 +481,7 @@ machine walk_scalar_view_steps_loop(
                                                         ref_byte_region_hit_at_end,
                                                         ref_byte_region_scalar_at_end,
                                                         tail_is_byte_array,
-                                                        tail_byte_array_len,
+                                                        tail_byte_array_length,
                                                         tail_byte_array_index,
                                                         has_primitive_at_view,
                                                         has_byte_prefix_at_view,
@@ -512,7 +512,7 @@ machine walk_scalar_view_steps_loop(
                                         ref_byte_region_hit_at_end,
                                         ref_byte_region_scalar_at_end,
                                         tail_is_byte_array,
-                                        tail_byte_array_len,
+                                        tail_byte_array_length,
                                         tail_byte_array_index,
                                         has_primitive_at_view,
                                         has_byte_prefix_at_view,
@@ -682,7 +682,7 @@ public machine resolve_array_cell_window(
 ) -> ArrayCellOutcome
     reaches none
 {
-    let outcome: ArrayCellOutcome = match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
+    let outcome: ArrayCellOutcome = match endpoint_kind == |primitive_storage|::ENDPOINT_OWNED_ARRAY_ELEMENT {
         true ->
             match !frame_array_type_matches || index >= frame_array_len {
                 true -> ArrayCellOutcome { status: PSA_ERR_MALFORMED, cell_kind: ARRAY_CELL_NONE, .. },
@@ -693,7 +693,7 @@ public machine resolve_array_cell_window(
                     }
             },
         false ->
-            match endpoint_kind == |ps|::ENDPOINT_ARRAY_ELEMENT {
+            match endpoint_kind == |primitive_storage|::ENDPOINT_ARRAY_ELEMENT {
                 false -> ArrayCellOutcome { status: PSA_OK, cell_kind: ARRAY_CELL_NONE, .. },
                 true ->
                     match array_home_kind == ARRAY_HOME_COMPONENT {
@@ -742,13 +742,15 @@ public machine classify_original_scalar_write(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match endpoint_kind == |ps|::ENDPOINT_PROJECTION || endpoint_kind == |ps|::ENDPOINT_SCALAR || endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD {
+    let outcome: u8 = match endpoint_kind == |primitive_storage|::ENDPOINT_PROJECTION || endpoint_kind == |primitive_storage|::ENDPOINT_SCALAR
+            || endpoint_kind == |primitive_storage|::ENDPOINT_SCALAR_FIELD {
         true -> PSA_OK,
         false ->
-            match endpoint_kind == |ps|::ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == |ps|::ENDPOINT_CASE_TAG_BYTE || endpoint_kind == |ps|::ENDPOINT_VIEW_BYTE {
+            match endpoint_kind == |primitive_storage|::ENDPOINT_REPRESENTATION_BYTE || endpoint_kind == |primitive_storage|::ENDPOINT_CASE_TAG_BYTE
+                    || endpoint_kind == |primitive_storage|::ENDPOINT_VIEW_BYTE {
                 true -> PSA_ERR_MALFORMED,
                 false -> {
-                    let bounds_ok: bool8 = endpoint_kind != |ps|::ENDPOINT_ARRAY_ELEMENT || array_element_index < array_element_len;
+                    let bounds_ok: bool8 = endpoint_kind != |primitive_storage|::ENDPOINT_ARRAY_ELEMENT || array_element_index < array_element_len;
                     match !bounds_ok {
                         true -> PSA_ERR_MALFORMED,
                         false ->
@@ -788,8 +790,8 @@ public machine validate_capture_primitive_loan_reborrow(
 ) -> u8
     reaches none
 {
-    let param_borrow_ok: bool8 = param_access == ACCESS_SHARED_BORROW || param_access == ACCESS_MUTABLE_BORROW || param_access == ACCESS_WRITE_ONLY_BORROW;
-    let outcome: u8 = match !param_is_primitive_scalar || param_access != arg_access || !param_borrow_ok || param_multiplicity != MULT_UNRESTRICTED {
+    let parameter_borrow_ok: bool8 = param_access == ACCESS_SHARED_BORROW || param_access == ACCESS_MUTABLE_BORROW || param_access == ACCESS_WRITE_ONLY_BORROW;
+    let outcome: u8 = match !param_is_primitive_scalar || param_access != arg_access || !parameter_borrow_ok || param_multiplicity != MULT_UNRESTRICTED {
         true -> PSA_ERR_MALFORMED,
         false ->
             match !has_existing_loan {
@@ -826,9 +828,10 @@ public machine resolve_bound_byte_element_storage(
                 true ->
                     match representation_access_covers {
                         false -> ByteElementStorageOutcome { status: PSA_ERR_MALFORMED, .. },
-                        true -> ByteElementStorageOutcome {
+                        true ->
+                            ByteElementStorageOutcome {
                                 status: PSA_OK,
-                                endpoint_kind: |ps|::ENDPOINT_REPRESENTATION_BYTE,
+                                endpoint_kind: |primitive_storage|::ENDPOINT_REPRESENTATION_BYTE,
                                 resolved_index: index
                             }
                     },
@@ -837,9 +840,10 @@ public machine resolve_bound_byte_element_storage(
                         true ->
                             match requested_access == ACCESS_SHARED_BORROW {
                                 false -> ByteElementStorageOutcome { status: PSA_ERR_MALFORMED, .. },
-                                true -> ByteElementStorageOutcome {
+                                true ->
+                                    ByteElementStorageOutcome {
                                         status: PSA_OK,
-                                        endpoint_kind: |ps|::ENDPOINT_VIEW_BYTE,
+                                        endpoint_kind: |primitive_storage|::ENDPOINT_VIEW_BYTE,
                                         resolved_index: index
                                     }
                             },
@@ -849,7 +853,7 @@ public machine resolve_bound_byte_element_storage(
                                 true ->
                                     ByteElementStorageOutcome {
                                         status: PSA_OK,
-                                        endpoint_kind: |ps|::ENDPOINT_ARRAY_ELEMENT,
+                                        endpoint_kind: |primitive_storage|::ENDPOINT_ARRAY_ELEMENT,
                                         resolved_index: mutable_array_offset + index
                                     }
                             }
@@ -958,7 +962,7 @@ public machine evaluate_primitive_home_contract(
 
 // Mirrors `homes.rs::aggregate_view_primitive_access` encoding attachment (lines 664-683).
 public machine resolve_aggregate_view_scalar_encoding(
-    existing_encoding: |ps|::PrimitiveStorageEncoding,
+    existing_encoding: |primitive_storage|::PrimitiveStorageEncoding,
     stored_stored_scalar: u8,
     stored_logical_scalar: u8,
     observed_stored_scalar: u8,
@@ -975,7 +979,7 @@ public machine resolve_aggregate_view_scalar_encoding(
                 true ->
                     AggregateViewEncodingOutcome {
                         status: PSA_OK,
-                        encoding: |ps|::PrimitiveStorageEncoding {
+                        encoding: |primitive_storage|::PrimitiveStorageEncoding {
                             has_encoding: true,
                             view_scalar_type: observed_stored_scalar,
                             stored_scalar_type: stored_stored_scalar

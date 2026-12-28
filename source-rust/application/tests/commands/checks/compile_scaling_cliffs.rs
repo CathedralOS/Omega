@@ -70,7 +70,7 @@ fn generate_struct_fields(field_count: usize) -> String {
     source
 }
 
-fn generate_deep_guarded_cfg(branch_count: usize) -> String {
+fn generate_deep_guarded_control_flow(branch_count: usize) -> String {
     let mut source =
         String::from("machine branch_chain(initial: u64) -> u64 requires initial <= 1000u64 {\n");
     source.push_str("    stage_0(initial)\n");
@@ -116,10 +116,10 @@ fn compile_synthetic(label: &str, main_source: &str) -> BuildMeasurement {
             .as_nanos()
     );
     let scratch = std::env::temp_dir().join(unique);
-    let cache_dir = scratch.join("cache");
-    let build_dir = scratch.join("build");
-    std::fs::create_dir_all(&cache_dir).expect("create temp cache dir");
-    std::fs::create_dir_all(&build_dir).expect("create temp build dir");
+    let cache_directory = scratch.join("cache");
+    let build_directory = scratch.join("build");
+    std::fs::create_dir_all(&cache_directory).expect("create temp cache dir");
+    std::fs::create_dir_all(&build_directory).expect("create temp build dir");
     std::fs::write(scratch.join("build.omg"), BUILD_SOURCE).expect("write build.omg");
     std::fs::write(scratch.join("main.omg"), main_source).expect("write main.omg");
 
@@ -132,9 +132,9 @@ fn compile_synthetic(label: &str, main_source: &str) -> BuildMeasurement {
             "linux_x86_64",
             "--build-dir",
         ])
-        .arg(&build_dir)
+        .arg(&build_directory)
         .arg(scratch.join("build.omg"))
-        .env("OMEGA_CACHE_DIR", &cache_dir)
+        .env("OMEGA_CACHE_DIR", &cache_directory)
         .stdin(Stdio::null())
         .output()
         .expect("launch omega build");
@@ -222,10 +222,11 @@ fn synthetic_machines_match_arms_structs_and_deep_cfg_compile_without_scaling_cl
         );
     }
 
-    let deep_cfg = compile_synthetic("deep_cfg_64", &generate_deep_guarded_cfg(64));
+    let deep_control_flow =
+        compile_synthetic("deep_cfg_64", &generate_deep_guarded_control_flow(64));
     assert!(
-        deep_cfg.wall < Duration::from_secs(30),
+        deep_control_flow.wall < Duration::from_secs(30),
         "deep_cfg_64 exceeded scaling ceiling: {:?}",
-        deep_cfg.wall
+        deep_control_flow.wall
     );
 }

@@ -1,11 +1,11 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {stage03_typing_queries}/result_types.omg as results;
 // expressions/result_types.rs::instantiate_declared_call_result keeps
 // written substitutions and walks the arguments for remaining binders.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use types/type_declarations.omg;
 
@@ -13,11 +13,11 @@ public machine complete_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    parameters: |rel|::PageHandleSpan,
+    parameters: |relocation|::PageHandleSpan,
     signature: u32,
     written: u32,
     destination: u32,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32 {
     let start: u32 = typed.pool.args_count;
@@ -26,8 +26,8 @@ public machine complete_arguments(
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || arguments.count != |types|::type_data_b(@typed.pool, signature) -> 0,
         parameters.start.arena_index == 0 || parameters.count == 0 || prefix >= parameters.count -> 0,
         _ -> {
-            let ok: bool8 = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, start, 0, typed);
-            match ok {
+            let collect_succeeded: bool8 = collect(tables, resolved, owner, parameters, signature, written, destination, arguments, start, 0, typed);
+            match collect_succeeded {
                 false -> {
                     typed.pool.args_count = start;
                     |types|::TYPE_NONE
@@ -42,11 +42,11 @@ public machine complete_arguments(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        parameters: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
         signature: u32,
         written: u32,
         destination: u32,
-        arguments: |rel|::PageHandleSpan,
+        arguments: |relocation|::PageHandleSpan,
         start: u32,
         offset: u32,
         typed: @mutable |types|::TypedSyntaxSideTable
@@ -76,13 +76,13 @@ public machine complete_arguments(
                     @typed.pool,
                     returned
                 ) == binding;
-                let bool_width_arg: u32 = operand(@typed.pool, |types|::type_data_b(@typed.pool, destination), 0u32);
+                let bool_width_argument: u32 = operand(@typed.pool, |types|::type_data_b(@typed.pool, destination), 0u32);
                 let closed_bool_family: bool8 = |types|::type_kind(@typed.pool, destination) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_c(
                     @typed.pool,
                     destination
-                ) == 1u32 && |types|::type_kind(@typed.pool, bool_width_arg) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_a(
+                ) == 1u32 && |types|::type_kind(@typed.pool, bool_width_argument) == |types|::TY_KIND_CONST_INTEGER && |types|::type_data_a(
                     @typed.pool,
-                    bool_width_arg
+                    bool_width_argument
                 ) == |types|::TYPE_U64 && |type_declarations|::boolean_family(resolved, |types|::type_data_a(@typed.pool, destination));
                 let bool_dest_ok: bool8 = selected == |types|::TYPE_BOOL && returns_this_binder && closed_bool_family && has_fresh_bool_arg(
                     tables,
@@ -137,7 +137,7 @@ machine infer_const_from_array_equation(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
-    parameters: |rel|::PageHandleSpan,
+    parameters: |relocation|::PageHandleSpan,
     start: u32,
     inferred_count: u32,
     const_binder: u32,
@@ -154,7 +154,7 @@ machine infer_const_from_array_equation(
     machine find_inferred_param(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        parameters: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
         start: u32,
         inferred_count: u32,
         param_sym: u32,
@@ -167,11 +167,11 @@ machine infer_const_from_array_equation(
         let outcome: u32 = match index >= inferred_count || parameters.start.arena_index == 0 {
             true -> |types|::TYPE_NONE,
             false -> {
-                let decl_slot: u64 = ((parameters.start.arena_index - 1) as u64) + (index as u64);
-                match decl_slot > 4294967295u64 {
+                let declaration_slot: u64 = ((parameters.start.arena_index - 1) as u64) + (index as u64);
+                match declaration_slot > 4294967295u64 {
                     true -> |types|::TYPE_NONE,
                     false -> {
-                        let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, decl_slot as u32, |symbols|::KIND_GENERIC_PARAM);
+                        let binder: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, declaration_slot as u32, |symbols|::KIND_GENERIC_PARAM);
                         match binder == param_sym {
                             true -> operand(pool, start, index),
                             false -> find_inferred_param(resolved, owner, parameters, start, inferred_count, param_sym, pool, index + 1)
@@ -187,39 +187,39 @@ machine infer_const_from_array_equation(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        parameters: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
         start: u32,
         inferred_count: u32,
         const_binder: u32,
         typed: @|types|::TypedSyntaxSideTable,
-        param_handle: |rel|::PageHandle,
-        array_handle: |rel|::PageHandle
+        param_handle: |relocation|::PageHandle,
+        array_handle: |relocation|::PageHandle
     ) -> |types|::FixedArrayLength {
-        let pid: u64 = param_handle.arena_index as u64;
-        let aid: u64 = array_handle.arena_index as u64;
+        let parameter_handle_index: u64 = param_handle.arena_index as u64;
+        let array_handle_index: u64 = array_handle.arena_index as u64;
         let outcome: |types|::FixedArrayLength = match {
-            pid == 0 || aid == 0 || pid > tables.expressions.count || aid > tables.expressions.count || pid > resolved.expr_syms.length || aid > typed.expr_types.length ->
+            parameter_handle_index == 0 || array_handle_index == 0 || parameter_handle_index > tables.expressions.count || array_handle_index > tables.expressions.count || parameter_handle_index > resolved.expr_syms.length || array_handle_index > typed.expr_types.length ->
                 |types|::FixedArrayLength::Missing,
-            !(|exprs|::expr_kind(@tables.expressions, pid - 1) == |exprs|::EXPR_NAME) || !(|exprs|::expr_kind(@tables.expressions, aid - 1) == |exprs|::EXPR_TYPE_EXPRESSION) ->
+            !(|exprs|::expr_kind(@tables.expressions, parameter_handle_index - 1) == |exprs|::EXPR_NAME) || !(|exprs|::expr_kind(@tables.expressions, array_handle_index - 1) == |exprs|::EXPR_TYPE_EXPRESSION) ->
                 |types|::FixedArrayLength::Missing,
             _ -> {
-                let array_ty: u32 = |types|::expr_types_get(typed, aid - 1);
-                match |types|::array_length(@typed.pool, array_ty) {
+                let array_type: u32 = |types|::expr_types_get(typed, array_handle_index - 1);
+                match |types|::array_length(@typed.pool, array_type) {
                     |types|::FixedArrayLength::ConstParameter { symbol } ->
                         match symbol == const_binder {
                             false -> |types|::FixedArrayLength::Missing,
                             true -> {
-                                let inferred_ty: u32 = find_inferred_param(
+                                let inferred_type: u32 = find_inferred_param(
                                     resolved,
                                     owner,
                                     parameters,
                                     start,
                                     inferred_count,
-                                    |symbols|::expr_syms_get(resolved, pid - 1),
+                                    |symbols|::expr_syms_get(resolved, parameter_handle_index - 1),
                                     @typed.pool,
                                     0
                                 );
-                                |types|::array_length(@typed.pool, inferred_ty)
+                                |types|::array_length(@typed.pool, inferred_type)
                             }
                         },
                     _ -> |types|::FixedArrayLength::Missing
@@ -233,7 +233,7 @@ machine infer_const_from_array_equation(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        parameters: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
         start: u32,
         inferred_count: u32,
         const_binder: u32,
@@ -296,7 +296,7 @@ machine infer_const_from_array_equation(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         owner: u32,
-        parameters: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
         start: u32,
         inferred_count: u32,
         const_binder: u32,
@@ -359,21 +359,21 @@ machine binding(
 ) -> u32 {
     let kind: u8 = |types|::type_kind(pool, formal);
     let count: u64 = pool.count as u64;
-    let args: u64 = pool.args_count as u64;
+    let arguments: u64 = pool.args_count as u64;
     let outcome: u32 = match {
-        formal == 0 || actual == 0 || count > |types|::MAX_TYPES || args > |types|::MAX_TYPE_ARGS -> |types|::TYPE_NONE,
+        formal == 0 || actual == 0 || count > |types|::MAX_TYPES || arguments > |types|::MAX_TYPE_ARGS -> |types|::TYPE_NONE,
         kind == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(pool, formal) == binder -> actual,
         kind != |types|::type_kind(pool, actual) -> |results|::RESULT_ABSENT,
         kind != |types|::TY_KIND_GENERIC_INSTANCE && kind != |types|::TY_KIND_REFERENCE && kind != |types|::TY_KIND_SLICE && kind != |types|::TY_KIND_ARRAY ->
             |results|::RESULT_ABSENT,
         _ -> {
-            match |dyn|::allocate::<InferenceRow>(0) {
-                |dyn|::CreateOutcome::Failed -> |types|::TYPE_NONE,
-                |dyn|::CreateOutcome::Ok { buffer as storage } -> {
-                    mutable rows: |dyn|::DynamicBuffer<InferenceRow> = move storage;
-                    let steps: u64 = (count *| count) *| (args + 2) +| 1;
+            match |dynamic_buffer|::allocate::<InferenceRow>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> |types|::TYPE_NONE,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as storage } -> {
+                    mutable rows: |dynamic_buffer|::DynamicBuffer<InferenceRow> = move storage;
+                    let steps: u64 = (count *| count) *| (arguments + 2) +| 1;
                     let found: u32 = walk(pool, binder, formal, actual, @mutable rows, 0, steps);
-                    |dyn|::release::<InferenceRow>(move rows);
+                    |dynamic_buffer|::release::<InferenceRow>(move rows);
                     found
                 }
             }
@@ -388,7 +388,7 @@ machine binding(
         binder: u32,
         formal: u32,
         actual: u32,
-        rows: @mutable |dyn|::DynamicBuffer<InferenceRow>,
+        rows: @mutable |dynamic_buffer|::DynamicBuffer<InferenceRow>,
         depth: u64,
         fuel: u64
     ) -> u32
@@ -400,7 +400,7 @@ machine binding(
             formal == |types|::TYPE_NONE && depth == 0u64 -> |results|::RESULT_ABSENT,
             formal == |types|::TYPE_NONE && top >= rows.length -> |types|::TYPE_NONE,
             formal == |types|::TYPE_NONE -> {
-                let rest: PendingArguments = |dyn|::as_slice::<InferenceRow>(rows)[top].pending;
+                let rest: PendingArguments = |dynamic_buffer|::as_slice::<InferenceRow>(rows)[top].pending;
                 let formal_slot: u64 = rest.formal;
                 let actual_slot: u64 = rest.actual;
                 let used: u64 = pool.args_count as u64;
@@ -410,7 +410,7 @@ machine binding(
                     _ -> {
                         let next_formal: u32 = |types|::pool_args_get(pool, formal_slot);
                         let next_actual: u32 = |types|::pool_args_get(pool, actual_slot);
-                        let active: @mutable [InferenceRow] = |dyn|::as_mut_slice::<InferenceRow>(rows);
+                        let active: @mutable [InferenceRow] = |dynamic_buffer|::as_mut_slice::<InferenceRow>(rows);
                         active[top].pending = PendingArguments {
                             formal: formal_slot +| 1u64,
                             actual: actual_slot +| 1u64,
@@ -421,9 +421,9 @@ machine binding(
                 }
             },
             formal > pool.count || actual > pool.count -> |types|::TYPE_NONE,
-            already_seen(|dyn|::as_slice::<InferenceRow>(rows), rows.length, formal, actual) ->
+            already_seen(|dynamic_buffer|::as_slice::<InferenceRow>(rows), rows.length, formal, actual) ->
                 walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, rows, depth, fuel - 1u64),
-            !|dyn|::push_in_place::<InferenceRow>(rows, InferenceRow { formal: formal, actual: actual,.. }) -> |types|::TYPE_NONE,
+            !|dynamic_buffer|::push_in_place::<InferenceRow>(rows, InferenceRow { formal: formal, actual: actual,.. }) -> |types|::TYPE_NONE,
             _ -> {
                 let kind: u8 = |types|::type_kind(pool, formal);
                 let formal_base: u32 = |types|::type_data_a(pool, formal);
@@ -436,7 +436,7 @@ machine binding(
                     kind == |types|::TY_KIND_GENERIC_INSTANCE && kind == |types|::type_kind(pool, actual) && formal_base == actual_base -> {
                         let formal_count: u32 = |types|::type_data_c(pool, formal);
                         let actual_count: u32 = |types|::type_data_c(pool, actual);
-                        let active: @mutable [InferenceRow] = |dyn|::as_mut_slice::<InferenceRow>(rows);
+                        let active: @mutable [InferenceRow] = |dynamic_buffer|::as_mut_slice::<InferenceRow>(rows);
                         active[depth].pending = PendingArguments {
                             formal: |types|::type_data_b(pool, formal) as u64,
                             actual: |types|::type_data_b(pool, actual) as u64,
@@ -475,7 +475,7 @@ machine infer(
     typed: @|types|::TypedSyntaxSideTable,
     signature: u32,
     binder: u32,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     offset: u32
 ) -> u32
     requires offset <= arguments.count
@@ -489,12 +489,12 @@ machine infer(
             match {
                 slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) -> |types|::TYPE_NONE,
                 _ -> {
-                    let arg: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
-                    match arg.generation == arguments.start.generation {
+                    let argument_value: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
+                    match argument_value.generation == arguments.start.generation {
                         false -> |types|::TYPE_NONE,
                         true -> {
-                            let ty: u32 = argument_type(tables, typed, arg.arena_index);
-                            let found: u32 = binding(@typed.pool, binder, formal, ty);
+                            let type_id: u32 = argument_type(tables, typed, argument_value.arena_index);
+                            let found: u32 = binding(@typed.pool, binder, formal, type_id);
                             match {
                                 found != |results|::RESULT_ABSENT -> found,
                                 _ -> infer(tables, typed, signature, binder, arguments, offset + 1)
@@ -533,7 +533,7 @@ machine has_fresh_bool_arg(
     pool: @|types|::TypePool,
     signature: u32,
     binder: u32,
-    arguments: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
     offset: u32
 ) -> bool8
     requires offset <= arguments.count
@@ -549,12 +549,13 @@ machine has_fresh_bool_arg(
                 !matches_binder -> has_fresh_bool_arg(tables, pool, signature, binder, arguments, offset + 1u32),
                 slot >= tables.expressions.expression_handles.length || slot >= (tables.expressions.handle_count as u64) -> false,
                 _ -> {
-                    let arg: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
-                    let id: u64 = arg.arena_index as u64;
-                    match arg.generation == arguments.start.generation && id > 0u64 && id <= tables.expressions.count && id <= tables.expressions.nodes.length {
+                    let argument_value: |relocation|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, slot);
+                    let argument_index: u64 = argument_value.arena_index as u64;
+                    match argument_value.generation == arguments.start.generation && argument_index > 0u64 && argument_index <= tables.expressions.count
+                            && argument_index <= tables.expressions.nodes.length {
                         false -> false,
                         true -> {
-                            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, id - 1u64);
+                            let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, argument_index - 1u64);
                             node in |exprs|::ExpressionNode::Boolean || node in |exprs|::ExpressionNode::Binary
                         }
                     }

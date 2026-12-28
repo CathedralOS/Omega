@@ -1,5 +1,5 @@
 // 1:1 Omega port of
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // `source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/admission.rs`
 // (alongside its Windows PE symbol selection and timespec loan admission checks).
 // Selects exact Linux syscall, Darwin libSystem, and Windows kernel32 clock
@@ -107,12 +107,12 @@ machine bytes_equal(
             false -> {
                 match {
                     first_slice.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
                             false -> false
                         },
                     first_slice.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
                             false -> false
                         },
@@ -182,32 +182,32 @@ public machine select_clock_darwin_dylib(
                 implementation: CLOCK_IMPL_NONE
             },
         false -> {
-            let sym_read: [u8; 22] = "_clock_gettime_nsec_np";
-            let sym_timespec: [u8; 14] = "_clock_gettime";
-            let sym_poll: [u8; 5] = "_poll";
-            let sym_nanosleep: [u8; 10] = "_nanosleep";
-            match bytes_equal(symbol, @sym_read[..]) {
+            let symbol_read: [u8; 22] = "_clock_gettime_nsec_np";
+            let symbol_timespec: [u8; 14] = "_clock_gettime";
+            let symbol_poll: [u8; 5] = "_poll";
+            let symbol_nanosleep: [u8; 10] = "_nanosleep";
+            match bytes_equal(symbol, @symbol_read[..]) {
                 true -> ClockSelectionResult {
                         matched: true,
                         namespace: CLOCK_NS_DARWIN,
                         implementation: CLOCK_IMPL_READ
                     },
                 false ->
-                    match bytes_equal(symbol, @sym_timespec[..]) {
+                    match bytes_equal(symbol, @symbol_timespec[..]) {
                         true -> ClockSelectionResult {
                                 matched: true,
                                 namespace: CLOCK_NS_DARWIN,
                                 implementation: CLOCK_IMPL_READ_TIMESPEC
                             },
                         false ->
-                            match bytes_equal(symbol, @sym_poll[..]) {
+                            match bytes_equal(symbol, @symbol_poll[..]) {
                                 true -> ClockSelectionResult {
                                         matched: true,
                                         namespace: CLOCK_NS_DARWIN,
                                         implementation: CLOCK_IMPL_POLL
                                     },
                                 false ->
-                                    match bytes_equal(symbol, @sym_nanosleep[..]) {
+                                    match bytes_equal(symbol, @symbol_nanosleep[..]) {
                                         true -> ClockSelectionResult {
                                                 matched: true,
                                                 namespace: CLOCK_NS_DARWIN,
@@ -242,32 +242,32 @@ public machine select_clock_windows_pe(
                 implementation: CLOCK_IMPL_NONE
             },
         false -> {
-            let sym_counter: [u8; 23] = "QueryPerformanceCounter";
-            let sym_frequency: [u8; 25] = "QueryPerformanceFrequency";
-            let sym_filetime: [u8; 30] = "GetSystemTimePreciseAsFileTime";
-            let sym_sleep: [u8; 5] = "Sleep";
-            match bytes_equal(export_name, @sym_counter[..]) {
+            let symbol_counter: [u8; 23] = "QueryPerformanceCounter";
+            let symbol_frequency: [u8; 25] = "QueryPerformanceFrequency";
+            let symbol_filetime: [u8; 30] = "GetSystemTimePreciseAsFileTime";
+            let symbol_sleep: [u8; 5] = "Sleep";
+            match bytes_equal(export_name, @symbol_counter[..]) {
                 true -> ClockSelectionResult {
                         matched: true,
                         namespace: CLOCK_NS_WINDOWS,
                         implementation: CLOCK_IMPL_WIN_COUNTER
                     },
                 false ->
-                    match bytes_equal(export_name, @sym_frequency[..]) {
+                    match bytes_equal(export_name, @symbol_frequency[..]) {
                         true -> ClockSelectionResult {
                                 matched: true,
                                 namespace: CLOCK_NS_WINDOWS,
                                 implementation: CLOCK_IMPL_WIN_FREQUENCY
                             },
                         false ->
-                            match bytes_equal(export_name, @sym_filetime[..]) {
+                            match bytes_equal(export_name, @symbol_filetime[..]) {
                                 true -> ClockSelectionResult {
                                         matched: true,
                                         namespace: CLOCK_NS_WINDOWS,
                                         implementation: CLOCK_IMPL_WIN_FILETIME
                                     },
                                 false ->
-                                    match bytes_equal(export_name, @sym_sleep[..]) {
+                                    match bytes_equal(export_name, @symbol_sleep[..]) {
                                         true -> ClockSelectionResult {
                                                 matched: true,
                                                 namespace: CLOCK_NS_WINDOWS,

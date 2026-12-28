@@ -1,6 +1,6 @@
 // Pure unit tests for `epsilon_lexer_scan_test` (`omega run --tests`).
 
-use lexer_scan_test.omg as scan_mod;
+use lexer_scan_test.omg;
 
 public trait LexerScanUnitTests {
     machine run()
@@ -12,7 +12,8 @@ public trait LexerScanUnitTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,13 +26,14 @@ public machine test_lexical_and_string_frames()
     satisfies LexerScanUnitTests::run
     terminates?
     reaches none
-    crashes? Trap {
-    let eof_frame: [u8; 10] = |scan_mod|::complete_frame(2u8);
+    crashes? Trap
+{
+    let eof_frame: [u8; 10] = |lexer_scan_test|::complete_frame(2u8);
     require_true(eof_frame[0] == 1u8 && eof_frame[1] == 0u8 && eof_frame[3] == 2u8 && eof_frame[5] == 2u8);
 
-    let tok_frame: [u8; 10] = |scan_mod|::token_frame(4u8, 0u8, 9u8, 9u8, 3u8);
+    let tok_frame: [u8; 10] = |lexer_scan_test|::token_frame(4u8, 0u8, 9u8, 9u8, 3u8);
     require_true(tok_frame[0] == 1u8 && tok_frame[1] == 1u8 && tok_frame[4] == 9u8 && tok_frame[6] == 3u8 && tok_frame[9] == 4u8);
 
-    let rej_frame: [u8; 10] = |scan_mod|::rejection_frame(6u8, 3u8, 5u8, 7u8, 1u8);
+    let rej_frame: [u8; 10] = |lexer_scan_test|::rejection_frame(6u8, 3u8, 5u8, 7u8, 1u8);
     require_true(rej_frame[0] == 0u8 && rej_frame[3] == 3u8 && rej_frame[6] == 1u8 && rej_frame[7] == 5u8 && rej_frame[8] == 7u8 && rej_frame[9] == 6u8);
 }

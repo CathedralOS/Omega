@@ -200,18 +200,18 @@ machine contains_push_edges(
     let outcome: IndexedPushResult = match current < end {
         false -> IndexedPushResult { hit: false, sp: sp },
         true -> {
-            let next_decl: u64 = edges[current].target_decl;
-            match next_decl == target && next_decl != NO_DECL {
+            let next_declaration: u64 = edges[current].target_decl;
+            match next_declaration == target && next_declaration != NO_DECL {
                 true -> IndexedPushResult { hit: true, sp: sp },
                 false ->
-                    match next_decl == NO_DECL || next_decl >= decls_len || visited[next_decl] {
+                    match next_declaration == NO_DECL || next_declaration >= decls_len || visited[next_declaration] {
                         true -> contains_push_edges(decls_len, edges, current + 1u64, end, target, visited, stack, sp),
                         false ->
                             match sp < stack.length {
                                 false -> IndexedPushResult { hit: true, sp: sp },
                                 true -> {
-                                    visited[next_decl] = true;
-                                    stack[sp] = next_decl;
+                                    visited[next_declaration] = true;
+                                    stack[sp] = next_declaration;
                                     contains_push_edges(decls_len, edges, current + 1u64, end, target, visited, stack, sp + 1u64)
                                 }
                             }

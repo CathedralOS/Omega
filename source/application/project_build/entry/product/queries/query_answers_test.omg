@@ -1,10 +1,10 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {source_admission}/custody.omg;
@@ -14,7 +14,7 @@ public trait QueryAnswerTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -43,7 +43,7 @@ data Files [linear] {
 
 machine files_create(
 ) -> Files
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: Files = match |companion_names|::companion_names_create() {
@@ -66,7 +66,7 @@ machine files_create(
 machine files_release(
     files: Files
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { names, .. } = move files;
     |companion_names|::companion_names_release(move names);
@@ -149,7 +149,7 @@ machine query(
     written: u64,
     path: @[u8]
 ) -> |queries|::Query
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable selected: |queries|::Query;
     selected.operation = operation;
@@ -190,7 +190,7 @@ public machine test_parameter_answer_uses_the_selected_signature_and_live_formal
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: Files = files_create();
@@ -202,12 +202,12 @@ machine run_parameter_answer_checks(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     files: @mutable Files
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable payload: [u8; 512];
     prepare(product, files);
-    let selected: |queries|::Query = query(files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 54, 64, "|h|::Ops::run::this");
+    let selected: |queries|::Query = query(files, |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION, 54, 64, "|h|::Ops::run::this");
     match answer(@selected, @($files), product, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } -> {
             check(written > 0 && written <= payload.length);
@@ -241,7 +241,7 @@ public machine test_field_and_case_answers_preserve_their_own_member(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: Files = files_create();
@@ -253,12 +253,12 @@ machine run_field_and_case_checks(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     files: @mutable Files
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable payload: [u8; 512];
     prepare(product, files);
-    let field: |queries|::Query = query(files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
+    let field: |queries|::Query = query(files, |build_operations|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
     match answer(@field, @($files), product, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } ->
             match record {
@@ -275,7 +275,7 @@ machine run_field_and_case_checks(
             crash Trap;
         }
     };
-    let variant: |queries|::Query = query(files, |ops|::BUILD_OP_CASE_DESCRIPTION, 140, 148, "|h|::Choice::Some");
+    let variant: |queries|::Query = query(files, |build_operations|::BUILD_OP_CASE_DESCRIPTION, 140, 148, "|h|::Choice::Some");
     match answer(@variant, @($files), product, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } ->
             match record {
@@ -298,7 +298,7 @@ public machine test_stale_or_ambiguous_source_cannot_supply_a_member(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryAnswerTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: Files = files_create();
@@ -310,16 +310,16 @@ machine run_stale_source_checks(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     files: @mutable Files
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable payload: [u8; 512];
     prepare(product, files);
-    mutable field: |queries|::Query = query(files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
+    mutable field: |queries|::Query = query(files, |build_operations|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
     check(answer(@field, @($files), product, @mutable payload[..8]) in |answers|::Answer::Refused);
-    field.operation = |ops|::BUILD_OP_CASE_DESCRIPTION;
+    field.operation = |build_operations|::BUILD_OP_CASE_DESCRIPTION;
     check(answer(@field, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
-    field.operation = |ops|::BUILD_OP_FIELD_DESCRIPTION;
+    field.operation = |build_operations|::BUILD_OP_FIELD_DESCRIPTION;
     files.page.package_identity.digest[0] = 2;
     check(answer(@field, @($files), product, @mutable payload[..]) in |answers|::Answer::Refused);
     files.page.package_identity.digest[0] = 1;

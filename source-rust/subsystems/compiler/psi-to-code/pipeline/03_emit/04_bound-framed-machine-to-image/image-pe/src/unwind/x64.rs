@@ -54,14 +54,14 @@ pub(super) fn append_rows(
     rows: &mut Vec<PdataRow>,
     scratch: &mut X64SlotScratch,
 ) -> Result<(), Diagnostic> {
-    let func_len = function
+    let function_length = function
         .end
         .checked_sub(function.begin)
         .filter(|&len| len > 0)
         .ok_or_else(|| unrepresentable("an empty x64 unwind region"))?;
     let mut prev_end_offset = 0_u32;
     for step in &function.frame.prologue {
-        if step.end_offset < prev_end_offset || step.end_offset > func_len {
+        if step.end_offset < prev_end_offset || step.end_offset > function_length {
             return Err(unrepresentable(
                 "out-of-order or out-of-bounds x64 prologue unwind steps",
             ));

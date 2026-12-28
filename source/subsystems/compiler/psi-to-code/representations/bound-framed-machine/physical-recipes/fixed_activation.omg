@@ -1,8 +1,8 @@
-use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_calling_conventions}/vocabulary.omg;
 // Locations retained by a hosted x86-64 or AArch64 activation while its worker or caller is parked.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/physical-recipes/src/fixed_activation.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 
 public const WORD_BYTES: u32 = 8u32;
 public const SYSV_SAVED_GPR_COUNT: u32 = 7u32;
@@ -61,7 +61,7 @@ public data SplitSwitchSite [copy] {
 }
 
 public data FixedTransferSummary [copy] {
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     storage: u8;
     worker_machine_id: u64;
     root_may_suspend: bool8;
@@ -79,10 +79,11 @@ public data FixedTransferSummary [copy] {
 // Fixed workers require one of the native stack-transfer ABIs. Other targets
 // still have a control header, but no saved worker context.
 public machine supports_fixed_activation(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> bool8 {
-    (target.architecture == |tp|::ARCH_X86_64 || target.architecture == |tp|::ARCH_AARCH64) && (target.object_format == |tp|::FMT_COFF || target.object_format == |tp|::FMT_ELF
-        || target.object_format == |tp|::FMT_MACHO) && target.pointer_size == 8 && target.pointer_alignment == 8
+    (target.architecture == |target_profile|::ARCH_X86_64 || target.architecture == |target_profile|::ARCH_AARCH64) && (target.object_format == |target_profile|::FMT_COFF
+        || target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_MACHO) && target.pointer_size == 8
+        && target.pointer_alignment == 8
 }
 
 data ContextLayout [copy] {
@@ -95,13 +96,13 @@ machine context_layout(
     policy: u8
 ) -> ContextLayout {
     let outcome: ContextLayout = match {
-        policy == |cc|::POLICY_SYSTEM_V_AMD64 || policy == |cc|::POLICY_LINUX_SYSCALL_X86_64 ->
+        policy == |vocabulary|::POLICY_SYSTEM_V_AMD64 || policy == |vocabulary|::POLICY_LINUX_SYSCALL_X86_64 ->
             ContextLayout {
                 bytes: SYSV_CONTEXT_BYTES as u16,
                 fp_control: MXCSR,
                 vector: 0
             },
-        policy == |cc|::POLICY_MICROSOFT_X64 -> {
+        policy == |vocabulary|::POLICY_MICROSOFT_X64 -> {
             let mxcsr: u32 = WIN64_SAVED_GPR_COUNT * WORD_BYTES;
             let xmm: u32 = mxcsr + WORD_BYTES;
             ContextLayout {
@@ -110,7 +111,7 @@ machine context_layout(
                 vector: xmm
             }
         },
-        |cc|::policy_is_aapcs64(policy) || policy == |cc|::POLICY_LINUX_SYSCALL_AARCH64 -> {
+        |vocabulary|::policy_is_aapcs64(policy) || policy == |vocabulary|::POLICY_LINUX_SYSCALL_AARCH64 -> {
             let d_regs: u32 = (1 + AARCH64_SAVED_GPR_COUNT) * WORD_BYTES;
             let fpcr: u32 = d_regs + AARCH64_SAVED_D_REG_COUNT * WORD_BYTES;
             ContextLayout {
@@ -125,9 +126,9 @@ machine context_layout(
 }
 
 public machine fixed_control_layout_for_target(
-    target: |tp|::NativeTarget
+    target: |target_profile|::NativeTarget
 ) -> FixedControlLayout {
-    let policy: u8 = |cc|::policy_native_for_target(target);
+    let policy: u8 = |vocabulary|::policy_native_for_target(target);
     let context: ContextLayout = context_layout(policy);
     let context_bytes: u32 = context.bytes as u32;
     let caller_context: u32 = 0u32;

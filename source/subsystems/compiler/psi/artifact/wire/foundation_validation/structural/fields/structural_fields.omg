@@ -108,7 +108,7 @@ public machine validate_write_only_primitive_store(
     let outcome: u32 = match !spec.is_unit_result {
         true -> ERR_WO_STORE_UNIT,
         false -> {
-            let custody_res: u32 = match spec.is_param {
+            let custody_result: u32 = match spec.is_param {
                 true -> {
                     let writable: bool8 = spec.param_access == ACCESS_MUTABLE_BORROW || spec.param_access == ACCESS_WRITE_ONLY_BORROW || (spec.projected
                         && spec.param_access == ACCESS_OWNED);
@@ -128,8 +128,8 @@ public machine validate_write_only_primitive_store(
                             }
                     }
             };
-            match custody_res != ERR_OK {
-                true -> custody_res,
+            match custody_result != ERR_OK {
+                true -> custody_result,
                 false ->
                     match !spec.has_primitive_root {
                         true -> ERR_WO_STORE_ROOT,
@@ -163,7 +163,7 @@ public machine validate_write_only_primitive_store(
 
 public machine validate_structural_scalar_field_store(
     is_unit_result: bool8,
-    has_field_decl: bool8,
+    has_field_declaration: bool8,
     field_kind: u32,
     has_range_obligation: bool8,
     field_scalar_type: u64,
@@ -175,7 +175,7 @@ public machine validate_structural_scalar_field_store(
     let outcome: u32 = match !is_unit_result {
         true -> ERR_SCALAR_STORE_UNIT,
         false ->
-            match !has_field_decl {
+            match !has_field_declaration {
                 true -> ERR_SCALAR_STORE_FIELD,
                 false -> {
                     let kind_ok: bool8 = (field_kind == FIELD_SCALAR && !has_range_obligation) || (field_kind == FIELD_EVIDENCE_SCALAR && has_range_obligation)

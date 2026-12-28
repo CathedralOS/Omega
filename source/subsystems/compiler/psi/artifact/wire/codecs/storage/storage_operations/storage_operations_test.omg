@@ -1,7 +1,7 @@
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
 use place_operations.omg as operations;
-use storage_operations.omg as so;
+use storage_operations.omg;
 
 public trait StorageOperationsTests {
     machine run()
@@ -26,31 +26,43 @@ public machine test_store_opcodes()
     crashes? Trap
 {
     // StoreStructuralField opcode selection: Vacant+streaming rejected.
-    let s_vac: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_VACANT, false);
-    assert_true(s_vac.code == |so|::OK && s_vac.opcode == 78u8);
-    let s_rep: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_REPLACE_DISCARDABLE, false);
-    assert_true(s_rep.code == |so|::OK && s_rep.opcode == 118u8);
-    let s_str: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_REPLACE_DISCARDABLE, true);
-    assert_true(s_str.code == |so|::OK && s_str.opcode == 157u8);
-    let s_bad: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_VACANT, true);
-    assert_true(s_bad.code == |so|::ERR_STREAMING_REQUIRES_REPLACE);
+    let s_vac: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
+        |storage_operations|::DISPOSITION_VACANT,
+        false
+    );
+    assert_true(s_vac.code == |storage_operations|::OK && s_vac.opcode == 78u8);
+    let s_rep: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
+        |storage_operations|::DISPOSITION_REPLACE_DISCARDABLE,
+        false
+    );
+    assert_true(s_rep.code == |storage_operations|::OK && s_rep.opcode == 118u8);
+    let s_str: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
+        |storage_operations|::DISPOSITION_REPLACE_DISCARDABLE,
+        true
+    );
+    assert_true(s_str.code == |storage_operations|::OK && s_str.opcode == 157u8);
+    let s_bad: |storage_operations|::OpcodeSelection = |storage_operations|::select_store_structural_field_opcode(
+        |storage_operations|::DISPOSITION_VACANT,
+        true
+    );
+    assert_true(s_bad.code == |storage_operations|::ERR_STREAMING_REQUIRES_REPLACE);
 
     // WriteOnlyPrimitiveStore opcode selection (43 / 90 / 116).
-    assert_true(|so|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
-    assert_true(|so|::select_write_only_primitive_store_opcode(false, 2u32) == 90u8);
-    assert_true(|so|::select_write_only_primitive_store_opcode(true, 0u32) == 116u8);
+    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
+    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 2u32) == 90u8);
+    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(true, 0u32) == 116u8);
 }
 
 public machine test_storage_operations_entrypoints_wiring()
     satisfies StorageOperationsTests::run
     crashes? Trap
 {
-    assert_true(|so|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
-    assert_true(|so|::select_optional_step_opcode(81u8, 92u8, 1u32) == 92u8);
+    assert_true(|storage_operations|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
+    assert_true(|storage_operations|::select_optional_step_opcode(81u8, 92u8, 1u32) == 92u8);
 
     mutable reader: |wire|::WireReader;
-    let empty_buf: [u8; 1] = [0u8];
+    let empty_buffer: [u8; 1] = [0u8];
     mutable decoded: |operations|::PlaceOperation;
-    let status: u8 = |operations|::decode_place_operation(@mutable reader, @empty_buf[0u64..0u64], @mutable decoded);
+    let status: u8 = |operations|::decode_place_operation(@mutable reader, @empty_buffer[0u64..0u64], @mutable decoded);
     assert_true(status == |codec|::CODEC_ERR_UNEXPECTED_END);
 }

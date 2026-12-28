@@ -400,7 +400,7 @@ public machine compute_work_quantum_schedule(
         false -> quantum_size
     };
     let remaining_after_first: u64 = total_work_budget - first_quantum;
-    let max_suspensions: u64 = match remaining_after_first == 0u64 {
+    let maximum_suspensions: u64 = match remaining_after_first == 0u64 {
         true -> 0u64,
         false -> {
             let full_chunks: u64 = remaining_after_first / quantum_size;
@@ -414,6 +414,6 @@ public machine compute_work_quantum_schedule(
     WorkQuantumScheduleSummary {
         first_quantum: first_quantum,
         remaining_after_first: remaining_after_first,
-        max_suspensions: max_suspensions
+        max_suspensions: maximum_suspensions
     }
 }

@@ -166,19 +166,19 @@ machine check_param_type_ref(
 ) -> SourceReceiverOutcome
     requires param_idx < type_refs.length
 {
-    let param_ref: TypeRefEntry = type_refs[param_idx];
-    let outcome: SourceReceiverOutcome = match param_ref.kind == TYPE_REF_REFERENCE && param_ref.ref_access == REF_ACCESS_MUTABLE {
+    let parameter_reference: TypeRefEntry = type_refs[param_idx];
+    let outcome: SourceReceiverOutcome = match parameter_reference.kind == TYPE_REF_REFERENCE && parameter_reference.ref_access == REF_ACCESS_MUTABLE {
         false -> SourceReceiverOutcome {
                 status: RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW,
                 build_symbol: 0u64
             },
         true ->
-            match param_ref.referee_idx < type_refs.length {
+            match parameter_reference.referee_idx < type_refs.length {
                 false -> SourceReceiverOutcome {
                         status: RECEIVER_ERR_NOT_EXACT_BUILD_PLAN,
                         build_symbol: 0u64
                     },
-                true -> check_referee_named(param_ref.referee_idx, type_refs)
+                true -> check_referee_named(parameter_reference.referee_idx, type_refs)
             }
     };
     outcome
@@ -238,14 +238,14 @@ machine bsearch_structural_type_loop(
             match half_span < remaining_span && half_span <= types.length - low_index {
                 false -> FoundIndex { found: false, index: 0u64 },
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    let row_id: u64 = types[mid].structural_type_id;
+                    let midpoint: u64 = low_index + half_span;
+                    let row_id: u64 = types[midpoint].structural_type_id;
                     match row_id == target_id {
-                        true -> FoundIndex { found: true, index: mid },
+                        true -> FoundIndex { found: true, index: midpoint },
                         false ->
                             match row_id < target_id {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let next_span: u64 = (remaining_span - half_span) - 1u64;
                                     match next_low <= types.length && next_span <= types.length - next_low && next_span < remaining_span {
                                         true -> bsearch_structural_type_loop(types, target_id, next_low, next_span),
@@ -272,9 +272,9 @@ public machine find_structural_type_idx(
 {
     let outcome: FoundIndex = match target_id >= 1u64 && target_id - 1u64 < types.length {
         true -> {
-            let dense_idx: u64 = target_id - 1u64;
-            match types[dense_idx].structural_type_id == target_id {
-                true -> FoundIndex { found: true, index: dense_idx },
+            let dense_index: u64 = target_id - 1u64;
+            match types[dense_index].structural_type_id == target_id {
+                true -> FoundIndex { found: true, index: dense_index },
                 false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length)
             }
         },
@@ -311,9 +311,9 @@ public machine find_published_machine_idx(
 {
     let outcome: FoundIndex = match target_id >= 1u64 && target_id - 1u64 < machines.length {
         true -> {
-            let dense_idx: u64 = target_id - 1u64;
-            match machines[dense_idx].machine_id == target_id {
-                true -> FoundIndex { found: true, index: dense_idx },
+            let dense_index: u64 = target_id - 1u64;
+            match machines[dense_index].machine_id == target_id {
+                true -> FoundIndex { found: true, index: dense_index },
                 false -> find_published_machine_loop(machines, target_id, 0u64)
             }
         },
@@ -396,8 +396,8 @@ machine finish_build_receiver(
                                         receiver: empty_checked_receiver()
                                     },
                                 true -> {
-                                    let decl_hash: FoundIndex = identity_hash_at(identity_hashes, entry.semantic_declaration_idx);
-                                    match decl_hash.found {
+                                    let declaration_hash: FoundIndex = identity_hash_at(identity_hashes, entry.semantic_declaration_idx);
+                                    match declaration_hash.found {
                                         false -> BuildReceiverOutcome {
                                                 status: RECEIVER_ERR_MISSING_SEMANTIC_DECL,
                                                 receiver: empty_checked_receiver()
@@ -419,7 +419,7 @@ machine finish_build_receiver(
                                                             receiver_structural_type: entry.receiver_structural_type,
                                                             receiver_access: entry.receiver_access,
                                                             storage_identity_hash: record.storage_identity_hash,
-                                                            declaration_identity_hash: decl_hash.index
+                                                            declaration_identity_hash: declaration_hash.index
                                                         }
                                                     }
                                             }
@@ -502,9 +502,12 @@ public machine build_receiver(
                         receiver: empty_checked_receiver()
                     },
                 true -> {
-                    let src_res: SourceReceiverOutcome = source_receiver(source_machine, type_refs);
-                    match src_res.status == RECEIVER_OK {
-                        false -> BuildReceiverOutcome { status: src_res.status, receiver: empty_checked_receiver() },
+                    let source_result: SourceReceiverOutcome = source_receiver(source_machine, type_refs);
+                    match source_result.status == RECEIVER_OK {
+                        false -> BuildReceiverOutcome {
+                                status: source_result.status,
+                                receiver: empty_checked_receiver()
+                            },
                         true -> {
                             let m_lookup: FoundIndex = find_published_machine_idx(published_machines, entry_id);
                             match m_lookup.found {
@@ -516,7 +519,7 @@ public machine build_receiver(
                                     verify_accepted_entry_receiver(
                                         has_invocation_owner,
                                         invocation_scope_id,
-                                        src_res.build_symbol,
+                                        source_result.build_symbol,
                                         published_machines[m_lookup.index],
                                         source_records,
                                         structural_types,
@@ -546,8 +549,8 @@ machine verify_published_parameter(
                 parameter_access: 0u64
             },
         true -> {
-            let decl_hash: FoundIndex = identity_hash_at(identity_hashes, entry.semantic_declaration_idx);
-            match decl_hash.found && decl_hash.index == checked.declaration_identity_hash {
+            let declaration_hash: FoundIndex = identity_hash_at(identity_hashes, entry.semantic_declaration_idx);
+            match declaration_hash.found && declaration_hash.index == checked.declaration_identity_hash {
                 false ->
                     ParameterForOutcome {
                         status: RECEIVER_ERR_DECL_IDENTITY_MISMATCH,

@@ -116,11 +116,15 @@ pub(super) struct GeneratedSignature {
 
 impl GeneratedSignature {
     pub(super) fn describe(&self) -> String {
-        let parameters: Vec<_> = self.parameters.iter().map(|p| p.describe()).collect();
+        let parameters: Vec<_> = self
+            .parameters
+            .iter()
+            .map(|parameter| parameter.describe())
+            .collect();
         let result = self
             .result
             .as_ref()
-            .map_or_else(|| "void".to_string(), |r| r.describe());
+            .map_or_else(|| "void".to_string(), |result| result.describe());
         format!("({}) -> {result}", parameters.join(", "))
     }
 }
@@ -132,10 +136,10 @@ struct SplitMix64(u64);
 impl SplitMix64 {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        let mut mixed_value = self.0;
+        mixed_value = (mixed_value ^ (mixed_value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed_value = (mixed_value ^ (mixed_value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed_value ^ (mixed_value >> 31)
     }
 
     /// A uniform value in `[0, 1)`.

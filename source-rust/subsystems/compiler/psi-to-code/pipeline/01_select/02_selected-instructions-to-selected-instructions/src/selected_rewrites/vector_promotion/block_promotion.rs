@@ -131,10 +131,10 @@ pub(super) fn promote_bmi2_shifts_with_entries(
                 if let Some(new_kind) = replacement {
                     inst.kind = new_kind;
                     inst.constraint = shift_row.key;
-                    for op in &mut inst.operands {
-                        op.fixed_view = None;
-                        op.early_clobber = false;
-                        op.tied_to = None;
+                    for operand in &mut inst.operands {
+                        operand.fixed_view = None;
+                        operand.early_clobber = false;
+                        operand.tied_to = None;
                     }
                     inst.implicit_uses = (shift_row.implicit_uses).as_slice().into();
                     inst.implicit_defs = (shift_row.implicit_defs).as_slice().into();
@@ -191,19 +191,19 @@ pub(super) fn promote_avx_byte_loops_with_entries(
         environment,
         target::X86TargetFeature::Avx2,
         |block| {
-            for inst in &mut block.instructions {
-                if inst.kind == SelectedInstructionKind::CopyBytes {
-                    inst.kind = SelectedInstructionKind::VectorCopyBytes;
-                    inst.constraint = vector_copy_key;
-                    inst.implicit_uses = (vector_copy_row.implicit_uses.as_slice()).into();
-                    inst.implicit_defs = (vector_copy_row.implicit_defs.as_slice()).into();
-                    inst.clobbers = (vector_copy_row.clobbers.as_slice()).into();
-                } else if inst.kind == SelectedInstructionKind::ZeroBytes {
-                    inst.kind = SelectedInstructionKind::VectorZeroBytes;
-                    inst.constraint = vector_zero_key;
-                    inst.implicit_uses = (vector_zero_row.implicit_uses.as_slice()).into();
-                    inst.implicit_defs = (vector_zero_row.implicit_defs.as_slice()).into();
-                    inst.clobbers = (vector_zero_row.clobbers.as_slice()).into();
+            for instruction in &mut block.instructions {
+                if instruction.kind == SelectedInstructionKind::CopyBytes {
+                    instruction.kind = SelectedInstructionKind::VectorCopyBytes;
+                    instruction.constraint = vector_copy_key;
+                    instruction.implicit_uses = (vector_copy_row.implicit_uses.as_slice()).into();
+                    instruction.implicit_defs = (vector_copy_row.implicit_defs.as_slice()).into();
+                    instruction.clobbers = (vector_copy_row.clobbers.as_slice()).into();
+                } else if instruction.kind == SelectedInstructionKind::ZeroBytes {
+                    instruction.kind = SelectedInstructionKind::VectorZeroBytes;
+                    instruction.constraint = vector_zero_key;
+                    instruction.implicit_uses = (vector_zero_row.implicit_uses.as_slice()).into();
+                    instruction.implicit_defs = (vector_zero_row.implicit_defs.as_slice()).into();
+                    instruction.clobbers = (vector_zero_row.clobbers.as_slice()).into();
                 }
             }
         },
@@ -2083,7 +2083,7 @@ pub(super) fn promote_function(
     if !multi_def_fresh {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
-    let folded_addr = (op_mask & OP_ADDR_OR_MEM) != 0
+    let folded_address = (op_mask & OP_ADDR_OR_MEM) != 0
         && (address_fold_scratch.fold_load_store_addressing_modes(
             function,
             environment,
@@ -2095,7 +2095,7 @@ pub(super) fn promote_function(
             && address_cse::split_aarch64_large_address_offsets(function, environment)));
     let post_addr_mem_remap = &mut scratch.remap;
     post_addr_mem_remap.clear();
-    if folded_addr {
+    if folded_address {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
     }
     let folded_mem_alu = is_x86_64
@@ -2130,7 +2130,7 @@ pub(super) fn promote_function(
             ) || function.virtual_registers.is_empty()
             {
                 (false, false)
-            } else if !(mutated || folded_addr || folded_mem_alu || dirty_for_machine) {
+            } else if !(mutated || folded_address || folded_mem_alu || dirty_for_machine) {
                 let has_pure = (op_mask & OP_AEGRAPH_PURE) != 0;
                 (
                     has_pure || (is_x86_64 && (op_mask & OP_AEGRAPH_BITWISE_ROOT) != 0),
@@ -2169,7 +2169,7 @@ pub(super) fn promote_function(
     };
     let aeg_changed = if should_run_aegraph {
         // Diamond conversion changes the CFG and invalidates block proofs.
-        if !machine_fresh || cfg_mutated || folded_addr || folded_mem_alu || dirty_for_machine {
+        if !machine_fresh || cfg_mutated || folded_address || folded_mem_alu || dirty_for_machine {
             if initial_has_probe {
                 machine.refresh(function);
             } else {
@@ -2234,14 +2234,15 @@ pub(super) fn promote_function(
     if mul_reduced || shift_fused || range_folded {
         op_mask = scan_function_op_mask(function);
     }
-    let cse_addr = (op_mask & OP_ADDR_CSE) != 0
+    let cse_address = (op_mask & OP_ADDR_CSE) != 0
         && address_cse::cse_same_block_address_offsets_and_immediates_with_scratch(
             function,
             publication,
             address_cse_scratch,
         );
-    let mut post_fold = folded_addr | folded_mem_alu | elided_ext_pre | strength_reduced | cse_addr;
-    let mut multi_def_post_cse = if cse_addr || strength_reduced {
+    let mut post_fold =
+        folded_address | folded_mem_alu | elided_ext_pre | strength_reduced | cse_address;
+    let mut multi_def_post_cse = if cse_address || strength_reduced {
         slot_analysis::collect_multi_def_vregs_into(function, multi_def_scratch, multi_def_vregs);
         post_fold |= address_fold_scratch.fold_load_store_addressing_modes(
             function,
@@ -2265,7 +2266,8 @@ pub(super) fn promote_function(
             paired_any = true;
         }
     }
-    let elided_ext_post = if mul_reduced || shift_fused || range_folded || cse_addr || paired_any {
+    let elided_ext_post = if mul_reduced || shift_fused || range_folded || cse_address || paired_any
+    {
         if paired_any || !multi_def_post_cse {
             slot_analysis::collect_multi_def_vregs_into(
                 function,
@@ -2322,7 +2324,7 @@ pub(super) fn promote_function(
             compaction_scratch,
         );
         let mut post_addr_if_converted = false;
-        if folded_addr && function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
+        if folded_address && function.blocks.len() >= 3 && (op_mask & OP_COND_BRANCH) != 0 {
             for _ in 0..6 {
                 if !if_convert::if_convert_diamonds_in(
                     function,

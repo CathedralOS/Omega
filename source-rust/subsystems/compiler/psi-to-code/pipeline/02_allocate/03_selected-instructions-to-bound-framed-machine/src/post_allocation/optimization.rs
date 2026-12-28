@@ -378,12 +378,12 @@ fn rewrite_declared_forms_for_candidates(
             ref alternatives,
         } = *candidate;
         let sel_block = &selected.blocks[block_index];
-        let sel_inst = if index < sel_block.instructions.len() {
+        let sel_instruction = if index < sel_block.instructions.len() {
             &sel_block.instructions[index]
         } else {
             selected_instructions::terminator_instruction(&sel_block.terminator)
         };
-        if !admits(sel_inst.kind) {
+        if !admits(sel_instruction.kind) {
             continue;
         }
         let function = rows.current_function();
@@ -394,7 +394,7 @@ fn rewrite_declared_forms_for_candidates(
             PostAllocationMachineOptimizationError::MissingDeclaredForm {
                 optimization,
                 function: function_index,
-                instruction: sel_inst.id.0,
+                instruction: sel_instruction.id.0,
             },
         )?;
         let instruction = function.blocks.at(block_index).instructions.at(index);
@@ -658,19 +658,19 @@ impl UnitLivenessTable {
         let mut worklist: Vec<u32> = Vec::new();
         let mut has_transparent = false;
         let mut cursor = 0_usize;
-        for (block_idx, block) in function.blocks.iter().enumerate() {
+        for (block_index, block) in function.blocks.iter().enumerate() {
             suffix_offsets.push(cursor as u32);
-            let len = block.instructions.len();
+            let instruction_count = block.instructions.len();
             let block_eff = fill_block_and_suffix_effects(
                 block.instructions,
                 units,
-                &mut suffix_effects[cursor..cursor + len],
+                &mut suffix_effects[cursor..cursor + instruction_count],
             );
-            cursor += len;
+            cursor += instruction_count;
             match block_eff {
                 BlockEffect::Reads => {
-                    live_in[block_idx] = true;
-                    worklist.push(block_idx as u32);
+                    live_in[block_index] = true;
+                    worklist.push(block_index as u32);
                 }
                 BlockEffect::Transparent => {
                     has_transparent = true;
@@ -683,9 +683,9 @@ impl UnitLivenessTable {
         if has_transparent && !worklist.is_empty() {
             // Flat CSR of transparent predecessors: reuse `pred_counts` as write cursor.
             let mut pred_counts = vec![0_u32; block_count];
-            for (block_idx, &effect) in effects.iter().enumerate() {
+            for (block_index, &effect) in effects.iter().enumerate() {
                 if effect == BlockEffect::Transparent
-                    && let Some(succs) = successors.get(block_idx)
+                    && let Some(succs) = successors.get(block_index)
                 {
                     for &succ in succs {
                         if let Some(count) = pred_counts.get_mut(succ as usize) {
@@ -704,13 +704,13 @@ impl UnitLivenessTable {
             if total_preds > 0 {
                 let mut pred_blocks = vec![0_u32; total_preds as usize];
                 pred_counts.copy_from_slice(&pred_offsets[..block_count]);
-                for (block_idx, &effect) in effects.iter().enumerate() {
+                for (block_index, &effect) in effects.iter().enumerate() {
                     if effect == BlockEffect::Transparent
-                        && let Some(succs) = successors.get(block_idx)
+                        && let Some(succs) = successors.get(block_index)
                     {
                         for &succ in succs {
                             if let Some(slot) = pred_counts.get_mut(succ as usize) {
-                                pred_blocks[*slot as usize] = block_idx as u32;
+                                pred_blocks[*slot as usize] = block_index as u32;
                                 *slot += 1;
                             }
                         }
@@ -1251,15 +1251,15 @@ mod tests {
 
     #[test]
     fn frame_address_does_not_kill_live_condition_flags() {
-        let mut frame_addr = instruction(2, &[], &[]);
-        frame_addr.unit_clobbers = vec![FLAGS].into();
-        let mut alt = (*frame_addr.alternative).clone();
+        let mut frame_address = instruction(2, &[], &[]);
+        frame_address.unit_clobbers = vec![FLAGS].into();
+        let mut alt = (*frame_address.alternative).clone();
         alt.key.family = selected_instructions::MachineAlternativeFamily::FrameAddress;
-        frame_addr.alternative = std::sync::Arc::new(alt);
+        frame_address.alternative = std::sync::Arc::new(alt);
         let (function, rows) = roster(vec![(
             vec![
                 instruction(1, &[], &[]),
-                frame_addr,
+                frame_address,
                 instruction(3, &[FLAGS], &[]),
             ],
             vec![

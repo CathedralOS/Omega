@@ -202,10 +202,13 @@ struct Saved {
 }
 
 impl Saved {
-    fn publish(name: &str, main: &str, build: &str) -> Self {
+    fn publish(name: &str, main_source: &str, build: &str) -> Self {
         let project = stage(
             name,
-            &[("source/main.omg", main), ("source/build.omg", build)],
+            &[
+                ("source/main.omg", main_source),
+                ("source/build.omg", build),
+            ],
         );
         let source = project.path().join("source");
         let emitted = omega(

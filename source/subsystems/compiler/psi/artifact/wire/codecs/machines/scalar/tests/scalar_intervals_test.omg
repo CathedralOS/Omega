@@ -1,4 +1,4 @@
-use codecs/structural/structural_operation_encode.omg as ops;
+use codecs/structural/structural_operation_encode.omg;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 
@@ -105,12 +105,12 @@ public machine test_divisibility_survives_exact_arithmetic_and_joins()
     let input: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 1, hi: 4095, ty: ty, .. };
     let six: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 6, hi: 6, ty: ty, .. };
     let four: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 4, hi: 4, ty: ty, .. };
-    let product: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_MULTIPLY, 0, input, six, ty);
-    let sum: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_ADD, 0, product, four, ty);
-    let narrowed: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_INTEGER_EXACT_CAST, 0, sum, four, small);
+    let product: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_MULTIPLY, 0, input, six, ty);
+    let sum: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_ADD, 0, product, four, ty);
+    let narrowed: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_INTEGER_EXACT_CAST, 0, sum, four, small);
     let two: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 2, hi: 2, ty: small, .. };
-    let modulo: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, narrowed, two, small);
-    let unknown: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, sum, four, ty);
+    let modulo: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER, 0, narrowed, two, small);
+    let unknown: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER, 0, sum, four, ty);
     match |ranges|::common_factor(product, four) == 2 && modulo.valid && modulo.lo == 0 && modulo.hi == 0 && unknown.valid && unknown.hi == 3 {
         true -> {},
         false -> {
@@ -127,9 +127,9 @@ public machine test_signed_remainder_keeps_the_dividend_sign()
     let mixed: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -110, hi: 100, ty: carrier, .. };
     let negative: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -80, hi: -1, ty: carrier, .. };
     let divisor: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 100, hi: 101, ty: carrier, .. };
-    let crossing: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, mixed, divisor, carrier);
-    let below: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, negative, divisor, carrier);
-    let unproved: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, negative, mixed, carrier);
+    let crossing: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER, 0, mixed, divisor, carrier);
+    let below: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER, 0, negative, divisor, carrier);
+    let unproved: |ranges|::ScalarInterval = |ranges|::structural(|structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER, 0, negative, mixed, carrier);
     transition crossing.valid && crossing.lo == -100 && crossing.hi == 100 && below.valid && below.lo == -80 && below.hi == 0 && unproved.lo < -100
             && unproved.hi > 100 {
         true -> {},

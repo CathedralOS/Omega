@@ -158,19 +158,19 @@ machine find_next_edge(
 machine pop_scc_loop(
     root: u32,
     tarjan_stack: @[u32],
-    tarjan_len: u64,
+    tarjan_length: u64,
     on_stack: @mutable [bool8],
-    scc_buf: @mutable [u32],
-    scc_len: u64
+    scc_buffer: @mutable [u32],
+    scc_length: u64
 ) -> u64
-    requires tarjan_len <= tarjan_stack.length && scc_len <= scc_buf.length
-    ensures result <= tarjan_len
-    terminates by tarjan_len
+    requires tarjan_length <= tarjan_stack.length && scc_length <= scc_buffer.length
+    ensures result <= tarjan_length
+    terminates by tarjan_length
 {
-    let outcome: u64 = match tarjan_len > 0u64 {
+    let outcome: u64 = match tarjan_length > 0u64 {
         true -> {
-            let next_len: u64 = tarjan_len - 1u64;
-            let width: u32 = tarjan_stack[next_len];
+            let next_length: u64 = tarjan_length - 1u64;
+            let width: u32 = tarjan_stack[next_length];
             let w64: u64 = width as u64;
             match w64 < on_stack.length {
                 true -> {
@@ -178,18 +178,18 @@ machine pop_scc_loop(
                 },
                 false -> {}
             };
-            match scc_len < scc_buf.length {
+            match scc_length < scc_buffer.length {
                 true -> {
-                    scc_buf[scc_len] = width;
+                    scc_buffer[scc_length] = width;
                     match width == root {
-                        true -> next_len,
-                        false -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len + 1u64)
+                        true -> next_length,
+                        false -> pop_scc_loop(root, tarjan_stack, next_length, on_stack, scc_buffer, scc_length + 1u64)
                     }
                 },
                 false ->
                     match width == root {
-                        true -> next_len,
-                        false -> pop_scc_loop(root, tarjan_stack, next_len, on_stack, scc_buf, scc_len)
+                        true -> next_length,
+                        false -> pop_scc_loop(root, tarjan_stack, next_length, on_stack, scc_buffer, scc_length)
                     }
             }
         },
@@ -289,31 +289,31 @@ machine sort_u32_slice_heapsort(
 }
 
 machine emit_cycle_scc_loop(
-    scc_buf: @[u32],
-    scc_len: u64,
+    scc_buffer: @[u32],
+    scc_length: u64,
     entry_index: u64,
-    out: @mutable [CallGraphOrderEntry],
-    out_len: u64
+    output: @mutable [CallGraphOrderEntry],
+    output_length: u64
 ) -> u64
-    requires scc_len <= scc_buf.length && entry_index <= scc_len && out_len <= out.length
-    ensures result <= out.length
-    terminates by scc_len - entry_index
+    requires scc_length <= scc_buffer.length && entry_index <= scc_length && output_length <= output.length
+    ensures result <= output.length
+    terminates by scc_length - entry_index
 {
-    let outcome: u64 = match entry_index < scc_len {
+    let outcome: u64 = match entry_index < scc_length {
         true -> {
-            match out_len < out.length {
+            match output_length < output.length {
                 true -> {
-                    out[out_len] = CallGraphOrderEntry {
-                        index: scc_buf[entry_index],
+                    output[output_length] = CallGraphOrderEntry {
+                        index: scc_buffer[entry_index],
                         ipra_eligible: false,
                         preserve_arg_regs: false
                     };
-                    emit_cycle_scc_loop(scc_buf, scc_len, entry_index + 1u64, out, out_len + 1u64)
+                    emit_cycle_scc_loop(scc_buffer, scc_length, entry_index + 1u64, output, output_length + 1u64)
                 },
-                false -> out_len
+                false -> output_length
             }
         },
-        false -> out_len
+        false -> output_length
     };
     outcome
 }
@@ -329,12 +329,12 @@ machine tarjan_dfs_loop(
     on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u32],
     call_stack: @mutable [TarjanFrame],
-    scc_buf: @mutable [u32],
-    out: @mutable [CallGraphOrderEntry],
+    scc_buffer: @mutable [u32],
+    output: @mutable [CallGraphOrderEntry],
     next_index: @mutable u32,
-    tarjan_len: u64,
-    call_len: u64,
-    out_len: u64,
+    tarjan_length: u64,
+    call_length: u64,
+    output_length: u64,
     budget: u64
 ) -> u64
     requires node_count <= functions.length
@@ -343,18 +343,18 @@ machine tarjan_dfs_loop(
         && node_count <= indices.length
         && node_count <= lowlink.length
         && node_count <= on_stack.length
-        && tarjan_len <= tarjan_stack.length
-        && call_len <= call_stack.length
-        && out_len <= out.length
-    ensures result <= out.length
+        && tarjan_length <= tarjan_stack.length
+        && call_length <= call_stack.length
+        && output_length <= output.length
+    ensures result <= output.length
     terminates by budget
 {
-    let outcome: u64 = match budget > 0u64 && call_len > 0u64 {
+    let outcome: u64 = match budget > 0u64 && call_length > 0u64 {
         true -> {
-            let top_idx: u64 = call_len - 1u64;
-            let frame: TarjanFrame = call_stack[top_idx];
+            let top_index: u64 = call_length - 1u64;
+            let frame: TarjanFrame = call_stack[top_index];
             let unit_value: u32 = frame.node;
-            let u64_idx: u64 = unit_value as u64;
+            let u64_index: u64 = unit_value as u64;
             let scan_start: u64 = match frame.edge_scan <= edges.length {
                 true -> frame.edge_scan,
                 false -> edges.length
@@ -364,20 +364,20 @@ machine tarjan_dfs_loop(
                 true -> {
                     let value: u32 = edges[found].callee;
                     let v64: u64 = value as u64;
-                    call_stack[top_idx] = TarjanFrame { node: unit_value, edge_scan: found + 1u64 };
+                    call_stack[top_index] = TarjanFrame { node: unit_value, edge_scan: found + 1u64 };
                     match v64 < node_count && v64 < indices.length && v64 < lowlink.length && v64 < on_stack.length {
                         true -> {
                             match indices[v64] == UNVISITED {
                                 true -> {
                                     let ni: u32 = $next_index;
-                                    match tarjan_len < tarjan_stack.length && call_len < call_stack.length && ni < 4294967294u32 {
+                                    match tarjan_length < tarjan_stack.length && call_length < call_stack.length && ni < 4294967294u32 {
                                         true -> {
                                             indices[v64] = ni;
                                             lowlink[v64] = ni;
                                             $next_index = ni + 1u32;
-                                            tarjan_stack[tarjan_len] = value;
+                                            tarjan_stack[tarjan_length] = value;
                                             on_stack[v64] = true;
-                                            call_stack[call_len] = TarjanFrame { node: value, edge_scan: 0u64 };
+                                            call_stack[call_length] = TarjanFrame { node: value, edge_scan: 0u64 };
                                             tarjan_dfs_loop(
                                                 node_count,
                                                 edges,
@@ -389,25 +389,25 @@ machine tarjan_dfs_loop(
                                                 on_stack,
                                                 tarjan_stack,
                                                 call_stack,
-                                                scc_buf,
-                                                out,
+                                                scc_buffer,
+                                                output,
                                                 next_index,
-                                                tarjan_len + 1u64,
-                                                call_len + 1u64,
-                                                out_len,
+                                                tarjan_length + 1u64,
+                                                call_length + 1u64,
+                                                output_length,
                                                 budget - 1u64
                                             )
                                         },
-                                        false -> out_len
+                                        false -> output_length
                                     }
                                 },
                                 false -> {
-                                    match on_stack[v64] && u64_idx < lowlink.length {
+                                    match on_stack[v64] && u64_index < lowlink.length {
                                         true -> {
                                             let iv: u32 = indices[v64];
-                                            match iv < lowlink[u64_idx] {
+                                            match iv < lowlink[u64_index] {
                                                 true -> {
-                                                    lowlink[u64_idx] = iv;
+                                                    lowlink[u64_index] = iv;
                                                 },
                                                 false -> {}
                                             }
@@ -425,12 +425,12 @@ machine tarjan_dfs_loop(
                                         on_stack,
                                         tarjan_stack,
                                         call_stack,
-                                        scc_buf,
-                                        out,
+                                        scc_buffer,
+                                        output,
                                         next_index,
-                                        tarjan_len,
-                                        call_len,
-                                        out_len,
+                                        tarjan_length,
+                                        call_length,
+                                        output_length,
                                         budget - 1u64
                                     )
                                 }
@@ -448,24 +448,24 @@ machine tarjan_dfs_loop(
                                 on_stack,
                                 tarjan_stack,
                                 call_stack,
-                                scc_buf,
-                                out,
+                                scc_buffer,
+                                output,
                                 next_index,
-                                tarjan_len,
-                                call_len,
-                                out_len,
+                                tarjan_length,
+                                call_length,
+                                output_length,
                                 budget - 1u64
                             )
                     }
                 },
                 false -> {
-                    let next_call_len: u64 = top_idx;
-                    match next_call_len > 0u64 && u64_idx < node_count {
+                    let next_call_length: u64 = top_index;
+                    match next_call_length > 0u64 && u64_index < node_count {
                         true -> {
-                            let parent: u64 = call_stack[next_call_len - 1u64].node as u64;
+                            let parent: u64 = call_stack[next_call_length - 1u64].node as u64;
                             match parent < node_count {
                                 true -> {
-                                    let lu: u32 = lowlink[u64_idx];
+                                    let lu: u32 = lowlink[u64_index];
                                     match lu < lowlink[parent] {
                                         true -> {
                                             lowlink[parent] = lu;
@@ -478,20 +478,20 @@ machine tarjan_dfs_loop(
                         },
                         false -> {}
                     };
-                    match u64_idx < node_count && lowlink[u64_idx] == indices[u64_idx] {
+                    match u64_index < node_count && lowlink[u64_index] == indices[u64_index] {
                         true -> {
-                            let new_tarjan_len: u64 = pop_scc_loop(unit_value, tarjan_stack, tarjan_len, on_stack, scc_buf, 0u64);
-                            let scc_count: u64 = tarjan_len - new_tarjan_len;
+                            let new_tarjan_length: u64 = pop_scc_loop(unit_value, tarjan_stack, tarjan_length, on_stack, scc_buffer, 0u64);
+                            let scc_count: u64 = tarjan_length - new_tarjan_length;
                             match scc_count == 1u64 {
                                 true -> {
-                                    match out_len < out.length {
+                                    match output_length < output.length {
                                         true -> {
-                                            let eligible: bool8 = !has_self_loop[u64_idx] && !functions[u64_idx].is_hw_entry;
-                                            out[out_len] = CallGraphOrderEntry {
+                                            let eligible: bool8 = !has_self_loop[u64_index] && !functions[u64_index].is_hw_entry;
+                                            output[output_length] = CallGraphOrderEntry {
                                                 index: unit_value,
                                                 ipra_eligible: eligible,
-                                                preserve_arg_regs: eligible && has_direct_caller[u64_idx] && !functions[u64_idx].has_any_call
-                                                    && functions[u64_idx].virtual_register_count <= 16u64
+                                                preserve_arg_regs: eligible && has_direct_caller[u64_index] && !functions[u64_index].has_any_call
+                                                    && functions[u64_index].virtual_register_count <= 16u64
                                             };
                                             tarjan_dfs_loop(
                                                 node_count,
@@ -504,23 +504,23 @@ machine tarjan_dfs_loop(
                                                 on_stack,
                                                 tarjan_stack,
                                                 call_stack,
-                                                scc_buf,
-                                                out,
+                                                scc_buffer,
+                                                output,
                                                 next_index,
-                                                new_tarjan_len,
-                                                next_call_len,
-                                                out_len + 1u64,
+                                                new_tarjan_length,
+                                                next_call_length,
+                                                output_length + 1u64,
                                                 budget - 1u64
                                             )
                                         },
-                                        false -> out_len
+                                        false -> output_length
                                     }
                                 },
                                 false -> {
-                                    match scc_count <= scc_buf.length {
+                                    match scc_count <= scc_buffer.length {
                                         true -> {
-                                            sort_u32_slice_heapsort(scc_buf, scc_count);
-                                            let next_out_len: u64 = emit_cycle_scc_loop(scc_buf, scc_count, 0u64, out, out_len);
+                                            sort_u32_slice_heapsort(scc_buffer, scc_count);
+                                            let next_output_length: u64 = emit_cycle_scc_loop(scc_buffer, scc_count, 0u64, output, output_length);
                                             tarjan_dfs_loop(
                                                 node_count,
                                                 edges,
@@ -532,16 +532,16 @@ machine tarjan_dfs_loop(
                                                 on_stack,
                                                 tarjan_stack,
                                                 call_stack,
-                                                scc_buf,
-                                                out,
+                                                scc_buffer,
+                                                output,
                                                 next_index,
-                                                new_tarjan_len,
-                                                next_call_len,
-                                                next_out_len,
+                                                new_tarjan_length,
+                                                next_call_length,
+                                                next_output_length,
                                                 budget - 1u64
                                             )
                                         },
-                                        false -> out_len
+                                        false -> output_length
                                     }
                                 }
                             }
@@ -558,19 +558,19 @@ machine tarjan_dfs_loop(
                                 on_stack,
                                 tarjan_stack,
                                 call_stack,
-                                scc_buf,
-                                out,
+                                scc_buffer,
+                                output,
                                 next_index,
-                                tarjan_len,
-                                next_call_len,
-                                out_len,
+                                tarjan_length,
+                                next_call_length,
+                                output_length,
                                 budget - 1u64
                             )
                     }
                 }
             }
         },
-        false -> out_len
+        false -> output_length
     };
     outcome
 }
@@ -587,9 +587,9 @@ machine tarjan_roots_loop(
     on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u32],
     call_stack: @mutable [TarjanFrame],
-    scc_buf: @mutable [u32],
-    out: @mutable [CallGraphOrderEntry],
-    out_len: u64,
+    scc_buffer: @mutable [u32],
+    output: @mutable [CallGraphOrderEntry],
+    output_length: u64,
     next_index: @mutable u32
 ) -> u64
     requires start <= node_count
@@ -599,8 +599,8 @@ machine tarjan_roots_loop(
         && node_count <= indices.length
         && node_count <= lowlink.length
         && node_count <= on_stack.length
-        && out_len <= out.length
-    ensures result <= out.length
+        && output_length <= output.length
+    ensures result <= output.length
     terminates by node_count - start
 {
     let outcome: u64 = match start < node_count {
@@ -618,7 +618,7 @@ machine tarjan_roots_loop(
                         true -> edges.length + 2u64 * node_count + 2u64,
                         false -> 3145730u64
                     };
-                    let next_out: u64 = tarjan_dfs_loop(
+                    let next_output: u64 = tarjan_dfs_loop(
                         node_count,
                         edges,
                         functions,
@@ -629,12 +629,12 @@ machine tarjan_roots_loop(
                         on_stack,
                         tarjan_stack,
                         call_stack,
-                        scc_buf,
-                        out,
+                        scc_buffer,
+                        output,
                         next_index,
                         1u64,
                         1u64,
-                        out_len,
+                        output_length,
                         dfs_budget
                     );
                     tarjan_roots_loop(
@@ -649,9 +649,9 @@ machine tarjan_roots_loop(
                         on_stack,
                         tarjan_stack,
                         call_stack,
-                        scc_buf,
-                        out,
-                        next_out,
+                        scc_buffer,
+                        output,
+                        next_output,
                         next_index
                     )
                 },
@@ -668,14 +668,14 @@ machine tarjan_roots_loop(
                         on_stack,
                         tarjan_stack,
                         call_stack,
-                        scc_buf,
-                        out,
-                        out_len,
+                        scc_buffer,
+                        output,
+                        output_length,
                         next_index
                     )
             }
         },
-        false -> out_len
+        false -> output_length
     };
     outcome
 }
@@ -816,7 +816,7 @@ public data CalleeClobberRow [copy] {
 machine callee_table_strictly_increasing(
     table: @[CalleeClobberRow],
     index: u64,
-    prev_id: u32
+    previous_id: u32
 ) -> bool8
     requires index <= table.length
     terminates by table.length - index
@@ -825,7 +825,7 @@ machine callee_table_strictly_increasing(
         false -> true,
         true -> {
             let id: u32 = table[index].callee_id;
-            match index == 0u64 || id > prev_id {
+            match index == 0u64 || id > previous_id {
                 true -> callee_table_strictly_increasing(table, index + 1u64, id),
                 false -> false
             }
@@ -850,22 +850,22 @@ machine lookup_sorted_callee_clobbers(
     machine binary_search(
         table: @[CalleeClobberRow],
         callee_id: u32,
-        lo: u64,
-        hi: u64
+        lower_bound: u64,
+        upper_bound: u64
     ) -> u64
-        requires lo <= hi && hi <= table.length
+        requires lower_bound <= upper_bound && upper_bound <= table.length
         ensures result <= table.length
-        terminates by hi - lo
+        terminates by upper_bound - lower_bound
     {
-        let outcome: u64 = match lo < hi {
+        let outcome: u64 = match lower_bound < upper_bound {
             false -> table.length,
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let mid_id: u32 = table[mid].callee_id;
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                let mid_id: u32 = table[midpoint].callee_id;
                 match {
-                    mid_id == callee_id -> mid,
-                    mid_id < callee_id -> binary_search(table, callee_id, mid + 1u64, hi),
-                    _ -> binary_search(table, callee_id, lo, mid)
+                    mid_id == callee_id -> midpoint,
+                    mid_id < callee_id -> binary_search(table, callee_id, midpoint + 1u64, upper_bound),
+                    _ -> binary_search(table, callee_id, lower_bound, midpoint)
                 }
             }
         };
@@ -915,34 +915,34 @@ machine lookup_unique_callee_clobbers(
 }
 
 machine accumulate_inst_clobbers_loop(
-    insts: @[InstClobberDesc],
+    instructions: @[InstClobberDesc],
     index: u64,
     callee_table: @[CalleeClobberRow],
     sorted_unique: bool8,
     allocatable_units: UnitMask128,
     accumulator: UnitMask128
 ) -> UnitMask128
-    requires index <= insts.length
-    terminates by insts.length - index
+    requires index <= instructions.length
+    terminates by instructions.length - index
 {
-    let outcome: UnitMask128 = match index < insts.length {
+    let outcome: UnitMask128 = match index < instructions.length {
         true -> {
-            let inst: InstClobberDesc = insts[index];
-            let base: UnitMask128 = unit_mask_union(accumulator, unit_mask_union(inst.operand_write_units, inst.implicit_def_units));
-            let with_clobbers: UnitMask128 = match inst.direct_callee != NO_CALLEE {
+            let instruction: InstClobberDesc = instructions[index];
+            let base: UnitMask128 = unit_mask_union(accumulator, unit_mask_union(instruction.operand_write_units, instruction.implicit_def_units));
+            let with_clobbers: UnitMask128 = match instruction.direct_callee != NO_CALLEE {
                 true -> {
-                    let position: u64 = lookup_unique_callee_clobbers(callee_table, sorted_unique, inst.direct_callee);
+                    let position: u64 = lookup_unique_callee_clobbers(callee_table, sorted_unique, instruction.direct_callee);
                     match position < callee_table.length {
                         true -> {
-                            let non_alloc: UnitMask128 = unit_mask_subtract(inst.raw_clobber_units, allocatable_units);
+                            let non_alloc: UnitMask128 = unit_mask_subtract(instruction.raw_clobber_units, allocatable_units);
                             unit_mask_union(base, unit_mask_union(callee_table[position].clobbers, non_alloc))
                         },
-                        false -> unit_mask_union(base, inst.raw_clobber_units)
+                        false -> unit_mask_union(base, instruction.raw_clobber_units)
                     }
                 },
-                false -> unit_mask_union(base, inst.raw_clobber_units)
+                false -> unit_mask_union(base, instruction.raw_clobber_units)
             };
-            accumulate_inst_clobbers_loop(insts, index + 1u64, callee_table, sorted_unique, allocatable_units, with_clobbers)
+            accumulate_inst_clobbers_loop(instructions, index + 1u64, callee_table, sorted_unique, allocatable_units, with_clobbers)
         },
         false -> accumulator
     };
@@ -1006,11 +1006,11 @@ machine filter_views_loop(
     blocked: UnitMask128,
     is_write: bool8,
     index: u64,
-    out: @mutable [u16],
+    output_words: @mutable [u16],
     written: u64
 ) -> FilterViewsResult
-    requires index <= base_views.length && written <= out.length
-    ensures result.count <= out.length
+    requires index <= base_views.length && written <= output_words.length
+    ensures result.count <= output_words.length
     terminates by base_views.length - index
 {
     let outcome: FilterViewsResult = match index < base_views.length {
@@ -1020,15 +1020,15 @@ machine filter_views_loop(
             let write_ok: bool8 = !is_write || unit_mask_disjoint(value.write_units, blocked);
             match read_ok && write_ok {
                 true -> {
-                    match written < out.length {
+                    match written < output_words.length {
                         true -> {
-                            out[written] = value.view_id;
-                            filter_views_loop(base_views, blocked, is_write, index + 1u64, out, written + 1u64)
+                            output_words[written] = value.view_id;
+                            filter_views_loop(base_views, blocked, is_write, index + 1u64, output_words, written + 1u64)
                         },
                         false -> FilterViewsResult { ok: false, count: 0u64 }
                     }
                 },
-                false -> filter_views_loop(base_views, blocked, is_write, index + 1u64, out, written)
+                false -> filter_views_loop(base_views, blocked, is_write, index + 1u64, output_words, written)
             }
         },
         false -> FilterViewsResult { ok: true, count: written }
@@ -1039,16 +1039,16 @@ machine filter_views_loop(
 machine copy_u16_slice_loop(
     source: @[u16],
     index: u64,
-    out: @mutable [u16]
+    output_words: @mutable [u16]
 ) -> u64
-    requires index <= source.length && source.length <= out.length
-    ensures result <= out.length
+    requires index <= source.length && source.length <= output_words.length
+    ensures result <= output_words.length
     terminates by source.length - index
 {
     let outcome: u64 = match index < source.length {
         true -> {
-            out[index] = source[index];
-            copy_u16_slice_loop(source, index + 1u64, out)
+            output_words[index] = source[index];
+            copy_u16_slice_loop(source, index + 1u64, output_words)
         },
         false -> index
     };
@@ -1160,14 +1160,14 @@ public machine build_call_graph_csr(
             false -> total_edges,
             true -> {
                 let edge: CallEdge = edges[edge_index];
-                let caller_idx: u64 = edge.caller as u64;
-                let callee_idx: u64 = edge.callee as u64;
-                match caller_idx < node_count && callee_idx < node_count && caller_idx != callee_idx {
+                let caller_index: u64 = edge.caller as u64;
+                let callee_index: u64 = edge.callee as u64;
+                match caller_index < node_count && callee_index < node_count && caller_index != callee_index {
                     false -> count_non_self_edges(node_count, edges, counts, edge_index + 1u64, total_edges),
                     true -> {
-                        match counts[caller_idx] < 1048576u64 {
+                        match counts[caller_index] < 1048576u64 {
                             true -> {
-                                counts[caller_idx] = counts[caller_idx] + 1u64;
+                                counts[caller_index] = counts[caller_index] + 1u64;
                             },
                             false -> {}
                         };
@@ -1220,16 +1220,16 @@ public machine build_call_graph_csr(
             false -> {},
             true -> {
                 let edge: CallEdge = edges[edge_index];
-                let caller_idx: u64 = edge.caller as u64;
-                let callee_idx: u64 = edge.callee as u64;
-                match caller_idx < node_count && callee_idx < node_count && caller_idx != callee_idx {
+                let caller_index: u64 = edge.caller as u64;
+                let callee_index: u64 = edge.callee as u64;
+                match caller_index < node_count && callee_index < node_count && caller_index != callee_index {
                     false -> {},
                     true -> {
-                        let write_slot: u64 = cursors[caller_idx];
+                        let write_slot: u64 = cursors[caller_index];
                         match write_slot < adj_targets.length {
                             true -> {
                                 adj_targets[write_slot] = edge.callee;
-                                cursors[caller_idx] = write_slot + 1u64;
+                                cursors[caller_index] = write_slot + 1u64;
                             },
                             false -> {}
                         };
@@ -1267,8 +1267,8 @@ public machine compute_csr_sccs_with_scratch(
         false -> false,
         true -> {
             mutable next_index: u32 = 0u32;
-            mutable tarjan_len: u64 = 0u64;
-            mutable frame_len: u64 = 0u64;
+            mutable tarjan_length: u64 = 0u64;
+            mutable frame_length: u64 = 0u64;
             init_u32_unvisited(indices, node_count, 0u64);
             init_bool_false(on_stack, node_count, 0u64);
             let step_budget: u64 = node_count * 2u64 + adj_targets.length + 1u64;
@@ -1284,8 +1284,8 @@ public machine compute_csr_sccs_with_scratch(
                 tarjan_stack,
                 frames,
                 @mutable next_index,
-                @mutable tarjan_len,
-                @mutable frame_len,
+                @mutable tarjan_length,
+                @mutable frame_length,
                 component_root,
                 component_size
             );
@@ -1303,17 +1303,17 @@ public machine compute_csr_sccs_with_scratch(
     machine csr_offsets_valid(
         count: u64,
         offsets: @[u64],
-        target_len: u64,
+        target_length: u64,
         index: u64
     ) -> bool8
         requires count < offsets.length && index <= count
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
-            false -> offsets[count] <= target_len,
+            false -> offsets[count] <= target_length,
             true ->
-                match offsets[index] <= offsets[index + 1u64] && offsets[index + 1u64] <= target_len {
-                    true -> csr_offsets_valid(count, offsets, target_len, index + 1u64),
+                match offsets[index] <= offsets[index + 1u64] && offsets[index + 1u64] <= target_length {
+                    true -> csr_offsets_valid(count, offsets, target_length, index + 1u64),
                     false -> false
                 }
         };
@@ -1359,7 +1359,7 @@ public machine compute_csr_sccs_with_scratch(
     }
 
     machine enter_node(
-        node_idx: u64,
+        node_index: u64,
         adj_offsets: @[u64],
         indices: @mutable [u32],
         lowlink: @mutable [u32],
@@ -1367,28 +1367,28 @@ public machine compute_csr_sccs_with_scratch(
         tarjan_stack: @mutable [u32],
         frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
-        tarjan_len: @mutable u64,
-        frame_len: @mutable u64
+        tarjan_length: @mutable u64,
+        frame_length: @mutable u64
     ) -> bool8
-        requires node_idx <= 4294967294u64
-            && node_idx < adj_offsets.length
-            && node_idx < indices.length
-            && node_idx < lowlink.length
-            && node_idx < on_stack.length
+        requires node_index <= 4294967294u64
+            && node_index < adj_offsets.length
+            && node_index < indices.length
+            && node_index < lowlink.length
+            && node_index < on_stack.length
     {
-        let top: u64 = $tarjan_len;
-        let ftop: u64 = $frame_len;
+        let top: u64 = $tarjan_length;
+        let ftop: u64 = $frame_length;
         let stamp: u32 = $next_index;
         let outcome: bool8 = match top < tarjan_stack.length && ftop < frames.length && stamp < 4294967294u32 {
             true -> {
                 $next_index = stamp + 1u32;
-                indices[node_idx] = stamp;
-                lowlink[node_idx] = stamp;
-                on_stack[node_idx] = true;
-                tarjan_stack[top] = node_idx as u32;
-                $tarjan_len = top + 1u64;
-                frames[ftop] = TarjanFrame { node: node_idx as u32, edge_scan: adj_offsets[node_idx] };
-                $frame_len = ftop + 1u64;
+                indices[node_index] = stamp;
+                lowlink[node_index] = stamp;
+                on_stack[node_index] = true;
+                tarjan_stack[top] = node_index as u32;
+                $tarjan_length = top + 1u64;
+                frames[ftop] = TarjanFrame { node: node_index as u32, edge_scan: adj_offsets[node_index] };
+                $frame_length = ftop + 1u64;
                 true
             },
             false -> false
@@ -1400,7 +1400,7 @@ public machine compute_csr_sccs_with_scratch(
         root: u32,
         node_count: u64,
         tarjan_stack: @[u32],
-        tarjan_len: @mutable u64,
+        tarjan_length: @mutable u64,
         on_stack: @mutable [bool8],
         component_root: @mutable [u32],
         component_size: @mutable [u32],
@@ -1409,25 +1409,25 @@ public machine compute_csr_sccs_with_scratch(
         requires node_count <= on_stack.length && node_count <= component_root.length && node_count <= component_size.length
         terminates by remaining
     {
-        let depth: u64 = $tarjan_len;
+        let depth: u64 = $tarjan_length;
         let outcome: bool8 = match remaining > 0u64 && depth > 0u64 && depth <= tarjan_stack.length {
             true -> {
                 let at: u64 = depth - 1u64;
                 let member: u32 = tarjan_stack[at];
-                let member_idx: u64 = member as u64;
-                $tarjan_len = at;
-                match member_idx < node_count && member_idx < on_stack.length && member_idx < component_root.length {
+                let member_index: u64 = member as u64;
+                $tarjan_length = at;
+                match member_index < node_count && member_index < on_stack.length && member_index < component_root.length {
                     true -> {
-                        on_stack[member_idx] = false;
-                        component_root[member_idx] = root;
-                        let root_idx: u64 = root as u64;
-                        match root_idx < node_count && root_idx < component_size.length && component_size[root_idx] < 4294967295u32 {
+                        on_stack[member_index] = false;
+                        component_root[member_index] = root;
+                        let root_index: u64 = root as u64;
+                        match root_index < node_count && root_index < component_size.length && component_size[root_index] < 4294967295u32 {
                             true -> {
-                                component_size[root_idx] = component_size[root_idx] + 1u32;
+                                component_size[root_index] = component_size[root_index] + 1u32;
                                 match member == root {
                                     true -> true,
                                     false ->
-                                        pop_component(root, node_count, tarjan_stack, tarjan_len, on_stack, component_root, component_size, remaining - 1u64)
+                                        pop_component(root, node_count, tarjan_stack, tarjan_length, on_stack, component_root, component_size, remaining - 1u64)
                                 }
                             },
                             false -> false
@@ -1452,8 +1452,8 @@ public machine compute_csr_sccs_with_scratch(
         tarjan_stack: @mutable [u32],
         frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
-        tarjan_len: @mutable u64,
-        frame_len: @mutable u64,
+        tarjan_length: @mutable u64,
+        frame_length: @mutable u64,
         component_root: @mutable [u32],
         component_size: @mutable [u32]
     ) -> bool8
@@ -1468,34 +1468,34 @@ public machine compute_csr_sccs_with_scratch(
             && node_count <= frames.length
         terminates by remaining
     {
-        let fcount: u64 = $frame_len;
+        let fcount: u64 = $frame_length;
         let outcome: bool8 = match {
             fcount == 0u64 -> true,
             remaining == 0u64 || fcount > frames.length -> false,
             _ -> {
                 let top: u64 = fcount - 1u64;
                 let current: TarjanFrame = frames[top];
-                let node_idx: u64 = current.node as u64;
-                match node_idx < node_count && node_idx + 1u64 < adj_offsets.length && node_idx < indices.length && node_idx < lowlink.length {
+                let node_index: u64 = current.node as u64;
+                match node_index < node_count && node_index + 1u64 < adj_offsets.length && node_index < indices.length && node_index < lowlink.length {
                     false -> false,
                     true -> {
-                        let edge_end: u64 = adj_offsets[node_idx + 1u64];
+                        let edge_end: u64 = adj_offsets[node_index + 1u64];
                         match edge_end <= adj_targets.length && current.edge_scan <= edge_end {
                             false -> false,
                             true -> {
                                 let step_ok: bool8 = match current.edge_scan < edge_end && current.edge_scan < adj_targets.length {
                                     true -> {
                                         frames[top] = TarjanFrame { node: current.node, edge_scan: current.edge_scan + 1u64 };
-                                        let target_idx: u64 = adj_targets[current.edge_scan] as u64;
-                                        match target_idx < node_count && target_idx <= 4294967294u64 && target_idx < adj_offsets.length && target_idx < indices.length
-                                                && target_idx < lowlink.length && target_idx < on_stack.length {
+                                        let target_index: u64 = adj_targets[current.edge_scan] as u64;
+                                        match target_index < node_count && target_index <= 4294967294u64 && target_index < adj_offsets.length
+                                                && target_index < indices.length && target_index < lowlink.length && target_index < on_stack.length {
                                             false -> false,
                                             true -> {
-                                                let target_stamp: u32 = indices[target_idx];
+                                                let target_stamp: u32 = indices[target_index];
                                                 match {
                                                     target_stamp == UNVISITED ->
                                                         enter_node(
-                                                            target_idx,
+                                                            target_index,
                                                             adj_offsets,
                                                             indices,
                                                             lowlink,
@@ -1503,24 +1503,24 @@ public machine compute_csr_sccs_with_scratch(
                                                             tarjan_stack,
                                                             frames,
                                                             next_index,
-                                                            tarjan_len,
-                                                            frame_len
+                                                            tarjan_length,
+                                                            frame_length
                                                         ),
-                                                    _ -> update_lowlink_if_on_stack(node_idx, target_idx, target_stamp, @on_stack[..], lowlink)
+                                                    _ -> update_lowlink_if_on_stack(node_index, target_index, target_stamp, @on_stack[..], lowlink)
                                                 }
                                             }
                                         }
                                     },
                                     false -> {
-                                        let node_low: u32 = lowlink[node_idx];
-                                        $frame_len = top;
-                                        let popped_ok: bool8 = match node_low == indices[node_idx] {
+                                        let node_low: u32 = lowlink[node_index];
+                                        $frame_length = top;
+                                        let popped_ok: bool8 = match node_low == indices[node_index] {
                                             true ->
                                                 pop_component(
                                                     current.node,
                                                     node_count,
                                                     @tarjan_stack[..],
-                                                    tarjan_len,
+                                                    tarjan_length,
                                                     on_stack,
                                                     component_root,
                                                     component_size,
@@ -1530,10 +1530,10 @@ public machine compute_csr_sccs_with_scratch(
                                         };
                                         match top > 0u64 {
                                             true -> {
-                                                let parent_idx: u64 = frames[top - 1u64].node as u64;
-                                                match parent_idx < node_count && parent_idx < lowlink.length && node_low < lowlink[parent_idx] {
+                                                let parent_index: u64 = frames[top - 1u64].node as u64;
+                                                match parent_index < node_count && parent_index < lowlink.length && node_low < lowlink[parent_index] {
                                                     true -> {
-                                                        lowlink[parent_idx] = node_low;
+                                                        lowlink[parent_index] = node_low;
                                                     },
                                                     false -> {}
                                                 };
@@ -1557,8 +1557,8 @@ public machine compute_csr_sccs_with_scratch(
                                             tarjan_stack,
                                             frames,
                                             next_index,
-                                            tarjan_len,
-                                            frame_len,
+                                            tarjan_length,
+                                            frame_length,
                                             component_root,
                                             component_size
                                         )
@@ -1573,17 +1573,17 @@ public machine compute_csr_sccs_with_scratch(
     }
 
     machine update_lowlink_if_on_stack(
-        node_idx: u64,
-        target_idx: u64,
+        node_index: u64,
+        target_index: u64,
         target_stamp: u32,
         on_stack: @[bool8],
         lowlink: @mutable [u32]
     ) -> bool8
-        requires node_idx < lowlink.length && target_idx < on_stack.length
+        requires node_index < lowlink.length && target_index < on_stack.length
     {
-        let outcome: bool8 = match on_stack[target_idx] && target_stamp < lowlink[node_idx] {
+        let outcome: bool8 = match on_stack[target_index] && target_stamp < lowlink[node_index] {
             true -> {
-                lowlink[node_idx] = target_stamp;
+                lowlink[node_index] = target_stamp;
                 true
             },
             false -> true
@@ -1593,7 +1593,7 @@ public machine compute_csr_sccs_with_scratch(
 
     machine walk_roots(
         node_count: u64,
-        root_idx: u64,
+        root_index: u64,
         step_budget: u64,
         adj_offsets: @[u64],
         adj_targets: @[u32],
@@ -1603,13 +1603,13 @@ public machine compute_csr_sccs_with_scratch(
         tarjan_stack: @mutable [u32],
         frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
-        tarjan_len: @mutable u64,
-        frame_len: @mutable u64,
+        tarjan_length: @mutable u64,
+        frame_length: @mutable u64,
         component_root: @mutable [u32],
         component_size: @mutable [u32]
     ) -> bool8
         requires node_count <= 4294967294u64
-            && root_idx <= node_count
+            && root_index <= node_count
             && node_count < adj_offsets.length
             && node_count <= component_root.length
             && node_count <= component_size.length
@@ -1618,13 +1618,13 @@ public machine compute_csr_sccs_with_scratch(
             && node_count <= on_stack.length
             && node_count <= tarjan_stack.length
             && node_count <= frames.length
-        terminates by node_count - root_idx
+        terminates by node_count - root_index
     {
-        let outcome: bool8 = match root_idx < node_count {
+        let outcome: bool8 = match root_index < node_count {
             true -> {
-                let root_ok: bool8 = match indices[root_idx] == UNVISITED {
+                let root_ok: bool8 = match indices[root_index] == UNVISITED {
                     true ->
-                        match enter_node(root_idx, adj_offsets, indices, lowlink, on_stack, tarjan_stack, frames, next_index, tarjan_len, frame_len) {
+                        match enter_node(root_index, adj_offsets, indices, lowlink, on_stack, tarjan_stack, frames, next_index, tarjan_length, frame_length) {
                             false -> false,
                             true ->
                                 run_frames(
@@ -1638,8 +1638,8 @@ public machine compute_csr_sccs_with_scratch(
                                     tarjan_stack,
                                     frames,
                                     next_index,
-                                    tarjan_len,
-                                    frame_len,
+                                    tarjan_length,
+                                    frame_length,
                                     component_root,
                                     component_size
                                 )
@@ -1651,7 +1651,7 @@ public machine compute_csr_sccs_with_scratch(
                     true ->
                         walk_roots(
                             node_count,
-                            root_idx + 1u64,
+                            root_index + 1u64,
                             step_budget,
                             adj_offsets,
                             adj_targets,
@@ -1661,8 +1661,8 @@ public machine compute_csr_sccs_with_scratch(
                             tarjan_stack,
                             frames,
                             next_index,
-                            tarjan_len,
-                            frame_len,
+                            tarjan_length,
+                            frame_length,
                             component_root,
                             component_size
                         )
@@ -1772,12 +1772,12 @@ public machine extended_argument_writes(
         let outcome: UnitMask128 = match index < ops.length {
             false -> acc,
             true -> {
-                let op: IpraOperandDesc = ops[index];
-                let is_ext_arm: bool8 = target_arch == IPRA_ARCH_AARCH64 && op.fixed_arg_tag >= IPRA_ARG_VIEW_ARM64_X9 && op.fixed_arg_tag <= IPRA_ARG_VIEW_ARM64_X15;
-                let is_ext_x86: bool8 = target_arch == IPRA_ARCH_X86_64 && op.fixed_arg_tag >= IPRA_ARG_VIEW_X86_R10 && op.fixed_arg_tag <= IPRA_ARG_VIEW_X86_RAX;
-                let hit: bool8 = op.access == IPRA_ACCESS_USE && op.has_fixed_view && (is_ext_arm || is_ext_x86);
+                let operand: IpraOperandDesc = ops[index];
+                let is_ext_arm: bool8 = target_arch == IPRA_ARCH_AARCH64 && operand.fixed_arg_tag >= IPRA_ARG_VIEW_ARM64_X9 && operand.fixed_arg_tag <= IPRA_ARG_VIEW_ARM64_X15;
+                let is_ext_x86: bool8 = target_arch == IPRA_ARCH_X86_64 && operand.fixed_arg_tag >= IPRA_ARG_VIEW_X86_R10 && operand.fixed_arg_tag <= IPRA_ARG_VIEW_X86_RAX;
+                let hit: bool8 = operand.access == IPRA_ACCESS_USE && operand.has_fixed_view && (is_ext_arm || is_ext_x86);
                 let next_acc: UnitMask128 = match hit {
-                    true -> unit_mask_union(acc, unit_mask_union(op.fixed_write_units, op.fixed_read_units)),
+                    true -> unit_mask_union(acc, unit_mask_union(operand.fixed_write_units, operand.fixed_read_units)),
                     false -> acc
                 };
                 walk_operands(next_acc, target_arch, ops, index + 1u64)
@@ -1932,10 +1932,10 @@ public machine ipra_record_function(
     let missing_priv_saved: bool8 = private_windows_x64 && !has_private_x64_saved;
     let outcome: IpraRecordResult = match failed_operand || missing_priv_saved {
         true -> {
-            let next_len: u64 = remove_table_entry(table, table_len, machine_id, 0u64);
+            let next_length: u64 = remove_table_entry(table, table_len, machine_id, 0u64);
             IpraRecordResult {
                 recorded: false,
-                table_len: next_len,
+                table_len: next_length,
                 clobbers: unit_mask_empty()
             }
         },
@@ -1946,8 +1946,8 @@ public machine ipra_record_function(
                 false -> abi_callee_saved
             };
             let final_clobbers: UnitMask128 = unit_mask_subtract(with_scratch, preserved);
-            let next_len: u64 = upsert_table_entry(table, table_len, machine_id, final_clobbers, 0u64);
-            match next_len == 18446744073709551615u64 {
+            let next_length: u64 = upsert_table_entry(table, table_len, machine_id, final_clobbers, 0u64);
+            match next_length == 18446744073709551615u64 {
                 true -> IpraRecordResult {
                         recorded: false,
                         table_len: remove_table_entry(table, table_len, machine_id, 0u64),
@@ -1955,7 +1955,7 @@ public machine ipra_record_function(
                     },
                 false -> IpraRecordResult {
                         recorded: true,
-                        table_len: next_len,
+                        table_len: next_length,
                         clobbers: final_clobbers
                     }
             }
@@ -1970,19 +1970,19 @@ public machine ipra_record_function(
 
     machine lookup_exact_table(
         rows: @[CalleeClobberRow],
-        len: u64,
+        length: u64,
         id: u32,
         index: u64
     ) -> u64
-        requires len <= rows.length && index <= len
-        terminates by len - index
+        requires length <= rows.length && index <= length
+        terminates by length - index
     {
-        let outcome: u64 = match index < len {
-            false -> len,
+        let outcome: u64 = match index < length {
+            false -> length,
             true -> {
                 match rows[index].callee_id == id {
                     true -> index,
-                    false -> lookup_exact_table(rows, len, id, index + 1u64)
+                    false -> lookup_exact_table(rows, length, id, index + 1u64)
                 }
             }
         };
@@ -1991,23 +1991,23 @@ public machine ipra_record_function(
 
     machine remove_table_entry(
         rows: @mutable [CalleeClobberRow],
-        len: u64,
+        length: u64,
         id: u32,
         index: u64
     ) -> u64
-        requires len <= rows.length && index <= len
-        terminates by len - index
+        requires length <= rows.length && index <= length
+        terminates by length - index
     {
-        let outcome: u64 = match index < len {
-            false -> len,
+        let outcome: u64 = match index < length {
+            false -> length,
             true -> {
                 match rows[index].callee_id == id {
                     true -> {
-                        let last: u64 = len - 1u64;
+                        let last: u64 = length - 1u64;
                         rows[index] = rows[last];
                         last
                     },
-                    false -> remove_table_entry(rows, len, id, index + 1u64)
+                    false -> remove_table_entry(rows, length, id, index + 1u64)
                 }
             }
         };
@@ -2016,29 +2016,29 @@ public machine ipra_record_function(
 
     machine upsert_table_entry(
         rows: @mutable [CalleeClobberRow],
-        len: u64,
+        length: u64,
         id: u32,
         clob: UnitMask128,
         index: u64
     ) -> u64
-        requires len <= rows.length && index <= len
-        terminates by len - index
+        requires length <= rows.length && index <= length
+        terminates by length - index
     {
-        let outcome: u64 = match index < len {
+        let outcome: u64 = match index < length {
             true -> {
                 match rows[index].callee_id == id {
                     true -> {
                         rows[index] = CalleeClobberRow { callee_id: id, clobbers: clob };
-                        len
+                        length
                     },
-                    false -> upsert_table_entry(rows, len, id, clob, index + 1u64)
+                    false -> upsert_table_entry(rows, length, id, clob, index + 1u64)
                 }
             },
             false -> {
-                match len < rows.length {
+                match length < rows.length {
                     true -> {
-                        rows[len] = CalleeClobberRow { callee_id: id, clobbers: clob };
-                        len + 1u64
+                        rows[length] = CalleeClobberRow { callee_id: id, clobbers: clob };
+                        length + 1u64
                     },
                     false -> 18446744073709551615u64
                 }
@@ -2053,26 +2053,26 @@ public machine ipra_record_function(
         v_reads: @[UnitMask128],
         v_writes: @[UnitMask128],
         scan: u64,
-        end_idx: u64,
+        end_index: u64,
         acc_in: UnitMask128
     ) -> UnitMask128
-        requires scan <= end_idx && end_idx <= ops.length
-        terminates by end_idx - scan
+        requires scan <= end_index && end_index <= ops.length
+        terminates by end_index - scan
     {
-        let outcome: UnitMask128 = match scan < end_idx {
+        let outcome: UnitMask128 = match scan < end_index {
             false -> acc_in,
             true -> {
-                let op: IpraOperandDesc = ops[scan];
-                match op.access != IPRA_ACCESS_DEF && op.access != IPRA_ACCESS_USE_DEF {
-                    true -> scan_op_writes(ops, homes, v_reads, v_writes, scan + 1u64, end_idx, acc_in),
+                let operand: IpraOperandDesc = ops[scan];
+                match operand.access != IPRA_ACCESS_DEF && operand.access != IPRA_ACCESS_USE_DEF {
+                    true -> scan_op_writes(ops, homes, v_reads, v_writes, scan + 1u64, end_index, acc_in),
                     false -> {
-                        let vreg_idx: u64 = op.vreg as u64;
-                        let home_id: u16 = match vreg_idx < homes.length {
-                            true -> homes[vreg_idx],
+                        let virtual_register_index: u64 = operand.vreg as u64;
+                        let home_id: u16 = match virtual_register_index < homes.length {
+                            true -> homes[virtual_register_index],
                             false -> IPRA_NO_VIEW
                         };
                         let has_home: bool8 = home_id != IPRA_NO_VIEW && (home_id as u64) < v_reads.length && (home_id as u64) < v_writes.length;
-                        let has_fixed: bool8 = op.has_fixed_view && (op.fixed_view_id as u64) < v_reads.length && (op.fixed_view_id as u64) < v_writes.length;
+                        let has_fixed: bool8 = operand.has_fixed_view && (operand.fixed_view_id as u64) < v_reads.length && (operand.fixed_view_id as u64) < v_writes.length;
                         match !has_home && !has_fixed {
                             true -> fail_sentinel(),
                             false -> {
@@ -2081,10 +2081,14 @@ public machine ipra_record_function(
                                     false -> acc_in
                                 };
                                 let with_fixed: UnitMask128 = match has_fixed {
-                                    true -> unit_mask_union(with_home, unit_mask_union(v_reads[op.fixed_view_id as u64], v_writes[op.fixed_view_id as u64])),
+                                    true ->
+                                        unit_mask_union(
+                                            with_home,
+                                            unit_mask_union(v_reads[operand.fixed_view_id as u64], v_writes[operand.fixed_view_id as u64])
+                                        ),
                                     false -> with_home
                                 };
-                                scan_op_writes(ops, homes, v_reads, v_writes, scan + 1u64, end_idx, with_fixed)
+                                scan_op_writes(ops, homes, v_reads, v_writes, scan + 1u64, end_index, with_fixed)
                             }
                         }
                     }
@@ -2096,7 +2100,7 @@ public machine ipra_record_function(
 
     machine scan_record_insts(
         target_arch: u8,
-        inst_list: @[IpraInstRecordDesc],
+        instruction_list: @[IpraInstRecordDesc],
         ops: @[IpraOperandDesc],
         homes: @[u16],
         v_reads: @[UnitMask128],
@@ -2107,36 +2111,40 @@ public machine ipra_record_function(
         index: u64,
         acc_in: UnitMask128
     ) -> UnitMask128
-        requires tlen <= rows.length && index <= inst_list.length
-        terminates by inst_list.length - index
+        requires tlen <= rows.length && index <= instruction_list.length
+        terminates by instruction_list.length - index
     {
-        let outcome: UnitMask128 = match index < inst_list.length {
+        let outcome: UnitMask128 = match index < instruction_list.length {
             false -> acc_in,
             true -> {
-                let inst: IpraInstRecordDesc = inst_list[index];
-                match inst.operand_start <= ops.length && inst.operand_len <= ops.length - inst.operand_start {
+                let instruction: IpraInstRecordDesc = instruction_list[index];
+                match instruction.operand_start <= ops.length && instruction.operand_len <= ops.length - instruction.operand_start {
                     false -> fail_sentinel(),
                     true -> {
-                        let op_end: u64 = inst.operand_start + inst.operand_len;
-                        let after_writes: UnitMask128 = scan_op_writes(ops, homes, v_reads, v_writes, inst.operand_start, op_end, acc_in);
+                        let operand_end: u64 = instruction.operand_start + instruction.operand_len;
+                        let after_writes: UnitMask128 = scan_op_writes(ops, homes, v_reads, v_writes, instruction.operand_start, operand_end, acc_in);
                         match after_writes.lo == 18446744073709551615u64 && after_writes.hi == 18446744073709551615u64 {
                             true -> fail_sentinel(),
                             false -> {
-                                let with_implicit: UnitMask128 = unit_mask_union(after_writes, inst.implicit_defs);
-                                let hit_idx: u64 = match inst.direct_callee != NO_CALLEE {
-                                    true -> lookup_exact_table(rows, tlen, inst.direct_callee, 0u64),
+                                let with_implicit: UnitMask128 = unit_mask_union(after_writes, instruction.implicit_defs);
+                                let hit_index: u64 = match instruction.direct_callee != NO_CALLEE {
+                                    true -> lookup_exact_table(rows, tlen, instruction.direct_callee, 0u64),
                                     false -> tlen
                                 };
-                                let next_acc: UnitMask128 = match hit_idx < tlen {
+                                let next_acc: UnitMask128 = match hit_index < tlen {
                                     true -> {
-                                        let with_callee: UnitMask128 = unit_mask_union(with_implicit, rows[hit_idx].clobbers);
-                                        let with_ext: UnitMask128 = extended_argument_writes(with_callee, target_arch, @ops[inst.operand_start..op_end]);
-                                        let non_alloc: UnitMask128 = unit_mask_subtract(inst.raw_clobbers, alloc_units);
+                                        let with_callee: UnitMask128 = unit_mask_union(with_implicit, rows[hit_index].clobbers);
+                                        let with_ext: UnitMask128 = extended_argument_writes(
+                                            with_callee,
+                                            target_arch,
+                                            @ops[instruction.operand_start..operand_end]
+                                        );
+                                        let non_alloc: UnitMask128 = unit_mask_subtract(instruction.raw_clobbers, alloc_units);
                                         unit_mask_union(with_ext, non_alloc)
                                     },
-                                    false -> unit_mask_union(with_implicit, inst.raw_clobbers)
+                                    false -> unit_mask_union(with_implicit, instruction.raw_clobbers)
                                 };
-                                scan_record_insts(target_arch, inst_list, ops, homes, v_reads, v_writes, alloc_units, rows, tlen, index + 1u64, next_acc)
+                                scan_record_insts(target_arch, instruction_list, ops, homes, v_reads, v_writes, alloc_units, rows, tlen, index + 1u64, next_acc)
                             }
                         }
                     }
@@ -2159,14 +2167,14 @@ public machine refine_caller_legality_spans(
     out_offsets: @mutable [u64],
     out_lens: @mutable [u64]
 ) -> IpraRefineResult {
-    let fail_res: IpraRefineResult = IpraRefineResult {
+    let failure_result: IpraRefineResult = IpraRefineResult {
         ok: false,
         any_refined: false,
         had_empty_refined: false,
         written_count: 0u64
     };
     transition spans.length <= out_offsets.length && spans.length <= out_lens.length {
-        false -> fail_res,
+        false -> failure_result,
         true -> walk_spans(spans, original_cands, site_blocked, class_views, out_cands, out_offsets, out_lens, 0u64, 0u64, false, false)
     }
 
@@ -2175,21 +2183,21 @@ public machine refine_caller_legality_spans(
         orig: @[u16],
         blocked_arr: @[UnitMask128],
         views: @[ViewUnitDesc],
-        dst: @mutable [u16],
+        destination: @mutable [u16],
         offs: @mutable [u64],
         lens: @mutable [u64],
         index: u64,
         cursor: u64,
-        any_ref: bool8,
+        any_reference: bool8,
         had_empty: bool8
     ) -> IpraRefineResult
-        requires span_list.length <= offs.length && span_list.length <= lens.length && index <= span_list.length && cursor <= dst.length
+        requires span_list.length <= offs.length && span_list.length <= lens.length && index <= span_list.length && cursor <= destination.length
         terminates by span_list.length - index
     {
         let outcome: IpraRefineResult = match index < span_list.length {
             false -> IpraRefineResult {
                     ok: true,
-                    any_refined: any_ref,
+                    any_refined: any_reference,
                     had_empty_refined: had_empty,
                     written_count: cursor
                 },
@@ -2197,7 +2205,7 @@ public machine refine_caller_legality_spans(
                 let sp: IpraSpanRef = span_list[index];
                 let bad: IpraRefineResult = IpraRefineResult {
                     ok: false,
-                    any_refined: any_ref,
+                    any_refined: any_reference,
                     had_empty_refined: had_empty,
                     written_count: cursor
                 };
@@ -2208,18 +2216,30 @@ public machine refine_caller_legality_spans(
                         offs[index] = cursor;
                         match should_filter {
                             false -> {
-                                match sp.orig_len <= dst.length - cursor {
+                                match sp.orig_len <= destination.length - cursor {
                                     false -> bad,
                                     true -> {
-                                        copy_orig(orig, sp.orig_start, sp.orig_start + sp.orig_len, dst, cursor);
+                                        copy_orig(orig, sp.orig_start, sp.orig_start + sp.orig_len, destination, cursor);
                                         lens[index] = sp.orig_len;
-                                        walk_spans(span_list, orig, blocked_arr, views, dst, offs, lens, index + 1u64, cursor + sp.orig_len, any_ref, had_empty)
+                                        walk_spans(
+                                            span_list,
+                                            orig,
+                                            blocked_arr,
+                                            views,
+                                            destination,
+                                            offs,
+                                            lens,
+                                            index + 1u64,
+                                            cursor + sp.orig_len,
+                                            any_reference,
+                                            had_empty
+                                        )
                                     }
                                 }
                             },
                             true -> {
-                                let wrote: u64 = emit_filtered(views, blocked_arr[sp.site_idx], sp.is_write, dst, cursor, 0u64, 0u64);
-                                match wrote == 18446744073709551615u64 || wrote > dst.length - cursor {
+                                let wrote: u64 = emit_filtered(views, blocked_arr[sp.site_idx], sp.is_write, destination, cursor, 0u64, 0u64);
+                                match wrote == 18446744073709551615u64 || wrote > destination.length - cursor {
                                     true -> bad,
                                     false -> {
                                         lens[index] = wrote;
@@ -2228,7 +2248,7 @@ public machine refine_caller_legality_spans(
                                             orig,
                                             blocked_arr,
                                             views,
-                                            dst,
+                                            destination,
                                             offs,
                                             lens,
                                             index + 1u64,
@@ -2248,19 +2268,22 @@ public machine refine_caller_legality_spans(
     }
 
     machine copy_orig(
-        src: @[u16],
+        source: @[u16],
         scan: u64,
-        end_idx: u64,
-        dst: @mutable [u16],
-        dst_pos: u64
+        end_index: u64,
+        destination: @mutable [u16],
+        destination_position: u64
     )
-        requires scan <= end_idx && end_idx <= src.length && dst_pos <= dst.length && end_idx - scan <= dst.length - dst_pos
-        terminates by end_idx - scan
+        requires scan <= end_index
+            && end_index <= source.length
+            && destination_position <= destination.length
+            && end_index - scan <= destination.length - destination_position
+        terminates by end_index - scan
     {
-        match scan < end_idx && dst_pos < dst.length {
+        match scan < end_index && destination_position < destination.length {
             true -> {
-                dst[dst_pos] = src[scan];
-                copy_orig(src, scan + 1u64, end_idx, dst, dst_pos + 1u64)
+                destination[destination_position] = source[scan];
+                copy_orig(source, scan + 1u64, end_index, destination, destination_position + 1u64)
             },
             false -> {}
         };
@@ -2270,12 +2293,12 @@ public machine refine_caller_legality_spans(
         views: @[ViewUnitDesc],
         blocked: UnitMask128,
         is_write: bool8,
-        dst: @mutable [u16],
+        destination: @mutable [u16],
         base: u64,
         v_idx: u64,
         written: u64
     ) -> u64
-        requires base <= dst.length && v_idx <= views.length && written <= base
+        requires base <= destination.length && v_idx <= views.length && written <= base
         terminates by views.length - v_idx
     {
         let outcome: u64 = match v_idx < views.length {
@@ -2284,13 +2307,13 @@ public machine refine_caller_legality_spans(
                 let vw: ViewUnitDesc = views[v_idx];
                 let ok: bool8 = unit_mask_disjoint(vw.read_units, blocked) && (!is_write || unit_mask_disjoint(vw.write_units, blocked));
                 match ok {
-                    false -> emit_filtered(views, blocked, is_write, dst, base, v_idx + 1u64, written),
+                    false -> emit_filtered(views, blocked, is_write, destination, base, v_idx + 1u64, written),
                     true -> {
-                        match base < dst.length {
+                        match base < destination.length {
                             false -> 18446744073709551615u64,
                             true -> {
-                                dst[base] = vw.view_id;
-                                emit_filtered(views, blocked, is_write, dst, base + 1u64, v_idx + 1u64, written + 1u64)
+                                destination[base] = vw.view_id;
+                                emit_filtered(views, blocked, is_write, destination, base + 1u64, v_idx + 1u64, written + 1u64)
                             }
                         }
                     }

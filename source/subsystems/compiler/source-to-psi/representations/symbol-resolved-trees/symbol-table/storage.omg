@@ -148,13 +148,13 @@ public machine sym_rows_insert_slice(
                 false -> base_pending
             };
             rows[byte_length] = node;
-            let next_len: u64 = byte_length + 1u64;
-            let handle: SymbolHandle = SymbolHandle { arena_index: next_len as u32, generation: meta.generation };
+            let next_length: u64 = byte_length + 1u64;
+            let handle: SymbolHandle = SymbolHandle { arena_index: next_length as u32, generation: meta.generation };
             SymRowsInsertResult {
                 ok: true,
                 handle: handle,
                 meta: SymRowsMeta {
-                    len: next_len,
+                    len: next_length,
                     page_count: next_page_count,
                     pending: next_pending,
                     generation: meta.generation
@@ -176,10 +176,10 @@ public machine sym_rows_contains_span_slice(
         true -> true,
         false -> {
             let start_u64: u64 = span.start.arena_index as u64;
-            let cnt_u64: u64 = span.count as u64;
-            match byte_length <= rows.length && start_u64 >= 1u64 && start_u64 <= byte_length && cnt_u64 - 1u64 <= byte_length - start_u64 {
+            let count_u64: u64 = span.count as u64;
+            match byte_length <= rows.length && start_u64 >= 1u64 && start_u64 <= byte_length && count_u64 - 1u64 <= byte_length - start_u64 {
                 true -> {
-                    let last_u64: u64 = start_u64 + (cnt_u64 - 1u64);
+                    let last_u64: u64 = start_u64 + (count_u64 - 1u64);
                     match last_u64 <= SYM_HANDLE_MAX_INDEX {
                         true -> {
                             let last_h: SymbolHandle = SymbolHandle {

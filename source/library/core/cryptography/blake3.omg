@@ -1454,7 +1454,7 @@ machine push_four_groups(
     terminates by end - position
 {
     let next: u64 = position + GROUP4_BYTES;
-    push_four_chunks(hasher, @data[position..next]);
+    push_four_chunks(hasher, @data [position..next]);
     transition end - next > GROUP4_BYTES && hasher.stack_len <= STACK_CAP - 4u64 && hasher.chunk_counter <= 0xfffffffbu64 {
         false -> next,
         true -> push_four_groups(hasher, data, next, end)
@@ -1491,11 +1491,11 @@ public machine update_nonfinal_group(
         reaches none
         terminates by data.length - pos
     {
-        let rem: u64 = data.length - pos;
-        transition rem >= GROUP_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 8u64
+        let remaining_bytes: u64 = data.length - pos;
+        transition remaining_bytes >= GROUP_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 8u64
                 && hasher.chunk_counter <= 0xfffffff7u64 {
             true -> step_avx2_advance(hasher, data, pos),
-            false -> step_avx2_finish(hasher, data, pos, rem)
+            false -> step_avx2_finish(hasher, data, pos, remaining_bytes)
         }
 
         machine step_avx2_advance(
@@ -1513,7 +1513,7 @@ public machine update_nonfinal_group(
                 && hasher.stack_len <= STACK_CAP - 8u64
                 && hasher.chunk_counter <= 0xfffffff7u64
         {
-            push_eight_chunks(hasher, @data[pos..pos + GROUP_BYTES]);
+            push_eight_chunks(hasher, @data [pos..pos + GROUP_BYTES]);
             step_avx2(hasher, data, pos + GROUP_BYTES)
         }
 
@@ -1521,16 +1521,16 @@ public machine update_nonfinal_group(
             hasher: @mutable Hasher,
             data: @[u8],
             pos: u64,
-            rem: u64
+            remaining_bytes: u64
         )
             requires pos <= data.length
             requires |x86|::cpu_supports(|x86|::Feature::Avx2)
             reaches none
             terminates by data.length - pos
-            requires !(rem >= GROUP_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 8u64 && hasher.chunk_counter <= 0xfffffff7u64)
+            requires !(remaining_bytes >= GROUP_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 8u64 && hasher.chunk_counter <= 0xfffffff7u64)
         {
-            transition rem > 0u64 {
-                true -> update_slice(hasher, @data[pos..data.length]),
+            transition remaining_bytes > 0u64 {
+                true -> update_slice(hasher, @data [pos..data.length]),
                 false -> {}
             }
         }
@@ -1545,11 +1545,11 @@ public machine update_nonfinal_group(
         reaches none
         terminates by data.length - pos
     {
-        let rem: u64 = data.length - pos;
-        transition rem >= GROUP4_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 4u64
+        let remaining_bytes: u64 = data.length - pos;
+        transition remaining_bytes >= GROUP4_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 4u64
                 && hasher.chunk_counter <= 0xfffffffbu64 {
             true -> step_simd4_advance(hasher, data, pos),
-            false -> step_simd4_finish(hasher, data, pos, rem)
+            false -> step_simd4_finish(hasher, data, pos, remaining_bytes)
         }
 
         machine step_simd4_advance(
@@ -1566,7 +1566,7 @@ public machine update_nonfinal_group(
                 && hasher.stack_len <= STACK_CAP - 4u64
                 && hasher.chunk_counter <= 0xfffffffbu64
         {
-            push_four_chunks(hasher, @data[pos..pos + GROUP4_BYTES]);
+            push_four_chunks(hasher, @data [pos..pos + GROUP4_BYTES]);
             step_simd4(hasher, data, pos + GROUP4_BYTES)
         }
 
@@ -1574,15 +1574,15 @@ public machine update_nonfinal_group(
             hasher: @mutable Hasher,
             data: @[u8],
             pos: u64,
-            rem: u64
+            remaining_bytes: u64
         )
             requires pos <= data.length
             reaches none
             terminates by data.length - pos
-            requires !(rem >= GROUP4_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 4u64 && hasher.chunk_counter <= 0xfffffffbu64)
+            requires !(remaining_bytes >= GROUP4_BYTES && hasher.block_len == 0u64 && hasher.blocks_compressed == 0u64 && hasher.stack_len <= STACK_CAP - 4u64 && hasher.chunk_counter <= 0xfffffffbu64)
         {
-            transition rem > 0u64 {
-                true -> update_slice(hasher, @data[pos..data.length]),
+            transition remaining_bytes > 0u64 {
+                true -> update_slice(hasher, @data [pos..data.length]),
                 false -> {}
             }
         }
@@ -1689,7 +1689,7 @@ machine push_groups(
     terminates by end - position
 {
     let next: u64 = position + GROUP_BYTES;
-    push_eight_chunks(hasher, @data[position..next]);
+    push_eight_chunks(hasher, @data [position..next]);
     transition end - next > GROUP_BYTES && hasher.stack_len <= STACK_CAP - 8u64 && hasher.chunk_counter <= 0xfffffff7u64 {
         false -> next,
         true -> push_groups(hasher, data, next, end)
@@ -1963,7 +1963,7 @@ public machine update_span(
                                 next
                             },
                             false -> {
-                                compress_next(@mutable hasher.cv, @data[position..position + BLOCK_LEN], hasher.chunk_counter, hasher.blocks_compressed);
+                                compress_next(@mutable hasher.cv, @data [position..position + BLOCK_LEN], hasher.chunk_counter, hasher.blocks_compressed);
                                 advance_block(hasher);
                                 position + BLOCK_LEN
                             }
@@ -2033,14 +2033,15 @@ public machine update_field_span_checked(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match start <= data.length && byte_length <= data.length - start {
+    let outcome: bool8 = match start <=
+    data.length && byte_length <= data.length - start {
         true -> {
             update_u64_be(hasher, byte_length);
             update_span(hasher, data, start, byte_length);
             true
-        },
-        _ -> false
-    };
+        }, _ -> false
+    }
+    ;
     outcome
 }
 
@@ -2259,14 +2260,14 @@ public machine hash_slice(
 ) -> [u8; 32]
     reaches none
 {
-    let outcome: [u8; 32] = match data.length <= BLOCK_LEN {
+    let outcome: [u8; 32] = match
+    data.length <= BLOCK_LEN {
         true -> {
             mutable iv: [u32; 8];
             set_iv(@mutable iv);
             compress_last(@mutable iv, data, 0, CHUNK_START | CHUNK_END | ROOT);
             words_to_digest(@iv)
-        },
-        false -> {
+        }, false -> {
             mutable hasher: Hasher;
             set_hasher_iv(@mutable hasher);
             hasher.block_len = 0u64;
@@ -2276,7 +2277,8 @@ public machine hash_slice(
             update_slice(@mutable hasher, data);
             finalize(@hasher)
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -2811,13 +2813,13 @@ machine compress_eight_tail_exact(
             terminates by 8u64 - lane
             requires lane < 8u64
         {
-            let rem: u64 = match tail_lengths[lane] > delta {
+            let remaining_tail_bytes: u64 = match tail_lengths[lane] > delta {
                 true -> tail_lengths[lane] - delta,
                 false -> 0u64
             };
-            out_lens[lane] = match rem > BLOCK_LEN {
+            out_lens[lane] = match remaining_tail_bytes > BLOCK_LEN {
                 true -> BLOCK_LEN,
-                false -> rem
+                false -> remaining_tail_bytes
             };
             let sf: u32 = match is_first {
                 true -> CHUNK_START,
@@ -2989,13 +2991,13 @@ machine compress_eight_tail_chunks(
                 },
                 true -> {
                     blk_offsets[lane] = offsets[lane] +| delta;
-                    let rem: u64 = match tail_lengths[lane] > delta {
+                    let remaining_tail_bytes: u64 = match tail_lengths[lane] > delta {
                         true -> tail_lengths[lane] - delta,
                         false -> 0u64
                     };
-                    blk_lengths[lane] = match rem > BLOCK_LEN {
+                    blk_lengths[lane] = match remaining_tail_bytes > BLOCK_LEN {
                         true -> BLOCK_LEN,
-                        false -> rem
+                        false -> remaining_tail_bytes
                     };
                     let start_f: u32 = match block_index == 0u64 {
                         true -> CHUNK_START,
@@ -3484,13 +3486,13 @@ machine compress_four_tail_exact(
             terminates by 4u64 - lane
             requires lane < 4u64
         {
-            let rem: u64 = match tail_lengths[lane] > delta {
+            let remaining_tail_bytes: u64 = match tail_lengths[lane] > delta {
                 true -> tail_lengths[lane] - delta,
                 false -> 0u64
             };
-            out_lens[lane] = match rem > BLOCK_LEN {
+            out_lens[lane] = match remaining_tail_bytes > BLOCK_LEN {
                 true -> BLOCK_LEN,
-                false -> rem
+                false -> remaining_tail_bytes
             };
             let sf: u32 = match is_first {
                 true -> CHUNK_START,
@@ -3661,13 +3663,13 @@ machine compress_four_tail_chunks(
                 },
                 true -> {
                     blk_offsets[lane] = offsets[lane] +| delta;
-                    let rem: u64 = match tail_lengths[lane] > delta {
+                    let remaining_tail_bytes: u64 = match tail_lengths[lane] > delta {
                         true -> tail_lengths[lane] - delta,
                         false -> 0u64
                     };
-                    blk_lengths[lane] = match rem > BLOCK_LEN {
+                    blk_lengths[lane] = match remaining_tail_bytes > BLOCK_LEN {
                         true -> BLOCK_LEN,
-                        false -> rem
+                        false -> remaining_tail_bytes
                     };
                     let start_f: u32 = match block_index == 0u64 {
                         true -> CHUNK_START,
@@ -4113,14 +4115,14 @@ machine hash_window_avx2(
                 requires idx < count
                 requires len <= SMALL_FILE_LIMIT
             {
-                let k: u64 = $small_count;
-                scratch.file_slots[k] = slot;
-                scratch.stacks[k].len = 0u64;
-                scratch.cursors[k] = 0u64;
-                scratch.counters[k] = 0u64;
+                let scratch_index: u64 = $small_count;
+                scratch.file_slots[scratch_index] = slot;
+                scratch.stacks[scratch_index].len = 0u64;
+                scratch.cursors[scratch_index] = 0u64;
+                scratch.counters[scratch_index] = 0u64;
                 let chunks: u64 = full_chunk_count_for(len);
-                scratch.rem_chunks[k] = chunks;
-                $small_count = k + 1u64;
+                scratch.rem_chunks[scratch_index] = chunks;
+                $small_count = scratch_index + 1u64;
                 classify_window(pool, starts, lengths, base, count, digests, scratch, idx + 1u64, small_count, total_chunks +| chunks)
             }
         }
@@ -4414,25 +4416,25 @@ machine hash_window_avx2(
             terminates by filled - pos
             requires pos < filled
         {
-            let rem: u64 = filled - pos;
-            let step: u64 = match rem >= 4u64 {
+            let remaining_chunks: u64 = filled - pos;
+            let step: u64 = match remaining_chunks >= 4u64 {
                 true -> 4u64,
-                false -> rem
+                false -> remaining_chunks
             };
-            let o0: u64 = chunk_offsets[pos];
+            let first_chunk_offset: u64 = chunk_offsets[pos];
             let sub_offsets: [u64; 4] = [
-                o0,
+                first_chunk_offset,
                 match step > 1u64 {
                     true -> chunk_offsets[pos + 1u64],
-                    false -> o0
+                    false -> first_chunk_offset
                 },
                 match step > 2u64 {
                     true -> chunk_offsets[pos + 2u64],
-                    false -> o0
+                    false -> first_chunk_offset
                 },
                 match step > 3u64 {
                     true -> chunk_offsets[pos + 3u64],
-                    false -> o0
+                    false -> first_chunk_offset
                 }
             ];
             let sub_counters: [u64; 4] = [
@@ -4512,8 +4514,8 @@ machine hash_window_avx2(
             terminates by count - lane
             requires lane < count
         {
-            let k: u64 = items[lane];
-            match k < BATCH_WINDOW {
+            let scratch_index: u64 = items[lane];
+            match scratch_index < BATCH_WINDOW {
                 true -> {
                     mutable cv: [u32; 8] = [
                         |numeric|::narrow_i32_to_u32_wrapping(scratch.state8.word_0[lane]),
@@ -4525,11 +4527,11 @@ machine hash_window_avx2(
                         |numeric|::narrow_i32_to_u32_wrapping(scratch.state8.word_6[lane]),
                         |numeric|::narrow_i32_to_u32_wrapping(scratch.state8.word_7[lane])
                     ];
-                    match scratch.stacks[k].len <= SMALL_STACK_DEPTH {
-                        true -> small_collapse_root(@scratch.stacks[k], @mutable cv),
+                    match scratch.stacks[scratch_index].len <= SMALL_STACK_DEPTH {
+                        true -> small_collapse_root(@scratch.stacks[scratch_index], @mutable cv),
                         false -> {}
                     };
-                    let slot: u64 = scratch.file_slots[k];
+                    let slot: u64 = scratch.file_slots[scratch_index];
                     match slot < digests.length {
                         true -> {
                             digests[slot] = words_to_digest(@cv);
@@ -4805,8 +4807,8 @@ machine hash_window_avx2(
                 terminates by count - lane
                 requires lane < count
             {
-                let k: u64 = items[lane];
-                match k < BATCH_WINDOW {
+                let scratch_index: u64 = items[lane];
+                match scratch_index < BATCH_WINDOW {
                     true -> {
                         mutable cv: [u32; 8] = [
                             scratch.state4.word_0[lane],
@@ -4818,11 +4820,11 @@ machine hash_window_avx2(
                             scratch.state4.word_6[lane],
                             scratch.state4.word_7[lane]
                         ];
-                        match scratch.stacks[k].len <= SMALL_STACK_DEPTH {
-                            true -> small_collapse_root(@scratch.stacks[k], @mutable cv),
+                        match scratch.stacks[scratch_index].len <= SMALL_STACK_DEPTH {
+                            true -> small_collapse_root(@scratch.stacks[scratch_index], @mutable cv),
                             false -> {}
                         };
-                        let slot: u64 = scratch.file_slots[k];
+                        let slot: u64 = scratch.file_slots[scratch_index];
                         match slot < digests.length {
                             true -> {
                                 digests[slot] = words_to_digest(@cv);
@@ -4849,10 +4851,10 @@ machine hash_window_avx2(
             reaches none
             terminates by total - pos
         {
-            let rem: u64 = total - pos;
+            let remaining_items: u64 = total - pos;
             transition {
-                rem >= 5u64 -> flush_packed_advance(pool, digests, scratch, packed, total, pos, rem),
-                rem >= 1u64 -> flush_packed_finish(pool, digests, scratch, packed, total, pos, rem),
+                remaining_items >= 5u64 -> flush_packed_advance(pool, digests, scratch, packed, total, pos, remaining_items),
+                remaining_items >= 1u64 -> flush_packed_finish(pool, digests, scratch, packed, total, pos, remaining_items),
                 _ -> {}
             }
 
@@ -4863,37 +4865,37 @@ machine hash_window_avx2(
                 packed: @[u64; 32],
                 total: u64,
                 pos: u64,
-                rem: u64
+                remaining_items: u64
             )
                 requires total <= 32u64 && pos <= total
                 requires |x86|::cpu_supports(|x86|::Feature::Avx2)
                 reaches none
                 terminates by total - pos
-                requires rem == total - pos
-                requires rem >= 5u64
+                requires remaining_items == total - pos
+                requires remaining_items >= 5u64
             {
-                let step: u64 = match rem >= 8u64 {
+                let step: u64 = match remaining_items >= 8u64 {
                     true -> 8u64,
-                    false -> rem
+                    false -> remaining_items
                 };
-                let p0: u64 = packed_at(packed, pos, 0u64);
+                let first_packed_item: u64 = packed_at(packed, pos, 0u64);
                 let items: [u64; 8] = [
-                    p0,
-                    packed_at(packed, pos +| 1u64, p0),
-                    packed_at(packed, pos +| 2u64, p0),
-                    packed_at(packed, pos +| 3u64, p0),
-                    packed_at(packed, pos +| 4u64, p0),
+                    first_packed_item,
+                    packed_at(packed, pos +| 1u64, first_packed_item),
+                    packed_at(packed, pos +| 2u64, first_packed_item),
+                    packed_at(packed, pos +| 3u64, first_packed_item),
+                    packed_at(packed, pos +| 4u64, first_packed_item),
                     match step > 5u64 {
-                        true -> packed_at(packed, pos +| 5u64, p0),
-                        false -> p0
+                        true -> packed_at(packed, pos +| 5u64, first_packed_item),
+                        false -> first_packed_item
                     },
                     match step > 6u64 {
-                        true -> packed_at(packed, pos +| 6u64, p0),
-                        false -> p0
+                        true -> packed_at(packed, pos +| 6u64, first_packed_item),
+                        false -> first_packed_item
                     },
                     match step > 7u64 {
-                        true -> packed_at(packed, pos +| 7u64, p0),
-                        false -> p0
+                        true -> packed_at(packed, pos +| 7u64, first_packed_item),
+                        false -> first_packed_item
                     }
                 ];
                 mutable t_off: [u64; 8];
@@ -4913,37 +4915,37 @@ machine hash_window_avx2(
                 packed: @[u64; 32],
                 total: u64,
                 pos: u64,
-                rem: u64
+                remaining_items: u64
             )
                 requires total <= 32u64 && pos <= total
                 requires |x86|::cpu_supports(|x86|::Feature::Avx2)
                 reaches none
                 terminates by total - pos
-                requires rem >= 1u64 && rem < 5u64
+                requires remaining_items >= 1u64 && remaining_items < 5u64
             {
-                let p0: u64 = packed_at(packed, pos, 0u64);
+                let first_packed_item: u64 = packed_at(packed, pos, 0u64);
                 let items4: [u64; 4] = [
-                    p0,
-                    match rem > 1u64 {
-                        true -> packed_at(packed, pos +| 1u64, p0),
-                        false -> p0
+                    first_packed_item,
+                    match remaining_items > 1u64 {
+                        true -> packed_at(packed, pos +| 1u64, first_packed_item),
+                        false -> first_packed_item
                     },
-                    match rem > 2u64 {
-                        true -> packed_at(packed, pos +| 2u64, p0),
-                        false -> p0
+                    match remaining_items > 2u64 {
+                        true -> packed_at(packed, pos +| 2u64, first_packed_item),
+                        false -> first_packed_item
                     },
-                    match rem > 3u64 {
-                        true -> packed_at(packed, pos +| 3u64, p0),
-                        false -> p0
+                    match remaining_items > 3u64 {
+                        true -> packed_at(packed, pos +| 3u64, first_packed_item),
+                        false -> first_packed_item
                     }
                 ];
                 mutable t_off4: [u64; 4];
                 mutable t_len4: [u64; 4];
                 mutable t_cnt4: [u64; 4];
                 mutable t_root4: [bool8; 4];
-                gather4(scratch, @items4, rem, @mutable t_off4, @mutable t_len4, @mutable t_cnt4, @mutable t_root4, 0u64);
+                gather4(scratch, @items4, remaining_items, @mutable t_off4, @mutable t_len4, @mutable t_cnt4, @mutable t_root4, 0u64);
                 compress_four_tail_chunks(pool, @t_off4, @t_len4, @t_cnt4, @t_root4, @mutable scratch.state4, @mutable scratch.diag4, @mutable scratch.msg4);
-                finish_tail_group4(digests, scratch, @items4, rem, 0u64);
+                finish_tail_group4(digests, scratch, @items4, remaining_items, 0u64);
             }
         }
 
@@ -5159,14 +5161,14 @@ machine hash_window_simd4(
                 requires idx < count
                 requires len <= SMALL_FILE_LIMIT
             {
-                let k: u64 = $small_count;
-                scratch.file_slots[k] = slot;
-                scratch.stacks[k].len = 0u64;
-                scratch.cursors[k] = 0u64;
-                scratch.counters[k] = 0u64;
+                let scratch_index: u64 = $small_count;
+                scratch.file_slots[scratch_index] = slot;
+                scratch.stacks[scratch_index].len = 0u64;
+                scratch.cursors[scratch_index] = 0u64;
+                scratch.counters[scratch_index] = 0u64;
                 let chunks: u64 = full_chunk_count_for(len);
-                scratch.rem_chunks[k] = chunks;
-                $small_count = k + 1u64;
+                scratch.rem_chunks[scratch_index] = chunks;
+                $small_count = scratch_index + 1u64;
                 classify4(pool, starts, lengths, base, count, digests, scratch, idx + 1u64, small_count, total_chunks +| chunks)
             }
         }
@@ -5350,20 +5352,20 @@ machine hash_window_simd4(
                 requires filled <= 4u64
                 requires filled > 0u64
             {
-                let o0: u64 = chunk_offsets[0];
+                let first_chunk_offset: u64 = chunk_offsets[0];
                 let pad_off: [u64; 4] = [
-                    o0,
+                    first_chunk_offset,
                     match filled > 1u64 {
                         true -> chunk_offsets[1],
-                        false -> o0
+                        false -> first_chunk_offset
                     },
                     match filled > 2u64 {
                         true -> chunk_offsets[2],
-                        false -> o0
+                        false -> first_chunk_offset
                     },
                     match filled > 3u64 {
                         true -> chunk_offsets[3],
-                        false -> o0
+                        false -> first_chunk_offset
                     }
                 ];
                 init_parallel_iv4(@mutable scratch.state4);
@@ -5433,8 +5435,8 @@ machine hash_window_simd4(
             terminates by count - lane
             requires lane < count
         {
-            let k: u64 = items[lane];
-            match k < BATCH_WINDOW {
+            let scratch_index: u64 = items[lane];
+            match scratch_index < BATCH_WINDOW {
                 true -> {
                     mutable cv: [u32; 8] = [
                         scratch.state4.word_0[lane],
@@ -5446,11 +5448,11 @@ machine hash_window_simd4(
                         scratch.state4.word_6[lane],
                         scratch.state4.word_7[lane]
                     ];
-                    match scratch.stacks[k].len <= SMALL_STACK_DEPTH {
-                        true -> small_collapse_root(@scratch.stacks[k], @mutable cv),
+                    match scratch.stacks[scratch_index].len <= SMALL_STACK_DEPTH {
+                        true -> small_collapse_root(@scratch.stacks[scratch_index], @mutable cv),
                         false -> {}
                     };
-                    let slot: u64 = scratch.file_slots[k];
+                    let slot: u64 = scratch.file_slots[scratch_index];
                     match slot < digests.length {
                         true -> {
                             digests[slot] = words_to_digest(@cv);
@@ -5705,9 +5707,9 @@ machine hash_window_simd4(
             reaches none
             terminates by total - pos
         {
-            let rem: u64 = total - pos;
+            let remaining_items: u64 = total - pos;
             transition {
-                rem >= 1u64 -> flush_packed4_advance(pool, digests, scratch, packed, total, pos, rem),
+                remaining_items >= 1u64 -> flush_packed4_advance(pool, digests, scratch, packed, total, pos, remaining_items),
                 _ -> {}
             }
 
@@ -5718,32 +5720,32 @@ machine hash_window_simd4(
                 packed: @[u64; 32],
                 total: u64,
                 pos: u64,
-                rem: u64
+                remaining_items: u64
             )
                 requires total <= 32u64 && pos <= total
                 reaches none
                 terminates by total - pos
-                requires rem == total - pos
-                requires rem >= 1u64
+                requires remaining_items == total - pos
+                requires remaining_items >= 1u64
             {
-                let step: u64 = match rem >= 4u64 {
+                let step: u64 = match remaining_items >= 4u64 {
                     true -> 4u64,
-                    false -> rem
+                    false -> remaining_items
                 };
-                let p0: u64 = packed_at(packed, pos, 0u64);
+                let first_packed_item: u64 = packed_at(packed, pos, 0u64);
                 let items: [u64; 4] = [
-                    p0,
+                    first_packed_item,
                     match step > 1u64 {
-                        true -> packed_at(packed, pos +| 1u64, p0),
-                        false -> p0
+                        true -> packed_at(packed, pos +| 1u64, first_packed_item),
+                        false -> first_packed_item
                     },
                     match step > 2u64 {
-                        true -> packed_at(packed, pos +| 2u64, p0),
-                        false -> p0
+                        true -> packed_at(packed, pos +| 2u64, first_packed_item),
+                        false -> first_packed_item
                     },
                     match step > 3u64 {
-                        true -> packed_at(packed, pos +| 3u64, p0),
-                        false -> p0
+                        true -> packed_at(packed, pos +| 3u64, first_packed_item),
+                        false -> first_packed_item
                     }
                 ];
                 mutable t_off: [u64; 4];
@@ -5852,10 +5854,10 @@ public machine hash_batch(
             terminates by starts.length - base
             requires base < starts.length
         {
-            let rem: u64 = starts.length - base;
-            let step: u64 = match rem >= BATCH_WINDOW {
+            let remaining_inputs: u64 = starts.length - base;
+            let step: u64 = match remaining_inputs >= BATCH_WINDOW {
                 true -> BATCH_WINDOW,
-                false -> rem
+                false -> remaining_inputs
             };
             hash_window_avx2(pool, starts, lengths, base, step, digests, scratch);
             run_avx2(pool, starts, lengths, digests, scratch, base + step)
@@ -5892,10 +5894,10 @@ public machine hash_batch(
             terminates by starts.length - base
             requires base < starts.length
         {
-            let rem: u64 = starts.length - base;
-            let step: u64 = match rem >= BATCH_WINDOW {
+            let remaining_inputs: u64 = starts.length - base;
+            let step: u64 = match remaining_inputs >= BATCH_WINDOW {
                 true -> BATCH_WINDOW,
-                false -> rem
+                false -> remaining_inputs
             };
             hash_window_simd4(pool, starts, lengths, base, step, digests, scratch);
             run_simd4(pool, starts, lengths, digests, scratch, base + step)

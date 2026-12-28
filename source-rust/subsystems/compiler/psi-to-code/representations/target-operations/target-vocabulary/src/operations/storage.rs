@@ -43,10 +43,10 @@ impl TargetStructuralHomeLayout {
     /// A caller using a tagged result must agree with every case's payload location.
     pub fn checked_shape(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         geometry: &calling_conventions::terminal_layout::NativeGeometry<'_>,
     ) -> Option<ValueShape> {
-        let declaration = geometry.declaration(ty).ok()?;
+        let declaration = geometry.declaration(type_id).ok()?;
         let is_sum = matches!(
             declaration.shape,
             terminal_psi::sum_or_mixed_shape_pattern!()
@@ -54,11 +54,11 @@ impl TargetStructuralHomeLayout {
         // Sum vs. aggregate layout kinds must match the declaration, not just byte size.
         match (self, is_sum) {
             (Self::Sum(layout), true) => {
-                let expected = geometry.sum_layout(ty).ok()?;
+                let expected = geometry.sum_layout(type_id).ok()?;
                 (layout == &expected).then_some(expected.shape)
             }
             (Self::Aggregate(shape), false) => {
-                let expected = geometry.shape(ty).ok()?;
+                let expected = geometry.shape(type_id).ok()?;
                 (*shape == expected).then_some(expected)
             }
             _ => None,

@@ -708,24 +708,24 @@ impl Selector<'_> {
             }
             return;
         }
-        let rhs_neg = self.label();
-        let pos_overflow = self.label();
-        let neg_overflow = self.label();
+        let negative_right_operand_label = self.label();
+        let positive_overflow_label = self.label();
+        let negative_overflow_label = self.label();
         self.code.extend([
             Instruction::Imm(TEMP1, 0),
-            Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, rhs_neg),
+            Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, negative_right_operand_label),
         ]);
         if !is_sub {
             self.code.extend([
                 Instruction::Imm(AUXILIARY, i64::MAX as u64),
                 Instruction::Sub(AUXILIARY, RIGHT_SCRATCH),
-                Instruction::JumpLess(AUXILIARY, SCRATCH, pos_overflow),
+                Instruction::JumpLess(AUXILIARY, SCRATCH, positive_overflow_label),
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                 Instruction::Jump(done),
-                Instruction::Label(rhs_neg),
+                Instruction::Label(negative_right_operand_label),
                 Instruction::Imm(AUXILIARY, i64::MIN as u64),
                 Instruction::Sub(AUXILIARY, RIGHT_SCRATCH),
-                Instruction::JumpLess(SCRATCH, AUXILIARY, neg_overflow),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, negative_overflow_label),
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                 Instruction::Jump(done),
             ]);
@@ -733,26 +733,26 @@ impl Selector<'_> {
             self.code.extend([
                 Instruction::Imm(AUXILIARY, i64::MIN as u64),
                 Instruction::Add(AUXILIARY, RIGHT_SCRATCH),
-                Instruction::JumpLess(SCRATCH, AUXILIARY, neg_overflow),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, negative_overflow_label),
                 Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
                 Instruction::Jump(done),
-                Instruction::Label(rhs_neg),
+                Instruction::Label(negative_right_operand_label),
                 Instruction::Imm(AUXILIARY, i64::MAX as u64),
                 Instruction::Add(AUXILIARY, RIGHT_SCRATCH),
-                Instruction::JumpLess(AUXILIARY, SCRATCH, pos_overflow),
+                Instruction::JumpLess(AUXILIARY, SCRATCH, positive_overflow_label),
                 Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
                 Instruction::Jump(done),
             ]);
         }
         self.code.extend([
-            Instruction::Label(pos_overflow),
+            Instruction::Label(positive_overflow_label),
             if trap_on_overflow {
                 Instruction::Trap
             } else {
                 Instruction::Imm(SCRATCH, i64::MAX as u64)
             },
             Instruction::Jump(done),
-            Instruction::Label(neg_overflow),
+            Instruction::Label(negative_overflow_label),
             if trap_on_overflow {
                 Instruction::Trap
             } else {

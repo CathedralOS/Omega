@@ -765,7 +765,7 @@ mod tests {
         .expect_err("missing boundary schema must fail closed");
         assert!(
             err.iter()
-                .any(|d| d.message.contains("requires boundary schema")),
+                .any(|diagnostic| diagnostic.message.contains("requires boundary schema")),
             "{err:?}"
         );
     }

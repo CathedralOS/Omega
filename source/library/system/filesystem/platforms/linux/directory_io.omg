@@ -6,7 +6,7 @@ use filesystem/platforms/posix/filesystem_host.omg as posix;
 use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
 use calling/calling.omg as abi;
 use calling/platforms/posix/byte_view_calling.omg as calls;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 
 public domain[u8; 4096]::Terminated requires self [4095] == 0;
 
@@ -18,14 +18,14 @@ public boundary trait OpenBeneath {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine create_directory(
         parent: i32,
         name: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine rename_entry(
         source: i32,
@@ -33,7 +33,7 @@ public boundary trait OpenBeneath {
         destination: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine metadata_size(
     ) -> u64
@@ -58,7 +58,7 @@ boundary trait X86Calls: |abi|::Calling<|calls|::LinuxX86ByteViewCalling> {
     ) -> i32
         requires size == 24
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
 }
 
 public X86 satisfies OpenBeneath {
@@ -69,7 +69,7 @@ public X86 satisfies OpenBeneath {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         let how: [u64; 3] = options(flags, mode);
         blocks? X86Calls::openat2(root, path, @how, 24)
@@ -80,7 +80,7 @@ public X86 satisfies OpenBeneath {
         name: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         |x64|::PosixFilesystemLinux::mkdirat(parent, name, mode)
     }
@@ -91,7 +91,7 @@ public X86 satisfies OpenBeneath {
         destination: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
         |x64|::PosixFilesystemLinux::renameat(source, from, destination, to)
     }
@@ -113,7 +113,7 @@ boundary trait Arm64Calls: |abi|::Calling<|calls|::LinuxArm64ByteViewCalling> {
     ) -> i32
         requires size == 24
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation;
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation;
 }
 
 public Arm64 satisfies OpenBeneath {
@@ -124,7 +124,7 @@ public Arm64 satisfies OpenBeneath {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         let how: [u64; 3] = options(flags, mode);
         blocks? Arm64Calls::openat2(root, path, @how, 24)
@@ -135,7 +135,7 @@ public Arm64 satisfies OpenBeneath {
         name: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     {
         |arm64|::PosixFilesystemLinuxArm64::mkdirat(parent, name, mode)
     }
@@ -146,7 +146,7 @@ public Arm64 satisfies OpenBeneath {
         destination: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemNamespaceMutation
     {
         |arm64|::PosixFilesystemLinuxArm64::renameat(source, from, destination, to)
     }
@@ -164,7 +164,7 @@ public machine check_pinned(
     fd: i32,
     flags: u32
 ) -> i32
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
 {
     mutable context: |adapter|::PosixFilesystem;
     let status: i32 = |posix|::PosixFilesystemHost::read_file_metadata(fd, @mutable context.stat_buf);
@@ -189,7 +189,7 @@ public machine reopen_checked(
     fd: i32,
     flags: u32
 ) -> i32
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
 {
     let status: i32 = check_pinned(fd, flags);
     let outcome: i32 = match status < 0 || fd < 0 || flags > 2147483647 {

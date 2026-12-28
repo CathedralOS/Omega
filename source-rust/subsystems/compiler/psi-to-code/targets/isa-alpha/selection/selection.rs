@@ -373,9 +373,9 @@ pub(crate) fn select_with_descriptors(
                     && let Operation::Constant(value) = &instruction.kind
                 {
                     let bits = match *value {
-                        IntegerValue::Signed(signed_val) => {
-                            i64::try_from(signed_val).ok().map(|v| v as u64)
-                        }
+                        IntegerValue::Signed(signed_val) => i64::try_from(signed_val)
+                            .ok()
+                            .map(|narrowed_value| narrowed_value as u64),
                         IntegerValue::Unsigned(unsigned_val) => u64::try_from(unsigned_val).ok(),
                     };
                     if let Some(bits) = bits {

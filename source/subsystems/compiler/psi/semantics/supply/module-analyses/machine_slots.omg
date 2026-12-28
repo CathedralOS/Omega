@@ -54,20 +54,20 @@ machine copy_ids_loop(
 
 machine sift_down_machine_slots(
     entries: @mutable [MachineSlotEntry],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= entries.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match entries[right_child].id > entries[left_child].id {
                         true -> right_child,
                         false -> left_child
@@ -75,12 +75,12 @@ machine sift_down_machine_slots(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && entries[largest_child].id > entries[root_index].id {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && entries[largest_child].id > entries[root_index].id {
                 true -> {
                     let temporary: MachineSlotEntry = entries[root_index];
                     entries[root_index] = entries[largest_child];
                     entries[largest_child] = temporary;
-                    sift_down_machine_slots(entries, heap_len, largest_child)
+                    sift_down_machine_slots(entries, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -109,14 +109,14 @@ machine build_machine_slots_heap(
 
 machine extract_machine_slots_heap(
     entries: @mutable [MachineSlotEntry],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= entries.length
-    terminates by heap_len
+    requires heap_length <= entries.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_entry: MachineSlotEntry = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;

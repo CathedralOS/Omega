@@ -73,17 +73,17 @@ public data DeriveVersionsResult [copy] {
 }
 
 machine all_ops_are_int_const(
-    ops: @[AsmOpDesc],
+    operations: @[AsmOpDesc],
     index: u64
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match index < ops.length {
+    let outcome: bool8 = match index < operations.length {
         false -> true,
         _ ->
-            match ops[index].is_int_const {
-                true -> all_ops_are_int_const(ops, index + 1u64),
+            match operations[index].is_int_const {
+                true -> all_ops_are_int_const(operations, index + 1u64),
                 _ -> false
             }
     };
@@ -127,17 +127,17 @@ machine find_incoming(
 }
 
 machine find_const_def(
-    ops: @[AsmOpDesc],
+    operations: @[AsmOpDesc],
     value_id: u64,
     index: u64
 ) -> OptVersion
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: OptVersion = match index < ops.length {
+    let outcome: OptVersion = match index < operations.length {
         false -> OptVersion { found: false, version: empty_ver() },
         _ -> {
-            let operation: AsmOpDesc = ops[index];
+            let operation: AsmOpDesc = operations[index];
             match operation.has_scalar_result && operation.result_value_id == value_id && operation.is_int_const {
                 true ->
                     OptVersion {
@@ -150,7 +150,7 @@ machine find_const_def(
                             immediate_value: operation.literal_value
                         }
                     },
-                _ -> find_const_def(ops, value_id, index + 1u64)
+                _ -> find_const_def(operations, value_id, index + 1u64)
             }
         }
     };
@@ -168,15 +168,15 @@ machine observe_register_value(
     view_id: u32,
     value_id: u64,
     incoming: @[IncomingBinding],
-    incoming_len: u64,
-    block_ops: @[AsmOpDesc]
+    incoming_length: u64,
+    block_operations: @[AsmOpDesc]
 ) -> ObserveOutcome
-    requires incoming_len <= incoming.length
+    requires incoming_length <= incoming.length
 {
     let outcome: ObserveOutcome = match view_id != result_view {
         true -> ObserveOutcome { status: VER_ERR_WORKING_REGISTER, version: empty_ver() },
         _ -> {
-            let prior: OptVersion = find_incoming(incoming, incoming_len, value_id, 0u64);
+            let prior: OptVersion = find_incoming(incoming, incoming_length, value_id, 0u64);
             match prior.found {
                 true ->
                     ObserveOutcome {
@@ -190,8 +190,8 @@ machine observe_register_value(
                         }
                     },
                 _ -> {
-                    let def: OptVersion = find_const_def(block_ops, value_id, 0u64);
-                    match def.found {
+                    let definition: OptVersion = find_const_def(block_operations, value_id, 0u64);
+                    match definition.found {
                         false -> ObserveOutcome { status: VER_ERR_NO_DEFINITION, version: empty_ver() },
                         _ ->
                             ObserveOutcome {
@@ -200,8 +200,8 @@ machine observe_register_value(
                                     edge_id: edge_id,
                                     view_id: view_id,
                                     value_id: value_id,
-                                    operation_id: def.version.operation_id,
-                                    immediate_value: def.version.immediate_value
+                                    operation_id: definition.version.operation_id,
+                                    immediate_value: definition.version.immediate_value
                                 }
                             }
                     }

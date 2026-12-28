@@ -127,7 +127,7 @@ machine slice_mark_failed(
 }
 
 machine slice_push_u8(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
     byte: u8
 ) {
@@ -135,9 +135,9 @@ machine slice_push_u8(
         true -> {},
         false -> {
             let count: u64 = cursor.len;
-            match count < out_bytes.length {
+            match count < output_bytes.length {
                 true -> {
-                    out_bytes[count] = byte;
+                    output_bytes[count] = byte;
                     cursor.len = count + 1u64;
                 },
                 false -> slice_mark_failed(cursor)
@@ -147,38 +147,38 @@ machine slice_push_u8(
 }
 
 machine slice_push_u16_le(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
     value: u16
 ) {
-    slice_push_u8(out_bytes, cursor, (value & 255u16) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 8u16) & 255u16) as u8);
+    slice_push_u8(output_bytes, cursor, (value & 255u16) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 8u16) & 255u16) as u8);
 }
 
 machine slice_push_u32_le(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
     value: u32
 ) {
-    slice_push_u8(out_bytes, cursor, (value & 255u32) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 8u32) & 255u32) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 16u32) & 255u32) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 24u32) & 255u32) as u8);
+    slice_push_u8(output_bytes, cursor, (value & 255u32) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 8u32) & 255u32) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 16u32) & 255u32) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 24u32) & 255u32) as u8);
 }
 
 machine slice_push_u64_le(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
     value: u64
 ) {
-    slice_push_u8(out_bytes, cursor, (value & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 8u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 16u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 24u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 32u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 40u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 48u64) & 255u64) as u8);
-    slice_push_u8(out_bytes, cursor, ((value >> 56u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, (value & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 8u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 16u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 24u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 32u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 40u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 48u64) & 255u64) as u8);
+    slice_push_u8(output_bytes, cursor, ((value >> 56u64) & 255u64) as u8);
 }
 
 machine slice_encode_u16_list(
@@ -190,7 +190,7 @@ machine slice_encode_u16_list(
     emit(out_bytes, cursor, buffer, 0u64);
 
     machine emit(
-        out_bytes: @mutable [u8],
+        output_bytes: @mutable [u8],
         cursor: @mutable EncodedEffectSliceResult,
         buffer: @[u16],
         index: u64
@@ -200,8 +200,8 @@ machine slice_encode_u16_list(
     {
         match index < buffer.length && !cursor.failed {
             true -> {
-                slice_push_u16_le(out_bytes, cursor, buffer[index]);
-                emit(out_bytes, cursor, buffer, index + 1u64)
+                slice_push_u16_le(output_bytes, cursor, buffer[index]);
+                emit(output_bytes, cursor, buffer, index + 1u64)
             },
             false -> {}
         };

@@ -19,13 +19,13 @@ public data StructuralPathSegment [copy] {
 public machine encode_structural_path_segment(
     segment: StructuralPathSegment,
     scalar: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> |bytes|::WriteResult {
     let outcome: |bytes|::WriteResult = match segment {
-        StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> view(structural_type, stored_scalar, scalar, out),
+        StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> view(structural_type, stored_scalar, scalar, output_bytes),
         _ ->
             match scalar.length == 0u64 {
-                true -> fixed(segment, out),
+                true -> fixed(segment, output_bytes),
                 false -> |bytes|::WriteResult { .. }
             }
     };
@@ -34,28 +34,28 @@ public machine encode_structural_path_segment(
 
 machine fixed(
     segment: StructuralPathSegment,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> |bytes|::WriteResult {
     let invalid: |bytes|::WriteResult = |bytes|::WriteResult { .. };
     let outcome: |bytes|::WriteResult = match segment {
         StructuralPathSegment::Field { index } ->
-            match out.length >= 5u64 {
+            match output_bytes.length >= 5u64 {
                 false -> invalid,
                 true -> {
-                    out[0u64] = |path|::SEG_TAG_FIELD;
-                    |bytes|::write_u32(out, 1u64, index)
+                    output_bytes[0u64] = |path|::SEG_TAG_FIELD;
+                    |bytes|::write_u32(output_bytes, 1u64, index)
                 }
             },
         StructuralPathSegment::FixedIndex { index } ->
-            |path|::encode_canonical_structural_path_segment(|path|::CanonicalStructuralPathSegment::FixedIndex { index: index }, out, 0u64),
+            |path|::encode_canonical_structural_path_segment(|path|::CanonicalStructuralPathSegment::FixedIndex { index: index }, output_bytes, 0u64),
         StructuralPathSegment::Case { id } ->
-            |path|::encode_canonical_structural_path_segment(|path|::CanonicalStructuralPathSegment::Case { id: id }, out, 0u64),
-        StructuralPathSegment::Referent -> |bytes|::write_byte(out, 0u64, |path|::SEG_TAG_REFERENT),
-        StructuralPathSegment::AllElements -> |bytes|::write_byte(out, 0u64, |path|::SEG_TAG_ALL_ELEMENTS),
-        StructuralPathSegment::FixedRange { start, end } -> pair(|path|::SEG_TAG_FIXED_RANGE, start, end, out),
+            |path|::encode_canonical_structural_path_segment(|path|::CanonicalStructuralPathSegment::Case { id: id }, output_bytes, 0u64),
+        StructuralPathSegment::Referent -> |bytes|::write_byte(output_bytes, 0u64, |path|::SEG_TAG_REFERENT),
+        StructuralPathSegment::AllElements -> |bytes|::write_byte(output_bytes, 0u64, |path|::SEG_TAG_ALL_ELEMENTS),
+        StructuralPathSegment::FixedRange { start, end } -> pair(|path|::SEG_TAG_FIXED_RANGE, start, end, output_bytes),
         StructuralPathSegment::RuntimeIndex { index, obligation } ->
             match index != 0u64 && obligation != 0u64 {
-                true -> pair(|path|::SEG_TAG_RUNTIME_INDEX, index, obligation, out),
+                true -> pair(|path|::SEG_TAG_RUNTIME_INDEX, index, obligation, output_bytes),
                 false -> invalid
             },
         StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> invalid
@@ -67,15 +67,15 @@ machine pair(
     tag: u8,
     left: u64,
     right: u64,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> |bytes|::WriteResult {
-    let outcome: |bytes|::WriteResult = match out.length >= 17u64 {
+    let outcome: |bytes|::WriteResult = match output_bytes.length >= 17u64 {
         false -> |bytes|::WriteResult { .. },
         true -> {
-            out[0u64] = tag;
-            let first: |bytes|::WriteResult = |bytes|::write_u64(out, 1u64, left);
+            output_bytes[0u64] = tag;
+            let first: |bytes|::WriteResult = |bytes|::write_u64(output_bytes, 1u64, left);
             match first.ok {
-                true -> |bytes|::write_u64(out, first.next_pos, right),
+                true -> |bytes|::write_u64(output_bytes, first.next_pos, right),
                 false -> first
             }
         }
@@ -87,19 +87,19 @@ machine view(
     id: u64,
     present: bool8,
     scalar: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> |bytes|::WriteResult {
     let outcome: |bytes|::WriteResult = match {
         id == 0u64 || (!present && scalar.length != 0u64) -> |bytes|::WriteResult { .. },
-        out.length < 10u64 || scalar.length > out.length - 10u64 -> |bytes|::WriteResult { .. },
+        output_bytes.length < 10u64 || scalar.length > output_bytes.length - 10u64 -> |bytes|::WriteResult { .. },
         _ -> {
-            out[0u64] = |path|::SEG_TAG_REPRESENTATION_VIEW;
-            let identity: |bytes|::WriteResult = |bytes|::write_u64(out, 1u64, id);
+            output_bytes[0u64] = |path|::SEG_TAG_REPRESENTATION_VIEW;
+            let identity: |bytes|::WriteResult = |bytes|::write_u64(output_bytes, 1u64, id);
             match identity.ok {
                 false -> identity,
                 true -> {
-                    out[9u64] = present as u8;
-                    |bytes|::write_bytes(out, 10u64, scalar)
+                    output_bytes[9u64] = present as u8;
+                    |bytes|::write_bytes(output_bytes, 10u64, scalar)
                 }
             }
         }

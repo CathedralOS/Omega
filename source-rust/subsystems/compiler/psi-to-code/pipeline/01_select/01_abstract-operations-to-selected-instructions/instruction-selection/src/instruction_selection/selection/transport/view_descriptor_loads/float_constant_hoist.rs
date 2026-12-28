@@ -61,9 +61,9 @@ fn flush_merged_terminator_provenance_preserving_inlined(
     function: &mut SelectedFunction,
     merged_term_prov: Vec<Option<SelectedInstructionProvenance>>,
 ) {
-    for (block_idx, prov_opt) in merged_term_prov.into_iter().enumerate() {
+    for (block_index, prov_opt) in merged_term_prov.into_iter().enumerate() {
         if let Some(prov) = prov_opt {
-            terminator_instruction_mut(&mut function.blocks[block_idx].terminator).provenance =
+            terminator_instruction_mut(&mut function.blocks[block_index].terminator).provenance =
                 prov;
         }
     }
@@ -83,7 +83,7 @@ pub(super) fn delete_dead_pure_materializations(
         return;
     }
 
-    let inst_accesses = InstructionAccessIndex::new(function);
+    let instruction_accesses = InstructionAccessIndex::new(function);
     let usage = RegisterUsage::new(function);
     let origin_index =
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
@@ -92,7 +92,7 @@ pub(super) fn delete_dead_pure_materializations(
     let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
     let mut block_settlement_indices: Vec<usize> = Vec::new();
 
-    for (block_idx, block) in function.blocks.iter().enumerate() {
+    for (block_index, block) in function.blocks.iter().enumerate() {
         let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
         let last_barrier_pos = block.instructions.iter().rposition(|mid| {
             mid.kind.is_call_or_barrier()
@@ -111,24 +111,27 @@ pub(super) fn delete_dead_pure_materializations(
                 }
             }
         }
-        for (pos, inst) in block.instructions.iter().enumerate() {
-            let inst_has_work = !inst.provenance.work.is_empty();
-            let inst_has_obl = inst.provenance.has_any_obligations();
-            let inst_has_work_or_obl = inst_has_work || inst_has_obl;
+        for (instruction_index, inst) in block.instructions.iter().enumerate() {
+            let instruction_has_work = !inst.provenance.work.is_empty();
+            let instruction_has_obl = inst.provenance.has_any_obligations();
+            let instruction_has_work_or_obl = instruction_has_work || instruction_has_obl;
             if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
-                || !inst_accesses.of(inst.id).is_empty()
+                || !instruction_accesses.of(inst.id).is_empty()
                 || inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                 || !inst.provenance.edges.is_empty()
-                || (!term_accepts_prov && inst_has_work_or_obl)
-                || (inst_has_work_or_obl && last_barrier_pos.is_some_and(|b_pos| b_pos > pos))
-                || (inst_has_obl && last_work_pos.is_some_and(|w_pos| w_pos > pos))
+                || (!term_accepts_prov && instruction_has_work_or_obl)
+                || (instruction_has_work_or_obl
+                    && last_barrier_pos.is_some_and(|b_pos| b_pos > instruction_index))
+                || (instruction_has_obl
+                    && last_work_pos.is_some_and(|w_pos| w_pos > instruction_index))
                 || (!block_settlement_indices.is_empty()
-                    && block_settlement_indices
-                        .iter()
-                        .any(|&idx| idx == pos || (inst_has_work_or_obl && idx > pos)))
+                    && block_settlement_indices.iter().any(|&idx| {
+                        idx == instruction_index
+                            || (instruction_has_work_or_obl && idx > instruction_index)
+                    }))
             {
                 continue;
             }
@@ -144,7 +147,7 @@ pub(super) fn delete_dead_pure_materializations(
                 let next_term_prov =
                     if term_accepts_prov && has_provenance_to_merge(&inst.provenance) {
                         let mut candidate = merged_term_prov
-                            .get(block_idx)
+                            .get(block_index)
                             .and_then(|slot| slot.as_ref())
                             .cloned()
                             .unwrap_or_else(|| {
@@ -171,7 +174,7 @@ pub(super) fn delete_dead_pure_materializations(
                 }
                 deleted[inst.id.0 as usize] = true;
                 if let Some(candidate) = next_term_prov {
-                    merged_term_prov[block_idx] = Some(candidate);
+                    merged_term_prov[block_index] = Some(candidate);
                 }
             }
         }
@@ -1172,10 +1175,10 @@ mod tests {
         }
     }
 
-    fn op(operand: u16, vreg: u32, access: RegisterOperandAccess) -> SelectedOperand {
+    fn op(operand: u16, virtual_register: u32, access: RegisterOperandAccess) -> SelectedOperand {
         SelectedOperand {
             operand,
-            virtual_register: VirtualRegisterId(vreg),
+            virtual_register: VirtualRegisterId(virtual_register),
             access,
             class: RegisterClassId(0),
             fixed_view: None,
@@ -1201,12 +1204,12 @@ mod tests {
         }
     }
 
-    fn make_succ(target: u32, src_block: u64) -> SelectedSuccessor {
+    fn make_succ(target: u32, source_block: u64) -> SelectedSuccessor {
         SelectedSuccessor {
             role: SelectedSuccessorRole::Semantic,
             psi_edge: None,
             block: SelectedBlockId(target),
-            source_target: BlockId::new(src_block).unwrap(),
+            source_target: BlockId::new(source_block).unwrap(),
             bindings: Vec::new(),
             structural_bindings: Vec::new(),
             structural_case: None,
@@ -1478,13 +1481,13 @@ mod tests {
         // Positive: preserves inlined obligations on both deleted inst and terminator, and sums work.
         let mut ok_fn = build_dead_materialize_fn(false, false);
         let op1 = OperationId::new(1).unwrap();
-        let inst_prov = &mut ok_fn.blocks[0].instructions[0].provenance;
-        inst_prov.operations.push(op1);
-        inst_prov.work.push(WorkSettlement {
+        let instruction_prov = &mut ok_fn.blocks[0].instructions[0].provenance;
+        instruction_prov.operations.push(op1);
+        instruction_prov.work.push(WorkSettlement {
             site: PsiProvenance::Operation(op1),
             units: 2,
         });
-        inst_prov
+        instruction_prov
             .push_inlined_obligation(MachineId::new(5).unwrap(), ObligationId::new(9).unwrap());
         let term_prov =
             &mut selected_instructions::terminator_instruction_mut(&mut ok_fn.blocks[0].terminator)

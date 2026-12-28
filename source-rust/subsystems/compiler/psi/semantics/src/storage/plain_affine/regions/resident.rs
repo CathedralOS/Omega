@@ -208,16 +208,23 @@ impl Analysis<'_> {
         let body = self
             .body
             .ok_or(Error::malformed("resident transfer has no machine"))?;
-        let ty = body
+        let value_type = body
             .structural_place_type(argument.place)
             .ok_or(Error::malformed("resident call operand has no type"))?;
         let may_replace = argument.access != StructuralAccess::SharedBorrow;
-        self.resident_call_path(state, argument.place, &argument.path, ty, may_replace, site)?;
+        self.resident_call_path(
+            state,
+            argument.place,
+            &argument.path,
+            value_type,
+            may_replace,
+            site,
+        )?;
         if state.residents.0.is_empty() {
             return Ok(());
         }
         let Some(crate::Position::Declared(selected)) =
-            crate::runtime_read_projection_tip(self.type_index, ty, &argument.path)
+            crate::runtime_read_projection_tip(self.type_index, value_type, &argument.path)
         else {
             return Ok(());
         };
@@ -235,7 +242,7 @@ impl Analysis<'_> {
             let mut path = argument.path.clone();
             path.extend(leaf.path);
             path.push(StructuralPathSegment::Referent);
-            self.resident_call_path(state, argument.place, &path, ty, may_replace, site)?;
+            self.resident_call_path(state, argument.place, &path, value_type, may_replace, site)?;
         }
         if !inventory.unknown_contents.is_empty() {
             state.residents.expose(may_replace, site, |_| true)?;
@@ -529,7 +536,7 @@ mod tests {
         types[1].owns_linear_claim = true;
 
         let place = PlaceId::new(1).unwrap();
-        let op = Operation::unsuspended(
+        let operation = Operation::unsuspended(
             OperationId::new(1).unwrap(),
             OperationResult::Unit,
             OperationKind::BoundaryCall {
@@ -572,7 +579,7 @@ mod tests {
         assert!(matches!(
             check.resident_operation(
                 &mut fresh_state(),
-                &op,
+                &operation,
                 accessor,
                 &[],
                 make_location(2, true),
@@ -588,7 +595,7 @@ mod tests {
         assert!(matches!(
             check.resident_operation(
                 &mut fresh_state(),
-                &op,
+                &operation,
                 accessor,
                 &[],
                 make_location(1, false),
@@ -604,7 +611,7 @@ mod tests {
         assert!(matches!(
             check.resident_operation(
                 &mut fresh_state(),
-                &op,
+                &operation,
                 accessor,
                 &[],
                 make_location(1, true),

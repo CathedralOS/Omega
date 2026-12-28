@@ -399,7 +399,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(operation) =
                         language_core::float_operations::canonical_exact_entry(op_name)
                     {
-                        let float_ty = ValueType::plain(ScalarType::IeeeFloat(right_fmt));
+                        let float_type = ValueType::plain(ScalarType::IeeeFloat(right_fmt));
                         let boundary_id = self
                             .context
                             .intern_float_unary_boundary(operation, right_fmt);
@@ -417,7 +417,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arguments: std::sync::Arc::from([right]),
                                 designated: None,
                             },
-                            Some(float_ty),
+                            Some(float_type),
                             source,
                         ));
                     }
@@ -432,14 +432,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         result_type,
                     )
                     .or_else(|| {
-                        let left_ty = left.result?;
-                        let right_ty = right.result?;
+                        let left_type = left.result?;
+                        let right_type = right.result?;
                         self.context
                             .resolve_operator_machine(
                                 self.machine_id,
                                 other,
-                                left_ty,
-                                right_ty,
+                                left_type,
+                                right_type,
                                 left_domain,
                                 right_domain,
                                 self.signatures,
@@ -507,7 +507,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && let Some(operation) =
                             language_core::float_operations::canonical_exact_entry(op_name)
                     {
-                        let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
+                        let float_type = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
                         let boundary_id = self.context.intern_float_binary_boundary(
                             operation,
                             left_fmt,
@@ -516,7 +516,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let call_result = if is_comparison {
                             result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
                         } else {
-                            Some(float_ty)
+                            Some(float_type)
                         };
                         return Ok(Expression::new(
                             ExpressionKind::Call {
@@ -1611,15 +1611,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         // `result_type` while preserving the expected field/alias contract's
                         // operational ceilings so distinct callable aliases sharing a `TypeId`
                         // never intern a bogus descriptor against a colliding alias.
-                        let mut merged_sig = expr_contract.signature;
-                        merged_sig.operational = expected_contract.signature.operational;
-                        merged_sig.reaches = expected_contract.signature.reaches;
-                        merged_sig.invokes = expected_contract.signature.invokes;
-                        merged_sig.crashes = expected_contract.signature.crashes;
-                        merged_sig.termination = expected_contract.signature.termination;
+                        let mut merged_signature = expr_contract.signature;
+                        merged_signature.operational = expected_contract.signature.operational;
+                        merged_signature.reaches = expected_contract.signature.reaches;
+                        merged_signature.invokes = expected_contract.signature.invokes;
+                        merged_signature.crashes = expected_contract.signature.crashes;
+                        merged_signature.termination = expected_contract.signature.termination;
                         let merged_contract_id = self.context.intern_callable_contract(
                             expr_contract.identity.as_ref().to_owned(),
-                            merged_sig,
+                            merged_signature,
                             expr_contract.requires_origins,
                             expected_contract.envelope.invocations,
                         );
@@ -2008,12 +2008,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Unserved::Expression("unknown field in erased constructor")
                                     .at_machine(self.machine_id)
                             })?;
-                        let expected_field_ty =
+                        let expected_field_type =
                             case_field_types.get(field_index).copied().flatten();
                         let mut value = self.lower_expression_into(
                             field.value,
                             syntax_trees::types::TypeReferenceHandle::invalid(),
-                            expected_field_ty,
+                            expected_field_type,
                             false,
                         )?;
                         if let Some(Some(expected_ty)) = case_field_types.get(field_index) {
@@ -2158,12 +2158,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 ExpressionNode::Member(member_handle) => {
                                     let member =
                                         self.context.syntax.expressions.member(*member_handle);
-                                    let recv_expr = self.lower_expression(member.receiver)?;
-                                    let recv_base = match recv_expr.kind {
+                                    let receiver_expression =
+                                        self.lower_expression(member.receiver)?;
+                                    let recv_base = match receiver_expression.kind {
                                         ExpressionKind::Borrow { place, .. } => {
                                             std::sync::Arc::unwrap_or_clone(place)
                                         }
-                                        _ => recv_expr,
+                                        _ => receiver_expression,
                                     };
                                     if let Some(ValueType::Record(src_rec_id, _, _)) =
                                         recv_base.result
@@ -2253,7 +2254,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 _ => {}
                             }
                         }
-                        let expected_field_ty = self
+                        let expected_field_type = self
                             .context
                             .records
                             .get(record_id)
@@ -2262,7 +2263,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let mut value = self.lower_expression_into(
                             field.value,
                             syntax_trees::types::TypeReferenceHandle::invalid(),
-                            expected_field_ty,
+                            expected_field_type,
                             false,
                         )?;
                         let target_dest = if literal.application_type.is_valid() {
@@ -2407,8 +2408,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     let recv_name = recv_ident.as_str(self.context.syntax);
                     let member_name = member.member.as_str(self.context.syntax);
-                    let param_names = self.effective_type_parameter_names();
-                    if let Some(ordinal) = param_names
+                    let parameter_names = self.effective_type_parameter_names();
+                    if let Some(ordinal) = parameter_names
                         .iter()
                         .position(|&param_name| param_name == recv_name)
                         && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
@@ -2783,5 +2784,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .at_machine(self.machine_id),
             ),
         }
+    }
+}
+
+pub(in super::super) fn lower_binary_operator(operator: BinaryOperator) -> Strict {
+    match operator {
+        BinaryOperator::Add => Strict::Add,
+        BinaryOperator::Subtract => Strict::Subtract,
+        BinaryOperator::Multiply => Strict::Multiply,
+        BinaryOperator::Divide => Strict::Divide,
+        BinaryOperator::Modulo => Strict::Remainder,
+        BinaryOperator::ShiftLeft => Strict::ShiftLeft,
+        BinaryOperator::ShiftRight => Strict::ShiftRight,
+        BinaryOperator::BitwiseAnd => Strict::BitwiseAnd,
+        BinaryOperator::BitwiseOr => Strict::BitwiseOr,
+        BinaryOperator::BitwiseXor => Strict::BitwiseXor,
+        BinaryOperator::Equal => Strict::Equal,
+        BinaryOperator::NotEqual => Strict::NotEqual,
+        BinaryOperator::Less => Strict::Less,
+        BinaryOperator::LessOrEqual => Strict::LessOrEqual,
+        BinaryOperator::Greater => Strict::Greater,
+        BinaryOperator::GreaterOrEqual => Strict::GreaterOrEqual,
+        BinaryOperator::And | BinaryOperator::Or => unreachable!("short-circuit handled above"),
+    }
+}
+
+pub(super) fn is_place_expression(expression: &Expression) -> bool {
+    match &expression.kind {
+        ExpressionKind::Slot(_) => true,
+        ExpressionKind::Field { base, .. }
+        | ExpressionKind::Payload { base, .. }
+        | ExpressionKind::Index { base, .. } => is_place_expression(base),
+        _ => false,
+    }
+}
+
+pub(super) fn is_addressable_place_expression(expression: &Expression) -> bool {
+    match &expression.kind {
+        ExpressionKind::Slot(_) | ExpressionKind::Referent(_) | ExpressionKind::SavedSubject(_) => {
+            true
+        }
+        ExpressionKind::Field { base, .. }
+        | ExpressionKind::Payload { base, .. }
+        | ExpressionKind::Index { base, .. }
+        | ExpressionKind::ByteElement { base, .. } => is_addressable_place_expression(base),
+        _ => false,
     }
 }

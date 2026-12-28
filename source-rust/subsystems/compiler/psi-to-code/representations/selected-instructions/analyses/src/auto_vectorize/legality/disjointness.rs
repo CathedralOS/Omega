@@ -84,10 +84,10 @@ pub use crate::loop_optimization::dependence::{
 pub(in crate::auto_vectorize) fn resolve_memory_place(
     function: &SelectedFunction,
     place_index: &MemoryPlaceIndex,
-    inst_id: SelectedInstructionId,
+    instruction_id: SelectedInstructionId,
     base: BasePointerSource,
 ) -> Option<PlaceId> {
-    if let Some(access) = place_index.access(function, inst_id) {
+    if let Some(access) = place_index.access(function, instruction_id) {
         return Some(access.place);
     }
     // Cap forwarding hops at 8 so a cyclic copy chain terminates fail-closed.
@@ -291,12 +291,12 @@ pub(in crate::auto_vectorize) fn has_inlined_loop_storage(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
 ) -> bool {
     structural.is_some_and(|contract| {
-        let mut has_block_param = false;
+        let mut has_block_parameter = false;
         let mut has_owned_local = false;
         for place in contract.structural_places.iter() {
             match place.kind {
                 semantic_vocabulary::StructuralPlaceKind::BlockParameter { .. } => {
-                    has_block_param = true;
+                    has_block_parameter = true;
                 }
                 semantic_vocabulary::StructuralPlaceKind::OperationResult { .. }
                 | semantic_vocabulary::StructuralPlaceKind::TrivialAffineLocal { .. } => {
@@ -307,7 +307,7 @@ pub(in crate::auto_vectorize) fn has_inlined_loop_storage(
                 | semantic_vocabulary::StructuralPlaceKind::ByteSequenceLiteral { .. }
                 | semantic_vocabulary::StructuralPlaceKind::ProviderAttachment { .. } => {}
             }
-            if has_block_param && has_owned_local {
+            if has_block_parameter && has_owned_local {
                 return true;
             }
         }
@@ -919,8 +919,8 @@ mod tests {
     fn simple_inst(
         id: u32,
         kind: SelectedInstructionKind,
-        src: VirtualRegisterId,
-        dst: VirtualRegisterId,
+        source_register: VirtualRegisterId,
+        destination_register: VirtualRegisterId,
     ) -> SelectedInstruction {
         SelectedInstruction {
             id: SelectedInstructionId(id),
@@ -929,7 +929,7 @@ mod tests {
             operands: vec![
                 SelectedOperand {
                     operand: 0,
-                    virtual_register: src,
+                    virtual_register: source_register,
                     access: RegisterOperandAccess::Use,
                     class: RegisterClassId(0),
                     fixed_view: None,
@@ -938,7 +938,7 @@ mod tests {
                 },
                 SelectedOperand {
                     operand: 1,
-                    virtual_register: dst,
+                    virtual_register: destination_register,
                     access: RegisterOperandAccess::Def,
                     class: RegisterClassId(0),
                     fixed_view: None,
@@ -973,19 +973,19 @@ mod tests {
     #[test]
     fn disjoint_array_fields_checks_range_overlap_overflow_and_entry_address_offset() {
         let root_vreg = VirtualRegisterId(1);
-        let dst_ptr = VirtualRegisterId(2);
+        let destination_pointer = VirtualRegisterId(2);
         let idx_vreg = VirtualRegisterId(3);
         let idx_val = ValueId::new(3).unwrap();
         let val_id = ValueId::new(4).unwrap();
         let obligation = ObligationId::new(1).unwrap();
         let accepted_fact = AcceptedObligationFactIdentity::from_bytes([1; 32]);
-        let addr_inst = simple_inst(
+        let address_instruction = simple_inst(
             10,
             SelectedInstructionKind::AddressOffset { byte_offset: 32 },
             root_vreg,
-            dst_ptr,
+            destination_pointer,
         );
-        let entry = empty_entry(vec![addr_inst.clone()]);
+        let entry = empty_entry(vec![address_instruction.clone()]);
         let read_acc = access(
             7,
             0,
@@ -1021,7 +1021,12 @@ mod tests {
                     ptr_vreg: root_vreg
                 }
             ),
-            (&write_acc, BasePointerSource::Direct { ptr_vreg: dst_ptr }),
+            (
+                &write_acc,
+                BasePointerSource::Direct {
+                    ptr_vreg: destination_pointer
+                }
+            ),
         ));
 
         // Overlapping range (offset 28 < 8 * 4 = 32) is rejected.
@@ -1059,7 +1064,7 @@ mod tests {
 
         // Clobbering `root_vreg` after `AddressOffset` invalidates `field_root`.
         let clobber_root = simple_inst(11, SelectedInstructionKind::CopyI64, idx_vreg, root_vreg);
-        let clobbered_entry = empty_entry(vec![addr_inst, clobber_root]);
+        let clobbered_entry = empty_entry(vec![address_instruction, clobber_root]);
         assert!(!disjoint_array_fields(
             &clobbered_entry,
             LoopLimit::Constant(8),
@@ -1070,7 +1075,12 @@ mod tests {
                     ptr_vreg: root_vreg
                 }
             ),
-            (&write_acc, BasePointerSource::Direct { ptr_vreg: dst_ptr }),
+            (
+                &write_acc,
+                BasePointerSource::Direct {
+                    ptr_vreg: destination_pointer
+                }
+            ),
         ));
     }
 
@@ -1090,33 +1100,33 @@ mod tests {
 
         let block_id = BlockId::new(69).unwrap();
         let root_place = PlaceId::new(1).unwrap();
-        let src_place = PlaceId::new(4).unwrap();
+        let source_place = PlaceId::new(4).unwrap();
         let dst_place = PlaceId::new(5).unwrap();
-        let src_slot = LocalStorageSlotId::StructuralBlockParameter {
+        let source_slot = LocalStorageSlotId::StructuralBlockParameter {
             block: block_id,
-            place: src_place,
+            place: source_place,
         };
-        let dst_slot = LocalStorageSlotId::StructuralBlockParameter {
+        let destination_slot = LocalStorageSlotId::StructuralBlockParameter {
             block: block_id,
             place: dst_place,
         };
         let root_vreg = VirtualRegisterId(5);
-        let src_addr = VirtualRegisterId(26);
-        let src_ptr = VirtualRegisterId(27);
-        let dst_addr = VirtualRegisterId(28);
-        let dst_ptr = VirtualRegisterId(29);
+        let source_address = VirtualRegisterId(26);
+        let source_pointer = VirtualRegisterId(27);
+        let destination_address = VirtualRegisterId(28);
+        let destination_pointer = VirtualRegisterId(29);
 
         let header = empty_entry(vec![
             SelectedInstruction {
                 id: SelectedInstructionId(42),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(src_slot),
+                    slot: FrameStorageSlotId::Local(source_slot),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),
                 operands: (vec![SelectedOperand {
                     operand: 0,
-                    virtual_register: src_addr,
+                    virtual_register: source_address,
                     access: RegisterOperandAccess::Def,
                     class: RegisterClassId(0),
                     fixed_view: None,
@@ -1132,19 +1142,19 @@ mod tests {
             simple_inst(
                 43,
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
-                src_addr,
-                src_ptr,
+                source_address,
+                source_pointer,
             ),
             SelectedInstruction {
                 id: SelectedInstructionId(44),
                 kind: SelectedInstructionKind::FrameAddress {
-                    slot: FrameStorageSlotId::Local(dst_slot),
+                    slot: FrameStorageSlotId::Local(destination_slot),
                     byte_offset: 0,
                 },
                 constraint: RegisterConstraintKey::instruction(0),
                 operands: (vec![SelectedOperand {
                     operand: 0,
-                    virtual_register: dst_addr,
+                    virtual_register: destination_address,
                     access: RegisterOperandAccess::Def,
                     class: RegisterClassId(0),
                     fixed_view: None,
@@ -1160,8 +1170,8 @@ mod tests {
             simple_inst(
                 45,
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
-                dst_addr,
-                dst_ptr,
+                destination_address,
+                destination_pointer,
             ),
         ]);
         let bases = reduction::ForwardedBases::parse(&header).expect("valid forwarded bases");
@@ -1174,13 +1184,13 @@ mod tests {
         let val_id = ValueId::new(132).unwrap();
         let obligation = ObligationId::new(1).unwrap();
         let accepted_fact = AcceptedObligationFactIdentity::from_bytes([2; 32]);
-        let load_inst = SelectedInstructionId(48);
-        let store_inst = SelectedInstructionId(51);
+        let load_instruction = SelectedInstructionId(48);
+        let store_instruction = SelectedInstructionId(51);
         function.memory_accesses = vec![
             SelectedMemoryAccess {
-                instruction: load_inst,
+                instruction: load_instruction,
                 origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(135).unwrap()),
-                place: src_place,
+                place: source_place,
                 byte_offset: 0,
                 byte_count: 1,
                 role: SelectedMemoryAccessRole::ReadIndexedPrimitive {
@@ -1192,7 +1202,7 @@ mod tests {
                 },
             },
             SelectedMemoryAccess {
-                instruction: store_inst,
+                instruction: store_instruction,
                 origin: SelectedMemoryAccessOrigin::Operation(OperationId::new(137).unwrap()),
                 place: dst_place,
                 byte_offset: 0,
@@ -1262,7 +1272,7 @@ mod tests {
                     },
                 },
                 StructuralPlaceDeclaration {
-                    id: src_place,
+                    id: source_place,
                     kind: StructuralPlaceKind::BlockParameter {
                         block: block_id,
                         position: 0,
@@ -1292,7 +1302,7 @@ mod tests {
                     structural_bindings: vec![
                         SelectedStructuralBinding {
                             semantic: AbstractStructuralBinding {
-                                parameter: src_place,
+                                parameter: source_place,
                                 argument: StructuralArgument {
                                     place: root_place,
                                     path: Vec::new(),
@@ -1303,7 +1313,7 @@ mod tests {
                                 base: SelectedAddressBase::Register(root_vreg),
                                 byte_offset: src_offset,
                                 byte_count: 173,
-                                destination: src_slot,
+                                destination: source_slot,
                             },
                             source_indices: Vec::new(),
                         },
@@ -1320,7 +1330,7 @@ mod tests {
                                 base: SelectedAddressBase::Register(root_vreg),
                                 byte_offset: dst_offset,
                                 byte_count: dst_bytes,
-                                destination: dst_slot,
+                                destination: destination_slot,
                             },
                             source_indices: Vec::new(),
                         },
@@ -1332,9 +1342,11 @@ mod tests {
 
         let dag = vec![VecDagNode::Load {
             lane_bytes: 1,
-            base: BasePointerSource::Direct { ptr_vreg: src_ptr },
-            place: src_place,
-            instruction: load_inst,
+            base: BasePointerSource::Direct {
+                ptr_vreg: source_pointer,
+            },
+            place: source_place,
+            instruction: load_instruction,
             tap_elements: 0,
             offset_exact: true,
         }];
@@ -1347,8 +1359,10 @@ mod tests {
                 limit: LoopLimit::Constant(172),
                 elem_size: 1,
                 dst_place,
-                dst_base: BasePointerSource::Direct { ptr_vreg: dst_ptr },
-                store_instruction: store_inst,
+                dst_base: BasePointerSource::Direct {
+                    ptr_vreg: destination_pointer,
+                },
+                store_instruction,
                 dag: &dag,
                 place_index: &place_index,
             })

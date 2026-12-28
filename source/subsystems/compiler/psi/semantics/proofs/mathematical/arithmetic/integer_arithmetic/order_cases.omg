@@ -1,213 +1,637 @@
 // Order splits and strict-bound evidence shared by multiplication and division.
-use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use integer_core_and_order.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 
 public machine lt_to_le_sub_one(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    core: |ico|::IntegerCore,
-    order: |ico|::IntegerOrderLaws,
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    core: |integer_core_and_order|::IntegerCore,
+    order: |integer_core_and_order|::IntegerOrderLaws,
     first_value: u32,
     second_value: u32,
     h_lt: u32
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let one: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let neg_one: u32 = |ico|::term_apply1(arena, terms, core.int_neg, one);
-    let x1: u32 = |ico|::term_apply2(arena, terms, core.int_add, first_value, one);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, order.int_lt_to_add_one_le);
-    let applied: u32 = |ico|::term_apply(arena, terms, constant_zero, first_value);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, second_value);
-    let x1_le_y: u32 = |ico|::term_apply(arena, terms, applied_2, h_lt);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_monotone);
-    let added: u32 = |ico|::term_apply_four(arena, terms, constant_zero_2, x1, second_value, neg_one, x1_le_y);
-    let lhs0: u32 = |ico|::term_apply2(arena, terms, core.int_add, x1, neg_one);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, one, neg_one);
-    let s1: u32 = |ico|::term_apply2(arena, terms, core.int_add, first_value, apply2);
-    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
-    let s2: u32 = |ico|::term_apply2(arena, terms, core.int_add, first_value, constant_zero_3);
-    let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_assoc);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, constant_zero_4, first_value);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, one);
-    let e1: u32 = |ico|::term_apply(arena, terms, applied_4, neg_one);
-    let shift: u32 = |ico|::term_shift(arena, terms, memo, work, first_value, 0, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, shift, bound_0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply2_2);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, order.int_add_neg_right, one);
-    let e2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction, apply2, constant_zero_3, apply1);
-    let e3: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_right, first_value);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs0, s1, s2, e1, e2);
-    let lhs_eq: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs0, s2, first_value, trans, e3);
-    let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_left);
-    let apply2_3: u32 = |ico|::term_apply2(arena, terms, core.int_sub, second_value, one);
-    let applied_5: u32 = |ico|::term_apply(arena, terms, constant_zero_5, lhs0);
-    let applied_6: u32 = |ico|::term_apply(arena, terms, applied_5, first_value);
-    let applied_7: u32 = |ico|::term_apply(arena, terms, applied_6, apply2_3);
-    let applied_8: u32 = |ico|::term_apply(arena, terms, applied_7, lhs_eq);
-    let applied_9: u32 = |ico|::term_apply(arena, terms, applied_8, added);
-    applied_9
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_one);
+    let neg_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, one);
+    let integer_sum_of_first_value: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, first_value, one);
+    let integer_less_than_to_add_one_less_or_equal: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, order.int_lt_to_add_one_le);
+    let integer_less_than_to_add_one_less_or_equal_application: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_than_to_add_one_less_or_equal,
+        first_value
+    );
+    let integer_less_than_to_add_one_less_or_equal_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_than_to_add_one_less_or_equal_application,
+        second_value
+    );
+    let x1_le_y: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_less_than_to_add_one_less_or_equal_application_2, h_lt);
+    let integer_add_monotone: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, order.int_add_monotone);
+    let added: u32 = |integer_core_and_order|::term_apply_four(arena, terms, integer_add_monotone, integer_sum_of_first_value, second_value, neg_one, x1_le_y);
+    let integer_sum: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, integer_sum_of_first_value, neg_one);
+    let integer_sum_of_integer_one: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, one, neg_one);
+    let integer_sum_of_first_value_2: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, first_value, integer_sum_of_integer_one);
+    let integer_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_zero);
+    let integer_sum_of_first_value_3: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, first_value, integer_zero);
+    let integer_addition_associativity: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, order.int_add_assoc);
+    let integer_addition_associativity_application: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_addition_associativity, first_value);
+    let integer_addition_associativity_application_2: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_addition_associativity_application, one);
+    let integer_addition_associativity_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_addition_associativity_application_2,
+        neg_one
+    );
+    let first_value_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, first_value, 0, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let integer_sum_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, first_value_lifted_by_1, innermost_variable);
+    let integer_lambda_for_integer_sum: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_sum_at_depth_0);
+    let integer_add_negation_right_of_integer_one: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_add_neg_right, one);
+    let integer_congruence_under_integer_sum_lambda: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum,
+        integer_sum_of_integer_one,
+        integer_zero,
+        integer_add_negation_right_of_integer_one
+    );
+    let integer_add_zero_right_of_first_value: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_add_zero_right, first_value);
+    let integer_transitivity_through_integer_sum_of_first_value_2: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_first_value_2,
+        integer_sum_of_first_value_3,
+        integer_addition_associativity_application_3,
+        integer_congruence_under_integer_sum_lambda
+    );
+    let integer_transitivity_through_integer_sum_of_first_value_3: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_first_value_3,
+        first_value,
+        integer_transitivity_through_integer_sum_of_first_value_2,
+        integer_add_zero_right_of_first_value
+    );
+    let integer_less_or_equal_substitute_left: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, order.int_le_subst_left);
+    let integer_difference_of_second_value: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_sub, second_value, one);
+    let integer_less_or_equal_substitute_left_application: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_or_equal_substitute_left,
+        integer_sum
+    );
+    let integer_less_or_equal_substitute_left_application_2: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_or_equal_substitute_left_application,
+        first_value
+    );
+    let integer_less_or_equal_substitute_left_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_or_equal_substitute_left_application_2,
+        integer_difference_of_second_value
+    );
+    let integer_less_or_equal_substitute_left_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_or_equal_substitute_left_application_3,
+        integer_transitivity_through_integer_sum_of_first_value_3
+    );
+    let integer_less_or_equal_substitute_left_application_5: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_less_or_equal_substitute_left_application_4,
+        added
+    );
+    integer_less_or_equal_substitute_left_application_5
 }
 
 // Evidence under the magnitude binder and the equality identifying the difference.
 public machine derive_h_le(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    core: |ico|::IntegerCore,
-    order: |ico|::IntegerOrderLaws,
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    core: |integer_core_and_order|::IntegerCore,
+    order: |integer_core_and_order|::IntegerOrderLaws,
     first_value: u32,
     second_value: u32
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let diff: u32 = |ico|::term_apply2(arena, terms, core.int_sub, second_value, first_value);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let x2: u32 = |ico|::term_shift(arena, terms, memo, work, first_value, 0, 2);
-    let y2: u32 = |ico|::term_shift(arena, terms, memo, work, second_value, 0, 2);
-    let diff2: u32 = |ico|::term_shift(arena, terms, memo, work, diff, 0, 2);
-    let nk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_1);
-    let lhs: u32 = |ico|::term_apply2(arena, terms, core.int_add, x2, nk);
-    let s1: u32 = |ico|::term_apply2(arena, terms, core.int_add, x2, diff2);
-    let s2: u32 = |ico|::term_apply2(arena, terms, core.int_add, diff2, x2);
-    let shift: u32 = |ico|::term_shift(arena, terms, memo, work, x2, 0, 1);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, shift, bound_0);
-    let add_x: u32 = |ico|::term_lambda(arena, terms, integer, apply2);
-    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, diff2, nk, bound_0);
-    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_x, nk, diff2, sym);
-    let e2: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, x2, diff2);
-    let e3: u32 = |ico|::term_apply2(arena, terms, order.int_add_cancel_sub, y2, x2);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s1, s2, e1, e2);
-    let equality: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s2, y2, trans, e3);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, x2, y2);
-    let pair: u32 = |ico|::term_pair(arena, terms, bound_1, equality);
-    let h_le: u32 = |ico|::term_ascribe(arena, terms, apply2_2, pair);
-    h_le
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let integer_difference_of_second_value: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_sub, second_value, first_value);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let first_value_lifted_by_2: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, first_value, 0, 2);
+    let second_value_lifted_by_2: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, second_value, 0, 2);
+    let integer_difference_lifted_by_2: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, integer_difference_of_second_value, 0, 2);
+    let nonnegative_integer_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, variable_at_depth_1);
+    let integer_sum_of_first_value_lifted_by_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        first_value_lifted_by_2,
+        nonnegative_integer_at_depth_1
+    );
+    let integer_sum_of_first_value_lifted_by_2_step_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        first_value_lifted_by_2,
+        integer_difference_lifted_by_2
+    );
+    let integer_sum_of_first_value_lifted_by_2_step_3: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        integer_difference_lifted_by_2,
+        first_value_lifted_by_2
+    );
+    let first_value_result_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, first_value_lifted_by_2, 0, 1);
+    let integer_sum_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, first_value_result_lifted_by_1, innermost_variable);
+    let integer_lambda_for_integer_sum: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_sum_at_depth_0);
+    let integer_symmetry: u32 = |integer_core_and_order|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_difference_lifted_by_2,
+        nonnegative_integer_at_depth_1,
+        innermost_variable
+    );
+    let integer_congruence_under_integer_sum_lambda: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum,
+        nonnegative_integer_at_depth_1,
+        integer_difference_lifted_by_2,
+        integer_symmetry
+    );
+    let integer_addition_commutativity: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        order.int_add_comm,
+        first_value_lifted_by_2,
+        integer_difference_lifted_by_2
+    );
+    let integer_add_cancel_subtract: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        order.int_add_cancel_sub,
+        second_value_lifted_by_2,
+        first_value_lifted_by_2
+    );
+    let integer_transitivity_through_integer_sum: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum_of_first_value_lifted_by_2,
+        integer_sum_of_first_value_lifted_by_2_step_2,
+        integer_sum_of_first_value_lifted_by_2_step_3,
+        integer_congruence_under_integer_sum_lambda,
+        integer_addition_commutativity
+    );
+    let equality: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum_of_first_value_lifted_by_2,
+        integer_sum_of_first_value_lifted_by_2_step_3,
+        second_value_lifted_by_2,
+        integer_transitivity_through_integer_sum,
+        integer_add_cancel_subtract
+    );
+    let integer_less_or_equal: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_le, first_value_lifted_by_2, second_value_lifted_by_2);
+    let pair: u32 = |integer_core_and_order|::term_pair(arena, terms, variable_at_depth_1, equality);
+    let ascribed_term_for_integer_less_or_equal: u32 = |integer_core_and_order|::term_ascribe(arena, terms, integer_less_or_equal, pair);
+    ascribed_term_for_integer_less_or_equal
 }
 
 // Evidence under the magnitude binder and the equality identifying the difference.
 public machine derive_h_lt(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    core: |ico|::IntegerCore,
-    order: |ico|::IntegerOrderLaws,
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    core: |integer_core_and_order|::IntegerCore,
+    order: |integer_core_and_order|::IntegerOrderLaws,
     first_value: u32,
     second_value: u32
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let diff: u32 = |ico|::term_apply2(arena, terms, core.int_sub, second_value, first_value);
-    let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let x2: u32 = |ico|::term_shift(arena, terms, memo, work, first_value, 0, 2);
-    let y2: u32 = |ico|::term_shift(arena, terms, memo, work, second_value, 0, 2);
-    let diff2: u32 = |ico|::term_shift(arena, terms, memo, work, diff, 0, 2);
-    let one: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let sk: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_1);
-    let nsk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, sk);
-    let nk: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, bound_1);
-    let y1: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, one);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_1);
-    let lhs: u32 = |ico|::term_apply2(arena, terms, core.int_add, y1, apply1);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, one, apply1);
-    let s1: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, apply2);
-    let s2: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, nsk);
-    let neg_diff: u32 = |ico|::term_apply1(arena, terms, core.int_neg, diff2);
-    let s3: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, neg_diff);
-    let neg_y: u32 = |ico|::term_apply1(arena, terms, core.int_neg, y2);
-    let neg_x: u32 = |ico|::term_apply1(arena, terms, core.int_neg, x2);
-    let neg_neg_x: u32 = |ico|::term_apply1(arena, terms, core.int_neg, neg_x);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, neg_y, neg_neg_x);
-    let s4: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, apply2_2);
-    let apply2_3: u32 = |ico|::term_apply2(arena, terms, core.int_add, neg_y, x2);
-    let s5: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, apply2_3);
-    let apply2_4: u32 = |ico|::term_apply2(arena, terms, core.int_add, y2, neg_y);
-    let s6: u32 = |ico|::term_apply2(arena, terms, core.int_add, apply2_4, x2);
-    let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
-    let s7: u32 = |ico|::term_apply2(arena, terms, core.int_add, constant_zero, x2);
-    let shift: u32 = |ico|::term_shift(arena, terms, memo, work, y2, 0, 1);
-    let apply2_5: u32 = |ico|::term_apply2(arena, terms, core.int_add, shift, bound_0);
-    let add_y: u32 = |ico|::term_lambda(arena, terms, integer, apply2_5);
-    let shift_2: u32 = |ico|::term_shift(arena, terms, memo, work, neg_y, 0, 1);
-    let apply2_6: u32 = |ico|::term_apply2(arena, terms, core.int_add, shift_2, bound_0);
-    let add_ny: u32 = |ico|::term_lambda(arena, terms, integer, apply2_6);
-    let shift_3: u32 = |ico|::term_shift(arena, terms, memo, work, x2, 0, 1);
-    let apply2_7: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_0, shift_3);
-    let add_x_r: u32 = |ico|::term_lambda(arena, terms, integer, apply2_7);
-    let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_assoc);
-    let applied: u32 = |ico|::term_apply(arena, terms, constant_zero_2, y2);
-    let applied_2: u32 = |ico|::term_apply(arena, terms, applied, one);
-    let e1: u32 = |ico|::term_apply(arena, terms, applied_2, apply1);
-    let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
-    let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, constant_zero_3);
-    let one_plus_k: u32 = |ico|::term_apply2(arena, terms, order.int_add_nonneg_add, apply1_2, bound_1);
-    let e2: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_y, apply2, nsk, one_plus_k);
-    let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, core.int_neg);
-    let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, diff2, nk, bound_0);
-    let nsk_eq_neg_diff: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, constant_zero_4, nk, diff2, sym);
-    let e3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_y, nsk, neg_diff, nsk_eq_neg_diff);
-    let apply2_8: u32 = |ico|::term_apply2(arena, terms, order.int_neg_add, y2, neg_x);
-    let e4: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_y, neg_diff, apply2_2, apply2_8);
-    let apply1_3: u32 = |ico|::term_apply1(arena, terms, order.int_neg_neg, x2);
-    let cong: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_ny, neg_neg_x, x2, apply1_3);
-    let e5: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_y, apply2_2, apply2_3, cong);
-    let applied_3: u32 = |ico|::term_apply(arena, terms, applied, neg_y);
-    let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, x2);
-    let e6: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, s6, s5, applied_4);
-    let apply1_4: u32 = |ico|::term_apply1(arena, terms, order.int_add_neg_right, y2);
-    let e7: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, add_x_r, apply2_4, constant_zero, apply1_4);
-    let e8: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, x2);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s1, s2, e1, e2);
-    let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s2, s3, trans, e3);
-    let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s3, s4, trans_2, e4);
-    let trans_4: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s4, s5, trans_3, e5);
-    let trans_5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s5, s6, trans_4, e6);
-    let trans_6: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s6, s7, trans_5, e7);
-    let equality: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s7, x2, trans_6, e8);
-    let apply2_9: u32 = |ico|::term_apply2(arena, terms, core.int_lt, y2, x2);
-    let pair: u32 = |ico|::term_pair(arena, terms, bound_1, equality);
-    let h_lt: u32 = |ico|::term_ascribe(arena, terms, apply2_9, pair);
-    h_lt
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let integer_difference_of_second_value: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_sub, second_value, first_value);
+    let variable_at_depth_1: u32 = |integer_core_and_order|::term_variable(arena, terms, 1);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let first_value_lifted_by_2: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, first_value, 0, 2);
+    let second_value_lifted_by_2: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, second_value, 0, 2);
+    let integer_difference_lifted_by_2: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, integer_difference_of_second_value, 0, 2);
+    let one: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_one);
+    let natural_successor_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_succ, variable_at_depth_1);
+    let nonnegative_integer_of_natural_successor: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, natural_successor_at_depth_1);
+    let negative_successor_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, variable_at_depth_1);
+    let integer_sum_of_second_value_lifted_by_2: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, second_value_lifted_by_2, one);
+    let nonnegative_integer_at_depth_1: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, variable_at_depth_1);
+    let integer_sum: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        integer_sum_of_second_value_lifted_by_2,
+        nonnegative_integer_at_depth_1
+    );
+    let integer_sum_of_integer_one: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, one, nonnegative_integer_at_depth_1);
+    let integer_sum_of_second_value_lifted_by_2_step_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        second_value_lifted_by_2,
+        integer_sum_of_integer_one
+    );
+    let integer_sum_of_second_value_lifted_by_2_step_3: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        second_value_lifted_by_2,
+        nonnegative_integer_of_natural_successor
+    );
+    let neg_diff: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, integer_difference_lifted_by_2);
+    let integer_sum_of_second_value_lifted_by_2_step_4: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        second_value_lifted_by_2,
+        neg_diff
+    );
+    let negated_integer_of_second_value_lifted_by_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, second_value_lifted_by_2);
+    let negated_integer_of_first_value_lifted_by_2: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, first_value_lifted_by_2);
+    let neg_neg_x: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_neg, negated_integer_of_first_value_lifted_by_2);
+    let integer_sum_of_negated_integer: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        negated_integer_of_second_value_lifted_by_2,
+        neg_neg_x
+    );
+    let integer_sum_of_second_value_lifted_by_2_step_5: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        second_value_lifted_by_2,
+        integer_sum_of_negated_integer
+    );
+    let integer_sum_of_negated_integer_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        negated_integer_of_second_value_lifted_by_2,
+        first_value_lifted_by_2
+    );
+    let integer_sum_of_second_value_lifted_by_2_step_6: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        second_value_lifted_by_2,
+        integer_sum_of_negated_integer_2
+    );
+    let integer_sum_of_second_value_lifted_by_2_step_7: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        second_value_lifted_by_2,
+        negated_integer_of_second_value_lifted_by_2
+    );
+    let integer_sum_2: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        integer_sum_of_second_value_lifted_by_2_step_7,
+        first_value_lifted_by_2
+    );
+    let integer_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_zero);
+    let integer_sum_of_integer_zero: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, integer_zero, first_value_lifted_by_2);
+    let second_value_result_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, second_value_lifted_by_2, 0, 1);
+    let integer_sum_at_depth_0: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, second_value_result_lifted_by_1, innermost_variable);
+    let integer_lambda_for_integer_sum: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_sum_at_depth_0);
+    let negated_integer_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, negated_integer_of_second_value_lifted_by_2, 0, 1);
+    let integer_sum_at_depth_0_step_2: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_add, negated_integer_lifted_by_1, innermost_variable);
+    let integer_lambda_for_integer_sum_2: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_sum_at_depth_0_step_2);
+    let first_value_result_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, first_value_lifted_by_2, 0, 1);
+    let integer_sum_at_depth_0_step_3: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        core.int_add,
+        innermost_variable,
+        first_value_result_lifted_by_1
+    );
+    let add_x_r: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_sum_at_depth_0_step_3);
+    let integer_addition_associativity: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, order.int_add_assoc);
+    let integer_addition_associativity_application: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_addition_associativity,
+        second_value_lifted_by_2
+    );
+    let integer_addition_associativity_application_2: u32 = |integer_core_and_order|::term_apply(arena, terms, integer_addition_associativity_application, one);
+    let integer_addition_associativity_application_3: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_addition_associativity_application_2,
+        nonnegative_integer_at_depth_1
+    );
+    let natural_zero: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat_zero);
+    let natural_successor_of_natural_zero: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.nat_succ, natural_zero);
+    let one_plus_k: u32 = |integer_core_and_order|::term_apply2(arena, terms, order.int_add_nonneg_add, natural_successor_of_natural_zero, variable_at_depth_1);
+    let integer_congruence_under_integer_sum_lambda: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum,
+        integer_sum_of_integer_one,
+        nonnegative_integer_of_natural_successor,
+        one_plus_k
+    );
+    let integer_negation_function: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_neg);
+    let integer_symmetry: u32 = |integer_core_and_order|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_difference_lifted_by_2,
+        negative_successor_at_depth_1,
+        innermost_variable
+    );
+    let nsk_eq_neg_diff: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_negation_function,
+        negative_successor_at_depth_1,
+        integer_difference_lifted_by_2,
+        integer_symmetry
+    );
+    let integer_congruence_under_integer_lambda_2: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum,
+        nonnegative_integer_of_natural_successor,
+        neg_diff,
+        nsk_eq_neg_diff
+    );
+    let integer_negation_add: u32 = |integer_core_and_order|::term_apply2(
+        arena,
+        terms,
+        order.int_neg_add,
+        second_value_lifted_by_2,
+        negated_integer_of_first_value_lifted_by_2
+    );
+    let integer_congruence_under_integer_lambda_3: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum,
+        neg_diff,
+        integer_sum_of_negated_integer,
+        integer_negation_add
+    );
+    let integer_double_negation: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_neg_neg, first_value_lifted_by_2);
+    let integer_congruence_under_integer_sum_2_lambda: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum_2,
+        neg_neg_x,
+        first_value_lifted_by_2,
+        integer_double_negation
+    );
+    let integer_congruence_under_integer_lambda_5: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        integer_lambda_for_integer_sum,
+        integer_sum_of_negated_integer,
+        integer_sum_of_negated_integer_2,
+        integer_congruence_under_integer_sum_2_lambda
+    );
+    let integer_addition_associativity_application_4: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_addition_associativity_application,
+        negated_integer_of_second_value_lifted_by_2
+    );
+    let integer_addition_associativity_application_5: u32 = |integer_core_and_order|::term_apply(
+        arena,
+        terms,
+        integer_addition_associativity_application_4,
+        first_value_lifted_by_2
+    );
+    let integer_symmetry_for_integer_sum: u32 = |integer_core_and_order|::proof_sym(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum_2,
+        integer_sum_of_second_value_lifted_by_2_step_6,
+        integer_addition_associativity_application_5
+    );
+    let integer_add_negation_right: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_add_neg_right, second_value_lifted_by_2);
+    let integer_congruence_under_integer_lambda_6: u32 = |integer_core_and_order|::proof_cong(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_type,
+        add_x_r,
+        integer_sum_of_second_value_lifted_by_2_step_7,
+        integer_zero,
+        integer_add_negation_right
+    );
+    let integer_add_zero_left: u32 = |integer_core_and_order|::term_apply1(arena, terms, order.int_add_zero_left, first_value_lifted_by_2);
+    let integer_transitivity_through_integer_sum: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_second_value_lifted_by_2_step_2,
+        integer_sum_of_second_value_lifted_by_2_step_3,
+        integer_addition_associativity_application_3,
+        integer_congruence_under_integer_sum_lambda
+    );
+    let integer_transitivity_through_integer_sum_2: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_second_value_lifted_by_2_step_3,
+        integer_sum_of_second_value_lifted_by_2_step_4,
+        integer_transitivity_through_integer_sum,
+        integer_congruence_under_integer_lambda_2
+    );
+    let integer_transitivity_through_integer_sum_3: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_second_value_lifted_by_2_step_4,
+        integer_sum_of_second_value_lifted_by_2_step_5,
+        integer_transitivity_through_integer_sum_2,
+        integer_congruence_under_integer_lambda_3
+    );
+    let integer_transitivity_through_integer_sum_4: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_second_value_lifted_by_2_step_5,
+        integer_sum_of_second_value_lifted_by_2_step_6,
+        integer_transitivity_through_integer_sum_3,
+        integer_congruence_under_integer_lambda_5
+    );
+    let integer_transitivity_through_integer_sum_5: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_second_value_lifted_by_2_step_6,
+        integer_sum_2,
+        integer_transitivity_through_integer_sum_4,
+        integer_symmetry_for_integer_sum
+    );
+    let integer_transitivity_through_integer_sum_6: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_2,
+        integer_sum_of_integer_zero,
+        integer_transitivity_through_integer_sum_5,
+        integer_congruence_under_integer_lambda_6
+    );
+    let equality: u32 = |integer_core_and_order|::proof_trans(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_type,
+        integer_sum,
+        integer_sum_of_integer_zero,
+        first_value_lifted_by_2,
+        integer_transitivity_through_integer_sum_6,
+        integer_add_zero_left
+    );
+    let integer_less_than: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_lt, second_value_lifted_by_2, first_value_lifted_by_2);
+    let pair: u32 = |integer_core_and_order|::term_pair(arena, terms, variable_at_depth_1, equality);
+    let ascribed_term_for_integer_less_than: u32 = |integer_core_and_order|::term_ascribe(arena, terms, integer_less_than, pair);
+    ascribed_term_for_integer_less_than
 }
 
 // Both branches are terms under the magnitude and equality binders of the sign split.
 public machine int_le_or_lt_elim(
-    arena: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    core: |ico|::IntegerCore,
+    arena: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    core: |integer_core_and_order|::IntegerCore,
     first_value: u32,
     second_value: u32,
     target: u32,
     on_le: u32,
     on_lt: u32
 ) -> u32 {
-    let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
-    let irec: u32 = |ico|::term_constant_level(arena, terms, core.int_rec, |ico|::TYPE_ZERO);
-    let diff: u32 = |ico|::term_apply2(arena, terms, core.int_sub, second_value, first_value);
-    let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let shift: u32 = |ico|::term_shift(arena, terms, memo, work, diff, 0, 1);
-    let eq_ty: u32 = |ico|::term_id(arena, terms, integer, shift, bound_0);
-    let shift_2: u32 = |ico|::term_shift(arena, terms, memo, work, target, 0, 1);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, eq_ty, shift_2);
-    let motive: u32 = |ico|::term_lambda(arena, terms, integer, arrow);
-    let nk: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_0);
-    let eq_ty_2: u32 = |ico|::term_id(arena, terms, integer, shift, nk);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, eq_ty_2, on_le);
-    let nonneg_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let nk_2: u32 = |ico|::term_apply1(arena, terms, core.int_negsucc, bound_0);
-    let eq_ty_3: u32 = |ico|::term_id(arena, terms, integer, shift, nk_2);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, eq_ty_3, on_lt);
-    let negsucc_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
-    let fn_term: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg_case, negsucc_case, diff);
-    let refl: u32 = |ico|::term_refl(arena, terms, integer, diff);
-    let applied: u32 = |ico|::term_apply(arena, terms, fn_term, refl);
-    applied
+    let integer_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.int_type);
+    let natural_type: u32 = |integer_core_and_order|::term_constant_zero(arena, terms, core.nat);
+    let integer_recursor: u32 = |integer_core_and_order|::term_constant_level(arena, terms, core.int_rec, |integer_core_and_order|::TYPE_ZERO);
+    let integer_difference_of_second_value: u32 = |integer_core_and_order|::term_apply2(arena, terms, core.int_sub, second_value, first_value);
+    let innermost_variable: u32 = |integer_core_and_order|::term_variable(arena, terms, 0);
+    let integer_difference_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, integer_difference_of_second_value, 0, 1);
+    let integer_identity_for_innermost: u32 = |integer_core_and_order|::term_id(arena, terms, integer_type, integer_difference_lifted_by_1, innermost_variable);
+    let target_lifted_by_1: u32 = |integer_core_and_order|::term_shift(arena, terms, memo, work, target, 0, 1);
+    let integer_equality_implication_to_target_lifted_by_1: u32 = |integer_core_and_order|::term_arrow(
+        arena,
+        terms,
+        memo,
+        work,
+        integer_identity_for_innermost,
+        target_lifted_by_1
+    );
+    let motive: u32 = |integer_core_and_order|::term_lambda(arena, terms, integer_type, integer_equality_implication_to_target_lifted_by_1);
+    let nonnegative_integer_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_nonneg, innermost_variable);
+    let eq_ty_2: u32 = |integer_core_and_order|::term_id(arena, terms, integer_type, integer_difference_lifted_by_1, nonnegative_integer_at_depth_0);
+    let argument_lambda_for_on_less_or_equal: u32 = |integer_core_and_order|::term_lambda(arena, terms, eq_ty_2, on_le);
+    let nonneg_case: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, argument_lambda_for_on_less_or_equal);
+    let negative_successor_at_depth_0: u32 = |integer_core_and_order|::term_apply1(arena, terms, core.int_negsucc, innermost_variable);
+    let eq_ty_3: u32 = |integer_core_and_order|::term_id(arena, terms, integer_type, integer_difference_lifted_by_1, negative_successor_at_depth_0);
+    let argument_lambda_for_on_less_than: u32 = |integer_core_and_order|::term_lambda(arena, terms, eq_ty_3, on_lt);
+    let negsucc_case: u32 = |integer_core_and_order|::term_lambda(arena, terms, natural_type, argument_lambda_for_on_less_than);
+    let fn_term: u32 = |integer_core_and_order|::term_apply_four(
+        arena,
+        terms,
+        integer_recursor,
+        motive,
+        nonneg_case,
+        negsucc_case,
+        integer_difference_of_second_value
+    );
+    let integer_difference_reflexivity: u32 = |integer_core_and_order|::term_refl(arena, terms, integer_type, integer_difference_of_second_value);
+    let integer_recursor_application: u32 = |integer_core_and_order|::term_apply(arena, terms, fn_term, integer_difference_reflexivity);
+    integer_recursor_application
 }

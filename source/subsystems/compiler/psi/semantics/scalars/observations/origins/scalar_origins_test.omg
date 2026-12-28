@@ -2,7 +2,7 @@ use atomic_update.omg as atomic;
 use float_meaning_sources.omg as floats;
 use unchanged_scalar.omg as unchanged;
 use scalar_conditions.omg as conds;
-use origins.omg as soe;
+use origins.omg;
 
 public trait PsiSemanticsScalarOriginsTests {
     machine run()
@@ -26,39 +26,39 @@ public machine atomic_update_rmw_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
 {
-    let u8_250: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+    let atomic_scalar_value: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
         carrier_kind: |atomic|::CARRIER_INTEGER,
         is_signed: false,
         is_address: false,
         bit_width: 8u8,
         bits: 250u64
     };
-    let u8_10: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+    let atomic_scalar_value_2: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
         carrier_kind: |atomic|::CARRIER_INTEGER,
         is_signed: false,
         is_address: false,
         bit_width: 8u8,
         bits: 10u64
     };
-    let add_wrap: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, u8_250, u8_10);
+    let add_wrap: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, atomic_scalar_value, atomic_scalar_value_2);
     assert_true(add_wrap.ok && add_wrap.value.bits == 4u64);
 
-    let sub_wrap: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_SUB, u8_10, u8_250);
+    let sub_wrap: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_SUB, atomic_scalar_value_2, atomic_scalar_value);
     assert_true(sub_wrap.ok && sub_wrap.value.bits == 16u64);
 
-    let xor_res: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_XOR, u8_250, u8_10);
-    assert_true(xor_res.ok && xor_res.value.bits == 240u64);
+    let xor_result: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_XOR, atomic_scalar_value, atomic_scalar_value_2);
+    assert_true(xor_result.ok && xor_result.value.bits == 240u64);
 
     // Address carriers and mismatched widths are rejected.
-    let addr_val: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
+    let address_value: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
         carrier_kind: |atomic|::CARRIER_INTEGER,
         is_signed: false,
         is_address: true,
         bit_width: 64u8,
         bits: 1u64
     };
-    let addr_res: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, addr_val, addr_val);
-    assert_true(!addr_res.ok);
+    let address_result: |atomic|::AtomicUpdateResult = |atomic|::atomic_read_modify_write(|atomic|::RMW_FETCH_ADD, address_value, address_value);
+    assert_true(!address_result.ok);
 
     let u64_max: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
         carrier_kind: |atomic|::CARRIER_INTEGER,
@@ -82,7 +82,7 @@ public machine float_meaning_sources_test()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
 {
-    let machine_params: [|floats|::ValueParamDecl; 2] = [
+    let machine_parameters: [|floats|::ValueParamDecl; 2] = [
         |floats|::ValueParamDecl { value_id: 1u64, float_format: |floats|::FORMAT_BINARY64 },
         |floats|::ValueParamDecl { value_id: 2u64, float_format: |floats|::FORMAT_NON_FLOAT }
     ];
@@ -103,12 +103,12 @@ public machine float_meaning_sources_test()
             op_len: 1u64
         }
     ];
-    let block_params: [|floats|::ValueParamDecl; 3] = [
+    let block_parameters: [|floats|::ValueParamDecl; 3] = [
         |floats|::ValueParamDecl { value_id: 1u64, float_format: |floats|::FORMAT_BINARY64 },
         |floats|::ValueParamDecl { value_id: 2u64, float_format: |floats|::FORMAT_NON_FLOAT },
         |floats|::ValueParamDecl { value_id: 5u64, float_format: |floats|::FORMAT_BINARY32 }
     ];
-    let ops: [|floats|::OperationDecl; 2] = [
+    let operations: [|floats|::OperationDecl; 2] = [
         |floats|::OperationDecl {
             op_id: 100u64,
             has_scalar_result: true,
@@ -137,10 +137,10 @@ public machine float_meaning_sources_test()
     let built: |floats|::BuildSourcesResult = |floats|::build_float_sources(
         7u64,
         10u64,
-        @machine_params[..],
+        @machine_parameters[..],
         @blocks[..],
-        @block_params[..],
-        @ops[..],
+        @block_parameters[..],
+        @operations[..],
         @mutable entries[..]
     );
     assert_true(built.error == |floats|::ERR_OK);
@@ -165,8 +165,8 @@ public machine float_meaning_sources_test()
         format: |floats|::FORMAT_BINARY32,
         literal_bits: 0u64
     };
-    let bad_res: |floats|::SourceLookupResult = |floats|::resolve_term_source(@entries[..], built.count, bad_fmt);
-    assert_true(bad_res.error == |floats|::ERR_FORMAT_MISMATCH);
+    let bad_result: |floats|::SourceLookupResult = |floats|::resolve_term_source(@entries[..], built.count, bad_fmt);
+    assert_true(bad_result.error == |floats|::ERR_FORMAT_MISMATCH);
 
     let field_term: |floats|::ScalarTermSpec = |floats|::ScalarTermSpec {
         kind: |floats|::TERM_FLOAT_FIELD,
@@ -226,7 +226,7 @@ public machine unchanged_scalar_and_conditions_test()
         |unchanged|::CompletedEntry { value_id: 0u64, has_identity: false, identity: 0u64 }
     ];
 
-    let hop1: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
+    let identity_result: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
         @nodes[..],
         @incoming[..],
         2u64,
@@ -234,9 +234,9 @@ public machine unchanged_scalar_and_conditions_test()
         @mutable completed[..],
         32u64
     );
-    assert_true(hop1.found && hop1.identity == 42u64 && hop1.completed_count == 0u64);
+    assert_true(identity_result.found && identity_result.identity == 42u64 && identity_result.completed_count == 0u64);
 
-    let join_res: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
+    let join_result: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
         @nodes[..],
         @incoming[..],
         3u64,
@@ -244,9 +244,9 @@ public machine unchanged_scalar_and_conditions_test()
         @mutable completed[..],
         32u64
     );
-    assert_true(join_res.found && join_res.identity == 42u64);
+    assert_true(join_result.found && join_result.identity == 42u64);
 
-    let cyc_res: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
+    let cycle_result: |unchanged|::IdentityResult = |unchanged|::unchanged_scalar_identity(
         @nodes[..],
         @incoming[..],
         4u64,
@@ -254,7 +254,7 @@ public machine unchanged_scalar_and_conditions_test()
         @mutable completed[..],
         32u64
     );
-    assert_true(!cyc_res.found);
+    assert_true(!cycle_result.found);
 
     // Scalar condition rows and application collection
     let bindings: [|conds|::CallableDeclBinding; 2] = [
@@ -274,8 +274,8 @@ public machine unchanged_scalar_and_conditions_test()
         |conds|::ProofEdge { requirement_decl: 0u64, realization_decl: 0u64 },
         |conds|::ProofEdge { requirement_decl: 0u64, realization_decl: 0u64 }
     ];
-    let edge_res: |conds|::EdgeBuildResult = |conds|::proof_provider_edges(@bindings[..], @providers[..], @mutable edges[..]);
-    assert_true(edge_res.error == |conds|::COND_OK && edge_res.count == 1u64);
+    let edge_result: |conds|::EdgeBuildResult = |conds|::proof_provider_edges(@bindings[..], @providers[..], @mutable edges[..]);
+    assert_true(edge_result.error == |conds|::COND_OK && edge_result.count == 1u64);
     assert_true(edges[0u64].requirement_decl == 100u64 && edges[0u64].realization_decl == 200u64);
 
     let ranges: [|conds|::RangeConditionRow; 1] = [|conds|::RangeConditionRow { present: true, subject_id: 7u64, requires_address_model: true, obs_start: 0u64, obs_len: 2u64 }];
@@ -312,12 +312,12 @@ public machine unchanged_scalar_and_conditions_test()
             position: 0u64
         }
     ];
-    let row_res: |conds|::EdgeBuildResult = |conds|::collect_condition_rows(@ranges[..], @preds[..], @comps[..], @mutable rows[..]);
-    assert_true(row_res.error == |conds|::COND_OK && row_res.count == 3u64);
+    let row_result: |conds|::EdgeBuildResult = |conds|::collect_condition_rows(@ranges[..], @preds[..], @comps[..], @mutable rows[..]);
+    assert_true(row_result.error == |conds|::COND_OK && row_result.count == 3u64);
     assert_true(rows[0u64].requires_address_model && !rows[1u64].requires_address_model && rows[2u64].requires_address_model);
 
     mutable apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let app_res: |conds|::EdgeBuildResult = |conds|::collect_condition_applications(
+    let app_result: |conds|::EdgeBuildResult = |conds|::collect_condition_applications(
         @ranges[..],
         @preds[..],
         @comps[..],
@@ -326,7 +326,7 @@ public machine unchanged_scalar_and_conditions_test()
         0u64,
         @mutable apps[..]
     );
-    assert_true(app_res.error == |conds|::COND_OK && app_res.count == 1u64 && apps[0u64] == 51u64);
+    assert_true(app_result.error == |conds|::COND_OK && app_result.count == 1u64 && apps[0u64] == 51u64);
 
     // Unknown cond_kind and unknown observation leaf kind fail closed without mutating out.
     apps[0u64] = 777u64;
@@ -367,8 +367,8 @@ public machine unchanged_scalar_and_conditions_test()
         }
     ];
     edges[0u64] = |conds|::ProofEdge { requirement_decl: 555u64, realization_decl: 666u64 };
-    let dup_edge_res: |conds|::EdgeBuildResult = |conds|::proof_provider_edges(@dup_bindings[..], @providers[..], @mutable edges[..]);
-    assert_true(dup_edge_res.error == |conds|::COND_ERR_MISSING_DECL && dup_edge_res.count == 0u64 && edges[0u64].requirement_decl == 555u64);
+    let duplicate_edge_result: |conds|::EdgeBuildResult = |conds|::proof_provider_edges(@dup_bindings[..], @providers[..], @mutable edges[..]);
+    assert_true(duplicate_edge_result.error == |conds|::COND_ERR_MISSING_DECL && duplicate_edge_result.count == 0u64 && edges[0u64].requirement_decl == 555u64);
 
     // Duplicate value_id in unchanged_scalar_identity fails closed.
     let dup_nodes: [|unchanged|::ScalarOriginNode; 2] = [
@@ -394,16 +394,16 @@ public machine test_wired_scalar_origins_entrypoints()
     satisfies PsiSemanticsScalarOriginsTests::run
     crashes? Trap
 {
-    assert_true(|soe|::so_width_mask(8u8) == 255u64);
-    assert_true(|soe|::so_width_mask(0u8) == 0u64);
-    let fs: |floats|::FloatSourceEntry = |soe|::so_empty_source();
-    assert_true(|soe|::so_sources_equal(fs, fs));
+    assert_true(|origins|::so_width_mask(8u8) == 255u64);
+    assert_true(|origins|::so_width_mask(0u8) == 0u64);
+    let fs: |floats|::FloatSourceEntry = |origins|::so_empty_source();
+    assert_true(|origins|::so_sources_equal(fs, fs));
     let empty_b: [|conds|::CallableDeclBinding; 0] = [];
     let empty_p: [|conds|::ProviderPair; 0] = [];
     mutable out_e: [|conds|::ProofEdge; 0] = [];
-    let e_res: |conds|::EdgeBuildResult = |soe|::so_proof_provider_edges(@empty_b[..], @empty_p[..], @mutable out_e[..]);
-    assert_true(e_res.count == 0u64);
-    let fr: |unchanged|::DfsFrame = |soe|::so_empty_frame();
+    let edge_build_result: |conds|::EdgeBuildResult = |origins|::so_proof_provider_edges(@empty_b[..], @empty_p[..], @mutable out_e[..]);
+    assert_true(edge_build_result.count == 0u64);
+    let fr: |unchanged|::DfsFrame = |origins|::so_empty_frame();
     assert_true(fr.value_id == 0u64);
 }
 
@@ -423,7 +423,7 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
 
     // 1. 4200 sorted nodes (> old 4096 cap) and 300-deep chain (> old 256 depth cap)
     //    resolved through the wired facade entrypoint using O(log N) binary search.
-    let ok_res: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+    let success_identity_result: |unchanged|::IdentityResult = |origins|::so_unchanged_scalar_identity(
         @scratch.nodes[..],
         @scratch.incoming[..],
         4199u64,
@@ -431,10 +431,10 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
         @mutable scratch.completed[..],
         4096u64
     );
-    assert_true(ok_res.found && ok_res.identity == 777u64);
+    assert_true(success_identity_result.found && success_identity_result.identity == 777u64);
 
     // 2. Negative twin: insufficient fuel fails closed instead of ignoring fuel.
-    let low_fuel: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+    let low_fuel: |unchanged|::IdentityResult = |origins|::so_unchanged_scalar_identity(
         @scratch.nodes[..],
         @scratch.incoming[..],
         4199u64,
@@ -446,7 +446,7 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
 
     // 3. Negative twin: duplicate value_id along sorted 4200-node chain fails closed.
     scratch.nodes[4050u64].value_id = 4049u64;
-    let dup_res: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+    let duplicate_result: |unchanged|::IdentityResult = |origins|::so_unchanged_scalar_identity(
         @scratch.nodes[..],
         @scratch.incoming[..],
         4199u64,
@@ -454,11 +454,11 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
         @mutable scratch.completed[..],
         4096u64
     );
-    assert_true(!dup_res.found);
+    assert_true(!duplicate_result.found);
     scratch.nodes[4050u64].value_id = 4050u64;
 
     // 4. Negative twin: undersized stack fails closed cleanly.
-    let small_stack: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+    let small_stack: |unchanged|::IdentityResult = |origins|::so_unchanged_scalar_identity(
         @scratch.nodes[..],
         @scratch.incoming[..],
         4199u64,
@@ -493,7 +493,7 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
         }
     ];
     let unsorted_in: [u64; 3] = [10u64, 20u64, 10u64];
-    let unsorted_res: |unchanged|::IdentityResult = |soe|::so_unchanged_scalar_identity(
+    let unsorted_result: |unchanged|::IdentityResult = |origins|::so_unchanged_scalar_identity(
         @unsorted_nodes[..],
         @unsorted_in[..],
         30u64,
@@ -501,7 +501,7 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
         @mutable scratch.completed[0u64..8u64],
         64u64
     );
-    assert_true(unsorted_res.found && unsorted_res.identity == 555u64);
+    assert_true(unsorted_result.found && unsorted_result.identity == 555u64);
 
     machine fill_origin_chain(
         nodes: @mutable [|unchanged|::ScalarOriginNode],
@@ -527,13 +527,13 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
                     false ->
                         match index >= 3900u64 {
                             true -> {
-                                let edge_idx: u64 = index - 3900u64;
-                                incoming[edge_idx] = index - 1u64;
+                                let edge_index: u64 = index - 3900u64;
+                                incoming[edge_index] = index - 1u64;
                                 nodes[index] = |unchanged|::ScalarOriginNode {
                                     value_id: index,
                                     kind: |unchanged|::ORIGIN_INCOMING,
                                     identity: 0u64,
-                                    incoming_start: edge_idx,
+                                    incoming_start: edge_index,
                                     incoming_len: 1u64
                                 };
                             },

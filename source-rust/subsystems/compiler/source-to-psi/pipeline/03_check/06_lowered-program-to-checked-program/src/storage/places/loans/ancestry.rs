@@ -734,11 +734,11 @@ impl<'a> super::super::Storage<'a> {
                     } => {
                         let dest_has_runtime =
                             path.iter().any(|segment| segment.runtime_index().is_some());
-                        let src_has_runtime = value
+                        let source_has_runtime = value
                             .path
                             .iter()
                             .any(|segment| segment.runtime_index().is_some());
-                        if !dest_has_runtime && !src_has_runtime {
+                        if !dest_has_runtime && !source_has_runtime {
                             continue;
                         }
                         let resolved_dest_path = if dest_has_runtime {
@@ -757,7 +757,7 @@ impl<'a> super::super::Storage<'a> {
                         } else {
                             path.clone()
                         };
-                        let resolved_src_path = if src_has_runtime {
+                        let resolved_src_path = if source_has_runtime {
                             let Some(resolved) = self.resolve_proved_fixed_array_path(
                                 value.place,
                                 &value.path,
@@ -774,7 +774,7 @@ impl<'a> super::super::Storage<'a> {
                             value.path.clone()
                         };
                         let dest_root_type = self.root_type(*destination, concerns)?;
-                        let src_root_type = self.root_type(value.place, concerns)?;
+                        let source_root_type = self.root_type(value.place, concerns)?;
                         let Some(raw_dest) = self.type_index.descriptor_location(
                             *destination,
                             dest_root_type,
@@ -785,7 +785,7 @@ impl<'a> super::super::Storage<'a> {
                         };
                         let Some(raw_src) = self.type_index.descriptor_location(
                             value.place,
-                            src_root_type,
+                            source_root_type,
                             &resolved_src_path,
                             None,
                         ) else {

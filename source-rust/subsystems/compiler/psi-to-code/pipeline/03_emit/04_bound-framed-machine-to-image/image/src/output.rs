@@ -193,11 +193,11 @@ impl From<Vec<u8>> for ImageBytes {
         if bytes.is_empty() {
             return Self::new();
         }
-        let len = bytes.len();
+        let byte_count = bytes.len();
         Self {
             backing: ImageBytesBacking::Owned(Arc::new(bytes)),
             start: 0,
-            end: len,
+            end: byte_count,
         }
     }
 }

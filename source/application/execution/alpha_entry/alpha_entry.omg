@@ -18,9 +18,9 @@ use {standalone_request}/standalone_request.omg as standalone;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
-use {system}/filesystem/filesystem.omg as fs;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/filesystem/filesystem.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const ALPHA_REQUEST_STAGING_CAPACITY: u64 = |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64;
 public const ALPHA_PSIART_CAPACITY: u64 = |compiler|::ARTIFACT_CAPACITY;
@@ -68,10 +68,10 @@ public data BuildRange [copy] {
 // A validated edge has the same coordinates in either scope. Only the
 // Product table is available to ordinary source imports.
 public data BuildSources [linear] {
-    product_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>;
-    build_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>;
-    owners: |dyn|::DynamicBuffer<BuildRange>;
-    members: |dyn|::DynamicBuffer<|member|::Entry>;
+    product_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>;
+    build_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>;
+    owners: |dynamic_buffer|::DynamicBuffer<BuildRange>;
+    members: |dynamic_buffer|::DynamicBuffer<|member|::Entry>;
 }
 
 public machine product_edges_slice(
@@ -79,7 +79,7 @@ public machine product_edges_slice(
 ) -> @[|compiler|::ProductEdge]
     reaches none
 {
-    |dyn|::as_slice::<|compiler|::ProductEdge>(@sources.product_edges)
+    |dynamic_buffer|::as_slice::<|compiler|::ProductEdge>(@sources.product_edges)
 }
 
 public machine build_edges_slice(
@@ -87,7 +87,7 @@ public machine build_edges_slice(
 ) -> @[|compiler|::ProductEdge]
     reaches none
 {
-    |dyn|::as_slice::<|compiler|::ProductEdge>(@sources.build_edges)
+    |dynamic_buffer|::as_slice::<|compiler|::ProductEdge>(@sources.build_edges)
 }
 
 public machine owners_slice(
@@ -95,7 +95,7 @@ public machine owners_slice(
 ) -> @[BuildRange]
     reaches none
 {
-    |dyn|::as_slice::<BuildRange>(@sources.owners)
+    |dynamic_buffer|::as_slice::<BuildRange>(@sources.owners)
 }
 
 public machine members_slice(
@@ -103,7 +103,7 @@ public machine members_slice(
 ) -> @[|member|::Entry]
     reaches none
 {
-    |dyn|::as_slice::<|member|::Entry>(@sources.members)
+    |dynamic_buffer|::as_slice::<|member|::Entry>(@sources.members)
 }
 
 public machine set_owner_key(
@@ -113,13 +113,13 @@ public machine set_owner_key(
 ) -> bool8
     reaches none
 {
-    let owners_mut: @mutable [BuildRange] = |dyn|::as_mut_slice::<BuildRange>(@mutable sources.owners);
-    let outcome: bool8 = match slot < owners_mut.length {
+    let mutable_owners: @mutable [BuildRange] = |dynamic_buffer|::as_mut_slice::<BuildRange>(@mutable sources.owners);
+    let outcome: bool8 = match slot < mutable_owners.length {
         false -> false,
         true -> {
-            mutable row: BuildRange = owners_mut[slot];
+            mutable row: BuildRange = mutable_owners[slot];
             row.key = key;
-            owners_mut[slot] = row;
+            mutable_owners[slot] = row;
             true
         }
     };
@@ -133,61 +133,61 @@ data BuildSourcesOutcome {
 
 machine allocate_build_sources(
 ) -> BuildSourcesOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BuildSourcesOutcome = match |dyn|::allocate::<|compiler|::ProductEdge>(0u64) {
-        |dyn|::CreateOutcome::Failed -> BuildSourcesOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as product_edges } -> alloc_build_edges(move product_edges)
+    let outcome: BuildSourcesOutcome = match |dynamic_buffer|::allocate::<|compiler|::ProductEdge>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BuildSourcesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as product_edges } -> alloc_build_edges(move product_edges)
     };
     outcome
 
     machine alloc_build_edges(
-        product_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>
+        product_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>
     ) -> BuildSourcesOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: BuildSourcesOutcome = match |dyn|::allocate::<|compiler|::ProductEdge>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<|compiler|::ProductEdge>(move product_edges);
+        let outcome: BuildSourcesOutcome = match |dynamic_buffer|::allocate::<|compiler|::ProductEdge>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|compiler|::ProductEdge>(move product_edges);
                 BuildSourcesOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as build_edges } -> alloc_owners(move product_edges, move build_edges)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as build_edges } -> alloc_owners(move product_edges, move build_edges)
         };
         outcome
     }
 
     machine alloc_owners(
-        product_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>,
-        build_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>
+        product_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>,
+        build_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>
     ) -> BuildSourcesOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: BuildSourcesOutcome = match |dyn|::allocate::<BuildRange>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<|compiler|::ProductEdge>(move build_edges);
-                |dyn|::release::<|compiler|::ProductEdge>(move product_edges);
+        let outcome: BuildSourcesOutcome = match |dynamic_buffer|::allocate::<BuildRange>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<|compiler|::ProductEdge>(move build_edges);
+                |dynamic_buffer|::release::<|compiler|::ProductEdge>(move product_edges);
                 BuildSourcesOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as owners } -> alloc_members(move product_edges, move build_edges, move owners)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as owners } -> alloc_members(move product_edges, move build_edges, move owners)
         };
         outcome
     }
 
     machine alloc_members(
-        product_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>,
-        build_edges: |dyn|::DynamicBuffer<|compiler|::ProductEdge>,
-        owners: |dyn|::DynamicBuffer<BuildRange>
+        product_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>,
+        build_edges: |dynamic_buffer|::DynamicBuffer<|compiler|::ProductEdge>,
+        owners: |dynamic_buffer|::DynamicBuffer<BuildRange>
     ) -> BuildSourcesOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: BuildSourcesOutcome = match |dyn|::allocate::<|member|::Entry>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<BuildRange>(move owners);
-                |dyn|::release::<|compiler|::ProductEdge>(move build_edges);
-                |dyn|::release::<|compiler|::ProductEdge>(move product_edges);
+        let outcome: BuildSourcesOutcome = match |dynamic_buffer|::allocate::<|member|::Entry>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
+                |dynamic_buffer|::release::<BuildRange>(move owners);
+                |dynamic_buffer|::release::<|compiler|::ProductEdge>(move build_edges);
+                |dynamic_buffer|::release::<|compiler|::ProductEdge>(move product_edges);
                 BuildSourcesOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as members } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as members } ->
                 BuildSourcesOutcome::Ok {
                     builds: BuildSources {
                         product_edges: move product_edges,
@@ -204,13 +204,13 @@ machine allocate_build_sources(
 machine release_build_sources(
     builds: BuildSources
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { product_edges, build_edges, owners, members } = move builds;
-    |dyn|::release::<|member|::Entry>(move members);
-    |dyn|::release::<BuildRange>(move owners);
-    |dyn|::release::<|compiler|::ProductEdge>(move build_edges);
-    |dyn|::release::<|compiler|::ProductEdge>(move product_edges);
+    |dynamic_buffer|::release::<|member|::Entry>(move members);
+    |dynamic_buffer|::release::<BuildRange>(move owners);
+    |dynamic_buffer|::release::<|compiler|::ProductEdge>(move build_edges);
+    |dynamic_buffer|::release::<|compiler|::ProductEdge>(move product_edges);
 }
 
 public data AlphaByteBuffer = |compiler|::ByteBuffer;
@@ -223,7 +223,7 @@ public data AlphaByteBufferOutcome {
 public machine allocate_byte_buffer(
     byte_count: u64
 ) -> AlphaByteBufferOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AlphaByteBufferOutcome = match |compiler|::allocate_byte_buffer(byte_count) {
         |compiler|::ByteBufferOutcome::Failed -> AlphaByteBufferOutcome::Failed,
@@ -251,15 +251,15 @@ public machine byte_buffer_slice(
 public machine release_byte_buffer(
     buffer: AlphaByteBuffer
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     |compiler|::release_byte_buffer(move buffer);
 }
 
 public data AlphaCompileWorkspace [linear] {
-    catalog_files: |dyn|::DynamicBuffer<|compiler|::SourceFile>;
+    catalog_files: |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>;
     builds: BuildSources;
-    activation_order: |dyn|::DynamicBuffer<u32>;
+    activation_order: |dynamic_buffer|::DynamicBuffer<u32>;
     compilation: |compiler|::Workspace;
 }
 
@@ -268,7 +268,7 @@ public machine catalog_files_slice(
 ) -> @[|compiler|::SourceFile]
     reaches none
 {
-    |dyn|::as_slice::<|compiler|::SourceFile>(@workspace.catalog_files)
+    |dynamic_buffer|::as_slice::<|compiler|::SourceFile>(@workspace.catalog_files)
 }
 
 public machine activation_order_slice(
@@ -276,7 +276,7 @@ public machine activation_order_slice(
 ) -> @[u32]
     reaches none
 {
-    |dyn|::as_slice::<u32>(@workspace.activation_order)
+    |dynamic_buffer|::as_slice::<u32>(@workspace.activation_order)
 }
 
 public data AlphaCompileWorkspaceOutcome {
@@ -286,7 +286,7 @@ public data AlphaCompileWorkspaceOutcome {
 
 public machine allocate_compile_workspace(
 ) -> AlphaCompileWorkspaceOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: AlphaCompileWorkspaceOutcome = match |compiler|::allocate_workspace() {
         |compiler|::WorkspaceOutcome::Failed -> AlphaCompileWorkspaceOutcome::Failed,
@@ -297,27 +297,27 @@ public machine allocate_compile_workspace(
     machine alloc_catalog(
         compilation: |compiler|::Workspace
     ) -> AlphaCompileWorkspaceOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: AlphaCompileWorkspaceOutcome = match |dyn|::allocate::<|compiler|::SourceFile>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
+        let outcome: AlphaCompileWorkspaceOutcome = match |dynamic_buffer|::allocate::<|compiler|::SourceFile>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
                 |compiler|::release_workspace(move compilation);
                 AlphaCompileWorkspaceOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as catalog_files } -> alloc_builds(move compilation, move catalog_files)
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as catalog_files } -> alloc_builds(move compilation, move catalog_files)
         };
         outcome
     }
 
     machine alloc_builds(
         compilation: |compiler|::Workspace,
-        catalog_files: |dyn|::DynamicBuffer<|compiler|::SourceFile>
+        catalog_files: |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>
     ) -> AlphaCompileWorkspaceOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: AlphaCompileWorkspaceOutcome = match allocate_build_sources() {
             BuildSourcesOutcome::Failed -> {
-                |dyn|::release::<|compiler|::SourceFile>(move catalog_files);
+                |dynamic_buffer|::release::<|compiler|::SourceFile>(move catalog_files);
                 |compiler|::release_workspace(move compilation);
                 AlphaCompileWorkspaceOutcome::Failed
             },
@@ -328,19 +328,19 @@ public machine allocate_compile_workspace(
 
     machine alloc_order(
         compilation: |compiler|::Workspace,
-        catalog_files: |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+        catalog_files: |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
         builds: BuildSources
     ) -> AlphaCompileWorkspaceOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let outcome: AlphaCompileWorkspaceOutcome = match |dyn|::allocate::<u32>(0u64) {
-            |dyn|::CreateOutcome::Failed -> {
+        let outcome: AlphaCompileWorkspaceOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+            |dynamic_buffer|::CreateOutcome::Failed -> {
                 release_build_sources(move builds);
-                |dyn|::release::<|compiler|::SourceFile>(move catalog_files);
+                |dynamic_buffer|::release::<|compiler|::SourceFile>(move catalog_files);
                 |compiler|::release_workspace(move compilation);
                 AlphaCompileWorkspaceOutcome::Failed
             },
-            |dyn|::CreateOutcome::Ok { buffer as activation_order } ->
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as activation_order } ->
                 AlphaCompileWorkspaceOutcome::Ok {
                     workspace: AlphaCompileWorkspace {
                         catalog_files: move catalog_files,
@@ -357,12 +357,12 @@ public machine allocate_compile_workspace(
 public machine release_compile_workspace(
     workspace: AlphaCompileWorkspace
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { catalog_files, builds, activation_order, compilation } = move workspace;
-    |dyn|::release::<u32>(move activation_order);
+    |dynamic_buffer|::release::<u32>(move activation_order);
     release_build_sources(move builds);
-    |dyn|::release::<|compiler|::SourceFile>(move catalog_files);
+    |dynamic_buffer|::release::<|compiler|::SourceFile>(move catalog_files);
     |compiler|::release_workspace(move compilation);
 }
 
@@ -736,14 +736,14 @@ const OWNERS_SMALL: u64 = 32u64;
 const OWNERS_MEDIUM: u64 = 512u64;
 
 machine ensure_package_snapshot_capacity(
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
-    members: @mutable |dyn|::DynamicBuffer<|member|::Entry>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
+    members: @mutable |dynamic_buffer|::DynamicBuffer<|member|::Entry>,
     current_files: u64,
     current_members: u64,
     snapshot_count: u64,
     authored: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let needed_files: u64 = current_files +| snapshot_count;
     let needed_members: u64 = match authored {
@@ -753,8 +753,8 @@ machine ensure_package_snapshot_capacity(
     let outcome: bool8 = match {
         needed_files < current_files || needed_files - current_files != snapshot_count -> false,
         authored && (needed_members < current_members || needed_members - current_members != snapshot_count) -> false,
-        !|dyn|::ensure_len_zeroed_in_place::<|compiler|::SourceFile>(catalog_files, needed_files) -> false,
-        !|dyn|::ensure_len_zeroed_in_place::<|member|::Entry>(members, needed_members) -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|compiler|::SourceFile>(catalog_files, needed_files) -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|member|::Entry>(members, needed_members) -> false,
         _ -> true
     };
     outcome
@@ -765,7 +765,7 @@ machine collect_anonymous_package_in(
     package_index: u32,
     header: |standalone|::PackageHeader,
     limit: u64,
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
     keys: @mutable [[u8; 32]],
     builds: @mutable BuildSources,
@@ -774,7 +774,7 @@ machine collect_anonymous_package_in(
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
     ensures result.cursor <= limit
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let authored: bool8 = header.build_kind == |standalone|::BUILD_LOCAL;
     let outcome: SnapshotCollectResult = match header.snapshots_start > limit {
@@ -790,9 +790,9 @@ machine collect_anonymous_package_in(
                 ) {
                 true -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                 false -> {
-                    let catalog_slice: @mutable [|compiler|::SourceFile] = |dyn|::as_mut_slice::<|compiler|::SourceFile>(catalog_files);
-                    let members_slice_mut: @mutable [|member|::Entry] = |dyn|::as_mut_slice::<|member|::Entry>(@mutable builds.members);
-                    match current.file_count > catalog_slice.length || current.member_count > members_slice_mut.length {
+                    let catalog_slice: @mutable [|compiler|::SourceFile] = |dynamic_buffer|::as_mut_slice::<|compiler|::SourceFile>(catalog_files);
+                    let mutable_members_slice: @mutable [|member|::Entry] = |dynamic_buffer|::as_mut_slice::<|member|::Entry>(@mutable builds.members);
+                    match current.file_count > catalog_slice.length || current.member_count > mutable_members_slice.length {
                         true -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                         false -> {
                             mutable snapshot_count: u64 = 0u64;
@@ -808,7 +808,7 @@ machine collect_anonymous_package_in(
                                 limit,
                                 header.snapshot_count as u64,
                                 catalog_slice,
-                                members_slice_mut,
+                                mutable_members_slice,
                                 current.cursor,
                                 header.role_offset,
                                 snapshot_rows,
@@ -856,13 +856,13 @@ machine collect_anonymous_package_in(
 }
 
 machine set_owner_range(
-    owners: @mutable |dyn|::DynamicBuffer<BuildRange>,
+    owners: @mutable |dynamic_buffer|::DynamicBuffer<BuildRange>,
     slot: u64,
     value: BuildRange
 ) -> bool8
     reaches none
 {
-    let slice: @mutable [BuildRange] = |dyn|::as_mut_slice::<BuildRange>(owners);
+    let slice: @mutable [BuildRange] = |dynamic_buffer|::as_mut_slice::<BuildRange>(owners);
     let outcome: bool8 = match slot < slice.length {
         false -> false,
         true -> {
@@ -878,7 +878,7 @@ machine collect_anonymous_package_small(
     package_index: u32,
     header: |standalone|::PackageHeader,
     limit: u64,
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
     keys: @mutable [[u8; 32]],
     builds: @mutable BuildSources,
@@ -886,7 +886,7 @@ machine collect_anonymous_package_small(
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
     ensures result.cursor <= limit
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable snapshot_rows: [|tree|::TreeEntryRef; SNAPSHOT_ROWS_SMALL];
     collect_anonymous_package_in(bytes, package_index, header, limit, catalog_files, graph, keys, builds, @mutable snapshot_rows[..], current)
@@ -897,7 +897,7 @@ machine collect_anonymous_package_medium(
     package_index: u32,
     header: |standalone|::PackageHeader,
     limit: u64,
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
     keys: @mutable [[u8; 32]],
     builds: @mutable BuildSources,
@@ -905,7 +905,7 @@ machine collect_anonymous_package_medium(
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
     ensures result.cursor <= limit
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable snapshot_rows: [|tree|::TreeEntryRef; SNAPSHOT_ROWS_MEDIUM];
     collect_anonymous_package_in(bytes, package_index, header, limit, catalog_files, graph, keys, builds, @mutable snapshot_rows[..], current)
@@ -916,7 +916,7 @@ machine collect_anonymous_package_large(
     package_index: u32,
     header: |standalone|::PackageHeader,
     limit: u64,
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
     keys: @mutable [[u8; 32]],
     builds: @mutable BuildSources,
@@ -924,12 +924,12 @@ machine collect_anonymous_package_large(
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
     ensures result.cursor <= limit
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SnapshotCollectResult = match |dyn|::allocate_zeroed::<|tree|::TreeEntryRef>(header.snapshot_count as u64) {
-        |dyn|::CreateOutcome::Failed -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
-        |dyn|::CreateOutcome::Ok { buffer as owned_rows } -> {
-            mutable snapshot_rows_buf: |dyn|::DynamicBuffer<|tree|::TreeEntryRef> = move owned_rows;
+    let outcome: SnapshotCollectResult = match |dynamic_buffer|::allocate_zeroed::<|tree|::TreeEntryRef>(header.snapshot_count as u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_rows } -> {
+            mutable snapshot_rows_buffer: |dynamic_buffer|::DynamicBuffer<|tree|::TreeEntryRef> = move owned_rows;
             let result: SnapshotCollectResult = collect_anonymous_package_in(
                 bytes,
                 package_index,
@@ -939,10 +939,10 @@ machine collect_anonymous_package_large(
                 graph,
                 keys,
                 builds,
-                |dyn|::as_mut_slice::<|tree|::TreeEntryRef>(@mutable snapshot_rows_buf),
+                |dynamic_buffer|::as_mut_slice::<|tree|::TreeEntryRef>(@mutable snapshot_rows_buffer),
                 current
             );
-            |dyn|::release::<|tree|::TreeEntryRef>(move snapshot_rows_buf);
+            |dynamic_buffer|::release::<|tree|::TreeEntryRef>(move snapshot_rows_buffer);
             result
         }
     };
@@ -954,7 +954,7 @@ machine collect_anonymous_package(
     package_index: u32,
     header: |standalone|::PackageHeader,
     limit: u64,
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
     keys: @mutable [[u8; 32]],
     builds: @mutable BuildSources,
@@ -962,7 +962,7 @@ machine collect_anonymous_package(
 ) -> SnapshotCollectResult
     requires limit <= bytes.length && current.cursor <= limit
     ensures result.cursor <= limit
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let rows: u64 = header.snapshot_count as u64;
     transition {
@@ -979,7 +979,7 @@ machine collect_all_packages(
     root_package: u32,
     expected_root_role: u32,
     limit: u64,
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     graph: @[OwnerDependencies],
     keys: @mutable [[u8; 32]],
     builds: @mutable BuildSources,
@@ -988,7 +988,7 @@ machine collect_all_packages(
     requires package_index <= package_count
     requires limit <= bytes.length && current.cursor <= limit
     ensures result.cursor <= limit
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by package_count - package_index
 {
     let outcome: SnapshotCollectResult = match package_index == package_count {
@@ -1013,9 +1013,9 @@ machine collect_all_packages(
                 !ensure_package_snapshot_capacity(catalog_files, @mutable builds.members, current.file_count, current.member_count, header.snapshot_count as u64, authored) ->
                     snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                 _ -> {
-                    let catalog_slice: @mutable [|compiler|::SourceFile] = |dyn|::as_mut_slice::<|compiler|::SourceFile>(catalog_files);
-                    let members_slice_mut: @mutable [|member|::Entry] = |dyn|::as_mut_slice::<|member|::Entry>(@mutable builds.members);
-                    match current.file_count > catalog_slice.length || current.member_count > members_slice_mut.length {
+                    let catalog_slice: @mutable [|compiler|::SourceFile] = |dynamic_buffer|::as_mut_slice::<|compiler|::SourceFile>(catalog_files);
+                    let mutable_members_slice: @mutable [|member|::Entry] = |dynamic_buffer|::as_mut_slice::<|member|::Entry>(@mutable builds.members);
+                    match current.file_count > catalog_slice.length || current.member_count > mutable_members_slice.length {
                         true -> snapshot_failure(current, EXTRACT_UNSUPPORTED_SEMANTICS, current.cursor),
                         false -> {
                             mutable empty_rows: [|tree|::TreeEntryRef; 0];
@@ -1032,7 +1032,7 @@ machine collect_all_packages(
                                 limit,
                                 header.snapshot_count as u64,
                                 catalog_slice,
-                                members_slice_mut,
+                                mutable_members_slice,
                                 0u64,
                                 0u64,
                                 @mutable empty_rows[..],
@@ -1354,11 +1354,11 @@ machine extract_ocreq_subject(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
-    activation_order: @mutable |dyn|::DynamicBuffer<u32>
+    activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> SubjectExtraction
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = structure.package_count as u64;
     transition {
@@ -1372,11 +1372,11 @@ machine extract_ocreq_subject_small(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
-    activation_order: @mutable |dyn|::DynamicBuffer<u32>
+    activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> SubjectExtraction
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable owners: [OwnerDependencies; OWNERS_SMALL];
     extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
@@ -1386,11 +1386,11 @@ machine extract_ocreq_subject_medium(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
-    activation_order: @mutable |dyn|::DynamicBuffer<u32>
+    activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> SubjectExtraction
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable owners: [OwnerDependencies; OWNERS_MEDIUM];
     extract_ocreq_subject_in(request_bytes, structure, keys, catalog_files, builds, activation_order, @mutable owners[..])
@@ -1400,14 +1400,14 @@ machine extract_ocreq_subject_large(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
-    activation_order: @mutable |dyn|::DynamicBuffer<u32>
+    activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>
 ) -> SubjectExtraction
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SubjectExtraction = match |dyn|::allocate_zeroed::<OwnerDependencies>(structure.package_count as u64) {
-        |dyn|::CreateOutcome::Failed ->
+    let outcome: SubjectExtraction = match |dynamic_buffer|::allocate_zeroed::<OwnerDependencies>(structure.package_count as u64) {
+        |dynamic_buffer|::CreateOutcome::Failed ->
             SubjectExtraction {
                 status: EXTRACT_UNSUPPORTED_SEMANTICS,
                 file_count: 0u64,
@@ -1417,8 +1417,8 @@ machine extract_ocreq_subject_large(
                 entry_file_index: 0u64,
                 error_offset: 0u64
             },
-        |dyn|::CreateOutcome::Ok { buffer as owned_owners } -> {
-            mutable owners_buf: |dyn|::DynamicBuffer<OwnerDependencies> = move owned_owners;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_owners } -> {
+            mutable owners_buffer: |dynamic_buffer|::DynamicBuffer<OwnerDependencies> = move owned_owners;
             let result: SubjectExtraction = extract_ocreq_subject_in(
                 request_bytes,
                 structure,
@@ -1426,9 +1426,9 @@ machine extract_ocreq_subject_large(
                 catalog_files,
                 builds,
                 activation_order,
-                |dyn|::as_mut_slice::<OwnerDependencies>(@mutable owners_buf)
+                |dynamic_buffer|::as_mut_slice::<OwnerDependencies>(@mutable owners_buffer)
             );
-            |dyn|::release::<OwnerDependencies>(move owners_buf);
+            |dynamic_buffer|::release::<OwnerDependencies>(move owners_buffer);
             result
         }
     };
@@ -1439,22 +1439,22 @@ machine extract_ocreq_subject_in(
     request_bytes: @[u8],
     structure: |standalone|::RequestStructureResult,
     keys: @mutable [[u8; 32]],
-    catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+    catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
     builds: @mutable BuildSources,
-    activation_order: @mutable |dyn|::DynamicBuffer<u32>,
+    activation_order: @mutable |dynamic_buffer|::DynamicBuffer<u32>,
     owners: @mutable [OwnerDependencies]
 ) -> SubjectExtraction
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = structure.package_count as u64;
-    let edge_cap: u64 = structure.edge_count as u64;
+    let edge_capacity: u64 = structure.edge_count as u64;
     let root: u64 = structure.root_package as u64;
     let outcome: SubjectExtraction = match {
         !structure.subject_complete || structure.packages_start > structure.packages_end || structure.packages_end > structure.edges_start || structure.edges_start > structure.edges_end || structure.edges_end > request_bytes.length ->
             extraction_failure(EXTRACT_MALFORMED, structure.malformed_offset),
         count > owners.length -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
         root >= count -> extraction_failure(EXTRACT_REJECT_SUBJECT, structure.edges_end),
-        !|dyn|::ensure_len_zeroed_in_place::<BuildRange>(@mutable builds.owners, count) || !|dyn|::ensure_len_zeroed_in_place::<u32>(activation_order, count) || !|dyn|::ensure_len_zeroed_in_place::<|compiler|::ProductEdge>(@mutable builds.product_edges, edge_cap) || !|dyn|::ensure_len_zeroed_in_place::<|compiler|::ProductEdge>(@mutable builds.build_edges, edge_cap) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<BuildRange>(@mutable builds.owners, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(activation_order, count) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|compiler|::ProductEdge>(@mutable builds.product_edges, edge_capacity) || !|dynamic_buffer|::ensure_len_zeroed_in_place::<|compiler|::ProductEdge>(@mutable builds.build_edges, edge_capacity) ->
             extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
         _ -> {
             // The structural decoder has already walked both tables. Validate
@@ -1465,9 +1465,9 @@ machine extract_ocreq_subject_in(
                 @mutable owners[..count],
                 structure.edges_start,
                 structure.edges_end,
-                edge_cap,
-                |dyn|::as_mut_slice::<|compiler|::ProductEdge>(@mutable builds.product_edges),
-                |dyn|::as_mut_slice::<|compiler|::ProductEdge>(@mutable builds.build_edges),
+                edge_capacity,
+                |dynamic_buffer|::as_mut_slice::<|compiler|::ProductEdge>(@mutable builds.product_edges),
+                |dynamic_buffer|::as_mut_slice::<|compiler|::ProductEdge>(@mutable builds.build_edges),
                 PreviousDependency::First,
                 EdgeCollectResult {
                     status: EXTRACT_OK,
@@ -1476,7 +1476,7 @@ machine extract_ocreq_subject_in(
                     error_offset: 0u64
                 }
             );
-            let order_slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(activation_order);
+            let order_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(activation_order);
             match count > order_slice.length {
                 true -> extraction_failure(EXTRACT_UNSUPPORTED_SEMANTICS, 0u64),
                 false -> {
@@ -1497,13 +1497,13 @@ machine extract_ocreq_subject_in(
         request_bytes: @[u8],
         structure: |standalone|::RequestStructureResult,
         keys: @mutable [[u8; 32]],
-        catalog_files: @mutable |dyn|::DynamicBuffer<|compiler|::SourceFile>,
+        catalog_files: @mutable |dynamic_buffer|::DynamicBuffer<|compiler|::SourceFile>,
         graph: @[OwnerDependencies],
         builds: @mutable BuildSources,
         edges: EdgeCollectResult
     ) -> SubjectExtraction
         requires structure.packages_start <= structure.packages_end && structure.packages_end <= request_bytes.length
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let snapshots: SnapshotCollectResult = collect_all_packages(
             request_bytes,
@@ -1598,11 +1598,11 @@ machine compile_extracted_subject_to_alpha(
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let files: @[|compiler|::SourceFile] = |dyn|::as_slice::<|compiler|::SourceFile>(@workspace.catalog_files);
-    let edges: @[|compiler|::ProductEdge] = |dyn|::as_slice::<|compiler|::ProductEdge>(@workspace.builds.product_edges);
+    let files: @[|compiler|::SourceFile] = |dynamic_buffer|::as_slice::<|compiler|::SourceFile>(@workspace.catalog_files);
+    let edges: @[|compiler|::ProductEdge] = |dynamic_buffer|::as_slice::<|compiler|::ProductEdge>(@workspace.builds.product_edges);
     let selected_outcome: StandaloneDispatchOutcome = match file_count > files.length || edge_count > edges.length {
         true -> unsupported_request(response_output),
         false -> {
@@ -1630,7 +1630,7 @@ public machine emit_published(
 ) -> StandaloneDispatchOutcome
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
     ensures result.response_length <= response_output.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |compiler|::Outcome = |compiler|::emit_from_artifact(artifact, written, @mutable workspace.backend, response_output);
@@ -1814,7 +1814,7 @@ public machine dispatch(
     response_output: @mutable [u8]
 ) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let selected_outcome: Dispatch = match truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
@@ -1883,7 +1883,7 @@ machine dispatch_identities_small(
         && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
         && (structure.package_count as u64) <= OWNERS_SMALL
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable identities: [[u8; 32]; OWNERS_SMALL];
@@ -1900,7 +1900,7 @@ machine dispatch_identities_medium(
         && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
         && (structure.package_count as u64) <= OWNERS_MEDIUM
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable identities: [[u8; 32]; OWNERS_MEDIUM];
@@ -1916,17 +1916,17 @@ machine dispatch_identities_large(
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
         && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let count: u64 = structure.package_count as u64;
-    let selected_outcome: Dispatch = match |dyn|::allocate_zeroed::<[u8; 32]>(count) {
-        |dyn|::CreateOutcome::Failed -> Dispatch::Respond { outcome: unsupported_request(response_output) },
-        |dyn|::CreateOutcome::Ok { buffer as owned_identities } -> {
-            mutable identities_buf: |dyn|::DynamicBuffer<[u8; 32]> = move owned_identities;
-            let id_slice: @mutable [[u8; 32]] = |dyn|::as_mut_slice::<[u8; 32]>(@mutable identities_buf);
+    let selected_outcome: Dispatch = match |dynamic_buffer|::allocate_zeroed::<[u8; 32]>(count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Dispatch::Respond { outcome: unsupported_request(response_output) },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_identities } -> {
+            mutable identities_buffer: |dynamic_buffer|::DynamicBuffer<[u8; 32]> = move owned_identities;
+            let id_slice: @mutable [[u8; 32]] = |dynamic_buffer|::as_mut_slice::<[u8; 32]>(@mutable identities_buffer);
             let result: Dispatch = dispatch_with_identities(request_bytes, structure, workspace, response_output, id_slice);
-            |dyn|::release::<[u8; 32]>(move identities_buf);
+            |dynamic_buffer|::release::<[u8; 32]>(move identities_buffer);
             result
         }
     };
@@ -1944,7 +1944,7 @@ machine dispatch_with_identities(
         && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
         && structure.subject_end <= request_bytes.length
         && (structure.package_count as u64) <= identities.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Check canonical keys before interpreting any edge ordinal.
@@ -2061,10 +2061,10 @@ machine read_request_stream(
             match filled <= end && end <= buffer.length {
                 false -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
                 true -> {
-                    let step: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..end]);
+                    let step: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buffer[filled..end]);
                     match step {
-                        |fs|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
-                        |fs|::IoResult::Ok { count } -> {
+                        |filesystem|::IoResult::Error { kind as _ } -> RequestReadOutcome { ok: false, truncated: false, bytes_read: filled },
+                        |filesystem|::IoResult::Ok { count } -> {
                             match count == 0u64 {
                                 true -> RequestReadOutcome { ok: true, truncated: false, bytes_read: filled },
                                 false -> {

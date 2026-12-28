@@ -122,14 +122,14 @@ public machine span_is_canonical(
 
 machine arena_has_handle(
     handle: WireHandle,
-    arena_len: u64
+    arena_length: u64
 ) -> bool8 {
-    handle_is_valid(handle) && ((handle.slot as u64) <= arena_len)
+    handle_is_valid(handle) && ((handle.slot as u64) <= arena_length)
 }
 
 machine arena_has_span(
     span: WireSpan,
-    arena_len: u64
+    arena_length: u64
 ) -> bool8 {
     let outcome: bool8 = match span_is_canonical(span) {
         false -> false,
@@ -140,9 +140,9 @@ machine arena_has_span(
                     match span.start.slot == 0u32 {
                         true -> false,
                         false -> {
-                            let start_idx: u64 = (span.start.slot as u64) - 1u64;
-                            let end_idx: u64 = start_idx +% (span.count as u64);
-                            end_idx >= start_idx && end_idx <= arena_len
+                            let start_index: u64 = (span.start.slot as u64) - 1u64;
+                            let end_index: u64 = start_index +% (span.count as u64);
+                            end_index >= start_index && end_index <= arena_length
                         }
                     }
             }
@@ -225,11 +225,11 @@ machine check_input_links(
             match handle.slot == 0u32 || handle.generation != 1u32 {
                 true -> ERR_NONCANONICAL,
                 false -> {
-                    let slot_idx: u64 = (handle.slot as u64) - 1u64;
-                    match slot_idx >= occurrences.length {
+                    let slot_index: u64 = (handle.slot as u64) - 1u64;
+                    match slot_index >= occurrences.length {
                         true -> ERR_NONCANONICAL,
                         false ->
-                            match occurrences[slot_idx].resource == RES_OUTPUT_INPUT {
+                            match occurrences[slot_index].resource == RES_OUTPUT_INPUT {
                                 false -> ERR_NONCANONICAL,
                                 true -> check_input_links(occurrences, input_links, index + 1u64)
                             }
@@ -431,21 +431,28 @@ public machine validate_loan_coordinates(
     let outcome: u32 = match occurrences.length == 0u64 && value_links.length == 0u64 && supplier_links.length == 0u64 && input_links.length == 0u64 {
         true -> check_live_values_loans(live_values, 0u64, 0u64),
         false -> {
-            let c0: u32 = check_value_links(occurrences, value_links, 0u64);
-            match c0 == OK {
-                false -> c0,
+            let check_value_links_result: u32 = check_value_links(occurrences, value_links, 0u64);
+            match check_value_links_result == OK {
+                false -> check_value_links_result,
                 true -> {
-                    let c1: u32 = check_supplier_links(occurrences, supplier_links, 0u64);
-                    match c1 == OK {
-                        false -> c1,
+                    let check_supplier_links_result: u32 = check_supplier_links(occurrences, supplier_links, 0u64);
+                    match check_supplier_links_result == OK {
+                        false -> check_supplier_links_result,
                         true -> {
-                            let c2: u32 = check_input_links(occurrences, input_links, 0u64);
-                            match c2 == OK {
-                                false -> c2,
+                            let check_input_links_result: u32 = check_input_links(occurrences, input_links, 0u64);
+                            match check_input_links_result == OK {
+                                false -> check_input_links_result,
                                 true -> {
-                                    let c3: u32 = check_loans_loop(occurrences, route_seg_count, supplier_links.length, input_links.length, live_values, 0u64);
-                                    match c3 == OK {
-                                        false -> c3,
+                                    let check_loans_loop_result: u32 = check_loans_loop(
+                                        occurrences,
+                                        route_seg_count,
+                                        supplier_links.length,
+                                        input_links.length,
+                                        live_values,
+                                        0u64
+                                    );
+                                    match check_loans_loop_result == OK {
+                                        false -> check_loans_loop_result,
                                         true -> check_live_values_loans(live_values, value_links.length, 0u64)
                                     }
                                 }

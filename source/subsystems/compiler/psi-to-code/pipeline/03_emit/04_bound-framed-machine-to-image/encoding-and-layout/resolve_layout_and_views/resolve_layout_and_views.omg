@@ -217,7 +217,7 @@ public machine validate_compute_header(
 public machine evaluate_publish_function_body(
     req: BodyPublishRequest
 ) -> BodyPublishOutcome {
-    let no_layout_err: LayoutErrorRecord = LayoutErrorRecord { kind: LAYOUT_ERR_NONE, optimization_id: 0u64 };
+    let no_layout_error: LayoutErrorRecord = LayoutErrorRecord { kind: LAYOUT_ERR_NONE, optimization_id: 0u64 };
     let outcome: BodyPublishOutcome = match req.baseline_ok {
         false ->
             BodyPublishOutcome {
@@ -263,7 +263,7 @@ public machine evaluate_publish_function_body(
                                 false ->
                                     BodyPublishOutcome {
                                         stage: BODY_STAGE_PLACEMENT,
-                                        layout_err: no_layout_err,
+                                        layout_err: no_layout_error,
                                         has_baseline_for_audit: false,
                                         has_retained_frame_application: false,
                                         fragments_entered_delta: 0u64
@@ -273,7 +273,7 @@ public machine evaluate_publish_function_body(
                                         false ->
                                             BodyPublishOutcome {
                                                 stage: BODY_STAGE_REALIZATION,
-                                                layout_err: no_layout_err,
+                                                layout_err: no_layout_error,
                                                 has_baseline_for_audit: false,
                                                 has_retained_frame_application: false,
                                                 fragments_entered_delta: 0u64
@@ -283,7 +283,7 @@ public machine evaluate_publish_function_body(
                                                 false ->
                                                     BodyPublishOutcome {
                                                         stage: BODY_STAGE_FRAGMENT,
-                                                        layout_err: no_layout_err,
+                                                        layout_err: no_layout_error,
                                                         has_baseline_for_audit: false,
                                                         has_retained_frame_application: false,
                                                         fragments_entered_delta: 1u64
@@ -293,7 +293,7 @@ public machine evaluate_publish_function_body(
                                                         false ->
                                                             BodyPublishOutcome {
                                                                 stage: BODY_STAGE_PLACEMENT,
-                                                                layout_err: no_layout_err,
+                                                                layout_err: no_layout_error,
                                                                 has_baseline_for_audit: false,
                                                                 has_retained_frame_application: false,
                                                                 fragments_entered_delta: 1u64
@@ -303,7 +303,7 @@ public machine evaluate_publish_function_body(
                                                                 false ->
                                                                     BodyPublishOutcome {
                                                                         stage: BODY_STAGE_OBJECT,
-                                                                        layout_err: no_layout_err,
+                                                                        layout_err: no_layout_error,
                                                                         has_baseline_for_audit: false,
                                                                         has_retained_frame_application: false,
                                                                         fragments_entered_delta: 1u64
@@ -311,7 +311,7 @@ public machine evaluate_publish_function_body(
                                                                 true ->
                                                                     BodyPublishOutcome {
                                                                         stage: BODY_STAGE_OK,
-                                                                        layout_err: no_layout_err,
+                                                                        layout_err: no_layout_error,
                                                                         has_baseline_for_audit: req.audit_requested,
                                                                         has_retained_frame_application: req.retain_original,
                                                                         fragments_entered_delta: 1u64
@@ -400,19 +400,19 @@ machine scan_cstr_len_loop(
     buffer: @[u8],
     start: u64,
     position: u64,
-    buf_len: u64
+    buffer_length: u64
 ) -> u64
     requires start <= position
-    requires position <= buf_len
-    requires buf_len <= buffer.length
-    terminates by buf_len - position
+    requires position <= buffer_length
+    requires buffer_length <= buffer.length
+    terminates by buffer_length - position
 {
-    let outcome: u64 = match position < buf_len {
+    let outcome: u64 = match position < buffer_length {
         false -> 0xffffffffffffffffu64,
         true ->
             match buffer[position] {
                 0u8 -> position - start,
-                _ -> scan_cstr_len_loop(buffer, start, position + 1u64, buf_len)
+                _ -> scan_cstr_len_loop(buffer, start, position + 1u64, buffer_length)
             }
     };
     outcome
@@ -420,31 +420,31 @@ machine scan_cstr_len_loop(
 
 machine populate_descriptors_loop(
     buffer: @[u8],
-    buf_len: u64,
-    ptrs: @[u64],
+    buffer_length: u64,
+    pointers: @[u64],
     index: u64,
     count: u64,
     descriptors: @mutable [ArgDescriptor]
 ) -> bool8
-    requires buf_len <= buffer.length
+    requires buffer_length <= buffer.length
     requires index <= count
-    requires count <= ptrs.length
+    requires count <= pointers.length
     requires count <= descriptors.length
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            let start: u64 = ptrs[index];
-            match start >= buf_len {
+            let start: u64 = pointers[index];
+            match start >= buffer_length {
                 true -> false,
                 false -> {
-                    let scanned: u64 = scan_cstr_len_loop(buffer, start, start, buf_len);
+                    let scanned: u64 = scan_cstr_len_loop(buffer, start, start, buffer_length);
                     match scanned == 0xffffffffffffffffu64 {
                         true -> false,
                         false -> {
                             descriptors[index] = ArgDescriptor { ptr: start, len: scanned };
-                            populate_descriptors_loop(buffer, buf_len, ptrs, index + 1u64, count, descriptors)
+                            populate_descriptors_loop(buffer, buffer_length, pointers, index + 1u64, count, descriptors)
                         }
                     }
                 }

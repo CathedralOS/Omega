@@ -1154,10 +1154,10 @@ public machine test_ieee_float_constant_and_compare_twins()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
 {
-    let f32_ty: |body|::ScalarType = |body|::float_type(32u16);
-    let f64_ty: |body|::ScalarType = |body|::float_type(64u16);
-    let bool_ty: |body|::ScalarType = |body|::boolean_type();
-    let none_ty: |body|::ScalarType = |body|::unknown_type();
+    let f32_type: |body|::ScalarType = |body|::float_type(32u16);
+    let f64_type: |body|::ScalarType = |body|::float_type(64u16);
+    let bool_type: |body|::ScalarType = |body|::boolean_type();
+    let none_type: |body|::ScalarType = |body|::unknown_type();
     mutable routes: |crash_routes|::RoutePool;
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_rows: [|body|::RuntimeIndex; 4];
@@ -1187,7 +1187,7 @@ public machine test_ieee_float_constant_and_compare_twins()
     mutable f64_op: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 1u64,
         kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
-        result: |body|::ScalarValue { id: 1u64, scalar_type: f64_ty },
+        result: |body|::ScalarValue { id: 1u64, scalar_type: f64_type },
         ..
     };
     require_true(|body|::read_operands(
@@ -1209,7 +1209,7 @@ public machine test_ieee_float_constant_and_compare_twins()
         true
     ));
     require_true(pos.offset == f64_wire.length && f64_op.constant == 4636737291354636288u64);
-    require_true(|leaf_checks|::valid_scalar_operation(@f64_op, none_ty, none_ty));
+    require_true(|leaf_checks|::valid_scalar_operation(@f64_op, none_type, none_type));
 
     // Positive twin 2: OP_IEEE_FLOAT_CONSTANT Binary32 (1.0f32 = 0x3f800000).
     let f32_wire: [u8; 5] = [|places|::FLOAT_BINARY32, 0u8, 0u8, 0x80u8, 0x3fu8];
@@ -1217,7 +1217,7 @@ public machine test_ieee_float_constant_and_compare_twins()
     mutable f32_op: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 2u64,
         kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
-        result: |body|::ScalarValue { id: 2u64, scalar_type: f32_ty },
+        result: |body|::ScalarValue { id: 2u64, scalar_type: f32_type },
         ..
     };
     require_true(|body|::read_operands(
@@ -1239,14 +1239,14 @@ public machine test_ieee_float_constant_and_compare_twins()
         true
     ));
     require_true(pos.offset == f32_wire.length && f32_op.constant == 1065353216u64);
-    require_true(|leaf_checks|::valid_scalar_operation(@f32_op, none_ty, none_ty));
+    require_true(|leaf_checks|::valid_scalar_operation(@f32_op, none_type, none_type));
 
     // Negative twin 1: Binary32 wire into f64 result fails closed; invalid format tag 3 fails closed.
     pos.offset = 0;
     mutable bad_fmt_op: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 3u64,
         kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
-        result: |body|::ScalarValue { id: 3u64, scalar_type: f64_ty },
+        result: |body|::ScalarValue { id: 3u64, scalar_type: f64_type },
         ..
     };
     require_true(!|body|::read_operands(
@@ -1277,7 +1277,7 @@ public machine test_ieee_float_constant_and_compare_twins()
     mutable cmp_op: |body|::ScalarOperation = |body|::ScalarOperation {
         id: 4u64,
         kind: |structural|::OP_IEEE_FLOAT_COMPARE,
-        result: |body|::ScalarValue { id: 4u64, scalar_type: bool_ty },
+        result: |body|::ScalarValue { id: 4u64, scalar_type: bool_type },
         ..
     };
     require_true(|body|::read_operands(
@@ -1299,10 +1299,10 @@ public machine test_ieee_float_constant_and_compare_twins()
         true
     ));
     require_true(pos.offset == cmp_wire.length && cmp_op.left == 1u64 && cmp_op.right == 2u64 && cmp_op.constant == (|structural|::FLOAT_CMP_LESS as u64));
-    require_true(|leaf_checks|::valid_scalar_operation(@cmp_op, f64_ty, f64_ty));
+    require_true(|leaf_checks|::valid_scalar_operation(@cmp_op, f64_type, f64_type));
 
     // Negative twins 2 & 3: mixed float widths and out-of-range cmp tag fail closed.
-    require_true(!|leaf_checks|::valid_scalar_operation(@cmp_op, f32_ty, f64_ty));
+    require_true(!|leaf_checks|::valid_scalar_operation(@cmp_op, f32_type, f64_type));
     cmp_wire[0] = 6u8;
     pos.offset = 0;
     require_true(!|body|::read_operands(

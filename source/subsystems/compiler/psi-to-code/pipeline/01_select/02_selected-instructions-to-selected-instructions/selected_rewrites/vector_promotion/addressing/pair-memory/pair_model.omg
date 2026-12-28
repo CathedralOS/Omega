@@ -287,20 +287,20 @@ public machine inst_writes_vreg(
     inst: InstRec,
     vreg: u32
 ) -> bool8 {
-    let w0: bool8 = inst.op_count >= 1u8 && inst.op0_writes != 0u8 && inst.op0 == vreg;
-    let w1: bool8 = inst.op_count >= 2u8 && inst.op1_writes != 0u8 && inst.op1 == vreg;
-    let w2: bool8 = inst.op_count >= 3u8 && (inst.kind == IK_LOAD64_PAIR || inst.kind == IK_PACKED_LOAD128_PAIR) && inst.op2 == vreg;
-    w0 || w1 || w2
+    let first_operand_writes: bool8 = inst.op_count >= 1u8 && inst.op0_writes != 0u8 && inst.op0 == vreg;
+    let second_operand_writes: bool8 = inst.op_count >= 2u8 && inst.op1_writes != 0u8 && inst.op1 == vreg;
+    let third_operand_writes: bool8 = inst.op_count >= 3u8 && (inst.kind == IK_LOAD64_PAIR || inst.kind == IK_PACKED_LOAD128_PAIR) && inst.op2 == vreg;
+    first_operand_writes || second_operand_writes || third_operand_writes
 }
 
 public machine inst_touches_vreg(
     inst: InstRec,
     vreg: u32
 ) -> bool8 {
-    let t0: bool8 = inst.op_count >= 1u8 && inst.op0 == vreg;
-    let t1: bool8 = inst.op_count >= 2u8 && inst.op1 == vreg;
-    let t2: bool8 = inst.op_count >= 3u8 && inst.op2 == vreg;
-    t0 || t1 || t2
+    let first_operand_matches: bool8 = inst.op_count >= 1u8 && inst.op0 == vreg;
+    let second_operand_matches: bool8 = inst.op_count >= 2u8 && inst.op1 == vreg;
+    let third_operand_matches: bool8 = inst.op_count >= 3u8 && inst.op2 == vreg;
+    first_operand_matches || second_operand_matches || third_operand_matches
 }
 
 public machine inst_is_pointer_access(
@@ -376,13 +376,13 @@ public machine intervals_disjoint(
     let outcome: bool8 = match width1 == 0u32 || width2 == 0u32 {
         true -> false,
         false -> {
-            let e1: u64 = (off1 as u64) + (width1 as u64);
-            let e2: u64 = (off2 as u64) + (width2 as u64);
+            let first_interval_end: u64 = (off1 as u64) + (width1 as u64);
+            let second_interval_end: u64 = (off2 as u64) + (width2 as u64);
             let max_u32: u64 = 4294967295u64;
-            match e1 > max_u32 || e2 > max_u32 {
+            match first_interval_end > max_u32 || second_interval_end > max_u32 {
                 true -> false,
                 false -> {
-                    e1 <= (off2 as u64) || e2 <= (off1 as u64)
+                    first_interval_end <= (off2 as u64) || second_interval_end <= (off1 as u64)
                 }
             }
         }

@@ -1,7 +1,7 @@
 // Frame-protocol unwind descriptors recorded alongside emitted prologues and epilogues.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/frame_unwind.rs` 1:1.
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
 
 // FrameProtocolEffect kinds (0..=4).
 public const FRAME_EFF_ADJUST_STACK: u8 = 0u8;
@@ -14,8 +14,8 @@ public data FrameProtocolEffect [copy] {
     kind: u8;
     // `bytes` for AdjustStack, or `frame_offset_bytes` for Register / RegisterPair.
     bytes_or_offset: u32;
-    first: |na|::MachineRegister;
-    second: |na|::MachineRegister;
+    first: |native_architecture|::MachineRegister;
+    second: |native_architecture|::MachineRegister;
 }
 
 public data FrameProtocolStep [copy] {
@@ -34,26 +34,26 @@ public machine effect_adjust_stack(
     FrameProtocolEffect {
         kind: FRAME_EFF_ADJUST_STACK,
         bytes_or_offset: bytes,
-        first: |na|::reg_x86_gpr(0u8),
-        second: |na|::reg_x86_gpr(0u8)
+        first: |native_architecture|::reg_x86_gpr(0u8),
+        second: |native_architecture|::reg_x86_gpr(0u8)
     }
 }
 
 public machine effect_register(
-    register: |na|::MachineRegister,
+    register: |native_architecture|::MachineRegister,
     frame_offset_bytes: u32
 ) -> FrameProtocolEffect {
     FrameProtocolEffect {
         kind: FRAME_EFF_REGISTER,
         bytes_or_offset: frame_offset_bytes,
         first: register,
-        second: |na|::reg_x86_gpr(0u8)
+        second: |native_architecture|::reg_x86_gpr(0u8)
     }
 }
 
 public machine effect_register_pair(
-    first: |na|::MachineRegister,
-    second: |na|::MachineRegister,
+    first: |native_architecture|::MachineRegister,
+    second: |native_architecture|::MachineRegister,
     frame_offset_bytes: u32
 ) -> FrameProtocolEffect {
     FrameProtocolEffect {
@@ -65,13 +65,13 @@ public machine effect_register_pair(
 }
 
 public machine effect_push_pop_register(
-    register: |na|::MachineRegister
+    register: |native_architecture|::MachineRegister
 ) -> FrameProtocolEffect {
     FrameProtocolEffect {
         kind: FRAME_EFF_PUSH_POP_REGISTER,
         bytes_or_offset: 0u32,
         first: register,
-        second: |na|::reg_x86_gpr(0u8)
+        second: |native_architecture|::reg_x86_gpr(0u8)
     }
 }
 
@@ -80,8 +80,8 @@ public machine effect_unchanged(
     FrameProtocolEffect {
         kind: FRAME_EFF_UNCHANGED,
         bytes_or_offset: 0u32,
-        first: |na|::reg_x86_gpr(0u8),
-        second: |na|::reg_x86_gpr(0u8)
+        first: |native_architecture|::reg_x86_gpr(0u8),
+        second: |native_architecture|::reg_x86_gpr(0u8)
     }
 }
 

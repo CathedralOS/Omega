@@ -372,11 +372,11 @@ machine rfind_double_colon_loop(
     requires start <= pool.length, byte_length <= pool.length - start, byte_length >= 2u64, position <= byte_length - 2u64
     terminates by position
 {
-    let first_param: u64 = start + position;
-    let outcome: u64 = match first_param + 1u64 < pool.length {
+    let first_parameter: u64 = start + position;
+    let outcome: u64 = match first_parameter + 1u64 < pool.length {
         true -> {
-            let second_param: u64 = first_param + 1u64;
-            match pool[first_param] == 58u8 && pool[second_param] == 58u8 {
+            let second_parameter: u64 = first_parameter + 1u64;
+            match pool[first_parameter] == 58u8 && pool[second_parameter] == 58u8 {
                 true -> position,
                 false -> {
                     match position == 0u64 {
@@ -486,8 +486,8 @@ public machine is_valid_package_name(
     let left_bound: u64 = span.len;
     let outcome: bool8 = match left_bound > 0u64 && slice < pool.length && left_bound <= pool.length - slice {
         true -> {
-            let b0: u8 = pool[slice];
-            match b0 >= 97u8 && b0 <= 122u8 {
+            let pool_byte_0: u8 = pool[slice];
+            match pool_byte_0 >= 97u8 && pool_byte_0 <= 122u8 {
                 true -> valid_package_name_loop(pool, slice, left_bound, 1u64),
                 false -> false
             }
@@ -526,8 +526,8 @@ public machine is_valid_alias_name(
     let left_bound: u64 = span.len;
     let outcome: bool8 = match left_bound > 0u64 && slice < pool.length && left_bound <= pool.length - slice {
         true -> {
-            let b0: u8 = pool[slice];
-            match (b0 >= 97u8 && b0 <= 122u8) || b0 == 95u8 {
+            let pool_byte_0: u8 = pool[slice];
+            match (pool_byte_0 >= 97u8 && pool_byte_0 <= 122u8) || pool_byte_0 == 95u8 {
                 true -> valid_alias_loop(pool, slice, left_bound, 1u64),
                 false -> false
             }
@@ -551,12 +551,12 @@ machine find_bar_colon_loop(
     requires start <= pool.length, byte_length <= pool.length - start, byte_length >= 4u64, index <= byte_length - 3u64
     terminates by byte_length - index
 {
-    let first_param: u64 = start + index;
-    let second_param: u64 = start + (index + 1u64);
+    let first_parameter: u64 = start + index;
+    let second_parameter: u64 = start + (index + 1u64);
     let p2: u64 = start + (index + 2u64);
-    let outcome: u64 = match first_param < pool.length && second_param < pool.length && p2 < pool.length {
+    let outcome: u64 = match first_parameter < pool.length && second_parameter < pool.length && p2 < pool.length {
         true -> {
-            match pool[first_param] == 124u8 && pool[second_param] == 58u8 && pool[p2] == 58u8 {
+            match pool[first_parameter] == 124u8 && pool[second_parameter] == 58u8 && pool[p2] == 58u8 {
                 true -> index,
                 false -> {
                     match index < byte_length - 3u64 {
@@ -667,8 +667,8 @@ machine reject_authored_vocab_loop(
     let outcome: u8 = match index < item_count {
         true -> {
             let it: RootItem = items[index];
-            let is_type_decl: bool8 = it.kind == ITEM_DATA || it.kind == ITEM_DOMAIN || it.kind == ITEM_TRAIT;
-            match is_type_decl && is_reserved_toolchain_type(pool, it.name) {
+            let is_type_declaration: bool8 = it.kind == ITEM_DATA || it.kind == ITEM_DOMAIN || it.kind == ITEM_TRAIT;
+            match is_type_declaration && is_reserved_toolchain_type(pool, it.name) {
                 true -> ERR_AUTHORED_VOCABULARY,
                 false -> {
                     let is_build_dep_machine: bool8 = it.kind == ITEM_MACHINE && it.has_attached_data && span_eq_lit(pool, it.attached_data, "Build")
@@ -702,7 +702,7 @@ machine scan_build_machines_loop(
     item_count: u64,
     index: u64,
     has_first: bool8,
-    first_idx: u64,
+    first_index: u64,
     count: u64
 ) -> BuildEntryProjection
     requires item_count <= items.length, index <= item_count
@@ -726,7 +726,7 @@ machine scan_build_machines_loop(
                             },
                         false -> {
                             let next_first: u64 = match has_first {
-                                true -> first_idx,
+                                true -> first_index,
                                 false -> index
                             };
                             let next_count: u64 = match count < item_count {
@@ -739,7 +739,7 @@ machine scan_build_machines_loop(
                         }
                     }
                 },
-                false -> scan_build_machines_loop(pool, items, item_count, index + 1u64, has_first, first_idx, count)
+                false -> scan_build_machines_loop(pool, items, item_count, index + 1u64, has_first, first_index, count)
             }
         },
         false -> {
@@ -747,18 +747,18 @@ machine scan_build_machines_loop(
                 true ->
                     BuildEntryProjection {
                         err: ERR_DUPLICATE_BUILD_MACHINES,
-                        item_index: first_idx,
+                        item_index: first_index,
                         duplicate_count: count,
                         receiver_name: empty_span(),
                         stmt_start: 0,
                         stmt_len: 0
                     },
                 false -> {
-                    match has_first && first_idx < item_count {
+                    match has_first && first_index < item_count {
                         true ->
                             BuildEntryProjection {
                                 err: PROJ_OK,
-                                item_index: first_idx,
+                                item_index: first_index,
                                 duplicate_count: 1,
                                 receiver_name: empty_span(),
                                 stmt_start: 0,
@@ -826,9 +826,13 @@ public machine project_build_entry_syntax(
                                         stmt_len: 0
                                     },
                                 true -> {
-                                    let valid_param: bool8 = right.entry_param_count == 1u64 && !right.param_is_const && right.param_is_ref && !right.param_has_lifetime
-                                        && right.param_is_exclusive && right.param_is_readable && span_eq_lit(pool, right.param_referee_name, "BuildPlan");
-                                    match valid_param {
+                                    let valid_parameter: bool8 = right.entry_param_count == 1u64 && !right.param_is_const && right.param_is_ref
+                                        && !right.param_has_lifetime && right.param_is_exclusive && right.param_is_readable && span_eq_lit(
+                                        pool,
+                                        right.param_referee_name,
+                                        "BuildPlan"
+                                    );
+                                    match valid_parameter {
                                         true ->
                                             BuildEntryProjection {
                                                 err: PROJ_OK,
@@ -865,17 +869,17 @@ public machine project_build_entry_syntax(
 
 machine expr_owner_matches_lit(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     valid: bool8,
-    expr_id: u64,
+    expression_id: u64,
     lit: @[u8]
 ) -> bool8
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let outcome: bool8 = match valid && expr_id < expr_count {
+    let outcome: bool8 = match valid && expression_id < expression_count {
         true -> {
-            let expression: ExprNode = exprs[expr_id];
+            let expression: ExprNode = expressions[expression_id];
             expression.kind == EXPR_NAME && !expression.has_application && expression.name_seg_count == 1u64 && span_eq_lit(pool, expression.name_first, lit)
         },
         false -> false
@@ -885,17 +889,17 @@ machine expr_owner_matches_lit(
 
 machine expr_owner_matches_span(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     valid: bool8,
-    expr_id: u64,
+    expression_id: u64,
     expected: TextSpan
 ) -> bool8
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let outcome: bool8 = match valid && expr_id < expr_count {
+    let outcome: bool8 = match valid && expression_id < expression_count {
         true -> {
-            let expression: ExprNode = exprs[expr_id];
+            let expression: ExprNode = expressions[expression_id];
             expression.kind == EXPR_NAME && !expression.has_application && expression.name_seg_count == 1u64 && span_eq_span(
                 pool,
                 expression.name_first,
@@ -908,16 +912,16 @@ machine expr_owner_matches_span(
 }
 
 machine expr_has_single_owner(
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     valid: bool8,
-    expr_id: u64
+    expression_id: u64
 ) -> bool8
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let outcome: bool8 = match valid && expr_id < expr_count {
+    let outcome: bool8 = match valid && expression_id < expression_count {
         true -> {
-            let expression: ExprNode = exprs[expr_id];
+            let expression: ExprNode = expressions[expression_id];
             expression.kind == EXPR_NAME && !expression.has_application && expression.name_seg_count == 1u64
         },
         false -> false
@@ -941,39 +945,41 @@ machine reg_check_none(
 // `direct_build_call_operands` + `registration`
 machine check_registration_stmt(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
-    stmt: StmtNode,
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
+    statement: StmtNode,
     receiver_name: TextSpan
 ) -> RegCheckResult
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let has_expr: bool8 = (stmt.kind == STMT_CALL && stmt.expr_valid) || (stmt.kind == STMT_LOCAL && stmt.expr_valid);
-    let is_call_stmt: bool8 = stmt.kind == STMT_CALL;
-    let expr_id: u64 = stmt.expr;
-    let outcome: RegCheckResult = match has_expr && expr_id < expr_count {
+    let has_expression: bool8 = (statement.kind == STMT_CALL && statement.expr_valid) || (statement.kind == STMT_LOCAL && statement.expr_valid);
+    let is_call_statement: bool8 = statement.kind == STMT_CALL;
+    let expression_id: u64 = statement.expr;
+    let outcome: RegCheckResult = match has_expression && expression_id < expression_count {
         false -> reg_check_none(PROJ_OK),
         true -> {
-            let call: ExprNode = exprs[expr_id];
-            let owner_is_build: bool8 = expr_owner_matches_lit(pool, exprs, expr_count, call.receiver_valid, call.receiver_expr, "Build");
-            let has_some_owner: bool8 = expr_has_single_owner(exprs, expr_count, call.receiver_valid, call.receiver_expr);
+            let call: ExprNode = expressions[expression_id];
+            let owner_is_build: bool8 = expr_owner_matches_lit(pool, expressions, expression_count, call.receiver_valid, call.receiver_expr, "Build");
+            let has_some_owner: bool8 = expr_has_single_owner(expressions, expression_count, call.receiver_valid, call.receiver_expr);
             let astart: u64 = call.arg_start;
             let alen: u64 = call.arg_len;
             match {
                 call.kind != EXPR_CALL || !span_eq_lit(pool, call.target, "dependency") -> reg_check_none(PROJ_OK),
-                !owner_is_build && (has_some_owner || !is_call_stmt) -> reg_check_none(PROJ_OK),
-                (is_call_stmt && !stmt.discards_result) || (!is_call_stmt && !call.target_is_static) -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                !owner_is_build && (has_some_owner || !is_call_statement) -> reg_check_none(PROJ_OK),
+                (is_call_statement && !statement.discards_result) || (!is_call_statement && !call.target_is_static) ->
+                    reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                 !call.target_is_static || !owner_is_build -> reg_check_none(ERR_WRONG_DEPENDENCY_RECEIVER),
                 call.has_machine_args || call.has_evidence_args || call.has_op_ack -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
-                alen < 1u64 || astart >= args.length || alen > args.length - astart -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
-                !expr_owner_matches_span(pool, exprs, expr_count, true, args[astart], receiver_name) -> reg_check_none(ERR_WRONG_DEPENDENCY_RECEIVER),
-                alen != 2u64 || astart + 1u64 >= args.length -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                alen < 1u64 || astart >= arguments.length || alen > arguments.length - astart -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
+                !expr_owner_matches_span(pool, expressions, expression_count, true, arguments[astart], receiver_name) ->
+                    reg_check_none(ERR_WRONG_DEPENDENCY_RECEIVER),
+                alen != 2u64 || astart + 1u64 >= arguments.length -> reg_check_none(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                 _ -> RegCheckResult {
                         found: true,
                         err: PROJ_OK,
-                        operand: args[astart + 1u64],
-                        expression: expr_id
+                        operand: arguments[astart + 1u64],
+                        expression: expression_id
                     }
             }
         }
@@ -991,21 +997,21 @@ machine check_fresh_description(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
-    expr_id: u64
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
+    expression_id: u64
 ) -> FreshDescResult
-    requires item_count <= items.length, expr_count <= exprs.length
+    requires item_count <= items.length, expression_count <= expressions.length
 {
-    let outcome: FreshDescResult = match expr_id < expr_count {
+    let outcome: FreshDescResult = match expression_id < expression_count {
         true -> {
-            let call: ExprNode = exprs[expr_id];
+            let call: ExprNode = expressions[expression_id];
             let ok_call: bool8 = call.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, call.target) == HELPER_FROM_SOURCE
                 && !call.receiver_valid && call.target_is_static && !call.has_machine_args && !call.has_evidence_args && !call.has_op_ack && call.arg_len == 1u64;
             let astart: u64 = call.arg_start;
-            match ok_call && astart < args.length {
-                true -> FreshDescResult { matched: true, source_expr: args[astart] },
+            match ok_call && astart < arguments.length {
+                true -> FreshDescResult { matched: true, source_expr: arguments[astart] },
                 false -> FreshDescResult { matched: false, source_expr: 0 }
             }
         },
@@ -1029,48 +1035,55 @@ machine check_aliased_row(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
-    local_stmt: StmtNode,
-    config_stmt: StmtNode,
-    reg_stmt: StmtNode,
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
+    local_statement: StmtNode,
+    config_statement: StmtNode,
+    registration_statement: StmtNode,
     source_expr: u64,
     receiver_name: TextSpan
 ) -> AliasedRowResult
-    requires item_count <= items.length, expr_count <= exprs.length
+    requires item_count <= items.length, expression_count <= expressions.length
 {
-    let config_expr_id: u64 = config_stmt.expr;
-    let outcome: AliasedRowResult = match local_stmt.local_is_mutable && config_stmt.kind == STMT_CALL && config_stmt.expr_valid && !config_stmt.discards_result
-            && config_expr_id < expr_count {
+    let config_expression_id: u64 = config_statement.expr;
+    let outcome: AliasedRowResult = match local_statement.local_is_mutable && config_statement.kind == STMT_CALL && config_statement.expr_valid
+            && !config_statement.discards_result && config_expression_id < expression_count {
         false -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
         true -> {
-            let cfg: ExprNode = exprs[config_expr_id];
+            let cfg: ExprNode = expressions[config_expression_id];
             let ok_cfg: bool8 = cfg.kind == EXPR_CALL && imported_dependency_helper(pool, items, item_count, cfg.target) == HELPER_WITH_ALIAS
                 && !cfg.receiver_valid && cfg.target_is_static && !cfg.has_machine_args && !cfg.has_evidence_args && !cfg.has_op_ack && cfg.arg_len == 2u64;
             let astart: u64 = cfg.arg_start;
-            match ok_cfg && args.length >= 2u64 && astart <= args.length - 2u64 {
+            match ok_cfg && arguments.length >= 2u64 && astart <= arguments.length - 2u64 {
                 false -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                 true -> {
-                    let borrowed_id: u64 = args[astart];
-                    let alias_id: u64 = args[astart + 1u64];
-                    match borrowed_id < expr_count && borrowed_id < exprs.length {
+                    let borrowed_id: u64 = arguments[astart];
+                    let alias_id: u64 = arguments[astart + 1u64];
+                    match borrowed_id < expression_count && borrowed_id < expressions.length {
                         false -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                         true -> {
-                            let bnode: ExprNode = exprs[borrowed_id];
+                            let bnode: ExprNode = expressions[borrowed_id];
                             let ok_borrow: bool8 = bnode.kind == EXPR_BORROW && bnode.borrow_is_exclusive && expr_owner_matches_span(
                                 pool,
-                                exprs,
-                                expr_count,
+                                expressions,
+                                expression_count,
                                 true,
                                 bnode.borrow_target,
-                                local_stmt.local_name
+                                local_statement.local_name
                             );
-                            let register: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, reg_stmt, receiver_name);
+                            let register: RegCheckResult = check_registration_stmt(
+                                pool,
+                                expressions,
+                                expression_count,
+                                arguments,
+                                registration_statement,
+                                receiver_name
+                            );
                             match {
                                 !ok_borrow -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                                 register.err != PROJ_OK -> aliased_row_err(register.err),
-                                !register.found || !expr_owner_matches_span(pool, exprs, expr_count, true, register.operand, local_stmt.local_name) ->
+                                !register.found || !expr_owner_matches_span(pool, expressions, expression_count, true, register.operand, local_statement.local_name) ->
                                     aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                                 _ ->
                                     AliasedRowResult {
@@ -1079,7 +1092,11 @@ machine check_aliased_row(
                                             has_alias: true,
                                             alias_expr: alias_id,
                                             source_expr: source_expr,
-                                            calls: [local_stmt.expr, config_expr_id, register.expression],
+                                            calls: [
+                                                local_statement.expr,
+                                                config_expression_id,
+                                                register.expression
+                                            ],
                                             call_count: 3
                                         }
                                     }
@@ -1109,19 +1126,19 @@ machine project_direct_registration_row(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
     register: RegCheckResult
 ) -> AliasedRowResult
-    requires item_count <= items.length, expr_count <= exprs.length
+    requires item_count <= items.length, expression_count <= expressions.length
 {
-    let fd: FreshDescResult = check_fresh_description(pool, items, item_count, exprs, expr_count, args, register.operand);
-    let valid_direct: bool8 = !fd.matched && register.operand < expr_count && exprs[register.operand].kind == EXPR_STRUCT;
+    let fd: FreshDescResult = check_fresh_description(pool, items, item_count, expressions, expression_count, arguments, register.operand);
+    let valid_direct: bool8 = !fd.matched && register.operand < expression_count && expressions[register.operand].kind == EXPR_STRUCT;
     let outcome: AliasedRowResult = match !fd.matched && !valid_direct {
         true -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
         false -> {
-            let src_expr: u64 = match fd.matched {
+            let source_expression: u64 = match fd.matched {
                 true -> fd.source_expr,
                 false -> register.operand
             };
@@ -1138,7 +1155,7 @@ machine project_direct_registration_row(
                 row: DependencyRow {
                     has_alias: false,
                     alias_expr: 0,
-                    source_expr: src_expr,
+                    source_expr: source_expression,
                     calls: [register.expression, c1, register.expression],
                     call_count: ccount
                 }
@@ -1152,21 +1169,21 @@ machine project_row_at_stmt(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
     stmts: @[StmtNode],
-    stmt_start: u64,
-    stmt_len: u64,
+    statement_start: u64,
+    statement_length: u64,
     receiver_name: TextSpan,
     position: u64
 ) -> RowStepResult
-    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, position < stmt_len
-    ensures result.next_pos > position && result.next_pos <= stmt_len
+    requires item_count <= items.length, expression_count <= expressions.length, statement_start <= stmts.length, statement_length <= stmts.length - statement_start, position < statement_length
+    ensures result.next_pos > position && result.next_pos <= statement_length
 {
     let next1: u64 = position + 1u64;
-    let st: StmtNode = stmts[stmt_start + position];
-    let register: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, st, receiver_name);
+    let statement_node: StmtNode = stmts[statement_start + position];
+    let register: RegCheckResult = check_registration_stmt(pool, expressions, expression_count, arguments, statement_node, receiver_name);
     let outcome: RowStepResult = match {
         register.err != PROJ_OK -> RowStepResult {
                 err: register.err,
@@ -1175,7 +1192,7 @@ machine project_row_at_stmt(
                 row: empty_row()
             },
         register.found -> {
-            let direct: AliasedRowResult = project_direct_registration_row(pool, items, item_count, exprs, expr_count, args, register);
+            let direct: AliasedRowResult = project_direct_registration_row(pool, items, item_count, expressions, expression_count, arguments, register);
             RowStepResult {
                 err: direct.err,
                 emitted: direct.err == PROJ_OK,
@@ -1184,33 +1201,33 @@ machine project_row_at_stmt(
             }
         },
         _ -> {
-            let is_local_fresh: bool8 = st.kind == STMT_LOCAL && st.expr_valid;
-            let fd2: FreshDescResult = match is_local_fresh {
-                true -> check_fresh_description(pool, items, item_count, exprs, expr_count, args, st.expr),
+            let is_local_fresh: bool8 = statement_node.kind == STMT_LOCAL && statement_node.expr_valid;
+            let fresh_description_result: FreshDescResult = match is_local_fresh {
+                true -> check_fresh_description(pool, items, item_count, expressions, expression_count, arguments, statement_node.expr),
                 false -> FreshDescResult { matched: false, source_expr: 0 }
             };
             match {
-                !fd2.matched -> RowStepResult {
+                !fresh_description_result.matched -> RowStepResult {
                         err: PROJ_OK,
                         emitted: false,
                         next_pos: next1,
                         row: empty_row()
                     },
-                stmt_len < 3u64 || position > stmt_len - 3u64 ->
+                statement_length < 3u64 || position > statement_length - 3u64 ->
                     RowStepResult {
                         err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                         emitted: false,
                         next_pos: next1,
                         row: empty_row()
                     },
-                position + 1u64 >= stmt_len || position + 2u64 >= stmt_len ->
+                position + 1u64 >= statement_length || position + 2u64 >= statement_length ->
                     RowStepResult {
                         err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                         emitted: false,
                         next_pos: next1,
                         row: empty_row()
                     },
-                position + 1u64 >= stmts.length - stmt_start || position + 2u64 >= stmts.length - stmt_start ->
+                position + 1u64 >= stmts.length - statement_start || position + 2u64 >= stmts.length - statement_start ->
                     RowStepResult {
                         err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                         emitted: false,
@@ -1218,9 +1235,9 @@ machine project_row_at_stmt(
                         row: empty_row()
                     },
                 _ -> {
-                    let second_param: u64 = stmt_start + (position + 1u64);
-                    let p2: u64 = stmt_start + (position + 2u64);
-                    match second_param < stmts.length && p2 < stmts.length {
+                    let second_parameter: u64 = statement_start + (position + 1u64);
+                    let p2: u64 = statement_start + (position + 2u64);
+                    match second_parameter < stmts.length && p2 < stmts.length {
                         false -> RowStepResult {
                                 err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                                 emitted: false,
@@ -1232,13 +1249,13 @@ machine project_row_at_stmt(
                                 pool,
                                 items,
                                 item_count,
-                                exprs,
-                                expr_count,
-                                args,
-                                st,
-                                stmts[second_param],
+                                expressions,
+                                expression_count,
+                                arguments,
+                                statement_node,
+                                stmts[second_parameter],
                                 stmts[p2],
-                                fd2.source_expr,
+                                fresh_description_result.source_expr,
                                 receiver_name
                             );
                             match ares.err != PROJ_OK {
@@ -1268,33 +1285,33 @@ machine project_rows_loop(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
     stmts: @[StmtNode],
-    stmt_start: u64,
-    stmt_len: u64,
+    statement_start: u64,
+    statement_length: u64,
     receiver_name: TextSpan,
     position: u64,
     row_count: u64,
     rows_out: @mutable [DependencyRow]
 ) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, position <= stmt_len, row_count <= rows_out.length
-    terminates by stmt_len - position
+    requires item_count <= items.length, expression_count <= expressions.length, statement_start <= stmts.length, statement_length <= stmts.length - statement_start, position <= statement_length, row_count <= rows_out.length
+    terminates by statement_length - position
 {
-    let outcome: RowsResult = match position < stmt_len {
+    let outcome: RowsResult = match position < statement_length {
         false -> RowsResult { err: PROJ_OK, count: row_count },
         true -> {
             let step: RowStepResult = project_row_at_stmt(
                 pool,
                 items,
                 item_count,
-                exprs,
-                expr_count,
-                args,
+                expressions,
+                expression_count,
+                arguments,
                 stmts,
-                stmt_start,
-                stmt_len,
+                statement_start,
+                statement_length,
                 receiver_name,
                 position
             );
@@ -1305,12 +1322,12 @@ machine project_rows_loop(
                         pool,
                         items,
                         item_count,
-                        exprs,
-                        expr_count,
-                        args,
+                        expressions,
+                        expression_count,
+                        arguments,
                         stmts,
-                        stmt_start,
-                        stmt_len,
+                        statement_start,
+                        statement_length,
                         receiver_name,
                         step.next_pos,
                         row_count,
@@ -1323,12 +1340,12 @@ machine project_rows_loop(
                         pool,
                         items,
                         item_count,
-                        exprs,
-                        expr_count,
-                        args,
+                        expressions,
+                        expression_count,
+                        arguments,
                         stmts,
-                        stmt_start,
-                        stmt_len,
+                        statement_start,
+                        statement_length,
                         receiver_name,
                         step.next_pos,
                         row_count + 1u64,
@@ -1345,19 +1362,19 @@ public machine project_dependency_rows_into(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
+    expressions: @[ExprNode],
+    expression_count: u64,
+    arguments: @[u64],
     stmts: @[StmtNode],
     entry: BuildEntryProjection,
     rows_out: @mutable [DependencyRow]
 ) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length
+    requires item_count <= items.length, expression_count <= expressions.length
 {
     let ss: u64 = entry.stmt_start;
     let sl: u64 = entry.stmt_len;
     transition ss <= stmts.length && sl <= stmts.length - ss {
-        true -> project_rows_loop(pool, items, item_count, exprs, expr_count, args, stmts, ss, sl, entry.receiver_name, 0u64, 0u64, rows_out),
+        true -> project_rows_loop(pool, items, item_count, expressions, expression_count, arguments, stmts, ss, sl, entry.receiver_name, 0u64, 0u64, rows_out),
         false -> RowsResult { err: ERR_CAPACITY_EXCEEDED, count: 0 }
     }
 }
@@ -1372,17 +1389,17 @@ public data StringFieldResult {
 }
 
 machine read_string_field(
-    exprs: @[ExprNode],
-    expr_count: u64,
-    expr_id: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
+    expression_id: u64,
     not_str_err: u8,
     not_utf8_err: u8
 ) -> StringFieldResult
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let outcome: StringFieldResult = match expr_id < expr_count {
+    let outcome: StringFieldResult = match expression_id < expression_count {
         true -> {
-            let expression: ExprNode = exprs[expr_id];
+            let expression: ExprNode = expressions[expression_id];
             match expression.kind == EXPR_STRING {
                 false -> StringFieldResult { err: not_str_err, val: empty_span() },
                 true -> {
@@ -1412,17 +1429,17 @@ machine selection_err(
 
 public machine project_package_selection(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
-    sel_expr: u64
+    sel_expression: u64
 ) -> SelectionResult
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let outcome: SelectionResult = match sel_expr < expr_count {
+    let outcome: SelectionResult = match sel_expression < expression_count {
         false -> selection_err(ERR_SELECTION_NOT_LITERAL),
         true -> {
-            let expression: ExprNode = exprs[sel_expr];
+            let expression: ExprNode = expressions[sel_expression];
             let parts: CtorParts = constructor_parts(pool, expression.ctor_name);
             let fstart: u64 = expression.field_start;
             let flen: u64 = expression.field_len;
@@ -1445,8 +1462,8 @@ public machine project_package_selection(
                         false -> selection_err(ERR_WRONG_SELECTION_FIELDS),
                         true -> {
                             let sf: StringFieldResult = read_string_field(
-                                exprs,
-                                expr_count,
+                                expressions,
+                                expression_count,
                                 fields[fstart].value_expr,
                                 ERR_SOURCE_FIELD_NOT_STRING,
                                 ERR_SOURCE_FIELD_NOT_UTF8
@@ -1553,8 +1570,8 @@ machine source_literal_err(
 
 machine project_single_field_source(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
     fstart: u64,
     flen: u64,
@@ -1565,12 +1582,18 @@ machine project_single_field_source(
     has_alias: bool8,
     alias_span: TextSpan
 ) -> SourceLiteralResult
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
     let outcome: SourceLiteralResult = match flen == 1u64 && fstart < fields.length && span_eq_lit(pool, fields[fstart].name, expected_field) {
         false -> source_literal_err(ERR_WRONG_SOURCE_FIELDS),
         true -> {
-            let sf: StringFieldResult = read_string_field(exprs, expr_count, fields[fstart].value_expr, ERR_SOURCE_FIELD_NOT_STRING, ERR_SOURCE_FIELD_NOT_UTF8);
+            let sf: StringFieldResult = read_string_field(
+                expressions,
+                expression_count,
+                fields[fstart].value_expr,
+                ERR_SOURCE_FIELD_NOT_STRING,
+                ERR_SOURCE_FIELD_NOT_UTF8
+            );
             match {
                 sf.err != PROJ_OK -> source_literal_err(sf.err),
                 validate_package_name && !is_valid_package_name(pool, sf.val) -> source_literal_err(ERR_INVALID_SELECTED_PACKAGE),
@@ -1596,8 +1619,8 @@ machine project_single_field_source(
 
 machine project_git_source(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
     fstart: u64,
     flen: u64,
@@ -1605,24 +1628,36 @@ machine project_git_source(
     has_alias: bool8,
     alias_span: TextSpan
 ) -> SourceLiteralResult
-    requires expr_count <= exprs.length, fstart <= fields.length, flen <= fields.length - fstart
+    requires expression_count <= expressions.length, fstart <= fields.length, flen <= fields.length - fstart
 {
     let gf: GitFieldsScan = scan_git_fields_loop(pool, fields, fstart, flen, 0u64, false, 0u64, false, 0u64, false, 0u64);
     let outcome: SourceLiteralResult = match gf.err != PROJ_OK {
         true -> source_literal_err(gf.err),
         false -> {
-            let sel: SelectionResult = match gf.has_sel {
-                true -> project_package_selection(pool, exprs, expr_count, fields, gf.sel_expr),
+            let selection_result: SelectionResult = match gf.has_sel {
+                true -> project_package_selection(pool, expressions, expression_count, fields, gf.sel_expr),
                 false -> SelectionResult {
                         err: PROJ_OK,
                         kind: SELECTION_ROOT,
                         package_span: empty_span()
                     }
             };
-            let repo_sf: StringFieldResult = read_string_field(exprs, expr_count, gf.repo_expr, ERR_SOURCE_FIELD_NOT_STRING, ERR_SOURCE_FIELD_NOT_UTF8);
-            let rev_sf: StringFieldResult = read_string_field(exprs, expr_count, gf.rev_expr, ERR_SOURCE_FIELD_NOT_STRING, ERR_SOURCE_FIELD_NOT_UTF8);
+            let repo_sf: StringFieldResult = read_string_field(
+                expressions,
+                expression_count,
+                gf.repo_expr,
+                ERR_SOURCE_FIELD_NOT_STRING,
+                ERR_SOURCE_FIELD_NOT_UTF8
+            );
+            let rev_sf: StringFieldResult = read_string_field(
+                expressions,
+                expression_count,
+                gf.rev_expr,
+                ERR_SOURCE_FIELD_NOT_STRING,
+                ERR_SOURCE_FIELD_NOT_UTF8
+            );
             match {
-                sel.err != PROJ_OK -> source_literal_err(sel.err),
+                selection_result.err != PROJ_OK -> source_literal_err(selection_result.err),
                 repo_sf.err != PROJ_OK -> source_literal_err(repo_sf.err),
                 rev_sf.err != PROJ_OK -> source_literal_err(rev_sf.err),
                 _ ->
@@ -1635,8 +1670,8 @@ machine project_git_source(
                             alias_span: alias_span,
                             primary_span: repo_sf.val,
                             revision_span: rev_sf.val,
-                            selection_kind: sel.kind,
-                            selection_package: sel.package_span
+                            selection_kind: selection_result.kind,
+                            selection_package: selection_result.package_span
                         }
                     }
             }
@@ -1647,19 +1682,19 @@ machine project_git_source(
 
 public machine project_source_literal(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
-    source_expr: u64,
+    source_expression: u64,
     has_alias: bool8,
     alias_span: TextSpan
 ) -> SourceLiteralResult
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let outcome: SourceLiteralResult = match source_expr < expr_count {
+    let outcome: SourceLiteralResult = match source_expression < expression_count {
         false -> source_literal_err(ERR_SOURCE_NOT_LITERAL),
         true -> {
-            let expression: ExprNode = exprs[source_expr];
+            let expression: ExprNode = expressions[source_expression];
             let parts: CtorParts = constructor_parts(pool, expression.ctor_name);
             let fstart: u64 = expression.field_start;
             let flen: u64 = expression.field_len;
@@ -1671,12 +1706,12 @@ public machine project_source_literal(
                 span_eq_lit(pool, parts.case_name, "Bundled") ->
                     project_single_field_source(
                         pool,
-                        exprs,
-                        expr_count,
+                        expressions,
+                        expression_count,
                         fields,
                         fstart,
                         flen,
-                        source_expr,
+                        source_expression,
                         SOURCE_KIND_BUNDLED,
                         "name",
                         true,
@@ -1686,12 +1721,12 @@ public machine project_source_literal(
                 span_eq_lit(pool, parts.case_name, "Path") ->
                     project_single_field_source(
                         pool,
-                        exprs,
-                        expr_count,
+                        expressions,
+                        expression_count,
                         fields,
                         fstart,
                         flen,
-                        source_expr,
+                        source_expression,
                         SOURCE_KIND_PATH,
                         "location",
                         false,
@@ -1699,7 +1734,7 @@ public machine project_source_literal(
                         alias_span
                     ),
                 span_eq_lit(pool, parts.case_name, "Git") ->
-                    project_git_source(pool, exprs, expr_count, fields, fstart, flen, source_expr, has_alias, alias_span),
+                    project_git_source(pool, expressions, expression_count, fields, fstart, flen, source_expression, has_alias, alias_span),
                 _ -> source_literal_err(ERR_UNSUPPORTED_SOURCE_CASE)
             }
         }
@@ -1709,13 +1744,13 @@ public machine project_source_literal(
 
 public machine project_alias_literal(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
-    alias_expr: u64
+    expressions: @[ExprNode],
+    expression_count: u64,
+    alias_expression: u64
 ) -> StringFieldResult
-    requires expr_count <= exprs.length
+    requires expression_count <= expressions.length
 {
-    let sf: StringFieldResult = read_string_field(exprs, expr_count, alias_expr, ERR_ALIAS_NOT_STRING, ERR_ALIAS_NOT_UTF8);
+    let sf: StringFieldResult = read_string_field(expressions, expression_count, alias_expression, ERR_ALIAS_NOT_STRING, ERR_ALIAS_NOT_UTF8);
     let outcome: StringFieldResult = match sf.err != PROJ_OK {
         true -> sf,
         false -> {
@@ -1793,8 +1828,8 @@ machine collect_selection_fields_loop(
 
 machine collect_accepted_selections_loop(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
     accepted_sources: @[u64],
     source_count: u64,
@@ -1802,7 +1837,7 @@ machine collect_accepted_selections_loop(
     sel_count: u64,
     accepted_sels: @mutable [u64]
 ) -> SelCollectResult
-    requires expr_count <= exprs.length, source_count <= accepted_sources.length, index <= source_count, sel_count <= accepted_sels.length
+    requires expression_count <= expressions.length, source_count <= accepted_sources.length, index <= source_count, sel_count <= accepted_sels.length
     ensures result.count <= accepted_sels.length
     terminates by source_count - index
 {
@@ -1810,9 +1845,9 @@ machine collect_accepted_selections_loop(
         false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
             let sid: u64 = accepted_sources[index];
-            match sid < expr_count && sid < exprs.length {
+            match sid < expression_count && sid < expressions.length {
                 true -> {
-                    let expression: ExprNode = exprs[sid];
+                    let expression: ExprNode = expressions[sid];
                     let fstart: u64 = expression.field_start;
                     let flen: u64 = expression.field_len;
                     match expression.kind == EXPR_STRUCT && fstart <= fields.length && flen <= fields.length - fstart {
@@ -1822,8 +1857,8 @@ machine collect_accepted_selections_loop(
                                 true ->
                                     collect_accepted_selections_loop(
                                         pool,
-                                        exprs,
-                                        expr_count,
+                                        expressions,
+                                        expression_count,
                                         fields,
                                         accepted_sources,
                                         source_count,
@@ -1837,8 +1872,8 @@ machine collect_accepted_selections_loop(
                         false ->
                             collect_accepted_selections_loop(
                                 pool,
-                                exprs,
-                                expr_count,
+                                expressions,
+                                expression_count,
                                 fields,
                                 accepted_sources,
                                 source_count,
@@ -1849,7 +1884,17 @@ machine collect_accepted_selections_loop(
                     }
                 },
                 false ->
-                    collect_accepted_selections_loop(pool, exprs, expr_count, fields, accepted_sources, source_count, index + 1u64, sel_count, accepted_sels)
+                    collect_accepted_selections_loop(
+                        pool,
+                        expressions,
+                        expression_count,
+                        fields,
+                        accepted_sources,
+                        source_count,
+                        index + 1u64,
+                        sel_count,
+                        accepted_sels
+                    )
             }
         }
     };
@@ -1861,8 +1906,8 @@ machine scan_unprojected_exprs_loop(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     accepted_sources: @[u64],
     source_count: u64,
     accepted_sels: @[u64],
@@ -1871,13 +1916,13 @@ machine scan_unprojected_exprs_loop(
     call_count: u64,
     index: u64
 ) -> u8
-    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, sel_count <= accepted_sels.length, call_count <= accepted_calls.length, index <= expr_count
-    terminates by expr_count - index
+    requires item_count <= items.length, expression_count <= expressions.length, source_count <= accepted_sources.length, sel_count <= accepted_sels.length, call_count <= accepted_calls.length, index <= expression_count
+    terminates by expression_count - index
 {
-    let outcome: u8 = match index < expr_count {
+    let outcome: u8 = match index < expression_count {
         false -> PROJ_OK,
         true -> {
-            let expression: ExprNode = exprs[index];
+            let expression: ExprNode = expressions[index];
             match expression.kind == EXPR_STRUCT {
                 true -> {
                     let parts: CtorParts = constructor_parts(pool, expression.ctor_name);
@@ -1889,8 +1934,8 @@ machine scan_unprojected_exprs_loop(
                                         pool,
                                         items,
                                         item_count,
-                                        exprs,
-                                        expr_count,
+                                        expressions,
+                                        expression_count,
                                         accepted_sources,
                                         source_count,
                                         accepted_sels,
@@ -1911,8 +1956,8 @@ machine scan_unprojected_exprs_loop(
                                                 pool,
                                                 items,
                                                 item_count,
-                                                exprs,
-                                                expr_count,
+                                                expressions,
+                                                expression_count,
                                                 accepted_sources,
                                                 source_count,
                                                 accepted_sels,
@@ -1929,8 +1974,8 @@ machine scan_unprojected_exprs_loop(
                                         pool,
                                         items,
                                         item_count,
-                                        exprs,
-                                        expr_count,
+                                        expressions,
+                                        expression_count,
                                         accepted_sources,
                                         source_count,
                                         accepted_sels,
@@ -1948,8 +1993,8 @@ machine scan_unprojected_exprs_loop(
                         true -> {
                             let is_build_dep: bool8 = expr_owner_matches_lit(
                                 pool,
-                                exprs,
-                                expr_count,
+                                expressions,
+                                expression_count,
                                 expression.receiver_valid,
                                 expression.receiver_expr,
                                 "Build"
@@ -1962,8 +2007,8 @@ machine scan_unprojected_exprs_loop(
                                         pool,
                                         items,
                                         item_count,
-                                        exprs,
-                                        expr_count,
+                                        expressions,
+                                        expression_count,
                                         accepted_sources,
                                         source_count,
                                         accepted_sels,
@@ -1979,8 +2024,8 @@ machine scan_unprojected_exprs_loop(
                                 pool,
                                 items,
                                 item_count,
-                                exprs,
-                                expr_count,
+                                expressions,
+                                expression_count,
                                 accepted_sources,
                                 source_count,
                                 accepted_sels,
@@ -2001,8 +2046,8 @@ public machine reject_unprojected_dependency_syntax_with_scratch(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
     accepted_sources: @[u64],
     source_count: u64,
@@ -2010,12 +2055,12 @@ public machine reject_unprojected_dependency_syntax_with_scratch(
     call_count: u64,
     accepted_sels_scratch: @mutable [u64]
 ) -> u8
-    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length
+    requires item_count <= items.length, expression_count <= expressions.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length
 {
-    let sel_res: SelCollectResult = collect_accepted_selections_loop(
+    let selection_result: SelCollectResult = collect_accepted_selections_loop(
         pool,
-        exprs,
-        expr_count,
+        expressions,
+        expression_count,
         fields,
         accepted_sources,
         source_count,
@@ -2023,18 +2068,18 @@ public machine reject_unprojected_dependency_syntax_with_scratch(
         0u64,
         accepted_sels_scratch
     );
-    transition sel_res.ok {
+    transition selection_result.ok {
         true ->
             scan_unprojected_exprs_loop(
                 pool,
                 items,
                 item_count,
-                exprs,
-                expr_count,
+                expressions,
+                expression_count,
                 accepted_sources,
                 source_count,
                 @accepted_sels_scratch[..],
-                sel_res.count,
+                selection_result.count,
                 accepted_calls,
                 call_count,
                 0u64
@@ -2069,12 +2114,12 @@ machine append_row_calls(
         false ->
             match c0 == 2u8 && call_count < accepted_calls.length {
                 true -> {
-                    let second_param: u64 = call_count + 1u64;
-                    match second_param < accepted_calls.length {
+                    let second_parameter: u64 = call_count + 1u64;
+                    match second_parameter < accepted_calls.length {
                         true -> {
                             accepted_calls[call_count] = row.calls[0];
-                            accepted_calls[second_param] = row.calls[1];
-                            AppendCallsResult { ok: true, count: second_param + 1u64 }
+                            accepted_calls[second_parameter] = row.calls[1];
+                            AppendCallsResult { ok: true, count: second_parameter + 1u64 }
                         },
                         false -> AppendCallsResult { ok: false, count: call_count }
                     }
@@ -2126,8 +2171,8 @@ machine copy_projected_rows_loop(
 
 machine project_rows_to_requests_loop(
     pool: @[u8],
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
     raw_rows: @[DependencyRow],
     row_count: u64,
@@ -2137,7 +2182,7 @@ machine project_rows_to_requests_loop(
     accepted_sources: @mutable [u64],
     accepted_calls: @mutable [u64]
 ) -> ProjectionSummary
-    requires expr_count <= exprs.length, row_count <= raw_rows.length, row_count <= projected_out.length, row_count <= accepted_sources.length, index <= row_count, call_count <= accepted_calls.length
+    requires expression_count <= expressions.length, row_count <= raw_rows.length, row_count <= projected_out.length, row_count <= accepted_sources.length, index <= row_count, call_count <= accepted_calls.length
     terminates by row_count - index
 {
     let outcome: ProjectionSummary = match index < row_count {
@@ -2149,36 +2194,44 @@ machine project_rows_to_requests_loop(
             },
         true -> {
             let row: DependencyRow = raw_rows[index];
-            let alias_res: StringFieldResult = match row.has_alias {
-                true -> project_alias_literal(pool, exprs, expr_count, row.alias_expr),
+            let alias_result: StringFieldResult = match row.has_alias {
+                true -> project_alias_literal(pool, expressions, expression_count, row.alias_expr),
                 false -> StringFieldResult { err: PROJ_OK, val: empty_span() }
             };
-            match alias_res.err != PROJ_OK {
+            match alias_result.err != PROJ_OK {
                 true -> ProjectionSummary {
-                        err: alias_res.err,
+                        err: alias_result.err,
                         row_count: 0u64,
                         accepted_call_count: 0u64,
                         duplicate_count: 1
                     },
                 false -> {
-                    let src_res: SourceLiteralResult = project_source_literal(pool, exprs, expr_count, fields, row.source_expr, row.has_alias, alias_res.val);
-                    match src_res.err != PROJ_OK {
+                    let source_result: SourceLiteralResult = project_source_literal(
+                        pool,
+                        expressions,
+                        expression_count,
+                        fields,
+                        row.source_expr,
+                        row.has_alias,
+                        alias_result.val
+                    );
+                    match source_result.err != PROJ_OK {
                         true -> ProjectionSummary {
-                                err: src_res.err,
+                                err: source_result.err,
                                 row_count: 0u64,
                                 accepted_call_count: 0u64,
                                 duplicate_count: 1
                             },
                         false -> {
-                            projected_out[index] = src_res.projected;
+                            projected_out[index] = source_result.projected;
                             accepted_sources[index] = row.source_expr;
                             let next_calls: AppendCallsResult = append_row_calls(row, call_count, accepted_calls);
                             match next_calls.ok {
                                 true ->
                                     project_rows_to_requests_loop(
                                         pool,
-                                        exprs,
-                                        expr_count,
+                                        expressions,
+                                        expression_count,
                                         fields,
                                         raw_rows,
                                         row_count,
@@ -2223,10 +2276,10 @@ public machine project_editable_build_dependencies_with_scratch(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
+    expressions: @[ExprNode],
+    expression_count: u64,
     fields: @[StructFieldNode],
-    args: @[u64],
+    arguments: @[u64],
     stmts: @[StmtNode],
     raw_rows_scratch: @mutable [DependencyRow],
     accepted_sources_scratch: @mutable [u64],
@@ -2235,7 +2288,7 @@ public machine project_editable_build_dependencies_with_scratch(
     staged_rows_scratch: @mutable [ProjectedRow],
     projected_out: @mutable [ProjectedRow]
 ) -> ProjectionSummary
-    requires item_count <= items.length, expr_count <= exprs.length
+    requires item_count <= items.length, expression_count <= expressions.length
 {
     let entry: BuildEntryProjection = project_build_entry_syntax(pool, items, item_count);
     let outcome: ProjectionSummary = match {
@@ -2244,8 +2297,8 @@ public machine project_editable_build_dependencies_with_scratch(
                 pool,
                 items,
                 item_count,
-                exprs,
-                expr_count,
+                expressions,
+                expression_count,
                 fields,
                 @accepted_sources_scratch[..],
                 0u64,
@@ -2261,19 +2314,29 @@ public machine project_editable_build_dependencies_with_scratch(
         },
         entry.err != PROJ_OK -> projection_summary_err(entry.err, entry.duplicate_count),
         _ -> {
-            let rows_res: RowsResult = project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, raw_rows_scratch);
+            let rows_result: RowsResult = project_dependency_rows_into(
+                pool,
+                items,
+                item_count,
+                expressions,
+                expression_count,
+                arguments,
+                stmts,
+                entry,
+                raw_rows_scratch
+            );
             match {
-                rows_res.err != PROJ_OK -> projection_summary_err(rows_res.err, 1),
-                rows_res.count > raw_rows_scratch.length || rows_res.count > staged_rows_scratch.length || rows_res.count > accepted_sources_scratch.length || rows_res.count > projected_out.length ->
+                rows_result.err != PROJ_OK -> projection_summary_err(rows_result.err, 1),
+                rows_result.count > raw_rows_scratch.length || rows_result.count > staged_rows_scratch.length || rows_result.count > accepted_sources_scratch.length || rows_result.count > projected_out.length ->
                     projection_summary_err(ERR_CAPACITY_EXCEEDED, 1),
                 _ -> {
                     let reqs: ProjectionSummary = project_rows_to_requests_loop(
                         pool,
-                        exprs,
-                        expr_count,
+                        expressions,
+                        expression_count,
                         fields,
                         @raw_rows_scratch[..],
-                        rows_res.count,
+                        rows_result.count,
                         0u64,
                         0u64,
                         staged_rows_scratch,
@@ -2289,8 +2352,8 @@ public machine project_editable_build_dependencies_with_scratch(
                                 pool,
                                 items,
                                 item_count,
-                                exprs,
-                                expr_count,
+                                expressions,
+                                expression_count,
                                 fields,
                                 @accepted_sources_scratch[..],
                                 reqs.row_count,

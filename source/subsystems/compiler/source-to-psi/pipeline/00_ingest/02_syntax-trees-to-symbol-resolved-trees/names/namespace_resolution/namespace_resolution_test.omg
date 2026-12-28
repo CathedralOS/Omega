@@ -1,6 +1,6 @@
 use declaration_and_trait_scopes.omg;
 use path_and_constructor_lookup.omg;
-use binder_roles_and_lexical_lookup.omg as brl;
+use binder_roles_and_lexical_lookup.omg;
 use namespace_resolution.omg as entry;
 use {compiler_foundation}/dense/epoch_table.omg as epoch;
 
@@ -240,7 +240,7 @@ public machine test_trait_lexical_requirement_closure_and_shadowing()
     mutable work_stack: [u32; 8];
     mutable collected: [u32; 8];
 
-    let collected_res: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
+    let collected_result: |declaration_and_trait_scopes|::TraitRequirementCollectionResult = |declaration_and_trait_scopes|::collect_trait_lexical_requirements(
         0u32,
         @traits[..],
         @trait_requirements[..],
@@ -250,8 +250,8 @@ public machine test_trait_lexical_requirement_closure_and_shadowing()
         @mutable work_stack[..],
         @mutable collected[..]
     );
-    assert_true(!collected_res.overflow);
-    assert_equal_u32(collected_res.count, 4u32);
+    assert_true(!collected_result.overflow);
+    assert_equal_u32(collected_result.count, 4u32);
     assert_equal_u32(collected[0u64], 10u32);
     assert_equal_u32(collected[1u64], 11u32);
     assert_equal_u32(collected[2u64], 13u32);
@@ -395,34 +395,70 @@ public machine test_binder_role_classification_and_table_lookup()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
 {
-    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, true) as u32, |brl|::BINDER_ROLE_IMPLEMENTATION as u32);
-    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, false) as u32, |brl|::BINDER_ROLE_VALUE as u32);
-    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_PROOF, false) as u32, |brl|::BINDER_ROLE_CALLABLE as u32);
-    assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_PROPOSITION, false) as u32, |brl|::BINDER_ROLE_DECLARATION as u32);
+    assert_equal_u32(
+        |binder_roles_and_lexical_lookup|::classify_binder_role(|binder_roles_and_lexical_lookup|::PARAM_KIND_CONST, true) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_IMPLEMENTATION as u32
+    );
+    assert_equal_u32(
+        |binder_roles_and_lexical_lookup|::classify_binder_role(|binder_roles_and_lexical_lookup|::PARAM_KIND_CONST, false) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_VALUE as u32
+    );
+    assert_equal_u32(
+        |binder_roles_and_lexical_lookup|::classify_binder_role(|binder_roles_and_lexical_lookup|::PARAM_KIND_PROOF, false) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_CALLABLE as u32
+    );
+    assert_equal_u32(
+        |binder_roles_and_lexical_lookup|::classify_binder_role(|binder_roles_and_lexical_lookup|::PARAM_KIND_PROPOSITION, false) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_DECLARATION as u32
+    );
 
-    mutable ranges: [|brl|::BinderRoleRangeRow; 2];
+    mutable ranges: [|binder_roles_and_lexical_lookup|::BinderRoleRangeRow; 2];
     // Machine 100 has roles [Type, Value]; Trait requirement State 200 has role [Callable].
-    ranges[0u64] = |brl|::BinderRoleRangeRow { decl_symbol: 100u32, start: 0u32, end: 2u32 };
-    ranges[1u64] = |brl|::BinderRoleRangeRow { decl_symbol: 200u32, start: 2u32, end: 3u32 };
+    ranges[0u64] = |binder_roles_and_lexical_lookup|::BinderRoleRangeRow { decl_symbol: 100u32, start: 0u32, end: 2u32 };
+    ranges[1u64] = |binder_roles_and_lexical_lookup|::BinderRoleRangeRow { decl_symbol: 200u32, start: 2u32, end: 3u32 };
     mutable roles: [u8; 3];
-    roles[0u64] = |brl|::BINDER_ROLE_TYPE;
-    roles[1u64] = |brl|::BINDER_ROLE_VALUE;
-    roles[2u64] = |brl|::BINDER_ROLE_CALLABLE;
+    roles[0u64] = |binder_roles_and_lexical_lookup|::BINDER_ROLE_TYPE;
+    roles[1u64] = |binder_roles_and_lexical_lookup|::BINDER_ROLE_VALUE;
+    roles[2u64] = |binder_roles_and_lexical_lookup|::BINDER_ROLE_CALLABLE;
 
     // Entry state 101 of Machine 100 resolves via parent 100 -> slot 1 is Value.
     assert_equal_u32(
-        |brl|::lookup_binder_role_at(@ranges[..], @roles[..], 101u32, |brl|::SYM_KIND_STATE, 100u32, |brl|::SYM_KIND_MACHINE, 1u64) as u32,
-        |brl|::BINDER_ROLE_VALUE as u32
+        |binder_roles_and_lexical_lookup|::lookup_binder_role_at(
+            @ranges[..],
+            @roles[..],
+            101u32,
+            |binder_roles_and_lexical_lookup|::SYM_KIND_STATE,
+            100u32,
+            |binder_roles_and_lexical_lookup|::SYM_KIND_MACHINE,
+            1u64
+        ) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_VALUE as u32
     );
     // Out-of-bounds slot returns Declaration.
     assert_equal_u32(
-        |brl|::lookup_binder_role_at(@ranges[..], @roles[..], 101u32, |brl|::SYM_KIND_STATE, 100u32, |brl|::SYM_KIND_MACHINE, 2u64) as u32,
-        |brl|::BINDER_ROLE_DECLARATION as u32
+        |binder_roles_and_lexical_lookup|::lookup_binder_role_at(
+            @ranges[..],
+            @roles[..],
+            101u32,
+            |binder_roles_and_lexical_lookup|::SYM_KIND_STATE,
+            100u32,
+            |binder_roles_and_lexical_lookup|::SYM_KIND_MACHINE,
+            2u64
+        ) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_DECLARATION as u32
     );
     // Trait requirement state 200 (parent kind Trait) resolves directly on 200 -> slot 0 is Callable.
     assert_equal_u32(
-        |brl|::lookup_binder_role_at(@ranges[..], @roles[..], 200u32, |brl|::SYM_KIND_STATE, 199u32, |brl|::SYM_KIND_TRAIT, 0u64) as u32,
-        |brl|::BINDER_ROLE_CALLABLE as u32
+        |binder_roles_and_lexical_lookup|::lookup_binder_role_at(
+            @ranges[..],
+            @roles[..],
+            200u32,
+            |binder_roles_and_lexical_lookup|::SYM_KIND_STATE,
+            199u32,
+            |binder_roles_and_lexical_lookup|::SYM_KIND_TRAIT,
+            0u64
+        ) as u32,
+        |binder_roles_and_lexical_lookup|::BINDER_ROLE_CALLABLE as u32
     );
 }
 
@@ -431,26 +467,26 @@ public machine test_single_pass_lexical_requirement_lookup()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
 {
-    mutable rows: [|brl|::LexicalReqRow; 4];
-    rows[0u64] = |brl|::LexicalReqRow {
+    mutable rows: [|binder_roles_and_lexical_lookup|::LexicalReqRow; 4];
+    rows[0u64] = |binder_roles_and_lexical_lookup|::LexicalReqRow {
         member_symbol: 10u32,
         parent_trait: 2u32,
         name_hash: 50u64,
         source_is_selected: true
     };
-    rows[1u64] = |brl|::LexicalReqRow {
+    rows[1u64] = |binder_roles_and_lexical_lookup|::LexicalReqRow {
         member_symbol: 11u32,
         parent_trait: 3u32,
         name_hash: 50u64,
         source_is_selected: true
     };
-    rows[2u64] = |brl|::LexicalReqRow {
+    rows[2u64] = |binder_roles_and_lexical_lookup|::LexicalReqRow {
         member_symbol: 12u32,
         parent_trait: 1u32,
         name_hash: 50u64,
         source_is_selected: true
     };
-    rows[3u64] = |brl|::LexicalReqRow {
+    rows[3u64] = |binder_roles_and_lexical_lookup|::LexicalReqRow {
         member_symbol: 13u32,
         parent_trait: 2u32,
         name_hash: 60u64,
@@ -458,17 +494,29 @@ public machine test_single_pass_lexical_requirement_lookup()
     };
 
     // Owner 1 has unique own member 12 that shadows the two inherited members (10, 11).
-    let own_wins: |brl|::SinglePassReqLookup = |brl|::lookup_lexical_requirement_single_pass(@rows[..], 1u32, 50u64);
-    assert_equal_u32(own_wins.status as u32, |brl|::REQ_UNIQUE as u32);
+    let own_wins: |binder_roles_and_lexical_lookup|::SinglePassReqLookup = |binder_roles_and_lexical_lookup|::lookup_lexical_requirement_single_pass(
+        @rows[..],
+        1u32,
+        50u64
+    );
+    assert_equal_u32(own_wins.status as u32, |binder_roles_and_lexical_lookup|::REQ_UNIQUE as u32);
     assert_equal_u32(own_wins.symbol, 12u32);
 
     // Owner 4 has no own member for hash 50 -> two inherited members (10, 11) -> Ambiguous.
-    let inherited_ambig: |brl|::SinglePassReqLookup = |brl|::lookup_lexical_requirement_single_pass(@rows[..], 4u32, 50u64);
-    assert_equal_u32(inherited_ambig.status as u32, |brl|::REQ_AMBIGUOUS as u32);
+    let inherited_ambig: |binder_roles_and_lexical_lookup|::SinglePassReqLookup = |binder_roles_and_lexical_lookup|::lookup_lexical_requirement_single_pass(
+        @rows[..],
+        4u32,
+        50u64
+    );
+    assert_equal_u32(inherited_ambig.status as u32, |binder_roles_and_lexical_lookup|::REQ_AMBIGUOUS as u32);
 
     // Owner 4 finds unique inherited member 13 for hash 60.
-    let inherited_unique: |brl|::SinglePassReqLookup = |brl|::lookup_lexical_requirement_single_pass(@rows[..], 4u32, 60u64);
-    assert_equal_u32(inherited_unique.status as u32, |brl|::REQ_UNIQUE as u32);
+    let inherited_unique: |binder_roles_and_lexical_lookup|::SinglePassReqLookup = |binder_roles_and_lexical_lookup|::lookup_lexical_requirement_single_pass(
+        @rows[..],
+        4u32,
+        60u64
+    );
+    assert_equal_u32(inherited_unique.status as u32, |binder_roles_and_lexical_lookup|::REQ_UNIQUE as u32);
     assert_equal_u32(inherited_unique.symbol, 13u32);
 }
 
@@ -477,37 +525,65 @@ public machine test_in_place_scope_extension_and_realization_validation()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
 {
-    mutable buffer: [|brl|::ScopeBinderRow; 4];
-    buffer[0u64] = |brl|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };
-    mutable inherited: [|brl|::ScopeBinderRow; 3];
-    inherited[0u64] = |brl|::ScopeBinderRow { symbol: 2u32, name_hash: 100u64 }; // shadowed by initial prefix
-    inherited[1u64] = |brl|::ScopeBinderRow { symbol: 3u32, name_hash: 200u64 };
-    inherited[2u64] = |brl|::ScopeBinderRow { symbol: 4u32, name_hash: 300u64 };
+    mutable buffer: [|binder_roles_and_lexical_lookup|::ScopeBinderRow; 4];
+    buffer[0u64] = |binder_roles_and_lexical_lookup|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };
+    mutable inherited: [|binder_roles_and_lexical_lookup|::ScopeBinderRow; 3];
+    inherited[0u64] = |binder_roles_and_lexical_lookup|::ScopeBinderRow { symbol: 2u32, name_hash: 100u64 }; // shadowed by initial prefix
+    inherited[1u64] = |binder_roles_and_lexical_lookup|::ScopeBinderRow { symbol: 3u32, name_hash: 200u64 };
+    inherited[2u64] = |binder_roles_and_lexical_lookup|::ScopeBinderRow { symbol: 4u32, name_hash: 300u64 };
 
-    let final_len: u64 = |brl|::extend_declaration_type_scope_in_place(@mutable buffer[..], 1u64, @inherited[..]);
-    assert_equal_u32(final_len as u32, 3u32);
+    let final_length: u64 = |binder_roles_and_lexical_lookup|::extend_declaration_type_scope_in_place(@mutable buffer[..], 1u64, @inherited[..]);
+    assert_equal_u32(final_length as u32, 3u32);
     assert_equal_u32(buffer[0u64].symbol, 1u32);
     assert_equal_u32(buffer[1u64].symbol, 3u32);
     assert_equal_u32(buffer[2u64].symbol, 4u32);
 
     // Realization validation: matching provisional & retained passes; mismatched refuses.
-    let ok: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, true, 50u32, 50u32, true);
-    assert_equal_u32(ok.status as u32, |brl|::REALIZATION_OK as u32);
-    assert_equal_u32(ok.selected_machine, 50u32);
+    let realization_check_result: |binder_roles_and_lexical_lookup|::RealizationCheckResult = |binder_roles_and_lexical_lookup|::validate_owned_conformance_realization(
+        true,
+        true,
+        true,
+        50u32,
+        50u32,
+        true
+    );
+    assert_equal_u32(realization_check_result.status as u32, |binder_roles_and_lexical_lookup|::REALIZATION_OK as u32);
+    assert_equal_u32(realization_check_result.selected_machine, 50u32);
 
-    let mismatch: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, true, 50u32, 51u32, true);
-    assert_equal_u32(mismatch.status as u32, |brl|::REALIZATION_ERR_MISMATCH_OR_MISSING as u32);
+    let mismatch: |binder_roles_and_lexical_lookup|::RealizationCheckResult = |binder_roles_and_lexical_lookup|::validate_owned_conformance_realization(
+        true,
+        true,
+        true,
+        50u32,
+        51u32,
+        true
+    );
+    assert_equal_u32(mismatch.status as u32, |binder_roles_and_lexical_lookup|::REALIZATION_ERR_MISMATCH_OR_MISSING as u32);
 
-    let bad_ord: |brl|::RealizationCheckResult = |brl|::validate_owned_conformance_realization(true, true, false, 50u32, 50u32, true);
-    assert_equal_u32(bad_ord.status as u32, |brl|::REALIZATION_ERR_BAD_ORDINAL as u32);
+    let bad_ord: |binder_roles_and_lexical_lookup|::RealizationCheckResult = |binder_roles_and_lexical_lookup|::validate_owned_conformance_realization(
+        true,
+        true,
+        false,
+        50u32,
+        50u32,
+        true
+    );
+    assert_equal_u32(bad_ord.status as u32, |binder_roles_and_lexical_lookup|::REALIZATION_ERR_BAD_ORDINAL as u32);
 }
 
 public machine test_wired_all_namespace_resolution_entrypoints()
     satisfies Stage02NamespaceResolutionTests::run
     crashes? Trap
 {
-    let ok: |brl|::RealizationCheckResult = |entry|::namespace_resolution_validate_owned_conformance_realization(true, true, true, 50u32, 50u32, true);
-    assert_equal_u32(ok.status as u32, |brl|::REALIZATION_OK as u32);
+    let realization_check_result: |binder_roles_and_lexical_lookup|::RealizationCheckResult = |entry|::namespace_resolution_validate_owned_conformance_realization(
+        true,
+        true,
+        true,
+        50u32,
+        50u32,
+        true
+    );
+    assert_equal_u32(realization_check_result.status as u32, |binder_roles_and_lexical_lookup|::REALIZATION_OK as u32);
 
     let no_cands: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 0] = [];
     assert_equal_u32(
@@ -516,8 +592,14 @@ public machine test_wired_all_namespace_resolution_entrypoints()
     );
 
     mutable dom: |path_and_constructor_lookup|::DomainMembershipResult;
-    let ms: |path_and_constructor_lookup|::MembershipSelectionResult = |entry|::namespace_resolution_combine_membership_selection(dom, 2u32, 1u32, 10u32, 20u32);
-    assert_equal_u32(ms.outcome, |path_and_constructor_lookup|::MEMBERSHIP_OUTCOME_AMBIGUOUS);
+    let membership_selection_result: |path_and_constructor_lookup|::MembershipSelectionResult = |entry|::namespace_resolution_combine_membership_selection(
+        dom,
+        2u32,
+        1u32,
+        10u32,
+        20u32
+    );
+    assert_equal_u32(membership_selection_result.outcome, |path_and_constructor_lookup|::MEMBERSHIP_OUTCOME_AMBIGUOUS);
 }
 
 // 8. Indexed O(L + O) scope merge, O(1) attached target lookup, and O(H) self-chain walk with prime 100%-load dirty scratch and fail-closed twins.
@@ -530,35 +612,35 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     mutable owners: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 61];
     fill_scope_params(@mutable locals[..], @mutable owners[..], 0u64);
 
-    mutable ref_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
-    mutable idx_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
+    mutable reference_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
+    mutable index_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
     mutable local_slots: [u64; 61];
     dirty_fill_u64(@mutable local_slots[..], 0u64);
 
-    let ref_count: u32 = |entry|::namespace_resolution_merge_declaration_type_scope(@locals[..], @owners[..], @mutable ref_merged[..]);
-    let idx_res: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
+    let reference_count: u32 = |entry|::namespace_resolution_merge_declaration_type_scope(@locals[..], @owners[..], @mutable reference_merged[..]);
+    let index_result: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
         @locals[..],
         @owners[..],
-        @mutable idx_merged[..],
+        @mutable index_merged[..],
         @mutable local_slots[..]
     );
-    assert_equal_u32(ref_count, 91u32);
-    assert_true(!idx_res.overflow);
-    assert_equal_u32(idx_res.count, 91u32);
-    verify_scope_parity(@ref_merged[..], @idx_merged[..], 0u64);
+    assert_equal_u32(reference_count, 91u32);
+    assert_true(!index_result.overflow);
+    assert_equal_u32(index_result.count, 91u32);
+    verify_scope_parity(@reference_merged[..], @index_merged[..], 0u64);
 
     // Negative twins: undersized hash table (60 < 61) and undersized output (90 < 91) both fail closed.
     let short_hash: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
         @locals[..],
         @owners[..],
-        @mutable idx_merged[..],
+        @mutable index_merged[..],
         @mutable local_slots[0u64..60u64]
     );
     assert_true(short_hash.overflow);
     let short_out: |declaration_and_trait_scopes|::ScopeMergeResult = |entry|::namespace_resolution_merge_declaration_type_scope_indexed(
         @locals[..],
         @owners[..],
-        @mutable idx_merged[0u64..90u64],
+        @mutable index_merged[0u64..90u64],
         @mutable local_slots[..]
     );
     assert_true(short_out.overflow);
@@ -567,16 +649,16 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     mutable ep_table: |epoch|::EpochTable = |epoch|::EpochTable { .. };
     mutable ep_slots: [|epoch|::EpochSlot; 61];
     mutable ep_merged: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 91];
-    let ep_res: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_with_epoch(
+    let epoch_merge_result: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_with_epoch(
         @locals[..],
         @owners[..],
         @mutable ep_merged[..],
         @mutable ep_table,
         @mutable ep_slots[..]
     );
-    assert_true(!ep_res.overflow);
-    assert_equal_u32(ep_res.count, 91u32);
-    verify_scope_parity(@ref_merged[..], @ep_merged[..], 0u64);
+    assert_true(!epoch_merge_result.overflow);
+    assert_equal_u32(epoch_merge_result.count, 91u32);
+    verify_scope_parity(@reference_merged[..], @ep_merged[..], 0u64);
     let ep_short: |declaration_and_trait_scopes|::ScopeMergeResult = |declaration_and_trait_scopes|::merge_declaration_type_scope_with_epoch(
         @locals[..],
         @owners[..],
@@ -589,17 +671,17 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     // 2. Attached call target index: 122 candidates (61 hidden distractors + 61 visible targets + duplicate precedence), prime 61-slot dirty index (100% load).
     mutable cands: [|declaration_and_trait_scopes|::AttachedMachineCandidate; 122];
     fill_attached_candidates(@mutable cands[..], 0u64);
-    mutable cand_slots: [u64; 61];
-    dirty_fill_u64(@mutable cand_slots[..], 0u64);
-    assert_true(|entry|::namespace_resolution_build_attached_call_target_index(@cands[..], @mutable cand_slots[..]));
-    verify_attached_targets(@cands[..], @cand_slots[..], 0u64);
+    mutable candidate_slots: [u64; 61];
+    dirty_fill_u64(@mutable candidate_slots[..], 0u64);
+    assert_true(|entry|::namespace_resolution_build_attached_call_target_index(@cands[..], @mutable candidate_slots[..]));
+    verify_attached_targets(@cands[..], @candidate_slots[..], 0u64);
     // Missing key returns SCOPE_ABSENT.
     assert_equal_u32(
-        |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(@cands[..], @cand_slots[..], 999u32, 999u64),
+        |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(@cands[..], @candidate_slots[..], 999u32, 999u64),
         |declaration_and_trait_scopes|::SCOPE_ABSENT
     );
     // Negative twin: undersized 60-slot index fails closed on 61 distinct visible keys.
-    assert_true(!|entry|::namespace_resolution_build_attached_call_target_index(@cands[..], @mutable cand_slots[0u64..60u64]));
+    assert_true(!|entry|::namespace_resolution_build_attached_call_target_index(@cands[..], @mutable candidate_slots[0u64..60u64]));
 
     // 3. Nested self-chain index: 61-hop chain through 61 field rows at prime 100% load with dirty scratch.
     mutable fields: [|declaration_and_trait_scopes|::DataFieldTypeRow; 61];
@@ -608,10 +690,10 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     mutable field_slots: [u64; 61];
     dirty_fill_u64(@mutable field_slots[..], 0u64);
     assert_true(|entry|::namespace_resolution_build_data_field_type_index(@fields[..], @mutable field_slots[..]));
-    let ref_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type(100u32, @fields[..], @hops[..]);
-    let idx_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type_with_index(100u32, @fields[..], @field_slots[..], @hops[..]);
-    assert_equal_u32(ref_end, 161u32);
-    assert_equal_u32(idx_end, 161u32);
+    let reference_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type(100u32, @fields[..], @hops[..]);
+    let index_end: u32 = |entry|::namespace_resolution_walk_nested_self_chain_type_with_index(100u32, @fields[..], @field_slots[..], @hops[..]);
+    assert_equal_u32(reference_end, 161u32);
+    assert_equal_u32(index_end, 161u32);
     // Negative twins: broken hop returns SCOPE_ABSENT, and undersized 60-slot index fails closed.
     hops[30u64] = 999999u64;
     assert_equal_u32(
@@ -689,17 +771,17 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
             false -> {},
             true -> {
                 let id_u32: u32 = index as u32;
-                let owner_sym: u32 = 10u32 + (id_u32 % 5u32);
+                let owner_symbol: u32 = 10u32 + (id_u32 % 5u32);
                 let name_h: u64 = 7000u64 + index;
                 // Even indices put a hidden distractor first, odd indices put a duplicate visible second.
                 cands[index] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
-                    owner_data_symbol: owner_sym,
+                    owner_data_symbol: owner_symbol,
                     entry_state_symbol: 3000u32 + id_u32,
                     entry_name_hash: name_h,
                     is_visible_from_source: (index % 2u64) == 1u64
                 };
                 cands[index + 61u64] = |declaration_and_trait_scopes|::AttachedMachineCandidate {
-                    owner_data_symbol: owner_sym,
+                    owner_data_symbol: owner_symbol,
                     entry_state_symbol: 4000u32 + id_u32,
                     entry_name_hash: name_h,
                     is_visible_from_source: true
@@ -722,10 +804,10 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
             false -> {},
             true -> {
                 let id_u32: u32 = index as u32;
-                let owner_sym: u32 = 10u32 + (id_u32 % 5u32);
+                let owner_symbol: u32 = 10u32 + (id_u32 % 5u32);
                 let name_h: u64 = 7000u64 + index;
-                let expected: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target(cands, owner_sym, name_h);
-                let actual: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(cands, slots, owner_sym, name_h);
+                let expected: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target(cands, owner_symbol, name_h);
+                let actual: u32 = |entry|::namespace_resolution_select_first_visible_attached_call_target_with_index(cands, slots, owner_symbol, name_h);
                 assert_equal_u32(actual, expected);
                 verify_attached_targets(cands, slots, index + 1u64)
             }

@@ -247,10 +247,10 @@ impl DispositionTable {
 pub(super) fn prepare_disposition_sparse(
     types: &[StructuralTypeDeclaration],
     module: Option<&terminal_psi::TerminalModule>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     table: &mut DispositionTable,
 ) -> Result<bool, Error> {
-    let raw = index(ty.get())?;
+    let raw = index(type_id.get())?;
     if raw >= types.len() {
         return Err(Error::malformed("disposition type is outside the catalog"));
     }
@@ -290,7 +290,7 @@ pub(super) fn prepare_disposition_sparse(
                         PlaceId::new(1).ok_or(Error::malformed("zero disposition subject"))?,
                         StructuralAccess::Owned,
                     ),
-                    structural_type: ty,
+                    structural_type: type_id,
                     cleanup_machine,
                     claim_transfers: Vec::new(),
                     requirement_obligations: Vec::new(),
@@ -335,12 +335,12 @@ pub(super) fn prepare_disposition_sparse(
             }
             if let Some(child) = field.field_type.as_structural() {
                 let child_raw = index(child.get())?;
-                let child_decl = types
+                let child_declaration = types
                     .get(child_raw)
                     .ok_or(Error::malformed("disposition child is outside the catalog"))?;
-                nontrivial_child |= child_decl.nominal_cleanup.is_some()
-                    || !child_decl.no_code_affine_cleanup
-                    || !child_decl.descriptor_cleanup;
+                nontrivial_child |= child_declaration.nominal_cleanup.is_some()
+                    || !child_declaration.no_code_affine_cleanup
+                    || !child_declaration.descriptor_cleanup;
                 let child_ok = match table.get(child_raw) {
                     Some(answer) => answer,
                     None => prepare_disposition_sparse(types, module, child, table)?,
@@ -366,11 +366,11 @@ pub(super) fn prepare_disposition_sparse(
 pub(super) fn prepare_disposition(
     types: &[StructuralTypeDeclaration],
     module: Option<&terminal_psi::TerminalModule>,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
     rows: &mut [Option<bool>],
     state: &mut [DispositionState],
 ) -> Result<bool, Error> {
-    let raw = index(ty.get())?;
+    let raw = index(type_id.get())?;
     if let Some(answer) = rows.get(raw).copied().flatten() {
         return Ok(answer);
     }
@@ -411,7 +411,7 @@ pub(super) fn prepare_disposition(
                         PlaceId::new(1).ok_or(Error::malformed("zero disposition subject"))?,
                         StructuralAccess::Owned,
                     ),
-                    structural_type: ty,
+                    structural_type: type_id,
                     cleanup_machine,
                     claim_transfers: Vec::new(),
                     requirement_obligations: Vec::new(),
@@ -462,12 +462,12 @@ pub(super) fn prepare_disposition(
             }
             if let Some(child) = field.field_type.as_structural() {
                 let child_raw = index(child.get())?;
-                let child_decl = types
+                let child_declaration = types
                     .get(child_raw)
                     .ok_or(Error::malformed("disposition child is outside the catalog"))?;
-                nontrivial_child |= child_decl.nominal_cleanup.is_some()
-                    || !child_decl.no_code_affine_cleanup
-                    || !child_decl.descriptor_cleanup;
+                nontrivial_child |= child_declaration.nominal_cleanup.is_some()
+                    || !child_declaration.no_code_affine_cleanup
+                    || !child_declaration.descriptor_cleanup;
                 let child_ok = match rows.get(child_raw).copied().flatten() {
                     Some(answer) => answer,
                     None => prepare_disposition(types, module, child, rows, state)?,

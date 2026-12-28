@@ -85,12 +85,12 @@ public machine position_before(
     dom_matrix: @[bool8],
     block_count: u64,
     earlier_blk: u64,
-    earlier_ord: u64,
+    earlier_ordinal: u64,
     later_blk: u64,
-    later_ord: u64
+    later_ordinal: u64
 ) -> bool8 {
     transition earlier_blk == later_blk {
-        true -> earlier_ord < later_ord,
+        true -> earlier_ordinal < later_ordinal,
         false -> dominates(dom_matrix, block_count, earlier_blk, later_blk)
     }
 }
@@ -98,21 +98,21 @@ public machine position_before(
 machine stays_moved_ops_loop(
     dom_matrix: @[bool8],
     block_count: u64,
-    ops: @[OpEventRow],
+    operations: @[OpEventRow],
     index: u64,
     has_producer_def: bool8,
     producer_op: u64,
     first_blk: u64,
-    first_ord: u64,
+    first_ordinal: u64,
     defined: bool8
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match index < ops.length {
+    let outcome: bool8 = match index < operations.length {
         false -> defined,
         true -> {
-            let operation: OpEventRow = ops[index];
+            let operation: OpEventRow = operations[index];
             let def_ok: bool8 = match operation.defines_root {
                 false -> true,
                 true ->
@@ -122,7 +122,7 @@ machine stays_moved_ops_loop(
                         operation.block_id,
                         operation.ordinal,
                         first_blk,
-                        first_ord
+                        first_ordinal
                     )
             };
             match def_ok {
@@ -130,11 +130,21 @@ machine stays_moved_ops_loop(
                 true -> {
                     let next_defined: bool8 = defined || operation.defines_root;
                     let safe_kind: bool8 = operation.kind == OP_READ || operation.kind == OP_OWNED_MOVE || (operation.kind == OP_FIELD_STORE && !operation.store_value_is_root
-                        && position_before(dom_matrix, block_count, operation.block_id, operation.ordinal, first_blk, first_ord));
+                        && position_before(dom_matrix, block_count, operation.block_id, operation.ordinal, first_blk, first_ordinal));
                     match !safe_kind && operation.uses_root_non_owned {
                         true -> false,
                         false ->
-                            stays_moved_ops_loop(dom_matrix, block_count, ops, index + 1u64, has_producer_def, producer_op, first_blk, first_ord, next_defined)
+                            stays_moved_ops_loop(
+                                dom_matrix,
+                                block_count,
+                                operations,
+                                index + 1u64,
+                                has_producer_def,
+                                producer_op,
+                                first_blk,
+                                first_ordinal,
+                                next_defined
+                            )
                     }
                 }
             }
@@ -147,21 +157,21 @@ public machine stays_moved(
     dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
-    ops: @[OpEventRow],
+    operations: @[OpEventRow],
     terminator_borrows_root: bool8,
     first_blk: u64,
-    first_ord: u64
+    first_ordinal: u64
 ) -> bool8 {
     let outcome: bool8 = match terminator_borrows_root {
         true -> false,
         false ->
             match def_info.kind {
-                0u64 -> stays_moved_ops_loop(dom_matrix, block_count, ops, 0u64, true, def_info.producer_op, first_blk, first_ord, false),
-                1u64 -> stays_moved_ops_loop(dom_matrix, block_count, ops, 0u64, false, 0u64, first_blk, first_ord, true),
+                0u64 -> stays_moved_ops_loop(dom_matrix, block_count, operations, 0u64, true, def_info.producer_op, first_blk, first_ordinal, false),
+                1u64 -> stays_moved_ops_loop(dom_matrix, block_count, operations, 0u64, false, 0u64, first_blk, first_ordinal, true),
                 2u64 ->
                     match dominates(dom_matrix, block_count, def_info.param_block, first_blk) {
                         false -> false,
-                        true -> stays_moved_ops_loop(dom_matrix, block_count, ops, 0u64, false, 0u64, first_blk, first_ord, true)
+                        true -> stays_moved_ops_loop(dom_matrix, block_count, operations, 0u64, false, 0u64, first_blk, first_ordinal, true)
                     },
                 _ -> false
             }
@@ -197,17 +207,17 @@ machine path_is_prefix_loop(
 public machine paths_prefix_overlap(
     paths: @[u64],
     a_start: u64,
-    a_len: u64,
+    left_length: u64,
     b_start: u64,
-    b_len: u64
+    right_length: u64
 ) -> bool8 {
-    let min_len: u64 = match a_len <= b_len {
-        true -> a_len,
-        false -> b_len
+    let minimum_length: u64 = match left_length <= right_length {
+        true -> left_length,
+        false -> right_length
     };
-    transition a_start <= paths.length && min_len <= paths.length - a_start && b_start <= paths.length && min_len <= paths.length - b_start {
+    transition a_start <= paths.length && minimum_length <= paths.length - a_start && b_start <= paths.length && minimum_length <= paths.length - b_start {
         false -> false,
-        true -> path_is_prefix_loop(paths, a_start, b_start, min_len, 0u64)
+        true -> path_is_prefix_loop(paths, a_start, b_start, minimum_length, 0u64)
     }
 }
 
@@ -215,20 +225,20 @@ machine find_earlier_move_loop(
     dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
-    ops: @[OpEventRow],
+    operations: @[OpEventRow],
     terminator_borrows_root: bool8,
     moves: @[MoveRow],
     paths: @[u64],
     later: MoveRow,
-    first_idx: u64
+    first_index: u64
 ) -> bool8
-    requires first_idx <= moves.length
-    terminates by moves.length - first_idx
+    requires first_index <= moves.length
+    terminates by moves.length - first_index
 {
-    let outcome: bool8 = match first_idx < moves.length {
+    let outcome: bool8 = match first_index < moves.length {
         false -> false,
         true -> {
-            let first: MoveRow = moves[first_idx];
+            let first: MoveRow = moves[first_index];
             let hit: bool8 = first.root_place == later.root_place && paths_prefix_overlap(
                 paths,
                 first.path_start,
@@ -239,14 +249,14 @@ machine find_earlier_move_loop(
                 dom_matrix,
                 block_count,
                 def_info,
-                ops,
+                operations,
                 terminator_borrows_root,
                 first.block_id,
                 first.ordinal
             );
             match hit {
                 true -> true,
-                false -> find_earlier_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later, first_idx + 1u64)
+                false -> find_earlier_move_loop(dom_matrix, block_count, def_info, operations, terminator_borrows_root, moves, paths, later, first_index + 1u64)
             }
         }
     };
@@ -257,26 +267,26 @@ machine find_second_move_loop(
     dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
-    ops: @[OpEventRow],
+    operations: @[OpEventRow],
     terminator_borrows_root: bool8,
     moves: @[MoveRow],
     paths: @[u64],
-    later_idx: u64
+    later_index: u64
 ) -> SecondMoveResult
-    requires later_idx <= moves.length
-    terminates by moves.length - later_idx
+    requires later_index <= moves.length
+    terminates by moves.length - later_index
 {
-    let outcome: SecondMoveResult = match later_idx < moves.length {
+    let outcome: SecondMoveResult = match later_index < moves.length {
         false -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
         true -> {
-            let later: MoveRow = moves[later_idx];
-            match find_earlier_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later, 0u64) {
+            let later: MoveRow = moves[later_index];
+            match find_earlier_move_loop(dom_matrix, block_count, def_info, operations, terminator_borrows_root, moves, paths, later, 0u64) {
                 true -> SecondMoveResult {
                         found: true,
                         operation_id: later.op_id,
                         root_place: later.root_place
                     },
-                false -> find_second_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later_idx + 1u64)
+                false -> find_second_move_loop(dom_matrix, block_count, def_info, operations, terminator_borrows_root, moves, paths, later_index + 1u64)
             }
         }
     };
@@ -287,14 +297,14 @@ public machine find_second_transferred_move(
     dom_matrix: @[bool8],
     block_count: u64,
     def_info: PlaceDefInfo,
-    ops: @[OpEventRow],
+    operations: @[OpEventRow],
     terminator_borrows_root: bool8,
     moves: @[MoveRow],
     paths: @[u64]
 ) -> SecondMoveResult {
     transition moves.length < 2u64 {
         true -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
-        false -> find_second_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, 0u64)
+        false -> find_second_move_loop(dom_matrix, block_count, def_info, operations, terminator_borrows_root, moves, paths, 0u64)
     }
 }
 
@@ -371,8 +381,8 @@ machine liveness_sweep_loop(
             match s_start <= succs.length && s_len <= succs.length - s_start {
                 false -> SweepStepResult { changed: changed, ok: false },
                 true -> {
-                    let live_len: u64 = live.length;
-                    let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live[..], live_len, 0u64);
+                    let live_length: u64 = live.length;
+                    let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live[..], live_length, 0u64);
                     match !su.ok {
                         true -> SweepStepResult { changed: changed, ok: false },
                         false -> {
@@ -427,19 +437,19 @@ public machine live_entries_fixpoint(
     live_out: @mutable [u64],
     fuel: u64
 ) -> bool8 {
-    let live_len: u64 = live_out.length;
-    let outcome: bool8 = match transfers.length == live_len {
+    let live_length: u64 = live_out.length;
+    let outcome: bool8 = match transfers.length == live_length {
         false -> {
-            fill_u64_loop(live_out, 0u64, live_len, U64_MAX);
+            fill_u64_loop(live_out, 0u64, live_length, U64_MAX);
             false
         },
         true -> {
-            fill_u64_loop(live_out, 0u64, live_len, 0u64);
+            fill_u64_loop(live_out, 0u64, live_length, 0u64);
             let ok: bool8 = liveness_fixpoint_loop(transfers, succs, live_out, 0u64, fuel);
             match ok {
                 true -> true,
                 false -> {
-                    fill_u64_loop(live_out, 0u64, live_len, U64_MAX);
+                    fill_u64_loop(live_out, 0u64, live_length, U64_MAX);
                     false
                 }
             }
@@ -834,11 +844,11 @@ public machine build_move_buckets(
                             },
                             false -> {
                                 let tail: u32 = tails[slot];
-                                let tail_idx: u64 = tail as u64;
-                                match tail_idx < move_count {
+                                let tail_index: u64 = tail as u64;
+                                match tail_index < move_count {
                                     false -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
                                     true -> {
-                                        next_links[tail_idx] = node_id;
+                                        next_links[tail_index] = node_id;
                                         tails[slot] = node_id;
                                         let next_multi: u64 = match head == tail && multi_count < slot_count {
                                             true -> {

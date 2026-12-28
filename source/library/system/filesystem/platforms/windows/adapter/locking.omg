@@ -1,6 +1,6 @@
 use filesystem/filesystem.omg;
 use filesystem/platforms/windows/adapter/errors.omg;
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 
 // Portable locking is ordinary same-object Windows range locking. Only a
 // try-acquisition's ERROR_LOCK_VIOLATION denotes contention; invalid handles,
@@ -11,7 +11,7 @@ machine windows_filesystem_lock(
 ) -> |filesystem|::UnitResult
     blocks?
 {
-    |errors|::windows_filesystem_unit(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, true, false))
+    |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, true, false))
 }
 
 machine windows_filesystem_lock_shared(
@@ -19,7 +19,7 @@ machine windows_filesystem_lock_shared(
 ) -> |filesystem|::UnitResult
     blocks?
 {
-    |errors|::windows_filesystem_unit(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, false, false))
+    |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, false, false))
 }
 
 machine windows_filesystem_try_lock(
@@ -27,7 +27,7 @@ machine windows_filesystem_try_lock(
 ) -> |filesystem|::TryLockResult
     blocks?
 {
-    windows_filesystem_try_lock_result(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, true, true))
+    windows_filesystem_try_lock_result(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, true, true))
 }
 
 machine windows_filesystem_try_lock_shared(
@@ -35,7 +35,7 @@ machine windows_filesystem_try_lock_shared(
 ) -> |filesystem|::TryLockResult
     blocks?
 {
-    windows_filesystem_try_lock_result(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, false, true))
+    windows_filesystem_try_lock_result(blocks? |windows_filesystem|::WindowsFilesystemHost::lock_file(file.handle, false, true))
 }
 
 machine windows_filesystem_unlock(
@@ -43,7 +43,7 @@ machine windows_filesystem_unlock(
 ) -> |filesystem|::UnitResult
     blocks?
 {
-    |errors|::windows_filesystem_unit(blocks? |win_fs|::WindowsFilesystemHost::unlock_file(file.handle))
+    |errors|::windows_filesystem_unit(blocks? |windows_filesystem|::WindowsFilesystemHost::unlock_file(file.handle))
 }
 
 machine windows_filesystem_try_lock_result(

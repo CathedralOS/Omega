@@ -1,5 +1,5 @@
 use proof_evidence.omg as evidence;
-use node_ops.omg as ops;
+use node_ops.omg;
 
 public trait PsiProofEvidenceTests {
     machine run()
@@ -46,9 +46,9 @@ machine build_unary_chain(
             match step == 0u64 {
                 true -> build_unary_chain(nodes, base_offset, 1u64, depth, rule_kind),
                 false -> {
-                    let prev_idx: u64 = base_offset + (step - 1u64);
-                    let cur_idx: u64 = base_offset + step;
-                    nodes[cur_idx] = |evidence|::make_unary_node(1u64, rule_kind, step, prev_idx);
+                    let previous_index: u64 = base_offset + (step - 1u64);
+                    let current_index: u64 = base_offset + step;
+                    nodes[current_index] = |evidence|::make_unary_node(1u64, rule_kind, step, previous_index);
                     build_unary_chain(nodes, base_offset, step + 1u64, depth, rule_kind)
                 }
             }
@@ -74,9 +74,9 @@ machine build_diamond_dag(
             match step == 0u64 {
                 true -> build_diamond_dag(nodes, base_offset, 1u64, depth),
                 false -> {
-                    let prev_idx: u64 = base_offset + (step - 1u64);
-                    let cur_idx: u64 = base_offset + step;
-                    nodes[cur_idx] = |evidence|::make_binary_node(1u64, |evidence|::RULE_EQ_TRANSITIVITY, 0u64, prev_idx, prev_idx);
+                    let previous_index: u64 = base_offset + (step - 1u64);
+                    let current_index: u64 = base_offset + step;
+                    nodes[current_index] = |evidence|::make_binary_node(1u64, |evidence|::RULE_EQ_TRANSITIVITY, 0u64, previous_index, previous_index);
                     build_diamond_dag(nodes, base_offset, step + 1u64, depth)
                 }
             }
@@ -112,13 +112,13 @@ public machine deep_chain_and_diamond_dag_equality_test()
     // Shallow clone of diamond root at index 120 sharing the same child 118
     nodes[120u64] = |evidence|::make_binary_node(1u64, |evidence|::RULE_EQ_TRANSITIVITY, 0u64, 118u64, 118u64);
 
-    require_true(|ops|::proof_nodes_equal(@nodes[..121u64], @children[..], 31u64, 63u64, @mutable links[..]) && !|ops|::proof_nodes_equal(
+    require_true(|node_ops|::proof_nodes_equal(@nodes[..121u64], @children[..], 31u64, 63u64, @mutable links[..]) && !|node_ops|::proof_nodes_equal(
         @nodes[..121u64],
         @children[..],
         31u64,
         95u64,
         @mutable links[..]
-    ) && |ops|::proof_nodes_equal(@nodes[..121u64], @children[..], 119u64, 119u64, @mutable links[..]) && |ops|::proof_nodes_equal(
+    ) && |node_ops|::proof_nodes_equal(@nodes[..121u64], @children[..], 119u64, 119u64, @mutable links[..]) && |node_ops|::proof_nodes_equal(
         @nodes[..121u64],
         @children[..],
         119u64,
@@ -173,23 +173,23 @@ public machine multi_child_rules_equality_test()
     nodes[7u64] = nodes[3u64];
     nodes[7u64].children_len = 2u64;
 
-    require_true(|ops|::proof_nodes_equal(@nodes[..8u64], @children[..], 3u64, 4u64, @mutable links[..]) && !|ops|::proof_nodes_equal(
+    require_true(|node_ops|::proof_nodes_equal(@nodes[..8u64], @children[..], 3u64, 4u64, @mutable links[..]) && !|node_ops|::proof_nodes_equal(
         @nodes[..8u64],
         @children[..],
         5u64,
         6u64,
         @mutable links[..]
-    ) && !|ops|::proof_nodes_equal(@nodes[..8u64], @children[..], 3u64, 7u64, @mutable links[..]));
+    ) && !|node_ops|::proof_nodes_equal(@nodes[..8u64], @children[..], 3u64, 7u64, @mutable links[..]));
 
     // OOB self-equality fails closed.
-    require_true(!|ops|::proof_nodes_equal(@nodes[..8u64], @children[..], 99u64, 99u64, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..8u64], @children[..], 99u64, 99u64, @mutable links[..]));
 
     // Unknown rule_kind > RULE_INT_MATH_REMAINDER_ZERO fails closed on both self and pair comparisons.
     mutable bad_nodes: [|evidence|::ProofNode; 4];
     bad_nodes[0u64] = |evidence|::make_leaf_node(50u64, 36u8, 0u64);
     bad_nodes[1u64] = |evidence|::make_leaf_node(50u64, 36u8, 0u64);
-    require_true(!|ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 0u64, 0u64, @mutable links[..]));
-    require_true(!|ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 0u64, 1u64, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 0u64, 0u64, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 0u64, 1u64, @mutable links[..]));
 
     // RULE_INT_MATH_REMAINDER_ZERO (35) compares children slice accurately.
     mutable rem_nodes: [|evidence|::ProofNode; 3];
@@ -206,13 +206,13 @@ public machine multi_child_rules_equality_test()
         children_len: 1u64
     };
     rem_nodes[2u64] = rem_nodes[1u64];
-    let rem_children: [u64; 1] = [0u64];
-    require_true(|ops|::proof_nodes_equal(@rem_nodes[..3u64], @rem_children[..], 1u64, 2u64, @mutable links[..]));
+    let remaining_children: [u64; 1] = [0u64];
+    require_true(|node_ops|::proof_nodes_equal(@rem_nodes[..3u64], @remaining_children[..], 1u64, 2u64, @mutable links[..]));
 
     // Dangling identical child index (>= nodes_len) fails closed instead of short-circuiting l == r.
     bad_nodes[2u64] = |evidence|::make_unary_node(60u64, |evidence|::RULE_CONJ_ELIM, 0u64, 99u64);
     bad_nodes[3u64] = |evidence|::make_unary_node(60u64, |evidence|::RULE_CONJ_ELIM, 0u64, 99u64);
-    require_true(!|ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 2u64, 3u64, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@bad_nodes[..4u64], @children[..], 2u64, 3u64, @mutable links[..]));
 }
 
 public machine test_leaf_conclusions()
@@ -225,8 +225,8 @@ public machine test_leaf_conclusions()
         |evidence|::make_leaf_node(20u64, |evidence|::RULE_ASSUMPTION, 1u64)
     ];
     let children: [u64; 1] = [0u64];
-    require_true(|ops|::proof_nodes_equal(@nodes[..2u64], @children[0u64..0u64], 0u64, 0u64, @mutable links[..]));
-    require_true(!|ops|::proof_nodes_equal(@nodes[..2u64], @children[0u64..0u64], 0u64, 1u64, @mutable links[..]));
+    require_true(|node_ops|::proof_nodes_equal(@nodes[..2u64], @children[0u64..0u64], 0u64, 0u64, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..2u64], @children[0u64..0u64], 0u64, 1u64, @mutable links[..]));
 }
 
 public machine test_proof_nodes_equal_unbounded_slices()
@@ -263,10 +263,10 @@ public machine test_proof_nodes_equal_unbounded_slices()
     };
 
     mutable links: [u64; 322];
-    require_true(|ops|::proof_nodes_equal(@wide_nodes[..], @wide_children[..], 320, 321, @mutable links[..]));
-    require_true(!|ops|::proof_nodes_equal(@wide_nodes[..], @wide_children[..], 320, 321, @mutable links[..321]));
+    require_true(|node_ops|::proof_nodes_equal(@wide_nodes[..], @wide_children[..], 320, 321, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@wide_nodes[..], @wide_children[..], 320, 321, @mutable links[..321]));
     wide_nodes[319].aux0 = 9999;
-    require_true(!|ops|::proof_nodes_equal(@wide_nodes[..], @wide_children[..], 320, 321, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@wide_nodes[..], @wide_children[..], 320, 321, @mutable links[..]));
 
     // The prefix through the later root determines the scratch requirement.
     mutable big_nodes: [|evidence|::ProofNode; 1054];
@@ -277,8 +277,8 @@ public machine test_proof_nodes_equal_unbounded_slices()
     big_nodes[1052u64] = |evidence|::make_unary_node(22u64, |evidence|::RULE_CONJ_ELIM, 3u64, 1051u64);
 
     mutable work_big: [u64; 1053];
-    require_true(|ops|::proof_nodes_equal(@big_nodes[..], @wide_children[..0], 1050, 1052, @mutable work_big[..]));
-    require_true(!|ops|::proof_nodes_equal(@big_nodes[..], @wide_children[..0], 1052, 1050, @mutable work_big[..1052]));
+    require_true(|node_ops|::proof_nodes_equal(@big_nodes[..], @wide_children[..0], 1050, 1052, @mutable work_big[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@big_nodes[..], @wide_children[..0], 1052, 1050, @mutable work_big[..1052]));
 
     machine fill_wide_160(
         nodes: @mutable [|evidence|::ProofNode],
@@ -328,21 +328,21 @@ public machine test_independent_diamonds_and_malformed_shared_premises()
     nodes[64] = nodes[0];
     _ = build_diamond_dag(@mutable nodes[..], 0, 0, 64);
     _ = build_diamond_dag(@mutable nodes[..], 64, 0, 64);
-    require_true(|ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 127, @mutable links[..]));
+    require_true(|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 127, @mutable links[..]));
     // Mix shared and distinct but structurally equal children.
     nodes[127].child1 = 62;
-    require_true(|ops|::proof_nodes_equal(@nodes[..], @children[..], 127, 63, @mutable links[..]));
+    require_true(|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 127, 63, @mutable links[..]));
     nodes[64].aux0 = 1;
-    require_true(!|ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 127, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 127, @mutable links[..]));
     nodes[64] = nodes[0];
     nodes[1].child0 = 1;
-    require_true(!|ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 63, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 63, @mutable links[..]));
     nodes[1].child0 = 2;
-    require_true(!|ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 127, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 127, @mutable links[..]));
     nodes[1].child0 = 0;
     nodes[1].children_start = 1;
     nodes[1].children_len = 1;
-    require_true(!|ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 63, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 63, 63, @mutable links[..]));
 }
 
 public machine test_repeated_premises_constrain_all_distinct_counterparts()
@@ -360,8 +360,8 @@ public machine test_repeated_premises_constrain_all_distinct_counterparts()
     nodes[4].children_len = 4;
     nodes[5] = nodes[4];
     nodes[5].children_start = 4;
-    require_true(|ops|::proof_nodes_equal(@nodes[..], @children[..], 4, 5, @mutable links[..]));
+    require_true(|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 4, 5, @mutable links[..]));
     nodes[2].aux0 = 12;
-    require_true(!|ops|::proof_nodes_equal(@nodes[..], @children[..], 4, 5, @mutable links[..]));
-    require_true(!|ops|::proof_nodes_equal(@nodes[..], @children[..], 5, 4, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 4, 5, @mutable links[..]));
+    require_true(!|node_ops|::proof_nodes_equal(@nodes[..], @children[..], 5, 4, @mutable links[..]));
 }

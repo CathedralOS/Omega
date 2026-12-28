@@ -435,16 +435,16 @@ fn prelude_for_body(body: &str) -> String {
         }
     }
 
-    let mut out = String::from(BASE_TYPES);
+    let mut output_text = String::from(BASE_TYPES);
     for (index, (_, src)) in HELPER_CATALOG.iter().enumerate() {
         if needed[index] {
-            out.push_str(src);
+            output_text.push_str(src);
         }
     }
     if body.contains("dispatch_") {
-        out.push_str(PROVIDER_MACHINES);
+        output_text.push_str(PROVIDER_MACHINES);
     }
-    out
+    output_text
 }
 
 fn generate_stress_matrix() -> Vec<StressCase> {

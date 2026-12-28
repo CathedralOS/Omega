@@ -600,10 +600,11 @@ mod tests {
         for (start, end) in [(4usize, 2usize), (0, 6), (6, 6), (usize::MAX, usize::MAX)] {
             let raw = (Arc::new(b"abcde".to_vec()), start, end);
             let corrupt_bytes = record_storage::encode(&raw, limits).unwrap();
-            let err = record_storage::decode::<SourceBytes>(&corrupt_bytes, limits).unwrap_err();
+            let decoding_error =
+                record_storage::decode::<SourceBytes>(&corrupt_bytes, limits).unwrap_err();
             assert!(
-                err.reason.contains("source byte range"),
-                "unexpected error for range {start}..{end}: {err}"
+                decoding_error.reason.contains("source byte range"),
+                "unexpected error for range {start}..{end}: {decoding_error}"
             );
         }
     }

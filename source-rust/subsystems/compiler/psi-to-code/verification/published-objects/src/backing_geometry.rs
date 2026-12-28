@@ -1182,14 +1182,14 @@ mod incoming_calls {
         fn call(
             owner: DescriptorInvocationOwner,
             callee: MachineId,
-            incomplete_arg: bool,
+            incomplete_argument: bool,
         ) -> DescriptorInvocation {
             DescriptorInvocation {
                 owner,
                 target: DescriptorInvocationTarget::Machine(callee),
                 native_address_arguments: Vec::new(),
                 scalar_arguments: Vec::new(),
-                arguments: if incomplete_arg {
+                arguments: if incomplete_argument {
                     vec![None]
                 } else {
                     Vec::new()
@@ -1225,12 +1225,12 @@ mod incoming_calls {
                 action_ordinal: 1,
             };
             let missing = DescriptorInvocationOwner::Operation(OperationId::new(99).unwrap());
-            let b1 = BlockId::new(1).unwrap();
+            let block_1 = BlockId::new(1).unwrap();
             machine
                 .calls
-                .insert((b1, 0), Some(vec![call(op2, callee_b, false)]));
+                .insert((block_1, 0), Some(vec![call(op2, callee_b, false)]));
             machine.calls.insert(
-                (b1, 1),
+                (block_1, 1),
                 Some(vec![
                     call(op1, callee_a, false),
                     call(cleanup_ok, callee_a, false),
@@ -1239,10 +1239,10 @@ mod incoming_calls {
             );
             machine
                 .calls
-                .insert((b1, 2), Some(vec![call(op_dup, callee_a, false)]));
+                .insert((block_1, 2), Some(vec![call(op_dup, callee_a, false)]));
             machine
                 .calls
-                .insert((b1, 3), Some(vec![call(op_dup, callee_a, false)]));
+                .insert((block_1, 3), Some(vec![call(op_dup, callee_a, false)]));
 
             let mut index = CallerInvocationIndex::new();
             for (owner, callee) in [

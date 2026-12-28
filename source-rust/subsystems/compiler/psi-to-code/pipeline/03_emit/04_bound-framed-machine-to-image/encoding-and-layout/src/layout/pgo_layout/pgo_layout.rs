@@ -407,11 +407,11 @@ fn compute_block_order_into(
             let mut best_position = 0usize;
             let mut best_key = (0u64, 0u64, u32::MAX);
             for (position, &head) in warm_heads.iter().enumerate() {
-                let head_idx = head as usize;
+                let head_index = head as usize;
                 let mut placed_affinity = 0u64;
                 let mut from_last = 0u64;
-                let start = incoming_offsets[head_idx] as usize;
-                let end = incoming_offsets[head_idx + 1] as usize;
+                let start = incoming_offsets[head_index] as usize;
+                let end = incoming_offsets[head_index + 1] as usize;
                 for &(predecessor, weight) in &incoming_edges[start..end] {
                     if placed[predecessor as usize] {
                         placed_affinity = placed_affinity.saturating_add(weight);
@@ -420,7 +420,7 @@ fn compute_block_order_into(
                         }
                     }
                 }
-                let loop_bonus = if weights.in_loop[head_idx] {
+                let loop_bonus = if weights.in_loop[head_index] {
                     WEIGHT_HOT
                 } else {
                     0

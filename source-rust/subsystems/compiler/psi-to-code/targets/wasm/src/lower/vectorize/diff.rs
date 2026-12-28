@@ -327,7 +327,7 @@ fn resolve_comparison(operations: &[Operation], condition: ValueId) -> Option<(u
 fn match_subtract_arm(
     block: &AbstractBlock,
     expected_target: semantic_vocabulary::BlockId,
-    expected_param: ValueId,
+    expected_parameter: ValueId,
 ) -> Option<(ValueId, ValueId, IntegerType, Overflow, bool)> {
     let [
         prefix @ ..,
@@ -361,7 +361,7 @@ fn match_subtract_arm(
     let [binding] = bindings.as_slice() else {
         return None;
     };
-    if binding.parameter != expected_param || binding.argument != *result {
+    if binding.parameter != expected_parameter || binding.argument != *result {
         return None;
     }
     let mut local_zero = None;
@@ -391,7 +391,7 @@ fn match_subtract_arm(
 fn match_identity_arm(
     block: &AbstractBlock,
     expected_target: semantic_vocabulary::BlockId,
-    expected_param: ValueId,
+    expected_parameter: ValueId,
 ) -> Option<ValueId> {
     let [
         Operation::Jump {
@@ -412,7 +412,7 @@ fn match_identity_arm(
     let [binding] = bindings.as_slice() else {
         return None;
     };
-    (binding.parameter == expected_param).then_some(binding.argument)
+    (binding.parameter == expected_parameter).then_some(binding.argument)
 }
 
 fn is_zero_constant(operations: &[Operation], id: ValueId) -> bool {
@@ -586,10 +586,10 @@ pub(super) fn match_diamond<'a>(
     if !merge.structural_parameters.is_empty() {
         return None;
     }
-    let (cmp_start, cmp) = resolve_comparison(body_ops, *condition)?;
+    let (cmp_start, comparison) = resolve_comparison(body_ops, *condition)?;
     // Ensure nothing after the comparison uses the comparison result except the Conditional.
     let prefix = &body_ops[..cmp_start];
-    let (ge_block, lt_block) = if cmp.true_when_left_ge {
+    let (ge_block, lt_block) = if comparison.true_when_left_ge {
         (true_block, false_block)
     } else {
         (false_block, true_block)
@@ -601,18 +601,18 @@ pub(super) fn match_diamond<'a>(
         match_subtract_arm(lt_block, merge_id, merge_param.value),
     ) && ge_ty == lt_ty
         && matches!(ge_ty.bits(), Some(8 | 16 | 32))
-        && ge_left == cmp.left
-        && ge_right == cmp.right
-        && lt_left == cmp.right
-        && lt_right == cmp.left
+        && ge_left == comparison.left
+        && ge_right == comparison.right
+        && lt_left == comparison.right
+        && lt_right == comparison.left
     {
         return Some((
             prefix,
             DiamondMatch {
                 result: merge_param.value,
                 pattern: DifferencePattern::Ordered {
-                    left: cmp.left,
-                    right: cmp.right,
+                    left: comparison.left,
+                    right: comparison.right,
                     scalar_type: ge_ty,
                 },
                 merge,
@@ -621,15 +621,15 @@ pub(super) fn match_diamond<'a>(
     }
 
     // Pattern 2: Wrapped signed abs `if diff < 0 { 0 -% diff } else { diff }`.
-    if is_zero_constant(body_ops, cmp.right)
+    if is_zero_constant(body_ops, comparison.right)
         && let Some((sub_left, sub_right, sub_ty, Overflow::Wrapping, left_is_local_zero)) =
             match_subtract_arm(lt_block, merge_id, merge_param.value)
         && let Some(ident) = match_identity_arm(ge_block, merge_id, merge_param.value)
         && sub_ty.sign() == IntegerSign::Signed
         && matches!(sub_ty.bits(), Some(8 | 16 | 32))
-        && sub_right == cmp.left
-        && ident == cmp.left
-        && (sub_left == cmp.right
+        && sub_right == comparison.left
+        && ident == comparison.left
+        && (sub_left == comparison.right
             || left_is_local_zero
             || is_signed_zero_constant(body_ops, sub_left))
     {
@@ -638,22 +638,22 @@ pub(super) fn match_diamond<'a>(
             DiamondMatch {
                 result: merge_param.value,
                 pattern: DifferencePattern::WrappedAbs {
-                    value: cmp.left,
+                    value: comparison.left,
                     scalar_type: sub_ty,
                 },
                 merge,
             },
         ));
     }
-    if is_zero_constant(body_ops, cmp.left)
+    if is_zero_constant(body_ops, comparison.left)
         && let Some((sub_left, sub_right, sub_ty, Overflow::Wrapping, left_is_local_zero)) =
             match_subtract_arm(ge_block, merge_id, merge_param.value)
         && let Some(ident) = match_identity_arm(lt_block, merge_id, merge_param.value)
         && sub_ty.sign() == IntegerSign::Signed
         && matches!(sub_ty.bits(), Some(8 | 16 | 32))
-        && sub_right == cmp.right
-        && ident == cmp.right
-        && (sub_left == cmp.left
+        && sub_right == comparison.right
+        && ident == comparison.right
+        && (sub_left == comparison.left
             || left_is_local_zero
             || is_signed_zero_constant(body_ops, sub_left))
     {
@@ -662,7 +662,7 @@ pub(super) fn match_diamond<'a>(
             DiamondMatch {
                 result: merge_param.value,
                 pattern: DifferencePattern::WrappedAbs {
-                    value: cmp.right,
+                    value: comparison.right,
                     scalar_type: sub_ty,
                 },
                 merge,
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn matches_ordered_abs_diff_and_wrapped_abs_without_allocating_zero_table() {
-        let ty = IntegerType::new(IntegerSign::Signed, 16).unwrap();
+        let integer_type = IntegerType::new(IntegerSign::Signed, 16).unwrap();
         let body = AbstractBlock {
             block: blk(1),
             parameters: Vec::new(),
@@ -736,7 +736,7 @@ mod tests {
                 Operation::IntegerConstant {
                     psi_operation: op_id(1),
                     result: val(10),
-                    scalar_type: ScalarType::Integer(ty),
+                    scalar_type: ScalarType::Integer(integer_type),
                     value: IntegerValue::Signed(0),
                     observed: None,
                 },
@@ -762,14 +762,14 @@ mod tests {
                 Operation::IntegerConstant {
                     psi_operation: op_id(3),
                     result: val(12),
-                    scalar_type: ScalarType::Integer(ty),
+                    scalar_type: ScalarType::Integer(integer_type),
                     value: IntegerValue::Signed(0),
                     observed: None,
                 },
                 Operation::IntegerArithmetic {
                     psi_operation: op_id(4),
                     result: val(13),
-                    scalar_type: ty,
+                    scalar_type: integer_type,
                     arithmetic: IntegerArithmetic::new(
                         Overflow::Wrapping,
                         Arithmetic::Subtract,
@@ -785,7 +785,7 @@ mod tests {
                     bindings: vec![ValueBinding {
                         parameter: val(20),
                         argument: val(13),
-                        scalar_type: ScalarType::Integer(ty),
+                        scalar_type: ScalarType::Integer(integer_type),
                     }],
                     structural_bindings: Vec::new(),
                     cleanup_actions: Vec::new(),
@@ -802,7 +802,7 @@ mod tests {
                 bindings: vec![ValueBinding {
                     parameter: val(20),
                     argument: val(1),
-                    scalar_type: ScalarType::Integer(ty),
+                    scalar_type: ScalarType::Integer(integer_type),
                 }],
                 structural_bindings: Vec::new(),
                 cleanup_actions: Vec::new(),
@@ -812,20 +812,21 @@ mod tests {
             block: blk(4),
             parameters: vec![AbstractParameter {
                 value: val(20),
-                scalar_type: ScalarType::Integer(ty),
+                scalar_type: ScalarType::Integer(integer_type),
             }],
             structural_parameters: Vec::new(),
             operations: Vec::new(),
         };
-        let func = build_fn(vec![body, neg_arm, id_arm, merge]);
-        let (prefix, matched) = match_diamond(&func, &func.blocks[0]).expect("should match");
+        let function = build_fn(vec![body, neg_arm, id_arm, merge]);
+        let (prefix, matched) =
+            match_diamond(&function, &function.blocks[0]).expect("should match");
         assert_eq!(prefix.len(), 1);
         assert_eq!(matched.result, val(20));
         assert_eq!(
             matched.pattern,
             DifferencePattern::WrappedAbs {
                 value: val(1),
-                scalar_type: ty,
+                scalar_type: integer_type,
             }
         );
     }

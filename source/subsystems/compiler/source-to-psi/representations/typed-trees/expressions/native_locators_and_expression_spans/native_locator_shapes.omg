@@ -45,18 +45,19 @@ public machine validate_named_width_parameters(
     let outcome: WidthSymbolsResult = match param_len == 3u64 {
         false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 },
         true -> {
-            let first_param: WidthParam = params[0u64];
-            let second_param: WidthParam = params[1u64];
-            let p2: WidthParam = params[2u64];
-            let ok0: bool8 = first_param.is_const_u64 && first_param.name_tag == expected_name0;
-            let ok1: bool8 = second_param.is_const_u64 && second_param.name_tag == expected_name1;
-            let ok2: bool8 = p2.is_const_u64 && p2.name_tag == expected_name2;
+            let first_width_parameter: WidthParam = params[0u64];
+            let second_width_parameter: WidthParam = params[1u64];
+            let third_width_parameter: WidthParam = params[2u64];
+            let ok0: bool8 = first_width_parameter.is_const_u64 && first_width_parameter.name_tag == expected_name0;
+            let ok1: bool8 = second_width_parameter.is_const_u64 && second_width_parameter.name_tag == expected_name1;
+            let ok2: bool8 = third_width_parameter.is_const_u64 && third_width_parameter.name_tag == expected_name2;
             match ok0 && ok1 && ok2 {
-                true -> WidthSymbolsResult {
+                true ->
+                    WidthSymbolsResult {
                         valid: true,
-                        w0: first_param.symbol,
-                        w1: second_param.symbol,
-                        w2: p2.symbol
+                        w0: first_width_parameter.symbol,
+                        w1: second_width_parameter.symbol,
+                        w2: third_width_parameter.symbol
                     },
                 false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 }
             }
@@ -110,8 +111,8 @@ machine check_bytes_u16(
     let outcome: bool8 = match start <= 1000000u64 && start + 1u64 < fields.length {
         false -> false,
         true -> {
-            let f1: FieldSpec = fields[start + 1u64];
-            check_fixed_bytes_field(fields[start], name0, width0) && f1.name_tag == name1 && f1.is_u16
+            let field_specification: FieldSpec = fields[start + 1u64];
+            check_fixed_bytes_field(fields[start], name0, width0) && field_specification.name_tag == name1 && field_specification.is_u16
         }
     };
     outcome
@@ -129,12 +130,9 @@ machine check_u16_2_bytes(
     let outcome: bool8 = match start <= 1000000u64 && start + 2u64 < fields.length {
         false -> false,
         true -> {
-            let f0: FieldSpec = fields[start];
-            f0.name_tag == name0 && f0.is_u16 && check_fixed_bytes_field(fields[start + 1u64], name1, width1) && check_fixed_bytes_field(
-                fields[start + 2u64],
-                name2,
-                width2
-            )
+            let field_specification: FieldSpec = fields[start];
+            field_specification.name_tag == name0 && field_specification.is_u16 && check_fixed_bytes_field(fields[start + 1u64], name1, width1)
+                && check_fixed_bytes_field(fields[start + 2u64], name2, width2)
         }
     };
     outcome
@@ -181,31 +179,31 @@ public machine validate_dll_import_shape(
     let outcome: bool8 = match variant_len == 5u64 {
         false -> false,
         true -> {
-            let first_value: VariantSpec = variants[0u64];
-            let second_value: VariantSpec = variants[1u64];
+            let first_variant_specification: VariantSpec = variants[0u64];
+            let second_variant_specification: VariantSpec = variants[1u64];
             let third_value: VariantSpec = variants[2u64];
-            let v3: VariantSpec = variants[3u64];
-            let v4: VariantSpec = variants[4u64];
-            let names_ok: bool8 = first_value.name_tag == 100u64 && first_value.field_len == 2u64 && second_value.name_tag == 101u64 && second_value.field_len == 2u64
-                && third_value.name_tag == 102u64 && third_value.field_len == 3u64 && v3.name_tag == 103u64 && v3.field_len == 2u64 && v4.name_tag == 104u64
-                && v4.field_len == 2u64;
+            let fourth_variant_specification: VariantSpec = variants[3u64];
+            let fifth_variant_specification: VariantSpec = variants[4u64];
+            let names_ok: bool8 = first_variant_specification.name_tag == 100u64 && first_variant_specification.field_len == 2u64 && second_variant_specification.name_tag == 101u64
+                && second_variant_specification.field_len == 2u64 && third_value.name_tag == 102u64 && third_value.field_len == 3u64 && fourth_variant_specification.name_tag == 103u64
+                && fourth_variant_specification.field_len == 2u64 && fifth_variant_specification.name_tag == 104u64 && fifth_variant_specification.field_len == 2u64;
             match names_ok {
                 false -> false,
                 true ->
-                    check_2_bytes(fields, first_value.field_start, 200u64, w0, 201u64, w1) && check_bytes_u16(
+                    check_2_bytes(fields, first_variant_specification.field_start, 200u64, w0, 201u64, w1) && check_bytes_u16(
                         fields,
-                        second_value.field_start,
+                        second_variant_specification.field_start,
                         200u64,
                         w0,
                         202u64
                     ) && check_3_bytes(fields, third_value.field_start, 203u64, w0, 204u64, w1, 205u64, w2) && check_2_bytes(
                         fields,
-                        v3.field_start,
+                        fourth_variant_specification.field_start,
                         206u64,
                         w0,
                         204u64,
                         w1
-                    ) && check_2_bytes(fields, v4.field_start, 207u64, w0, 208u64, w1)
+                    ) && check_2_bytes(fields, fifth_variant_specification.field_start, 207u64, w0, 208u64, w1)
             }
         }
     };
@@ -231,20 +229,20 @@ public machine validate_foreign_export_shape(
     let outcome: bool8 = match variant_len == 5u64 {
         false -> false,
         true -> {
-            let first_value: VariantSpec = variants[0u64];
-            let second_value: VariantSpec = variants[1u64];
+            let first_variant_specification: VariantSpec = variants[0u64];
+            let second_variant_specification: VariantSpec = variants[1u64];
             let third_value: VariantSpec = variants[2u64];
-            let v3: VariantSpec = variants[3u64];
-            let v4: VariantSpec = variants[4u64];
-            let names_ok: bool8 = first_value.name_tag == 100u64 && first_value.field_len == 2u64 && second_value.name_tag == 101u64 && second_value.field_len == 3u64
-                && third_value.name_tag == 102u64 && third_value.field_len == 3u64 && v3.name_tag == 105u64 && v3.field_len == 2u64 && v4.name_tag == 106u64
-                && v4.field_len == 1u64;
+            let fourth_variant_specification: VariantSpec = variants[3u64];
+            let fifth_variant_specification: VariantSpec = variants[4u64];
+            let names_ok: bool8 = first_variant_specification.name_tag == 100u64 && first_variant_specification.field_len == 2u64 && second_variant_specification.name_tag == 101u64
+                && second_variant_specification.field_len == 3u64 && third_value.name_tag == 102u64 && third_value.field_len == 3u64 && fourth_variant_specification.name_tag == 105u64
+                && fourth_variant_specification.field_len == 2u64 && fifth_variant_specification.name_tag == 106u64 && fifth_variant_specification.field_len == 1u64;
             match names_ok {
                 false -> false,
                 true ->
-                    check_2_bytes(fields, first_value.field_start, 201u64, w0, 209u64, w2) && check_u16_2_bytes(
+                    check_2_bytes(fields, first_variant_specification.field_start, 201u64, w0, 209u64, w2) && check_u16_2_bytes(
                         fields,
-                        second_value.field_start,
+                        second_variant_specification.field_start,
                         202u64,
                         201u64,
                         w0,
@@ -252,12 +250,12 @@ public machine validate_foreign_export_shape(
                         w2
                     ) && check_3_bytes(fields, third_value.field_start, 204u64, w0, 205u64, w1, 209u64, w2) && check_2_bytes(
                         fields,
-                        v3.field_start,
+                        fourth_variant_specification.field_start,
                         204u64,
                         w0,
                         209u64,
                         w2
-                    ) && check_1_bytes(fields, v4.field_start, 208u64, w0)
+                    ) && check_1_bytes(fields, fifth_variant_specification.field_start, 208u64, w0)
             }
         }
     };
@@ -276,10 +274,11 @@ public machine validate_function_field_binding_shape(
     let outcome: bool8 = match is_public && is_checked_shape && !has_generic_instance && field_len == 2u64 {
         false -> false,
         true -> {
-            let f0: FunctionFieldBindingField = fields[0u64];
-            let f1: FunctionFieldBindingField = fields[1u64];
+            let first_function_field_binding_field: FunctionFieldBindingField = fields[0u64];
+            let second_function_field_binding_field: FunctionFieldBindingField = fields[1u64];
             // f0: table: ParameterInfo (role 1), f1: field: FieldInfo (role 2), both non-erased
-            f0.name_tag == 300u64 && !f0.is_erased && f0.reflection_role == 1u64 && f1.name_tag == 301u64 && !f1.is_erased && f1.reflection_role == 2u64
+            first_function_field_binding_field.name_tag == 300u64 && !first_function_field_binding_field.is_erased && first_function_field_binding_field.reflection_role == 1u64
+                && second_function_field_binding_field.name_tag == 301u64 && !second_function_field_binding_field.is_erased && second_function_field_binding_field.reflection_role == 2u64
         }
     };
     outcome

@@ -371,14 +371,14 @@ public machine decode_transform_content_payload_count(
 public machine encode_block_header(
     buffer: @mutable [u8],
     offset: u64,
-    hdr: BlockHeader
+    block_header: BlockHeader
 ) -> WireCursor {
-    let outcome: WireCursor = match hdr.block_id == 0 {
+    let outcome: WireCursor = match block_header.block_id == 0 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let id: WireCursor = write_u64_le(buffer, offset, hdr.block_id);
+            let id: WireCursor = write_u64_le(buffer, offset, block_header.block_id);
             match id.code == OK {
-                true -> write_u32_le(buffer, id.offset, hdr.param_count),
+                true -> write_u32_le(buffer, id.offset, block_header.param_count),
                 false -> id
             }
         }
@@ -428,9 +428,9 @@ machine write_path_qualifications(
     buffer: @mutable [u8],
     items: @[PathQualificationWire]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
-    transition s0 == |codec|::CODEC_OK {
-        false -> s0,
+    let items_length_write_status: u8 = |decl_wire|::write_len(writer, buffer, items.length);
+    transition items_length_write_status == |codec|::CODEC_OK {
+        false -> items_length_write_status,
         true -> write_loop(writer, buffer, items, 0u64)
     }
 
@@ -467,9 +467,9 @@ machine write_qualification_establishments(
     buffer: @mutable [u8],
     items: @[QualificationEstablishmentWire]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
-    transition s0 == |codec|::CODEC_OK {
-        false -> s0,
+    let items_length_write_status: u8 = |decl_wire|::write_len(writer, buffer, items.length);
+    transition items_length_write_status == |codec|::CODEC_OK {
+        false -> items_length_write_status,
         true -> write_loop(writer, buffer, items, 0u64)
     }
 
@@ -506,9 +506,9 @@ machine write_claim_bindings(
     buffer: @mutable [u8],
     items: @[ClaimBindingWire]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
-    transition s0 == |codec|::CODEC_OK {
-        false -> s0,
+    let items_length_write_status: u8 = |decl_wire|::write_len(writer, buffer, items.length);
+    transition items_length_write_status == |codec|::CODEC_OK {
+        false -> items_length_write_status,
         true -> write_loop(writer, buffer, items, 0u64)
     }
 
@@ -545,50 +545,53 @@ machine write_claim_bindings(
 public machine encode_block_structural_param(
     buffer: @mutable [u8],
     offset: u64,
-    param: BlockStructuralParamHeader,
+    parameter: BlockStructuralParamHeader,
     qualifications: @[u64],
     projected_qualifications: @[PathQualificationWire],
     additional_input_qualifications: @[PathQualificationWire]
 ) -> WireCursor {
     let outcome: WireCursor = match {
-        param.place_id == 0u64 || param.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-        |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        parameter.place_id == 0u64 || parameter.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        |tags|::decode_multiplicity_tag(parameter.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        |tags|::decode_structural_access_tag(parameter.access).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         offset > buffer.length || buffer.length - offset < 34u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_id(@mutable writer, buffer, param.place_id);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u32(@mutable writer, buffer, param.position),
-                false -> s0
+            let place_id_write_status: u8 = |decl_wire|::write_id(@mutable writer, buffer, parameter.place_id);
+            let parameter_position_write_status: u8 = match place_id_write_status == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u32(@mutable writer, buffer, parameter.position),
+                false -> place_id_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable writer, buffer, param.structural_type),
-                false -> s1
+            let structural_type_write_status: u8 = match parameter_position_write_status == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_id(@mutable writer, buffer, parameter.structural_type),
+                false -> parameter_position_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable writer, buffer, param.multiplicity),
-                false -> s2
+            let multiplicity_write_status: u8 = match structural_type_write_status == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable writer, buffer, parameter.multiplicity),
+                false -> structural_type_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable writer, buffer, param.access),
-                false -> s3
+            let access_write_status: u8 = match multiplicity_write_status == |codec|::CODEC_OK {
+                true -> |decl_wire|::write_u8(@mutable writer, buffer, parameter.access),
+                false -> multiplicity_write_status
             };
-            let s5: u8 = match s4 == |codec|::CODEC_OK {
+            let qualifications_write_status: u8 = match access_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_ids(@mutable writer, buffer, qualifications),
-                false -> s4
+                false -> access_write_status
             };
-            let s6: u8 = match s5 == |codec|::CODEC_OK {
+            let projected_qualifications_write_status: u8 = match qualifications_write_status == |codec|::CODEC_OK {
                 true -> write_path_qualifications(@mutable writer, buffer, projected_qualifications),
-                false -> s5
+                false -> qualifications_write_status
             };
-            let s7: u8 = match s6 == |codec|::CODEC_OK {
+            let additional_input_qualifications_write_status: u8 = match projected_qualifications_write_status == |codec|::CODEC_OK {
                 true -> write_path_qualifications(@mutable writer, buffer, additional_input_qualifications),
-                false -> s6
+                false -> projected_qualifications_write_status
             };
-            match s7 == |codec|::CODEC_OK {
+            match additional_input_qualifications_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s7), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(additional_input_qualifications_write_status),
+                        offset: offset
+                    }
             }
         }
     };
@@ -613,38 +616,41 @@ public machine encode_structural_operation_result_payload(
         offset > buffer.length || buffer.length - offset < 37u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_id(@mutable writer, buffer, header.place_id);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let place_id_write_status: u8 = |decl_wire|::write_id(@mutable writer, buffer, header.place_id);
+            let structural_type_write_status: u8 = match place_id_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_id(@mutable writer, buffer, header.structural_type),
-                false -> s0
+                false -> place_id_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let multiplicity_write_status: u8 = match structural_type_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_u8(@mutable writer, buffer, header.multiplicity),
-                false -> s1
+                false -> structural_type_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let qualifications_write_status: u8 = match multiplicity_write_status == |codec|::CODEC_OK {
                 true -> |decl_wire|::write_ids(@mutable writer, buffer, qualifications),
-                false -> s2
+                false -> multiplicity_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let projected_qualifications_write_status: u8 = match qualifications_write_status == |codec|::CODEC_OK {
                 true -> write_path_qualifications(@mutable writer, buffer, projected_qualifications),
-                false -> s3
+                false -> qualifications_write_status
             };
-            let s5: u8 = match s4 == |codec|::CODEC_OK {
+            let additional_input_qualifications_write_status: u8 = match projected_qualifications_write_status == |codec|::CODEC_OK {
                 true -> write_path_qualifications(@mutable writer, buffer, additional_input_qualifications),
-                false -> s4
+                false -> projected_qualifications_write_status
             };
-            let s6: u8 = match s5 == |codec|::CODEC_OK {
+            let establishments_write_status: u8 = match additional_input_qualifications_write_status == |codec|::CODEC_OK {
                 true -> write_qualification_establishments(@mutable writer, buffer, establishments),
-                false -> s5
+                false -> additional_input_qualifications_write_status
             };
-            let s7: u8 = match s6 == |codec|::CODEC_OK {
+            let claims_write_status: u8 = match establishments_write_status == |codec|::CODEC_OK {
                 true -> write_claim_bindings(@mutable writer, buffer, claims),
-                false -> s6
+                false -> establishments_write_status
             };
-            match s7 == |codec|::CODEC_OK {
+            match claims_write_status == |codec|::CODEC_OK {
                 true -> WireCursor { code: OK, offset: writer.offset },
-                false -> WireCursor { code: codec_status_to_error(s7), offset: offset }
+                false -> WireCursor {
+                        code: codec_status_to_error(claims_write_status),
+                        offset: offset
+                    }
             }
         }
     };

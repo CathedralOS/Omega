@@ -330,12 +330,12 @@ public machine reader_u8(
 ) -> ReadU8Result
     reaches none
 {
-    let sp: ReadSpanResult = reader_take(reader, input, 1u64);
-    let outcome: ReadU8Result = match sp.status != REC_OK {
-        true -> ReadU8Result { status: sp.status, value: 0u8 },
+    let read_span_result: ReadSpanResult = reader_take(reader, input, 1u64);
+    let outcome: ReadU8Result = match read_span_result.status != REC_OK {
+        true -> ReadU8Result { status: read_span_result.status, value: 0u8 },
         false ->
-            match sp.start < input.length {
-                true -> ReadU8Result { status: REC_OK, value: input[sp.start] },
+            match read_span_result.start < input.length {
+                true -> ReadU8Result { status: REC_OK, value: input[read_span_result.start] },
                 false -> ReadU8Result { status: REC_ERR_UNEXPECTED_END, value: 0u8 }
             }
     };
@@ -375,14 +375,14 @@ public machine reader_u16(
 ) -> ReadU16Result
     reaches none
 {
-    let sp: ReadSpanResult = reader_take(reader, input, 2u64);
-    let outcome: ReadU16Result = match sp.status != REC_OK {
-        true -> ReadU16Result { status: sp.status, value: 0u16 },
+    let read_span_result: ReadSpanResult = reader_take(reader, input, 2u64);
+    let outcome: ReadU16Result = match read_span_result.status != REC_OK {
+        true -> ReadU16Result { status: read_span_result.status, value: 0u16 },
         false ->
-            match sp.start <= input.length && 2u64 <= input.length - sp.start {
+            match read_span_result.start <= input.length && 2u64 <= input.length - read_span_result.start {
                 true -> ReadU16Result {
                         status: REC_OK,
-                        value: read_u16_le_win(@input[sp.start..sp.start + 2u64])
+                        value: read_u16_le_win(@input[read_span_result.start..read_span_result.start + 2u64])
                     },
                 false -> ReadU16Result { status: REC_ERR_UNEXPECTED_END, value: 0u16 }
             }
@@ -396,14 +396,14 @@ public machine reader_u32(
 ) -> ReadU32Result
     reaches none
 {
-    let sp: ReadSpanResult = reader_take(reader, input, 4u64);
-    let outcome: ReadU32Result = match sp.status != REC_OK {
-        true -> ReadU32Result { status: sp.status, value: 0u32 },
+    let read_span_result: ReadSpanResult = reader_take(reader, input, 4u64);
+    let outcome: ReadU32Result = match read_span_result.status != REC_OK {
+        true -> ReadU32Result { status: read_span_result.status, value: 0u32 },
         false ->
-            match sp.start <= input.length && 4u64 <= input.length - sp.start {
+            match read_span_result.start <= input.length && 4u64 <= input.length - read_span_result.start {
                 true -> ReadU32Result {
                         status: REC_OK,
-                        value: read_u32_le_win(@input[sp.start..sp.start + 4u64])
+                        value: read_u32_le_win(@input[read_span_result.start..read_span_result.start + 4u64])
                     },
                 false -> ReadU32Result { status: REC_ERR_UNEXPECTED_END, value: 0u32 }
             }
@@ -417,14 +417,14 @@ public machine reader_u64(
 ) -> ReadU64Result
     reaches none
 {
-    let sp: ReadSpanResult = reader_take(reader, input, 8u64);
-    let outcome: ReadU64Result = match sp.status != REC_OK {
-        true -> ReadU64Result { status: sp.status, value: 0u64 },
+    let read_span_result: ReadSpanResult = reader_take(reader, input, 8u64);
+    let outcome: ReadU64Result = match read_span_result.status != REC_OK {
+        true -> ReadU64Result { status: read_span_result.status, value: 0u64 },
         false ->
-            match sp.start <= input.length && 8u64 <= input.length - sp.start {
+            match read_span_result.start <= input.length && 8u64 <= input.length - read_span_result.start {
                 true -> ReadU64Result {
                         status: REC_OK,
-                        value: read_u64_le_win(@input[sp.start..sp.start + 8u64])
+                        value: read_u64_le_win(@input[read_span_result.start..read_span_result.start + 8u64])
                     },
                 false -> ReadU64Result { status: REC_ERR_UNEXPECTED_END, value: 0u64 }
             }
@@ -458,14 +458,14 @@ public machine reader_digest(
     reaches none
 {
     mutable out: [u8; 32];
-    let sp: ReadSpanResult = reader_take(reader, input, 32u64);
-    let outcome: ReadDigestResult = match sp.status != REC_OK {
-        true -> ReadDigestResult { status: sp.status, digest: out },
+    let read_span_result: ReadSpanResult = reader_take(reader, input, 32u64);
+    let outcome: ReadDigestResult = match read_span_result.status != REC_OK {
+        true -> ReadDigestResult { status: read_span_result.status, digest: out },
         false ->
-            match sp.start <= input.length && 32u64 <= input.length - sp.start {
+            match read_span_result.start <= input.length && 32u64 <= input.length - read_span_result.start {
                 false -> ReadDigestResult { status: REC_ERR_UNEXPECTED_END, digest: out },
                 true -> {
-                    copy32(@input[sp.start..sp.start + 32u64], @mutable out[0u64..32u64], 0u64);
+                    copy32(@input[read_span_result.start..read_span_result.start + 32u64], @mutable out[0u64..32u64], 0u64);
                     ReadDigestResult { status: REC_OK, digest: out }
                 }
             }
@@ -528,14 +528,14 @@ public machine reader_literal(
 ) -> u8
     reaches none
 {
-    let sp: ReadSpanResult = reader_take(reader, input, expected.length);
-    let outcome: u8 = match sp.status != REC_OK {
-        true -> sp.status,
+    let read_span_result: ReadSpanResult = reader_take(reader, input, expected.length);
+    let outcome: u8 = match read_span_result.status != REC_OK {
+        true -> read_span_result.status,
         false ->
-            match sp.start <= input.length && sp.len <= input.length - sp.start {
+            match read_span_result.start <= input.length && read_span_result.len <= input.length - read_span_result.start {
                 false -> REC_ERR_UNEXPECTED_END,
                 true ->
-                    match bytes_eq(@input[sp.start..sp.start + sp.len], expected) {
+                    match bytes_eq(@input[read_span_result.start..read_span_result.start + read_span_result.len], expected) {
                         true -> REC_OK,
                         false -> REC_ERR_UNSUPPORTED_VERSION
                     }
@@ -699,21 +699,21 @@ public machine reader_bytes(
 ) -> ReadSpanResult
     reaches none
 {
-    let len_res: ReadU64Result = reader_u64(reader, input);
-    let outcome: ReadSpanResult = match len_res.status != REC_OK {
-        true -> ReadSpanResult { status: len_res.status, start: 0u64, len: 0u64 },
+    let length_result: ReadU64Result = reader_u64(reader, input);
+    let outcome: ReadSpanResult = match length_result.status != REC_OK {
+        true -> ReadSpanResult { status: length_result.status, start: 0u64, len: 0u64 },
         false ->
-            match len_res.value > reader.limits.maximum_field_bytes {
+            match length_result.value > reader.limits.maximum_field_bytes {
                 true -> ReadSpanResult { status: REC_ERR_FIELD_TOO_LARGE, start: 0u64, len: 0u64 },
                 false -> {
-                    let sp: ReadSpanResult = reader_take(reader, input, len_res.value);
-                    match sp.status != REC_OK {
-                        true -> sp,
+                    let read_span_result: ReadSpanResult = reader_take(reader, input, length_result.value);
+                    match read_span_result.status != REC_OK {
+                        true -> read_span_result,
                         false -> {
-                            let alloc_status: u8 = reader_charge_owned(reader, sp.len);
+                            let alloc_status: u8 = reader_charge_owned(reader, read_span_result.len);
                             match alloc_status != REC_OK {
                                 true -> ReadSpanResult { status: alloc_status, start: 0u64, len: 0u64 },
-                                false -> sp
+                                false -> read_span_result
                             }
                         }
                     }
@@ -730,27 +730,27 @@ public machine reader_utf8_string(
 ) -> ReadSpanResult
     reaches none
 {
-    let len_res: ReadU64Result = reader_u64(reader, input);
-    let outcome: ReadSpanResult = match len_res.status != REC_OK {
-        true -> ReadSpanResult { status: len_res.status, start: 0u64, len: 0u64 },
+    let length_result: ReadU64Result = reader_u64(reader, input);
+    let outcome: ReadSpanResult = match length_result.status != REC_OK {
+        true -> ReadSpanResult { status: length_result.status, start: 0u64, len: 0u64 },
         false ->
-            match len_res.value > reader.limits.maximum_field_bytes {
+            match length_result.value > reader.limits.maximum_field_bytes {
                 true -> ReadSpanResult { status: REC_ERR_FIELD_TOO_LARGE, start: 0u64, len: 0u64 },
                 false -> {
-                    let sp: ReadSpanResult = reader_take(reader, input, len_res.value);
-                    match sp.status != REC_OK {
-                        true -> sp,
+                    let read_span_result: ReadSpanResult = reader_take(reader, input, length_result.value);
+                    match read_span_result.status != REC_OK {
+                        true -> read_span_result,
                         false ->
-                            match sp.start <= input.length && sp.len <= input.length - sp.start {
+                            match read_span_result.start <= input.length && read_span_result.len <= input.length - read_span_result.start {
                                 false -> ReadSpanResult { status: REC_ERR_UNEXPECTED_END, start: 0u64, len: 0u64 },
                                 true ->
-                                    match is_valid_utf8(@input[sp.start..sp.start + sp.len]) {
+                                    match is_valid_utf8(@input[read_span_result.start..read_span_result.start + read_span_result.len]) {
                                         false -> ReadSpanResult { status: REC_ERR_INVALID_UTF8, start: 0u64, len: 0u64 },
                                         true -> {
-                                            let alloc_status: u8 = reader_charge_owned(reader, sp.len);
+                                            let alloc_status: u8 = reader_charge_owned(reader, read_span_result.len);
                                             match alloc_status != REC_OK {
                                                 true -> ReadSpanResult { status: alloc_status, start: 0u64, len: 0u64 },
-                                                false -> sp
+                                                false -> read_span_result
                                             }
                                         }
                                     }
@@ -786,17 +786,17 @@ machine checked_mul_u64(
                 match overflow_add {
                     true -> ReadU64Result { status: REC_ERR_LENGTH_OVERFLOW, value: 0u64 },
                     false -> {
-                        let next_acc: u64 = match odd {
+                        let next_accumulator: u64 = match odd {
                             true -> accumulator + first_value,
                             false -> accumulator
                         };
                         let next_y: u64 = second_value >> 1u64;
                         match next_y == 0u64 {
-                            true -> ReadU64Result { status: REC_OK, value: next_acc },
+                            true -> ReadU64Result { status: REC_OK, value: next_accumulator },
                             false ->
                                 match first_value > 9223372036854775807u64 {
                                     true -> ReadU64Result { status: REC_ERR_LENGTH_OVERFLOW, value: 0u64 },
-                                    false -> step(first_value << 1u64, next_y, next_acc, rem_bits - 1u64)
+                                    false -> step(first_value << 1u64, next_y, next_accumulator, rem_bits - 1u64)
                                 }
                         }
                     }
@@ -815,11 +815,11 @@ public machine reader_sequence_begin(
 ) -> ReadU64Result
     reaches none
 {
-    let cnt_res: ReadU64Result = reader_u64(reader, input);
-    let outcome: ReadU64Result = match cnt_res.status != REC_OK {
-        true -> cnt_res,
+    let count_result: ReadU64Result = reader_u64(reader, input);
+    let outcome: ReadU64Result = match count_result.status != REC_OK {
+        true -> count_result,
         false -> {
-            let count: u64 = cnt_res.value;
+            let count: u64 = count_result.value;
             let elem_status: u8 = reader_charge_elements(reader, count);
             match elem_status != REC_OK {
                 true -> ReadU64Result { status: elem_status, value: 0u64 },
@@ -832,11 +832,11 @@ public machine reader_sequence_begin(
                     match minimum_encoded_bytes == 0u64 || count > remaining / minimum_encoded_bytes {
                         true -> ReadU64Result { status: REC_ERR_UNEXPECTED_END, value: 0u64 },
                         false -> {
-                            let owned_res: ReadU64Result = checked_mul_u64(count, elem_owned_bytes);
-                            match owned_res.status != REC_OK {
-                                true -> owned_res,
+                            let owned_result: ReadU64Result = checked_mul_u64(count, elem_owned_bytes);
+                            match owned_result.status != REC_OK {
+                                true -> owned_result,
                                 false -> {
-                                    let alloc_status: u8 = reader_charge_owned(reader, owned_res.value);
+                                    let alloc_status: u8 = reader_charge_owned(reader, owned_result.value);
                                     match alloc_status != REC_OK {
                                         true -> ReadU64Result { status: alloc_status, value: 0u64 },
                                         false -> ReadU64Result { status: REC_OK, value: count }
@@ -882,14 +882,14 @@ public machine decode_numeric_type(
     reaches none
 {
     let empty: CompilerNumericType = CompilerNumericType { kind: 0u8, is_signed: false, width: 0u64 };
-    let sp: ReadSpanResult = reader_take(reader, input, 10u64);
-    let outcome: ReadNumericTypeResult = match sp.status != REC_OK {
-        true -> ReadNumericTypeResult { status: sp.status, numeric: empty },
+    let read_span_result: ReadSpanResult = reader_take(reader, input, 10u64);
+    let outcome: ReadNumericTypeResult = match read_span_result.status != REC_OK {
+        true -> ReadNumericTypeResult { status: read_span_result.status, numeric: empty },
         false ->
-            match sp.start <= input.length && 10u64 <= input.length - sp.start {
+            match read_span_result.start <= input.length && 10u64 <= input.length - read_span_result.start {
                 false -> ReadNumericTypeResult { status: REC_ERR_UNEXPECTED_END, numeric: empty },
                 true -> {
-                    let win: @[u8] = @input[sp.start..sp.start + 10u64];
+                    let win: @[u8] = @input[read_span_result.start..read_span_result.start + 10u64];
                     let key: u8 = win[0u64];
                     match key == NUMERIC_INTEGER {
                         true -> {
@@ -979,14 +979,14 @@ machine decode_bounded_opcode_intrinsic(
 {
     mutable execution: IntrinsicExecution = empty_intrinsic();
     execution.tag = tag;
-    let opcode_res: ReadU8Result = reader_u8(reader, input);
-    let outcome: ReadIntrinsicResult = match opcode_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+    let opcode_result: ReadU8Result = reader_u8(reader, input);
+    let outcome: ReadIntrinsicResult = match opcode_result.status != REC_OK {
+        true -> ReadIntrinsicResult { status: opcode_result.status, execution: execution },
         false ->
-            match opcode_res.value <= max_opcode {
+            match opcode_result.value <= max_opcode {
                 false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                 true -> {
-                    execution.op_code = opcode_res.value;
+                    execution.op_code = opcode_result.value;
                     ReadIntrinsicResult { status: REC_OK, execution: execution }
                 }
             }
@@ -1003,24 +1003,24 @@ machine decode_float_conversion_intrinsic(
 {
     mutable execution: IntrinsicExecution = empty_intrinsic();
     execution.tag = tag;
-    let source_res: ReadNumericTypeResult = decode_numeric_type(reader, input);
-    let outcome: ReadIntrinsicResult = match source_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: source_res.status, execution: execution },
+    let source_result: ReadNumericTypeResult = decode_numeric_type(reader, input);
+    let outcome: ReadIntrinsicResult = match source_result.status != REC_OK {
+        true -> ReadIntrinsicResult { status: source_result.status, execution: execution },
         false -> {
-            let target_res: ReadNumericTypeResult = decode_numeric_type(reader, input);
-            match target_res.status != REC_OK {
-                true -> ReadIntrinsicResult { status: target_res.status, execution: execution },
+            let target_result: ReadNumericTypeResult = decode_numeric_type(reader, input);
+            match target_result.status != REC_OK {
+                true -> ReadIntrinsicResult { status: target_result.status, execution: execution },
                 false -> {
-                    let domain_res: ReadU8Result = reader_u8(reader, input);
-                    match domain_res.status != REC_OK {
-                        true -> ReadIntrinsicResult { status: domain_res.status, execution: execution },
+                    let domain_result: ReadU8Result = reader_u8(reader, input);
+                    match domain_result.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: domain_result.status, execution: execution },
                         false ->
-                            match domain_res.value <= ARITH_TRAPPING {
+                            match domain_result.value <= ARITH_TRAPPING {
                                 false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                 true -> {
-                                    execution.source_numeric = source_res.numeric;
-                                    execution.target_numeric = target_res.numeric;
-                                    execution.arith_domain = domain_res.value;
+                                    execution.source_numeric = source_result.numeric;
+                                    execution.target_numeric = target_result.numeric;
+                                    execution.arith_domain = domain_result.value;
                                     ReadIntrinsicResult { status: REC_OK, execution: execution }
                                 }
                             }
@@ -1041,22 +1041,22 @@ machine decode_float_binary_intrinsic(
 {
     mutable execution: IntrinsicExecution = empty_intrinsic();
     execution.tag = tag;
-    let opcode_res: ReadU8Result = reader_u8(reader, input);
-    let outcome: ReadIntrinsicResult = match opcode_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+    let opcode_result: ReadU8Result = reader_u8(reader, input);
+    let outcome: ReadIntrinsicResult = match opcode_result.status != REC_OK {
+        true -> ReadIntrinsicResult { status: opcode_result.status, execution: execution },
         false ->
-            match opcode_res.value <= 9u8 {
+            match opcode_result.value <= 9u8 {
                 false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                 true -> {
-                    let format_res: ReadU8Result = reader_u8(reader, input);
-                    match format_res.status != REC_OK {
-                        true -> ReadIntrinsicResult { status: format_res.status, execution: execution },
+                    let format_result: ReadU8Result = reader_u8(reader, input);
+                    match format_result.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: format_result.status, execution: execution },
                         false ->
-                            match format_res.value <= FLOAT_FMT_F64 {
+                            match format_result.value <= FLOAT_FMT_F64 {
                                 false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                 true -> {
-                                    execution.op_code = opcode_res.value;
-                                    execution.float_format = format_res.value;
+                                    execution.op_code = opcode_result.value;
+                                    execution.float_format = format_result.value;
                                     ReadIntrinsicResult { status: REC_OK, execution: execution }
                                 }
                             }
@@ -1076,22 +1076,22 @@ machine decode_integer_comparison_intrinsic(
 {
     mutable execution: IntrinsicExecution = empty_intrinsic();
     execution.tag = tag;
-    let opcode_res: ReadU8Result = reader_u8(reader, input);
-    let outcome: ReadIntrinsicResult = match opcode_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+    let opcode_result: ReadU8Result = reader_u8(reader, input);
+    let outcome: ReadIntrinsicResult = match opcode_result.status != REC_OK {
+        true -> ReadIntrinsicResult { status: opcode_result.status, execution: execution },
         false ->
-            match opcode_res.value <= 5u8 {
+            match opcode_result.value <= 5u8 {
                 false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                 true -> {
-                    let numeric_res: ReadNumericTypeResult = decode_numeric_type(reader, input);
-                    match numeric_res.status != REC_OK {
-                        true -> ReadIntrinsicResult { status: numeric_res.status, execution: execution },
+                    let numeric_result: ReadNumericTypeResult = decode_numeric_type(reader, input);
+                    match numeric_result.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: numeric_result.status, execution: execution },
                         false ->
-                            match numeric_res.numeric.kind != NUMERIC_INTEGER {
+                            match numeric_result.numeric.kind != NUMERIC_INTEGER {
                                 true -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                 false -> {
-                                    execution.op_code = opcode_res.value;
-                                    execution.source_numeric = numeric_res.numeric;
+                                    execution.op_code = opcode_result.value;
+                                    execution.source_numeric = numeric_result.numeric;
                                     ReadIntrinsicResult { status: REC_OK, execution: execution }
                                 }
                             }
@@ -1111,29 +1111,29 @@ machine decode_accessor_scalar_access_intrinsic(
 {
     mutable execution: IntrinsicExecution = empty_intrinsic();
     execution.tag = tag;
-    let contract_res: ReadDigestResult = reader_digest(reader, input);
-    let outcome: ReadIntrinsicResult = match contract_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: contract_res.status, execution: execution },
+    let contract_result: ReadDigestResult = reader_digest(reader, input);
+    let outcome: ReadIntrinsicResult = match contract_result.status != REC_OK {
+        true -> ReadIntrinsicResult { status: contract_result.status, execution: execution },
         false -> {
-            let placement_res: ReadDigestResult = reader_digest(reader, input);
-            match placement_res.status != REC_OK {
-                true -> ReadIntrinsicResult { status: placement_res.status, execution: execution },
+            let placement_result: ReadDigestResult = reader_digest(reader, input);
+            match placement_result.status != REC_OK {
+                true -> ReadIntrinsicResult { status: placement_result.status, execution: execution },
                 false -> {
-                    let slot_res: ReadU32Result = reader_u32(reader, input);
-                    match slot_res.status != REC_OK {
-                        true -> ReadIntrinsicResult { status: slot_res.status, execution: execution },
+                    let slot_result: ReadU32Result = reader_u32(reader, input);
+                    match slot_result.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: slot_result.status, execution: execution },
                         false -> {
-                            let opcode_res: ReadU8Result = reader_u8(reader, input);
-                            match opcode_res.status != REC_OK {
-                                true -> ReadIntrinsicResult { status: opcode_res.status, execution: execution },
+                            let opcode_result: ReadU8Result = reader_u8(reader, input);
+                            match opcode_result.status != REC_OK {
+                                true -> ReadIntrinsicResult { status: opcode_result.status, execution: execution },
                                 false ->
-                                    match opcode_res.value <= 3u8 {
+                                    match opcode_result.value <= 3u8 {
                                         false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                         true -> {
-                                            execution.contract = contract_res.digest;
-                                            execution.placement_commitment = placement_res.digest;
-                                            execution.access_slot = slot_res.value;
-                                            execution.op_code = opcode_res.value;
+                                            execution.contract = contract_result.digest;
+                                            execution.placement_commitment = placement_result.digest;
+                                            execution.access_slot = slot_result.value;
+                                            execution.op_code = opcode_result.value;
                                             ReadIntrinsicResult { status: REC_OK, execution: execution }
                                         }
                                     }
@@ -1211,22 +1211,22 @@ public machine decode_intrinsic_execution(
     reaches none
 {
     mutable execution: IntrinsicExecution = empty_intrinsic();
-    let tag_res: ReadU8Result = reader_u8(reader, input);
-    let outcome: ReadIntrinsicResult = match tag_res.status != REC_OK {
-        true -> ReadIntrinsicResult { status: tag_res.status, execution: execution },
+    let tag_result: ReadU8Result = reader_u8(reader, input);
+    let outcome: ReadIntrinsicResult = match tag_result.status != REC_OK {
+        true -> ReadIntrinsicResult { status: tag_result.status, execution: execution },
         false -> {
-            let tag: u8 = tag_res.value;
+            let tag: u8 = tag_result.value;
             execution.tag = tag;
             match tag == INTRINSIC_BUILTIN_FUNCTION {
                 true -> {
-                    let ordinal_res: ReadU16Result = reader_u16(reader, input);
-                    match ordinal_res.status != REC_OK {
-                        true -> ReadIntrinsicResult { status: ordinal_res.status, execution: execution },
+                    let ordinal_result: ReadU16Result = reader_u16(reader, input);
+                    match ordinal_result.status != REC_OK {
+                        true -> ReadIntrinsicResult { status: ordinal_result.status, execution: execution },
                         false ->
-                            match ordinal_res.value < builtin_count {
+                            match ordinal_result.value < builtin_count {
                                 false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                 true -> {
-                                    execution.builtin_ordinal = ordinal_res.value;
+                                    execution.builtin_ordinal = ordinal_result.value;
                                     ReadIntrinsicResult { status: REC_OK, execution: execution }
                                 }
                             }
@@ -1235,14 +1235,14 @@ public machine decode_intrinsic_execution(
                 false ->
                     match tag == INTRINSIC_NAMED_FLOAT_NEGATION {
                         true -> {
-                            let format_res: ReadU8Result = reader_u8(reader, input);
-                            match format_res.status != REC_OK {
-                                true -> ReadIntrinsicResult { status: format_res.status, execution: execution },
+                            let format_result: ReadU8Result = reader_u8(reader, input);
+                            match format_result.status != REC_OK {
+                                true -> ReadIntrinsicResult { status: format_result.status, execution: execution },
                                 false ->
-                                    match format_res.value <= FLOAT_FMT_F64 {
+                                    match format_result.value <= FLOAT_FMT_F64 {
                                         false -> ReadIntrinsicResult { status: REC_ERR_INVALID_TAG, execution: execution },
                                         true -> {
-                                            execution.float_format = format_res.value;
+                                            execution.float_format = format_result.value;
                                             ReadIntrinsicResult { status: REC_OK, execution: execution }
                                         }
                                     }

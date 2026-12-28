@@ -1678,9 +1678,9 @@ machine read_task_frame_states(
                         match resident_status == |codec|::CODEC_OK {
                             false -> resident_status,
                             true -> {
-                                let crossing_args_status: u8 = read_task_crossing_arguments(position, input);
-                                match crossing_args_status == |codec|::CODEC_OK {
-                                    false -> crossing_args_status,
+                                let crossing_arguments_status: u8 = read_task_crossing_arguments(position, input);
+                                match crossing_arguments_status == |codec|::CODEC_OK {
+                                    false -> crossing_arguments_status,
                                     true -> scan_states(position, input, state_index + 1u64, state_count)
                                 }
                             }

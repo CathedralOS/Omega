@@ -138,11 +138,11 @@ pub(super) fn advance_apply_spine(
     let base_scope = inferred_types.is_base_scope(context);
     let mut non_base_scope: Option<InferenceScope> = None;
     while (state.next_arg as usize) < state.args_len as usize {
-        let arg_pos = start + state.next_arg as usize;
+        let argument_position = start + state.next_arg as usize;
         let (raw_domain, codomain) = if let Term::Pi { domain, codomain } = *arena.node(raw_type) {
             (domain, codomain)
         } else {
-            let applied = &spines.args[state.applied_base as usize..arg_pos];
+            let applied = &spines.args[state.applied_base as usize..argument_position];
             let flushed = if applied.is_empty() {
                 raw_type
             } else {
@@ -151,7 +151,7 @@ pub(super) fn advance_apply_spine(
             let head = weak_head_normalize(arena, context.signature(), flushed, budget)?;
             let Term::Pi { domain, codomain } = *arena.node(head) else {
                 let mut function = state.spine_root;
-                for _ in 0..(end - arg_pos) {
+                for _ in 0..(end - argument_position) {
                     if let Term::Apply {
                         function: inner, ..
                     } = *arena.node(function)
@@ -167,16 +167,16 @@ pub(super) fn advance_apply_spine(
                     actual_type: head,
                 });
             };
-            state.applied_base = arg_pos as u32;
+            state.applied_base = argument_position as u32;
             (domain, codomain)
         };
-        let applied = &spines.args[state.applied_base as usize..arg_pos];
+        let applied = &spines.args[state.applied_base as usize..argument_position];
         let expected_domain = if applied.is_empty() {
             raw_domain
         } else {
             instantiate(arena, raw_domain, applied)
         };
-        let argument = spines.args[arg_pos];
+        let argument = spines.args[argument_position];
         if matches!(arena.node(argument), Term::Pair { .. }) {
             pending.push(Pending::ApplySpinePair { state, codomain });
             return Ok(StepOutcome::Next(Operation::CheckFormed {
@@ -186,19 +186,20 @@ pub(super) fn advance_apply_spine(
             }));
         }
         if checked_env {
-            let known_arg_ty = if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
-                Some(ty)
-            } else {
-                let arg_scope = if base_scope {
-                    inferred_types.base_scope()
-                } else if arena.required_bindings(argument) == Some(0) {
-                    InferenceScope(0)
+            let known_argument_type =
+                if let Some(ty) = try_infer_trivial_leaf(arena, context, argument) {
+                    Some(ty)
                 } else {
-                    *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
+                    let arg_scope = if base_scope {
+                        inferred_types.base_scope()
+                    } else if arena.required_bindings(argument) == Some(0) {
+                        InferenceScope(0)
+                    } else {
+                        *non_base_scope.get_or_insert_with(|| inferred_types.scope(context))
+                    };
+                    inferred_types.get(arg_scope, argument)
                 };
-                inferred_types.get(arg_scope, argument)
-            };
-            if let Some(arg_ty) = known_arg_ty {
+            if let Some(arg_ty) = known_argument_type {
                 if arg_ty == expected_domain {
                     raw_type = codomain;
                     state.next_arg += 1;

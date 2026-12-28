@@ -88,13 +88,13 @@ machine find_counterpart_loop(
     index: u64,
     target_placement: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> CounterpartResult
     requires index <= entries.length
     terminates by entries.length - index
 {
     let outcome: CounterpartResult = match index >= entries.length {
-        true -> CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
+        true -> CounterpartResult { found: found_count == 1u64, entry_index: found_index },
         false ->
             match entries[index].placement_index == target_placement {
                 true ->
@@ -102,7 +102,7 @@ machine find_counterpart_loop(
                         true -> find_counterpart_loop(entries, index + 1u64, target_placement, 1u64, index),
                         false -> CounterpartResult { found: false, entry_index: 0u64 }
                     },
-                false -> find_counterpart_loop(entries, index + 1u64, target_placement, found_count, found_idx)
+                false -> find_counterpart_loop(entries, index + 1u64, target_placement, found_count, found_index)
             }
     };
     outcome
@@ -239,13 +239,13 @@ public machine validate_runtime_stack_bounds(
             || backing > 4294967296u64 || alignment < 16u64 || (alignment & (alignment - 1u64)) != 0u64 || (has_root_interval && root_start > root_end) {
         true -> invalid,
         false -> {
-            let end_addr: u64 = backing + words * 8u64;
+            let end_address: u64 = backing + words * 8u64;
             let disjoint_ok: bool8 = match has_root_interval {
-                true -> intervals_are_disjoint(backing, end_addr, root_start, root_end),
+                true -> intervals_are_disjoint(backing, end_address, root_start, root_end),
                 false -> true
             };
             let aligned_ok: bool8 = (top & (alignment - 1u64)) == 0u64;
-            let span_ok: bool8 = top >= backing && top <= end_addr && (top - backing) >= required_bytes;
+            let span_ok: bool8 = top >= backing && top <= end_address && (top - backing) >= required_bytes;
             match !disjoint_ok || !aligned_ok || !span_ok {
                 true -> invalid,
                 false ->

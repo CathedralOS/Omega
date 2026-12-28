@@ -165,17 +165,17 @@ public machine resolve_halves_extent(
     machine lookup_slot_size(
         sizes: @[HalvesSlotSize],
         slot_id: u32,
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= sizes.length
-        terminates by sizes.length - idx
+        requires index <= sizes.length
+        terminates by sizes.length - index
     {
-        let outcome: u32 = match idx >= sizes.length {
+        let outcome: u32 = match index >= sizes.length {
             true -> 0u32,
             false ->
-                match sizes[idx].slot_id == slot_id {
-                    true -> sizes[idx].byte_size,
-                    false -> lookup_slot_size(sizes, slot_id, idx + 1u64)
+                match sizes[index].slot_id == slot_id {
+                    true -> sizes[index].byte_size,
+                    false -> lookup_slot_size(sizes, slot_id, index + 1u64)
                 }
         };
         outcome
@@ -184,18 +184,18 @@ public machine resolve_halves_extent(
     machine resolve_ptr_extent(
         origins: @[HalvesPtrOrigin],
         sizes: @[HalvesSlotSize],
-        ptr_vreg: u32,
-        idx: u64
+        pointer_virtual_register: u32,
+        index: u64
     ) -> u32
-        requires idx <= origins.length
-        terminates by origins.length - idx
+        requires index <= origins.length
+        terminates by origins.length - index
     {
-        let outcome: u32 = match idx >= origins.length {
+        let outcome: u32 = match index >= origins.length {
             true -> 0u32,
             false -> {
-                let entry: HalvesPtrOrigin = origins[idx];
-                match entry.pointer_vreg == ptr_vreg {
-                    false -> resolve_ptr_extent(origins, sizes, ptr_vreg, idx + 1u64),
+                let entry: HalvesPtrOrigin = origins[index];
+                match entry.pointer_vreg == pointer_virtual_register {
+                    false -> resolve_ptr_extent(origins, sizes, pointer_virtual_register, index + 1u64),
                     true ->
                         match entry.has_local_slot && entry.offset == 0u32 {
                             true -> lookup_slot_size(sizes, entry.slot_id, 0u64),
@@ -265,19 +265,19 @@ public machine recognize_halves_transfer(
         first: HalvesLane,
         count: u64,
         read_count: u64,
-        pos: u64,
-        dest: HalvesBase,
+        position: u64,
+        destination: HalvesBase,
         loads: @[HalvesLane],
         slot_sizes: @[HalvesSlotSize],
-        ptr_origins: @[HalvesPtrOrigin],
+        pointer_origins: @[HalvesPtrOrigin],
         none: HalvesTransfer
     ) -> HalvesTransfer {
-        let dest_size: u32 = resolve_halves_extent(dest, slot_sizes, ptr_origins);
+        let destination_size: u32 = resolve_halves_extent(destination, slot_sizes, pointer_origins);
         let outcome: HalvesTransfer = match read_count == count {
             true -> {
-                let src_size: u32 = resolve_halves_extent(first.base, slot_sizes, ptr_origins);
-                let dest_ok: bool8 = dest_size == 0u32 || dest_size == 32u32;
-                match src_size == 64u32 && dest_ok {
+                let source_size: u32 = resolve_halves_extent(first.base, slot_sizes, pointer_origins);
+                let destination_ok: bool8 = destination_size == 0u32 || destination_size == 32u32;
+                match source_size == 64u32 && destination_ok {
                     true ->
                         HalvesTransfer {
                             recognized: true,
@@ -286,14 +286,14 @@ public machine recognize_halves_transfer(
                             first_offset: first.offset,
                             first_byte_width: first.byte_width,
                             high_base: HalvesBase { kind: HALVES_BASE_SLOT, id: 0u32 },
-                            dest_base: dest,
-                            length: pos +| 1u64
+                            dest_base: destination,
+                            length: position +| 1u64
                         },
                     false -> none
                 }
             },
             false ->
-                match first.offset == 0u32 && dest_size == 64u32 && count < loads.length {
+                match first.offset == 0u32 && destination_size == 64u32 && count < loads.length {
                     true ->
                         HalvesTransfer {
                             recognized: true,
@@ -302,8 +302,8 @@ public machine recognize_halves_transfer(
                             first_offset: first.offset,
                             first_byte_width: first.byte_width,
                             high_base: loads[count].base,
-                            dest_base: dest,
-                            length: pos +| 1u64
+                            dest_base: destination,
+                            length: position +| 1u64
                         },
                     false -> none
                 }
@@ -314,23 +314,23 @@ public machine recognize_halves_transfer(
     machine handle_load(
         rows: @[HalvesRow],
         slot_sizes: @[HalvesSlotSize],
-        ptr_origins: @[HalvesPtrOrigin],
+        pointer_origins: @[HalvesPtrOrigin],
         first: HalvesLane,
         count: u64,
         limit: u64,
         window_end: u64,
-        pos: u64,
+        position: u64,
         read_count: u64,
         written_count: u64,
-        has_dest: bool8,
-        dest: HalvesBase,
+        has_destination: bool8,
+        destination: HalvesBase,
         loads: @mutable [HalvesLane],
         load: HalvesLane,
         value_use_count: u32,
         none: HalvesTransfer
     ) -> HalvesTransfer
         requires window_end <= rows.length
-            && pos < window_end
+            && position < window_end
             && read_count < loads.length
             && count > 0u64
             && count <= 32u64
@@ -339,18 +339,33 @@ public machine recognize_halves_transfer(
     {
         let start_slot: u64 = (read_count / count) *| count;
         let same_base_ok: bool8 = read_count == start_slot || (start_slot < loads.length && halves_base_equal(load.base, loads[start_slot].base));
-        let half_base_off: u32 = match read_count < count {
+        let half_base_offset: u32 = match read_count < count {
             true -> first.offset,
             false -> 0u32
         };
-        let rem_idx: u64 = read_count % count;
-        let expected_off: u32 = half_base_off +| ((rem_idx as u32) *| (first.byte_width as u32));
-        let load_ok: bool8 = load.byte_width == first.byte_width && value_use_count == 1u32 && same_base_ok && load.offset == expected_off;
+        let index_within_half: u64 = read_count % count;
+        let expected_offset: u32 = half_base_offset +| ((index_within_half as u32) *| (first.byte_width as u32));
+        let load_ok: bool8 = load.byte_width == first.byte_width && value_use_count == 1u32 && same_base_ok && load.offset == expected_offset;
         let outcome: HalvesTransfer = match !load_ok {
             true -> none,
             false -> {
                 loads[read_count] = load;
-                scan(rows, slot_sizes, ptr_origins, first, count, limit, window_end, pos + 1u64, read_count + 1u64, written_count, has_dest, dest, loads, none)
+                scan(
+                    rows,
+                    slot_sizes,
+                    pointer_origins,
+                    first,
+                    count,
+                    limit,
+                    window_end,
+                    position + 1u64,
+                    read_count + 1u64,
+                    written_count,
+                    has_destination,
+                    destination,
+                    loads,
+                    none
+                )
             }
         };
         outcome
@@ -359,44 +374,59 @@ public machine recognize_halves_transfer(
     machine handle_store(
         rows: @[HalvesRow],
         slot_sizes: @[HalvesSlotSize],
-        ptr_origins: @[HalvesPtrOrigin],
+        pointer_origins: @[HalvesPtrOrigin],
         first: HalvesLane,
         count: u64,
         limit: u64,
         window_end: u64,
-        pos: u64,
+        position: u64,
         read_count: u64,
         written_count: u64,
-        has_dest: bool8,
-        dest: HalvesBase,
+        has_destination: bool8,
+        destination: HalvesBase,
         loads: @mutable [HalvesLane],
         store: HalvesLane,
         none: HalvesTransfer
     ) -> HalvesTransfer
-        requires window_end <= rows.length && pos < window_end && count > 0u64 && count <= 32u64 && limit <= loads.length && read_count <= limit
+        requires window_end <= rows.length && position < window_end && count > 0u64 && count <= 32u64 && limit <= loads.length && read_count <= limit
     {
         let read_full: bool8 = read_count == count || read_count == limit;
-        let expected_off: u32 = match written_count < 64u64 {
+        let expected_offset: u32 = match written_count < 64u64 {
             true -> (written_count as u32) *| (first.byte_width as u32),
             false -> 0u32
         };
-        let next_dest: HalvesBase = match has_dest {
-            true -> dest,
+        let next_destination: HalvesBase = match has_destination {
+            true -> destination,
             false -> store.base
         };
-        let val_ok: bool8 = written_count < 64u64 && written_count < read_count && written_count < loads.length && loads[written_count].value_vreg == store.value_vreg;
-        let store_ok: bool8 = read_full && store.byte_width == first.byte_width && store.offset == expected_off && val_ok && halves_base_equal(
+        let value_ok: bool8 = written_count < 64u64 && written_count < read_count && written_count < loads.length && loads[written_count].value_vreg == store.value_vreg;
+        let store_ok: bool8 = read_full && store.byte_width == first.byte_width && store.offset == expected_offset && value_ok && halves_base_equal(
             store.base,
-            next_dest
+            next_destination
         );
         let outcome: HalvesTransfer = match !store_ok {
             true -> none,
             false -> {
                 let next_written: u64 = written_count +| 1u64;
                 match next_written == read_count {
-                    true -> finish_transfer(first, count, read_count, pos, next_dest, @loads[..], slot_sizes, ptr_origins, none),
+                    true -> finish_transfer(first, count, read_count, position, next_destination, @loads[..], slot_sizes, pointer_origins, none),
                     false ->
-                        scan(rows, slot_sizes, ptr_origins, first, count, limit, window_end, pos + 1u64, read_count, next_written, true, next_dest, loads, none)
+                        scan(
+                            rows,
+                            slot_sizes,
+                            pointer_origins,
+                            first,
+                            count,
+                            limit,
+                            window_end,
+                            position + 1u64,
+                            read_count,
+                            next_written,
+                            true,
+                            next_destination,
+                            loads,
+                            none
+                        )
                 }
             }
         };
@@ -406,29 +436,44 @@ public machine recognize_halves_transfer(
     machine scan(
         rows: @[HalvesRow],
         slot_sizes: @[HalvesSlotSize],
-        ptr_origins: @[HalvesPtrOrigin],
+        pointer_origins: @[HalvesPtrOrigin],
         first: HalvesLane,
         count: u64,
         limit: u64,
         window_end: u64,
-        pos: u64,
+        position: u64,
         read_count: u64,
         written_count: u64,
-        has_dest: bool8,
-        dest: HalvesBase,
+        has_destination: bool8,
+        destination: HalvesBase,
         loads: @mutable [HalvesLane],
         none: HalvesTransfer
     ) -> HalvesTransfer
-        requires window_end <= rows.length && pos <= window_end && count > 0u64 && count <= 32u64 && limit <= loads.length && read_count <= limit
-        terminates by window_end - pos
+        requires window_end <= rows.length && position <= window_end && count > 0u64 && count <= 32u64 && limit <= loads.length && read_count <= limit
+        terminates by window_end - position
     {
-        let outcome: HalvesTransfer = match pos >= window_end {
+        let outcome: HalvesTransfer = match position >= window_end {
             true -> none,
             false -> {
-                let row: HalvesRow = rows[pos];
+                let row: HalvesRow = rows[position];
                 match row.row_kind == HALVES_ROW_FRAME_ADDR && !row.value_multi_def {
                     true ->
-                        scan(rows, slot_sizes, ptr_origins, first, count, limit, window_end, pos + 1u64, read_count, written_count, has_dest, dest, loads, none),
+                        scan(
+                            rows,
+                            slot_sizes,
+                            pointer_origins,
+                            first,
+                            count,
+                            limit,
+                            window_end,
+                            position + 1u64,
+                            read_count,
+                            written_count,
+                            has_destination,
+                            destination,
+                            loads,
+                            none
+                        ),
                     false -> {
                         let as_load: HalvesLane = classify_halves_lane(row, false);
                         match written_count == 0u64 && read_count < limit && as_load.valid {
@@ -436,16 +481,16 @@ public machine recognize_halves_transfer(
                                 handle_load(
                                     rows,
                                     slot_sizes,
-                                    ptr_origins,
+                                    pointer_origins,
                                     first,
                                     count,
                                     limit,
                                     window_end,
-                                    pos,
+                                    position,
                                     read_count,
                                     written_count,
-                                    has_dest,
-                                    dest,
+                                    has_destination,
+                                    destination,
                                     loads,
                                     as_load,
                                     row.value_use_count,
@@ -458,16 +503,16 @@ public machine recognize_halves_transfer(
                                         handle_store(
                                             rows,
                                             slot_sizes,
-                                            ptr_origins,
+                                            pointer_origins,
                                             first,
                                             count,
                                             limit,
                                             window_end,
-                                            pos,
+                                            position,
                                             read_count,
                                             written_count,
-                                            has_dest,
-                                            dest,
+                                            has_destination,
+                                            destination,
                                             loads,
                                             as_store,
                                             none

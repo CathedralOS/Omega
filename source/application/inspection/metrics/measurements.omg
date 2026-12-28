@@ -665,12 +665,12 @@ machine parse_decimal_scaled_loop(
     index: u64,
     seen_dot: bool8,
     seen_digit: bool8,
-    int_part: u64,
+    integer_part: u64,
     frac_part: u64,
     fractional_digits: u64
 ) -> ParsedU64
     requires index <= bytes.length
-    requires int_part <= 1000000000000u64
+    requires integer_part <= 1000000000000u64
     requires frac_part < DECIMAL_SCALE
     terminates by bytes.length - index
 {
@@ -685,9 +685,12 @@ machine parse_decimal_scaled_loop(
                         2u64 -> frac_part * 10u64,
                         _ -> frac_part
                     };
-                    match scaled_fraction < DECIMAL_SCALE && int_part * DECIMAL_SCALE <= MAX_PARSED_SCALED - scaled_fraction {
+                    match scaled_fraction < DECIMAL_SCALE && integer_part * DECIMAL_SCALE <= MAX_PARSED_SCALED - scaled_fraction {
                         false -> ParsedU64 { ok: false, value: 0u64 },
-                        true -> ParsedU64 { ok: true, value: int_part * DECIMAL_SCALE + scaled_fraction }
+                        true -> ParsedU64 {
+                                ok: true,
+                                value: integer_part * DECIMAL_SCALE + scaled_fraction
+                            }
                     }
                 }
             },
@@ -697,7 +700,7 @@ machine parse_decimal_scaled_loop(
                 true ->
                     match seen_dot {
                         true -> ParsedU64 { ok: false, value: 0u64 },
-                        false -> parse_decimal_scaled_loop(bytes, index + 1u64, true, seen_digit, int_part, frac_part, fractional_digits)
+                        false -> parse_decimal_scaled_loop(bytes, index + 1u64, true, seen_digit, integer_part, frac_part, fractional_digits)
                     },
                 false ->
                     match byte >= 48u8 && byte <= 57u8 {
@@ -706,10 +709,10 @@ machine parse_decimal_scaled_loop(
                             let digit: u64 = (byte - 48u8) as u64;
                             match seen_dot {
                                 false -> {
-                                    let next_int: u64 = int_part * 10u64 + digit;
-                                    match next_int <= 1000000000000u64 {
+                                    let next_integer: u64 = integer_part * 10u64 + digit;
+                                    match next_integer <= 1000000000000u64 {
                                         false -> ParsedU64 { ok: false, value: 0u64 },
-                                        true -> parse_decimal_scaled_loop(bytes, index + 1u64, false, true, next_int, frac_part, fractional_digits)
+                                        true -> parse_decimal_scaled_loop(bytes, index + 1u64, false, true, next_integer, frac_part, fractional_digits)
                                     }
                                 },
                                 true ->
@@ -719,10 +722,18 @@ machine parse_decimal_scaled_loop(
                                             match next_frac < DECIMAL_SCALE {
                                                 false -> ParsedU64 { ok: false, value: 0u64 },
                                                 true ->
-                                                    parse_decimal_scaled_loop(bytes, index + 1u64, true, true, int_part, next_frac, fractional_digits + 1u64)
+                                                    parse_decimal_scaled_loop(
+                                                        bytes,
+                                                        index + 1u64,
+                                                        true,
+                                                        true,
+                                                        integer_part,
+                                                        next_frac,
+                                                        fractional_digits + 1u64
+                                                    )
                                             }
                                         },
-                                        false -> parse_decimal_scaled_loop(bytes, index + 1u64, true, true, int_part, frac_part, fractional_digits)
+                                        false -> parse_decimal_scaled_loop(bytes, index + 1u64, true, true, integer_part, frac_part, fractional_digits)
                                     }
                             }
                         }

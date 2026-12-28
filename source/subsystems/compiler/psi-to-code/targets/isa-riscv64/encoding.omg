@@ -563,16 +563,16 @@ machine fits_i32(
 }
 
 machine push_word_if_room(
-    out: @mutable [u32],
+    output: @mutable [u32],
     count: u64,
     word: u32
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
-    let outcome: u64 = match count < out.length {
+    let outcome: u64 = match count < output.length {
         true -> {
-            out[count] = word;
+            output[count] = word;
             count + 1u64
         },
         _ -> count
@@ -612,16 +612,16 @@ machine constant_split_loop(
 }
 
 machine emit_base_constant_into(
-    out: @mutable [u32],
+    output: @mutable [u32],
     count: u64,
     destination: u8,
     value: i64
 ) -> u64
-    requires count <= out.length
-    ensures result <= out.length
+    requires count <= output.length
+    ensures result <= output.length
 {
     let outcome: u64 = match value >= -2048i64 && value <= 2047i64 {
-        true -> push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 0u32, destination, RV_ZERO, 0u8), value)),
+        true -> push_word_if_room(output, count, rv_immediate(rv_fields(19u32, 0u32, destination, RV_ZERO, 0u8), value)),
         _ -> {
             let low: i64 = rv_signed_low(value);
             let shifted: i64 = arith_shr12(value);
@@ -631,9 +631,9 @@ machine emit_base_constant_into(
             };
             let high: i64 = shifted + carry;
             let lui: u32 = rv_fields(55u32, 0u32, destination, 0u8, 0u8) | shl_u32(i64_low32(high) & 1048575u32, 12u32);
-            let c1: u64 = push_word_if_room(out, count, lui);
+            let c1: u64 = push_word_if_room(output, count, lui);
             match low != 0i64 {
-                true -> push_word_if_room(out, c1, rv_immediate(rv_fields(27u32, 0u32, destination, destination, 0u8), low)),
+                true -> push_word_if_room(output, c1, rv_immediate(rv_fields(27u32, 0u32, destination, destination, 0u8), low)),
                 _ -> c1
             }
         }
@@ -642,27 +642,27 @@ machine emit_base_constant_into(
 }
 
 machine constant_drain_loop(
-    out: @mutable [u32],
+    output: @mutable [u32],
     count: u64,
     destination: u8,
     lows: @[i64],
     remaining: u64
 ) -> u64
-    requires count <= out.length && remaining <= lows.length
-    ensures result <= out.length
+    requires count <= output.length && remaining <= lows.length
+    ensures result <= output.length
     terminates by remaining
 {
     let outcome: u64 = match remaining == 0u64 {
         true -> count,
         _ -> {
-            let next_rem: u64 = remaining - 1u64;
-            let low: i64 = lows[next_rem];
-            let c1: u64 = push_word_if_room(out, count, rv_immediate(rv_fields(19u32, 1u32, destination, destination, 0u8), 12i64));
+            let next_remaining: u64 = remaining - 1u64;
+            let low: i64 = lows[next_remaining];
+            let c1: u64 = push_word_if_room(output, count, rv_immediate(rv_fields(19u32, 1u32, destination, destination, 0u8), 12i64));
             let c2: u64 = match low != 0i64 {
-                true -> push_word_if_room(out, c1, rv_immediate(rv_fields(19u32, 0u32, destination, destination, 0u8), low)),
+                true -> push_word_if_room(output, c1, rv_immediate(rv_fields(19u32, 0u32, destination, destination, 0u8), low)),
                 false -> c1
             };
-            constant_drain_loop(out, c2, destination, lows, next_rem)
+            constant_drain_loop(output, c2, destination, lows, next_remaining)
         }
     };
     outcome
@@ -1019,41 +1019,41 @@ machine rv_clear_expanded(
 }
 
 machine rv_target_byte_offset(
-    reloc: RvTextReloc,
-    label_word_defs: @[u64],
+    relocation: RvTextReloc,
+    label_word_definitions: @[u64],
     expanded: @[bool8],
-    in_len: u64,
+    in_length: u64,
     data_offsets: @[u64]
 ) -> EncodeWordResult
-    requires in_len <= expanded.length
+    requires in_length <= expanded.length
 {
-    let outcome: EncodeWordResult = match reloc.is_data_label {
+    let outcome: EncodeWordResult = match relocation.is_data_label {
         true -> {
-            match reloc.target_label_idx >= data_offsets.length {
+            match relocation.target_label_idx >= data_offsets.length {
                 true -> EncodeWordResult { word: 0u32, ok: false },
                 false -> {
-                    let off: u64 = data_offsets[reloc.target_label_idx];
-                    match off > 0xFFFF_FFFFu64 {
+                    let offset: u64 = data_offsets[relocation.target_label_idx];
+                    match offset > 0xFFFF_FFFFu64 {
                         true -> EncodeWordResult { word: 0u32, ok: false },
-                        false -> EncodeWordResult { word: off as u32, ok: true }
+                        false -> EncodeWordResult { word: offset as u32, ok: true }
                     }
                 }
             }
         },
         false -> {
-            match reloc.target_label_idx >= label_word_defs.length {
+            match relocation.target_label_idx >= label_word_definitions.length {
                 true -> EncodeWordResult { word: 0u32, ok: false },
                 false -> {
-                    let def_word: u64 = label_word_defs[reloc.target_label_idx];
-                    match def_word > in_len {
+                    let definition_word: u64 = label_word_definitions[relocation.target_label_idx];
+                    match definition_word > in_length {
                         true -> EncodeWordResult { word: 0u32, ok: false },
                         false -> {
-                            let shift: u64 = rv_count_expanded_before(expanded, def_word, 0u64, 0u64);
-                            let shifted_word: u64 = def_word +% shift;
-                            let byte_off: u64 = shifted_word *% 4u64;
-                            match shifted_word < def_word || byte_off > 0x7FFF_FFFFu64 || (byte_off / 4u64) != shifted_word {
+                            let shift: u64 = rv_count_expanded_before(expanded, definition_word, 0u64, 0u64);
+                            let shifted_word: u64 = definition_word +% shift;
+                            let byte_offset: u64 = shifted_word *% 4u64;
+                            match shifted_word < definition_word || byte_offset > 0x7FFF_FFFFu64 || (byte_offset / 4u64) != shifted_word {
                                 true -> EncodeWordResult { word: 0u32, ok: false },
-                                false -> EncodeWordResult { word: byte_off as u32, ok: true }
+                                false -> EncodeWordResult { word: byte_offset as u32, ok: true }
                             }
                         }
                     }
@@ -1072,28 +1072,28 @@ data RvPassStatus [copy] {
 
 machine rv_relax_one_branch(
     rel: RvTextReloc,
-    label_word_defs: @[u64],
-    in_len: u64,
+    label_word_definitions: @[u64],
+    in_length: u64,
     expanded: @mutable [bool8]
 ) -> RvPassStatus
-    requires in_len <= expanded.length && rel.orig_site < in_len
+    requires in_length <= expanded.length && rel.orig_site < in_length
 {
-    let outcome: RvPassStatus = match rel.is_data_label || rel.target_label_idx >= label_word_defs.length || rel.condition > 5u8 {
+    let outcome: RvPassStatus = match rel.is_data_label || rel.target_label_idx >= label_word_definitions.length || rel.condition > 5u8 {
         true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
         false -> {
-            let def_word: u64 = label_word_defs[rel.target_label_idx];
-            match def_word > in_len {
+            let definition_word: u64 = label_word_definitions[rel.target_label_idx];
+            match definition_word > in_length {
                 true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
                 false -> {
                     let site_shift: u64 = rv_count_expanded_before(@expanded[..], rel.orig_site, 0u64, 0u64);
-                    let target_shift: u64 = rv_count_expanded_before(@expanded[..], def_word, 0u64, 0u64);
+                    let target_shift: u64 = rv_count_expanded_before(@expanded[..], definition_word, 0u64, 0u64);
                     let shifted_site: u64 = rel.orig_site +% site_shift;
-                    let shifted_target: u64 = def_word +% target_shift;
-                    match shifted_site < rel.orig_site || shifted_target < def_word || shifted_site > 0x1FFF_FFFFu64 || shifted_target > 0x1FFF_FFFFu64 {
+                    let shifted_target: u64 = definition_word +% target_shift;
+                    match shifted_site < rel.orig_site || shifted_target < definition_word || shifted_site > 0x1FFF_FFFFu64 || shifted_target > 0x1FFF_FFFFu64 {
                         true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
                         false -> {
-                            let disp: i64 = ((shifted_target as i64) - (shifted_site as i64)) * 4i64;
-                            match disp < -4096i64 || disp >= 4096i64 {
+                            let displacement: i64 = ((shifted_target as i64) - (shifted_site as i64)) * 4i64;
+                            match displacement < -4096i64 || displacement >= 4096i64 {
                                 true -> {
                                     expanded[rel.orig_site] = true;
                                     RvPassStatus { ok: true, changed: true, expanded_added: 1u64 }
@@ -1110,35 +1110,35 @@ machine rv_relax_one_branch(
 }
 
 machine rv_relax_pass(
-    relocs: @[RvTextReloc],
-    label_word_defs: @[u64],
-    in_len: u64,
+    relocations: @[RvTextReloc],
+    label_word_definitions: @[u64],
+    in_length: u64,
     expanded: @mutable [bool8],
     cursor: u64,
     changed: bool8,
     added: u64
 ) -> RvPassStatus
-    requires in_len <= expanded.length && cursor <= relocs.length
-    terminates by relocs.length - cursor
+    requires in_length <= expanded.length && cursor <= relocations.length
+    terminates by relocations.length - cursor
 {
-    let outcome: RvPassStatus = match cursor >= relocs.length {
+    let outcome: RvPassStatus = match cursor >= relocations.length {
         true -> RvPassStatus { ok: true, changed: changed, expanded_added: added },
         false -> {
-            let rel: RvTextReloc = relocs[cursor];
-            match rel.orig_site >= in_len {
+            let rel: RvTextReloc = relocations[cursor];
+            match rel.orig_site >= in_length {
                 true -> RvPassStatus { ok: false, changed: false, expanded_added: 0u64 },
                 false -> {
                     match rel.kind != RV_RELOC_BRANCH || expanded[rel.orig_site] {
-                        true -> rv_relax_pass(relocs, label_word_defs, in_len, expanded, cursor + 1u64, changed, added),
+                        true -> rv_relax_pass(relocations, label_word_definitions, in_length, expanded, cursor + 1u64, changed, added),
                         false -> {
-                            let step: RvPassStatus = rv_relax_one_branch(rel, label_word_defs, in_len, expanded);
+                            let step: RvPassStatus = rv_relax_one_branch(rel, label_word_definitions, in_length, expanded);
                             match !step.ok {
                                 true -> step,
                                 false ->
                                     rv_relax_pass(
-                                        relocs,
-                                        label_word_defs,
-                                        in_len,
+                                        relocations,
+                                        label_word_definitions,
+                                        in_length,
                                         expanded,
                                         cursor + 1u64,
                                         changed || step.changed,
@@ -1155,17 +1155,17 @@ machine rv_relax_pass(
 }
 
 machine rv_relax_fixpoint(
-    relocs: @[RvTextReloc],
-    label_word_defs: @[u64],
-    in_len: u64,
+    relocations: @[RvTextReloc],
+    label_word_definitions: @[u64],
+    in_length: u64,
     expanded: @mutable [bool8],
     iters_left: u64,
     total_expanded: u64
 ) -> RvRelaxResult
-    requires in_len <= expanded.length
+    requires in_length <= expanded.length
     terminates by iters_left
 {
-    let pass: RvPassStatus = rv_relax_pass(relocs, label_word_defs, in_len, expanded, 0u64, false, 0u64);
+    let pass: RvPassStatus = rv_relax_pass(relocations, label_word_definitions, in_length, expanded, 0u64, false, 0u64);
     let outcome: RvRelaxResult = match !pass.ok {
         true -> RvRelaxResult { ok: false, out_word_count: 0u64, expanded_count: 0u64 },
         false -> {
@@ -1173,11 +1173,11 @@ machine rv_relax_fixpoint(
             match {
                 !pass.changed -> RvRelaxResult {
                         ok: true,
-                        out_word_count: in_len +% next_total,
+                        out_word_count: in_length +% next_total,
                         expanded_count: next_total
                     },
                 iters_left == 0u64 || next_total < total_expanded -> RvRelaxResult { ok: false, out_word_count: 0u64, expanded_count: 0u64 },
-                _ -> rv_relax_fixpoint(relocs, label_word_defs, in_len, expanded, iters_left - 1u64, next_total)
+                _ -> rv_relax_fixpoint(relocations, label_word_definitions, in_length, expanded, iters_left - 1u64, next_total)
             }
         }
     };
@@ -1187,30 +1187,30 @@ machine rv_relax_fixpoint(
 machine rv_copy_relaxed_words(
     in_words: @[u32],
     expanded: @[bool8],
-    out_words: @mutable [u32],
-    src_idx: u64,
-    dst_idx: u64
+    output_words: @mutable [u32],
+    source_index: u64,
+    destination_index: u64
 ) -> u64
-    requires in_words.length <= expanded.length && src_idx <= in_words.length && dst_idx <= out_words.length
-    ensures result <= out_words.length
-    terminates by in_words.length - src_idx
+    requires in_words.length <= expanded.length && source_index <= in_words.length && destination_index <= output_words.length
+    ensures result <= output_words.length
+    terminates by in_words.length - source_index
 {
-    let outcome: u64 = match src_idx >= in_words.length {
-        true -> dst_idx,
+    let outcome: u64 = match source_index >= in_words.length {
+        true -> destination_index,
         false -> {
-            match dst_idx >= out_words.length {
-                true -> out_words.length,
+            match destination_index >= output_words.length {
+                true -> output_words.length,
                 false -> {
-                    out_words[dst_idx] = in_words[src_idx];
-                    let after_one: u64 = dst_idx + 1u64;
-                    match expanded[src_idx] {
-                        false -> rv_copy_relaxed_words(in_words, expanded, out_words, src_idx + 1u64, after_one),
+                    output_words[destination_index] = in_words[source_index];
+                    let after_one: u64 = destination_index + 1u64;
+                    match expanded[source_index] {
+                        false -> rv_copy_relaxed_words(in_words, expanded, output_words, source_index + 1u64, after_one),
                         true -> {
-                            match after_one >= out_words.length {
-                                true -> out_words.length,
+                            match after_one >= output_words.length {
+                                true -> output_words.length,
                                 false -> {
-                                    out_words[after_one] = 0u32;
-                                    rv_copy_relaxed_words(in_words, expanded, out_words, src_idx + 1u64, after_one + 1u64)
+                                    output_words[after_one] = 0u32;
+                                    rv_copy_relaxed_words(in_words, expanded, output_words, source_index + 1u64, after_one + 1u64)
                                 }
                             }
                         }
@@ -1223,28 +1223,28 @@ machine rv_copy_relaxed_words(
 }
 
 machine rv_compute_data_offsets(
-    data_blob_lens: @[u64],
-    data_offsets_out: @mutable [u64],
+    data_blob_lengths: @[u64],
+    data_offsets_output: @mutable [u64],
     cursor_bytes: u64,
     index: u64
 ) -> bool8
-    requires index <= data_blob_lens.length && data_blob_lens.length <= data_offsets_out.length
-    terminates by data_blob_lens.length - index
+    requires index <= data_blob_lengths.length && data_blob_lengths.length <= data_offsets_output.length
+    terminates by data_blob_lengths.length - index
 {
-    let outcome: bool8 = match index >= data_blob_lens.length {
+    let outcome: bool8 = match index >= data_blob_lengths.length {
         true -> true,
         false -> {
             match cursor_bytes > 18446744073709551608u64 {
                 true -> false,
                 false -> {
                     let aligned: u64 = rv_align_up_8(cursor_bytes);
-                    let blob_len: u64 = data_blob_lens[index];
-                    let next_cur: u64 = aligned +% blob_len;
-                    match aligned < cursor_bytes || next_cur < aligned {
+                    let blob_length: u64 = data_blob_lengths[index];
+                    let next_current: u64 = aligned +% blob_length;
+                    match aligned < cursor_bytes || next_current < aligned {
                         true -> false,
                         false -> {
-                            data_offsets_out[index] = aligned;
-                            rv_compute_data_offsets(data_blob_lens, data_offsets_out, next_cur, index + 1u64)
+                            data_offsets_output[index] = aligned;
+                            rv_compute_data_offsets(data_blob_lengths, data_offsets_output, next_current, index + 1u64)
                         }
                     }
                 }
@@ -1256,28 +1256,28 @@ machine rv_compute_data_offsets(
 
 machine rv_patch_one_reloc(
     rel: RvTextReloc,
-    in_len: u64,
-    label_word_defs: @[u64],
+    in_length: u64,
+    label_word_definitions: @[u64],
     data_offsets: @[u64],
     expanded: @[bool8],
-    out_words: @mutable [u32],
-    out_len: u64
+    output_words: @mutable [u32],
+    output_length: u64
 ) -> bool8
-    requires in_len <= expanded.length && out_len <= out_words.length
+    requires in_length <= expanded.length && output_length <= output_words.length
 {
-    let outcome: bool8 = match rel.orig_site >= in_len {
+    let outcome: bool8 = match rel.orig_site >= in_length {
         true -> false,
         false -> {
             let shift: u64 = rv_count_expanded_before(expanded, rel.orig_site, 0u64, 0u64);
             let site: u64 = rel.orig_site +% shift;
-            let tgt: EncodeWordResult = rv_target_byte_offset(rel, label_word_defs, expanded, in_len, data_offsets);
-            match shift > out_len || site < rel.orig_site || site >= out_len || !tgt.ok || site > 0x1FFF_FFFFu64 {
+            let tgt: EncodeWordResult = rv_target_byte_offset(rel, label_word_definitions, expanded, in_length, data_offsets);
+            match shift > output_length || site < rel.orig_site || site >= output_length || !tgt.ok || site > 0x1FFF_FFFFu64 {
                 true -> false,
                 false -> {
                     let target_byte: i64 = tgt.word as i64;
                     let site_byte: i64 = (site as i64) * 4i64;
                     let offset: i64 = target_byte - site_byte;
-                    rv_apply_reloc_kind(rel, expanded[rel.orig_site], out_words, out_len, site, target_byte, offset)
+                    rv_apply_reloc_kind(rel, expanded[rel.orig_site], output_words, output_length, site, target_byte, offset)
                 }
             }
         }
@@ -1288,28 +1288,28 @@ machine rv_patch_one_reloc(
 machine rv_apply_reloc_kind(
     rel: RvTextReloc,
     is_expanded: bool8,
-    out_words: @mutable [u32],
-    out_len: u64,
+    output_words: @mutable [u32],
+    output_length: u64,
     site: u64,
     target_byte: i64,
     offset: i64
 ) -> bool8
-    requires site < out_len && out_len <= out_words.length
+    requires site < output_length && output_length <= output_words.length
 {
     let outcome: bool8 = match {
-        rel.kind == RV_RELOC_BRANCH -> rv_apply_branch_reloc(rel, is_expanded, out_words, out_len, site, target_byte, offset),
+        rel.kind == RV_RELOC_BRANCH -> rv_apply_branch_reloc(rel, is_expanded, output_words, output_length, site, target_byte, offset),
         rel.kind == RV_RELOC_JUMP -> {
             let jmp: EncodeWordResult = rv_jal(RV_ZERO, offset);
             match !jmp.ok {
                 true -> false,
                 false -> {
-                    out_words[site] = jmp.word;
+                    output_words[site] = jmp.word;
                     true
                 }
             }
         },
-        rel.kind == RV_RELOC_CALL -> rv_apply_pair_reloc(false, rel.dest_reg, out_words, out_len, site, offset),
-        rel.kind == RV_RELOC_DATA_ADDR -> rv_apply_pair_reloc(true, rel.dest_reg, out_words, out_len, site, offset),
+        rel.kind == RV_RELOC_CALL -> rv_apply_pair_reloc(false, rel.dest_reg, output_words, output_length, site, offset),
+        rel.kind == RV_RELOC_DATA_ADDR -> rv_apply_pair_reloc(true, rel.dest_reg, output_words, output_length, site, offset),
         _ -> false
     };
     outcome
@@ -1318,13 +1318,13 @@ machine rv_apply_reloc_kind(
 machine rv_apply_branch_reloc(
     rel: RvTextReloc,
     is_expanded: bool8,
-    out_words: @mutable [u32],
-    out_len: u64,
+    output_words: @mutable [u32],
+    output_length: u64,
     site: u64,
     target_byte: i64,
     offset: i64
 ) -> bool8
-    requires site < out_len && out_len <= out_words.length
+    requires site < output_length && output_length <= output_words.length
 {
     let outcome: bool8 = match rel.is_data_label || rel.condition > 5u8 {
         true -> false,
@@ -1335,25 +1335,25 @@ machine rv_apply_branch_reloc(
                     match !br.ok {
                         true -> false,
                         false -> {
-                            out_words[site] = br.word;
+                            output_words[site] = br.word;
                             true
                         }
                     }
                 },
                 false -> {
                     let next_site: u64 = site + 1u64;
-                    match next_site >= out_len || next_site > 0x1FFF_FFFFu64 || target_byte < 0i64 || target_byte > 0x7FFF_FFFFi64 {
+                    match next_site >= output_length || next_site > 0x1FFF_FFFFu64 || target_byte < 0i64 || target_byte > 0x7FFF_FFFFi64 {
                         true -> false,
                         false -> {
                             let inv: u8 = rv_invert_condition(rel.condition);
                             let skip: EncodeWordResult = rv_branch(inv, rel.left_reg, rel.right_reg, 8i64);
-                            let jal_off: i64 = target_byte - ((next_site as i64) * 4i64);
-                            let jmp: EncodeWordResult = rv_jal(RV_ZERO, jal_off);
+                            let jal_offset: i64 = target_byte - ((next_site as i64) * 4i64);
+                            let jmp: EncodeWordResult = rv_jal(RV_ZERO, jal_offset);
                             match inv > 5u8 || !skip.ok || !jmp.ok {
                                 true -> false,
                                 false -> {
-                                    out_words[site] = skip.word;
-                                    out_words[next_site] = jmp.word;
+                                    output_words[site] = skip.word;
+                                    output_words[next_site] = jmp.word;
                                     true
                                 }
                             }
@@ -1367,28 +1367,28 @@ machine rv_apply_branch_reloc(
 }
 
 machine rv_apply_pair_reloc(
-    is_data_addr: bool8,
-    dest_reg: u8,
-    out_words: @mutable [u32],
-    out_len: u64,
+    is_data_address: bool8,
+    destination_register: u8,
+    output_words: @mutable [u32],
+    output_length: u64,
     site: u64,
     offset: i64
 ) -> bool8
-    requires site < out_len && out_len <= out_words.length
+    requires site < output_length && output_length <= output_words.length
 {
     let next_site: u64 = site + 1u64;
-    let outcome: bool8 = match next_site >= out_len {
+    let outcome: bool8 = match next_site >= output_length {
         true -> false,
         false -> {
-            let pair: EncodePairResult = match is_data_addr {
-                true -> rv_patch_data_address_pair(dest_reg, offset),
+            let pair: EncodePairResult = match is_data_address {
+                true -> rv_patch_data_address_pair(destination_register, offset),
                 false -> rv_patch_call_pair(offset)
             };
             match !pair.ok {
                 true -> false,
                 false -> {
-                    out_words[site] = pair.word0;
-                    out_words[next_site] = pair.word1;
+                    output_words[site] = pair.word0;
+                    output_words[next_site] = pair.word1;
                     true
                 }
             }
@@ -1398,25 +1398,25 @@ machine rv_apply_pair_reloc(
 }
 
 machine rv_patch_all_relocs(
-    relocs: @[RvTextReloc],
-    in_len: u64,
-    label_word_defs: @[u64],
+    relocations: @[RvTextReloc],
+    in_length: u64,
+    label_word_definitions: @[u64],
     data_offsets: @[u64],
     expanded: @[bool8],
-    out_words: @mutable [u32],
-    out_len: u64,
+    output_words: @mutable [u32],
+    output_length: u64,
     cursor: u64
 ) -> bool8
-    requires in_len <= expanded.length && out_len <= out_words.length && cursor <= relocs.length
-    terminates by relocs.length - cursor
+    requires in_length <= expanded.length && output_length <= output_words.length && cursor <= relocations.length
+    terminates by relocations.length - cursor
 {
-    let outcome: bool8 = match cursor >= relocs.length {
+    let outcome: bool8 = match cursor >= relocations.length {
         true -> true,
         false -> {
-            let ok: bool8 = rv_patch_one_reloc(relocs[cursor], in_len, label_word_defs, data_offsets, expanded, out_words, out_len);
+            let ok: bool8 = rv_patch_one_reloc(relocations[cursor], in_length, label_word_definitions, data_offsets, expanded, output_words, output_length);
             match !ok {
                 true -> false,
-                false -> rv_patch_all_relocs(relocs, in_len, label_word_defs, data_offsets, expanded, out_words, out_len, cursor + 1u64)
+                false -> rv_patch_all_relocs(relocations, in_length, label_word_definitions, data_offsets, expanded, output_words, output_length, cursor + 1u64)
             }
         }
     };
@@ -1435,25 +1435,25 @@ public machine rv_relax_and_patch_text(
     data_offsets_out: @mutable [u64],
     out_words: @mutable [u32]
 ) -> RvRelaxResult {
-    let fail_res: RvRelaxResult = RvRelaxResult { ok: false, out_word_count: 0u64, expanded_count: 0u64 };
-    let in_len: u64 = in_words.length;
-    let outcome: RvRelaxResult = match expanded_flags.length < in_len || data_offsets_out.length < data_blob_lens.length || out_words.length < in_len {
-        true -> fail_res,
+    let failure_result: RvRelaxResult = RvRelaxResult { ok: false, out_word_count: 0u64, expanded_count: 0u64 };
+    let in_length: u64 = in_words.length;
+    let outcome: RvRelaxResult = match expanded_flags.length < in_length || data_offsets_out.length < data_blob_lens.length || out_words.length < in_length {
+        true -> failure_result,
         false -> {
-            rv_clear_expanded(expanded_flags, in_len, 0u64);
-            let fp: RvRelaxResult = rv_relax_fixpoint(relocs, label_word_defs, in_len, expanded_flags, relocs.length +% 1u64, 0u64);
+            rv_clear_expanded(expanded_flags, in_length, 0u64);
+            let fp: RvRelaxResult = rv_relax_fixpoint(relocs, label_word_defs, in_length, expanded_flags, relocs.length +% 1u64, 0u64);
             let total_bytes: u64 = fp.out_word_count *% 4u64;
-            match !fp.ok || fp.out_word_count < in_len || fp.out_word_count > out_words.length || (total_bytes / 4u64) != fp.out_word_count {
-                true -> fail_res,
+            match !fp.ok || fp.out_word_count < in_length || fp.out_word_count > out_words.length || (total_bytes / 4u64) != fp.out_word_count {
+                true -> failure_result,
                 false -> {
                     let copied: u64 = rv_copy_relaxed_words(in_words, @expanded_flags[..], out_words, 0u64, 0u64);
                     let data_ok: bool8 = rv_compute_data_offsets(data_blob_lens, data_offsets_out, total_bytes, 0u64);
                     match copied != fp.out_word_count || !data_ok {
-                        true -> fail_res,
+                        true -> failure_result,
                         false -> {
                             let patched: bool8 = rv_patch_all_relocs(
                                 relocs,
-                                in_len,
+                                in_length,
                                 label_word_defs,
                                 @data_offsets_out[..],
                                 @expanded_flags[..],
@@ -1463,7 +1463,7 @@ public machine rv_relax_and_patch_text(
                             );
                             match patched {
                                 true -> fp,
-                                false -> fail_res
+                                false -> failure_result
                             }
                         }
                     }

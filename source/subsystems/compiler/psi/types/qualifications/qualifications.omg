@@ -27,11 +27,11 @@ public machine route_identity(
 public machine route_matches_boundary(
     range_value: StructuralEstablishmentRoute,
     requirement: u32,
-    has_decl: bool8,
+    has_declaration: bool8,
     decl_owner: u32,
     decl_item: u32
 ) -> bool8 {
-    range_value.kind == ROUTE_BOUNDARY_REQUIREMENT && range_value.target_identity == requirement && has_decl && range_value.declaration_owner == decl_owner
+    range_value.kind == ROUTE_BOUNDARY_REQUIREMENT && range_value.target_identity == requirement && has_declaration && range_value.declaration_owner == decl_owner
         && range_value.declaration_item == decl_item
 }
 
@@ -58,16 +58,16 @@ public data StructuralDomainDecl [copy] {
 }
 
 public machine has_no_required_memberships(
-    decl: StructuralDomainDecl
+    declaration: StructuralDomainDecl
 ) -> bool8 {
-    decl.has_required_memberships && decl.required_len == 0u64
+    declaration.has_required_memberships && declaration.required_len == 0u64
 }
 
 public machine is_pure_predicate(
-    decl: StructuralDomainDecl
+    declaration: StructuralDomainDecl
 ) -> bool8 {
-    decl.complete_predicate_theory && has_no_required_memberships(decl) && !decl.has_establishment_routes && !decl.has_content_projection && !decl.access_policy_has_issuance
-        && !decl.access_policy_has_operation_rules
+    declaration.complete_predicate_theory && has_no_required_memberships(declaration) && !declaration.has_establishment_routes && !declaration.has_content_projection
+        && !declaration.access_policy_has_issuance && !declaration.access_policy_has_operation_rules
 }
 
 machine authorizes_boundary_step(
@@ -75,9 +75,9 @@ machine authorizes_boundary_step(
     route_index: u64,
     end: u64,
     requirement: u32,
-    has_decl: bool8,
-    decl_owner: u32,
-    decl_item: u32
+    has_declaration: bool8,
+    declaration_owner: u32,
+    declaration_item: u32
 ) -> bool8
     requires route_index <= end
     requires end <= routes.length
@@ -87,9 +87,9 @@ machine authorizes_boundary_step(
         true -> false,
         false -> {
             let route: StructuralEstablishmentRoute = routes[route_index];
-            match route_matches_boundary(route, requirement, has_decl, decl_owner, decl_item) {
+            match route_matches_boundary(route, requirement, has_declaration, declaration_owner, declaration_item) {
                 true -> true,
-                false -> authorizes_boundary_step(routes, route_index + 1u64, end, requirement, has_decl, decl_owner, decl_item)
+                false -> authorizes_boundary_step(routes, route_index + 1u64, end, requirement, has_declaration, declaration_owner, declaration_item)
             }
         }
     };
@@ -97,24 +97,24 @@ machine authorizes_boundary_step(
 }
 
 public machine authorizes_boundary_requirement(
-    decl: StructuralDomainDecl,
+    declaration: StructuralDomainDecl,
     routes: @[StructuralEstablishmentRoute],
     requirement: u32,
-    has_decl: bool8,
-    decl_owner: u32,
-    decl_item: u32
+    has_declaration: bool8,
+    declaration_owner: u32,
+    declaration_item: u32
 ) -> bool8 {
-    let outcome: bool8 = match !decl.has_establishment_routes {
+    let outcome: bool8 = match !declaration.has_establishment_routes {
         true -> false,
         false -> {
-            let start: u64 = decl.routes_start;
-            let byte_length: u64 = decl.routes_len;
+            let start: u64 = declaration.routes_start;
+            let byte_length: u64 = declaration.routes_len;
             match start <= routes.length {
                 false -> false,
                 true -> {
                     match byte_length <= routes.length - start {
                         false -> false,
-                        true -> authorizes_boundary_step(routes, start, start + byte_length, requirement, has_decl, decl_owner, decl_item)
+                        true -> authorizes_boundary_step(routes, start, start + byte_length, requirement, has_declaration, declaration_owner, declaration_item)
                     }
                 }
             }
@@ -276,18 +276,18 @@ machine has_blocking_ancestor_step(
 // Mirrors `StructuralPathQualification::is_selection_restorable`:
 // cannot restore a sub-path if whole qualifications exist or any strict ancestor is qualified.
 public machine is_selection_restorable(
-    whole_len: u64,
+    whole_length: u64,
     projected: @[PathQualification],
-    projected_len: u64,
+    projected_length: u64,
     segments: @[PathSegment],
     path_start: u64,
     path_length: u64
 ) -> bool8
-    requires projected_len <= projected.length
+    requires projected_length <= projected.length
 {
     let outcome: bool8 = match path_length == 0u64 {
         true -> true,
-        false -> whole_len == 0u64 && !has_blocking_ancestor_step(projected, 0u64, projected_len, segments, path_start, path_length)
+        false -> whole_length == 0u64 && !has_blocking_ancestor_step(projected, 0u64, projected_length, segments, path_start, path_length)
     };
     outcome
 }

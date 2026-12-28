@@ -2,7 +2,7 @@
 // domains below it, relative to the selection. Read both lists in place.
 // A storage path cannot stand in for the selection. It can lose referents
 // and resolve runtime indices while evaluating the argument.
-use memory/storage.omg as st;
+use memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling/wire_helpers_and_encoder.omg as paths;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -14,7 +14,7 @@ use {wire}/record_views.omg as views;
 // declarations are common enough to skip the second read entirely.
 public machine covers(
     semantic: @[u8],
-    input: |st|::ArgumentQualifications,
+    input: |storage|::ArgumentQualifications,
     start: u64,
     end: u64,
     projected: bool8
@@ -34,7 +34,7 @@ public machine covers(
 machine required_rows(
     semantic: @[u8],
     reader: @mutable |wire|::WireReader,
-    input: |st|::ArgumentQualifications,
+    input: |storage|::ArgumentQualifications,
     projected: bool8,
     remaining: u64
 ) -> bool8
@@ -53,7 +53,7 @@ machine required_rows(
 public machine satisfies(
     semantic: @[u8],
     reader: @mutable |wire|::WireReader,
-    input: |st|::ArgumentQualifications,
+    input: |storage|::ArgumentQualifications,
     projected: bool8
 ) -> bool8 {
     let start: u64 = reader.offset;
@@ -81,7 +81,7 @@ machine skip_path(
 
 machine contains(
     semantic: @[u8],
-    input: |st|::ArgumentQualifications,
+    input: |storage|::ArgumentQualifications,
     suffix: @[u8],
     domain: u64
 ) -> bool8 {

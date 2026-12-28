@@ -1,4 +1,4 @@
-use wait_wake/wait_wake.omg as sys_wait;
+use wait_wake/wait_wake.omg as system_wait_wake;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 
 // Windows WaitWake and AtomicWaitWake providers over `api-ms-win-core-synch-l1-2-0.dll`:
@@ -132,7 +132,7 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
     }
 }
 
-public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
+public WindowsAtomicWaitWake satisfies |system_wait_wake|::AtomicWaitWake {
     machine wait(
         word: @AtomicU64,
         expected: u64

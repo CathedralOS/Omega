@@ -2,12 +2,12 @@
 // and native binding formation sealing.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection{,.rs,/{build_selection_origin,product}.rs}` 1:1.
 
-use {omega_source_text}/source_text.omg as st;
-use {compiler_foundation}/declaration-identity/symbol.omg as sym;
-use {compiler_foundation}/language-core/build_ops.omg as bo;
+use {omega_source_text}/source_text.omg;
+use {compiler_foundation}/declaration-identity/symbol.omg;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as ssel;
-use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
-use {source_admission}/custody.omg as cu;
+use {compiler_foundation}/source-provenance/source_provenance.omg;
+use {source_admission}/custody.omg;
 
 // --- Exposure / Kind / LateBinding / Target ---------------------------------
 
@@ -104,14 +104,14 @@ public data AuthoredDeclarationSelectionIntrinsic [copy] {
 
 public data AuthoredDeclarationSelectionTarget [copy] {
     kind: u8;
-    symbol: |sym|::SymbolHandle;
+    symbol: |symbol|::SymbolHandle;
     late_binding: u8;
     intrinsic: AuthoredDeclarationSelectionIntrinsic;
 }
 
 public data ResolvedAuthoredCallBinding [copy] {
-    selected: |sym|::SymbolHandle;
-    original: |sym|::SymbolHandle;
+    selected: |symbol|::SymbolHandle;
+    original: |symbol|::SymbolHandle;
 }
 
 machine bytes_eq(
@@ -160,7 +160,7 @@ public machine intrinsic_eq(
 }
 
 public machine selection_target_resolved(
-    symbol: |sym|::SymbolHandle
+    symbol: |symbol|::SymbolHandle
 ) -> AuthoredDeclarationSelectionTarget
     reaches none
 {
@@ -179,7 +179,7 @@ public machine selection_target_late_bound(
 {
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_LATE_BOUND,
-        symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
+        symbol: |symbol|::SymbolHandle { raw: |symbol|::HANDLE_INVALID },
         late_binding: late_binding,
         intrinsic: intrinsic_simple(0u8)
     }
@@ -192,7 +192,7 @@ public machine selection_target_intrinsic(
 {
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_INTRINSIC,
-        symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
+        symbol: |symbol|::SymbolHandle { raw: |symbol|::HANDLE_INVALID },
         late_binding: 0u8,
         intrinsic: intrinsic
     }
@@ -255,12 +255,12 @@ public machine collection_measure_intrinsic(
 
 public machine is_unresolved_provider_selection_call(
     target: @[u8],
-    target_symbol: |sym|::SymbolHandle
+    target_symbol: |symbol|::SymbolHandle
 ) -> bool8
     reaches none
 {
-    let operation: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(target);
-    operation.found && operation.op == |bo|::BUILD_OP_PROVIDER_SELECTION && target_symbol.raw == |sym|::HANDLE_INVALID
+    let operation: |build_operations|::BuildOperationResult = |build_operations|::build_op_from_call_target(target);
+    operation.found && operation.op == |build_operations|::BUILD_OP_PROVIDER_SELECTION && target_symbol.raw == |symbol|::HANDLE_INVALID
 }
 
 public machine intrinsic_from_build_operation(
@@ -300,9 +300,9 @@ public const ORIGIN_ERR_INVALID_OCCURRENCE: u8 = 2u8;
 public const ORIGIN_ERR_INVALID_DECL: u8 = 3u8;
 
 public data BuildSelectionOrigin [copy] {
-    activation: |cu|::RetainedDeclaration;
-    author: |cu|::RetainedDeclaration;
-    occurrence: |st|::Span;
+    activation: |custody|::RetainedDeclaration;
+    author: |custody|::RetainedDeclaration;
+    occurrence: |source_text|::Span;
     has_event_ordinal: bool8;
     event_ordinal: u64;
 }
@@ -313,9 +313,9 @@ public data BuildSelectionOriginResult [copy] {
 }
 
 public machine build_selection_origin_from_retained_parts(
-    activation: |cu|::RetainedDeclaration,
-    author: |cu|::RetainedDeclaration,
-    occurrence: |st|::Span,
+    activation: |custody|::RetainedDeclaration,
+    author: |custody|::RetainedDeclaration,
+    occurrence: |source_text|::Span,
     has_event_ordinal: bool8,
     event_ordinal: u64
 ) -> BuildSelectionOriginResult
@@ -328,23 +328,27 @@ public machine build_selection_origin_from_retained_parts(
         has_event_ordinal: has_event_ordinal,
         event_ordinal: event_ordinal
     };
-    let outcome: BuildSelectionOriginResult = match activation.kind == |sym|::SYM_MACHINE && author.kind == |sym|::SYM_MACHINE {
+    let outcome: BuildSelectionOriginResult = match activation.kind == |symbol|::SYM_MACHINE && author.kind == |symbol|::SYM_MACHINE {
         true ->
             match occurrence.start < occurrence.end && occurrence.end <= author.source.source.len {
                 true -> {
-                    let act_res: |cu|::RetainedDeclarationResult = |cu|::retained_declaration_from_retained_parts(
+                    let act_result: |custody|::RetainedDeclarationResult = |custody|::retained_declaration_from_retained_parts(
                         activation.source,
                         activation.span,
                         activation.kind
                     );
-                    let auth_res: |cu|::RetainedDeclarationResult = |cu|::retained_declaration_from_retained_parts(author.source, author.span, author.kind);
-                    match act_res.status == |cu|::CUSTODY_OK && auth_res.status == |cu|::CUSTODY_OK {
+                    let auth_result: |custody|::RetainedDeclarationResult = |custody|::retained_declaration_from_retained_parts(
+                        author.source,
+                        author.span,
+                        author.kind
+                    );
+                    match act_result.status == |custody|::CUSTODY_OK && auth_result.status == |custody|::CUSTODY_OK {
                         true ->
                             BuildSelectionOriginResult {
                                 status: ORIGIN_OK,
                                 origin: BuildSelectionOrigin {
-                                    activation: act_res.decl,
-                                    author: auth_res.decl,
+                                    activation: act_result.decl,
+                                    author: auth_result.decl,
                                     occurrence: occurrence,
                                     has_event_ordinal: has_event_ordinal,
                                     event_ordinal: event_ordinal
@@ -370,18 +374,18 @@ public const SHAPE_ERR_UNKNOWN_WIRE_FACT: u8 = 4u8;
 public const SHAPE_ERR_DUPLICATE_WIRE_FACT: u8 = 5u8;
 
 public data ProductDeclarationOperandView [copy] {
-    path: |cu|::TextSpan;
-    source_span: |st|::SourceSpan;
+    path: |custody|::TextSpan;
+    source_span: |source_text|::SourceSpan;
 }
 
 // Validates operand count, request span, operand locators, and unique WireCompatibilityFacts in O(N) via u8 bitmask.
 public machine validate_product_declaration_request_shape(
     operation: u8,
-    request_span: |st|::SourceSpan,
+    request_span: |source_text|::SourceSpan,
     operands: @[ProductDeclarationOperandView],
     path_pool: @[u8]
 ) -> u8 {
-    let outcome: u8 = match |bo|::build_op_product_operand_count_valid(operation, operands.length) {
+    let outcome: u8 = match |build_operations|::build_op_product_operand_count_valid(operation, operands.length) {
         false -> SHAPE_ERR_OPERAND_COUNT,
         true ->
             match request_span.span.start < request_span.span.end {
@@ -407,8 +411,8 @@ public machine validate_product_declaration_request_shape(
                 match item.path.len > 0u64 && item.path.start <= pool.length && item.path.len <= pool.length - item.path.start && item.source_span.span.start < item.source_span.span.end {
                     false -> SHAPE_ERR_EMPTY_OPERAND_LOCATOR,
                     true -> {
-                        let role_res: |bo|::ProductOperandRoleResult = |bo|::build_op_product_operand_role(operation, position);
-                        match role_res.found && role_res.role == |bo|::ROLE_WIRE_COMPATIBILITY_FACT {
+                        let role_result: |build_operations|::ProductOperandRoleResult = |build_operations|::build_op_product_operand_role(operation, position);
+                        match role_result.found && role_result.role == |build_operations|::ROLE_WIRE_COMPATIBILITY_FACT {
                             true -> {
                                 let end: u64 = item.path.start + item.path.len;
                                 let fact: u8 = |ssel|::wire_compat_fact_from_name(@pool[item.path.start..end]);
@@ -442,22 +446,22 @@ public const SEAL_ERR_LOST_REQUIREMENT: u8 = 2u8;
 
 public data NativeBindingFormation [copy] {
     operand_count: u64;
-    requirement_path: |cu|::TextSpan;
-    author: |st|::SourceSpan;
+    requirement_path: |custody|::TextSpan;
+    author: |source_text|::SourceSpan;
     has_author_package: bool8;
-    author_package: |sp|::PackageKeyIdentity;
+    author_package: |source_provenance|::PackageKeyIdentity;
     root_scope: bool8;
-    declaration_path: |cu|::TextSpan;
-    callable_identity: |cu|::TextSpan;
+    declaration_path: |custody|::TextSpan;
+    callable_identity: |custody|::TextSpan;
     source_occurrence_digest: [u8; 32];
     resolution_stratum: u8;
 }
 
 public data NativeBindingSource [copy] {
-    producer_package: |sp|::PackageKeyIdentity;
-    declaration_path: |cu|::TextSpan;
-    callable_identity: |cu|::TextSpan;
-    requirement_path: |cu|::TextSpan;
+    producer_package: |source_provenance|::PackageKeyIdentity;
+    declaration_path: |custody|::TextSpan;
+    callable_identity: |custody|::TextSpan;
+    requirement_path: |custody|::TextSpan;
     source_occurrence_digest: [u8; 32];
     resolution_stratum: u8;
 }
@@ -469,19 +473,19 @@ public data SealNativeBindingResult [copy] {
 
 public machine native_binding_formation_seal(
     formation: NativeBindingFormation,
-    package: |sp|::PackageKeyIdentity
+    package: |source_provenance|::PackageKeyIdentity
 ) -> SealNativeBindingResult {
-    let empty_src: NativeBindingSource = NativeBindingSource {
-        producer_package: |sp|::package_key_zero(),
-        declaration_path: |cu|::TextSpan { start: 0u64, len: 0u64 },
-        callable_identity: |cu|::TextSpan { start: 0u64, len: 0u64 },
-        requirement_path: |cu|::TextSpan { start: 0u64, len: 0u64 },
+    let empty_source: NativeBindingSource = NativeBindingSource {
+        producer_package: |source_provenance|::package_key_zero(),
+        declaration_path: |custody|::TextSpan { start: 0u64, len: 0u64 },
+        callable_identity: |custody|::TextSpan { start: 0u64, len: 0u64 },
+        requirement_path: |custody|::TextSpan { start: 0u64, len: 0u64 },
         source_occurrence_digest: formation.source_occurrence_digest,
         resolution_stratum: formation.resolution_stratum
     };
-    let pkg_mismatch: bool8 = formation.has_author_package && !|sp|::package_key_eq(formation.author_package, package);
+    let pkg_mismatch: bool8 = formation.has_author_package && !|source_provenance|::package_key_eq(formation.author_package, package);
     let outcome: SealNativeBindingResult = match pkg_mismatch || !formation.root_scope {
-        true -> SealNativeBindingResult { status: SEAL_ERR_CROSS_PACKAGE_SCOPE, source: empty_src },
+        true -> SealNativeBindingResult { status: SEAL_ERR_CROSS_PACKAGE_SCOPE, source: empty_source },
         _ ->
             match formation.operand_count == 1u64 {
                 true ->
@@ -496,7 +500,7 @@ public machine native_binding_formation_seal(
                             resolution_stratum: formation.resolution_stratum
                         }
                     },
-                _ -> SealNativeBindingResult { status: SEAL_ERR_LOST_REQUIREMENT, source: empty_src }
+                _ -> SealNativeBindingResult { status: SEAL_ERR_LOST_REQUIREMENT, source: empty_source }
             }
     };
     outcome

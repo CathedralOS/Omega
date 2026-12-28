@@ -79,13 +79,27 @@ public machine source(
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     body: @|scalar|::ScalarBodyResult,
-    args: @[u64],
-    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    operations: @[|scalar|::ScalarOperation],
     place: u64,
     field: u64,
     block: u64
 ) -> |conditions|::Term {
-    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, ops.length, ops.length +| body.block_count)
+    walk(
+        table,
+        block_rows,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        body,
+        arguments,
+        operations,
+        place,
+        field,
+        block,
+        operations.length,
+        operations.length +| body.block_count
+    )
 }
 
 // A variable subscript can reuse a parameter fact only when every
@@ -179,8 +193,8 @@ machine walk(
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     body: @|scalar|::ScalarBodyResult,
-    args: @[u64],
-    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    operations: @[|scalar|::ScalarOperation],
     place: u64,
     field: u64,
     block: u64,
@@ -191,7 +205,7 @@ machine walk(
 {
     let invalid: |conditions|::Term = |conditions|::Term::Invalid;
     let outcome: |conditions|::Term = match {
-        remaining == 0 || block >= block_rows.length || end > ops.length || place == 0 -> invalid,
+        remaining == 0 || block >= block_rows.length || end > operations.length || place == 0 -> invalid,
         end < block_rows[block].first_op -> invalid,
         // The shared parameter's descriptor is immutable for the whole
         // invocation. This proves only its length, never a byte value.
@@ -199,7 +213,7 @@ machine walk(
             parameter(@table.records, record_rows, body.layout.parameters.span, place, field, true),
         end == block_rows[block].first_op -> {
             let target: u64 = block_rows[block].id;
-            let prior: u64 = |operand_ranges|::reaching_predecessor(table, block_rows, body, @ops[..end], target);
+            let prior: u64 = |operand_ranges|::reaching_predecessor(table, block_rows, body, @operations[..end], target);
             match {
                 target == body.entry_block -> parameter(@table.records, record_rows, body.layout.parameters.span, place, field, false),
                 prior >= block_rows.length -> invalid,
@@ -214,13 +228,13 @@ machine walk(
                     };
                     match stop <= end && source != 0 {
                         false -> invalid,
-                        true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, source, field, prior, stop, remaining - 1)
+                        true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, source, field, prior, stop, remaining - 1)
                     }
                 }
             }
         },
         _ -> {
-            let write: |scalar|::ScalarOperation = ops[end - 1];
+            let write: |scalar|::ScalarOperation = operations[end - 1];
             match {
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place -> {
                     // A fixed store replaces just one scalar in this home.
@@ -228,16 +242,16 @@ machine walk(
                     match {
                         write.runtime_index_slot != 0 -> invalid,
                         write.constant == field -> value(write.right),
-                        _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
+                        _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1)
                     }
                 },
                 write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
                     match {
                         write.left != place ->
-                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
                         |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot).value != 0 -> invalid,
                         write.constant == field -> value(write.right),
-                        _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
+                        _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1)
                     }
                 },
                 (write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) && write.left == place && field == 1 ->
@@ -246,9 +260,9 @@ machine walk(
                     |conditions|::Term::Constant { bits: write.constant_high },
                 write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW && write.right == place -> invalid,
                 write.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE && write.left == place && field == 1 ->
-                    subslice_length(ops, end - 1, write.right, |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot)),
+                    subslice_length(operations, end - 1, write.right, |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot)),
                 write.left != 0 && write.left != place && (write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || write.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || write.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || write.kind == |structural|::OP_RELEASE_REFERENCE) ->
-                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
                 // Zero initialization writes each scalar in the new home.
                 // A record carries its field count, an array its extent.
                 write.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
@@ -258,16 +272,16 @@ machine walk(
                     };
                     match {
                         write.left != place ->
-                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
                         field < count -> |conditions|::Term::Constant { bits: 0 },
                         _ -> invalid
                     }
                 },
                 |scalar|::local_constructor(write.kind) && write.left == place -> {
-                    let term: |conditions|::Term = constructor(@table.records, record_rows, args, write, field);
+                    let term: |conditions|::Term = constructor(@table.records, record_rows, arguments, write, field);
                     match term {
                         |conditions|::Term::Field { place as child, slot } ->
-                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, child, slot, block, end - 1, remaining - 1),
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, child, slot, block, end - 1, remaining - 1),
                         _ -> term
                     }
                 },
@@ -276,7 +290,7 @@ machine walk(
                 |scalar|::record_copy(write.kind) -> {
                     match {
                         write.left != place ->
-                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
                         |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot).value != 0 -> {
                             // Writing an element through a mutable record view
                             // leaves the view's [pointer, length] descriptor intact.
@@ -287,14 +301,43 @@ machine walk(
                                     rt_rows,
                                     write.runtime_index_slot
                                 ).extent == 0 {
-                                true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                                true ->
+                                    walk(
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        body,
+                                        arguments,
+                                        operations,
+                                        place,
+                                        field,
+                                        block,
+                                        end - 1,
+                                        remaining - 1
+                                    ),
                                 false -> invalid
                             }
                         },
                         write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
                             match {
                                 field < write.constant_high || field >= write.constant_high +| write.constant ->
-                                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                                    walk(
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        body,
+                                        arguments,
+                                        operations,
+                                        place,
+                                        field,
+                                        block,
+                                        end - 1,
+                                        remaining - 1
+                                    ),
                                 _ ->
                                     walk(
                                         table,
@@ -303,8 +346,8 @@ machine walk(
                                         rt_rows,
                                         rr_rows,
                                         body,
-                                        args,
-                                        ops,
+                                        arguments,
+                                        operations,
                                         write.right,
                                         field -| write.constant_high,
                                         block,
@@ -322,8 +365,8 @@ machine walk(
                                 rt_rows,
                                 rr_rows,
                                 body,
-                                args,
-                                ops,
+                                arguments,
+                                operations,
                                 write.right,
                                 write.constant_high +| field,
                                 block,
@@ -342,8 +385,8 @@ machine walk(
                                 rt_rows,
                                 rr_rows,
                                 body,
-                                args,
-                                ops,
+                                arguments,
+                                operations,
                                 write.right,
                                 write.constant_high +| field,
                                 block,
@@ -354,14 +397,14 @@ machine walk(
                     }
                 },
                 (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
-                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, write.right, field, block, end - 1, remaining - 1),
+                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, write.right, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).place == place && field < write.returned.count && field < |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
-                preserves_field(@table.records, record_rows, @table.record_results, rr_rows, @ops[end - 1], place, field) ->
-                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                preserves_field(@table.records, record_rows, @table.record_results, rr_rows, @operations[end - 1], place, field) ->
+                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1),
                 |scalar|::invocation(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && write.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD) ->
                     invalid,
-                _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
+                _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, operations, place, field, block, end - 1, remaining - 1)
             }
         }
     };
@@ -371,26 +414,27 @@ machine walk(
 // A subslice has its own length. Keep a literal difference only for
 // the checked start and end of the measured descriptor.
 machine subslice_length(
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     before: u64,
     source: u64,
     slice: |scalar|::RuntimeIndex
 ) -> |conditions|::Term {
-    let first: u64 = |guards|::producer(ops, before, slice.value);
-    let last: u64 = |guards|::producer(ops, before, slice.end);
-    let length: u64 = |guards|::producer(ops, before, slice.measurement);
+    let first: u64 = |guards|::producer(operations, before, slice.value);
+    let last: u64 = |guards|::producer(operations, before, slice.end);
+    let length: u64 = |guards|::producer(operations, before, slice.measurement);
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let outcome: |conditions|::Term = match {
-        before > ops.length || source == 0 || slice.obligation == 0 || slice.value == 0 || slice.end == 0 || slice.measurement == 0 ->
+        before > operations.length || source == 0 || slice.obligation == 0 || slice.value == 0 || slice.end == 0 || slice.measurement == 0 ->
             |conditions|::Term::Invalid,
         first >= before || last >= before || length >= before -> |conditions|::Term::Invalid,
-        ops[length].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[length].left != source || ops[length].constant != 1 || ops[length].runtime_index_slot != 0 ->
+        operations[length].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || operations[length].left != source || operations[length].constant != 1 || operations[length].runtime_index_slot != 0 ->
             |conditions|::Term::Invalid,
-        ops[first].kind != |scalar|::INTEGER_CONSTANT || ops[last].kind != |scalar|::INTEGER_CONSTANT -> |conditions|::Term::Invalid,
-        !|scalar|::same_type(ops[first].result.scalar_type, word) || !|scalar|::same_type(ops[last].result.scalar_type, word) || !|scalar|::same_type(ops[length].result.scalar_type, word) ->
+        operations[first].kind != |scalar|::INTEGER_CONSTANT || operations[last].kind != |scalar|::INTEGER_CONSTANT -> |conditions|::Term::Invalid,
+        !|scalar|::same_type(operations[first].result.scalar_type, word) || !|scalar|::same_type(operations[last].result.scalar_type, word) || !|scalar|::same_type(operations[length].result.scalar_type, word) ->
             |conditions|::Term::Invalid,
-        ops[first].constant_high != 0 || ops[last].constant_high != 0 || ops[first].constant > ops[last].constant -> |conditions|::Term::Invalid,
-        _ -> |conditions|::Term::Constant { bits: ops[last].constant - ops[first].constant }
+        operations[first].constant_high != 0 || operations[last].constant_high != 0 || operations[first].constant > operations[last].constant ->
+            |conditions|::Term::Invalid,
+        _ -> |conditions|::Term::Constant { bits: operations[last].constant - operations[first].constant }
     };
     outcome
 }
@@ -450,7 +494,7 @@ machine parameter(
 public machine constructor(
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
-    args: @[u64],
+    arguments: @[u64],
     operation: |scalar|::ScalarOperation,
     field: u64
 ) -> |conditions|::Term {
@@ -462,7 +506,7 @@ public machine constructor(
             let input: |inputs|::Input = record_rows[position];
             |conditions|::Term::Field { place: input.place, slot: field -| input.destination_field }
         },
-        _ -> initializer(records, record_rows, args, operation, field, operation.argument_count)
+        _ -> initializer(records, record_rows, arguments, operation, field, operation.argument_count)
     };
     outcome
 }
@@ -493,7 +537,7 @@ machine nested(
 machine initializer(
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
-    args: @[u64],
+    arguments: @[u64],
     operation: |scalar|::ScalarOperation,
     field: u64,
     remaining: u64
@@ -503,7 +547,7 @@ machine initializer(
     let index: u64 = operation.argument_count -| remaining;
     let slot: u64 = operation.argument_start +| index;
     let outcome: |conditions|::Term = match {
-        remaining == 0 || remaining > operation.argument_count || slot >= args.length -> |conditions|::Term::Invalid,
+        remaining == 0 || remaining > operation.argument_count || slot >= arguments.length -> |conditions|::Term::Invalid,
         _ -> {
             let offset: u64 = operation.constant_high +| |scalar|::scalar_position(
                 records,
@@ -514,8 +558,8 @@ machine initializer(
             );
             match {
                 offset > field -> |conditions|::Term::Invalid,
-                offset == field -> value(args[slot]),
-                _ -> initializer(records, record_rows, args, operation, field, remaining - 1)
+                offset == field -> value(arguments[slot]),
+                _ -> initializer(records, record_rows, arguments, operation, field, remaining - 1)
             }
         }
     };

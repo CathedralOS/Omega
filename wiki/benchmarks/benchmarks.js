@@ -559,46 +559,46 @@
       return;
     }
 
-    const opts = Array.from(grid.querySelectorAll(".stage-opt"));
-    if (!opts.length) return;
+    const filterOptions = Array.from(grid.querySelectorAll(".stage-opt"));
+    if (!filterOptions.length) return;
 
-    const cx = Math.min(Math.max(e.clientX, gridRect.left), gridRect.right);
-    const cy = Math.min(Math.max(e.clientY, gridRect.top), gridRect.bottom);
-    let best = null;
-    let bestDist = Infinity;
-    for (const el of opts) {
-      const r = el.getBoundingClientRect();
-      const dx = cx < r.left ? r.left - cx : cx > r.right ? cx - r.right : 0;
-      const dy = cy < r.top ? r.top - cy : cy > r.bottom ? cy - r.bottom : 0;
-      const d = dx * dx + dy * dy;
-      if (d < bestDist) {
-        bestDist = d;
-        best = el;
+    const pointerX = Math.min(Math.max(e.clientX, gridRect.left), gridRect.right);
+    const pointerY = Math.min(Math.max(e.clientY, gridRect.top), gridRect.bottom);
+    let nearestOption = null;
+    let nearestDistanceSquared = Infinity;
+    for (const optionElement of filterOptions) {
+      const optionBounds = optionElement.getBoundingClientRect();
+      const horizontalDistance = pointerX < optionBounds.left ? optionBounds.left - pointerX : pointerX > optionBounds.right ? pointerX - optionBounds.right : 0;
+      const verticalDistance = pointerY < optionBounds.top ? optionBounds.top - pointerY : pointerY > optionBounds.bottom ? pointerY - optionBounds.bottom : 0;
+      const distanceSquared = horizontalDistance * horizontalDistance + verticalDistance * verticalDistance;
+      if (distanceSquared < nearestDistanceSquared) {
+        nearestDistanceSquared = distanceSquared;
+        nearestOption = optionElement;
       }
     }
-    if (!best) return;
+    if (!nearestOption) return;
 
-    const curKey = best.dataset.key;
-    if (curKey === dragToggle.lastKey) return;
+    const currentKey = nearestOption.dataset.key;
+    if (currentKey === dragToggle.lastKey) return;
 
-    const curCol = Number(best.dataset.col);
-    const curRow = Number(best.dataset.row);
+    const currentColumn = Number(nearestOption.dataset.col);
+    const currentRow = Number(nearestOption.dataset.row);
     const meta = filterMeta[group];
-    if (dragToggle.rowsPerCol > 0 && curCol === dragToggle.lastCol && Math.abs(curRow - dragToggle.lastRow) > 1) {
-      const step = curRow > dragToggle.lastRow ? 1 : -1;
-      for (let r = dragToggle.lastRow + step; r !== curRow + step; r += step) {
-        const idx = curCol * dragToggle.rowsPerCol + r;
-        if (idx >= 0 && idx < meta.items.length) {
-          toggleFilterSilent(group, meta.items[idx].key);
+    if (dragToggle.rowsPerCol > 0 && currentColumn === dragToggle.lastCol && Math.abs(currentRow - dragToggle.lastRow) > 1) {
+      const step = currentRow > dragToggle.lastRow ? 1 : -1;
+      for (let rowIndex = dragToggle.lastRow + step; rowIndex !== currentRow + step; rowIndex += step) {
+        const optionIndex = currentColumn * dragToggle.rowsPerCol + rowIndex;
+        if (optionIndex >= 0 && optionIndex < meta.items.length) {
+          toggleFilterSilent(group, meta.items[optionIndex].key);
         }
       }
     } else {
-      toggleFilterSilent(group, curKey);
+      toggleFilterSilent(group, currentKey);
     }
 
-    dragToggle.lastKey = curKey;
-    dragToggle.lastCol = curCol;
-    dragToggle.lastRow = curRow;
+    dragToggle.lastKey = currentKey;
+    dragToggle.lastCol = currentColumn;
+    dragToggle.lastRow = currentRow;
     flushFilterChange(group);
   }
 
@@ -2365,26 +2365,26 @@
     });
   }
 
-  function niceTicks(maxVal, logScale) {
+  function niceTicks(maximumValue, logScale) {
     if (logScale) {
       const ticks = [0];
-      let p = 1;
-      while (p < maxVal * 0.9) {
-        ticks.push(p);
-        if (p * 3 < maxVal * 0.85 && ticks.length < 5) ticks.push(p * 3);
-        p *= 10;
+      let powerOfTen = 1;
+      while (powerOfTen < maximumValue * 0.9) {
+        ticks.push(powerOfTen);
+        if (powerOfTen * 3 < maximumValue * 0.85 && ticks.length < 5) ticks.push(powerOfTen * 3);
+        powerOfTen *= 10;
         if (ticks.length >= 6) break;
       }
-      ticks.push(maxVal);
+      ticks.push(maximumValue);
       return ticks;
     }
-    const rawStep = maxVal / 3;
-    const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 1e-6))));
-    const norm = rawStep / mag;
-    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+    const rawStep = maximumValue / 3;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 1e-6))));
+    const normalizedStep = rawStep / magnitude;
+    const step = (normalizedStep <= 1 ? 1 : normalizedStep <= 2 ? 2 : normalizedStep <= 5 ? 5 : 10) * magnitude;
     const ticks = [0];
-    for (let v = step; v <= maxVal * 1.01; v += step) {
-      ticks.push(v);
+    for (let tickValue = step; tickValue <= maximumValue * 1.01; tickValue += step) {
+      ticks.push(tickValue);
       if (ticks.length >= 5) break;
     }
     return ticks;
@@ -2514,18 +2514,18 @@
         mergedLabels.push({ ...el, baseText: el.text, count: 1 });
       }
     }
-    const minGap = 12.5;
-    for (let i = 1; i < mergedLabels.length; i++) {
-      if (mergedLabels[i].y - mergedLabels[i - 1].y < minGap) {
-        mergedLabels[i].y = mergedLabels[i - 1].y + minGap;
+    const minimumLabelGap = 12.5;
+    for (let labelIndex = 1; labelIndex < mergedLabels.length; labelIndex++) {
+      if (mergedLabels[labelIndex].y - mergedLabels[labelIndex - 1].y < minimumLabelGap) {
+        mergedLabels[labelIndex].y = mergedLabels[labelIndex - 1].y + minimumLabelGap;
       }
     }
-    for (let i = mergedLabels.length - 2; i >= 0; i--) {
-      if (mergedLabels[i + 1].y > pT + ph + 4) {
-        mergedLabels[i + 1].y = pT + ph + 4;
+    for (let labelIndex = mergedLabels.length - 2; labelIndex >= 0; labelIndex--) {
+      if (mergedLabels[labelIndex + 1].y > pT + ph + 4) {
+        mergedLabels[labelIndex + 1].y = pT + ph + 4;
       }
-      if (mergedLabels[i + 1].y - mergedLabels[i].y < minGap) {
-        mergedLabels[i].y = mergedLabels[i + 1].y - minGap;
+      if (mergedLabels[labelIndex + 1].y - mergedLabels[labelIndex].y < minimumLabelGap) {
+        mergedLabels[labelIndex].y = mergedLabels[labelIndex + 1].y - minimumLabelGap;
       }
     }
 
@@ -2546,12 +2546,12 @@
     const annPositions = visibleAnn
       .map((a) => ({ ...a, x: xForIdx(a.revIdx), labelX: xForIdx(a.revIdx) }))
       .sort((a, b) => a.x - b.x);
-    const minAnnGap = 96;
-    for (let i = 1; i < annPositions.length; i++) {
-      if (annPositions[i].labelX - annPositions[i - 1].labelX < minAnnGap) {
-        const mid = (annPositions[i - 1].labelX + annPositions[i].labelX) / 2;
-        annPositions[i - 1].labelX = Math.max(pL + 40, mid - minAnnGap / 2);
-        annPositions[i].labelX = Math.min(w - pR - 40, mid + minAnnGap / 2);
+    const minimumAnnotationGap = 96;
+    for (let annotationIndex = 1; annotationIndex < annPositions.length; annotationIndex++) {
+      if (annPositions[annotationIndex].labelX - annPositions[annotationIndex - 1].labelX < minimumAnnotationGap) {
+        const midpoint = (annPositions[annotationIndex - 1].labelX + annPositions[annotationIndex].labelX) / 2;
+        annPositions[annotationIndex - 1].labelX = Math.max(pL + 40, midpoint - minimumAnnotationGap / 2);
+        annPositions[annotationIndex].labelX = Math.min(w - pR - 40, midpoint + minimumAnnotationGap / 2);
       }
     }
     const annotationSvg = annPositions
@@ -2595,33 +2595,33 @@
     const showAt = (e) => {
       const rect = svg.getBoundingClientRect();
       const svgX = ((e.clientX - rect.left) / rect.width) * w;
-      let bestIdx = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < uniqueRevs.length; i++) {
-        const d = Math.abs(xForIdx(i) - svgX);
-        if (d < bestDist) {
-          bestDist = d;
-          bestIdx = i;
+      let nearestRevisionIndex = 0;
+      let nearestDistance = Infinity;
+      for (let revisionIndex = 0; revisionIndex < uniqueRevs.length; revisionIndex++) {
+        const distance = Math.abs(xForIdx(revisionIndex) - svgX);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestRevisionIndex = revisionIndex;
         }
       }
-      const cx = xForIdx(bestIdx);
-      crosshair.setAttribute("x1", cx.toFixed(1));
-      crosshair.setAttribute("x2", cx.toFixed(1));
+      const crosshairX = xForIdx(nearestRevisionIndex);
+      crosshair.setAttribute("x1", crosshairX.toFixed(1));
+      crosshair.setAttribute("x2", crosshairX.toFixed(1));
       crosshair.setAttribute("visibility", "visible");
 
       svg.querySelectorAll(".ts-dot").forEach((dot) => {
-        dot.setAttribute("r", Number(dot.dataset.rev) === bestIdx ? "5.2" : "3.4");
+        dot.setAttribute("r", Number(dot.dataset.rev) === nearestRevisionIndex ? "5.2" : "3.4");
       });
 
-      const rev = uniqueRevs[bestIdx];
+      const rev = uniqueRevs[nearestRevisionIndex];
       const rows = [];
       for (const sc of seriesCoords) {
-        const hitPt = sc.pts.find((p) => p.revIdx === bestIdx);
+        const hitPt = sc.pts.find((p) => p.revIdx === nearestRevisionIndex);
         if (hitPt) rows.push({ label: sc.s.label, color: sc.s.color, v: hitPt.v, dashed: sc.s.dashed });
       }
       rows.sort((a, b) => b.v - a.v);
 
-      const hitAnn = resolvedAnn.find((a) => a.revIdx === bestIdx);
+      const hitAnn = resolvedAnn.find((a) => a.revIdx === nearestRevisionIndex);
       const annHtml = hitAnn ? `<div class="tt-note">${esc(hitAnn.note)}</div>` : "";
 
       tooltip.innerHTML = `

@@ -2,10 +2,10 @@
 // (Mark 3 speed pillar: bounded 8-slot parser lookahead without a whole-file
 // `CompactTokenStream` allocation, paired with cold 8-byte `ColdByteSpan`).
 
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {syntax_trees_text}/storage/cold_spans.omg as cold;
 use {syntax_trees_text}/storage/owner.omg;
-use token_input.omg as ti;
+use token_input.omg;
 
 public const PARSER_PULL_RING_CAPACITY: u64 = 8u64;
 public const PARSER_PULL_RING_MASK: u64 = 7u64;
@@ -32,7 +32,7 @@ public machine pull_ring_init(
     end_byte: u32
 ) -> ParserPullRing {
     let empty_slot: PullRingSlot = PullRingSlot {
-        kind: |cm|::TAG_INVALID,
+        kind: |compact|::TAG_INVALID,
         span: |cold|::ColdByteSpan { start_byte: end_byte, byte_length: 0u32 }
     };
     ParserPullRing {
@@ -71,7 +71,7 @@ public machine pull_ring_push(
                 span: |cold|::ColdByteSpan { start_byte: start_byte, byte_length: byte_length }
             };
             ring.buffered_count = ring.buffered_count + 1u64;
-            match kind == |cm|::TAG_INVALID {
+            match kind == |compact|::TAG_INVALID {
                 true -> {
                     ring.reached_eof = true;
                 },
@@ -94,7 +94,7 @@ public machine pull_ring_peek(
             ring.slots[read_slot]
         },
         false -> PullRingSlot {
-                kind: |cm|::TAG_INVALID,
+                kind: |compact|::TAG_INVALID,
                 span: |cold|::ColdByteSpan { start_byte: ring.end_byte, byte_length: 0u32 }
             }
     };
@@ -120,14 +120,14 @@ public machine pull_ring_is_eof(
     ring: @ParserPullRing
 ) -> bool8 {
     let head_slot: PullRingSlot = pull_ring_peek(ring, 0u64);
-    head_slot.kind == |cm|::TAG_INVALID
+    head_slot.kind == |compact|::TAG_INVALID
 }
 
 public machine pull_ring_source_span(
     ring: @ParserPullRing,
     slot: PullRingSlot
-) -> |ti|::SourceSpan {
-    |ti|::SourceSpan {
+) -> |token_input|::SourceSpan {
+    |token_input|::SourceSpan {
         source_id: ring.source_id,
         start: slot.span.start_byte,
         end: slot.span.start_byte +| slot.span.byte_length
@@ -137,7 +137,7 @@ public machine pull_ring_source_span(
 public machine pull_ring_deepen(
     ring: @mutable ParserPullRing
 ) -> bool8 {
-    let outcome: bool8 = match ring.depth < |ti|::PARSER_MAX_NESTING_DEPTH {
+    let outcome: bool8 = match ring.depth < |token_input|::PARSER_MAX_NESTING_DEPTH {
         true -> {
             ring.depth = ring.depth + 1u16;
             true

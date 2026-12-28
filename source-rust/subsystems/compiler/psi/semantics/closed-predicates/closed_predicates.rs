@@ -283,11 +283,11 @@ mod tests {
     #[test]
     fn closed_guard_compares_wide_literals_at_their_declared_width() {
         use semantic_vocabulary::{IntegerSign, IntegerType};
-        let ty = IntegerType::new(IntegerSign::Unsigned, 257).unwrap();
+        let integer_type = IntegerType::new(IntegerSign::Unsigned, 257).unwrap();
         let one = bignum::BigInt::from_u64(1);
         let high = one.shl_bits(256);
-        let left = ScalarTerm::integer_literal(ty, high.clone()).unwrap();
-        let right = ScalarTerm::integer_literal(ty, high.add(&one)).unwrap();
+        let left = ScalarTerm::integer_literal(integer_type, high.clone()).unwrap();
+        let right = ScalarTerm::integer_literal(integer_type, high.add(&one)).unwrap();
         let mut evaluator = ClosedIntegerEvaluator::default();
         for (guard, expected) in [
             (Proposition::LessThan(left.clone(), right.clone()), true),

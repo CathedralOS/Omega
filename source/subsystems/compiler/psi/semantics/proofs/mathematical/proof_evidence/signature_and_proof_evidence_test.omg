@@ -2,16 +2,16 @@ use {psi_mathematical_term_arena}/declarations/assumptions.omg;
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/core/syntax.omg;
 use {psi_mathematical_term_arena}/declarations/inductive_rules.omg as rules;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use typing/delta_congruence.omg as delta;
-use {psi_mathematical_term_arena}/reduction/structural_equality.omg as seq_eq;
+use {psi_mathematical_term_arena}/reduction/structural_equality.omg;
 use proof_evidence/signature_prefixes.omg as prefixes;
 
-use proof_evidence/signature_and_proof_evidence.omg as spe;
-use {psi_mathematical_term_arena}/core/levels.omg as lv;
+use proof_evidence/signature_and_proof_evidence.omg;
+use {psi_mathematical_term_arena}/core/levels.omg;
 use {psi_mathematical_term_arena}/declarations/declaration_groups.omg as groups;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use typing/typing_and_conversion.omg as tc;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use typing/typing_and_conversion.omg;
 
 public trait ProofEvidenceTests {
     machine run()
@@ -50,7 +50,7 @@ machine fill_u32_const(
 }
 
 machine fill_fst_chain_300(
-    terms: @mutable [|tw|::TermNode],
+    terms: @mutable [|term_reduction|::TermNode],
     index: u64
 )
     requires terms.length == 300u64 && index >= 2u64 && index <= 300u64
@@ -62,8 +62,8 @@ machine fill_fst_chain_300(
                 true -> 0u32,
                 _ -> (index - 1u64) as u32
             };
-            terms[index] = |tw|::TermNode {
-                tag: |tw|::TERM_FST,
+            terms[index] = |term_reduction|::TermNode {
+                tag: |term_reduction|::TERM_FST,
                 payload: 0u32,
                 c0: prev,
                 c1: 0u32,
@@ -80,37 +80,37 @@ public machine test_evidence_context_and_signature_prefix_storage()
     satisfies ProofEvidenceTests::run
     crashes? Trap
 {
-    mutable summary_storage: [|tw|::TermSummary; 128];
+    mutable summary_storage: [|term_reduction|::TermSummary; 128];
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
-    mutable normal_params: [|lv|::NormalParameter; 256];
-    mutable level_visits: [|lv|::LevelVisit; 128];
-    mutable remap_slots: [|rm|::RemapSlot; 96];
-    mutable remap_frames: [|tw|::RemapFrame; 96];
+    mutable normal_params: [|levels|::NormalParameter; 256];
+    mutable level_visits: [|levels|::LevelVisit; 128];
+    mutable remap_slots: [|remapping_cache|::RemapSlot; 96];
+    mutable remap_frames: [|term_reduction|::RemapFrame; 96];
 
     // Verify proof evidence with 40 context bindings.
-    mutable terms_v: [|tw|::TermNode; 128];
-    mutable levels_v: [|lv|::LevelNode; 128];
-    let decls_empty: [|tw|::Declaration; 0] = [];
-    terms_v[0u64] = |tw|::TermNode {
-        tag: |tw|::TERM_TWO,
+    mutable terms_v: [|term_reduction|::TermNode; 128];
+    mutable levels_v: [|levels|::LevelNode; 128];
+    let decls_empty: [|term_reduction|::Declaration; 0] = [];
+    terms_v[0u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_TWO,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
-    terms_v[1u64] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    terms_v[1u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 39u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
-    terms_v[2u64] = |tw|::TermNode {
-        tag: |tw|::TERM_VARIABLE,
+    terms_v[2u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_VARIABLE,
         payload: 40u32,
         c0: 0u32,
         c1: 0u32,
@@ -122,14 +122,14 @@ public machine test_evidence_context_and_signature_prefix_storage()
     fill_u32_const(@mutable ctx40[..], 0u32, 0u64);
     mutable scratch_ctx: [u32; 48];
     mutable applications: [|delta|::Application; 48];
-    mutable visits: [|seq_eq|::PairVisit; 48];
+    mutable visits: [|structural_equality|::PairVisit; 48];
     mutable scratch_frames_types: [|types|::Slot; 128];
-    mutable scratch_frames: [|tc|::JudgmentFrame; 80];
-    let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 4096u32 };
+    mutable scratch_frames: [|typing_and_conversion|::JudgmentFrame; 80];
+    let budget: |term_reduction|::Budget = |term_reduction|::Budget { remaining_steps: 4096u32 };
 
     mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 3];
-    mutable checked_entries: [|tw|::SignatureEntry; 0];
+    mutable checked_entries: [|term_reduction|::SignatureEntry; 0];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -137,7 +137,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
     mutable block_args: [u32; 0];
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
-    let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let ok_ev: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms_v[..],
@@ -172,10 +172,10 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    assert_check(ok_ev.status == |spe|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |spe|::STAGE_NONE);
+    assert_check(ok_ev.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |signature_and_proof_evidence|::STAGE_NONE);
 
     // Negative twin: undersized 32-slot scratch_ctx fails closed at context binding 33.
-    let small_ctx_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let small_ctx_ev: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms_v[..],
@@ -210,10 +210,11 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    assert_check(small_ctx_ev.status == |tc|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |spe|::STAGE_CONTEXT && small_ctx_ev.failed_index == 33u64);
+    assert_check(small_ctx_ev.status == |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |signature_and_proof_evidence|::STAGE_CONTEXT
+        && small_ctx_ev.failed_index == 33u64);
 
     // Negative twin: out-of-scope variable (index 40 in 40-binding context) fails closed at STAGE_TERM.
-    let bad_var_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+    let bad_var_ev: |signature_and_proof_evidence|::ProofEvidenceVerificationResult = |signature_and_proof_evidence|::verify_mathematical_proof_evidence(
         @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms_v[..],
@@ -248,20 +249,20 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    assert_check(bad_var_ev.status != |spe|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |spe|::STAGE_TERM);
+    assert_check(bad_var_ev.status != |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |signature_and_proof_evidence|::STAGE_TERM);
 
     // Trim a signature over 300 terms and 70 context roots.
-    mutable terms300: [|tw|::TermNode; 300];
-    terms300[0u64] = |tw|::TermNode {
-        tag: |tw|::TERM_CONSTANT,
+    mutable terms300: [|term_reduction|::TermNode; 300];
+    terms300[0u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CONSTANT,
         payload: 2u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
         c3: 0u32
     };
-    terms300[1u64] = |tw|::TermNode {
-        tag: |tw|::TERM_TWO,
+    terms300[1u64] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_TWO,
         payload: 0u32,
         c0: 0u32,
         c1: 0u32,
@@ -270,21 +271,21 @@ public machine test_evidence_context_and_signature_prefix_storage()
     };
     fill_fst_chain_300(@mutable terms300[..], 2u64);
 
-    let d_two: |tw|::Declaration = |tw|::Declaration {
+    let d_two: |term_reduction|::Declaration = |term_reduction|::Declaration {
         level_arity: 0u32,
         ty: 1u32,
         has_body: false,
         body: 0u32,
-        kind: |tw|::DeclarationKind::Ordinary
+        kind: |term_reduction|::DeclarationKind::Ordinary
     };
-    let decls4: [|tw|::Declaration; 4] = [d_two, d_two, d_two, d_two];
+    let decls4: [|term_reduction|::Declaration; 4] = [d_two, d_two, d_two, d_two];
 
     mutable ctx70: [u32; 70];
     fill_u32_const(@mutable ctx70[..], 1u32, 0u64);
     mutable pending: [u32; 96];
     mutable visited5: [u64; 5];
 
-    let trim_ok: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    let trim_ok: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],
@@ -293,18 +294,22 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[..],
         @mutable visited5[..]
     );
-    assert_check(trim_ok.status == |spe|::PROOF_EVIDENCE_OK && trim_ok.required_prefix == 3u64);
+    assert_check(trim_ok.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && trim_ok.required_prefix == 3u64);
 
     // The referenced declaration at index 2 is the second of two mutual
     // heads. Include the two recursors even if no other term names them.
-    mutable block_rows: [|tw|::Declaration; 5] = [d_two, d_two, d_two, d_two, d_two];
-    block_rows[1].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { num_mutual: 2, mutual_index: 0,.. } };
-    block_rows[2].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { num_mutual: 2, mutual_index: 1,.. } };
-    block_rows[3].kind = |tw|::DeclarationKind::Recursor { inductive: 1 };
-    block_rows[4].kind = |tw|::DeclarationKind::Recursor { inductive: 2 };
+    mutable block_rows: [|term_reduction|::Declaration; 5] = [d_two, d_two, d_two, d_two, d_two];
+    block_rows[1].kind = |term_reduction|::DeclarationKind::Inductive {
+        block: |term_reduction|::Inductive { num_mutual: 2, mutual_index: 0, .. }
+    };
+    block_rows[2].kind = |term_reduction|::DeclarationKind::Inductive {
+        block: |term_reduction|::Inductive { num_mutual: 2, mutual_index: 1, .. }
+    };
+    block_rows[3].kind = |term_reduction|::DeclarationKind::Recursor { inductive: 1 };
+    block_rows[4].kind = |term_reduction|::DeclarationKind::Recursor { inductive: 2 };
     block_rows[3].level_arity = 1;
     block_rows[4].level_arity = 1;
-    let full: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    let full: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300,
         @block_rows[..],
@@ -313,8 +318,8 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[..],
         @mutable visited5[..]
     );
-    assert_check(full.status == |spe|::PROOF_EVIDENCE_OK && full.required_prefix == 5);
-    let truncated: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    assert_check(full.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_OK && full.required_prefix == 5);
+    let truncated: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300,
         @block_rows[..4],
@@ -323,18 +328,20 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[..],
         @mutable visited5[..]
     );
-    assert_check(truncated.status == |spe|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
+    assert_check(truncated.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
     let from_last: |groups|::Group = |groups|::containing(@block_rows[..], 4);
     assert_check(from_last.valid && from_last.first == 1 && from_last.end == 5);
-    block_rows[4].kind = |tw|::DeclarationKind::Recursor { inductive: 1 };
+    block_rows[4].kind = |term_reduction|::DeclarationKind::Recursor { inductive: 1 };
     let wrong_owner: |groups|::Group = |groups|::containing(@block_rows[..], 1);
     assert_check(!wrong_owner.valid && wrong_owner.failed_decl == 4);
-    block_rows[4].kind = |tw|::DeclarationKind::Recursor { inductive: 2 };
+    block_rows[4].kind = |term_reduction|::DeclarationKind::Recursor { inductive: 2 };
     block_rows[3].level_arity = 0;
     assert_check(!|groups|::containing(@block_rows[..], 2).valid);
     block_rows[3].level_arity = 1;
-    block_rows[2].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { num_mutual: 4, mutual_index: 3,.. } };
-    let underflow: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    block_rows[2].kind = |term_reduction|::DeclarationKind::Inductive {
+        block: |term_reduction|::Inductive { num_mutual: 4, mutual_index: 3, .. }
+    };
+    let underflow: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300,
         @block_rows[..],
@@ -343,9 +350,9 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[..],
         @mutable visited5[..]
     );
-    assert_check(underflow.status == |spe|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
-    block_rows[2].kind = |tw|::DeclarationKind::Inductive { block: |tw|::Inductive { .. } };
-    let zero_heads: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    assert_check(underflow.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
+    block_rows[2].kind = |term_reduction|::DeclarationKind::Inductive { block: |term_reduction|::Inductive { .. } };
+    let zero_heads: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300,
         @block_rows[..],
@@ -354,10 +361,10 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[..],
         @mutable visited5[..]
     );
-    assert_check(zero_heads.status == |spe|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
+    assert_check(zero_heads.status == |signature_and_proof_evidence|::PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE);
 
     // Negative twin: 4-word visited bitset (256 bits) fails closed for a 300-term arena.
-    let trim_small_vis: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    let trim_small_vis: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],
@@ -366,10 +373,10 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[..],
         @mutable visited5[0u64..4u64]
     );
-    assert_check(trim_small_vis.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    assert_check(trim_small_vis.status == |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW);
 
     // Negative twin: pending slice of length 70 cannot fit 70 context roots + expected.
-    let trim_small_pend: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
+    let trim_small_pend: |signature_and_proof_evidence|::PrefixTrimResult = |signature_and_proof_evidence|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],
@@ -378,23 +385,30 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable pending[0u64..70u64],
         @mutable visited5[..]
     );
-    assert_check(trim_small_pend.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
+    assert_check(trim_small_pend.status == |typing_and_conversion|::TYPE_ERR_STACK_OVERFLOW);
 }
 
 public machine test_terms_and_declarations_share_one_closure()
     satisfies ProofEvidenceTests::run
     crashes? Trap
 {
-    mutable nodes: [|tw|::TermNode; 4];
-    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
-    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
-    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, .. };
-    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, c0: 0, c1: 1, c2: 1, c3: 2, .. };
-    mutable declarations: [|tw|::Declaration; 3];
-    declarations[0] = |tw|::Declaration { kind: |tw|::DeclarationKind::Ordinary, ty: 0, .. };
-    declarations[1] = |tw|::Declaration { kind: |tw|::DeclarationKind::Ordinary, ty: 1, .. };
-    declarations[2] = |tw|::Declaration {
-        kind: |tw|::DeclarationKind::Ordinary,
+    mutable nodes: [|term_reduction|::TermNode; 4];
+    nodes[0] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_TWO, .. };
+    nodes[1] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 0, .. };
+    nodes[2] = |term_reduction|::TermNode { tag: |term_reduction|::TERM_CONSTANT, payload: 1, .. };
+    nodes[3] = |term_reduction|::TermNode {
+        tag: |term_reduction|::TERM_CASE_TWO,
+        c0: 0,
+        c1: 1,
+        c2: 1,
+        c3: 2,
+        ..
+    };
+    mutable declarations: [|term_reduction|::Declaration; 3];
+    declarations[0] = |term_reduction|::Declaration { kind: |term_reduction|::DeclarationKind::Ordinary, ty: 0, .. };
+    declarations[1] = |term_reduction|::Declaration { kind: |term_reduction|::DeclarationKind::Ordinary, ty: 1, .. };
+    declarations[2] = |term_reduction|::Declaration {
+        kind: |term_reduction|::DeclarationKind::Ordinary,
         ty: 1,
         has_body: true,
         body: 3,
@@ -418,7 +432,7 @@ public machine test_terms_and_declarations_share_one_closure()
         @mutable pending[..],
         32
     );
-    assert_check(all.status == |tw|::KERNEL_OK && all.count == 2);
+    assert_check(all.status == |term_reduction|::KERNEL_OK && all.count == 2);
     let suffix: |assumptions|::Result = |assumptions|::count(
         @nodes[..],
         4,
@@ -430,7 +444,7 @@ public machine test_terms_and_declarations_share_one_closure()
         @mutable pending[..],
         32
     );
-    assert_check(suffix.status == |tw|::KERNEL_OK && suffix.count == 1);
+    assert_check(suffix.status == |term_reduction|::KERNEL_OK && suffix.count == 1);
     let limited: |assumptions|::Result = |assumptions|::count(
         @nodes[..],
         4,
@@ -442,5 +456,5 @@ public machine test_terms_and_declarations_share_one_closure()
         @mutable pending[..],
         1
     );
-    assert_check(limited.status == |tw|::KERNEL_ERR_STEP_CEILING);
+    assert_check(limited.status == |term_reduction|::KERNEL_ERR_STEP_CEILING);
 }

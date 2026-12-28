@@ -304,30 +304,50 @@ machine scan_structural_blocks_slice(
     block_count: u64,
     struct_indices: @mutable [u64],
     struct_count: u64,
-    out_retires: @mutable [bool8],
-    all_have_ops: bool8
+    output_retires: @mutable [bool8],
+    all_have_operations: bool8
 ) -> StructuralScanSliceOutcome
     requires block_index <= block_count
     requires block_count <=
     blocks.length
-    requires block_count <= out_retires.length
+    requires block_count <= output_retires.length
     requires block_count <= struct_indices.length
     requires struct_count <= block_index
     terminates by block_count - block_index
 {
     let outcome: StructuralScanSliceOutcome = match block_index < block_count {
-        false -> StructuralScanSliceOutcome { struct_count: struct_count, all_have_ops: all_have_ops },
+        false -> StructuralScanSliceOutcome {
+                struct_count: struct_count,
+                all_have_ops: all_have_operations
+            },
         true -> {
             let summary: BlockStructuralSummary = blocks[block_index];
-            out_retires[block_index] = summary.has_structural_ops;
-            let next_all_have_ops: bool8 = all_have_ops && summary.has_structural_ops;
+            output_retires[block_index] = summary.has_structural_ops;
+            let next_all_have_operations: bool8 = all_have_operations && summary.has_structural_ops;
             let carries_structural: bool8 = summary.has_structural_ops || summary.has_structural_params;
             match carries_structural {
                 true -> {
                     struct_indices[struct_count] = block_index;
-                    scan_structural_blocks_slice(blocks, block_index + 1u64, block_count, struct_indices, struct_count + 1u64, out_retires, next_all_have_ops)
+                    scan_structural_blocks_slice(
+                        blocks,
+                        block_index + 1u64,
+                        block_count,
+                        struct_indices,
+                        struct_count + 1u64,
+                        output_retires,
+                        next_all_have_operations
+                    )
                 },
-                false -> scan_structural_blocks_slice(blocks, block_index + 1u64, block_count, struct_indices, struct_count, out_retires, next_all_have_ops)
+                false ->
+                    scan_structural_blocks_slice(
+                        blocks,
+                        block_index + 1u64,
+                        block_count,
+                        struct_indices,
+                        struct_count,
+                        output_retires,
+                        next_all_have_operations
+                    )
             }
         }
     };
@@ -385,23 +405,23 @@ machine any_nondominating_structural_matrix_slice(
 machine resolve_retirement_matrix_loop(
     block_index: u64,
     block_count: u64,
-    out_retires: @mutable [bool8],
+    output_retires: @mutable [bool8],
     struct_indices: @[u64],
     struct_count: u64,
     dominates_matrix: @[bool8]
 )
     requires block_index <= block_count
-    requires block_count <= out_retires.length
+    requires block_count <= output_retires.length
     requires struct_count <= struct_indices.length
     terminates by block_count - block_index
 {
     match block_index < block_count {
         false -> {},
         true -> {
-            match out_retires[block_index] {
+            match output_retires[block_index] {
                 true -> {},
                 false -> {
-                    out_retires[block_index] = any_nondominating_structural_matrix_slice(
+                    output_retires[block_index] = any_nondominating_structural_matrix_slice(
                         block_index,
                         block_count,
                         0u64,
@@ -411,7 +431,7 @@ machine resolve_retirement_matrix_loop(
                     );
                 }
             };
-            resolve_retirement_matrix_loop(block_index + 1u64, block_count, out_retires, struct_indices, struct_count, dominates_matrix)
+            resolve_retirement_matrix_loop(block_index + 1u64, block_count, output_retires, struct_indices, struct_count, dominates_matrix)
         }
     };
 }
@@ -475,26 +495,26 @@ machine any_nondominating_structural_mask_slice(
 machine resolve_retirement_mask_loop(
     block_index: u64,
     block_count: u64,
-    out_retires: @mutable [bool8],
+    output_retires: @mutable [bool8],
     struct_indices: @[u64],
     struct_count: u64,
     dom_masks: @[u64]
 )
     requires block_index <= block_count
-    requires block_count <= out_retires.length
+    requires block_count <= output_retires.length
     requires struct_count <= struct_indices.length
     terminates by block_count - block_index
 {
     match block_index < block_count {
         false -> {},
         true -> {
-            match out_retires[block_index] {
+            match output_retires[block_index] {
                 true -> {},
                 false -> {
-                    out_retires[block_index] = any_nondominating_structural_mask_slice(block_index, 0u64, struct_indices, struct_count, dom_masks);
+                    output_retires[block_index] = any_nondominating_structural_mask_slice(block_index, 0u64, struct_indices, struct_count, dom_masks);
                 }
             };
-            resolve_retirement_mask_loop(block_index + 1u64, block_count, out_retires, struct_indices, struct_count, dom_masks)
+            resolve_retirement_mask_loop(block_index + 1u64, block_count, output_retires, struct_indices, struct_count, dom_masks)
         }
     };
 }
@@ -716,24 +736,24 @@ machine slot_occurs_in_slice_range(
 }
 
 machine check_self_rebind_slice_loop(
-    arg_slots: @[u64],
-    param_slots: @[u64],
-    param_position: u64,
+    argument_slots: @[u64],
+    parameter_slots: @[u64],
+    parameter_position: u64,
     count: u64
 ) -> bool8
-    requires param_position <= count
-    requires count <= arg_slots.length
-    requires count <= param_slots.length
-    terminates by count - param_position
+    requires parameter_position <= count
+    requires count <= argument_slots.length
+    requires count <= parameter_slots.length
+    terminates by count - parameter_position
 {
-    let outcome: bool8 = match param_position < count {
+    let outcome: bool8 = match parameter_position < count {
         false -> false,
         true -> {
-            let param_slot: u64 = param_slots[param_position];
-            let arg_slot: u64 = arg_slots[param_position];
-            match param_slot != arg_slot && slot_occurs_in_slice_range(arg_slots, param_position + 1u64, count, param_slot) {
+            let parameter_slot: u64 = parameter_slots[parameter_position];
+            let argument_slot: u64 = argument_slots[parameter_position];
+            match parameter_slot != argument_slot && slot_occurs_in_slice_range(argument_slots, parameter_position + 1u64, count, parameter_slot) {
                 true -> true,
-                false -> check_self_rebind_slice_loop(arg_slots, param_slots, param_position + 1u64, count)
+                false -> check_self_rebind_slice_loop(argument_slots, parameter_slots, parameter_position + 1u64, count)
             }
         }
     };
@@ -752,21 +772,21 @@ public machine compute_edge_has_self_rebind_slice(
 }
 
 machine all_edge_params_in_bounds_slice(
-    param_slots: @[u64],
-    param_position: u64,
+    parameter_slots: @[u64],
+    parameter_position: u64,
     count: u64,
     slot_capacity: u64
 ) -> bool8
-    requires param_position <= count
-    requires count <= param_slots.length
-    terminates by count - param_position
+    requires parameter_position <= count
+    requires count <= parameter_slots.length
+    terminates by count - parameter_position
 {
-    let outcome: bool8 = match param_position < count {
+    let outcome: bool8 = match parameter_position < count {
         false -> true,
         true ->
-            match param_slots[param_position] >= slot_capacity {
+            match parameter_slots[parameter_position] >= slot_capacity {
                 true -> false,
-                false -> all_edge_params_in_bounds_slice(param_slots, param_position + 1u64, count, slot_capacity)
+                false -> all_edge_params_in_bounds_slice(parameter_slots, parameter_position + 1u64, count, slot_capacity)
             }
     };
     outcome
@@ -774,26 +794,26 @@ machine all_edge_params_in_bounds_slice(
 
 machine all_edge_args_present_slice(
     present: @[bool8],
-    arg_slots: @[u64],
-    arg_position: u64,
+    argument_slots: @[u64],
+    argument_position: u64,
     count: u64,
     slot_capacity: u64
 ) -> bool8
-    requires arg_position <= count
-    requires count <= arg_slots.length
+    requires argument_position <= count
+    requires count <= argument_slots.length
     requires slot_capacity <= present.length
-    terminates by count - arg_position
+    terminates by count - argument_position
 {
-    let outcome: bool8 = match arg_position < count {
+    let outcome: bool8 = match argument_position < count {
         false -> true,
         true -> {
-            let slot: u64 = arg_slots[arg_position];
+            let slot: u64 = argument_slots[argument_position];
             match slot >= slot_capacity {
                 true -> false,
                 false ->
                     match !present[slot] {
                         true -> false,
-                        false -> all_edge_args_present_slice(present, arg_slots, arg_position + 1u64, count, slot_capacity)
+                        false -> all_edge_args_present_slice(present, argument_slots, argument_position + 1u64, count, slot_capacity)
                     }
             }
         }
@@ -804,32 +824,32 @@ machine all_edge_args_present_slice(
 machine write_edge_params_direct_slice(
     present: @mutable [bool8],
     values: @mutable [u64],
-    arg_slots: @[u64],
-    param_slots: @[u64],
-    arg_position: u64,
+    argument_slots: @[u64],
+    parameter_slots: @[u64],
+    argument_position: u64,
     count: u64,
     slot_capacity: u64
 )
-    requires arg_position <= count
-    requires count <= arg_slots.length
-    requires count <= param_slots.length
+    requires argument_position <= count
+    requires count <= argument_slots.length
+    requires count <= parameter_slots.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position
+    terminates by count - argument_position
 {
-    match arg_position < count {
+    match argument_position < count {
         false -> {},
         true -> {
-            let arg_slot: u64 = arg_slots[arg_position];
-            let param_slot: u64 = param_slots[arg_position];
-            match arg_slot == param_slot || arg_slot >= slot_capacity || param_slot >= slot_capacity {
+            let argument_slot: u64 = argument_slots[argument_position];
+            let parameter_slot: u64 = parameter_slots[argument_position];
+            match argument_slot == parameter_slot || argument_slot >= slot_capacity || parameter_slot >= slot_capacity {
                 true -> {},
                 false -> {
-                    present[param_slot] = true;
-                    values[param_slot] = values[arg_slot];
+                    present[parameter_slot] = true;
+                    values[parameter_slot] = values[argument_slot];
                 }
             };
-            write_edge_params_direct_slice(present, values, arg_slots, param_slots, arg_position + 1u64, count, slot_capacity)
+            write_edge_params_direct_slice(present, values, argument_slots, parameter_slots, argument_position + 1u64, count, slot_capacity)
         }
     };
 }
@@ -837,31 +857,31 @@ machine write_edge_params_direct_slice(
 machine stage_edge_args_slice(
     present: @[bool8],
     values: @[u64],
-    arg_slots: @[u64],
-    arg_position: u64,
+    argument_slots: @[u64],
+    argument_position: u64,
     count: u64,
     slot_capacity: u64,
     staged_values: @mutable [u64]
 ) -> bool8
-    requires arg_position <= count
-    requires count <= arg_slots.length
+    requires argument_position <= count
+    requires count <= argument_slots.length
     requires count <= staged_values.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position
+    terminates by count - argument_position
 {
-    let outcome: bool8 = match arg_position < count {
+    let outcome: bool8 = match argument_position < count {
         false -> true,
         true -> {
-            let slot: u64 = arg_slots[arg_position];
+            let slot: u64 = argument_slots[argument_position];
             match slot >= slot_capacity {
                 true -> false,
                 false ->
                     match !present[slot] {
                         true -> false,
                         false -> {
-                            staged_values[arg_position] = values[slot];
-                            stage_edge_args_slice(present, values, arg_slots, arg_position + 1u64, count, slot_capacity, staged_values)
+                            staged_values[argument_position] = values[slot];
+                            stage_edge_args_slice(present, values, argument_slots, argument_position + 1u64, count, slot_capacity, staged_values)
                         }
                     }
             }
@@ -873,31 +893,31 @@ machine stage_edge_args_slice(
 machine write_staged_edge_params_slice(
     present: @mutable [bool8],
     values: @mutable [u64],
-    param_slots: @[u64],
+    parameter_slots: @[u64],
     staged_values: @[u64],
-    arg_position: u64,
+    argument_position: u64,
     count: u64,
     slot_capacity: u64
 )
-    requires arg_position <= count
-    requires count <= param_slots.length
+    requires argument_position <= count
+    requires count <= parameter_slots.length
     requires count <= staged_values.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position
+    terminates by count - argument_position
 {
-    match arg_position < count {
+    match argument_position < count {
         false -> {},
         true -> {
-            let param_slot: u64 = param_slots[arg_position];
-            match param_slot < slot_capacity {
+            let parameter_slot: u64 = parameter_slots[argument_position];
+            match parameter_slot < slot_capacity {
                 true -> {
-                    present[param_slot] = true;
-                    values[param_slot] = staged_values[arg_position];
+                    present[parameter_slot] = true;
+                    values[parameter_slot] = staged_values[argument_position];
                 },
                 false -> {}
             };
-            write_staged_edge_params_slice(present, values, param_slots, staged_values, arg_position + 1u64, count, slot_capacity)
+            write_staged_edge_params_slice(present, values, parameter_slots, staged_values, argument_position + 1u64, count, slot_capacity)
         }
     };
 }

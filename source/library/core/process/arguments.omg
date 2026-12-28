@@ -1,6 +1,6 @@
 // Named options over caller-supplied arguments. Pass only the tokens intended
 // for this parser. No process service, allocation or command-line splitting.
-use collections/slice.omg as slice_ops;
+use collections/slice.omg as slice_operations;
 
 public data OptionValue<'input> {
     case Missing;
@@ -28,7 +28,7 @@ machine same_bytes(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |slice_ops|::bytes_equal(left, right)
+    |slice_operations|::bytes_equal(left, right)
 }
 
 machine option_prefix(

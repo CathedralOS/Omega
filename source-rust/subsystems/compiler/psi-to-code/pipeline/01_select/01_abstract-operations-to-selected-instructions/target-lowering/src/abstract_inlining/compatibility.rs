@@ -415,8 +415,8 @@ pub(super) fn collect_feature_probe_branch_blocks(caller: &AbstractFunction) -> 
         return None;
     }
     let mut block_index_by_id: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-    for (idx, block) in caller.blocks.iter().enumerate() {
-        block_index_by_id.insert(block.block, idx);
+    for (block_index, block) in caller.blocks.iter().enumerate() {
+        block_index_by_id.insert(block.block, block_index);
     }
     let mut in_degree = vec![0u32; caller.blocks.len()];
     let mut targets = Vec::new();
@@ -505,14 +505,14 @@ pub(super) fn find_next_inline_site(
         start_op,
     } = scan;
     let feature_probe_arms = collect_feature_probe_branch_blocks(caller);
-    for (block_idx, block) in caller.blocks.iter().enumerate().skip(start_block) {
+    for (block_index, block) in caller.blocks.iter().enumerate().skip(start_block) {
         if feature_probe_arms
             .as_ref()
-            .is_some_and(|arms| arms[block_idx])
+            .is_some_and(|arms| arms[block_index])
         {
             continue;
         }
-        let first_op = if block_idx == start_block {
+        let first_op = if block_index == start_block {
             start_op
         } else {
             0
@@ -613,7 +613,7 @@ pub(super) fn find_next_inline_site(
             ) {
                 continue;
             }
-            return Some((block_idx, op_idx, callee_idx));
+            return Some((block_index, op_idx, callee_idx));
         }
     }
     None
@@ -840,7 +840,7 @@ fn plain_copyable_value_bytes(
 fn plain_copyable_aggregate_bytes(
     structural_types: &[StructuralTypeDeclaration],
     callee: &AbstractFunction,
-    param_place: PlaceId,
+    parameter_place: PlaceId,
     type_id: StructuralTypeId,
 ) -> Option<u32> {
     let declaration = find_structural_type(structural_types, type_id)?;
@@ -853,7 +853,7 @@ fn plain_copyable_aggregate_bytes(
     let structural_bytes = plain_copyable_value_bytes(structural_types, type_id, 0)?;
     let reported_bytes = callee
         .place_facts
-        .binary_search_by_key(&param_place, |fact| fact.place)
+        .binary_search_by_key(&parameter_place, |fact| fact.place)
         .ok()
         .map(|index| callee.place_facts[index].byte_size)
         .filter(|bytes| *bytes > 0)
@@ -976,7 +976,7 @@ fn is_materializable_shared_borrow_path(
 
 fn callee_param_materialization_eligibility(
     callee: &AbstractFunction,
-    param_place: PlaceId,
+    parameter_place: PlaceId,
     structural_types: &[StructuralTypeDeclaration],
 ) -> (bool, bool) {
     let mut needs_materialization = false;
@@ -984,7 +984,7 @@ fn callee_param_materialization_eligibility(
     let check_bindings =
         |bindings: &[AbstractStructuralBinding], needs: &mut bool, forbids: &mut bool| {
             for binding in bindings {
-                if binding.argument.place == param_place {
+                if binding.argument.place == parameter_place {
                     *needs = true;
                     if matches!(
                         binding.argument.access,
@@ -1000,12 +1000,12 @@ fn callee_param_materialization_eligibility(
             match action {
                 TerminalAffineCleanupAction::DiscardRoot(place)
                 | TerminalAffineCleanupAction::RetireHome(place) => {
-                    if *place == param_place {
+                    if *place == parameter_place {
                         *forbids = true;
                     }
                 }
                 TerminalAffineCleanupAction::DiscardResidual(discard) => {
-                    if discard.place == param_place {
+                    if discard.place == parameter_place {
                         *forbids = true;
                     }
                 }
@@ -1026,19 +1026,22 @@ fn callee_param_materialization_eligibility(
             match operation {
                 AbstractOperation::PackedIntegerUnary { source, .. }
                 | AbstractOperation::PackedFloatUnary { source, .. } => {
-                    if source.place == param_place {
+                    if source.place == parameter_place {
                         needs_materialization = true;
                     }
                 }
                 AbstractOperation::PackedIntegerBinary { left, right, .. }
                 | AbstractOperation::PackedFloatBinary { left, right, .. } => {
-                    if left.place == param_place || right.place == param_place {
+                    if left.place == parameter_place || right.place == parameter_place {
                         needs_materialization = true;
                     }
                 }
                 AbstractOperation::PackedIntegerTernary { a, b, c, .. }
                 | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
-                    if a.place == param_place || b.place == param_place || c.place == param_place {
+                    if a.place == parameter_place
+                        || b.place == parameter_place
+                        || c.place == parameter_place
+                    {
                         needs_materialization = true;
                     }
                 }
@@ -1046,14 +1049,17 @@ fn callee_param_materialization_eligibility(
                 | AbstractOperation::EstablishCase { fields, .. } => {
                     for field in fields {
                         if let RecordFieldValue::Structural(source) = &field.value
-                            && source.place == param_place
+                            && source.place == parameter_place
                         {
                             needs_materialization = true;
                         }
                     }
                 }
                 AbstractOperation::EstablishStructuralArray { elements, .. } => {
-                    if elements.iter().any(|source| source.place == param_place) {
+                    if elements
+                        .iter()
+                        .any(|source| source.place == parameter_place)
+                    {
                         needs_materialization = true;
                     }
                 }
@@ -1062,14 +1068,14 @@ fn callee_param_materialization_eligibility(
                     subject: source, ..
                 }
                 | AbstractOperation::TransformContent { source, .. } => {
-                    if source.place == param_place {
+                    if source.place == parameter_place {
                         needs_materialization = true;
                     }
                 }
                 AbstractOperation::StructuralScalarFieldRead { source, .. }
                 | AbstractOperation::StructuralCaseMembership { source, .. }
                 | AbstractOperation::PrimitiveScalarRead { source, .. } => {
-                    if *source == param_place {
+                    if *source == parameter_place {
                         needs_materialization = true;
                     }
                 }
@@ -1079,7 +1085,7 @@ fn callee_param_materialization_eligibility(
                     package_storage_type,
                     ..
                 } => {
-                    if *source == param_place {
+                    if *source == parameter_place {
                         if package_storage_type.is_some() {
                             forbids_materialization = true;
                         } else if matches!(path, StructuralCopyPath::Case(_)) {
@@ -1118,7 +1124,7 @@ fn callee_param_materialization_eligibility(
                     check_cleanup(&when_false.cleanup_actions, &mut forbids_materialization);
                 }
                 AbstractOperation::StructuralCase { source, cases, .. } => {
-                    if *source == param_place {
+                    if *source == parameter_place {
                         needs_materialization = true;
                     }
                     for case in cases {
@@ -1143,7 +1149,7 @@ fn callee_param_materialization_eligibility(
                     cleanup_actions,
                     ..
                 } => {
-                    if *source == param_place {
+                    if *source == parameter_place {
                         forbids_materialization = true;
                     }
                     check_cleanup(cleanup_actions, &mut forbids_materialization);
@@ -1157,7 +1163,7 @@ fn callee_param_materialization_eligibility(
                 } => {
                     if structural_arguments
                         .iter()
-                        .any(|argument| argument.place == param_place)
+                        .any(|argument| argument.place == parameter_place)
                     {
                         let plain_result = match result {
                             AbstractStructuralCallResult::Unit
@@ -1192,7 +1198,7 @@ fn callee_param_materialization_eligibility(
                 } => {
                     if structural_arguments
                         .iter()
-                        .any(|argument| argument.place == param_place)
+                        .any(|argument| argument.place == parameter_place)
                     {
                         forbids_materialization = true;
                     }
@@ -1201,21 +1207,21 @@ fn callee_param_materialization_eligibility(
                 | AbstractOperation::ReleaseReference { source, .. }
                 | AbstractOperation::StructuralByteSequenceFieldRead { source, .. }
                 | AbstractOperation::StructuralByteSequenceFieldLength { source, .. } => {
-                    if *source == param_place {
+                    if *source == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::EstablishAccessReference { source, .. }
                 | AbstractOperation::UpgradeMutability { source, .. }
                 | AbstractOperation::EstablishReference { source, .. } => {
-                    if source.place == param_place {
+                    if source.place == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::StoreStructuralField {
                     destination, value, ..
                 } => {
-                    if destination.place() == param_place || value.place == param_place {
+                    if destination.place() == parameter_place || value.place == parameter_place {
                         forbids_materialization = true;
                     }
                 }
@@ -1225,12 +1231,12 @@ fn callee_param_materialization_eligibility(
                     source: destination,
                     ..
                 } => {
-                    if destination.place() == param_place {
+                    if destination.place() == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::PrimitiveLocalStore { destination, .. } => {
-                    if *destination == param_place {
+                    if *destination == parameter_place {
                         forbids_materialization = true;
                     }
                 }
@@ -1239,7 +1245,7 @@ fn callee_param_materialization_eligibility(
                     source,
                     ..
                 } => {
-                    if *destination == param_place || source.place == param_place {
+                    if *destination == parameter_place || source.place == parameter_place {
                         forbids_materialization = true;
                     }
                 }
@@ -1250,18 +1256,18 @@ fn callee_param_materialization_eligibility(
                 | AbstractOperation::ByteSequenceSubslice { source, .. }
                 | AbstractOperation::ByteSequenceRead { source, .. }
                 | AbstractOperation::ByteSequenceLength { source, .. } => {
-                    if source.place == param_place {
+                    if source.place == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::ElementViewWrite { destination, .. }
                 | AbstractOperation::ByteSequenceWrite { destination, .. } => {
-                    if destination.place == param_place {
+                    if destination.place == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::StructuralByteSequenceFieldByteStore { destination, .. } => {
-                    if *destination == param_place {
+                    if *destination == parameter_place {
                         forbids_materialization = true;
                     }
                 }
@@ -1270,7 +1276,7 @@ fn callee_param_materialization_eligibility(
                     source,
                     ..
                 } => {
-                    if *destination == param_place || *source == param_place {
+                    if *destination == parameter_place || *source == parameter_place {
                         forbids_materialization = true;
                     }
                 }
@@ -1284,32 +1290,32 @@ fn callee_param_materialization_eligibility(
                     source,
                     ..
                 } => {
-                    if *destination == param_place || *source == param_place {
+                    if *destination == parameter_place || *source == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::ByteSequencePredicate { operand, .. } => {
-                    if byte_operand_place(operand) == param_place {
+                    if byte_operand_place(operand) == parameter_place {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::ByteSequenceEqual { left, right, .. } => {
-                    if byte_operand_place(left) == param_place
-                        || byte_operand_place(right) == param_place
+                    if byte_operand_place(left) == parameter_place
+                        || byte_operand_place(right) == parameter_place
                     {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::EstablishByteSequenceConcatenation { left, right, .. } => {
-                    if byte_operand_place(left) == param_place
-                        || byte_operand_place(right) == param_place
+                    if byte_operand_place(left) == parameter_place
+                        || byte_operand_place(right) == parameter_place
                     {
                         forbids_materialization = true;
                     }
                 }
                 AbstractOperation::RegisterAccess { event, .. } => {
                     if let RegisterAccessEvent::PrefetchRead { source, .. } = event
-                        && *source == param_place
+                        && *source == parameter_place
                     {
                         forbids_materialization = true;
                     }
@@ -1320,7 +1326,7 @@ fn callee_param_materialization_eligibility(
                 } => {
                     if structural_arguments
                         .iter()
-                        .any(|argument| argument.place == param_place)
+                        .any(|argument| argument.place == parameter_place)
                     {
                         forbids_materialization = true;
                     }
@@ -1380,46 +1386,50 @@ fn callee_param_materialization_eligibility(
 
 pub(super) fn collect_materializable_shared_borrow_params(
     callee: &AbstractFunction,
-    structural_args: &[StructuralArgument],
+    structural_arguments: &[StructuralArgument],
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> DenseIdMap<PlaceId, ()> {
     let mut materialized = DenseIdMap::new();
-    for (param, arg) in callee.structural_parameters.iter().zip(structural_args) {
-        if param.access != StructuralAccess::SharedBorrow
-            || param.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
-            || !param.qualifications.is_empty()
-            || !param.projected_qualifications.is_empty()
-            || !param.additional_input_qualifications.is_empty()
-            || !path_has_runtime_index(&arg.path)
+    for (parameter, argument) in callee
+        .structural_parameters
+        .iter()
+        .zip(structural_arguments)
+    {
+        if parameter.access != StructuralAccess::SharedBorrow
+            || parameter.multiplicity != terminal_psi::StructuralMultiplicity::Unrestricted
+            || !parameter.qualifications.is_empty()
+            || !parameter.projected_qualifications.is_empty()
+            || !parameter.additional_input_qualifications.is_empty()
+            || !path_has_runtime_index(&argument.path)
         {
             continue;
         }
         if plain_copyable_aggregate_bytes(
             structural_types,
             callee,
-            param.place,
-            param.structural_type,
+            parameter.place,
+            parameter.structural_type,
         )
         .is_none()
         {
             continue;
         }
-        let Some(caller_root) = caller_roots.get(&arg.place) else {
+        let Some(caller_root) = caller_roots.get(&argument.place) else {
             continue;
         };
         if !is_materializable_shared_borrow_path(
             structural_types,
             caller_root,
-            &arg.path,
-            param.structural_type,
+            &argument.path,
+            parameter.structural_type,
         ) {
             continue;
         }
         let (needs_materialization, forbids_materialization) =
-            callee_param_materialization_eligibility(callee, param.place, structural_types);
+            callee_param_materialization_eligibility(callee, parameter.place, structural_types);
         if needs_materialization && !forbids_materialization {
-            materialized.insert(param.place, ());
+            materialized.insert(parameter.place, ());
         }
     }
     materialized
@@ -1427,14 +1437,14 @@ pub(super) fn collect_materializable_shared_borrow_params(
 
 pub(super) fn call_site_arguments_compatible(
     callee: &AbstractFunction,
-    structural_args: &[StructuralArgument],
+    structural_arguments: &[StructuralArgument],
     call_result_multiplicity: Option<terminal_psi::StructuralMultiplicity>,
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
-    let materialized_params = collect_materializable_shared_borrow_params(
+    let materialized_parameters = collect_materializable_shared_borrow_params(
         callee,
-        structural_args,
+        structural_arguments,
         caller_roots,
         structural_types,
     );
@@ -1442,11 +1452,15 @@ pub(super) fn call_site_arguments_compatible(
         PlaceId,
         (&StructuralParameterDeclaration, &StructuralArgument),
     > = DenseIdMap::new();
-    for (param, arg) in callee.structural_parameters.iter().zip(structural_args) {
-        if materialized_params.contains_key(&param.place) {
+    for (parameter, argument) in callee
+        .structural_parameters
+        .iter()
+        .zip(structural_arguments)
+    {
+        if materialized_parameters.contains_key(&parameter.place) {
             continue;
         }
-        if let Some(param_decl) = find_structural_type(structural_types, param.structural_type)
+        if let Some(param_decl) = find_structural_type(structural_types, parameter.structural_type)
             && param_decl.shape.is_view_descriptor()
         {
             // View-descriptor parameters may cross a call boundary with a
@@ -1467,11 +1481,11 @@ pub(super) fn call_site_arguments_compatible(
                         }
                 )
             );
-            let compatible_descriptor = arg.path.is_empty()
-                && caller_roots.get(&arg.place).is_some_and(|root| {
-                    if root.structural_type() == param.structural_type
+            let compatible_descriptor = argument.path.is_empty()
+                && caller_roots.get(&argument.place).is_some_and(|root| {
+                    if root.structural_type() == parameter.structural_type
                         && (descriptor_has_access
-                            || root_access(root, structural_types) == Some(param.access))
+                            || root_access(root, structural_types) == Some(parameter.access))
                     {
                         return true;
                     }
@@ -1487,32 +1501,32 @@ pub(super) fn call_site_arguments_compatible(
                         return false;
                     }
                     let root_eff = root_access(root, structural_types);
-                    root_eff == Some(param.access)
+                    root_eff == Some(parameter.access)
                         || (root_eff == Some(StructuralAccess::MutableBorrow)
-                            && param.access == StructuralAccess::SharedBorrow)
+                            && parameter.access == StructuralAccess::SharedBorrow)
                 });
             if !compatible_descriptor {
                 return false;
             }
         }
-        if param.access == StructuralAccess::Owned {
+        if parameter.access == StructuralAccess::Owned {
             let byte_size = callee
                 .place_facts
-                .binary_search_by_key(&param.place, |fact| fact.place)
+                .binary_search_by_key(&parameter.place, |fact| fact.place)
                 .ok()
                 .map_or(0, |index| callee.place_facts[index].byte_size);
             if byte_size > 64 {
                 return false;
             }
-            if arg.path.is_empty()
+            if argument.path.is_empty()
                 && !caller_roots
-                    .get(&arg.place)
-                    .is_some_and(|root| root_multiplicity(root) == param.multiplicity)
+                    .get(&argument.place)
+                    .is_some_and(|root| root_multiplicity(root) == parameter.multiplicity)
             {
                 return false;
             }
         }
-        param_arg_by_place.insert(param.place, (param, arg));
+        param_arg_by_place.insert(parameter.place, (parameter, argument));
     }
 
     for block in &callee.blocks {
@@ -1526,23 +1540,23 @@ pub(super) fn call_site_arguments_compatible(
                     ..
                 } => {
                     let place = destination.place();
-                    if let Some((_, arg)) = param_arg_by_place.get(&place)
-                        && !caller_roots.contains_key(&arg.place)
+                    if let Some((_, argument)) = param_arg_by_place.get(&place)
+                        && !caller_roots.contains_key(&argument.place)
                     {
                         return false;
                     }
                 }
                 AbstractOperation::StructuralScalarFieldRead { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
+                    if let Some((_, argument)) = param_arg_by_place.get(source)
+                        && !argument.path.is_empty()
                     {
-                        let Some(root) = caller_roots.get(&arg.place) else {
+                        let Some(root) = caller_roots.get(&argument.place) else {
                             return false;
                         };
                         if try_convert_path_to_canonical(
                             structural_types,
                             root.structural_type(),
-                            &arg.path,
+                            &argument.path,
                         )
                         .is_none()
                         {
@@ -1556,18 +1570,19 @@ pub(super) fn call_site_arguments_compatible(
                     package_storage_type,
                     ..
                 } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source) {
-                        if !arg.path.is_empty() && package_storage_type.is_some() {
+                    if let Some((_, argument)) = param_arg_by_place.get(source) {
+                        if !argument.path.is_empty() && package_storage_type.is_some() {
                             return false;
                         }
-                        if !arg.path.is_empty() && matches!(path, StructuralCopyPath::Case(_)) {
-                            let Some(root) = caller_roots.get(&arg.place) else {
+                        if !argument.path.is_empty() && matches!(path, StructuralCopyPath::Case(_))
+                        {
+                            let Some(root) = caller_roots.get(&argument.place) else {
                                 return false;
                             };
                             if try_convert_path_to_canonical(
                                 structural_types,
                                 root.structural_type(),
-                                &arg.path,
+                                &argument.path,
                             )
                             .is_none()
                             {
@@ -1578,8 +1593,8 @@ pub(super) fn call_site_arguments_compatible(
                 }
                 AbstractOperation::PrimitiveLocalStore { destination, .. }
                 | AbstractOperation::EstablishElementView { destination, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(destination)
-                        && !arg.path.is_empty()
+                    if let Some((_, argument)) = param_arg_by_place.get(destination)
+                        && !argument.path.is_empty()
                     {
                         return false;
                     }
@@ -1589,21 +1604,21 @@ pub(super) fn call_site_arguments_compatible(
                     source,
                     ..
                 } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(destination)
-                        && !arg.path.is_empty()
+                    if let Some((_, argument)) = param_arg_by_place.get(destination)
+                        && !argument.path.is_empty()
                     {
                         return false;
                     }
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
+                    if let Some((_, argument)) = param_arg_by_place.get(source)
+                        && !argument.path.is_empty()
                     {
                         return false;
                     }
                 }
                 AbstractOperation::StructuralByteSequenceFieldStore { source, .. }
                 | AbstractOperation::StructuralByteViewFieldStore { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
+                    if let Some((_, argument)) = param_arg_by_place.get(source)
+                        && !argument.path.is_empty()
                     {
                         return false;
                     }
@@ -1612,18 +1627,18 @@ pub(super) fn call_site_arguments_compatible(
                     event: RegisterAccessEvent::PrefetchRead { source, .. },
                     ..
                 } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
+                    if let Some((_, argument)) = param_arg_by_place.get(source)
+                        && !argument.path.is_empty()
                     {
                         return false;
                     }
                 }
                 AbstractOperation::ReturnStructural { source, .. } => {
-                    if let Some((param, arg)) = param_arg_by_place.get(source)
-                        && (!arg.path.is_empty()
-                            || caller_roots
-                                .get(&arg.place)
-                                .is_none_or(|root| root.structural_type() != param.structural_type))
+                    if let Some((parameter, argument)) = param_arg_by_place.get(source)
+                        && (!argument.path.is_empty()
+                            || caller_roots.get(&argument.place).is_none_or(|root| {
+                                root.structural_type() != parameter.structural_type
+                            }))
                     {
                         return false;
                     }
@@ -1690,13 +1705,13 @@ pub(super) fn call_site_arguments_compatible(
                     }
                 }
                 AbstractOperation::StructuralCase { source, cases, .. } => {
-                    if let Some((param, arg)) = param_arg_by_place.get(source) {
+                    if let Some((parameter, argument)) = param_arg_by_place.get(source) {
                         let is_element_view =
-                            find_structural_type(structural_types, param.structural_type)
+                            find_structural_type(structural_types, parameter.structural_type)
                                 .is_some_and(|decl| {
                                     matches!(decl.shape, StructuralTypeShape::ElementView { .. })
                                 });
-                        if !arg.path.is_empty() || is_element_view {
+                        if !argument.path.is_empty() || is_element_view {
                             return false;
                         }
                     }
@@ -1730,17 +1745,17 @@ pub(super) fn call_site_arguments_compatible(
                 | AbstractOperation::FxState { .. }
                 | AbstractOperation::ObserveStorageLocation { .. } => {}
                 AbstractOperation::PrimitiveScalarRead { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
-                        && (arg
+                    if let Some((_, argument)) = param_arg_by_place.get(source)
+                        && !argument.path.is_empty()
+                        && (argument
                             .path
                             .iter()
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
-                            || caller_roots.get(&arg.place).is_none_or(|root| {
+                            || caller_roots.get(&argument.place).is_none_or(|root| {
                                 arg_path_crosses_canonical_view(
                                     structural_types,
                                     root.structural_type(),
-                                    &arg.path,
+                                    &argument.path,
                                 )
                             }))
                     {
@@ -1751,8 +1766,8 @@ pub(super) fn call_site_arguments_compatible(
                 | AbstractOperation::EstablishCase { fields, .. } => {
                     for field in fields {
                         if let RecordFieldValue::Structural(source_arg) = &field.value
-                            && let Some((_, arg)) = param_arg_by_place.get(&source_arg.place)
-                            && arg.path.iter().any(|seg| {
+                            && let Some((_, argument)) = param_arg_by_place.get(&source_arg.place)
+                            && argument.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
                         {
@@ -1762,8 +1777,8 @@ pub(super) fn call_site_arguments_compatible(
                 }
                 AbstractOperation::EstablishStructuralArray { elements, .. } => {
                     for source_arg in elements {
-                        if let Some((_, arg)) = param_arg_by_place.get(&source_arg.place)
-                            && arg.path.iter().any(|seg| {
+                        if let Some((_, argument)) = param_arg_by_place.get(&source_arg.place)
+                            && argument.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
                         {
@@ -1776,8 +1791,8 @@ pub(super) fn call_site_arguments_compatible(
                     subject: source, ..
                 }
                 | AbstractOperation::TransformContent { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(&source.place)
-                        && arg
+                    if let Some((_, argument)) = param_arg_by_place.get(&source.place)
+                        && argument
                             .path
                             .iter()
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
@@ -1787,8 +1802,8 @@ pub(super) fn call_site_arguments_compatible(
                 }
                 AbstractOperation::StructuralCaseMembership { source, .. }
                 | AbstractOperation::ReleaseReference { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && arg
+                    if let Some((_, argument)) = param_arg_by_place.get(source)
+                        && argument
                             .path
                             .iter()
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
@@ -1799,8 +1814,9 @@ pub(super) fn call_site_arguments_compatible(
                 AbstractOperation::AtomicEvent { .. }
                 | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::ExternalCompletion { .. } => {
-                    if structural_args.iter().any(|arg| {
-                        arg.path
+                    if structural_arguments.iter().any(|argument| {
+                        argument
+                            .path
                             .iter()
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
                     }) {
@@ -1863,19 +1879,19 @@ pub(super) fn call_site_arguments_compatible(
                 AbstractOperation::EstablishReference { source, .. }
                 | AbstractOperation::EstablishAccessReference { source, .. }
                 | AbstractOperation::UpgradeMutability { source, .. } => {
-                    if let Some((param, arg)) = param_arg_by_place.get(&source.place)
-                        && (!arg.path.is_empty()
-                            || caller_roots
-                                .get(&arg.place)
-                                .is_none_or(|root| root.structural_type() != param.structural_type))
+                    if let Some((parameter, argument)) = param_arg_by_place.get(&source.place)
+                        && (!argument.path.is_empty()
+                            || caller_roots.get(&argument.place).is_none_or(|root| {
+                                root.structural_type() != parameter.structural_type
+                            }))
                     {
                         return false;
                     }
                 }
                 AbstractOperation::PackedIntegerUnary { source, .. }
                 | AbstractOperation::PackedFloatUnary { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(&source.place)
-                        && arg
+                    if let Some((_, argument)) = param_arg_by_place.get(&source.place)
+                        && argument
                             .path
                             .iter()
                             .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
@@ -1886,8 +1902,8 @@ pub(super) fn call_site_arguments_compatible(
                 AbstractOperation::PackedIntegerBinary { left, right, .. }
                 | AbstractOperation::PackedFloatBinary { left, right, .. } => {
                     for source in [left, right] {
-                        if let Some((_, arg)) = param_arg_by_place.get(&source.place)
-                            && arg.path.iter().any(|seg| {
+                        if let Some((_, argument)) = param_arg_by_place.get(&source.place)
+                            && argument.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
                         {
@@ -1908,8 +1924,8 @@ pub(super) fn call_site_arguments_compatible(
                     ..
                 } => {
                     for source in [first_operand, second_operand, third_operand] {
-                        if let Some((_, arg)) = param_arg_by_place.get(&source.place)
-                            && arg.path.iter().any(|seg| {
+                        if let Some((_, argument)) = param_arg_by_place.get(&source.place)
+                            && argument.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
                         {
@@ -1925,14 +1941,14 @@ pub(super) fn call_site_arguments_compatible(
 
 fn structural_binding_compatible(
     binding: &AbstractStructuralBinding,
-    param_arg_by_place: &DenseIdMap<
+    parameter_argument_by_place: &DenseIdMap<
         PlaceId,
         (&StructuralParameterDeclaration, &StructuralArgument),
     >,
     caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
 ) -> bool {
-    let Some((param, arg)) = param_arg_by_place.get(&binding.argument.place) else {
+    let Some((param, arg)) = parameter_argument_by_place.get(&binding.argument.place) else {
         return true;
     };
     if arg
@@ -2005,7 +2021,7 @@ fn structural_binding_compatible(
 
 fn cleanup_actions_compatible(
     actions: &[TerminalAffineCleanupAction],
-    param_arg_by_place: &DenseIdMap<
+    parameter_argument_by_place: &DenseIdMap<
         PlaceId,
         (&StructuralParameterDeclaration, &StructuralArgument),
     >,
@@ -2014,7 +2030,7 @@ fn cleanup_actions_compatible(
         match action {
             TerminalAffineCleanupAction::DiscardRoot(place)
             | TerminalAffineCleanupAction::RetireHome(place) => {
-                if let Some((_, arg)) = param_arg_by_place.get(place)
+                if let Some((_, arg)) = parameter_argument_by_place.get(place)
                     && !arg.path.is_empty()
                 {
                     return false;
@@ -2031,20 +2047,23 @@ fn collect_caller_window_roots(
     caller: &AbstractFunction,
 ) -> DenseIdMap<PlaceId, StructuralWindowRoot> {
     let mut roots = DenseIdMap::new();
-    for param in caller.structural_parameters.iter() {
-        roots.insert(param.place, StructuralWindowRoot::Parameter(param.clone()));
+    for structural_parameter in caller.structural_parameters.iter() {
+        roots.insert(
+            structural_parameter.place,
+            StructuralWindowRoot::Parameter(structural_parameter.clone()),
+        );
     }
     for block in &caller.blocks {
-        for param in &block.structural_parameters {
-            let root = if param.access == StructuralAccess::Owned {
+        for structural_parameter in &block.structural_parameters {
+            let root = if structural_parameter.access == StructuralAccess::Owned {
                 StructuralWindowRoot::OwnedBlockParameter {
                     block: block.block,
-                    parameter: param.clone(),
+                    parameter: structural_parameter.clone(),
                 }
             } else {
-                StructuralWindowRoot::Parameter(param.clone())
+                StructuralWindowRoot::Parameter(structural_parameter.clone())
             };
-            roots.insert(param.place, root);
+            roots.insert(structural_parameter.place, root);
         }
         for operation in &block.operations {
             if let Some((op_id, result)) = operation_structural_result(operation) {

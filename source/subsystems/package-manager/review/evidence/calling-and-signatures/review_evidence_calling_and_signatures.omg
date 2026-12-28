@@ -186,7 +186,7 @@ machine find_first_class_argument(
 machine argument_seen_before(
     arguments: @[u32],
     limit: u64,
-    candidate_arg: u32,
+    candidate_argument: u32,
     scan_index: u64
 ) -> bool8
     requires limit <= arguments.length && scan_index <= limit
@@ -194,9 +194,9 @@ machine argument_seen_before(
 {
     let outcome: bool8 = match scan_index < limit {
         true -> {
-            match arguments[scan_index] == candidate_arg {
+            match arguments[scan_index] == candidate_argument {
                 true -> true,
-                _ -> argument_seen_before(arguments, limit, candidate_arg, scan_index + 1u64)
+                _ -> argument_seen_before(arguments, limit, candidate_argument, scan_index + 1u64)
             }
         },
         _ -> false
@@ -207,30 +207,30 @@ machine argument_seen_before(
 machine check_lifetime_partition_step(
     arguments: @[u32],
     partition: @[u32],
-    arg_index: u64,
+    argument_index: u64,
     next_fresh: u64
 ) -> bool8
-    requires arguments.length == partition.length && arg_index <= arguments.length && next_fresh <= arg_index
-    terminates by arguments.length - arg_index
+    requires arguments.length == partition.length && argument_index <= arguments.length && next_fresh <= argument_index
+    terminates by arguments.length - argument_index
 {
-    let outcome: bool8 = match arg_index < arguments.length {
+    let outcome: bool8 = match argument_index < arguments.length {
         true -> {
-            let arg_value: u32 = arguments[arg_index];
-            let class_value: u64 = partition[arg_index] as u64;
+            let argument_value: u32 = arguments[argument_index];
+            let class_value: u64 = partition[argument_index] as u64;
             match class_value == next_fresh {
                 true -> {
-                    match argument_seen_before(arguments, arg_index, arg_value, 0u64) {
+                    match argument_seen_before(arguments, argument_index, argument_value, 0u64) {
                         true -> false,
-                        _ -> check_lifetime_partition_step(arguments, partition, arg_index + 1u64, next_fresh + 1u64)
+                        _ -> check_lifetime_partition_step(arguments, partition, argument_index + 1u64, next_fresh + 1u64)
                     }
                 },
                 _ -> {
                     match class_value < next_fresh {
                         false -> false,
                         _ -> {
-                            let expected_arg: u32 = find_first_class_argument(arguments, partition, arg_index, partition[arg_index], 0u64);
-                            match expected_arg == arg_value {
-                                true -> check_lifetime_partition_step(arguments, partition, arg_index + 1u64, next_fresh),
+                            let expected_argument: u32 = find_first_class_argument(arguments, partition, argument_index, partition[argument_index], 0u64);
+                            match expected_argument == argument_value {
+                                true -> check_lifetime_partition_step(arguments, partition, argument_index + 1u64, next_fresh),
                                 _ -> false
                             }
                         }
@@ -297,16 +297,16 @@ machine validate_native_parameters_step(
     native_parameters: @[CallingNativeParameterRow],
     shapes: @[CallingShapeRow],
     formal_use_counts: @mutable [u64],
-    param_index: u64
+    parameter_index: u64
 ) -> u32
     requires semantic_parameters.length <= formal_use_counts.length
-    requires param_index <= native_parameters.length
-    terminates by native_parameters.length - param_index
+    requires parameter_index <= native_parameters.length
+    terminates by native_parameters.length - parameter_index
 {
-    let outcome: u32 = match param_index < native_parameters.length {
+    let outcome: u32 = match parameter_index < native_parameters.length {
         true -> {
-            let parameter: CallingNativeParameterRow = native_parameters[param_index];
-            match parameter.name_is_empty || native_name_seen_before(native_parameters, param_index, parameter.name_id, 0u64) {
+            let parameter: CallingNativeParameterRow = native_parameters[parameter_index];
+            match parameter.name_is_empty || native_name_seen_before(native_parameters, parameter_index, parameter.name_id, 0u64) {
                 true -> STATUS_EMPTY_OR_REPEATED_NATIVE_NAME,
                 _ -> {
                     match parameter.origin_kind == ORIGIN_SEMANTIC_FORMAL {
@@ -325,10 +325,10 @@ machine validate_native_parameters_step(
                                                     match parameter.placement_byte_size == shape.byte_size && parameter.placement_alignment == shape.alignment {
                                                         false -> STATUS_PLACEMENT_MISMATCH,
                                                         _ -> {
-                                                            let cur_uses: u64 = formal_use_counts[parameter.formal_ordinal];
-                                                            match cur_uses < 2u64 {
+                                                            let current_uses: u64 = formal_use_counts[parameter.formal_ordinal];
+                                                            match current_uses < 2u64 {
                                                                 true -> {
-                                                                    formal_use_counts[parameter.formal_ordinal] = cur_uses + 1u64;
+                                                                    formal_use_counts[parameter.formal_ordinal] = current_uses + 1u64;
                                                                 },
                                                                 false -> {}
                                                             };
@@ -338,7 +338,7 @@ machine validate_native_parameters_step(
                                                                 native_parameters,
                                                                 shapes,
                                                                 formal_use_counts,
-                                                                param_index + 1u64
+                                                                parameter_index + 1u64
                                                             )
                                                         }
                                                     }
@@ -366,7 +366,7 @@ machine validate_native_parameters_step(
                                                         native_parameters,
                                                         shapes,
                                                         formal_use_counts,
-                                                        param_index + 1u64
+                                                        parameter_index + 1u64
                                                     )
                                             }
                                         }

@@ -474,18 +474,18 @@ public machine resolve_installation_reach(
         count: u64,
         owner_plan: u64,
         in_deps: @mutable [u32],
-        dst_base: u64,
+        destination_base: u64,
         offset: u64
     )
         requires rows.length < U32_MAX
         requires start <= requirements.length && count <= requirements.length - start
-        requires dst_base <= in_deps.length && count <= in_deps.length - dst_base && offset <= count
+        requires destination_base <= in_deps.length && count <= in_deps.length - destination_base && offset <= count
         terminates by count - offset
     {
         match offset < count {
             true -> {
-                in_deps[dst_base + offset] = dependency_target(rows, publishers, requirements[start + offset], owner_plan);
-                resolve_row_deps(rows, publishers, requirements, start, count, owner_plan, in_deps, dst_base, offset + 1u64)
+                in_deps[destination_base + offset] = dependency_target(rows, publishers, requirements[start + offset], owner_plan);
+                resolve_row_deps(rows, publishers, requirements, start, count, owner_plan, in_deps, destination_base, offset + 1u64)
             },
             false -> {}
         };

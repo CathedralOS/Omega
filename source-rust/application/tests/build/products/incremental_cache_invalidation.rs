@@ -49,27 +49,27 @@ fn directory_has_files(directory: &Path) -> bool {
 
 fn build_and_observe(
     project_root: &Path,
-    build_dir: &Path,
-    cache_dir: &Path,
+    build_directory: &Path,
+    cache_directory: &Path,
     report_path: &Path,
-    extra_args: &[&str],
+    extra_arguments: &[&str],
 ) -> ObservedBuild {
     let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
     command
         .current_dir(project_root)
-        .env("OMEGA_CACHE_DIR", cache_dir)
+        .env("OMEGA_CACHE_DIR", cache_directory)
         .arg("build")
         .arg("--build-dir")
-        .arg(build_dir)
+        .arg(build_directory)
         .arg("--report-file")
         .arg(report_path)
-        .args(extra_args)
+        .args(extra_arguments)
         .arg("build.omg")
         .stdin(Stdio::null());
     let output = command.output().expect("omega build runs");
     assert!(
         output.status.success(),
-        "omega build failed (extra_args={extra_args:?}):\nstdout:\n{}\nstderr:\n{}",
+        "omega build failed (extra_args={extra_arguments:?}):\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -115,34 +115,34 @@ fn build_and_observe(
 fn assert_warm_matches_cold(
     stage_label: &str,
     project_root: &Path,
-    warm_build_dir: &Path,
-    warm_cache_dir: &Path,
+    warm_build_directory: &Path,
+    warm_cache_directory: &Path,
     report_scratch: &Path,
-    extra_args: &[&str],
+    extra_arguments: &[&str],
     expected_stdout: &str,
     previous_stdout: Option<&str>,
 ) -> ObservedBuild {
     let warm_report = report_scratch.join(format!("warm-{stage_label}.txt"));
     let warm = build_and_observe(
         project_root,
-        warm_build_dir,
-        warm_cache_dir,
+        warm_build_directory,
+        warm_cache_directory,
         &warm_report,
-        extra_args,
+        extra_arguments,
     );
 
     let cold_scratch =
         TemporaryDirectory::create(&format!("inc-cache-cold-{stage_label}"), false).unwrap();
-    let cold_build_dir = cold_scratch.path().join("build-out");
-    let cold_cache_dir = cold_scratch.path().join("cache");
-    fs::create_dir_all(&cold_cache_dir).unwrap();
+    let cold_build_directory = cold_scratch.path().join("build-out");
+    let cold_cache_directory = cold_scratch.path().join("cache");
+    fs::create_dir_all(&cold_cache_directory).unwrap();
     let cold_report = cold_scratch.path().join("cold-report.txt");
     let cold = build_and_observe(
         project_root,
-        &cold_build_dir,
-        &cold_cache_dir,
+        &cold_build_directory,
+        &cold_cache_directory,
         &cold_report,
-        extra_args,
+        extra_arguments,
     );
 
     assert_eq!(
@@ -191,7 +191,7 @@ fn write_same_size_preserving_mtime(path: &Path, expected_old: &str, replacement
         "same-size edit requires equal-length strings ({expected_old:?} vs {replacement:?})"
     );
     let original_metadata = fs::metadata(path).expect("stat source file before edit");
-    let original_len = original_metadata.len();
+    let original_length = original_metadata.len();
     let original_mtime = original_metadata
         .modified()
         .expect("read original mtime before edit");
@@ -216,7 +216,7 @@ fn write_same_size_preserving_mtime(path: &Path, expected_old: &str, replacement
     let after_metadata = fs::metadata(path).expect("stat source file after edit");
     assert_eq!(
         after_metadata.len(),
-        original_len,
+        original_length,
         "same-size edit changed file length for {}",
         path.display()
     );
@@ -267,17 +267,17 @@ machine build_profile_alt(builder: @mutable BuildPlan) {{
 }
 
 fn render_main_omg(uses_v2_layout: bool, uses_v2_trait: bool) -> String {
-    let packet_expr = if uses_v2_layout {
+    let packet_expression = if uses_v2_layout {
         "|layout|::make_packet(7u8, 0x0001_0000_0000u64, 0x0005u32, 0x0003u32)"
     } else {
         "|layout|::make_packet(0x0003u32, 0x0005u32)"
     };
-    let trait_expr = if uses_v2_trait {
+    let trait_expression = if uses_v2_trait {
         "root_transform(leaf_val, 0x0040u32, true)"
     } else {
         "root_transform(leaf_val)"
     };
-    let root_transform_decl = if uses_v2_trait {
+    let root_transform_declaration = if uses_v2_trait {
         r#"machine root_transform(value: u32, bias: u32, extra: bool8) -> u32 satisfies |traits|::Transformer::apply reaches none {
     |dep_main|::apply_transform(value, bias, extra)
 }"#
@@ -296,7 +296,7 @@ use {{system}}/console/console.omg;
 use {{omega}}/language/core/authority/process_authority.omg;
 use {{omega}}/language/core/process/process_exit.omg;
 
-{root_transform_decl}
+{root_transform_declaration}
 
 machine hex_digit(nibble: u32) -> u8 reaches none {{
     transition nibble {{
@@ -338,9 +338,9 @@ machine write_hex_line(prefix: u8, value: u32) reaches |process_authority|::Stan
 machine run_report(profile_tag: u32) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {{
     let leaf_val: u32 = |dep_main|::dep_leaf_value() +% |root_leaf|::root_leaf_value();
     let const_val: u32 = |constants|::BASE_CONST +% |dep_main|::dep_const_value();
-    let packet: |layout|::Packet = {packet_expr};
+    let packet: |layout|::Packet = {packet_expression};
     let layout_val: u32 = |layout|::checksum(@packet);
-    let trait_val: u32 = {trait_expr};
+    let trait_val: u32 = {trait_expression};
     write_hex_line(76u8, leaf_val);
     write_hex_line(67u8, const_val);
     write_hex_line(83u8, layout_val);
@@ -402,14 +402,14 @@ public machine apply_transform(value: u32) -> u32 satisfies |traits|::Transforme
 }
 
 fn format_expected_stdout(
-    leaf_val: u32,
-    const_val: u32,
-    layout_val: u32,
-    trait_val: u32,
+    leaf_value: u32,
+    const_value: u32,
+    layout_value: u32,
+    trait_value: u32,
     profile_tag: u32,
 ) -> String {
     format!(
-        "L:{leaf_val:08x}\nC:{const_val:08x}\nS:{layout_val:08x}\nT:{trait_val:08x}\nP:{profile_tag:08x}\n"
+        "L:{leaf_value:08x}\nC:{const_value:08x}\nS:{layout_value:08x}\nT:{trait_value:08x}\nP:{profile_tag:08x}\n"
     )
 }
 
@@ -420,14 +420,15 @@ fn multi_package_warm_cache_invalidation_matches_cold_build_byte_for_byte() {
     };
     let host_target = host.target_name();
 
-    let dep_build_omg = r#"machine build(builder: @mutable BuildPlan) {
+    let dependency_build_omg = r#"machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "dep" };
 }
 "#;
-    let dep_leaf_v1 = "public machine leaf_value() -> u32 reaches none {\n    0x1111u32\n}\n";
+    let dependency_leaf_v1 =
+        "public machine leaf_value() -> u32 reaches none {\n    0x1111u32\n}\n";
     let root_leaf_v1 = "public machine root_leaf_value() -> u32 reaches none {\n    0x0001u32\n}\n";
-    let dep_constants_v1 = "public const BASE_CONST: u32 = 0x2222u32;\n";
-    let dep_layout_v1 = r#"public data Packet {
+    let dependency_constants_v1 = "public const BASE_CONST: u32 = 0x2222u32;\n";
+    let dependency_layout_v1 = r#"public data Packet {
     first: u32;
     second: u32;
 }
@@ -440,7 +441,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     (packet.first *% 256u32) +% packet.second
 }
 "#;
-    let dep_traits_v1 = r#"public trait Transformer {
+    let dependency_traits_v1 = r#"public trait Transformer {
     machine apply(value: u32) -> u32 reaches none;
 }
 "#;
@@ -454,21 +455,21 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
             ("build.omg", &build_v1),
             ("main.omg", &main_v1),
             ("leaf.omg", root_leaf_v1),
-            ("dep/build.omg", dep_build_omg),
+            ("dep/build.omg", dependency_build_omg),
             ("dep/main.omg", render_dep_main_omg(false)),
-            ("dep/leaf.omg", dep_leaf_v1),
-            ("dep/constants.omg", dep_constants_v1),
-            ("dep/layout.omg", dep_layout_v1),
-            ("dep/traits.omg", dep_traits_v1),
+            ("dep/leaf.omg", dependency_leaf_v1),
+            ("dep/constants.omg", dependency_constants_v1),
+            ("dep/layout.omg", dependency_layout_v1),
+            ("dep/traits.omg", dependency_traits_v1),
         ],
     );
     let root = project_scratch.path();
 
     let warm_scratch = TemporaryDirectory::create("inc-cache-warm-state", false).unwrap();
-    let warm_build_dir = warm_scratch.path().join("build-out");
-    let warm_cache_dir = warm_scratch.path().join("cache");
+    let warm_build_directory = warm_scratch.path().join("build-out");
+    let warm_cache_directory = warm_scratch.path().join("cache");
     let report_scratch = warm_scratch.path().join("reports");
-    fs::create_dir_all(&warm_cache_dir).unwrap();
+    fs::create_dir_all(&warm_cache_directory).unwrap();
     fs::create_dir_all(&report_scratch).unwrap();
 
     // 0. Initial clean build into warm_build_dir + warm_cache_dir vs fresh cold build.
@@ -482,25 +483,25 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let initial = assert_warm_matches_cold(
         "00-initial",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_initial_output,
         None,
     );
     assert!(
-        !directory_has_files(&warm_cache_dir),
+        !directory_has_files(&warm_cache_directory),
         "expected OMEGA_CACHE_DIR ({}) to remain empty without persistent disk stores",
-        warm_cache_dir.display()
+        warm_cache_directory.display()
     );
 
     // 0b. Unchanged warm rebuild into the SAME --build-dir must be byte-identical.
     let unchanged = assert_warm_matches_cold(
         "00b-unchanged-warm",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_initial_output,
@@ -527,8 +528,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let dependency_leaf_rebuild = assert_warm_matches_cold(
         "01a-dep-leaf",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_dependency_leaf_output,
@@ -551,8 +552,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let root_leaf_rebuild = assert_warm_matches_cold(
         "01b-root-leaf",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_root_leaf_output,
@@ -575,8 +576,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let dependency_constant_rebuild = assert_warm_matches_cold(
         "02-const-value",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_dependency_constant_output,
@@ -584,7 +585,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     );
 
     // 3. Mutate a `data` struct layout (add `u8` + `u64`, reorder `first`/`second`).
-    let dep_layout_v2 = r#"public data Packet {
+    let dependency_layout_v2 = r#"public data Packet {
     tag: u8;
     wide: u64;
     second: u32;
@@ -603,7 +604,7 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     }
 }
 "#;
-    fs::write(root.join("dep/layout.omg"), dep_layout_v2).unwrap();
+    fs::write(root.join("dep/layout.omg"), dependency_layout_v2).unwrap();
     fs::write(root.join("main.omg"), render_main_omg(true, false)).unwrap();
     let expected_packet_layout_output = format_expected_stdout(
         0x1119 + 0x0007,
@@ -615,8 +616,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let packet_layout_rebuild = assert_warm_matches_cold(
         "03-data-layout",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_packet_layout_output,
@@ -624,11 +625,11 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     );
 
     // 4. Mutate a `trait` signature (new arity + parameter types) and conformance.
-    let dep_traits_v2 = r#"public trait Transformer {
+    let dependency_traits_v2 = r#"public trait Transformer {
     machine apply(value: u32, bias: u32, extra: bool8) -> u32 reaches none;
 }
 "#;
-    fs::write(root.join("dep/traits.omg"), dep_traits_v2).unwrap();
+    fs::write(root.join("dep/traits.omg"), dependency_traits_v2).unwrap();
     fs::write(root.join("dep/main.omg"), render_dep_main_omg(true)).unwrap();
     fs::write(root.join("main.omg"), render_main_omg(true, true)).unwrap();
     let expected_trait_signature_output = format_expected_stdout(
@@ -641,8 +642,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let trait_signature_rebuild = assert_warm_matches_cold(
         "04-trait-signature",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_trait_signature_output,
@@ -660,8 +661,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let explicit_profile_build = assert_warm_matches_cold(
         "05a-profile-flag",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &["--profile", "alt"],
         &expected_alternate_profile_output,
@@ -674,8 +675,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let default_profile_build = assert_warm_matches_cold(
         "05b-build-omg-edit",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_alternate_profile_output,
@@ -698,8 +699,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let timestamp_preserving_dependency_leaf_rebuild = assert_warm_matches_cold(
         "06a-same-size-mtime-dep-leaf",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_timestamp_preserving_dependency_leaf_output,
@@ -718,8 +719,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let timestamp_preserving_root_leaf_rebuild = assert_warm_matches_cold(
         "06b-same-size-mtime-root-leaf",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_timestamp_preserving_root_leaf_output,
@@ -738,8 +739,8 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     let _timestamp_preserving_constant_rebuild = assert_warm_matches_cold(
         "06c-same-size-mtime-dep-const",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         &expected_timestamp_preserving_constant_output,
@@ -747,10 +748,10 @@ public machine checksum(packet: @Packet) -> u32 reaches none {
     );
 }
 
-fn emit_psi_bytes(project_root: &Path, cache_dir: &Path, psi_path: &Path) -> Vec<u8> {
+fn emit_psi_bytes(project_root: &Path, cache_directory: &Path, psi_path: &Path) -> Vec<u8> {
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(project_root)
-        .env("OMEGA_CACHE_DIR", cache_dir)
+        .env("OMEGA_CACHE_DIR", cache_directory)
         .arg("--emit-psi")
         .arg(psi_path)
         .arg("build.omg")
@@ -875,18 +876,18 @@ public machine forwarded_value() -> u32 reaches none {
     let root = project_scratch.path();
 
     let warm_scratch = TemporaryDirectory::create("inc-cache-transitive-warm", false).unwrap();
-    let warm_build_dir = warm_scratch.path().join("build-out");
-    let warm_cache_dir = warm_scratch.path().join("cache");
+    let warm_build_directory = warm_scratch.path().join("build-out");
+    let warm_cache_directory = warm_scratch.path().join("cache");
     let report_scratch = warm_scratch.path().join("reports");
-    fs::create_dir_all(&warm_cache_dir).unwrap();
+    fs::create_dir_all(&warm_cache_directory).unwrap();
     fs::create_dir_all(&report_scratch).unwrap();
 
     // A: Initial 3-package build (root -> mid -> leaf_pkg).
     let initial_build = assert_warm_matches_cold(
         "transitive-v1",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         "12340011\n",
@@ -894,7 +895,7 @@ public machine forwarded_value() -> u32 reaches none {
     );
     let initial_warm_psi = emit_psi_bytes(
         root,
-        &warm_cache_dir,
+        &warm_cache_directory,
         &warm_scratch.path().join("warm-v1.psi"),
     );
 
@@ -907,8 +908,8 @@ public machine forwarded_value() -> u32 reaches none {
     let edited_leaf_build = assert_warm_matches_cold(
         "transitive-v2-mtime-preserved",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         "56780012\n",
@@ -916,7 +917,7 @@ public machine forwarded_value() -> u32 reaches none {
     );
     let edited_warm_psi = emit_psi_bytes(
         root,
-        &warm_cache_dir,
+        &warm_cache_directory,
         &warm_scratch.path().join("warm-v2.psi"),
     );
     let psi_cold_scratch = TemporaryDirectory::create("inc-cache-psi-cold-v2", false).unwrap();
@@ -945,8 +946,8 @@ public machine forwarded_value() -> u32 reaches none {
     let restored_leaf_build = assert_warm_matches_cold(
         "transitive-v1-reverted",
         root,
-        &warm_build_dir,
-        &warm_cache_dir,
+        &warm_build_directory,
+        &warm_cache_directory,
         &report_scratch,
         &[],
         "12340011\n",

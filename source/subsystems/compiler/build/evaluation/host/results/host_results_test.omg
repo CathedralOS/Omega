@@ -1,15 +1,15 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use filesystem/file_result.omg;
 use filesystem/filesystem_and_bindings_dispatch.omg;
 use filesystem/network_and_files.omg;
 use programs/program_installation.omg;
 use programs/program_result.omg;
-use binding_tickets.omg as hr_bt;
-use service_catalog.omg as hr_sc;
+use binding_tickets.omg;
+use service_catalog.omg;
 
 public trait BuildEvaluationHostResultsTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -29,7 +29,7 @@ machine require_true(
 
 public machine test_file_result_admission_and_error_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let full_error_cases: [|file_result|::ErrorKindCaseCandidate; 11] = [
@@ -120,7 +120,7 @@ public machine test_file_result_admission_and_error_dispatch()
 
 public machine test_program_result_shape_and_byte_views()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let candidates: [|program_result|::LauncherCaseCandidate; 4] = [
@@ -170,7 +170,7 @@ public machine test_program_result_shape_and_byte_views()
 
 public machine test_host_network_datagrams_and_program_input_budget()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let valid_cases: [|network_and_files|::DatagramCaseCandidate; 3] = [
@@ -219,7 +219,7 @@ public machine test_host_network_datagrams_and_program_input_budget()
 
 public machine test_host_filesystem_and_bindings_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let fs_actions: [u8; 3] = [
@@ -276,18 +276,18 @@ public machine test_host_filesystem_and_bindings_dispatch()
     ));
     require_true(!|filesystem_and_bindings_dispatch|::validate_filesystem_dispatch_operands(|filesystem_and_bindings_dispatch|::FS_ACTION_READ_ALL, true, true));
 
-    let group_req: |filesystem_and_bindings_dispatch|::BindingStorageRequirement = |filesystem_and_bindings_dispatch|::classify_binding_storage_requirements(
+    let group_storage_requirement: |filesystem_and_bindings_dispatch|::BindingStorageRequirement = |filesystem_and_bindings_dispatch|::classify_binding_storage_requirements(
         false,
         false,
         true
     );
-    require_true(group_req.needs_original_storage && group_req.needs_argument_zero_storage);
-    let locator_req: |filesystem_and_bindings_dispatch|::BindingStorageRequirement = |filesystem_and_bindings_dispatch|::classify_binding_storage_requirements(
+    require_true(group_storage_requirement.needs_original_storage && group_storage_requirement.needs_argument_zero_storage);
+    let locator_storage_requirement: |filesystem_and_bindings_dispatch|::BindingStorageRequirement = |filesystem_and_bindings_dispatch|::classify_binding_storage_requirements(
         true,
         false,
         false
     );
-    require_true(!locator_req.needs_original_storage && locator_req.needs_argument_zero_storage);
+    require_true(!locator_storage_requirement.needs_original_storage && locator_storage_requirement.needs_argument_zero_storage);
 
     require_true(|filesystem_and_bindings_dispatch|::poll_provider_readiness_state(true, false, 0u64, 5u64) == |filesystem_and_bindings_dispatch|::READINESS_POLL_READY);
     require_true(|filesystem_and_bindings_dispatch|::poll_provider_readiness_state(false, true, 5u64, 5u64) == |filesystem_and_bindings_dispatch|::READINESS_POLL_PAUSE);
@@ -311,7 +311,7 @@ public machine test_host_filesystem_and_bindings_dispatch()
 
 public machine test_program_installation_admission_delegation_and_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Pre-entry ProgramInstallation::admit (`programs/admission.rs`).
@@ -440,13 +440,29 @@ public machine test_program_installation_admission_delegation_and_dispatch()
     require_true(!|program_installation|::installation_uses_files(@grants_ok[1u64..2u64]));
 
     mutable launched_buf: [u64; 2];
-    let second_value: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], 0u64, 100u64);
-    require_true(second_value.ok && second_value.count == 1u64);
-    let r2: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], second_value.count, 100u64);
-    require_true(r2.ok && r2.count == 1u64);
-    let r3: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r2.count, 200u64);
-    require_true(r3.ok && r3.count == 2u64);
-    let r4_dup: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r3.count, 200u64);
+    let launch_idempotent_write_result: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(
+        @mutable launched_buf[..],
+        0u64,
+        100u64
+    );
+    require_true(launch_idempotent_write_result.ok && launch_idempotent_write_result.count == 1u64);
+    let launch_idempotent_write_result_2: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(
+        @mutable launched_buf[..],
+        launch_idempotent_write_result.count,
+        100u64
+    );
+    require_true(launch_idempotent_write_result_2.ok && launch_idempotent_write_result_2.count == 1u64);
+    let launch_idempotent_write_result_3: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(
+        @mutable launched_buf[..],
+        launch_idempotent_write_result_2.count,
+        200u64
+    );
+    require_true(launch_idempotent_write_result_3.ok && launch_idempotent_write_result_3.count == 2u64);
+    let r4_dup: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(
+        @mutable launched_buf[..],
+        launch_idempotent_write_result_3.count,
+        200u64
+    );
     require_true(r4_dup.ok && r4_dup.count == 2u64);
     let r5_full: |program_installation|::RecordLaunchResult = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], r4_dup.count, 300u64);
     require_true(!r5_full.ok && r5_full.count == 2u64);
@@ -546,37 +562,37 @@ public machine test_program_installation_admission_delegation_and_dispatch()
             filesystem_forward_ok: true
         }
     ];
-    let late_fail_res: |program_installation|::DelegateGrantsOutcome = |program_installation|::delegate_program_grants(
+    let late_fail_result: |program_installation|::DelegateGrantsOutcome = |program_installation|::delegate_program_grants(
         @grants_ok[..],
         @late_fail_reqs[..],
         @mutable clean_del_out[..]
     );
-    require_true(late_fail_res.status == |program_installation|::DELEGATE_ERR_UNGRANTED_PATH && late_fail_res.count == 0u64);
+    require_true(late_fail_result.status == |program_installation|::DELEGATE_ERR_UNGRANTED_PATH && late_fail_result.count == 0u64);
     require_true(clean_del_out[0u64].child_path_id == 7777u64);
 }
 
 public machine test_empty_activation_and_host_result_classification()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. binding_tickets + service_catalog
-    mutable act: |hr_bt|::Activation;
+    mutable act: |binding_tickets|::Activation;
     act.count = 0u64;
-    match |hr_bt|::allocate_activation_buffers() {
-        |hr_bt|::ActivationBuffersOutcome::Failed -> {
+    match |binding_tickets|::allocate_activation_buffers() {
+        |binding_tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
-        |hr_bt|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
-            mutable buffers: |hr_bt|::ActivationBuffers = move allocated_buffers;
-            |hr_bt|::discard_unissued_pairs(@mutable act, @mutable buffers, 0u64);
-            |hr_bt|::release_activation_buffers(move buffers);
+        |binding_tickets|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |binding_tickets|::ActivationBuffers = move allocated_buffers;
+            |binding_tickets|::discard_unissued_pairs(@mutable act, @mutable buffers, 0u64);
+            |binding_tickets|::release_activation_buffers(move buffers);
             require_true(act.count == 0u64);
         }
     };
-    mutable cat: |hr_sc|::Catalog;
+    mutable cat: |service_catalog|::Catalog;
     cat.count = 0u64;
-    require_true(|hr_sc|::identity(@cat, 1u64) == 0u32);
+    require_true(|service_catalog|::identity(@cat, 1u64) == 0u32);
 
     // 2. file_result + filesystem_and_bindings_dispatch
     require_true(|file_result|::operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_READ_FILE));
@@ -602,7 +618,7 @@ public machine test_empty_activation_and_host_result_classification()
 
 public machine test_datagram_peer_validation_and_channel_checks()
     satisfies BuildEvaluationHostResultsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Valid IPv4 and IPv6 peers.

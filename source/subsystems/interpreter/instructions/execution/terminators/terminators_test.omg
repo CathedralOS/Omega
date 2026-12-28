@@ -2,10 +2,10 @@
 // frontier lower bounds, return completion & opened-owner installation, and
 // range-scoped structural-return frontier checks.
 
-use cleanup_delta.omg as cd;
-use return_completion.omg as rc;
-use structural_return.omg as sr;
-use terminator_dispatch.omg as td;
+use cleanup_delta.omg;
+use return_completion.omg;
+use structural_return.omg;
+use terminator_dispatch.omg;
 use terminators.omg as entry;
 
 public trait InterpreterTerminatorsTests {
@@ -30,17 +30,17 @@ public machine test_terminator_dispatch_and_bounds()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
-    let plain: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 1u64, has_runtime_index: false };
-    let dyn_arg: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 2u64, has_runtime_index: true };
+    let plain: |terminator_dispatch|::EdgeStructArg = |terminator_dispatch|::EdgeStructArg { place_id: 1u64, has_runtime_index: false };
+    let dyn_arg: |terminator_dispatch|::EdgeStructArg = |terminator_dispatch|::EdgeStructArg { place_id: 2u64, has_runtime_index: true };
 
     // Static-only structural arguments avoid cloning completely.
-    let static_args: [|td|::EdgeStructArg; 3] = [plain, plain, plain];
-    let no_clone: |td|::SuccessorSelection = |td|::prepare_successor_arguments_slice(@static_args[..], 3u64);
+    let static_arguments: [|terminator_dispatch|::EdgeStructArg; 3] = [plain, plain, plain];
+    let no_clone: |terminator_dispatch|::SuccessorSelection = |terminator_dispatch|::prepare_successor_arguments_slice(@static_arguments[..], 3u64);
     assert_true(!no_clone.cloned_args && no_clone.runtime_resolved_count == 0u64 && !no_clone.capacity_exceeded);
 
     // Dynamic index triggers clone & resolves exactly the dynamic arguments.
-    let dyn_args: [|td|::EdgeStructArg; 3] = [plain, dyn_arg, dyn_arg];
-    let with_dyn: |td|::SuccessorSelection = |td|::prepare_successor_arguments_slice(@dyn_args[..], 3u64);
+    let dyn_arguments: [|terminator_dispatch|::EdgeStructArg; 3] = [plain, dyn_arg, dyn_arg];
+    let with_dyn: |terminator_dispatch|::SuccessorSelection = |terminator_dispatch|::prepare_successor_arguments_slice(@dyn_arguments[..], 3u64);
     assert_true(with_dyn.cloned_args && with_dyn.runtime_resolved_count == 2u64 && !with_dyn.capacity_exceeded);
 
     // Strictly ascending live claim lower bound passes; unsorted or missing fails.
@@ -48,18 +48,18 @@ public machine test_terminator_dispatch_and_bounds()
     let ok_bound: [u64; 2] = [5u64, 20u64];
     let bad_order: [u64; 2] = [20u64, 5u64];
     let missing_claim: [u64; 2] = [5u64, 99u64];
-    assert_true(|td|::holds_frontier_lower_bound_slices(@ok_bound[..], 2u64, @live[..], 3u64));
-    assert_true(!|td|::holds_frontier_lower_bound_slices(@bad_order[..], 2u64, @live[..], 3u64));
-    assert_true(!|td|::holds_frontier_lower_bound_slices(@missing_claim[..], 2u64, @live[..], 3u64));
+    assert_true(|terminator_dispatch|::holds_frontier_lower_bound_slices(@ok_bound[..], 2u64, @live[..], 3u64));
+    assert_true(!|terminator_dispatch|::holds_frontier_lower_bound_slices(@bad_order[..], 2u64, @live[..], 3u64));
+    assert_true(!|terminator_dispatch|::holds_frontier_lower_bound_slices(@missing_claim[..], 2u64, @live[..], 3u64));
 }
 
 public machine test_return_completion_and_opened_owner()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
-    let no_norm: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_NO_NORMAL,
-        |rc|::RET_VAL_UNIT,
+    let no_norm: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_NO_NORMAL,
+        |return_completion|::RET_VAL_UNIT,
         0u64,
         0u64,
         false,
@@ -69,13 +69,13 @@ public machine test_return_completion_and_opened_owner()
         false,
         false
     );
-    assert_true(no_norm.status == |rc|::COMP_NO_NORMAL_RETURNED);
+    assert_true(no_norm.status == |return_completion|::COMP_NO_NORMAL_RETURNED);
 
     // Unknown caller kind must fail closed as malformed rather than falling through.
-    assert_true(|rc|::check_normal_return_allowed(99u64) == |rc|::COMP_MALFORMED);
-    let unknown_caller: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
+    assert_true(|return_completion|::check_normal_return_allowed(99u64) == |return_completion|::COMP_MALFORMED);
+    let unknown_caller: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
         99u64,
-        |rc|::RET_VAL_STRUCTURAL,
+        |return_completion|::RET_VAL_STRUCTURAL,
         0u64,
         0u64,
         false,
@@ -85,11 +85,11 @@ public machine test_return_completion_and_opened_owner()
         false,
         false
     );
-    assert_true(unknown_caller.status == |rc|::COMP_MALFORMED);
+    assert_true(unknown_caller.status == |return_completion|::COMP_MALFORMED);
 
-    let unsettled: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_SCALAR,
-        |rc|::RET_VAL_SCALAR,
+    let unsettled: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_SCALAR,
+        |return_completion|::RET_VAL_SCALAR,
         1u64,
         0u64,
         false,
@@ -99,12 +99,12 @@ public machine test_return_completion_and_opened_owner()
         false,
         false
     );
-    assert_true(unsettled.status == |rc|::COMP_UNSETTLED_FRONTIER);
+    assert_true(unsettled.status == |return_completion|::COMP_UNSETTLED_FRONTIER);
 
     // Pure-scalar return skips retired-home vec allocation.
-    let scalar_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_SCALAR,
-        |rc|::RET_VAL_SCALAR,
+    let scalar_ok: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_SCALAR,
+        |return_completion|::RET_VAL_SCALAR,
         0u64,
         0u64,
         false,
@@ -114,12 +114,12 @@ public machine test_return_completion_and_opened_owner()
         false,
         false
     );
-    assert_true(scalar_ok.status == |rc|::COMP_OK && scalar_ok.skipped_empty_retire_vec && scalar_ok.installed_type == 7u64);
+    assert_true(scalar_ok.status == |return_completion|::COMP_OK && scalar_ok.skipped_empty_retire_vec && scalar_ok.installed_type == 7u64);
 
     // Scalar-array return rejects an already-occupied destination place.
-    let array_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_STRUCTURAL,
-        |rc|::RET_VAL_SCALAR_ARRAY,
+    let array_ok: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_STRUCTURAL,
+        |return_completion|::RET_VAL_SCALAR_ARRAY,
         0u64,
         0u64,
         false,
@@ -129,10 +129,10 @@ public machine test_return_completion_and_opened_owner()
         false,
         false
     );
-    assert_true(array_ok.status == |rc|::COMP_OK && array_ok.installed_type == 15u64);
-    let array_occupied: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_STRUCTURAL,
-        |rc|::RET_VAL_SCALAR_ARRAY,
+    assert_true(array_ok.status == |return_completion|::COMP_OK && array_ok.installed_type == 15u64);
+    let array_occupied: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_STRUCTURAL,
+        |return_completion|::RET_VAL_SCALAR_ARRAY,
         0u64,
         0u64,
         false,
@@ -142,12 +142,12 @@ public machine test_return_completion_and_opened_owner()
         false,
         true
     );
-    assert_true(array_occupied.status == |rc|::COMP_MALFORMED);
+    assert_true(array_occupied.status == |return_completion|::COMP_MALFORMED);
 
     // Opened-owner structural return rebinds to public_owner_type and refuses byte/view bindings.
-    let opened_ok: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_STRUCTURAL,
-        |rc|::RET_VAL_STRUCTURAL,
+    let opened_ok: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_STRUCTURAL,
+        |return_completion|::RET_VAL_STRUCTURAL,
         0u64,
         0u64,
         true,
@@ -157,11 +157,11 @@ public machine test_return_completion_and_opened_owner()
         false,
         false
     );
-    assert_true(opened_ok.status == |rc|::COMP_OK && opened_ok.recorded_package_owner && opened_ok.installed_type == 20u64);
+    assert_true(opened_ok.status == |return_completion|::COMP_OK && opened_ok.recorded_package_owner && opened_ok.installed_type == 20u64);
 
-    let opened_bad: |rc|::ReturnInstallResult = |rc|::settle_and_install_return(
-        |rc|::CALLER_STRUCTURAL,
-        |rc|::RET_VAL_STRUCTURAL,
+    let opened_bad: |return_completion|::ReturnInstallResult = |return_completion|::settle_and_install_return(
+        |return_completion|::CALLER_STRUCTURAL,
+        |return_completion|::RET_VAL_STRUCTURAL,
         0u64,
         0u64,
         true,
@@ -171,53 +171,89 @@ public machine test_return_completion_and_opened_owner()
         true,
         false
     );
-    assert_true(opened_bad.status == |rc|::COMP_MALFORMED);
+    assert_true(opened_bad.status == |return_completion|::COMP_MALFORMED);
 }
 
 public machine test_structural_return_range_frontier()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
-    let first_value: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 1u64, path_tag: 10u64 };
-    let second_value: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
-    let r2: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 2u64 };
-    let r3: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 9u64, path_tag: 7u64 };
-    let live: [|sr|::ReturnFrontierRow; 4] = [first_value, second_value, r2, r3];
+    let first_value: |structural_return|::ReturnFrontierRow = |structural_return|::ReturnFrontierRow { place_id: 1u64, path_tag: 10u64 };
+    let second_value: |structural_return|::ReturnFrontierRow = |structural_return|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
+    let r2: |structural_return|::ReturnFrontierRow = |structural_return|::ReturnFrontierRow { place_id: 5u64, path_tag: 2u64 };
+    let r3: |structural_return|::ReturnFrontierRow = |structural_return|::ReturnFrontierRow { place_id: 9u64, path_tag: 7u64 };
+    let live: [|structural_return|::ReturnFrontierRow; 4] = [first_value, second_value, r2, r3];
 
     // Destination vacancy: empty, below-first, interior vacant, above-last vs first/interior/last occupied.
-    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 0u64, 5u64));
-    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 0u64));
-    assert_true(!|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 1u64));
-    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 4u64));
-    assert_true(!|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 5u64));
-    assert_true(!|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 9u64));
-    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 12u64));
+    assert_true(|structural_return|::destination_frontier_is_vacant_slice(@live[..], 0u64, 5u64));
+    assert_true(|structural_return|::destination_frontier_is_vacant_slice(@live[..], 4u64, 0u64));
+    assert_true(!|structural_return|::destination_frontier_is_vacant_slice(@live[..], 4u64, 1u64));
+    assert_true(|structural_return|::destination_frontier_is_vacant_slice(@live[..], 4u64, 4u64));
+    assert_true(!|structural_return|::destination_frontier_is_vacant_slice(@live[..], 4u64, 5u64));
+    assert_true(!|structural_return|::destination_frontier_is_vacant_slice(@live[..], 4u64, 9u64));
+    assert_true(|structural_return|::destination_frontier_is_vacant_slice(@live[..], 4u64, 12u64));
 
     // Out-of-range place matches empty expected with 0 rows inspected.
-    let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 12u64, @live[..], 0u64);
+    let oob_hit: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @live[..],
+        4u64,
+        12u64,
+        @live[..],
+        0u64
+    );
     assert_true(oob_hit.matches && oob_hit.rows_inspected == 0u64);
-    let first_exp: [|sr|::ReturnFrontierRow; 1] = [first_value];
-    let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 1u64, @first_exp[..], 1u64);
+    let first_exp: [|structural_return|::ReturnFrontierRow; 1] = [first_value];
+    let first_hit: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @live[..],
+        4u64,
+        1u64,
+        @first_exp[..],
+        1u64
+    );
     assert_true(first_hit.matches && first_hit.rows_inspected == 2u64);
 
     // Range check for place 5 inspects r1, r2, and breaks at r3 (3 rows, skipping r0).
-    let exp_ok: [|sr|::ReturnFrontierRow; 2] = [second_value, r2];
-    let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @exp_ok[..], 2u64);
+    let exp_ok: [|structural_return|::ReturnFrontierRow; 2] = [second_value, r2];
+    let hit: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @live[..],
+        4u64,
+        5u64,
+        @exp_ok[..],
+        2u64
+    );
     assert_true(hit.matches && hit.rows_inspected == 3u64);
 
     // A short expectation fails at the second live row.
-    let exp_bad: [|sr|::ReturnFrontierRow; 1] = [second_value];
-    let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @exp_bad[..], 1u64);
+    let exp_bad: [|structural_return|::ReturnFrontierRow; 1] = [second_value];
+    let miss: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @live[..],
+        4u64,
+        5u64,
+        @exp_bad[..],
+        1u64
+    );
     assert_true(!miss.matches && miss.rows_inspected == 2u64);
 
-    let gap: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 4u64, @live[..], 0u64);
+    let gap: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 4u64, @live[..], 0u64);
     assert_true(gap.matches && gap.rows_inspected == 1u64);
-    let truncated: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 2u64, 5u64, @exp_ok[..], 2u64);
+    let truncated: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @live[..],
+        2u64,
+        5u64,
+        @exp_ok[..],
+        2u64
+    );
     assert_true(!truncated.matches && truncated.rows_inspected == 1u64);
-    let reversed: [|sr|::ReturnFrontierRow; 2] = [r2, second_value];
-    let wrong_path: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @reversed[..], 2u64);
+    let reversed: [|structural_return|::ReturnFrontierRow; 2] = [r2, second_value];
+    let wrong_path: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @live[..],
+        4u64,
+        5u64,
+        @reversed[..],
+        2u64
+    );
     assert_true(!wrong_path.matches && wrong_path.rows_inspected == 1u64);
-    let full: [|sr|::ReturnFrontierRow; 8] = [
+    let full: [|structural_return|::ReturnFrontierRow; 8] = [
         first_value,
         first_value,
         first_value,
@@ -227,22 +263,28 @@ public machine test_structural_return_range_frontier()
         first_value,
         first_value
     ];
-    let full_ok: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@full[..], 8u64, 1u64, @full[..], 8u64);
+    let full_ok: |structural_return|::FrontierMatchResult = |structural_return|::frontier_matches_expected_for_place_slices(
+        @full[..],
+        8u64,
+        1u64,
+        @full[..],
+        8u64
+    );
     assert_true(full_ok.matches && full_ok.rows_inspected == 8u64);
 
     // Cleanup action touching returned source place is rejected.
     let acts: [u64; 3] = [1u64, 5u64, 9u64];
-    assert_true(|sr|::cleanup_touches_source_slice(@acts[..], 3u64, 5u64));
-    assert_true(!|sr|::cleanup_touches_source_slice(@acts[..], 3u64, 4u64));
-    assert_true(!|sr|::cleanup_touches_source_slice(@acts[..], 1u64, 5u64));
+    assert_true(|structural_return|::cleanup_touches_source_slice(@acts[..], 3u64, 5u64));
+    assert_true(!|structural_return|::cleanup_touches_source_slice(@acts[..], 3u64, 4u64));
+    assert_true(!|structural_return|::cleanup_touches_source_slice(@acts[..], 1u64, 5u64));
 }
 
 public machine test_borrowed_descriptor_and_carried_multiplicity()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
-    let valid_borrowed: |sr|::BorrowedDescriptorReturnInput = |sr|::BorrowedDescriptorReturnInput {
-        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,
+    let valid_borrowed: |structural_return|::BorrowedDescriptorReturnInput = |structural_return|::BorrowedDescriptorReturnInput {
+        signature_multiplicity: |structural_return|::RETURN_MULTIPLICITY_AFFINE,
         signature_qualifications_empty: true,
         signature_projected_qualifications_valid: true,
         signature_projected_subset_of_value: true,
@@ -250,8 +292,8 @@ public machine test_borrowed_descriptor_and_carried_multiplicity()
         value_qualifications_empty: true,
         value_projected_qualifications_valid: true,
         has_arrival_parameter: true,
-        parameter_access: |sr|::RETURN_ACCESS_MUTABLE_BORROW,
-        parameter_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        parameter_access: |structural_return|::RETURN_ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |structural_return|::RETURN_MULTIPLICITY_UNRESTRICTED,
         parameter_is_view_descriptor: true,
         presentation_unchanged: true,
         parameter_qualifications_empty: true,
@@ -259,8 +301,8 @@ public machine test_borrowed_descriptor_and_carried_multiplicity()
         has_mutable_element_view: false,
         is_borrowed_byte_view_with_mutable_referent: true
     };
-    let shared_param_borrowed: |sr|::BorrowedDescriptorReturnInput = |sr|::BorrowedDescriptorReturnInput {
-        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,
+    let shared_parameter_borrowed: |structural_return|::BorrowedDescriptorReturnInput = |structural_return|::BorrowedDescriptorReturnInput {
+        signature_multiplicity: |structural_return|::RETURN_MULTIPLICITY_AFFINE,
         signature_qualifications_empty: true,
         signature_projected_qualifications_valid: true,
         signature_projected_subset_of_value: true,
@@ -268,8 +310,8 @@ public machine test_borrowed_descriptor_and_carried_multiplicity()
         value_qualifications_empty: true,
         value_projected_qualifications_valid: true,
         has_arrival_parameter: true,
-        parameter_access: |sr|::RETURN_ACCESS_SHARED_BORROW,
-        parameter_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        parameter_access: |structural_return|::RETURN_ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |structural_return|::RETURN_MULTIPLICITY_UNRESTRICTED,
         parameter_is_view_descriptor: true,
         presentation_unchanged: true,
         parameter_qualifications_empty: true,
@@ -277,64 +319,64 @@ public machine test_borrowed_descriptor_and_carried_multiplicity()
         has_mutable_element_view: true,
         is_borrowed_byte_view_with_mutable_referent: false
     };
-    assert_true(|sr|::is_borrowed_descriptor_return(valid_borrowed));
-    assert_true(!|sr|::is_borrowed_descriptor_return(shared_param_borrowed));
+    assert_true(|structural_return|::is_borrowed_descriptor_return(valid_borrowed));
+    assert_true(!|structural_return|::is_borrowed_descriptor_return(shared_parameter_borrowed));
 
-    let borrowed_carried: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+    let borrowed_carried: |structural_return|::CarriedMultiplicityInput = |structural_return|::CarriedMultiplicityInput {
         is_borrowed_descriptor: true,
-        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE,
+        signature_multiplicity: |structural_return|::RETURN_MULTIPLICITY_AFFINE,
         signature_accepts_affine_carrier: false,
         has_argument_origin: false,
         origin_type_matches_signature: false,
         origin_multiplicity_matches_carrier: false,
-        origin_access: |sr|::RETURN_ACCESS_OWNED,
-        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
+        origin_access: |structural_return|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |structural_return|::RETURN_MULTIPLICITY_AFFINE
     };
-    let owned_affine_transfer: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+    let owned_affine_transfer: |structural_return|::CarriedMultiplicityInput = |structural_return|::CarriedMultiplicityInput {
         is_borrowed_descriptor: false,
-        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        signature_multiplicity: |structural_return|::RETURN_MULTIPLICITY_UNRESTRICTED,
         signature_accepts_affine_carrier: true,
         has_argument_origin: true,
         origin_type_matches_signature: true,
         origin_multiplicity_matches_carrier: true,
-        origin_access: |sr|::RETURN_ACCESS_OWNED,
-        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
+        origin_access: |structural_return|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |structural_return|::RETURN_MULTIPLICITY_AFFINE
     };
-    let bad_origin_transfer: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+    let bad_origin_transfer: |structural_return|::CarriedMultiplicityInput = |structural_return|::CarriedMultiplicityInput {
         is_borrowed_descriptor: false,
-        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        signature_multiplicity: |structural_return|::RETURN_MULTIPLICITY_UNRESTRICTED,
         signature_accepts_affine_carrier: true,
         has_argument_origin: true,
         origin_type_matches_signature: false,
         origin_multiplicity_matches_carrier: true,
-        origin_access: |sr|::RETURN_ACCESS_OWNED,
-        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_AFFINE
+        origin_access: |structural_return|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |structural_return|::RETURN_MULTIPLICITY_AFFINE
     };
-    let bad_sig_mult: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+    let bad_sig_mult: |structural_return|::CarriedMultiplicityInput = |structural_return|::CarriedMultiplicityInput {
         is_borrowed_descriptor: false,
         signature_multiplicity: 9u64,
         signature_accepts_affine_carrier: false,
         has_argument_origin: false,
         origin_type_matches_signature: false,
         origin_multiplicity_matches_carrier: false,
-        origin_access: |sr|::RETURN_ACCESS_OWNED,
-        origin_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED
+        origin_access: |structural_return|::RETURN_ACCESS_OWNED,
+        origin_multiplicity: |structural_return|::RETURN_MULTIPLICITY_UNRESTRICTED
     };
-    let bad_origin_mult: |sr|::CarriedMultiplicityInput = |sr|::CarriedMultiplicityInput {
+    let bad_origin_mult: |structural_return|::CarriedMultiplicityInput = |structural_return|::CarriedMultiplicityInput {
         is_borrowed_descriptor: false,
-        signature_multiplicity: |sr|::RETURN_MULTIPLICITY_UNRESTRICTED,
+        signature_multiplicity: |structural_return|::RETURN_MULTIPLICITY_UNRESTRICTED,
         signature_accepts_affine_carrier: true,
         has_argument_origin: true,
         origin_type_matches_signature: true,
         origin_multiplicity_matches_carrier: true,
-        origin_access: |sr|::RETURN_ACCESS_OWNED,
+        origin_access: |structural_return|::RETURN_ACCESS_OWNED,
         origin_multiplicity: 7u64
     };
-    assert_true(|sr|::resolve_carried_return_multiplicity(borrowed_carried) == |sr|::CARRIED_RETURN_UNRESTRICTED);
-    assert_true(|sr|::resolve_carried_return_multiplicity(owned_affine_transfer) == |sr|::CARRIED_RETURN_AFFINE);
-    assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_transfer) == |sr|::CARRIED_RETURN_MALFORMED);
-    assert_true(|sr|::resolve_carried_return_multiplicity(bad_sig_mult) == |sr|::CARRIED_RETURN_MALFORMED);
-    assert_true(|sr|::resolve_carried_return_multiplicity(bad_origin_mult) == |sr|::CARRIED_RETURN_MALFORMED);
+    assert_true(|structural_return|::resolve_carried_return_multiplicity(borrowed_carried) == |structural_return|::CARRIED_RETURN_UNRESTRICTED);
+    assert_true(|structural_return|::resolve_carried_return_multiplicity(owned_affine_transfer) == |structural_return|::CARRIED_RETURN_AFFINE);
+    assert_true(|structural_return|::resolve_carried_return_multiplicity(bad_origin_transfer) == |structural_return|::CARRIED_RETURN_MALFORMED);
+    assert_true(|structural_return|::resolve_carried_return_multiplicity(bad_sig_mult) == |structural_return|::CARRIED_RETURN_MALFORMED);
+    assert_true(|structural_return|::resolve_carried_return_multiplicity(bad_origin_mult) == |structural_return|::CARRIED_RETURN_MALFORMED);
 }
 
 public machine test_cleanup_delta_homes_frontier_and_commit()
@@ -345,123 +387,144 @@ public machine test_cleanup_delta_homes_frontier_and_commit()
     let linear_ok: [u64; 2] = [2u64, 8u64];
     let struct_ok: [u64; 3] = [1u64, 5u64, 9u64];
     let struct_overlap: [u64; 3] = [1u64, 8u64, 9u64];
-    assert_true(|cd|::verify_homes_disjoint(@linear_ok[..], @struct_ok[..]));
-    assert_true(!|cd|::verify_homes_disjoint(@linear_ok[..], @struct_overlap[..]));
+    assert_true(|cleanup_delta|::verify_homes_disjoint(@linear_ok[..], @struct_ok[..]));
+    assert_true(!|cleanup_delta|::verify_homes_disjoint(@linear_ok[..], @struct_overlap[..]));
 
     // Retire classification distinguishes structural/linear home vs packed scalar array.
-    assert_true(|cd|::classify_retire_home(true, false, false, false, false) == |cd|::RETIRE_STRUCTURAL);
-    assert_true(|cd|::classify_retire_home(false, false, false, true, false) == |cd|::RETIRE_PACKED_ARRAY);
-    assert_true(|cd|::classify_retire_home(true, false, false, true, false) == |cd|::RETIRE_MALFORMED);
-    assert_true(|cd|::classify_retire_home(true, false, true, true, true) == |cd|::RETIRE_MALFORMED);
+    assert_true(|cleanup_delta|::classify_retire_home(true, false, false, false, false) == |cleanup_delta|::RETIRE_STRUCTURAL);
+    assert_true(|cleanup_delta|::classify_retire_home(false, false, false, true, false) == |cleanup_delta|::RETIRE_PACKED_ARRAY);
+    assert_true(|cleanup_delta|::classify_retire_home(true, false, false, true, false) == |cleanup_delta|::RETIRE_MALFORMED);
+    assert_true(|cleanup_delta|::classify_retire_home(true, false, true, true, true) == |cleanup_delta|::RETIRE_MALFORMED);
 
     // Overlay frontier: base = {10, 30, 50}; discard 30, re-discard 30 (no-op), add 20, add 60, discard 20 (cancels), add 40.
     let base_entries: [u64; 3] = [10u64, 30u64, 50u64];
-    mutable delta: [|cd|::FrontierDeltaEntry; 8];
+    mutable delta: [|cleanup_delta|::FrontierDeltaEntry; 8];
     mutable delta_count: u64 = 0u64;
 
-    let d1: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
+    let d1: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
     assert_true(d1.changed && d1.new_delta_count == 1u64 && !d1.capacity_exceeded);
     delta_count = d1.new_delta_count;
-    assert_true(!|cd|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
+    assert_true(!|cleanup_delta|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
 
     // Discarding an already-tombstoned entry is a no-op.
-    let d1_repeat: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
+    let d1_repeat: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
     assert_true(!d1_repeat.changed && d1_repeat.new_delta_count == 1u64);
 
-    let second_arg: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
-    assert_true(second_arg.changed && second_arg.new_delta_count == 2u64);
-    delta_count = second_arg.new_delta_count;
+    let second_argument: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_add(
+        @base_entries[..],
+        3u64,
+        @mutable delta[..],
+        delta_count,
+        20u64
+    );
+    assert_true(second_argument.changed && second_argument.new_delta_count == 2u64);
+    delta_count = second_argument.new_delta_count;
 
     // Adding an already-present base entry is a no-op.
-    let a_dup_base: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 10u64);
+    let a_dup_base: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 10u64);
     assert_true(!a_dup_base.changed && a_dup_base.new_delta_count == 2u64);
 
     // Discarding an overlay-added entry cancels it back out of the delta table.
-    let d_added: |cd|::FrontierMutationResult = |cd|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
+    let d_added: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_discard(@base_entries[..], 3u64, @mutable delta[..], delta_count, 20u64);
     assert_true(d_added.changed && d_added.new_delta_count == 1u64);
     delta_count = d_added.new_delta_count;
 
-    let a2: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 40u64);
+    let a2: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 40u64);
     delta_count = a2.new_delta_count;
-    let a3: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 60u64);
+    let a3: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 60u64);
     delta_count = a3.new_delta_count;
 
     // Canonical merge yields {10, 40, 50, 60}.
     mutable merged: [u64; 8];
-    let merged_res: |cd|::FrontierMergeResult = |cd|::frontier_merge_canonical(@base_entries[..], 3u64, @delta[..], delta_count, @mutable merged[..]);
+    let merged_res: |cleanup_delta|::FrontierMergeResult = |cleanup_delta|::frontier_merge_canonical(
+        @base_entries[..],
+        3u64,
+        @delta[..],
+        delta_count,
+        @mutable merged[..]
+    );
     assert_true(!merged_res.capacity_exceeded && merged_res.merged_count == 4u64 && merged[0u64] == 10u64 && merged[1u64] == 40u64 && merged[2u64] == 50u64
         && merged[3u64] == 60u64);
 
     // Canonical merge flags capacity_exceeded when output buffer cannot fit all entries.
     mutable tiny_merged: [u64; 2];
-    let overflow_res: |cd|::FrontierMergeResult = |cd|::frontier_merge_canonical(@base_entries[..], 3u64, @delta[..], delta_count, @mutable tiny_merged[..]);
+    let overflow_res: |cleanup_delta|::FrontierMergeResult = |cleanup_delta|::frontier_merge_canonical(
+        @base_entries[..],
+        3u64,
+        @delta[..],
+        delta_count,
+        @mutable tiny_merged[..]
+    );
     assert_true(overflow_res.capacity_exceeded && overflow_res.merged_count == 2u64);
 
     // Re-adding tombstoned base entry 30 removes the tombstone cleanly.
-    let readd: |cd|::FrontierMutationResult = |cd|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
+    let readd: |cleanup_delta|::FrontierMutationResult = |cleanup_delta|::frontier_add(@base_entries[..], 3u64, @mutable delta[..], delta_count, 30u64);
     assert_true(readd.changed && readd.new_delta_count == 2u64);
     delta_count = readd.new_delta_count;
-    assert_true(|cd|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
+    assert_true(|cleanup_delta|::frontier_contains(@base_entries[..], 3u64, @delta[..], delta_count, 30u64));
 }
 
 public machine test_process_exit_grant_admission_binding()
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
-    let grant_ok: |td|::ExternalCompletionGrant = |td|::ExternalCompletionGrant {
+    let grant_ok: |terminator_dispatch|::ExternalCompletionGrant = |terminator_dispatch|::ExternalCompletionGrant {
         active: true,
         boundary_id: 77u64,
         program_semantic_hash: 0xABCDEF1234567890u64,
         has_process_domain: true,
         process_domain_id: 42u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT
     };
-    let grant_other_program: |td|::ExternalCompletionGrant = |td|::ExternalCompletionGrant {
+    let grant_other_program: |terminator_dispatch|::ExternalCompletionGrant = |terminator_dispatch|::ExternalCompletionGrant {
         active: true,
         boundary_id: 88u64,
         program_semantic_hash: 0x1111111111111111u64,
         has_process_domain: true,
         process_domain_id: 42u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT
     };
-    let grant_other_domain: |td|::ExternalCompletionGrant = |td|::ExternalCompletionGrant {
+    let grant_other_domain: |terminator_dispatch|::ExternalCompletionGrant = |terminator_dispatch|::ExternalCompletionGrant {
         active: true,
         boundary_id: 99u64,
         program_semantic_hash: 0xABCDEF1234567890u64,
         has_process_domain: true,
         process_domain_id: 999u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT
     };
-    let grants: [|td|::ExternalCompletionGrant; 3] = [grant_ok, grant_other_program, grant_other_domain];
+    let grants: [|terminator_dispatch|::ExternalCompletionGrant; 3] = [grant_ok, grant_other_program, grant_other_domain];
 
-    let demand_ok: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand {
+    let demand_ok: |terminator_dispatch|::ExternalCompletionDemand = |terminator_dispatch|::ExternalCompletionDemand {
         boundary_id: 77u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT
     };
-    let demand_wrong_prog: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand {
+    let demand_wrong_prog: |terminator_dispatch|::ExternalCompletionDemand = |terminator_dispatch|::ExternalCompletionDemand {
         boundary_id: 88u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT
     };
-    let demand_wrong_domain: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand {
+    let demand_wrong_domain: |terminator_dispatch|::ExternalCompletionDemand = |terminator_dispatch|::ExternalCompletionDemand {
         boundary_id: 99u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT
     };
-    let demand_wrong_kind: |td|::ExternalCompletionDemand = |td|::ExternalCompletionDemand { boundary_id: 77u64, completion_kind: 2u8 };
+    let demand_wrong_kind: |terminator_dispatch|::ExternalCompletionDemand = |terminator_dispatch|::ExternalCompletionDemand {
+        boundary_id: 77u64,
+        completion_kind: 2u8
+    };
 
     // Exact program + live domain + public requirement + completion kind admits.
-    assert_true(|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_ok));
-    assert_true(|td|::process_exit_dispatch_ready(false, true, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
+    assert_true(|terminator_dispatch|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_ok));
+    assert_true(|terminator_dispatch|::process_exit_dispatch_ready(false, true, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
 
     // Slot presence alone must never admit another program, another/absent domain, wrong kind, bound callee, or missing exit requirement.
-    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_prog));
-    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_domain));
-    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, false, 42u64, demand_ok));
-    assert_true(!|td|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_kind));
-    assert_true(!|td|::process_exit_dispatch_ready(true, true, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
-    assert_true(!|td|::process_exit_dispatch_ready(false, false, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
+    assert_true(!|terminator_dispatch|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_prog));
+    assert_true(!|terminator_dispatch|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_domain));
+    assert_true(!|terminator_dispatch|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, false, 42u64, demand_ok));
+    assert_true(!|terminator_dispatch|::admits_external_completion(@grants[..], 0xABCDEF1234567890u64, true, 42u64, demand_wrong_kind));
+    assert_true(!|terminator_dispatch|::process_exit_dispatch_ready(true, true, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
+    assert_true(!|terminator_dispatch|::process_exit_dispatch_ready(false, false, 77u64, @grants[..], 0xABCDEF1234567890u64, true, 42u64));
 
-    let demands: [|td|::ExternalCompletionDemand; 3] = [demand_ok, demand_wrong_prog, demand_wrong_domain];
-    assert_true(|td|::count_unmet_external_demands(@demands[..], @grants[..], 0xABCDEF1234567890u64, true, 42u64) == 2u64);
+    let demands: [|terminator_dispatch|::ExternalCompletionDemand; 3] = [demand_ok, demand_wrong_prog, demand_wrong_domain];
+    assert_true(|terminator_dispatch|::count_unmet_external_demands(@demands[..], @grants[..], 0xABCDEF1234567890u64, true, 42u64) == 2u64);
 }
 
 public machine test_cohort_exit_site_collection_and_compiler_eval_guard()
@@ -470,76 +533,101 @@ public machine test_cohort_exit_site_collection_and_compiler_eval_guard()
 {
     // Mirrors `capabilities/tests.rs::selected_external_exit_still_demands_process_domain_admission` (#18994):
     // Sibling entry has no reachable exits; dormant site has an installed external completion or checked provider.
-    let dormant_external: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+    let dormant_external: |terminator_dispatch|::ExternalCompletionSite = |terminator_dispatch|::ExternalCompletionSite {
         reachable_from_entry: false,
         boundary_id: 10u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT,
         public_requirement_boundary: 77u64,
-        installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
+        installed_supply_kind: |terminator_dispatch|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
     };
-    let dormant_external_dup: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+    let dormant_external_dup: |terminator_dispatch|::ExternalCompletionSite = |terminator_dispatch|::ExternalCompletionSite {
         reachable_from_entry: false,
         boundary_id: 11u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT,
         public_requirement_boundary: 77u64,
-        installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
+        installed_supply_kind: |terminator_dispatch|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
     };
-    let dormant_local_provider: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+    let dormant_local_provider: |terminator_dispatch|::ExternalCompletionSite = |terminator_dispatch|::ExternalCompletionSite {
         reachable_from_entry: false,
         boundary_id: 12u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT,
         public_requirement_boundary: 88u64,
-        installed_supply_kind: |td|::COMPLETION_SUPPLY_CHECKED_PROVIDER
+        installed_supply_kind: |terminator_dispatch|::COMPLETION_SUPPLY_CHECKED_PROVIDER
     };
-    let sites: [|td|::ExternalCompletionSite; 3] = [dormant_external, dormant_external_dup, dormant_local_provider];
-    mutable out: [|td|::ExternalCompletionDemand; 4];
+    let sites: [|terminator_dispatch|::ExternalCompletionSite; 3] = [dormant_external, dormant_external_dup, dormant_local_provider];
+    mutable output: [|terminator_dispatch|::ExternalCompletionDemand; 4];
 
     // 1. Entry-only installation (`require_all_exit_sites = false`) emits zero sibling demands.
-    let entry_only: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(false, true, @sites[..], @mutable out[..]);
-    assert_true(entry_only.status == |td|::EXIT_COLLECT_OK && entry_only.demand_count == 0u64);
+    let entry_only: |terminator_dispatch|::ExitSiteCollectionResult = |terminator_dispatch|::collect_external_completion_demands(
+        false,
+        true,
+        @sites[..],
+        @mutable output[..]
+    );
+    assert_true(entry_only.status == |terminator_dispatch|::EXIT_COLLECT_OK && entry_only.demand_count == 0u64);
 
     // 2. Cohort installation (`require_all_exit_sites = true`) collects deduplicated public requirement,
     //    while the checked provider stays local and emits no external demand.
-    let cohort_ok: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(true, true, @sites[..], @mutable out[..]);
-    assert_true(cohort_ok.status == |td|::EXIT_COLLECT_OK && cohort_ok.demand_count == 1u64);
-    assert_true(out[0u64].boundary_id == 77u64 && out[0u64].completion_kind == |td|::EXTERNAL_COMPLETION_PROCESS_EXIT);
+    let cohort_ok: |terminator_dispatch|::ExitSiteCollectionResult = |terminator_dispatch|::collect_external_completion_demands(
+        true,
+        true,
+        @sites[..],
+        @mutable output[..]
+    );
+    assert_true(cohort_ok.status == |terminator_dispatch|::EXIT_COLLECT_OK && cohort_ok.demand_count == 1u64);
+    assert_true(output[0u64].boundary_id == 77u64 && output[0u64].completion_kind == |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT);
 
     // 3. Module with no external completion boundary declarations skips dormant scan.
-    let no_ext_decls: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(true, false, @sites[..], @mutable out[..]);
-    assert_true(no_ext_decls.status == |td|::EXIT_COLLECT_OK && no_ext_decls.demand_count == 0u64);
+    let no_ext_declarations: |terminator_dispatch|::ExitSiteCollectionResult = |terminator_dispatch|::collect_external_completion_demands(
+        true,
+        false,
+        @sites[..],
+        @mutable output[..]
+    );
+    assert_true(no_ext_declarations.status == |terminator_dispatch|::EXIT_COLLECT_OK && no_ext_declarations.demand_count == 0u64);
 
     // 4. Negative twin: missing provider on dormant site fails cohort installation with exact boundary id,
     //    while entry-only installation remains unaffected.
-    let dormant_missing: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+    let dormant_missing: |terminator_dispatch|::ExternalCompletionSite = |terminator_dispatch|::ExternalCompletionSite {
         reachable_from_entry: false,
         boundary_id: 42u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT,
         public_requirement_boundary: 77u64,
-        installed_supply_kind: |td|::COMPLETION_SUPPLY_MISSING
+        installed_supply_kind: |terminator_dispatch|::COMPLETION_SUPPLY_MISSING
     };
-    let missing_sites: [|td|::ExternalCompletionSite; 1] = [dormant_missing];
-    assert_true(|td|::collect_external_completion_demands(false, true, @missing_sites[..], @mutable out[..]).status == |td|::EXIT_COLLECT_OK);
-    let cohort_missing: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(true, true, @missing_sites[..], @mutable out[..]);
-    assert_true(cohort_missing.status == |td|::EXIT_COLLECT_ERR_PROVIDER_MISSING && cohort_missing.missing_boundary_id == 42u64);
+    let missing_sites: [|terminator_dispatch|::ExternalCompletionSite; 1] = [dormant_missing];
+    assert_true(|terminator_dispatch|::collect_external_completion_demands(false, true, @missing_sites[..], @mutable output[..]).status == |terminator_dispatch|::EXIT_COLLECT_OK);
+    let cohort_missing: |terminator_dispatch|::ExitSiteCollectionResult = |terminator_dispatch|::collect_external_completion_demands(
+        true,
+        true,
+        @missing_sites[..],
+        @mutable output[..]
+    );
+    assert_true(cohort_missing.status == |terminator_dispatch|::EXIT_COLLECT_ERR_PROVIDER_MISSING && cohort_missing.missing_boundary_id == 42u64);
 
     // 5. Reachable missing provider fails even on entry-only installation.
-    let reachable_missing: |td|::ExternalCompletionSite = |td|::ExternalCompletionSite {
+    let reachable_missing: |terminator_dispatch|::ExternalCompletionSite = |terminator_dispatch|::ExternalCompletionSite {
         reachable_from_entry: true,
         boundary_id: 55u64,
-        completion_kind: |td|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+        completion_kind: |terminator_dispatch|::EXTERNAL_COMPLETION_PROCESS_EXIT,
         public_requirement_boundary: 77u64,
-        installed_supply_kind: |td|::COMPLETION_SUPPLY_MISSING
+        installed_supply_kind: |terminator_dispatch|::COMPLETION_SUPPLY_MISSING
     };
-    let reach_miss_sites: [|td|::ExternalCompletionSite; 1] = [reachable_missing];
-    let reach_miss: |td|::ExitSiteCollectionResult = |td|::collect_external_completion_demands(false, true, @reach_miss_sites[..], @mutable out[..]);
-    assert_true(reach_miss.status == |td|::EXIT_COLLECT_ERR_PROVIDER_MISSING && reach_miss.missing_boundary_id == 55u64);
+    let reach_miss_sites: [|terminator_dispatch|::ExternalCompletionSite; 1] = [reachable_missing];
+    let reach_miss: |terminator_dispatch|::ExitSiteCollectionResult = |terminator_dispatch|::collect_external_completion_demands(
+        false,
+        true,
+        @reach_miss_sites[..],
+        @mutable output[..]
+    );
+    assert_true(reach_miss.status == |terminator_dispatch|::EXIT_COLLECT_ERR_PROVIDER_MISSING && reach_miss.missing_boundary_id == 55u64);
 
     // 6. Compiler evaluation refuses `require_all_exit_sites = true` supplies.
-    assert_true(|td|::compiler_evaluation_supplies_valid(false, true, true, true));
-    assert_true(!|td|::compiler_evaluation_supplies_valid(true, true, true, true));
-    assert_true(!|td|::compiler_evaluation_supplies_valid(false, false, true, true));
-    assert_true(!|td|::compiler_evaluation_supplies_valid(false, true, false, true));
-    assert_true(!|td|::compiler_evaluation_supplies_valid(false, true, true, false));
+    assert_true(|terminator_dispatch|::compiler_evaluation_supplies_valid(false, true, true, true));
+    assert_true(!|terminator_dispatch|::compiler_evaluation_supplies_valid(true, true, true, true));
+    assert_true(!|terminator_dispatch|::compiler_evaluation_supplies_valid(false, false, true, true));
+    assert_true(!|terminator_dispatch|::compiler_evaluation_supplies_valid(false, true, false, true));
+    assert_true(!|terminator_dispatch|::compiler_evaluation_supplies_valid(false, true, true, false));
 }
 
 public machine test_unified_terminators_entrypoints()
@@ -552,16 +640,16 @@ public machine test_unified_terminators_entrypoints()
     let str_bad: [u64; 2] = [2u64, 5u64];
     assert_true(|entry|::verify_homes_disjoint(@lin[..], @str_ok[..]));
     assert_true(!|entry|::verify_homes_disjoint(@lin[..], @str_bad[..]));
-    assert_true(|entry|::classify_retire_home(true, false, false, false, false) == |cd|::RETIRE_STRUCTURAL);
-    assert_true(|entry|::classify_retire_home(false, false, false, false, false) == |cd|::RETIRE_MALFORMED);
+    assert_true(|entry|::classify_retire_home(true, false, false, false, false) == |cleanup_delta|::RETIRE_STRUCTURAL);
+    assert_true(|entry|::classify_retire_home(false, false, false, false, false) == |cleanup_delta|::RETIRE_MALFORMED);
 
     // return_completion: normal return allowed vs no-normal-return refusal.
-    assert_true(|entry|::check_normal_return_allowed(|rc|::CALLER_SCALAR) == |rc|::COMP_OK);
-    assert_true(|entry|::check_normal_return_allowed(|rc|::CALLER_NO_NORMAL) == |rc|::COMP_NO_NORMAL_RETURNED);
+    assert_true(|entry|::check_normal_return_allowed(|return_completion|::CALLER_SCALAR) == |return_completion|::COMP_OK);
+    assert_true(|entry|::check_normal_return_allowed(|return_completion|::CALLER_NO_NORMAL) == |return_completion|::COMP_NO_NORMAL_RETURNED);
 
     // structural_return: vacant vs occupied destination frontier.
-    let row: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 7u64, path_tag: 1u64 };
-    let rows: [|sr|::ReturnFrontierRow; 1] = [row];
+    let row: |structural_return|::ReturnFrontierRow = |structural_return|::ReturnFrontierRow { place_id: 7u64, path_tag: 1u64 };
+    let rows: [|structural_return|::ReturnFrontierRow; 1] = [row];
     assert_true(|entry|::destination_frontier_is_vacant_slice(@rows[..], 1u64, 9u64));
     assert_true(!|entry|::destination_frontier_is_vacant_slice(@rows[..], 1u64, 7u64));
 
@@ -576,11 +664,11 @@ public machine test_unified_terminators_entrypoints()
 }
 
 machine fill_edge_args(
-    args: @mutable [|td|::EdgeStructArg],
+    arguments: @mutable [|terminator_dispatch|::EdgeStructArg],
     argument_index: u64,
     total_count: u64
 )
-    requires total_count <= args.length
+    requires total_count <= arguments.length
     requires argument_index <= total_count
     requires total_count <= 64u64
     terminates by total_count - argument_index
@@ -588,8 +676,8 @@ machine fill_edge_args(
     match argument_index == total_count {
         true -> {},
         false -> {
-            args[argument_index] = |td|::EdgeStructArg { place_id: 10u64 + argument_index, has_runtime_index: false };
-            fill_edge_args(args, argument_index + 1u64, total_count)
+            arguments[argument_index] = |terminator_dispatch|::EdgeStructArg { place_id: 10u64 + argument_index, has_runtime_index: false };
+            fill_edge_args(arguments, argument_index + 1u64, total_count)
         }
     };
 }
@@ -616,7 +704,7 @@ machine fill_ascending_claims(
 }
 
 machine fill_return_frontier_rows(
-    rows: @mutable [|sr|::ReturnFrontierRow],
+    rows: @mutable [|structural_return|::ReturnFrontierRow],
     row_index: u64,
     total_count: u64
 )
@@ -636,14 +724,14 @@ machine fill_return_frontier_rows(
                         false -> 90u64 + row_index
                     }
             };
-            rows[row_index] = |sr|::ReturnFrontierRow { place_id: place_id, path_tag: 100u64 + row_index };
+            rows[row_index] = |structural_return|::ReturnFrontierRow { place_id: place_id, path_tag: 100u64 + row_index };
             fill_return_frontier_rows(rows, row_index + 1u64, total_count)
         }
     };
 }
 
 machine fill_expected_place_50(
-    expected: @mutable [|sr|::ReturnFrontierRow],
+    expected: @mutable [|structural_return|::ReturnFrontierRow],
     row_index: u64,
     total_count: u64
 )
@@ -655,7 +743,7 @@ machine fill_expected_place_50(
     match row_index == total_count {
         true -> {},
         false -> {
-            expected[row_index] = |sr|::ReturnFrontierRow { place_id: 50u64, path_tag: 103u64 + row_index };
+            expected[row_index] = |structural_return|::ReturnFrontierRow { place_id: 50u64, path_tag: 103u64 + row_index };
             fill_expected_place_50(expected, row_index + 1u64, total_count)
         }
     };
@@ -666,15 +754,15 @@ public machine test_terminators_unbounded_slices_over_8_entries()
     crashes? Trap
 {
     // 1. 16 successor arguments (> legacy MAX_EDGE_STRUCT_ARGS = 8): static-only vs 3 dynamic indices.
-    mutable args_16: [|td|::EdgeStructArg; 16];
-    fill_edge_args(@mutable args_16[..], 0u64, 16u64);
-    let static_16: |td|::SuccessorSelection = |entry|::prepare_successor_arguments_slice(@args_16[..], 16u64);
+    mutable arguments_16: [|terminator_dispatch|::EdgeStructArg; 16];
+    fill_edge_args(@mutable arguments_16[..], 0u64, 16u64);
+    let static_16: |terminator_dispatch|::SuccessorSelection = |entry|::prepare_successor_arguments_slice(@arguments_16[..], 16u64);
     assert_true(!static_16.cloned_args && static_16.runtime_resolved_count == 0u64 && !static_16.capacity_exceeded);
 
-    args_16[2u64].has_runtime_index = true;
-    args_16[11u64].has_runtime_index = true;
-    args_16[15u64].has_runtime_index = true;
-    let dyn_16: |td|::SuccessorSelection = |entry|::prepare_successor_arguments_slice(@args_16[..], 16u64);
+    arguments_16[2u64].has_runtime_index = true;
+    arguments_16[11u64].has_runtime_index = true;
+    arguments_16[15u64].has_runtime_index = true;
+    let dyn_16: |terminator_dispatch|::SuccessorSelection = |entry|::prepare_successor_arguments_slice(@arguments_16[..], 16u64);
     assert_true(dyn_16.cloned_args && dyn_16.runtime_resolved_count == 3u64 && !dyn_16.capacity_exceeded);
 
     // 2. 12-entry frontier lower bound (> legacy MAX_CLAIM_BOUND = 8) against 24 live claims (> 8).
@@ -696,8 +784,8 @@ public machine test_terminators_unbounded_slices_over_8_entries()
     assert_true(!|entry|::holds_frontier_lower_bound_sorted_slices(@bound_12[..], 12u64, @live_24[..], 24u64));
 
     // 3. structural_return: 16-row live frontier (> legacy MAX_RET_FRONTIER = 8) with 10 rows for place 50.
-    mutable live_rows_16: [|sr|::ReturnFrontierRow; 16];
-    mutable expected_10: [|sr|::ReturnFrontierRow; 10];
+    mutable live_rows_16: [|structural_return|::ReturnFrontierRow; 16];
+    mutable expected_10: [|structural_return|::ReturnFrontierRow; 10];
     fill_return_frontier_rows(@mutable live_rows_16[..], 0u64, 16u64);
     fill_expected_place_50(@mutable expected_10[..], 0u64, 10u64);
 
@@ -705,12 +793,24 @@ public machine test_terminators_unbounded_slices_over_8_entries()
     assert_true(!|entry|::destination_frontier_is_vacant_slice(@live_rows_16[..], 16u64, 105u64));
     assert_true(|entry|::destination_frontier_is_vacant_slice(@live_rows_16[..], 16u64, 49u64));
 
-    let match_10: |sr|::FrontierMatchResult = |entry|::frontier_matches_expected_for_place_slices(@live_rows_16[..], 16u64, 50u64, @expected_10[..], 10u64);
+    let match_10: |structural_return|::FrontierMatchResult = |entry|::frontier_matches_expected_for_place_slices(
+        @live_rows_16[..],
+        16u64,
+        50u64,
+        @expected_10[..],
+        10u64
+    );
     assert_true(match_10.matches && match_10.rows_inspected == 11u64);
 
     // Negative twin: mismatch at 10th row fails at rows_inspected == 10.
     expected_10[9u64].path_tag = 999u64;
-    let miss_10: |sr|::FrontierMatchResult = |entry|::frontier_matches_expected_for_place_slices(@live_rows_16[..], 16u64, 50u64, @expected_10[..], 10u64);
+    let miss_10: |structural_return|::FrontierMatchResult = |entry|::frontier_matches_expected_for_place_slices(
+        @live_rows_16[..],
+        16u64,
+        50u64,
+        @expected_10[..],
+        10u64
+    );
     assert_true(!miss_10.matches && miss_10.rows_inspected == 10u64);
 
     // 4. cleanup_touches_source_slice over 16 action places (> 8).
@@ -721,7 +821,7 @@ public machine test_terminators_unbounded_slices_over_8_entries()
 }
 
 machine fill_reverse_dup_exit_sites(
-    sites: @mutable [|td|::ExternalCompletionSite],
+    sites: @mutable [|terminator_dispatch|::ExternalCompletionSite],
     index: u64
 )
     requires index <= 48u64 && sites.length >= 48u64
@@ -738,12 +838,12 @@ machine fill_reverse_dup_exit_sites(
                 true -> 1u8,
                 false -> 2u8
             };
-            sites[index] = |td|::ExternalCompletionSite {
+            sites[index] = |terminator_dispatch|::ExternalCompletionSite {
                 boundary_id: boundary,
                 reachable_from_entry: true,
                 completion_kind: kind,
                 public_requirement_boundary: boundary,
-                installed_supply_kind: |td|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
+                installed_supply_kind: |terminator_dispatch|::COMPLETION_SUPPLY_EXTERNAL_DEMAND
             };
             fill_reverse_dup_exit_sites(sites, index + 1u64)
         }
@@ -751,7 +851,7 @@ machine fill_reverse_dup_exit_sites(
 }
 
 machine verify_16_sorted_demands(
-    demands: @[|td|::ExternalCompletionDemand],
+    demands: @[|terminator_dispatch|::ExternalCompletionDemand],
     index: u64
 ) -> bool8
     requires index <= 16u64 && demands.length >= 16u64
@@ -765,7 +865,7 @@ machine verify_16_sorted_demands(
                 true -> 1u8,
                 false -> 2u8
             };
-            let depth: |td|::ExternalCompletionDemand = demands[index];
+            let depth: |terminator_dispatch|::ExternalCompletionDemand = demands[index];
             match depth.boundary_id == expected_boundary && depth.completion_kind == expected_kind {
                 false -> false,
                 true -> verify_16_sorted_demands(demands, index + 1u64)
@@ -779,26 +879,46 @@ public machine test_collect_external_completion_demands_heapsort_and_exact_capac
     satisfies InterpreterTerminatorsTests::run
     crashes? Trap
 {
-    mutable sites_48: [|td|::ExternalCompletionSite; 48];
+    mutable sites_48: [|terminator_dispatch|::ExternalCompletionSite; 48];
     fill_reverse_dup_exit_sites(@mutable sites_48[..], 0u64);
 
     // 1. Generous buffer (64): appends all 48 in O(N), then heapsort-compacts once to 16 sorted unique demands.
-    mutable out_64: [|td|::ExternalCompletionDemand; 64];
-    let res_64: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_64[..]);
-    assert_true(res_64.status == |td|::EXIT_COLLECT_OK && res_64.demand_count == 16u64 && verify_16_sorted_demands(@out_64[..], 0u64));
+    mutable output_64: [|terminator_dispatch|::ExternalCompletionDemand; 64];
+    let res_64: |terminator_dispatch|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(
+        false,
+        false,
+        @sites_48[..],
+        @mutable output_64[..]
+    );
+    assert_true(res_64.status == |terminator_dispatch|::EXIT_COLLECT_OK && res_64.demand_count == 16u64 && verify_16_sorted_demands(@output_64[..], 0u64));
 
     // 2. Exact unique capacity buffer (16) for 48 sites with duplicates: mid-stream compaction + bsearch succeeds.
-    mutable out_16: [|td|::ExternalCompletionDemand; 16];
-    let res_16: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_16[..]);
-    assert_true(res_16.status == |td|::EXIT_COLLECT_OK && res_16.demand_count == 16u64 && verify_16_sorted_demands(@out_16[..], 0u64));
+    mutable output_16: [|terminator_dispatch|::ExternalCompletionDemand; 16];
+    let res_16: |terminator_dispatch|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(
+        false,
+        false,
+        @sites_48[..],
+        @mutable output_16[..]
+    );
+    assert_true(res_16.status == |terminator_dispatch|::EXIT_COLLECT_OK && res_16.demand_count == 16u64 && verify_16_sorted_demands(@output_16[..], 0u64));
 
     // 3. Negative twin: 15-slot buffer for 16 distinct demands fails closed with EXIT_COLLECT_ERR_OUTPUT_FULL.
-    mutable out_15: [|td|::ExternalCompletionDemand; 15];
-    let res_15: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_15[..]);
-    assert_true(res_15.status == |td|::EXIT_COLLECT_ERR_OUTPUT_FULL && res_15.demand_count == 15u64);
+    mutable output_15: [|terminator_dispatch|::ExternalCompletionDemand; 15];
+    let res_15: |terminator_dispatch|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(
+        false,
+        false,
+        @sites_48[..],
+        @mutable output_15[..]
+    );
+    assert_true(res_15.status == |terminator_dispatch|::EXIT_COLLECT_ERR_OUTPUT_FULL && res_15.demand_count == 15u64);
 
     // 4. Negative twin: unresolved supply fails closed with EXIT_COLLECT_ERR_PROVIDER_MISSING.
-    sites_48[20u64].installed_supply_kind = |td|::COMPLETION_SUPPLY_MISSING;
-    let res_missing: |td|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(false, false, @sites_48[..], @mutable out_64[..]);
-    assert_true(res_missing.status == |td|::EXIT_COLLECT_ERR_PROVIDER_MISSING && res_missing.missing_boundary_id == sites_48[20u64].boundary_id);
+    sites_48[20u64].installed_supply_kind = |terminator_dispatch|::COMPLETION_SUPPLY_MISSING;
+    let res_missing: |terminator_dispatch|::ExitSiteCollectionResult = |entry|::collect_external_completion_demands(
+        false,
+        false,
+        @sites_48[..],
+        @mutable output_64[..]
+    );
+    assert_true(res_missing.status == |terminator_dispatch|::EXIT_COLLECT_ERR_PROVIDER_MISSING && res_missing.missing_boundary_id == sites_48[20u64].boundary_id);
 }

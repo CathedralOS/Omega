@@ -2,7 +2,7 @@
 // and block-local shadowing rules from Rust:
 //   - patterns/bindings.rs (rewrite_row_bindings, rewrite_expression, rewrite_block_statements)
 
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 
 public const REWRITE_NODE_LEAF_LITERAL: u8 = 0u8;
 public const REWRITE_NODE_SAVED_SUBJECT: u8 = 1u8;
@@ -63,8 +63,8 @@ public data BlockLocalShadowStep [copy] {
 
 public machine count_unshadowed_bindings(
     source: @[u8],
-    outer: @[|cm|::TokenSpan],
-    shadows: @[|cm|::TokenSpan]
+    outer: @[|compact|::TokenSpan],
+    shadows: @[|compact|::TokenSpan]
 ) -> u64
     ensures result <= outer.length
 {
@@ -75,8 +75,8 @@ public machine count_unshadowed_bindings(
 
     machine count(
         source: @[u8],
-        outer: @[|cm|::TokenSpan],
-        shadows: @[|cm|::TokenSpan],
+        outer: @[|compact|::TokenSpan],
+        shadows: @[|compact|::TokenSpan],
         index: u64,
         kept: u64
     ) -> u64
@@ -87,7 +87,7 @@ public machine count_unshadowed_bindings(
         let outcome: u64 = match index < outer.length {
             false -> kept,
             true -> {
-                let next: u64 = match |cm|::contains_spelling(source, shadows, outer[index]) {
+                let next: u64 = match |compact|::contains_spelling(source, shadows, outer[index]) {
                     true -> kept,
                     false -> kept + 1u64
                 };
@@ -100,11 +100,11 @@ public machine count_unshadowed_bindings(
 
 public machine apply_block_local_shadow(
     source: @[u8],
-    visible: @[|cm|::TokenSpan],
-    local: |cm|::TokenSpan,
+    visible: @[|compact|::TokenSpan],
+    local: |compact|::TokenSpan,
     active_capture_count: u64
 ) -> BlockLocalShadowStep {
-    let shadows: [|cm|::TokenSpan; 1] = [local];
+    let shadows: [|compact|::TokenSpan; 1] = [local];
     let kept: u64 = count_unshadowed_bindings(source, visible, @shadows[..]);
     BlockLocalShadowStep {
         remaining_visible: kept,

@@ -570,9 +570,9 @@ mod tests {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap(),
         );
-        let caller_arg = VirtualRegisterId(0);
-        let lit_reg = VirtualRegisterId(2);
-        let sum_reg = VirtualRegisterId(3);
+        let caller_argument = VirtualRegisterId(0);
+        let literal_register = VirtualRegisterId(2);
+        let sum_register = VirtualRegisterId(3);
         let lit_id = SelectedInstructionId(3);
         let add_id = SelectedInstructionId(4);
         let lit_op = OperationId::new(30).unwrap();
@@ -586,7 +586,7 @@ mod tests {
         contracts.provenance.operations = ops.into();
         contracts.virtual_registers.extend([
             VirtualRegister {
-                id: lit_reg,
+                id: literal_register,
                 scalar_type: u64_type,
                 class: gp_class,
                 origin: VirtualRegisterOrigin::InstructionResult {
@@ -597,7 +597,7 @@ mod tests {
                 entry_fixed_view: None,
             },
             VirtualRegister {
-                id: sum_reg,
+                id: sum_register,
                 scalar_type: u64_type,
                 class: gp_class,
                 origin: VirtualRegisterOrigin::InstructionResult {
@@ -612,13 +612,13 @@ mod tests {
         // Place `MaterializeI64(5)` and `ExactAddI64(caller_arg, lit_reg)` in
         // block 1 after the call in block 0, so `caller_arg` is live across the
         // call and `sum_reg` is returned.
-        let lit_inst = SelectedInstruction {
+        let literal_instruction = SelectedInstruction {
             id: lit_id,
             kind: SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(5),
             },
             constraint: lit_row.key,
-            operands: (vec![selected_operand(&lit_row.operands[0], lit_reg)]).into(),
+            operands: (vec![selected_operand(&lit_row.operands[0], literal_register)]).into(),
             implicit_uses: (lit_row.implicit_uses.as_slice()).into(),
             implicit_defs: (lit_row.implicit_defs.as_slice()).into(),
             clobbers: (lit_row.clobbers.as_slice()).into(),
@@ -635,7 +635,7 @@ mod tests {
                 },
             ),
         };
-        let add_inst = SelectedInstruction {
+        let add_instruction = SelectedInstruction {
             id: add_id,
             kind: SelectedInstructionKind::ExactAddI64 {
                 obligation: ObligationId::new(1).unwrap(),
@@ -643,9 +643,9 @@ mod tests {
             },
             constraint: add_row.key,
             operands: (vec![
-                selected_operand(&add_row.operands[0], caller_arg),
-                selected_operand(&add_row.operands[1], lit_reg),
-                selected_operand(&add_row.operands[2], sum_reg),
+                selected_operand(&add_row.operands[0], caller_argument),
+                selected_operand(&add_row.operands[1], literal_register),
+                selected_operand(&add_row.operands[2], sum_register),
             ])
             .into(),
             implicit_uses: (add_row.implicit_uses.as_slice()).into(),
@@ -664,7 +664,9 @@ mod tests {
                 },
             ),
         };
-        caller.blocks[1].instructions.extend([lit_inst, add_inst]);
+        caller.blocks[1]
+            .instructions
+            .extend([literal_instruction, add_instruction]);
         // Renumber caller instructions densely: block 0 has call (0), branch (1);
         // block 1 has lit (2), add (3), return (4).
         caller.blocks[1].instructions[0].id = SelectedInstructionId(2);
@@ -672,7 +674,7 @@ mod tests {
         if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
             &mut caller.blocks[1].terminator
         {
-            instruction.operands[0].virtual_register = sum_reg;
+            instruction.operands[0].virtual_register = sum_register;
             instruction.id = SelectedInstructionId(4);
         }
         let contracts = Arc::make_mut(&mut caller.contracts);
@@ -776,8 +778,8 @@ mod tests {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap(),
         );
-        let lit_reg = VirtualRegisterId(2);
-        let ext_reg = VirtualRegisterId(3);
+        let literal_register = VirtualRegisterId(2);
+        let ext_register = VirtualRegisterId(3);
         let lit_id = SelectedInstructionId(2);
         let ext_id = SelectedInstructionId(3);
         let lit_op = OperationId::new(30).unwrap();
@@ -791,7 +793,7 @@ mod tests {
         contracts.provenance.operations = ops.into();
         contracts.virtual_registers.extend([
             VirtualRegister {
-                id: lit_reg,
+                id: literal_register,
                 scalar_type: u64_type,
                 class: gp_class,
                 origin: VirtualRegisterOrigin::InstructionResult {
@@ -802,7 +804,7 @@ mod tests {
                 entry_fixed_view: None,
             },
             VirtualRegister {
-                id: ext_reg,
+                id: ext_register,
                 scalar_type: u64_type,
                 class: gp_class,
                 origin: VirtualRegisterOrigin::InstructionResult {
@@ -814,13 +816,13 @@ mod tests {
             },
         ]);
 
-        let lit_inst = SelectedInstruction {
+        let literal_instruction = SelectedInstruction {
             id: lit_id,
             kind: SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(0x1234),
             },
             constraint: lit_row.key,
-            operands: (vec![selected_operand(&lit_row.operands[0], lit_reg)]).into(),
+            operands: (vec![selected_operand(&lit_row.operands[0], literal_register)]).into(),
             implicit_uses: (lit_row.implicit_uses.as_slice()).into(),
             implicit_defs: (lit_row.implicit_defs.as_slice()).into(),
             clobbers: (lit_row.clobbers.as_slice()).into(),
@@ -837,13 +839,13 @@ mod tests {
                 },
             ),
         };
-        let ext_inst = SelectedInstruction {
+        let ext_instruction = SelectedInstruction {
             id: ext_id,
             kind: SelectedInstructionKind::ZeroExtendU8,
             constraint: zext_row.key,
             operands: (vec![
-                selected_operand(&zext_row.operands[0], lit_reg),
-                selected_operand(&zext_row.operands[1], ext_reg),
+                selected_operand(&zext_row.operands[0], literal_register),
+                selected_operand(&zext_row.operands[1], ext_register),
             ])
             .into(),
             implicit_uses: (zext_row.implicit_uses.as_slice()).into(),
@@ -862,11 +864,13 @@ mod tests {
                 },
             ),
         };
-        caller.blocks[1].instructions.extend([lit_inst, ext_inst]);
+        caller.blocks[1]
+            .instructions
+            .extend([literal_instruction, ext_instruction]);
         if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
             &mut caller.blocks[1].terminator
         {
-            instruction.operands[0].virtual_register = ext_reg;
+            instruction.operands[0].virtual_register = ext_register;
             instruction.id = SelectedInstructionId(4);
         }
 
@@ -877,7 +881,7 @@ mod tests {
         plan.entry = caller_machine;
         plan.functions = vec![caller, callee].into();
         let mut range_entries = vec![
-            (caller_machine, value_ranges_for_vreg(ext_reg)),
+            (caller_machine, value_ranges_for_vreg(ext_register)),
             (callee_machine, value_ranges_for_vreg(VirtualRegisterId(0))),
         ];
         range_entries.sort_by_key(|(machine, _)| *machine);
@@ -972,10 +976,10 @@ mod tests {
 
         let copy_row = environment.constraint(keys.copy_i64).unwrap();
         let gp_class = copy_row.operands[0].class;
-        let source_reg = VirtualRegisterId(1);
+        let source_register = VirtualRegisterId(1);
         let u64_type = caller.contracts.virtual_registers[1].scalar_type;
-        let copy_reg = VirtualRegisterId(2);
-        let ret_reg = VirtualRegisterId(3);
+        let copy_register = VirtualRegisterId(2);
+        let return_register = VirtualRegisterId(3);
         let copy_id = SelectedInstructionId(2);
         let copy2_id = SelectedInstructionId(3);
         let copy_op = OperationId::new(40).unwrap();
@@ -989,7 +993,7 @@ mod tests {
         contracts.provenance.operations = ops.into();
         contracts.virtual_registers.extend([
             VirtualRegister {
-                id: copy_reg,
+                id: copy_register,
                 scalar_type: u64_type,
                 class: gp_class,
                 origin: VirtualRegisterOrigin::InstructionResult {
@@ -1000,7 +1004,7 @@ mod tests {
                 entry_fixed_view: None,
             },
             VirtualRegister {
-                id: ret_reg,
+                id: return_register,
                 scalar_type: u64_type,
                 class: gp_class,
                 origin: VirtualRegisterOrigin::InstructionResult {
@@ -1011,13 +1015,13 @@ mod tests {
                 entry_fixed_view: None,
             },
         ]);
-        let copy_inst = SelectedInstruction {
+        let copy_instruction = SelectedInstruction {
             id: copy_id,
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_row.key,
             operands: (vec![
-                selected_operand(&copy_row.operands[0], source_reg),
-                selected_operand(&copy_row.operands[1], copy_reg),
+                selected_operand(&copy_row.operands[0], source_register),
+                selected_operand(&copy_row.operands[1], copy_register),
             ])
             .into(),
             implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
@@ -1041,8 +1045,8 @@ mod tests {
             kind: SelectedInstructionKind::CopyI64,
             constraint: copy_row.key,
             operands: (vec![
-                selected_operand(&copy_row.operands[0], copy_reg),
-                selected_operand(&copy_row.operands[1], ret_reg),
+                selected_operand(&copy_row.operands[0], copy_register),
+                selected_operand(&copy_row.operands[1], return_register),
             ])
             .into(),
             implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
@@ -1063,11 +1067,11 @@ mod tests {
         };
         caller.blocks[1]
             .instructions
-            .extend([copy_inst, copy2_inst]);
+            .extend([copy_instruction, copy2_inst]);
         if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
             &mut caller.blocks[1].terminator
         {
-            instruction.operands[0].virtual_register = ret_reg;
+            instruction.operands[0].virtual_register = return_register;
             instruction.id = SelectedInstructionId(4);
         }
 
@@ -1078,7 +1082,7 @@ mod tests {
         plan.entry = caller_machine;
         plan.functions = vec![caller, callee].into();
         let mut range_entries = vec![
-            (caller_machine, value_ranges_for_vreg(copy_reg)),
+            (caller_machine, value_ranges_for_vreg(copy_register)),
             (callee_machine, value_ranges_for_vreg(VirtualRegisterId(0))),
         ];
         range_entries.sort_by_key(|(machine, _)| *machine);
@@ -1180,31 +1184,32 @@ mod tests {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap(),
         );
-        let arg_reg = VirtualRegisterId(0);
+        let argument_register = VirtualRegisterId(0);
         let block_count = 80usize;
         let mut blocks = Vec::with_capacity(block_count);
-        let mut next_inst = 0u32;
-        for block_idx in 0..block_count {
-            let block_id = SelectedBlockId(block_idx as u32);
-            let source_block = BlockId::new((block_idx + 1) as u64).unwrap();
-            if block_idx + 1 < block_count {
-                let cmp_id = SelectedInstructionId(next_inst);
-                next_inst += 1;
-                let branch_id = SelectedInstructionId(next_inst);
-                next_inst += 1;
-                let next_block = SelectedBlockId((block_idx + 1) as u32);
+        let mut next_instruction = 0u32;
+        for block_index in 0..block_count {
+            let block_id = SelectedBlockId(block_index as u32);
+            let source_block = BlockId::new((block_index + 1) as u64).unwrap();
+            if block_index + 1 < block_count {
+                let cmp_id = SelectedInstructionId(next_instruction);
+                next_instruction += 1;
+                let branch_id = SelectedInstructionId(next_instruction);
+                next_instruction += 1;
+                let next_block = SelectedBlockId((block_index + 1) as u32);
                 let exit_block = SelectedBlockId((block_count - 1) as u32);
-                let cmp_inst = SelectedInstruction {
+                let comparison_instruction = SelectedInstruction {
                     id: cmp_id,
                     kind: SelectedInstructionKind::CompareI64Zero,
                     constraint: cmp_row.key,
-                    operands: (vec![selected_operand(&cmp_row.operands[0], arg_reg)]).into(),
+                    operands: (vec![selected_operand(&cmp_row.operands[0], argument_register)])
+                        .into(),
                     implicit_uses: (cmp_row.implicit_uses.as_slice()).into(),
                     implicit_defs: (cmp_row.implicit_defs.as_slice()).into(),
                     clobbers: (cmp_row.clobbers.as_slice()).into(),
                     provenance: SelectedInstructionProvenance::default(),
                 };
-                let branch_inst = SelectedInstruction {
+                let branch_instruction = SelectedInstruction {
                     id: branch_id,
                     kind: SelectedInstructionKind::ConditionalBranchNonZero,
                     constraint: branch_row.key,
@@ -1217,14 +1222,14 @@ mod tests {
                 blocks.push(SelectedBlock {
                     id: block_id,
                     origin: SelectedBlockOrigin::Source(source_block),
-                    instructions: vec![cmp_inst],
+                    instructions: vec![comparison_instruction],
                     terminator: SelectedTerminator::ConditionalBranch {
-                        instruction: branch_inst,
+                        instruction: branch_instruction,
                         when_nonzero: SelectedSuccessor {
                             role: SelectedSuccessorRole::Semantic,
                             block: next_block,
-                            source_target: BlockId::new((block_idx + 2) as u64).unwrap(),
-                            psi_edge: Some(EdgeId::new((block_idx * 2 + 1) as u64).unwrap()),
+                            source_target: BlockId::new((block_index + 2) as u64).unwrap(),
+                            psi_edge: Some(EdgeId::new((block_index * 2 + 1) as u64).unwrap()),
                             bindings: Vec::new(),
                             structural_bindings: Vec::new(),
                             structural_case: None,
@@ -1234,7 +1239,7 @@ mod tests {
                             role: SelectedSuccessorRole::Semantic,
                             block: exit_block,
                             source_target: BlockId::new(block_count as u64).unwrap(),
-                            psi_edge: Some(EdgeId::new((block_idx * 2 + 2) as u64).unwrap()),
+                            psi_edge: Some(EdgeId::new((block_index * 2 + 2) as u64).unwrap()),
                             bindings: Vec::new(),
                             structural_bindings: Vec::new(),
                             structural_case: None,
@@ -1243,13 +1248,14 @@ mod tests {
                     },
                 });
             } else {
-                let ret_id = SelectedInstructionId(next_inst);
-                next_inst += 1;
-                let ret_inst = SelectedInstruction {
+                let ret_id = SelectedInstructionId(next_instruction);
+                next_instruction += 1;
+                let return_instruction = SelectedInstruction {
                     id: ret_id,
                     kind: SelectedInstructionKind::ReturnScalar,
                     constraint: ret_row.key,
-                    operands: (vec![selected_operand(&ret_row.operands[0], arg_reg)]).into(),
+                    operands: (vec![selected_operand(&ret_row.operands[0], argument_register)])
+                        .into(),
                     implicit_uses: (ret_row.implicit_uses.as_slice()).into(),
                     implicit_defs: (ret_row.implicit_defs.as_slice()).into(),
                     clobbers: (ret_row.clobbers.as_slice()).into(),
@@ -1260,8 +1266,8 @@ mod tests {
                     origin: SelectedBlockOrigin::Source(source_block),
                     instructions: Vec::new(),
                     terminator: SelectedTerminator::Return {
-                        instruction: ret_inst,
-                        psi_return_edge: EdgeId::new((block_idx * 2 + 1) as u64).unwrap(),
+                        instruction: return_instruction,
+                        psi_return_edge: EdgeId::new((block_index * 2 + 1) as u64).unwrap(),
                     },
                 });
             }
@@ -1281,7 +1287,7 @@ mod tests {
                 memory_accesses: Vec::new(),
                 boundary_settlements: Vec::new(),
                 virtual_registers: vec![VirtualRegister {
-                    id: arg_reg,
+                    id: argument_register,
                     scalar_type: u64_type,
                     class: gp_class,
                     origin: VirtualRegisterOrigin::EntryParameter {
@@ -1397,8 +1403,8 @@ mod tests {
             call_site: 0,
             slot_index: 0,
         };
-        let slot_ptr = VirtualRegisterId(caller.contracts.virtual_registers.len() as u32);
-        let loaded_reg = VirtualRegisterId(slot_ptr.0 + 1);
+        let slot_pointer = VirtualRegisterId(caller.contracts.virtual_registers.len() as u32);
+        let loaded_register = VirtualRegisterId(slot_pointer.0 + 1);
         let fa_id = SelectedInstructionId(2);
         let load_id = SelectedInstructionId(3);
         {
@@ -1413,7 +1419,7 @@ mod tests {
                 });
             contracts.virtual_registers.extend([
                 VirtualRegister {
-                    id: slot_ptr,
+                    id: slot_pointer,
                     scalar_type: u64_type,
                     class: gp_class,
                     origin: VirtualRegisterOrigin::InstructionScratch {
@@ -1424,7 +1430,7 @@ mod tests {
                     entry_fixed_view: None,
                 },
                 VirtualRegister {
-                    id: loaded_reg,
+                    id: loaded_register,
                     scalar_type: u64_type,
                     class: gp_class,
                     origin: VirtualRegisterOrigin::InstructionScratch {
@@ -1444,7 +1450,7 @@ mod tests {
                     byte_offset: 0,
                 },
                 constraint: fa_row.key,
-                operands: (vec![selected_operand(&fa_row.operands[0], slot_ptr)]).into(),
+                operands: (vec![selected_operand(&fa_row.operands[0], slot_pointer)]).into(),
                 implicit_uses: (fa_row.implicit_uses.as_slice()).into(),
                 implicit_defs: (fa_row.implicit_defs.as_slice()).into(),
                 clobbers: (fa_row.clobbers.as_slice()).into(),
@@ -1455,8 +1461,8 @@ mod tests {
                 kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
                 constraint: load64_row.key,
                 operands: (vec![
-                    selected_operand(&load64_row.operands[0], slot_ptr),
-                    selected_operand(&load64_row.operands[1], loaded_reg),
+                    selected_operand(&load64_row.operands[0], slot_pointer),
+                    selected_operand(&load64_row.operands[1], loaded_register),
                 ])
                 .into(),
                 implicit_uses: (load64_row.implicit_uses.as_slice()).into(),
@@ -1468,19 +1474,19 @@ mod tests {
         if let selected_instructions::SelectedTerminator::Return { instruction, .. } =
             &mut caller.blocks[1].terminator
         {
-            instruction.operands[0].virtual_register = loaded_reg;
+            instruction.operands[0].virtual_register = loaded_register;
         }
         selected_instructions::compaction::renumber_function(&mut caller);
 
-        let arg_reg = VirtualRegisterId(0);
+        let argument_register = VirtualRegisterId(0);
         callee.blocks[0].instructions.push(SelectedInstruction {
             id: SelectedInstructionId(10),
             kind: SelectedInstructionKind::PackedAddI16x8,
             constraint: add_row.key,
             operands: (vec![
-                selected_operand(&add_row.operands[0], arg_reg),
-                selected_operand(&add_row.operands[1], arg_reg),
-                selected_operand(&add_row.operands[2], arg_reg),
+                selected_operand(&add_row.operands[0], argument_register),
+                selected_operand(&add_row.operands[1], argument_register),
+                selected_operand(&add_row.operands[2], argument_register),
             ])
             .into(),
             implicit_uses: (add_row.implicit_uses.as_slice()).into(),

@@ -1,12 +1,12 @@
-use domain_projections.omg as dp;
-use template_subjects.omg as ts;
-use symbol_table_extension.omg as ste;
-use names.omg as ne;
+use domain_projections.omg;
+use template_subjects.omg;
+use symbol_table_extension.omg;
+use names.omg;
 
 public data Stage02NamesBufs [copy] {
-    projections: [|dp|::DomainProjectionEdge; 128];
-    projection_scratch: [|dp|::DomainProjectionEdge; 128];
-    subjects: [|ts|::TemplateSubjectRow; 128];
+    projections: [|domain_projections|::DomainProjectionEdge; 128];
+    projection_scratch: [|domain_projections|::DomainProjectionEdge; 128];
+    subjects: [|template_subjects|::TemplateSubjectRow; 128];
 }
 
 public trait Stage02NamesTests {
@@ -21,8 +21,8 @@ public data Stage02NamesTestFn = machine(bufs: @mutable Stage02NamesBufs) crashe
 public machine with_stage02_names_bufs<const Test: Stage02NamesTestFn>()
     crashes? Trap
 {
-    mutable bufs: Stage02NamesBufs;
-    Test(@mutable bufs);
+    mutable buffers: Stage02NamesBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -51,35 +51,48 @@ public machine test_domain_projections_single_and_conflicting_publishers(
     satisfies Stage02NamesTests::run
     crashes? Trap
 {
-    let d1: |dp|::SymKey = |dp|::SymKey { arena_index: 10u32, generation: 1u32 };
-    let d2: |dp|::SymKey = |dp|::SymKey { arena_index: 20u32, generation: 1u32 };
-    let d3: |dp|::SymKey = |dp|::SymKey { arena_index: 30u32, generation: 1u32 };
-    let p_a: |dp|::SymKey = |dp|::SymKey { arena_index: 100u32, generation: 1u32 };
-    let p_b: |dp|::SymKey = |dp|::SymKey { arena_index: 200u32, generation: 1u32 };
-    let p_c: |dp|::SymKey = |dp|::SymKey { arena_index: 300u32, generation: 1u32 };
+    let first_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 10u32, generation: 1u32 };
+    let second_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 20u32, generation: 1u32 };
+    let third_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 30u32, generation: 1u32 };
+    let p_a: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 100u32, generation: 1u32 };
+    let p_b: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 200u32, generation: 1u32 };
+    let p_c: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 300u32, generation: 1u32 };
 
     // Populate out of domain order, including a repeated same publisher for d2 and two distinct publishers for d1.
-    bufs.projections[0u64] = |dp|::DomainProjectionEdge { domain: d2, projection: p_b };
-    bufs.projections[1u64] = |dp|::DomainProjectionEdge { domain: d1, projection: p_a };
-    bufs.projections[2u64] = |dp|::DomainProjectionEdge { domain: d2, projection: p_b };
-    bufs.projections[3u64] = |dp|::DomainProjectionEdge { domain: d1, projection: p_c };
-    |dp|::dp_finalize_slices(@mutable bufs.projections[..], 4u64, @mutable bufs.projection_scratch[..]);
+    bufs.projections[0u64] = |domain_projections|::DomainProjectionEdge { domain: second_symbol_key, projection: p_b };
+    bufs.projections[1u64] = |domain_projections|::DomainProjectionEdge { domain: first_symbol_key, projection: p_a };
+    bufs.projections[2u64] = |domain_projections|::DomainProjectionEdge { domain: second_symbol_key, projection: p_b };
+    bufs.projections[3u64] = |domain_projections|::DomainProjectionEdge { domain: first_symbol_key, projection: p_c };
+    |domain_projections|::dp_finalize_slices(@mutable bufs.projections[..], 4u64, @mutable bufs.projection_scratch[..]);
 
     // Positive twin: d2 has repeated identical publisher p_b -> ok.
-    let v_d2: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher_slice(@bufs.projections[..], 4u64, d2, |dp|::sym_key_invalid());
+    let v_d2: |domain_projections|::SinglePublisherVerdict = |domain_projections|::dp_check_exact_single_publisher_slice(
+        @bufs.projections[..],
+        4u64,
+        second_symbol_key,
+        |domain_projections|::sym_key_invalid()
+    );
     // Negative twin 1: d1 has two distinct publishers (p_a, p_c) -> 1 conflict, preserves first p_a.
-    let v_d1: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher_slice(@bufs.projections[..], 4u64, d1, |dp|::sym_key_invalid());
+    let v_d1: |domain_projections|::SinglePublisherVerdict = |domain_projections|::dp_check_exact_single_publisher_slice(
+        @bufs.projections[..],
+        4u64,
+        first_symbol_key,
+        |domain_projections|::sym_key_invalid()
+    );
     // Negative twin 2: d2 checked against a DIFFERENT prior cohort publisher p_a -> 2 conflicts.
-    let v_d2_prior: |dp|::SinglePublisherVerdict = |dp|::dp_check_exact_single_publisher_slice(@bufs.projections[..], 4u64, d2, p_a);
-    // Missing domain d3 -> ok with empty range.
-    let r_d3: |dp|::DomainRange = |dp|::dp_range_for_domain_slice(@bufs.projections[..], 4u64, d3);
-
-    let ok: bool8 = v_d2.ok && |dp|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64 && |dp|::sym_key_eq(
-        v_d1.first_publisher,
+    let v_d2_prior: |domain_projections|::SinglePublisherVerdict = |domain_projections|::dp_check_exact_single_publisher_slice(
+        @bufs.projections[..],
+        4u64,
+        second_symbol_key,
         p_a
-    ) && !v_d2_prior.ok && v_d2_prior.conflict_count == 2u64 && r_d3.start == r_d3.end;
+    );
+    // Missing domain d3 -> ok with empty range.
+    let r_d3: |domain_projections|::DomainRange = |domain_projections|::dp_range_for_domain_slice(@bufs.projections[..], 4u64, third_symbol_key);
 
-    require_true(ok);
+    let check_passed: bool8 = v_d2.ok && |domain_projections|::sym_key_eq(v_d2.first_publisher, p_b) && !v_d1.ok && v_d1.conflict_count == 1u64
+        && |domain_projections|::sym_key_eq(v_d1.first_publisher, p_a) && !v_d2_prior.ok && v_d2_prior.conflict_count == 2u64 && r_d3.start == r_d3.end;
+
+    require_true(check_passed);
 }
 
 public machine test_template_subjects_tail_insert_and_last_wins(
@@ -95,25 +108,77 @@ public machine test_template_subjects_tail_insert_and_last_wins(
     let q_gamma: [u8; 5] = "Gamma";
     let q_delta: [u8; 5] = "Delta";
 
-    let s1: |dp|::SymKey = |dp|::SymKey { arena_index: 1u32, generation: 1u32 };
-    let s2: |dp|::SymKey = |dp|::SymKey { arena_index: 2u32, generation: 1u32 };
-    let s3: |dp|::SymKey = |dp|::SymKey { arena_index: 3u32, generation: 1u32 };
+    let first_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 1u32, generation: 1u32 };
+    let second_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 2u32, generation: 1u32 };
+    let third_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 3u32, generation: 1u32 };
 
-    let i0: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], 0u64, @pool[..], 0u32, 5u32, s1);
-    let i1: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], i0.new_len, @pool[..], 5u32, 5u32, s2);
-    let i2: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], i1.new_len, @pool[..], 10u32, 4u32, s3);
+    let first_template_subject_insert_result: |template_subjects|::TemplateSubjectInsertResult = |template_subjects|::ts_insert_slice(
+        @mutable bufs.subjects[..],
+        0u64,
+        @pool[..],
+        0u32,
+        5u32,
+        first_symbol_key
+    );
+    let second_template_subject_insert_result: |template_subjects|::TemplateSubjectInsertResult = |template_subjects|::ts_insert_slice(
+        @mutable bufs.subjects[..],
+        first_template_subject_insert_result.new_len,
+        @pool[..],
+        5u32,
+        5u32,
+        second_symbol_key
+    );
+    let third_template_subject_insert_result: |template_subjects|::TemplateSubjectInsertResult = |template_subjects|::ts_insert_slice(
+        @mutable bufs.subjects[..],
+        second_template_subject_insert_result.new_len,
+        @pool[..],
+        10u32,
+        4u32,
+        third_symbol_key
+    );
     // Overwrite "Alpha" with invalid symbol (last-wins semantics).
-    let i3: |ts|::TemplateSubjectInsertResult = |ts|::ts_insert_slice(@mutable bufs.subjects[..], i2.new_len, @pool[..], 14u32, 5u32, |dp|::sym_key_invalid());
+    let fourth_template_subject_insert_result: |template_subjects|::TemplateSubjectInsertResult = |template_subjects|::ts_insert_slice(
+        @mutable bufs.subjects[..],
+        third_template_subject_insert_result.new_len,
+        @pool[..],
+        14u32,
+        5u32,
+        |domain_projections|::sym_key_invalid()
+    );
 
-    let l_alpha: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_alpha[..]);
-    let l_beta: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_beta[..]);
-    let l_gamma: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_gamma[..]);
-    let l_delta: |ts|::TemplateSubjectLookup = |ts|::ts_get_slice(@bufs.subjects[..], i3.new_len, @pool[..], @q_delta[..]);
+    let l_alpha: |template_subjects|::TemplateSubjectLookup = |template_subjects|::ts_get_slice(
+        @bufs.subjects[..],
+        fourth_template_subject_insert_result.new_len,
+        @pool[..],
+        @q_alpha[..]
+    );
+    let l_beta: |template_subjects|::TemplateSubjectLookup = |template_subjects|::ts_get_slice(
+        @bufs.subjects[..],
+        fourth_template_subject_insert_result.new_len,
+        @pool[..],
+        @q_beta[..]
+    );
+    let l_gamma: |template_subjects|::TemplateSubjectLookup = |template_subjects|::ts_get_slice(
+        @bufs.subjects[..],
+        fourth_template_subject_insert_result.new_len,
+        @pool[..],
+        @q_gamma[..]
+    );
+    let l_delta: |template_subjects|::TemplateSubjectLookup = |template_subjects|::ts_get_slice(
+        @bufs.subjects[..],
+        fourth_template_subject_insert_result.new_len,
+        @pool[..],
+        @q_delta[..]
+    );
 
-    let ok: bool8 = i0.ok && i1.ok && i2.ok && i3.ok && i3.new_len == 3u64 && l_alpha.found && !|dp|::sym_key_is_valid(l_alpha.subject) && l_beta.found
-        && |dp|::sym_key_eq(l_beta.subject, s3) && l_gamma.found && |dp|::sym_key_eq(l_gamma.subject, s2) && !l_delta.found;
+    let check_passed: bool8 = first_template_subject_insert_result.ok && second_template_subject_insert_result.ok && third_template_subject_insert_result.ok
+        && fourth_template_subject_insert_result.ok && fourth_template_subject_insert_result.new_len == 3u64 && l_alpha.found && !|domain_projections|::sym_key_is_valid(l_alpha.subject)
+        && l_beta.found && |domain_projections|::sym_key_eq(l_beta.subject, third_symbol_key) && l_gamma.found && |domain_projections|::sym_key_eq(
+        l_gamma.subject,
+        second_symbol_key
+    ) && !l_delta.found;
 
-    require_true(ok);
+    require_true(check_passed);
 }
 
 public machine test_symbol_table_extension_and_machine_child_planning(
@@ -122,21 +187,21 @@ public machine test_symbol_table_extension_and_machine_child_planning(
     satisfies Stage02NamesTests::run
     crashes? Trap
 {
-    let c_unnamed: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_CONFORMANCE, false, false);
-    let c_named: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_CONFORMANCE, true, false);
-    let m_nested: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_MACHINE, false, true);
-    let m_root: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_MACHINE, false, false);
-    let other: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_OTHER, false, false);
+    let c_unnamed: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_CONFORMANCE, false, false);
+    let c_named: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_CONFORMANCE, true, false);
+    let m_nested: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_MACHINE, false, true);
+    let m_root: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_MACHINE, false, false);
+    let other: u8 = |symbol_table_extension|::classify_root_extension_entry(|symbol_table_extension|::ROOT_KIND_OTHER, false, false);
 
-    let nested_plan: |ste|::MachineChildInsertPlan = |ste|::plan_selected_machine_child_insert(true, 42u32, 0u32);
-    let root_plan: |ste|::MachineChildInsertPlan = |ste|::plan_selected_machine_child_insert(false, 0u32, 77u32);
+    let nested_plan: |symbol_table_extension|::MachineChildInsertPlan = |symbol_table_extension|::plan_selected_machine_child_insert(true, 42u32, 0u32);
+    let root_plan: |symbol_table_extension|::MachineChildInsertPlan = |symbol_table_extension|::plan_selected_machine_child_insert(false, 0u32, 77u32);
 
-    let ok: bool8 = c_unnamed == |ste|::EXT_SKIP_UNNAMED_CONFORMANCE && c_named == |ste|::EXT_INSERT_AND_BIND && m_nested == |ste|::EXT_SKIP_NESTED_MACHINE
-        && m_root == |ste|::EXT_INSERT_AND_BIND && other == |ste|::EXT_INSERT_AND_BIND && nested_plan.needs_symbol_writeback && nested_plan.parent_symbol == 42u32
-        && !root_plan.needs_symbol_writeback && root_plan.reuse_symbol == 77u32;
+    let check_passed: bool8 = c_unnamed == |symbol_table_extension|::EXT_SKIP_UNNAMED_CONFORMANCE && c_named == |symbol_table_extension|::EXT_INSERT_AND_BIND
+        && m_nested == |symbol_table_extension|::EXT_SKIP_NESTED_MACHINE && m_root == |symbol_table_extension|::EXT_INSERT_AND_BIND && other == |symbol_table_extension|::EXT_INSERT_AND_BIND
+        && nested_plan.needs_symbol_writeback && nested_plan.parent_symbol == 42u32 && !root_plan.needs_symbol_writeback && root_plan.reuse_symbol == 77u32;
 
     let _bufs_used: u64 = bufs.projections.length;
-    require_true(ok);
+    require_true(check_passed);
 }
 
 public machine test_pending_callable_handles_assembly_and_openings(
@@ -147,23 +212,23 @@ public machine test_pending_callable_handles_assembly_and_openings(
 {
     let valid_flags: [bool8; 5] = [true, false, true, false, false];
     mutable pending: [u64; 5];
-    let count: u64 = |ste|::collect_pending_runtime_callable_handles(@valid_flags[..], 1u64, @mutable pending[..]);
+    let count: u64 = |symbol_table_extension|::collect_pending_runtime_callable_handles(@valid_flags[..], 1u64, @mutable pending[..]);
 
     let no_asm: [bool8; 3] = [false, false, false];
     let has_asm: [bool8; 3] = [false, true, false];
     let prior_openings: [u64; 2] = [111u64, 222u64];
 
-    let dup: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 222u64, false, 0u32, 10u32);
-    let wrong_owner: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 99u32, 10u32);
-    let keep: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 10u32, 10u32);
-    let fresh: u8 = |ste|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, false, 0u32, 10u32);
+    let duplicate: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 222u64, false, 0u32, 10u32);
+    let wrong_owner: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 99u32, 10u32);
+    let keep: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, true, 10u32, 10u32);
+    let fresh: u8 = |symbol_table_extension|::check_package_opening_binding(@prior_openings[..], 2u64, 333u64, false, 0u32, 10u32);
 
-    let ok: bool8 = count == 3u64 && pending[0u64] == 1u64 && pending[1u64] == 3u64 && pending[2u64] == 4u64 && !|ste|::state_has_assembly_graph(@no_asm[..])
-        && |ste|::state_has_assembly_graph(@has_asm[..]) && dup == |ste|::OPENING_ERR_DUPLICATE && wrong_owner == |ste|::OPENING_ERR_WRONG_OWNER
-        && keep == |ste|::OPENING_KEEP_EXISTING && fresh == |ste|::OPENING_BIND_OR_APPEND;
+    let check_passed: bool8 = count == 3u64 && pending[0u64] == 1u64 && pending[1u64] == 3u64 && pending[2u64] == 4u64 && !|symbol_table_extension|::state_has_assembly_graph(@no_asm[..])
+        && |symbol_table_extension|::state_has_assembly_graph(@has_asm[..]) && duplicate == |symbol_table_extension|::OPENING_ERR_DUPLICATE && wrong_owner == |symbol_table_extension|::OPENING_ERR_WRONG_OWNER
+        && keep == |symbol_table_extension|::OPENING_KEEP_EXISTING && fresh == |symbol_table_extension|::OPENING_BIND_OR_APPEND;
 
     let _bufs_used: u64 = bufs.subjects.length;
-    require_true(ok);
+    require_true(check_passed);
 }
 
 public machine test_program_symbol_assignment_borrowed_schedule(
@@ -172,14 +237,14 @@ public machine test_program_symbol_assignment_borrowed_schedule(
     satisfies Stage02NamesTests::run
     crashes? Trap
 {
-    let no_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(4u64, 4u64);
-    let with_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(7u64, 4u64);
+    let no_openings: |symbol_table_extension|::AssignmentPhaseSchedule = |symbol_table_extension|::plan_program_symbol_assignment(4u64, 4u64);
+    let with_openings: |symbol_table_extension|::AssignmentPhaseSchedule = |symbol_table_extension|::plan_program_symbol_assignment(7u64, 4u64);
 
-    let ok: bool8 = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8 && with_openings.needs_package_openings
-        && with_openings.borrowed_batches == 3u8 && with_openings.symbol_table_clones == 0u8;
+    let check_passed: bool8 = !no_openings.needs_package_openings && no_openings.borrowed_batches == 3u8 && no_openings.symbol_table_clones == 0u8
+        && with_openings.needs_package_openings && with_openings.borrowed_batches == 3u8 && with_openings.symbol_table_clones == 0u8;
 
     let _bufs_used: u64 = bufs.projections.length;
-    require_true(ok);
+    require_true(check_passed);
 }
 
 public machine test_assignment_phase_symbol_custody(
@@ -188,20 +253,21 @@ public machine test_assignment_phase_symbol_custody(
     satisfies Stage02NamesTests::run
     crashes? Trap
 {
-    let c0: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_TOP_LEVEL);
-    let c1: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_PACKAGE_OPENINGS);
-    let c2: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CALLABLE_SCOPES);
-    let c3: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES);
-    let c4: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_DECLARATION_SCOPES);
-    let c5: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CALLABLE_OPENINGS);
-    let c6: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CLAUSES_AND_SIGNATURES);
+    let c0: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_TOP_LEVEL);
+    let c1: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_PACKAGE_OPENINGS);
+    let c2: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_CALLABLE_SCOPES);
+    let c3: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES);
+    let c4: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_DECLARATION_SCOPES);
+    let c5: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_CALLABLE_OPENINGS);
+    let c6: u8 = |symbol_table_extension|::classify_assignment_phase_custody(|symbol_table_extension|::ASSIGN_PHASE_CLAUSES_AND_SIGNATURES);
 
-    let ok: bool8 = c0 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c1 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS && c2 == |ste|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS
-        && c3 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c4 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM && c5 == |ste|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
-        && c6 == |ste|::ASSIGN_CUSTODY_BORROWED_MUT_TREES;
+    let check_passed: bool8 = c0 == |symbol_table_extension|::ASSIGN_CUSTODY_BORROWED_MUT_TREES && c1 == |symbol_table_extension|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS
+        && c2 == |symbol_table_extension|::ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS && c3 == |symbol_table_extension|::ASSIGN_CUSTODY_BORROWED_MUT_TREES
+        && c4 == |symbol_table_extension|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM && c5 == |symbol_table_extension|::ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
+        && c6 == |symbol_table_extension|::ASSIGN_CUSTODY_BORROWED_MUT_TREES;
 
     let _bufs_used: u64 = bufs.subjects.length;
-    require_true(ok);
+    require_true(check_passed);
 }
 
 public machine test_wired_stage02_names_subpackages(
@@ -215,43 +281,43 @@ public machine test_wired_stage02_names_subpackages(
     // 1. blocks_and_spelled_integers
     let u64_name: [u8; 3] = [117u8, 54u8, 52u8];
     let bad_name: [u8; 3] = [117u8, 120u8, 52u8];
-    require_true(|ne|::names_spelled_integer_bits(@u64_name[..]) == 64u32);
-    require_true(|ne|::names_spelled_integer_bits(@bad_name[..]) == 0u32);
+    require_true(|names|::names_spelled_integer_bits(@u64_name[..]) == 64u32);
+    require_true(|names|::names_spelled_integer_bits(@bad_name[..]) == 0u32);
 
     // 2. body_expression_symbols
-    require_true(|ne|::names_should_try_nested_receiver_call_fallback(false, false, false, 3u64));
-    require_true(!|ne|::names_should_try_nested_receiver_call_fallback(false, false, false, 2u64));
+    require_true(|names|::names_should_try_nested_receiver_call_fallback(false, false, false, 3u64));
+    require_true(!|names|::names_should_try_nested_receiver_call_fallback(false, false, false, 2u64));
 
     // 3. clause_resolution
-    require_true(|ne|::names_membership_gates_zero(true, false));
-    require_true(!|ne|::names_membership_gates_zero(true, true));
+    require_true(|names|::names_membership_gates_zero(true, false));
+    require_true(!|names|::names_membership_gates_zero(true, true));
 
     // 4. declaration_targets_and_domains
-    require_true(|ne|::names_validate_content_projection_home(true, 5u32, true) == 0u32);
-    require_true(|ne|::names_validate_content_projection_home(true, 5u32, false) != 0u32);
+    require_true(|names|::names_validate_content_projection_home(true, 5u32, true) == 0u32);
+    require_true(|names|::names_validate_content_projection_home(true, 5u32, false) != 0u32);
 
     // 5. namespace_resolution
-    require_true(|ne|::names_lookup_single_trait_requirement_symbol(42u32, 10u32, 100u64, 100u64) == 42u32);
-    require_true(|ne|::names_lookup_single_trait_requirement_symbol(42u32, 10u32, 100u64, 999u64) == 4294967295u32);
+    require_true(|names|::names_lookup_single_trait_requirement_symbol(42u32, 10u32, 100u64, 100u64) == 42u32);
+    require_true(|names|::names_lookup_single_trait_requirement_symbol(42u32, 10u32, 100u64, 999u64) == 4294967295u32);
 
     // 6. namespace_validation
-    require_true(|ne|::names_should_register_file_import(true, true, true));
-    require_true(!|ne|::names_should_register_file_import(true, false, true));
+    require_true(|names|::names_should_register_file_import(true, true, true));
+    require_true(!|names|::names_should_register_file_import(true, false, true));
 
     // 7. runtime_callables_and_predicates
-    require_true(|ne|::names_expr_has_type_role(3u32, 2u32));
-    require_true(!|ne|::names_expr_has_type_role(4u32, 5u32));
+    require_true(|names|::names_expr_has_type_role(3u32, 2u32));
+    require_true(!|names|::names_expr_has_type_role(4u32, 5u32));
 
     // 8. tables
-    require_true(|ne|::names_handle_key_lt(1u32, 0u32, 1u32, 1u32));
-    require_true(!|ne|::names_handle_key_lt(2u32, 0u32, 1u32, 9u32));
+    require_true(|names|::names_handle_key_lt(1u32, 0u32, 1u32, 1u32));
+    require_true(!|names|::names_handle_key_lt(2u32, 0u32, 1u32, 9u32));
 
     // 9. top_level_declarations
-    require_true(|ne|::names_expected_trait_binder_kind(3u32) != |ne|::names_expected_trait_binder_kind(0u32));
+    require_true(|names|::names_expected_trait_binder_kind(3u32) != |names|::names_expected_trait_binder_kind(0u32));
 
     // 10. type_reference_resolution
-    require_true(|ne|::names_classify_trait_slot_flags(3u32, true) == 1u8);
-    require_true(|ne|::names_classify_trait_slot_flags(3u32, false) == 0u8);
+    require_true(|names|::names_classify_trait_slot_flags(3u32, true) == 1u8);
+    require_true(|names|::names_classify_trait_slot_flags(3u32, false) == 0u8);
 }
 
 public machine test_wired_names_direct_and_child_entrypoints(
@@ -260,18 +326,25 @@ public machine test_wired_names_direct_and_child_entrypoints(
     satisfies Stage02NamesTests::run
     crashes? Trap
 {
-    let inv_key: |dp|::SymKey = |dp|::sym_key_invalid();
-    require_true(!|ne|::names_sym_key_is_valid(inv_key));
-    let ext_a: u8 = |ne|::names_classify_root_extension_entry(0u8, false, false);
-    let ext_b: u8 = |ne|::names_classify_root_extension_entry(0u8, true, true);
+    let inv_key: |domain_projections|::SymKey = |domain_projections|::sym_key_invalid();
+    require_true(!|names|::names_sym_key_is_valid(inv_key));
+    let ext_a: u8 = |names|::names_classify_root_extension_entry(0u8, false, false);
+    let ext_b: u8 = |names|::names_classify_root_extension_entry(0u8, true, true);
     require_true(ext_a == ext_a && ext_b == ext_b);
     let pool: [u8; 5] = "Alpha";
-    let ins: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(@mutable bufs.subjects[..], 0u64, @pool[..], 0u32, 5u32, inv_key);
-    require_true(ins.ok && ins.new_len == 1u64);
+    let insertion_result: |template_subjects|::TemplateSubjectInsertResult = |names|::names_ts_insert_slice(
+        @mutable bufs.subjects[..],
+        0u64,
+        @pool[..],
+        0u32,
+        5u32,
+        inv_key
+    );
+    require_true(insertion_result.ok && insertion_result.new_len == 1u64);
 }
 
 machine fill_domain_edges_200_loop(
-    edges: @mutable [|dp|::DomainProjectionEdge],
+    edges: @mutable [|domain_projections|::DomainProjectionEdge],
     index: u64
 )
     requires edges.length == 200u64 && index <= 200u64
@@ -292,9 +365,9 @@ machine fill_domain_edges_200_loop(
                         false -> 1000u64 + dom_id
                     }
             };
-            edges[index] = |dp|::DomainProjectionEdge {
-                domain: |dp|::SymKey { arena_index: dom_id as u32, generation: 1u32 },
-                projection: |dp|::SymKey { arena_index: proj_id as u32, generation: 1u32 }
+            edges[index] = |domain_projections|::DomainProjectionEdge {
+                domain: |domain_projections|::SymKey { arena_index: dom_id as u32, generation: 1u32 },
+                projection: |domain_projections|::SymKey { arena_index: proj_id as u32, generation: 1u32 }
             };
             fill_domain_edges_200_loop(edges, index + 1u64)
         }
@@ -308,33 +381,43 @@ public machine test_domain_projections_unbounded_200_stable_mergesort(
     crashes? Trap
 {
     // 200 edges (> legacy DP_MAX_ROWS = 128) sorted stably via O(N log N) bottom-up mergesort.
-    mutable edges: [|dp|::DomainProjectionEdge; 200] = zero_value::<[|dp|::DomainProjectionEdge; 200]>();
-    mutable scratch: [|dp|::DomainProjectionEdge; 200] = zero_value::<[|dp|::DomainProjectionEdge; 200]>();
+    mutable edges: [|domain_projections|::DomainProjectionEdge; 200] = zero_value::<[|domain_projections|::DomainProjectionEdge; 200]>();
+    mutable scratch: [|domain_projections|::DomainProjectionEdge; 200] = zero_value::<[|domain_projections|::DomainProjectionEdge; 200]>();
     fill_domain_edges_200_loop(@mutable edges[..], 0u64);
-    |ne|::names_dp_finalize_slices(@mutable edges[..], 200u64, @mutable scratch[..]);
+    |names|::names_dp_finalize_slices(@mutable edges[..], 200u64, @mutable scratch[..]);
 
     // Domain 0 appears at [0..2) with first publication (1000) before second (2000).
-    let d0: |dp|::SymKey = |dp|::SymKey { arena_index: 0u32, generation: 1u32 };
-    let first_value: |dp|::DomainRange = |ne|::names_dp_range_for_domain_slice(@edges[..], 200u64, d0);
-    require_true(first_value.start == 0u64 && first_value.end == 2u64);
+    let first_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 0u32, generation: 1u32 };
+    let first_domain_range: |domain_projections|::DomainRange = |names|::names_dp_range_for_domain_slice(@edges[..], 200u64, first_symbol_key);
+    require_true(first_domain_range.start == 0u64 && first_domain_range.end == 2u64);
     require_true(edges[0u64].projection.arena_index == 1000u32 && edges[1u64].projection.arena_index == 2000u32);
 
     // Domain 99 appears at [198..200) with exact stability preserved.
-    let d99: |dp|::SymKey = |dp|::SymKey { arena_index: 99u32, generation: 1u32 };
-    let r99: |dp|::DomainRange = |ne|::names_dp_range_for_domain_slice(@edges[..], 200u64, d99);
-    require_true(r99.start == 198u64 && r99.end == 200u64);
+    let second_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 99u32, generation: 1u32 };
+    let second_domain_range: |domain_projections|::DomainRange = |names|::names_dp_range_for_domain_slice(@edges[..], 200u64, second_symbol_key);
+    require_true(second_domain_range.start == 198u64 && second_domain_range.end == 200u64);
     require_true(edges[198u64].projection.arena_index == 1099u32 && edges[199u64].projection.arena_index == 2099u32);
 
     // Single-publisher conflict detection on domain 50 (>128 index boundary): 1 conflict, first_publisher == 1050.
-    let d50: |dp|::SymKey = |dp|::SymKey { arena_index: 50u32, generation: 1u32 };
-    let inv: |dp|::SymKey = |dp|::sym_key_invalid();
-    let v50: |dp|::SinglePublisherVerdict = |ne|::names_dp_check_exact_single_publisher_slice(@edges[..], 200u64, d50, inv);
-    require_true(!v50.ok && v50.conflict_count == 1u64 && v50.first_publisher.arena_index == 1050u32);
+    let third_symbol_key: |domain_projections|::SymKey = |domain_projections|::SymKey { arena_index: 50u32, generation: 1u32 };
+    let inv: |domain_projections|::SymKey = |domain_projections|::sym_key_invalid();
+    let first_single_publisher_verdict: |domain_projections|::SinglePublisherVerdict = |names|::names_dp_check_exact_single_publisher_slice(
+        @edges[..],
+        200u64,
+        third_symbol_key,
+        inv
+    );
+    require_true(!first_single_publisher_verdict.ok && first_single_publisher_verdict.conflict_count == 1u64 && first_single_publisher_verdict.first_publisher.arena_index == 1050u32);
 
     // Make domain 99's two rows share the same projection -> single-publisher verdict passes cleanly.
     edges[199u64].projection = edges[198u64].projection;
-    let v99: |dp|::SinglePublisherVerdict = |ne|::names_dp_check_exact_single_publisher_slice(@edges[..], 200u64, d99, inv);
-    require_true(v99.ok && v99.conflict_count == 0u64 && v99.first_publisher.arena_index == 1099u32);
+    let second_single_publisher_verdict: |domain_projections|::SinglePublisherVerdict = |names|::names_dp_check_exact_single_publisher_slice(
+        @edges[..],
+        200u64,
+        second_symbol_key,
+        inv
+    );
+    require_true(second_single_publisher_verdict.ok && second_single_publisher_verdict.conflict_count == 0u64 && second_single_publisher_verdict.first_publisher.arena_index == 1099u32);
 }
 
 machine fill_ts_name_pool_200(
@@ -362,7 +445,7 @@ machine fill_ts_name_pool_200(
 }
 
 machine fill_ts_batch_240(
-    rows: @mutable [|ts|::TemplateSubjectRow],
+    rows: @mutable [|template_subjects|::TemplateSubjectRow],
     index: u64
 )
     requires rows.length == 240u64 && index <= 240u64
@@ -372,24 +455,27 @@ machine fill_ts_batch_240(
         true -> {
             match index < 200u64 {
                 true -> {
-                    let name_idx: u64 = 199u64 - index;
-                    rows[index] = |ts|::TemplateSubjectRow {
-                        name_start: (name_idx * 5u64) as u32,
+                    let name_index: u64 = 199u64 - index;
+                    rows[index] = |template_subjects|::TemplateSubjectRow {
+                        name_start: (name_index * 5u64) as u32,
                         name_len: 5u32,
-                        subject: |dp|::SymKey { arena_index: (1000u64 + name_idx) as u32, generation: 1u32 }
+                        subject: |domain_projections|::SymKey { arena_index: (1000u64 + name_index) as u32, generation: 1u32 }
                     };
                 },
                 false -> {
                     // 40 trailing overwrites: name 0 -> invalid symbol, names 1..39 -> generation 2.
-                    let dup_idx: u64 = index - 200u64;
-                    let subj: |dp|::SymKey = match dup_idx == 0u64 {
-                        true -> |dp|::sym_key_invalid(),
-                        false -> |dp|::SymKey { arena_index: (2000u64 + dup_idx) as u32, generation: 2u32 }
+                    let duplicate_index: u64 = index - 200u64;
+                    let subject: |domain_projections|::SymKey = match duplicate_index == 0u64 {
+                        true -> |domain_projections|::sym_key_invalid(),
+                        false -> |domain_projections|::SymKey {
+                                arena_index: (2000u64 + duplicate_index) as u32,
+                                generation: 2u32
+                            }
                     };
-                    rows[index] = |ts|::TemplateSubjectRow {
-                        name_start: (dup_idx * 5u64) as u32,
+                    rows[index] = |template_subjects|::TemplateSubjectRow {
+                        name_start: (duplicate_index * 5u64) as u32,
                         name_len: 5u32,
-                        subject: subj
+                        subject: subject
                     };
                 }
             };
@@ -400,7 +486,7 @@ machine fill_ts_batch_240(
 }
 
 machine verify_ts_200_lookups(
-    rows: @[|ts|::TemplateSubjectRow],
+    rows: @[|template_subjects|::TemplateSubjectRow],
     byte_length: u64,
     pool: @[u8],
     index: u64
@@ -412,9 +498,9 @@ machine verify_ts_200_lookups(
         false -> true,
         true -> {
             let base: u64 = index * 5u64;
-            let got: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(rows, byte_length, pool, @pool[base..base + 5u64]);
+            let got: |template_subjects|::TemplateSubjectLookup = |names|::names_ts_get_slice(rows, byte_length, pool, @pool[base..base + 5u64]);
             let ok_row: bool8 = match index == 0u64 {
-                true -> got.found && !|dp|::sym_key_is_valid(got.subject),
+                true -> got.found && !|domain_projections|::sym_key_is_valid(got.subject),
                 false ->
                     match index < 40u64 {
                         true -> got.found && got.subject.arena_index == (2000u64 + index) as u32 && got.subject.generation == 2u32,
@@ -431,7 +517,7 @@ machine verify_ts_200_lookups(
 }
 
 machine insert_ts_140_reverse(
-    rows: @mutable [|ts|::TemplateSubjectRow],
+    rows: @mutable [|template_subjects|::TemplateSubjectRow],
     byte_length: u64,
     pool: @[u8],
     remaining: u64
@@ -444,17 +530,17 @@ machine insert_ts_140_reverse(
     let selected_outcome: u64 = match remaining == 0u64 {
         true -> byte_length,
         false -> {
-            let name_idx: u64 = remaining - 1u64;
-            let outcome: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+            let name_index: u64 = remaining - 1u64;
+            let outcome: |template_subjects|::TemplateSubjectInsertResult = |names|::names_ts_insert_slice(
                 rows,
                 byte_length,
                 pool,
-                (name_idx * 5u64) as u32,
+                (name_index * 5u64) as u32,
                 5u32,
-                |dp|::SymKey { arena_index: (3000u64 + name_idx) as u32, generation: 1u32 }
+                |domain_projections|::SymKey { arena_index: (3000u64 + name_index) as u32, generation: 1u32 }
             );
             require_true(outcome.ok);
-            insert_ts_140_reverse(rows, outcome.new_len, pool, name_idx)
+            insert_ts_140_reverse(rows, outcome.new_len, pool, name_index)
         }
     };
     selected_outcome
@@ -470,47 +556,47 @@ public machine test_template_subjects_unbounded_200_slices_and_mergesort(
     fill_ts_name_pool_200(@mutable pool[..], 0u64);
 
     // 1. O(N log N) stable mergesort + last-wins dedup on 240 rows -> 200 unique (> legacy TS_MAX_ROWS = 128).
-    mutable batch: [|ts|::TemplateSubjectRow; 240] = zero_value::<[|ts|::TemplateSubjectRow; 240]>();
-    mutable scratch: [|ts|::TemplateSubjectRow; 240] = zero_value::<[|ts|::TemplateSubjectRow; 240]>();
+    mutable batch: [|template_subjects|::TemplateSubjectRow; 240] = zero_value::<[|template_subjects|::TemplateSubjectRow; 240]>();
+    mutable scratch: [|template_subjects|::TemplateSubjectRow; 240] = zero_value::<[|template_subjects|::TemplateSubjectRow; 240]>();
     fill_ts_batch_240(@mutable batch[..], 0u64);
-    let final_len: u64 = |ne|::names_ts_finalize_slices(@mutable batch[..], 240u64, @pool[..], @mutable scratch[..]);
-    require_true(final_len == 200u64);
-    require_true(verify_ts_200_lookups(@batch[..], final_len, @pool[..], 0u64));
+    let final_length: u64 = |names|::names_ts_finalize_slices(@mutable batch[..], 240u64, @pool[..], @mutable scratch[..]);
+    require_true(final_length == 200u64);
+    require_true(verify_ts_200_lookups(@batch[..], final_length, @pool[..], 0u64));
 
     // Re-running finalize on already strictly sorted 200 rows takes O(N) fast path and preserves length.
-    let fast_len: u64 = |ne|::names_ts_finalize_slices(@mutable batch[..], final_len, @pool[..], @mutable scratch[..]);
-    require_true(fast_len == 200u64);
+    let fast_length: u64 = |names|::names_ts_finalize_slices(@mutable batch[..], final_length, @pool[..], @mutable scratch[..]);
+    require_true(fast_length == 200u64);
 
     let miss_q: [u8; 5] = "t9999";
-    let miss_res: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(@batch[..], final_len, @pool[..], @miss_q[..]);
-    require_true(!miss_res.found);
+    let miss_result: |template_subjects|::TemplateSubjectLookup = |names|::names_ts_get_slice(@batch[..], final_length, @pool[..], @miss_q[..]);
+    require_true(!miss_result.found);
 
     // 2. Incremental ts_insert_slice > 128 rows: 140 reverse inserts, last-wins overwrite on full slice,
     // and fail-closed overflow on 141st distinct name.
-    mutable ins_rows: [|ts|::TemplateSubjectRow; 140] = zero_value::<[|ts|::TemplateSubjectRow; 140]>();
-    let ins_len: u64 = insert_ts_140_reverse(@mutable ins_rows[..], 0u64, @pool[..], 140u64);
-    require_true(ins_len == 140u64);
+    mutable ins_rows: [|template_subjects|::TemplateSubjectRow; 140] = zero_value::<[|template_subjects|::TemplateSubjectRow; 140]>();
+    let inserted_length: u64 = insert_ts_140_reverse(@mutable ins_rows[..], 0u64, @pool[..], 140u64);
+    require_true(inserted_length == 140u64);
 
-    let overwrite_full: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+    let overwrite_full: |template_subjects|::TemplateSubjectInsertResult = |names|::names_ts_insert_slice(
         @mutable ins_rows[..],
-        ins_len,
+        inserted_length,
         @pool[..],
         0u32,
         5u32,
-        |dp|::SymKey { arena_index: 8888u32, generation: 9u32 }
+        |domain_projections|::SymKey { arena_index: 8888u32, generation: 9u32 }
     );
     require_true(overwrite_full.ok && overwrite_full.new_len == 140u64);
-    let check_ow: |ts|::TemplateSubjectLookup = |ne|::names_ts_get_slice(@ins_rows[..], 140u64, @pool[..], @pool[0u64..5u64]);
+    let check_ow: |template_subjects|::TemplateSubjectLookup = |names|::names_ts_get_slice(@ins_rows[..], 140u64, @pool[..], @pool[0u64..5u64]);
     require_true(check_ow.found && check_ow.subject.arena_index == 8888u32 && check_ow.subject.generation == 9u32);
 
     // 141st distinct name ("t0140" at byte 700..705) fails closed with ok == false and new_len == 140.
-    let overflow_res: |ts|::TemplateSubjectInsertResult = |ne|::names_ts_insert_slice(
+    let overflow_result: |template_subjects|::TemplateSubjectInsertResult = |names|::names_ts_insert_slice(
         @mutable ins_rows[..],
-        ins_len,
+        inserted_length,
         @pool[..],
         700u32,
         5u32,
-        |dp|::SymKey { arena_index: 9999u32, generation: 1u32 }
+        |domain_projections|::SymKey { arena_index: 9999u32, generation: 1u32 }
     );
-    require_true(!overflow_res.ok && overflow_res.new_len == 140u64);
+    require_true(!overflow_result.ok && overflow_result.new_len == 140u64);
 }

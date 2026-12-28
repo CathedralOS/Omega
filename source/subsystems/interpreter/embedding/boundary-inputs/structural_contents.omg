@@ -136,39 +136,40 @@ machine compare_segments(
 }
 
 machine compare_contents_paths_loop(
-    left_segs: @[ContentsPathSegment],
+    left_segments: @[ContentsPathSegment],
     left_start: u64,
-    left_len: u64,
-    right_segs: @[ContentsPathSegment],
+    left_length: u64,
+    right_segments: @[ContentsPathSegment],
     right_start: u64,
-    right_len: u64,
-    common_len: u64,
+    right_length: u64,
+    common_length: u64,
     index: u64
 ) -> i8
-    requires left_start <= left_segs.length
-    requires left_len <= left_segs.length - left_start
-    requires right_start <= right_segs.length
-    requires right_len <= right_segs.length - right_start
-    requires common_len <= left_len && common_len <= right_len
-    requires index <= common_len
-    terminates by common_len - index
+    requires left_start <= left_segments.length
+    requires left_length <= left_segments.length - left_start
+    requires right_start <= right_segments.length
+    requires right_length <= right_segments.length - right_start
+    requires common_length <= left_length && common_length <= right_length
+    requires index <= common_length
+    terminates by common_length - index
     reaches none
 {
-    let outcome: i8 = match index < common_len {
+    let outcome: i8 = match index < common_length {
         false ->
-            match left_len < right_len {
+            match left_length < right_length {
                 true -> -1i8,
                 false ->
-                    match left_len > right_len {
+                    match left_length > right_length {
                         true -> 1i8,
                         false -> 0i8
                     }
             },
         true -> {
-            let cmp: i8 = compare_segments(left_segs[left_start + index], right_segs[right_start + index]);
+            let cmp: i8 = compare_segments(left_segments[left_start + index], right_segments[right_start + index]);
             match cmp != 0i8 {
                 true -> cmp,
-                false -> compare_contents_paths_loop(left_segs, left_start, left_len, right_segs, right_start, right_len, common_len, index + 1u64)
+                false ->
+                    compare_contents_paths_loop(left_segments, left_start, left_length, right_segments, right_start, right_length, common_length, index + 1u64)
             }
         }
     };
@@ -187,40 +188,40 @@ public machine compare_contents_paths(
             && right_span.len <= right_segs.length - right_span.start {
         false -> 0i8,
         true -> {
-            let common_len: u64 = match left_span.len < right_span.len {
+            let common_length: u64 = match left_span.len < right_span.len {
                 true -> left_span.len,
                 false -> right_span.len
             };
-            compare_contents_paths_loop(left_segs, left_span.start, left_span.len, right_segs, right_span.start, right_span.len, common_len, 0u64)
+            compare_contents_paths_loop(left_segs, left_span.start, left_span.len, right_segs, right_span.start, right_span.len, common_length, 0u64)
         }
     };
     outcome
 }
 
 machine path_starts_with_loop(
-    path_segs: @[ContentsPathSegment],
+    path_segments: @[ContentsPathSegment],
     path_start: u64,
-    path_len: u64,
-    prefix_segs: @[ContentsPathSegment],
+    path_length: u64,
+    prefix_segments: @[ContentsPathSegment],
     prefix_start: u64,
-    prefix_len: u64,
+    prefix_length: u64,
     index: u64
 ) -> bool8
-    requires path_start <= path_segs.length
-    requires path_len <= path_segs.length - path_start
-    requires prefix_start <= prefix_segs.length
-    requires prefix_len <= prefix_segs.length - prefix_start
-    requires prefix_len <= path_len
-    requires index <= prefix_len
-    terminates by prefix_len - index
+    requires path_start <= path_segments.length
+    requires path_length <= path_segments.length - path_start
+    requires prefix_start <= prefix_segments.length
+    requires prefix_length <= prefix_segments.length - prefix_start
+    requires prefix_length <= path_length
+    requires index <= prefix_length
+    terminates by prefix_length - index
     reaches none
 {
-    let outcome: bool8 = match index < prefix_len {
+    let outcome: bool8 = match index < prefix_length {
         false -> true,
         true ->
-            match compare_segments(path_segs[path_start + index], prefix_segs[prefix_start + index]) != 0i8 {
+            match compare_segments(path_segments[path_start + index], prefix_segments[prefix_start + index]) != 0i8 {
                 true -> false,
-                false -> path_starts_with_loop(path_segs, path_start, path_len, prefix_segs, prefix_start, prefix_len, index + 1u64)
+                false -> path_starts_with_loop(path_segments, path_start, path_length, prefix_segments, prefix_start, prefix_length, index + 1u64)
             }
     };
     outcome
@@ -244,7 +245,7 @@ public machine contents_path_starts_with(
 machine verify_strictly_sorted_loop(
     paths: @[ContentsPathSpan],
     count: u64,
-    segs: @[ContentsPathSegment],
+    segments: @[ContentsPathSegment],
     index: u64
 ) -> bool8
     requires count <= paths.length
@@ -255,9 +256,9 @@ machine verify_strictly_sorted_loop(
     let outcome: bool8 = match index < count {
         false -> true,
         true ->
-            match compare_contents_paths(segs, paths[index - 1u64], segs, paths[index]) < 0i8 {
+            match compare_contents_paths(segments, paths[index - 1u64], segments, paths[index]) < 0i8 {
                 false -> false,
-                true -> verify_strictly_sorted_loop(paths, count, segs, index + 1u64)
+                true -> verify_strictly_sorted_loop(paths, count, segments, index + 1u64)
             }
     };
     outcome
@@ -291,8 +292,8 @@ machine bsearch_prefix_partition(
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64,
-    path_segs: @[ContentsPathSegment],
-    prefix_segs: @[ContentsPathSegment],
+    path_segments: @[ContentsPathSegment],
+    prefix_segments: @[ContentsPathSegment],
     prefix_span: ContentsPathSpan
 ) -> u64
     requires upper_bound <= paths.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
@@ -307,17 +308,17 @@ machine bsearch_prefix_partition(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match contents_path_starts_with(path_segs, paths[mid], prefix_segs, prefix_span) {
+                    let midpoint: u64 = low_index + half_span;
+                    match contents_path_starts_with(path_segments, paths[midpoint], prefix_segments, prefix_span) {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                true -> bsearch_prefix_partition(paths, next_low, upper_bound, next_span, path_segs, prefix_segs, prefix_span),
+                                true -> bsearch_prefix_partition(paths, next_low, upper_bound, next_span, path_segments, prefix_segments, prefix_span),
                                 false -> low_index
                             }
                         },
-                        false -> bsearch_prefix_partition(paths, low_index, upper_bound, half_span, path_segs, prefix_segs, prefix_span)
+                        false -> bsearch_prefix_partition(paths, low_index, upper_bound, half_span, path_segments, prefix_segments, prefix_span)
                     }
                 }
             }
@@ -366,8 +367,8 @@ machine bsearch_less_than_path(
     low_index: u64,
     upper_bound: u64,
     remaining_span: u64,
-    path_segs: @[ContentsPathSegment],
-    target_segs: @[ContentsPathSegment],
+    path_segments: @[ContentsPathSegment],
+    target_segments: @[ContentsPathSegment],
     target_span: ContentsPathSpan
 ) -> u64
     requires upper_bound <= paths.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
@@ -382,17 +383,17 @@ machine bsearch_less_than_path(
             match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match compare_contents_paths(path_segs, paths[mid], target_segs, target_span) < 0i8 {
+                    let midpoint: u64 = low_index + half_span;
+                    match compare_contents_paths(path_segments, paths[midpoint], target_segments, target_span) < 0i8 {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
-                                true -> bsearch_less_than_path(paths, next_low, upper_bound, next_span, path_segs, target_segs, target_span),
+                                true -> bsearch_less_than_path(paths, next_low, upper_bound, next_span, path_segments, target_segments, target_span),
                                 false -> low_index
                             }
                         },
-                        false -> bsearch_less_than_path(paths, low_index, upper_bound, half_span, path_segs, target_segs, target_span)
+                        false -> bsearch_less_than_path(paths, low_index, upper_bound, half_span, path_segments, target_segments, target_span)
                     }
                 }
             }
@@ -489,7 +490,7 @@ public machine locate_byte_array_value_span(
 machine is_index_list_sorted_by_path(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
+    leaf_segments: @[ContentsPathSegment],
     indices: @[u64],
     count: u64,
     position: u64
@@ -503,14 +504,14 @@ machine is_index_list_sorted_by_path(
     let outcome: bool8 = match position < count {
         false -> true,
         true -> {
-            let prev_idx: u64 = indices[position - 1u64];
-            let curr_idx: u64 = indices[position];
-            match prev_idx < leaf_count && curr_idx < leaf_count {
+            let previous_index: u64 = indices[position - 1u64];
+            let current_index: u64 = indices[position];
+            match previous_index < leaf_count && current_index < leaf_count {
                 false -> false,
                 true ->
-                    match compare_contents_paths(leaf_segs, leaves[prev_idx].path, leaf_segs, leaves[curr_idx].path) <= 0i8 {
+                    match compare_contents_paths(leaf_segments, leaves[previous_index].path, leaf_segments, leaves[current_index].path) <= 0i8 {
                         false -> false,
-                        true -> is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, indices, count, position + 1u64)
+                        true -> is_index_list_sorted_by_path(leaves, leaf_count, leaf_segments, indices, count, position + 1u64)
                     }
             }
         }
@@ -521,20 +522,20 @@ machine is_index_list_sorted_by_path(
 machine index_gt_by_path(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
-    left_idx: u64,
-    right_idx: u64
+    leaf_segments: @[ContentsPathSegment],
+    left_index: u64,
+    right_index: u64
 ) -> bool8
     requires leaf_count <= leaves.length
     reaches none
 {
-    let outcome: bool8 = match left_idx < leaf_count && right_idx < leaf_count {
-        false -> left_idx > right_idx,
+    let outcome: bool8 = match left_index < leaf_count && right_index < leaf_count {
+        false -> left_index > right_index,
         true -> {
-            let cmp: i8 = compare_contents_paths(leaf_segs, leaves[left_idx].path, leaf_segs, leaves[right_idx].path);
+            let cmp: i8 = compare_contents_paths(leaf_segments, leaves[left_index].path, leaf_segments, leaves[right_index].path);
             match cmp != 0i8 {
                 true -> cmp > 0i8,
-                false -> left_idx > right_idx
+                false -> left_index > right_index
             }
         }
     };
@@ -544,40 +545,40 @@ machine index_gt_by_path(
 machine sift_down_index_by_path(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
+    leaf_segments: @[ContentsPathSegment],
     indices: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root: u64
 )
     requires leaf_count <= leaves.length
-    requires heap_len <= indices.length
-    requires root < heap_len
-    terminates by heap_len - root
+    requires heap_length <= indices.length
+    requires root < heap_length
+    terminates by heap_length - root
     reaches none
 {
-    let remaining_after_root: u64 = (heap_len - root) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root;
-            let left: u64 = heap_len - tail_count;
+            let left: u64 = heap_length - tail_count;
             let best: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (tail_count - 1u64);
-                    match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[right], indices[left]) {
+                    let right: u64 = heap_length - (tail_count - 1u64);
+                    match index_gt_by_path(leaves, leaf_count, leaf_segments, indices[right], indices[left]) {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            match index_gt_by_path(leaves, leaf_count, leaf_segs, indices[best], indices[root]) && best < heap_len && heap_len - best < heap_len - root {
+            match index_gt_by_path(leaves, leaf_count, leaf_segments, indices[best], indices[root]) && best < heap_length && heap_length - best < heap_length - root {
                 false -> {},
                 true -> {
                     let temporary: u64 = indices[root];
                     indices[root] = indices[best];
                     indices[best] = temporary;
-                    sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, heap_len, best)
+                    sift_down_index_by_path(leaves, leaf_count, leaf_segments, indices, heap_length, best)
                 }
             }
         }
@@ -587,7 +588,7 @@ machine sift_down_index_by_path(
 machine build_index_heap_loop(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
+    leaf_segments: @[ContentsPathSegment],
     indices: @mutable [u64],
     count: u64,
     remaining: u64
@@ -602,8 +603,8 @@ machine build_index_heap_loop(
         true -> {},
         false -> {
             let node: u64 = remaining - 1u64;
-            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, count, node);
-            build_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count, node)
+            sift_down_index_by_path(leaves, leaf_count, leaf_segments, indices, count, node);
+            build_index_heap_loop(leaves, leaf_count, leaf_segments, indices, count, node)
         }
     };
 }
@@ -611,24 +612,24 @@ machine build_index_heap_loop(
 machine extract_index_heap_loop(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
+    leaf_segments: @[ContentsPathSegment],
     indices: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
     requires leaf_count <= leaves.length
-    requires heap_len <= indices.length
-    terminates by heap_len
+    requires heap_length <= indices.length
+    terminates by heap_length
     reaches none
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u64 = indices[0u64];
             indices[0u64] = indices[last];
             indices[last] = top;
-            sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, last, 0u64);
-            extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, last)
+            sift_down_index_by_path(leaves, leaf_count, leaf_segments, indices, last, 0u64);
+            extract_index_heap_loop(leaves, leaf_count, leaf_segments, indices, last)
         }
     };
 }
@@ -637,7 +638,7 @@ machine extract_index_heap_loop(
 machine sort_indices_if_needed(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
+    leaf_segments: @[ContentsPathSegment],
     indices: @mutable [u64],
     count: u64
 )
@@ -648,11 +649,11 @@ machine sort_indices_if_needed(
     match count <= 1u64 {
         true -> {},
         false ->
-            match is_index_list_sorted_by_path(leaves, leaf_count, leaf_segs, @indices[..], count, 1u64) {
+            match is_index_list_sorted_by_path(leaves, leaf_count, leaf_segments, @indices[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    build_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count, count / 2u64);
-                    extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count)
+                    build_index_heap_loop(leaves, leaf_count, leaf_segments, indices, count, count / 2u64);
+                    extract_index_heap_loop(leaves, leaf_count, leaf_segments, indices, count)
                 }
             }
     };
@@ -662,13 +663,13 @@ machine collect_visible_leaf_indices(
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
     index: u64,
-    out_indices: @mutable [u64],
+    output_indices: @mutable [u64],
     written: u64
 ) -> u64
     requires leaf_count <= leaves.length
     requires index <= leaf_count
-    requires written <= out_indices.length
-    ensures result <= out_indices.length
+    requires written <= output_indices.length
+    ensures result <= output_indices.length
     terminates by leaf_count - index
     reaches none
 {
@@ -678,13 +679,13 @@ machine collect_visible_leaf_indices(
             let kind: u8 = leaves[index].kind;
             let is_array_descriptor: bool8 = kind == CONTENTS_LEAF_BYTE_ARRAY || kind == CONTENTS_LEAF_EMPTY_SCALAR_ARRAY;
             match is_array_descriptor {
-                true -> collect_visible_leaf_indices(leaves, leaf_count, index + 1u64, out_indices, written),
+                true -> collect_visible_leaf_indices(leaves, leaf_count, index + 1u64, output_indices, written),
                 false ->
-                    match written < out_indices.length {
+                    match written < output_indices.length {
                         false -> written,
                         true -> {
-                            out_indices[written] = index;
-                            collect_visible_leaf_indices(leaves, leaf_count, index + 1u64, out_indices, written + 1u64)
+                            output_indices[written] = index;
+                            collect_visible_leaf_indices(leaves, leaf_count, index + 1u64, output_indices, written + 1u64)
                         }
                     }
             }
@@ -754,51 +755,51 @@ public machine init_byte_array_prefix_cursor_into(
     ensures result.cursor == 0u64
     reaches none
 {
-    let hdr: ByteArrayPrefixCursorHeader = collect_byte_array_indices_slice(leaves, leaf_count, 0u64, 0u64, sorted_indices, false);
-    sort_indices_if_needed(leaves, leaf_count, leaf_segs, sorted_indices, hdr.count);
-    hdr
+    let header: ByteArrayPrefixCursorHeader = collect_byte_array_indices_slice(leaves, leaf_count, 0u64, 0u64, sorted_indices, false);
+    sort_indices_if_needed(leaves, leaf_count, leaf_segs, sorted_indices, header.count);
+    header
 }
 
 machine advance_byte_array_cursor_slice_loop(
-    cursor_pos: u64,
+    cursor_position: u64,
     count: u64,
     sorted_indices: @[u64],
     leaves: @[ContentsLeafDescriptor],
     leaf_count: u64,
-    leaf_segs: @[ContentsPathSegment],
-    query_segs: @[ContentsPathSegment],
+    leaf_segments: @[ContentsPathSegment],
+    query_segments: @[ContentsPathSegment],
     query_span: ContentsPathSpan,
     remaining: u64
 ) -> ByteArrayPrefixCursorHeader
     requires leaf_count <= leaves.length
     requires count <= sorted_indices.length
-    requires cursor_pos <= count
+    requires cursor_position <= count
     ensures result.cursor <= count
     terminates by remaining
     reaches none
 {
-    let outcome: ByteArrayPrefixCursorHeader = match cursor_pos < count && remaining > 0u64 {
-        false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
+    let outcome: ByteArrayPrefixCursorHeader = match cursor_position < count && remaining > 0u64 {
+        false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_position, overflowed: false },
         true -> {
-            let leaf_index: u64 = sorted_indices[cursor_pos];
+            let leaf_index: u64 = sorted_indices[cursor_position];
             match leaf_index < leaf_count {
-                false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
+                false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_position, overflowed: false },
                 true -> {
                     let array_path: ContentsPathSpan = leaves[leaf_index].path;
-                    match contents_path_starts_with(query_segs, query_span, leaf_segs, array_path) {
-                        true -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: true },
+                    match contents_path_starts_with(query_segments, query_span, leaf_segments, array_path) {
+                        true -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_position, overflowed: true },
                         false ->
-                            match compare_contents_paths(leaf_segs, array_path, query_segs, query_span) > 0i8 {
-                                true -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
+                            match compare_contents_paths(leaf_segments, array_path, query_segments, query_span) > 0i8 {
+                                true -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_position, overflowed: false },
                                 false ->
                                     advance_byte_array_cursor_slice_loop(
-                                        cursor_pos + 1u64,
+                                        cursor_position + 1u64,
                                         count,
                                         sorted_indices,
                                         leaves,
                                         leaf_count,
-                                        leaf_segs,
-                                        query_segs,
+                                        leaf_segments,
+                                        query_segments,
                                         query_span,
                                         remaining - 1u64
                                     )
@@ -1074,7 +1075,7 @@ public machine validate_immutable_contents_root(
 machine all_sequence_paths_in_range(
     paths: @[ContentsPathSpan],
     count: u64,
-    segs: @[ContentsPathSegment],
+    segments: @[ContentsPathSegment],
     sequence_length: u64,
     index: u64
 ) -> bool8
@@ -1087,16 +1088,16 @@ machine all_sequence_paths_in_range(
         false -> true,
         true -> {
             let span: ContentsPathSpan = paths[index];
-            let head_ok: bool8 = match span.len > 0u64 && span.start < segs.length && span.len <= segs.length - span.start {
+            let head_ok: bool8 = match span.len > 0u64 && span.start < segments.length && span.len <= segments.length - span.start {
                 false -> false,
                 true -> {
-                    let head: ContentsPathSegment = segs[span.start];
+                    let head: ContentsPathSegment = segments[span.start];
                     head.kind == CONTENTS_PATH_FIXED_INDEX && head.value < sequence_length
                 }
             };
             match head_ok {
                 false -> false,
-                true -> all_sequence_paths_in_range(paths, count, segs, sequence_length, index + 1u64)
+                true -> all_sequence_paths_in_range(paths, count, segments, sequence_length, index + 1u64)
             }
         }
     };
@@ -1256,11 +1257,11 @@ public machine entry_scratch_acquire(
         false -> EntryDescriptionHeader { .. },
         true -> {
             let taken_id: u64 = slot.buffer_id;
-            let taken_cap: u64 = slot.capacity_leaves;
+            let taken_capacity: u64 = slot.capacity_leaves;
             slot.has_buffer = false;
             slot.buffer_id = 0u64;
             slot.capacity_leaves = 0u64;
-            EntryDescriptionHeader { buffer_id: taken_id, capacity_leaves: taken_cap, .. }
+            EntryDescriptionHeader { buffer_id: taken_id, capacity_leaves: taken_capacity, .. }
         }
     };
     outcome
@@ -1278,21 +1279,21 @@ public machine entry_scratch_release(
     reaches none
 {
     let capacity: u64 = entry.capacity_leaves;
-    let buf_id: u64 = entry.buffer_id;
+    let buffer_id: u64 = entry.buffer_id;
     entry.leaf_count = 0u64;
     entry.requires_erased_establishment = false;
     entry.requires_atomic_storage = false;
     entry.buffer_id = 0u64;
     entry.capacity_leaves = 0u64;
-    let max_leaves: u64 = entry_scratch_max_idle_leaves(leaf_byte_size);
-    let outcome: bool8 = match capacity == 0u64 || capacity > max_leaves {
+    let maximum_leaves: u64 = entry_scratch_max_idle_leaves(leaf_byte_size);
+    let outcome: bool8 = match capacity == 0u64 || capacity > maximum_leaves {
         true -> false,
         false ->
             match slot.has_buffer && slot.capacity_leaves > capacity {
                 true -> false,
                 false -> {
                     slot.has_buffer = true;
-                    slot.buffer_id = buf_id;
+                    slot.buffer_id = buffer_id;
                     slot.capacity_leaves = capacity;
                     true
                 }

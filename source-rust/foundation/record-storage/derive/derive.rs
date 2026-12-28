@@ -41,12 +41,13 @@ fn skipped(field: &syn::Field) -> syn::Result<bool> {
     let mut skip = false;
     for attribute in &field.attrs {
         if attribute.path().is_ident("record") {
-            attribute.parse_nested_meta(|meta| {
-                if meta.path.is_ident("skip") {
+            attribute.parse_nested_meta(|nested_attribute| {
+                if nested_attribute.path.is_ident("skip") {
                     skip = true;
                     Ok(())
                 } else {
-                    Err(meta.error("expected record(skip) for derived, nonsemantic state"))
+                    Err(nested_attribute
+                        .error("expected record(skip) for derived, nonsemantic state"))
                 }
             })?;
         }
@@ -64,17 +65,20 @@ fn options(input: &DeriveInput) -> syn::Result<RecordOptions> {
     let mut options = RecordOptions::default();
     for attribute in &input.attrs {
         if attribute.path().is_ident("record") {
-            attribute.parse_nested_meta(|meta| {
-                if meta.path.is_ident("write_scope") && options.write_scope.is_none() {
-                    options.write_scope = Some(meta.value()?.parse()?);
-                } else if meta.path.is_ident("format") && options.format.is_none() {
-                    let format: syn::LitByteStr = meta.value()?.parse()?;
+            attribute.parse_nested_meta(|nested_attribute| {
+                if nested_attribute.path.is_ident("write_scope") && options.write_scope.is_none() {
+                    options.write_scope = Some(nested_attribute.value()?.parse()?);
+                } else if nested_attribute.path.is_ident("format") && options.format.is_none() {
+                    let format: syn::LitByteStr = nested_attribute.value()?.parse()?;
                     if format.value().is_empty() {
-                        return Err(meta.error("record format must have a nonempty prefix"));
+                        return Err(
+                            nested_attribute.error("record format must have a nonempty prefix")
+                        );
                     }
                     options.format = Some(format);
                 } else {
-                    return Err(meta.error("expected one write_scope or format on a record type"));
+                    return Err(nested_attribute
+                        .error("expected one write_scope or format on a record type"));
                 }
                 Ok(())
             })?;

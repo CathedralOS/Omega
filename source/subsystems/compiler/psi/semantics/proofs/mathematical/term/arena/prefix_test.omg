@@ -1,5 +1,5 @@
 use core/builder.omg;
-use reduction/terms_and_whnf.omg as tw;
+use reduction/terms_and_whnf.omg as term_reduction;
 use core/prefix.omg;
 
 public trait TermPrefixTests {
@@ -25,7 +25,7 @@ public machine test_nested_binders_and_closure_storage()
     satisfies TermPrefixTests::run
     crashes? Trap
 {
-    mutable terms: [|tw|::TermNode; 512];
+    mutable terms: [|term_reduction|::TermNode; 512];
     mutable work: [|prefix|::PendingTerm; 152];
     mutable arena: |builder|::State = |builder|::State { .. };
     let type0: u32 = |builder|::type_at(@mutable arena, @mutable terms[..], 0u32);
@@ -40,18 +40,18 @@ public machine test_nested_binders_and_closure_storage()
     let deep_apply_v0: u32 = push_apply_chain(@mutable arena, @mutable terms[..], two, first_value, 150u64);
     let closed_root: u32 = |builder|::pi(@mutable arena, @mutable terms[..], type0, deep_apply_v0);
 
-    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 303) == |tw|::KERNEL_OK);
-    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, deep_apply_v0, 0, @mutable work[..], 4096) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
-    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..151], 303) == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 302) == |tw|::KERNEL_ERR_STEP_CEILING);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 303) == |term_reduction|::KERNEL_OK);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, deep_apply_v0, 0, @mutable work[..], 4096) == |term_reduction|::KERNEL_ERR_UNBOUND_REFERENCE);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..151], 303) == |term_reduction|::KERNEL_ERR_STACK_OVERFLOW);
+    require_true(|prefix|::verify_term_closed_before(@terms[..], arena.term_count, closed_root, 0, @mutable work[..152], 302) == |term_reduction|::KERNEL_ERR_STEP_CEILING);
 
     let count: u64 = arena.term_count;
     _ = |builder|::two(@mutable arena, @mutable terms[..1]);
-    require_true(arena.status == |tw|::KERNEL_ERR_ARENA_FULL && arena.term_count == count);
+    require_true(arena.status == |term_reduction|::KERNEL_ERR_ARENA_FULL && arena.term_count == count);
 
     machine push_pi_chain(
         arena: @mutable |builder|::State,
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         dom: u32,
         current: u32,
         remaining: u64
@@ -70,7 +70,7 @@ public machine test_nested_binders_and_closure_storage()
 
     machine push_apply_chain(
         arena: @mutable |builder|::State,
-        terms: @mutable [|tw|::TermNode],
+        terms: @mutable [|term_reduction|::TermNode],
         fn_term: u32,
         current: u32,
         remaining: u64

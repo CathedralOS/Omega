@@ -525,18 +525,18 @@ public machine pack_intra_block_float_candidates_with_order(
         let outcome: bool8 = match (position < count) {
             false -> true,
             true -> {
-                let next_pos: u64 = position + 1u64;
-                match (next_pos < count) {
+                let next_position: u64 = position + 1u64;
+                match (next_position < count) {
                     false -> true,
                     true -> {
                         let a_idx: u64 = order[position];
-                        let b_idx: u64 = order[next_pos];
+                        let b_idx: u64 = order[next_position];
                         match a_idx < intervals.length && b_idx < intervals.length {
                             false -> false,
                             true ->
                                 match index_less_than(intervals, b_idx, a_idx) {
                                     true -> false,
-                                    false -> order_is_sorted(intervals, order, count, next_pos)
+                                    false -> order_is_sorted(intervals, order, count, next_position)
                                 }
                         }
                     }
@@ -651,16 +651,16 @@ public machine pack_intra_block_float_candidates_with_order(
     machine zero_pressure_order(
         pressure: @mutable [u64],
         count: u64,
-        inst_index: u64
+        instruction_index: u64
     )
-        requires count <= pressure.length && inst_index <= count
-        terminates by count - inst_index
+        requires count <= pressure.length && instruction_index <= count
+        terminates by count - instruction_index
     {
-        match (inst_index < count) {
+        match (instruction_index < count) {
             false -> {},
             true -> {
-                pressure[inst_index] = 0u64;
-                zero_pressure_order(pressure, count, inst_index + 1u64)
+                pressure[instruction_index] = 0u64;
+                zero_pressure_order(pressure, count, instruction_index + 1u64)
             }
         };
     }
@@ -697,11 +697,11 @@ public machine pack_intra_block_float_candidates_with_order(
             false -> {},
             true -> {
                 let current: u64 = pressure[cursor];
-                let next_val: u64 = match current < 18446744073709551615u64 {
+                let next_value: u64 = match current < 18446744073709551615u64 {
                     true -> current + 1u64,
                     false -> current
                 };
-                pressure[cursor] = next_val;
+                pressure[cursor] = next_value;
                 bump_range_order(pressure, cursor + 1u64, end_exclusive)
             }
         };
@@ -711,14 +711,14 @@ public machine pack_intra_block_float_candidates_with_order(
         intervals: @[IntraBlockFloatInterval],
         order: @[u64],
         eligible_count: u64,
-        block_inst_count: u64,
-        selected_out: @mutable [u32],
+        block_instruction_count: u64,
+        selected_output: @mutable [u32],
         max_selected: u64,
         position: u64,
         selected_count: u64
     ) -> u64
         requires eligible_count <= order.length && position <= eligible_count
-        requires max_selected == selected_out.length && selected_count <= max_selected
+        requires max_selected == selected_output.length && selected_count <= max_selected
         ensures result <= max_selected
         terminates by eligible_count - position
     {
@@ -732,16 +732,16 @@ public machine pack_intra_block_float_candidates_with_order(
                         let item: IntraBlockFloatInterval = intervals[index];
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
-                        match start <= end && end < block_inst_count && selected_count < max_selected {
+                        match start <= end && end < block_instruction_count && selected_count < max_selected {
                             false -> selected_count,
                             true -> {
-                                selected_out[selected_count] = item.value_id;
+                                selected_output[selected_count] = item.value_id;
                                 selected_count + 1u64
                             }
                         }
                     }
                 };
-                emit_all_valid_ordered(intervals, order, eligible_count, block_inst_count, selected_out, max_selected, position + 1u64, next_selected)
+                emit_all_valid_ordered(intervals, order, eligible_count, block_instruction_count, selected_output, max_selected, position + 1u64, next_selected)
             }
         };
         outcome
@@ -751,17 +751,17 @@ public machine pack_intra_block_float_candidates_with_order(
         intervals: @[IntraBlockFloatInterval],
         order: @[u64],
         eligible_count: u64,
-        block_inst_count: u64,
+        block_instruction_count: u64,
         capacity: u64,
         pressure: @mutable [u64],
-        selected_out: @mutable [u32],
+        selected_output: @mutable [u32],
         max_selected: u64,
         position: u64,
         selected_count: u64
     ) -> u64
         requires eligible_count <= order.length && position <= eligible_count
-        requires block_inst_count >= 1u64 && block_inst_count <= 4294967295u64 && block_inst_count <= pressure.length
-        requires max_selected == selected_out.length && selected_count <= max_selected
+        requires block_instruction_count >= 1u64 && block_instruction_count <= 4294967295u64 && block_instruction_count <= pressure.length
+        requires max_selected == selected_output.length && selected_count <= max_selected
         ensures result <= max_selected
         terminates by eligible_count - position
     {
@@ -775,7 +775,7 @@ public machine pack_intra_block_float_candidates_with_order(
                         let item: IntraBlockFloatInterval = intervals[index];
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
-                        let range_valid: bool8 = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
+                        let range_valid: bool8 = start <= end && end < block_instruction_count && end + 1u64 <= pressure.length;
                         match range_valid {
                             false -> selected_count,
                             true ->
@@ -783,7 +783,7 @@ public machine pack_intra_block_float_candidates_with_order(
                                     false -> selected_count,
                                     true -> {
                                         bump_range_order(pressure, start, end + 1u64);
-                                        selected_out[selected_count] = item.value_id;
+                                        selected_output[selected_count] = item.value_id;
                                         selected_count + 1u64
                                     }
                                 }
@@ -794,10 +794,10 @@ public machine pack_intra_block_float_candidates_with_order(
                     intervals,
                     order,
                     eligible_count,
-                    block_inst_count,
+                    block_instruction_count,
                     capacity,
                     pressure,
-                    selected_out,
+                    selected_output,
                     max_selected,
                     position + 1u64,
                     next_selected
@@ -834,14 +834,14 @@ public machine propagate_float64_fp_uses_with_scratch(
                 false ->
                     match binding_edges.length <= reverse_args.length {
                         true -> {
-                            let edge_cap: u64 = reverse_args.length;
+                            let edge_capacity: u64 = reverse_args.length;
                             zero_offsets(reverse_offsets, candidates.length + 1u64, 0u64);
-                            let valid_edges: u64 = count_valid_reverse_edges(binding_edges, @candidates[..], edge_cap, reverse_offsets, 0u64, 0u64);
+                            let valid_edges: u64 = count_valid_reverse_edges(binding_edges, @candidates[..], edge_capacity, reverse_offsets, 0u64, 0u64);
                             match valid_edges == 0u64 {
                                 true -> 0u64,
                                 false -> {
-                                    prefix_sum_reverse(reverse_offsets, reverse_cursors, candidates.length, edge_cap, 0u64);
-                                    scatter_valid_reverse_edges(binding_edges, @candidates[..], edge_cap, reverse_cursors, reverse_args, 0u64);
+                                    prefix_sum_reverse(reverse_offsets, reverse_cursors, candidates.length, edge_capacity, 0u64);
+                                    scatter_valid_reverse_edges(binding_edges, @candidates[..], edge_capacity, reverse_cursors, reverse_args, 0u64);
                                     bfs_reverse_fp_uses(@reverse_offsets[..], @reverse_args[..], candidates, worklist, 0u64, seeded_tail)
                                 }
                             }
@@ -902,7 +902,7 @@ public machine propagate_float64_fp_uses_with_scratch(
     machine count_valid_reverse_edges(
         binding_edges: @[Float64BindingEdge],
         candidates: @[Float64CandidateRow],
-        edge_cap: u64,
+        edge_capacity: u64,
         reverse_offsets: @mutable [u64],
         edge_index: u64,
         valid_count: u64
@@ -915,21 +915,22 @@ public machine propagate_float64_fp_uses_with_scratch(
             false -> valid_count,
             true -> {
                 let edge: Float64BindingEdge = binding_edges[edge_index];
-                let arg_slot: u64 = edge.arg_slot as u64;
-                let param_slot: u64 = edge.param_slot as u64;
-                let is_valid: bool8 = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported && !candidates[param_slot].unsupported;
+                let argument_slot: u64 = edge.arg_slot as u64;
+                let parameter_slot: u64 = edge.param_slot as u64;
+                let is_valid: bool8 = argument_slot < candidates.length && parameter_slot < candidates.length && !candidates[argument_slot].unsupported
+                    && !candidates[parameter_slot].unsupported;
                 match is_valid {
                     true -> {
-                        let offset_slot: u64 = param_slot + 1u64;
-                        match offset_slot < reverse_offsets.length && reverse_offsets[offset_slot] < edge_cap {
+                        let offset_slot: u64 = parameter_slot + 1u64;
+                        match offset_slot < reverse_offsets.length && reverse_offsets[offset_slot] < edge_capacity {
                             true -> {
                                 reverse_offsets[offset_slot] = reverse_offsets[offset_slot] + 1u64;
-                                count_valid_reverse_edges(binding_edges, candidates, edge_cap, reverse_offsets, edge_index + 1u64, valid_count + 1u64)
+                                count_valid_reverse_edges(binding_edges, candidates, edge_capacity, reverse_offsets, edge_index + 1u64, valid_count + 1u64)
                             },
-                            false -> count_valid_reverse_edges(binding_edges, candidates, edge_cap, reverse_offsets, edge_index + 1u64, valid_count)
+                            false -> count_valid_reverse_edges(binding_edges, candidates, edge_capacity, reverse_offsets, edge_index + 1u64, valid_count)
                         }
                     },
-                    false -> count_valid_reverse_edges(binding_edges, candidates, edge_cap, reverse_offsets, edge_index + 1u64, valid_count)
+                    false -> count_valid_reverse_edges(binding_edges, candidates, edge_capacity, reverse_offsets, edge_index + 1u64, valid_count)
                 }
             }
         };
@@ -940,7 +941,7 @@ public machine propagate_float64_fp_uses_with_scratch(
         offsets: @mutable [u64],
         cursors: @mutable [u64],
         candidate_count: u64,
-        edge_cap: u64,
+        edge_capacity: u64,
         candidate_index: u64
     )
         requires candidate_count < offsets.length && candidate_count <= cursors.length && candidate_index <= candidate_count
@@ -952,15 +953,15 @@ public machine propagate_float64_fp_uses_with_scratch(
                 let running_total: u64 = offsets[candidate_index];
                 cursors[candidate_index] = running_total;
                 let degree: u64 = offsets[candidate_index + 1u64];
-                match running_total <= edge_cap && degree <= edge_cap - running_total {
+                match running_total <= edge_capacity && degree <= edge_capacity - running_total {
                     true -> {
                         offsets[candidate_index + 1u64] = running_total + degree;
                     },
                     false -> {
-                        offsets[candidate_index + 1u64] = edge_cap;
+                        offsets[candidate_index + 1u64] = edge_capacity;
                     }
                 };
-                prefix_sum_reverse(offsets, cursors, candidate_count, edge_cap, candidate_index + 1u64)
+                prefix_sum_reverse(offsets, cursors, candidate_count, edge_capacity, candidate_index + 1u64)
             }
         };
     }
@@ -968,65 +969,65 @@ public machine propagate_float64_fp_uses_with_scratch(
     machine scatter_valid_reverse_edges(
         binding_edges: @[Float64BindingEdge],
         candidates: @[Float64CandidateRow],
-        edge_cap: u64,
+        edge_capacity: u64,
         reverse_cursors: @mutable [u64],
-        reverse_args: @mutable [u64],
+        reverse_arguments: @mutable [u64],
         edge_index: u64
     )
-        requires candidates.length <= reverse_cursors.length && edge_cap <= reverse_args.length && edge_index <= binding_edges.length
+        requires candidates.length <= reverse_cursors.length && edge_capacity <= reverse_arguments.length && edge_index <= binding_edges.length
         terminates by binding_edges.length - edge_index
     {
         match (edge_index < binding_edges.length) {
             false -> {},
             true -> {
                 let edge: Float64BindingEdge = binding_edges[edge_index];
-                let arg_slot: u64 = edge.arg_slot as u64;
-                let param_slot: u64 = edge.param_slot as u64;
-                match arg_slot < candidates.length && param_slot < candidates.length && param_slot < reverse_cursors.length && !candidates[arg_slot].unsupported
-                        && !candidates[param_slot].unsupported {
+                let argument_slot: u64 = edge.arg_slot as u64;
+                let parameter_slot: u64 = edge.param_slot as u64;
+                match argument_slot < candidates.length && parameter_slot < candidates.length && parameter_slot < reverse_cursors.length && !candidates[argument_slot].unsupported
+                        && !candidates[parameter_slot].unsupported {
                     true -> {
-                        let write_slot: u64 = reverse_cursors[param_slot];
-                        match write_slot < edge_cap && write_slot < reverse_args.length {
+                        let write_slot: u64 = reverse_cursors[parameter_slot];
+                        match write_slot < edge_capacity && write_slot < reverse_arguments.length {
                             true -> {
-                                reverse_args[write_slot] = arg_slot;
-                                reverse_cursors[param_slot] = write_slot + 1u64;
+                                reverse_arguments[write_slot] = argument_slot;
+                                reverse_cursors[parameter_slot] = write_slot + 1u64;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                scatter_valid_reverse_edges(binding_edges, candidates, edge_cap, reverse_cursors, reverse_args, edge_index + 1u64)
+                scatter_valid_reverse_edges(binding_edges, candidates, edge_capacity, reverse_cursors, reverse_arguments, edge_index + 1u64)
             }
         };
     }
 
     machine expand_reverse_args(
-        reverse_args: @[u64],
+        reverse_arguments: @[u64],
         edge_cursor: u64,
         edge_end: u64,
         candidates: @mutable [Float64CandidateRow],
         worklist: @mutable [u64],
         tail_index: u64
     ) -> u64
-        requires candidates.length <= worklist.length && edge_cursor <= edge_end && edge_end <= reverse_args.length && tail_index <= candidates.length
+        requires candidates.length <= worklist.length && edge_cursor <= edge_end && edge_end <= reverse_arguments.length && tail_index <= candidates.length
         ensures result <= candidates.length
         terminates by edge_end - edge_cursor
     {
         let outcome: u64 = match (edge_cursor < edge_end) {
             false -> tail_index,
             true -> {
-                let arg_slot: u64 = reverse_args[edge_cursor];
-                let next_tail: u64 = match arg_slot < candidates.length && !candidates[arg_slot].has_fp_use && tail_index < candidates.length
+                let argument_slot: u64 = reverse_arguments[edge_cursor];
+                let next_tail: u64 = match argument_slot < candidates.length && !candidates[argument_slot].has_fp_use && tail_index < candidates.length
                         && tail_index < worklist.length {
                     true -> {
-                        candidates[arg_slot].has_fp_use = true;
-                        worklist[tail_index] = arg_slot;
+                        candidates[argument_slot].has_fp_use = true;
+                        worklist[tail_index] = argument_slot;
                         tail_index + 1u64
                     },
                     false -> tail_index
                 };
-                expand_reverse_args(reverse_args, edge_cursor + 1u64, edge_end, candidates, worklist, next_tail)
+                expand_reverse_args(reverse_arguments, edge_cursor + 1u64, edge_end, candidates, worklist, next_tail)
             }
         };
         outcome
@@ -1034,7 +1035,7 @@ public machine propagate_float64_fp_uses_with_scratch(
 
     machine bfs_reverse_fp_uses(
         reverse_offsets: @[u64],
-        reverse_args: @[u64],
+        reverse_arguments: @[u64],
         candidates: @mutable [Float64CandidateRow],
         worklist: @mutable [u64],
         head_index: u64,
@@ -1047,13 +1048,13 @@ public machine propagate_float64_fp_uses_with_scratch(
         let outcome: u64 = match (head_index < tail_index) {
             false -> head_index,
             true -> {
-                let param_slot: u64 = worklist[head_index];
-                let next_tail: u64 = match param_slot < candidates.length && param_slot + 1u64 < reverse_offsets.length {
+                let parameter_slot: u64 = worklist[head_index];
+                let next_tail: u64 = match parameter_slot < candidates.length && parameter_slot + 1u64 < reverse_offsets.length {
                     true -> {
-                        let start_offset: u64 = reverse_offsets[param_slot];
-                        let end_offset: u64 = reverse_offsets[param_slot + 1u64];
-                        match start_offset <= end_offset && end_offset <= reverse_args.length {
-                            true -> expand_reverse_args(reverse_args, start_offset, end_offset, candidates, worklist, tail_index),
+                        let start_offset: u64 = reverse_offsets[parameter_slot];
+                        let end_offset: u64 = reverse_offsets[parameter_slot + 1u64];
+                        match start_offset <= end_offset && end_offset <= reverse_arguments.length {
+                            true -> expand_reverse_args(reverse_arguments, start_offset, end_offset, candidates, worklist, tail_index),
                             false -> tail_index
                         }
                     },
@@ -1061,7 +1062,7 @@ public machine propagate_float64_fp_uses_with_scratch(
                 };
                 let next_head: u64 = head_index + 1u64;
                 match next_head <= next_tail {
-                    true -> bfs_reverse_fp_uses(reverse_offsets, reverse_args, candidates, worklist, next_head, next_tail),
+                    true -> bfs_reverse_fp_uses(reverse_offsets, reverse_arguments, candidates, worklist, next_head, next_tail),
                     false -> next_head
                 }
             }
@@ -1082,13 +1083,13 @@ public machine propagate_float64_fp_uses_with_scratch(
             false -> changed,
             true -> {
                 let edge: Float64BindingEdge = binding_edges[edge_index];
-                let arg_slot: u64 = edge.arg_slot as u64;
-                let param_slot: u64 = edge.param_slot as u64;
-                let should_propagate: bool8 = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported
-                    && !candidates[param_slot].unsupported && candidates[param_slot].has_fp_use && !candidates[arg_slot].has_fp_use;
+                let argument_slot: u64 = edge.arg_slot as u64;
+                let parameter_slot: u64 = edge.param_slot as u64;
+                let should_propagate: bool8 = argument_slot < candidates.length && parameter_slot < candidates.length && !candidates[argument_slot].unsupported
+                    && !candidates[parameter_slot].unsupported && candidates[parameter_slot].has_fp_use && !candidates[argument_slot].has_fp_use;
                 match should_propagate {
                     true -> {
-                        candidates[arg_slot].has_fp_use = true;
+                        candidates[argument_slot].has_fp_use = true;
                         sweep_edges(binding_edges, candidates, edge_index + 1u64, true)
                     },
                     false -> sweep_edges(binding_edges, candidates, edge_index + 1u64, changed)

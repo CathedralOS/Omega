@@ -80,19 +80,19 @@ fn apply_frame_protocol_to_fragments(
                         row.instruction,
                         row.provenance.clone(),
                         Ok(row.control.clone()),
-                        fixup.map(|f| f.callee),
+                        fixup.map(|machine_fixup| machine_fixup.callee),
                         None,
                         None,
                         Ok(false),
                     ));
                 rows.instructions.push(ResolvedSelectedFormRow { instruction: row.instruction, alternative: row.alternative, offset: row.offset,
                     bytes: row.bytes.clone(), branch: row.branch.clone(), image_address_fixup: None, normalized_foreign_call_fixup: None,
-                    internal_machine_fixup: fixup.map(|f| std::sync::Arc::new(machine_code::SelectedFormInternalMachineFixup {
-                        kind: f.kind, state: machine_code::SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1,
-                        callee: f.callee, opcode_row_offset: (f.opcode_function_offset - row.offset).try_into().unwrap(),
-                        patch_row_offset: (f.patch_function_offset - row.offset).try_into().unwrap(),
-                        reference_row_offset: (f.reference_function_offset - row.offset).try_into().unwrap(),
-                        patch_byte_width: f.patch_byte_width, addend: f.addend,
+                    internal_machine_fixup: fixup.map(|machine_fixup| std::sync::Arc::new(machine_code::SelectedFormInternalMachineFixup {
+                        kind: machine_fixup.kind, state: machine_code::SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1,
+                        callee: machine_fixup.callee, opcode_row_offset: (machine_fixup.opcode_function_offset - row.offset).try_into().unwrap(),
+                        patch_row_offset: (machine_fixup.patch_function_offset - row.offset).try_into().unwrap(),
+                        reference_row_offset: (machine_fixup.reference_function_offset - row.offset).try_into().unwrap(),
+                        patch_byte_width: machine_fixup.patch_byte_width, addend: machine_fixup.addend,
                     })) });
             }
             origin.blocks.push(origins);
@@ -253,7 +253,7 @@ fn fixture_controls(
             }
         }};
     }
-    let rows = source.functions.iter().flat_map(|f| f.instructions()).filter_map(|row| {
+    let rows = source.functions.iter().flat_map(|function| function.instructions()).filter_map(|row| {
         let branch = row.branch.as_deref()?;
         let mut key = row.alternative;
         let forms = match source.target.architecture {
@@ -1341,9 +1341,9 @@ fn x86_64_loop_header_after_encoded_jump_stays_aligned() {
 fn check_loop_entry(elide_jump: bool) {
     let mut source = source_plan();
     let function = &mut source.functions[0];
-    let b1 = SelectedBlockId(1);
-    let b2 = SelectedBlockId(2);
-    let b3 = SelectedBlockId(3);
+    let first_block = SelectedBlockId(1);
+    let second_block = SelectedBlockId(2);
+    let third_block = SelectedBlockId(3);
 
     let mut ret = function.blocks[0].instructions.pop().unwrap();
     let mut entry_row = function.blocks[0].instructions.pop().unwrap();
@@ -1362,7 +1362,11 @@ fn check_loop_entry(elide_jump: bool) {
     };
     // A jump to the adjacent header would itself be elided before layout.
     // Jump across the six-byte loop to exercise a real encoded predecessor.
-    let jump_target = if elide_jump { b2 } else { b3 };
+    let jump_target = if elide_jump {
+        second_block
+    } else {
+        third_block
+    };
     let displacement = if elide_jump { 0 } else { 6 };
     let jump_enc =
         isa_x86_64::encode_x86_64_selected_jump_form(physical(), jump_alt, displacement).unwrap();
@@ -1390,7 +1394,7 @@ fn check_loop_entry(elide_jump: bool) {
     );
     entry_jump.branch = Some(std::sync::Arc::new(FunctionFragmentBranchEvidence::Jump(
         machine_code::ResolvedJumpEvidence {
-            source_block: b1,
+            source_block: first_block,
             target_edge: Some(EdgeId::new(2).unwrap()),
             target_block: jump_target,
             target_offset: header_offset + displacement as u64,
@@ -1424,12 +1428,12 @@ fn check_loop_entry(elide_jump: bool) {
     back_branch.branch = Some(std::sync::Arc::new(
         FunctionFragmentBranchEvidence::Conditional(FunctionFragmentConditionalBranchEvidence {
             predicate: machine_code::FunctionFragmentConditionalBranchPredicate::NonZeroV1,
-            source_block: b2,
+            source_block: second_block,
             when_taken_edge: Some(EdgeId::new(3).unwrap()),
-            when_taken_block: b2,
+            when_taken_block: second_block,
             when_taken_offset: header_offset,
             when_fallthrough_edge: Some(EdgeId::new(4).unwrap()),
-            when_fallthrough_block: b3,
+            when_fallthrough_block: third_block,
             when_fallthrough_offset: header_offset + 6,
             byte_displacement: -6,
             decoded_effects: cond_enc.footprint().encoded.clone().into(),
@@ -1449,19 +1453,19 @@ fn check_loop_entry(elide_jump: bool) {
     function.byte_count = function.bytes.len() as u64;
     function.blocks = vec![
         FunctionFragmentBlockSpan {
-            block: b1,
+            block: first_block,
             offset: 0,
             byte_count: header_offset,
             instructions: vec![entry_row, entry_jump],
         },
         FunctionFragmentBlockSpan {
-            block: b2,
+            block: second_block,
             offset: header_offset,
             byte_count: 6,
             instructions: vec![loop_body, back_branch],
         },
         FunctionFragmentBlockSpan {
-            block: b3,
+            block: third_block,
             offset: header_offset + 6,
             byte_count: ret.bytes.len() as u64,
             instructions: vec![ret],
@@ -1524,15 +1528,15 @@ fn check_loop_entry(elide_jump: bool) {
 #[test]
 fn validate_frame_protocol_handles_borrowed_source_and_protocol_ordering_paths() {
     let mut plan = source_plan();
-    let m1 = plan.functions[0].machine;
-    let m2 = MachineId::new(m1.get() + 1).unwrap();
+    let first_machine = plan.functions[0].machine;
+    let second_machine = MachineId::new(first_machine.get() + 1).unwrap();
     let mut second = plan.functions[0].clone();
-    second.machine = m2;
+    second.machine = second_machine;
     plan.functions.push(second);
 
-    let mut prot = protocol(m1);
+    let mut prot = protocol(first_machine);
     let mut second_prot = prot.functions[0];
-    second_prot.machine = m2;
+    second_prot.machine = second_machine;
     prot.functions.push(second_prot);
 
     let placed = apply_frame_protocol_to_fragments(&plan, &prot, physical()).unwrap();
@@ -1562,7 +1566,7 @@ fn validate_frame_protocol_handles_borrowed_source_and_protocol_ordering_paths()
 
     // Sorted but non-aligned (duplicate) protocol rows must reject with FunctionRosterMismatch.
     let mut dup_prot = prot;
-    dup_prot.functions[1].machine = m1;
+    dup_prot.functions[1].machine = first_machine;
     assert_eq!(
         super::validate_frame_protocol_application(
             &plan,

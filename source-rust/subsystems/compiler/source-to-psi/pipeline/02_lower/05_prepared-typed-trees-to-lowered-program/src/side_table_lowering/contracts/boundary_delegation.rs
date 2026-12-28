@@ -71,26 +71,26 @@ fn ast_callback_crashes(
 fn callback_snapshot(
     context: &SideTableContext<'_>,
     signatures: Option<&arena::IdTable<MachineId, Signature>>,
-    raw_arg: u32,
-    type_args: &[u32],
+    raw_argument: u32,
+    type_arguments: &[u32],
 ) -> Option<CallbackSnapshot> {
-    let ast_decl = static_callback(context, raw_arg);
-    if let Some(worker_id) = context.callback_machine(raw_arg, type_args)
+    let ast_declaration = static_callback(context, raw_argument);
+    if let Some(worker_id) = context.callback_machine(raw_argument, type_arguments)
         && let Some(sig) = signatures.and_then(|table| table.get(worker_id))
     {
         let suspends = sig
             .operational
             .suspension
-            .unwrap_or_else(|| ast_decl.is_some_and(|decl| decl.suspends));
+            .unwrap_or_else(|| ast_declaration.is_some_and(|decl| decl.suspends));
         let blocks = sig
             .operational
             .blocking
-            .unwrap_or_else(|| ast_decl.is_some_and(|decl| decl.blocks));
+            .unwrap_or_else(|| ast_declaration.is_some_and(|decl| decl.blocks));
         let terminates = matches!(sig.termination, crate::body::Termination::Promised);
         let crash_routes = match &sig.crashes {
             crate::body::CrashCeiling::Authored(routes) => routes.clone(),
             crate::body::CrashCeiling::DeclaredNone => Vec::new(),
-            crate::body::CrashCeiling::Inferred => ast_decl
+            crate::body::CrashCeiling::Inferred => ast_declaration
                 .map(|decl| ast_callback_crashes(context.syntax, decl))
                 .unwrap_or_default(),
         };
@@ -112,7 +112,7 @@ fn callback_snapshot(
             formal_scalars: Some(formal_scalars),
         });
     }
-    let decl = ast_decl?;
+    let decl = ast_declaration?;
     Some(CallbackSnapshot {
         suspends: decl.suspends,
         blocks: decl.blocks,
@@ -145,9 +145,9 @@ fn project_delegated_crash_guards(
                 return None;
             }
             let mut subst = Vec::new();
-            for (formal, arg) in formals.iter().zip(args.iter()) {
+            for (formal, argument) in formals.iter().zip(args.iter()) {
                 if let Some(val_id) = formal {
-                    let term = arg.as_ref()?.clone();
+                    let term = argument.as_ref()?.clone();
                     subst.push((*val_id, term));
                 }
             }
@@ -270,8 +270,8 @@ pub(super) fn apply_boundary_delegations(
         let Some((param_idx, raw_arg)) = resolve_binder(contract) else {
             continue;
         };
-        let axis_idx = axis.operational_index();
-        delegated_axis_params[axis_idx].push(param_idx);
+        let axis_index = axis.operational_index();
+        delegated_axis_params[axis_index].push(param_idx);
 
         if let BoundaryDelegatedAxis::Crashes(cause) = axis {
             let snapshot = callback_snapshot(context, signatures, raw_arg, type_args);
@@ -284,7 +284,7 @@ pub(super) fn apply_boundary_delegations(
                     if facts.len() != formals.len() {
                         return None;
                     }
-                    let mut lowered_args = Vec::with_capacity(facts.len());
+                    let mut lowered_arguments = Vec::with_capacity(facts.len());
                     for ((fact, formal_val), expected_scalar) in
                         facts.iter().zip(formals.iter()).zip(scalars.iter())
                     {
@@ -299,12 +299,12 @@ pub(super) fn apply_boundary_delegations(
                                 *expected_scalar,
                             )
                             .ok()?;
-                            lowered_args.push(Some(term));
+                            lowered_arguments.push(Some(term));
                         } else {
-                            lowered_args.push(None);
+                            lowered_arguments.push(None);
                         }
                     }
-                    Some(Arc::from(lowered_args))
+                    Some(Arc::from(lowered_arguments))
                 })
             } else {
                 None
@@ -332,9 +332,9 @@ pub(super) fn apply_boundary_delegations(
         }
     }
 
-    for params in &mut delegated_axis_params {
-        params.sort_unstable();
-        params.dedup();
+    for parameters in &mut delegated_axis_params {
+        parameters.sort_unstable();
+        parameters.dedup();
     }
     delegated_callbacks.sort_unstable_by_key(|&(param_index, _)| param_index);
 
@@ -382,23 +382,23 @@ pub(super) fn apply_boundary_delegations(
     }
 
     // Axes 2 (Trap) and 3 (Abort)
-    for (axis_idx, cause) in [
+    for (axis_index, cause) in [
         (2, semantic_vocabulary::CrashCause::Trap),
         (3, semantic_vocabulary::CrashCause::Abort),
     ] {
         let has_fixed = fixed_crashes.iter().any(|bucket| bucket.cause == cause);
         if has_fixed {
-            axes_by_type_param[axis_idx] = ContractDependency {
+            axes_by_type_param[axis_index] = ContractDependency {
                 concrete: true,
                 parameters: Arc::from([]),
             };
-        } else if !delegated_axis_params[axis_idx].is_empty() {
-            axes_by_type_param[axis_idx] = ContractDependency {
+        } else if !delegated_axis_params[axis_index].is_empty() {
+            axes_by_type_param[axis_index] = ContractDependency {
                 concrete: false,
-                parameters: Arc::from(std::mem::take(&mut delegated_axis_params[axis_idx])),
+                parameters: Arc::from(std::mem::take(&mut delegated_axis_params[axis_index])),
             };
         } else {
-            axes_by_type_param[axis_idx] = ContractDependency {
+            axes_by_type_param[axis_index] = ContractDependency {
                 concrete: false,
                 parameters: Arc::from([]),
             };

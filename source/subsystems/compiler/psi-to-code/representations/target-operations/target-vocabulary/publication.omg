@@ -3,9 +3,9 @@ use {native_machine_forms}/entry.omg as entry_contract;
 // and v3 BLAKE3 publication sealing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use {backend_target}/target_profile.omg as tp;
-use {function_identity}/function_identity.omg as fi;
+use {wire}/hashes/digest_encoder.omg;
+use {backend_target}/target_profile.omg;
+use {function_identity}/function_identity.omg;
 
 // Domain tag: "omega.native-publication-facts.v3\0" (34 bytes including trailing NUL).
 public const NATIVE_PUBLICATION_DOMAIN: [u8; 34] = [
@@ -48,7 +48,7 @@ public const RAM_SOURCE_BOUNDARY: u8 = 1u8;
 public const RAM_SOURCE_EXTERNAL_COMPLETION: u8 = 2u8;
 
 public data DeploymentEntryFacts [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
+    terminal: |function_identity|::TerminalPsiIdentity;
     profile_ok: bool8;
     profile: u8;
     machine_ok: bool8;
@@ -56,7 +56,7 @@ public data DeploymentEntryFacts [copy] {
 }
 
 public data NativeEntryFacts [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
+    terminal: |function_identity|::TerminalPsiIdentity;
     entry: u64;
     has_original_machine: bool8;
     original_machine: u64;
@@ -143,10 +143,10 @@ public data OptU32 [copy] {
 // Mirrors `NativeEntryFacts::selected_terminal_entry`.
 public machine entry_facts_selected_terminal_entry(
     facts: NativeEntryFacts,
-    identity: |fi|::TerminalPsiIdentity,
+    identity: |function_identity|::TerminalPsiIdentity,
     entry: u64,
-    native_target: |tp|::NativeTarget,
-    host_target: |tp|::NativeTarget
+    native_target: |target_profile|::NativeTarget,
+    host_target: |target_profile|::NativeTarget
 ) -> SelectedEntryResult {
     let outcome: SelectedEntryResult = match !|entry_contract|::terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
         true -> SelectedEntryResult {
@@ -165,9 +165,9 @@ public machine entry_facts_selected_terminal_entry(
                                 machine_id: 0u64
                             },
                         false -> {
-                            let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
-                            let real_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
-                            match !has_real || !|tp|::native_target_eq(real_target, native_target) {
+                            let has_real: bool8 = |target_profile|::profile_has_native_realization(facts.deployment.profile);
+                            let real_target: |target_profile|::NativeTarget = |target_profile|::profile_native_target(facts.deployment.profile, host_target);
+                            match !has_real || !|target_profile|::native_target_eq(real_target, native_target) {
                                 true -> SelectedEntryResult {
                                         error: ENTRY_ERR_TARGET_MISMATCH,
                                         has_machine: false,
@@ -200,7 +200,7 @@ public machine entry_facts_selected_terminal_entry(
 // Mirrors `NativeEntryFacts::admits_hosted_entry`.
 public machine entry_facts_admits_hosted_entry(
     facts: NativeEntryFacts,
-    identity: |fi|::TerminalPsiIdentity,
+    identity: |function_identity|::TerminalPsiIdentity,
     entry: u64,
     profile: u8
 ) -> bool8 {
@@ -226,9 +226,9 @@ public machine entry_facts_has_entry_body(
 // Mirrors `NativeEntryFacts::native_execution_scope_for`.
 public machine entry_facts_native_execution_scope_for(
     facts: NativeEntryFacts,
-    terminal: |fi|::TerminalPsiIdentity,
-    target: |tp|::NativeTarget,
-    host_target: |tp|::NativeTarget,
+    terminal: |function_identity|::TerminalPsiIdentity,
+    target: |target_profile|::NativeTarget,
+    host_target: |target_profile|::NativeTarget,
     entry: u64,
     selected_provider_closure: [u8; 32]
 ) -> ScopeCustodyResult {
@@ -241,15 +241,15 @@ public machine entry_facts_native_execution_scope_for(
                     match !facts.deployment.profile_ok {
                         true -> ScopeCustodyResult { error: ENTRY_ERR_UNKNOWN_PROFILE, has_scope: false },
                         false -> {
-                            let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
-                            let prof_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
+                            let has_real: bool8 = |target_profile|::profile_has_native_realization(facts.deployment.profile);
+                            let prof_target: |target_profile|::NativeTarget = |target_profile|::profile_native_target(facts.deployment.profile, host_target);
                             let same_self_term: bool8 = |entry_contract|::terminal_id_eq(facts.terminal, terminal);
                             let same_dep_term: bool8 = |entry_contract|::terminal_id_eq(facts.deployment.terminal, terminal);
                             let same_closure: bool8 = facts.has_provider_closure && |entry_contract|::digest32_eq(
                                 @facts.selected_provider_closure,
                                 @selected_provider_closure
                             );
-                            let all_match: bool8 = has_real && same_self_term && same_dep_term && |tp|::native_target_eq(prof_target, target)
+                            let all_match: bool8 = has_real && same_self_term && same_dep_term && |target_profile|::native_target_eq(prof_target, target)
                                 && facts.entry == entry && same_closure;
                             match !all_match {
                                 true -> ScopeCustodyResult { error: ENTRY_ERR_SCOPE_MISMATCH, has_scope: false },
@@ -316,7 +316,7 @@ public machine find_unique_primitive_local(
         place_id: u64,
         entry_index: u64,
         seen: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> PrimitiveLocalLookup
         requires entry_index <= rows.length
         terminates by rows.length - entry_index
@@ -330,10 +330,10 @@ public machine find_unique_primitive_local(
                             false -> scan(rows, place_id, entry_index + 1u64, true, entry_index)
                         }
                     },
-                    false -> scan(rows, place_id, entry_index + 1u64, seen, found_idx)
+                    false -> scan(rows, place_id, entry_index + 1u64, seen, found_index)
                 }
             },
-            false -> PrimitiveLocalLookup { found: seen, index: found_idx }
+            false -> PrimitiveLocalLookup { found: seen, index: found_index }
         };
         outcome
     }
@@ -401,14 +401,14 @@ public machine publication_site_ordinal(
                 match half_span < remaining_span && half_span < sites.length - low_index {
                     false -> OptU32 { some: false, value: 0u32 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let row: PublicationSiteRow = sites[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let row: PublicationSiteRow = sites[midpoint];
                         match row.kind == kind && row.id == id {
                             true -> OptU32 { some: true, value: row.ordinal },
                             false -> {
                                 match site_lt(row.kind, row.id, kind, id) {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= sites.length && next_span <= sites.length - next_low && next_span < remaining_span {
                                             true -> search(sites, next_low, next_span, kind, id),
@@ -437,7 +437,7 @@ public machine is_valid_literal_alignment(
 // Validate all publication roster invariants (strict ordering of functions, sites before lookups,
 // ordinal bounds, call targets & literals in sites, literal alignments) and compute exact v3 BLAKE3 identity.
 public machine seal_publication_facts(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     functions: @[PublicationFunctionSpan],
     sites_pool: @[PublicationSiteRow],
     literals_pool: @[PublicationLiteralRow],
@@ -446,9 +446,9 @@ public machine seal_publication_facts(
     callable_catalog_bytes: @[u8]
 ) -> PublicationSealResult {
     mutable zero: [u8; 32];
-    let val_err: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
-    let outcome: PublicationSealResult = match val_err != PUB_OK {
-        true -> PublicationSealResult { error: val_err, identity: zero },
+    let value_error: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
+    let outcome: PublicationSealResult = match value_error != PUB_OK {
+        true -> PublicationSealResult { error: value_error, identity: zero },
         false -> {
             let dig: [u8; 32] = hash_publication(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, callable_catalog_bytes);
             PublicationSealResult { error: PUB_OK, identity: dig }
@@ -511,9 +511,9 @@ public machine seal_publication_facts(
                 match !ordered_ok {
                     true -> PUB_ERR_FUNCTIONS_UNORDERED,
                     false -> {
-                        let fn_err: u8 = validate_one_function(function, sites_pool, literals_pool, literal_bytes_pool, calls_pool);
-                        match fn_err != PUB_OK {
-                            true -> fn_err,
+                        let function_error: u8 = validate_one_function(function, sites_pool, literals_pool, literal_bytes_pool, calls_pool);
+                        match function_error != PUB_OK {
+                            true -> function_error,
                             false -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
                         }
                     }
@@ -525,7 +525,7 @@ public machine seal_publication_facts(
 
     machine validate_sites(
         sites: @[PublicationSiteRow],
-        op_count: u32,
+        operation_count: u32,
         index: u64
     ) -> u8
         requires index <= sites.length
@@ -545,9 +545,9 @@ public machine seal_publication_facts(
                         match !ord_ok {
                             true -> PUB_ERR_SITES_UNORDERED,
                             false -> {
-                                match row.ordinal >= op_count {
+                                match row.ordinal >= operation_count {
                                     true -> PUB_ERR_ORDINAL_OOB,
-                                    false -> validate_sites(sites, op_count, index + 1u64)
+                                    false -> validate_sites(sites, operation_count, index + 1u64)
                                 }
                             }
                         }
@@ -632,7 +632,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_publication(
-        enc: @mutable |de|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         functions: @[PublicationFunctionSpan],
         sites_pool: @[PublicationSiteRow],
         literals_pool: @[PublicationLiteralRow],
@@ -641,15 +641,15 @@ public machine seal_publication_facts(
         callable_catalog_bytes: @[u8]
     ) -> [u8; 32] {
         let dom: [u8; 34] = NATIVE_PUBLICATION_DOMAIN;
-        |de|::dde_init(enc, @dom[..]);
-        |de|::dde_u64(enc, functions.length);
+        |digest_encoder|::dde_init(enc, @dom[..]);
+        |digest_encoder|::dde_u64(enc, functions.length);
         hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
-        |de|::dde_bytes(enc, callable_catalog_bytes);
-        |de|::dde_finish(enc)
+        |digest_encoder|::dde_bytes(enc, callable_catalog_bytes);
+        |digest_encoder|::dde_finish(enc)
     }
 
     machine hash_funcs(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         functions: @[PublicationFunctionSpan],
         sites_pool: @[PublicationSiteRow],
         literals_pool: @[PublicationLiteralRow],
@@ -663,12 +663,12 @@ public machine seal_publication_facts(
         match index < functions.length {
             true -> {
                 let function: PublicationFunctionSpan = functions[index];
-                |de|::dde_u64(enc, function.machine_id);
-                |de|::dde_u32(enc, function.operation_count);
-                hash_func_sites(enc, sites_pool, function.sites_start, function.sites_len);
-                hash_func_literals(enc, literals_pool, literal_bytes_pool, function.literals_start, function.literals_len);
-                hash_func_calls(enc, calls_pool, function.calls_start, function.calls_len);
-                hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
+                |digest_encoder|::dde_u64(digest_encoder, function.machine_id);
+                |digest_encoder|::dde_u32(digest_encoder, function.operation_count);
+                hash_func_sites(digest_encoder, sites_pool, function.sites_start, function.sites_len);
+                hash_func_literals(digest_encoder, literals_pool, literal_bytes_pool, function.literals_start, function.literals_len);
+                hash_func_calls(digest_encoder, calls_pool, function.calls_start, function.calls_len);
+                hash_funcs(digest_encoder, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
             },
             false -> done()
         };
@@ -678,7 +678,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_func_sites(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         sites_pool: @[PublicationSiteRow],
         start: u64,
         byte_length: u64
@@ -687,8 +687,8 @@ public machine seal_publication_facts(
             true -> {
                 match byte_length <= sites_pool.length - start {
                     true -> {
-                        |de|::dde_u64(enc, byte_length);
-                        hash_sites(enc, sites_pool[start..start + byte_length], 0u64)
+                        |digest_encoder|::dde_u64(digest_encoder, byte_length);
+                        hash_sites(digest_encoder, sites_pool[start..start + byte_length], 0u64)
                     },
                     false -> done()
                 }
@@ -701,7 +701,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_func_literals(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         literals_pool: @[PublicationLiteralRow],
         literal_bytes_pool: @[u8],
         start: u64,
@@ -711,8 +711,8 @@ public machine seal_publication_facts(
             true -> {
                 match byte_length <= literals_pool.length - start {
                     true -> {
-                        |de|::dde_u64(enc, byte_length);
-                        hash_literals(enc, literals_pool[start..start + byte_length], literal_bytes_pool, 0u64)
+                        |digest_encoder|::dde_u64(digest_encoder, byte_length);
+                        hash_literals(digest_encoder, literals_pool[start..start + byte_length], literal_bytes_pool, 0u64)
                     },
                     false -> done()
                 }
@@ -725,7 +725,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_func_calls(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         calls_pool: @[PublicationCallTargetRow],
         start: u64,
         byte_length: u64
@@ -734,8 +734,8 @@ public machine seal_publication_facts(
             true -> {
                 match byte_length <= calls_pool.length - start {
                     true -> {
-                        |de|::dde_u64(enc, byte_length);
-                        hash_calls(enc, calls_pool[start..start + byte_length], 0u64)
+                        |digest_encoder|::dde_u64(digest_encoder, byte_length);
+                        hash_calls(digest_encoder, calls_pool[start..start + byte_length], 0u64)
                     },
                     false -> done()
                 }
@@ -748,7 +748,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_sites(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         sites: @[PublicationSiteRow],
         index: u64
     )
@@ -758,10 +758,10 @@ public machine seal_publication_facts(
         match index < sites.length {
             true -> {
                 let row: PublicationSiteRow = sites[index];
-                |de|::dde_byte(enc, row.kind);
-                |de|::dde_u64(enc, row.id);
-                |de|::dde_u32(enc, row.ordinal);
-                hash_sites(enc, sites, index + 1u64)
+                |digest_encoder|::dde_byte(digest_encoder, row.kind);
+                |digest_encoder|::dde_u64(digest_encoder, row.id);
+                |digest_encoder|::dde_u32(digest_encoder, row.ordinal);
+                hash_sites(digest_encoder, sites, index + 1u64)
             },
             false -> done()
         };
@@ -771,7 +771,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_lit_bytes(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         bytes_pool: @[u8],
         start: u64,
         byte_length: u64
@@ -780,7 +780,7 @@ public machine seal_publication_facts(
             true -> {
                 match byte_length <= bytes_pool.length - start {
                     true -> {
-                        |de|::dde_bytes(enc, bytes_pool[start..start + byte_length]);
+                        |digest_encoder|::dde_bytes(digest_encoder, bytes_pool[start..start + byte_length]);
                     },
                     false -> done()
                 }
@@ -793,7 +793,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_literals(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         lits: @[PublicationLiteralRow],
         bytes_pool: @[u8],
         index: u64
@@ -804,11 +804,11 @@ public machine seal_publication_facts(
         match index < lits.length {
             true -> {
                 let row: PublicationLiteralRow = lits[index];
-                |de|::dde_u64(enc, row.operation_id);
-                |de|::dde_u64(enc, row.place_id);
-                |de|::dde_byte(enc, row.alignment);
-                hash_lit_bytes(enc, bytes_pool, row.bytes_start, row.bytes_len);
-                hash_literals(enc, lits, bytes_pool, index + 1u64)
+                |digest_encoder|::dde_u64(digest_encoder, row.operation_id);
+                |digest_encoder|::dde_u64(digest_encoder, row.place_id);
+                |digest_encoder|::dde_byte(digest_encoder, row.alignment);
+                hash_lit_bytes(digest_encoder, bytes_pool, row.bytes_start, row.bytes_len);
+                hash_literals(digest_encoder, lits, bytes_pool, index + 1u64)
             },
             false -> done()
         };
@@ -818,13 +818,13 @@ public machine seal_publication_facts(
     }
 
     machine hash_call_contract(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         kind: u8,
         contract_id: u64
     ) {
         match kind == CALL_TARGET_CALLABLE {
             true -> {
-                |de|::dde_u64(enc, contract_id);
+                |digest_encoder|::dde_u64(digest_encoder, contract_id);
             },
             false -> done()
         };
@@ -834,7 +834,7 @@ public machine seal_publication_facts(
     }
 
     machine hash_calls(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         calls: @[PublicationCallTargetRow],
         index: u64
     )
@@ -844,11 +844,11 @@ public machine seal_publication_facts(
         match index < calls.length {
             true -> {
                 let row: PublicationCallTargetRow = calls[index];
-                |de|::dde_u64(enc, row.operation_id);
-                |de|::dde_byte(enc, row.target_kind);
-                |de|::dde_u64(enc, row.primary_id);
-                hash_call_contract(enc, row.target_kind, row.contract_id);
-                hash_calls(enc, calls, index + 1u64)
+                |digest_encoder|::dde_u64(digest_encoder, row.operation_id);
+                |digest_encoder|::dde_byte(digest_encoder, row.target_kind);
+                |digest_encoder|::dde_u64(digest_encoder, row.primary_id);
+                hash_call_contract(digest_encoder, row.target_kind, row.contract_id);
+                hash_calls(digest_encoder, calls, index + 1u64)
             },
             false -> done()
         };

@@ -1,12 +1,12 @@
 // Unit & parity tests for `machine_values.omg`.
 
-use values/machine_values.omg as mv;
-use lowered_program.omg as lpe;
+use values/machine_values.omg;
+use lowered_program.omg;
 
 public data MachineValuesTestBufs {
-    meta: |mv|::ValuePoolSliceMeta;
-    sections: [|mv|::ValueSectionHeader; 16];
-    rows: [|mv|::ValueRow; 64];
+    meta: |machine_values|::ValuePoolSliceMeta;
+    sections: [|machine_values|::ValueSectionHeader; 16];
+    rows: [|machine_values|::ValueRow; 64];
     intern_slots: [u64; 17];
 }
 
@@ -22,8 +22,8 @@ public data MachineValuesTestFn = machine(bufs: @mutable MachineValuesTestBufs) 
 public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
     crashes? Trap
 {
-    mutable bufs: MachineValuesTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: MachineValuesTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -52,69 +52,69 @@ public machine test_equal_observations_share_tail_and_isolate_writes(
     satisfies MachineValuesTests::run
     crashes? Trap
 {
-    require_true(|mv|::mv_pool_slices_init(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.intern_slots[..]));
+    require_true(|machine_values|::mv_pool_slices_init(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.intern_slots[..]));
 
     // Default MachineValues share the empty singleton without interning
-    mutable empty_mv: |mv|::MachineValues = |mv|::mv_default();
-    require_true(|mv|::mv_is_empty_slices(@bufs.meta, @bufs.sections[..], empty_mv));
-    |mv|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable empty_mv);
-    require_true(empty_mv.produced_section == |mv|::MV_EMPTY_SECTION_ID);
-    require_true(empty_mv.observation_tail_section == |mv|::MV_EMPTY_SECTION_ID);
+    mutable empty_mv: |machine_values|::MachineValues = |machine_values|::mv_default();
+    require_true(|machine_values|::mv_is_empty_slices(@bufs.meta, @bufs.sections[..], empty_mv));
+    |machine_values|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable empty_mv);
+    require_true(empty_mv.produced_section == |machine_values|::MV_EMPTY_SECTION_ID);
+    require_true(empty_mv.observation_tail_section == |machine_values|::MV_EMPTY_SECTION_ID);
     require_true(bufs.meta.interned_count == 0u64);
 
-    let first: |mv|::ValueRow = |mv|::ValueRow {
+    let first: |machine_values|::ValueRow = |machine_values|::ValueRow {
         scalar_type_tag: 1u16,
-        origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+        origin_kind: |machine_values|::VALUE_ORIGIN_PARAM,
         origin_payload: 0u32
     };
-    let second: |mv|::ValueRow = |mv|::ValueRow {
+    let second: |machine_values|::ValueRow = |machine_values|::ValueRow {
         scalar_type_tag: 1u16,
-        origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+        origin_kind: |machine_values|::VALUE_ORIGIN_PARAM,
         origin_payload: 1u32
     };
-    let observed: |mv|::ValueRow = |mv|::ValueRow {
+    let observed: |machine_values|::ValueRow = |machine_values|::ValueRow {
         scalar_type_tag: 1u16,
-        origin_kind: |mv|::VALUE_ORIGIN_STORAGE_CONTENT,
+        origin_kind: |machine_values|::VALUE_ORIGIN_STORAGE_CONTENT,
         origin_payload: 1u32
     };
-    let derived: |mv|::ValueRow = |mv|::ValueRow {
+    let derived: |machine_values|::ValueRow = |machine_values|::ValueRow {
         scalar_type_tag: 1u16,
-        origin_kind: |mv|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_kind: |machine_values|::VALUE_ORIGIN_MACHINE_RESULT,
         origin_payload: 0u32
     };
 
-    mutable short: |mv|::MachineValues = |mv|::mv_default();
-    mutable long: |mv|::MachineValues = |mv|::mv_default();
-    require_true(|mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, first) == 1u64);
-    require_true(|mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, first) == 1u64);
-    require_true(|mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, second) == 2u64);
-    let short_obs: u64 = |mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, observed);
-    let long_obs: u64 = |mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, observed);
+    mutable short: |machine_values|::MachineValues = |machine_values|::mv_default();
+    mutable long: |machine_values|::MachineValues = |machine_values|::mv_default();
+    require_true(|machine_values|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, first) == 1u64);
+    require_true(|machine_values|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, first) == 1u64);
+    require_true(|machine_values|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, second) == 2u64);
+    let short_obs: u64 = |machine_values|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, observed);
+    let long_obs: u64 = |machine_values|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, observed);
     require_true(short_obs == 2u64 && long_obs == 3u64);
 
     // Sharing deduplicates observation_tail independently of produced
-    |mv|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable short);
-    |mv|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable long);
+    |machine_values|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable short);
+    |machine_values|::mv_share_slices(@mutable bufs.meta, @mutable bufs.sections[..], @bufs.rows[..], @mutable bufs.intern_slots[..], @mutable long);
     require_true(short.produced_section != long.produced_section);
     require_true(short.observation_tail_section == long.observation_tail_section);
 
     // Dense 1-based lookup preserves each machine's own ValueIds
-    let r_short: |mv|::ValueLookupResult = |mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, short_obs);
-    let r_long: |mv|::ValueLookupResult = |mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, long_obs);
-    let r_long_at_2: |mv|::ValueLookupResult = |mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, short_obs);
-    require_true(r_short.found && r_short.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
-    require_true(r_long.found && r_long.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
-    require_true(r_long_at_2.found && r_long_at_2.row.origin_payload == 1u32 && r_long_at_2.row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
+    let r_short: |machine_values|::ValueLookupResult = |machine_values|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, short_obs);
+    let r_long: |machine_values|::ValueLookupResult = |machine_values|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, long_obs);
+    let r_long_at_2: |machine_values|::ValueLookupResult = |machine_values|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, short_obs);
+    require_true(r_short.found && r_short.row.origin_kind == |machine_values|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(r_long.found && r_long.row.origin_kind == |machine_values|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(r_long_at_2.found && r_long_at_2.row.origin_payload == 1u32 && r_long_at_2.row.origin_kind == |machine_values|::VALUE_ORIGIN_PARAM);
 
     // Post-observation derived value appends to tail and detaches CoW
-    let appended: u64 = |mv|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, derived);
-    require_true(appended == 4u64 && |mv|::mv_identity_at_slices(@bufs.meta, @bufs.sections[..], long, 3u64) == 4u64);
-    require_true(!|mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, appended).found);
+    let appended: u64 = |machine_values|::mv_push_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable long, derived);
+    require_true(appended == 4u64 && |machine_values|::mv_identity_at_slices(@bufs.meta, @bufs.sections[..], long, 3u64) == 4u64);
+    require_true(!|machine_values|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, appended).found);
 
     // CoW write on `short` leaves `long`'s observation untouched
-    require_true(|mv|::mv_set_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, short_obs, second));
-    require_true(|mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, long_obs).row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT);
-    require_true(|mv|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, short_obs).row.origin_kind == |mv|::VALUE_ORIGIN_PARAM);
+    require_true(|machine_values|::mv_set_slices(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.rows[..], @mutable short, short_obs, second));
+    require_true(|machine_values|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], long, long_obs).row.origin_kind == |machine_values|::VALUE_ORIGIN_STORAGE_CONTENT);
+    require_true(|machine_values|::mv_get_slices(@bufs.meta, @bufs.sections[..], @bufs.rows[..], short, short_obs).row.origin_kind == |machine_values|::VALUE_ORIGIN_PARAM);
 }
 
 public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
@@ -125,82 +125,82 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
 {
     // Exceed both legacy 16-row section cap (40 produced + 24 observation_tail = 64 rows in one machine)
     // and legacy 16-section pool cap (23 distinct interned sections filling a 23-slot prime table to 100% load).
-    mutable meta: |mv|::ValuePoolSliceMeta;
-    mutable sections: [|mv|::ValueSectionHeader; 40];
-    mutable rows: [|mv|::ValueRow; 320];
+    mutable metadata: |machine_values|::ValuePoolSliceMeta;
+    mutable sections: [|machine_values|::ValueSectionHeader; 40];
+    mutable rows: [|machine_values|::ValueRow; 320];
     mutable intern_slots: [u64; 23];
     fill_dirty_u64(@mutable intern_slots[..], 0u64);
-    require_true(|lpe|::lp_mv_pool_slices_init(@mutable meta, @mutable sections[..], @mutable intern_slots[..]));
-    require_true(meta.section_count == 1u64 && meta.row_len == 0u64 && meta.interned_count == 0u64);
+    require_true(|lowered_program|::lp_mv_pool_slices_init(@mutable metadata, @mutable sections[..], @mutable intern_slots[..]));
+    require_true(metadata.section_count == 1u64 && metadata.row_len == 0u64 && metadata.interned_count == 0u64);
 
     // Empty machine collapses to singleton 0 without interning.
-    mutable empty_mv: |mv|::MachineValues = |lpe|::lp_mv_default();
-    require_true(|lpe|::lp_mv_is_empty_slices(@meta, @sections[..], empty_mv));
-    |lpe|::lp_mv_share_slices(@mutable meta, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable empty_mv);
-    require_true(meta.interned_count == 0u64);
+    mutable empty_mv: |machine_values|::MachineValues = |lowered_program|::lp_mv_default();
+    require_true(|lowered_program|::lp_mv_is_empty_slices(@metadata, @sections[..], empty_mv));
+    |lowered_program|::lp_mv_share_slices(@mutable metadata, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable empty_mv);
+    require_true(metadata.interned_count == 0u64);
 
     // Build machine A with 40 produced rows + 24 observation_tail rows (> legacy 16 row cap in both sections!).
-    mutable m_a: |mv|::MachineValues = |lpe|::lp_mv_default();
-    push_produced_range(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable m_a, 0u64, 40u64);
-    push_tail_range(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable m_a, 0u64, 24u64);
-    require_true(|lpe|::lp_mv_len_slices(@meta, @sections[..], m_a) == 64u64);
-    require_true(|lpe|::lp_mv_identity_at_slices(@meta, @sections[..], m_a, 63u64) == 64u64);
-    require_true(|lpe|::lp_mv_identity_at_slices(@meta, @sections[..], m_a, 64u64) == 0u64);
-    let r_p39: |mv|::ValueLookupResult = |lpe|::lp_mv_get_slices(@meta, @sections[..], @rows[..], m_a, 40u64);
-    let r_o23: |mv|::ValueLookupResult = |lpe|::lp_mv_get_slices(@meta, @sections[..], @rows[..], m_a, 64u64);
-    require_true(r_p39.found && r_p39.row.origin_kind == |mv|::VALUE_ORIGIN_PARAM && r_p39.row.origin_payload == 39u32);
-    require_true(r_o23.found && r_o23.row.origin_kind == |mv|::VALUE_ORIGIN_STORAGE_CONTENT && r_o23.row.origin_payload == 23u32);
+    mutable m_a: |machine_values|::MachineValues = |lowered_program|::lp_mv_default();
+    push_produced_range(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable m_a, 0u64, 40u64);
+    push_tail_range(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable m_a, 0u64, 24u64);
+    require_true(|lowered_program|::lp_mv_len_slices(@metadata, @sections[..], m_a) == 64u64);
+    require_true(|lowered_program|::lp_mv_identity_at_slices(@metadata, @sections[..], m_a, 63u64) == 64u64);
+    require_true(|lowered_program|::lp_mv_identity_at_slices(@metadata, @sections[..], m_a, 64u64) == 0u64);
+    let r_p39: |machine_values|::ValueLookupResult = |lowered_program|::lp_mv_get_slices(@metadata, @sections[..], @rows[..], m_a, 40u64);
+    let r_o23: |machine_values|::ValueLookupResult = |lowered_program|::lp_mv_get_slices(@metadata, @sections[..], @rows[..], m_a, 64u64);
+    require_true(r_p39.found && r_p39.row.origin_kind == |machine_values|::VALUE_ORIGIN_PARAM && r_p39.row.origin_payload == 39u32);
+    require_true(r_o23.found && r_o23.row.origin_kind == |machine_values|::VALUE_ORIGIN_STORAGE_CONTENT && r_o23.row.origin_payload == 23u32);
 
     // Build machine B with different produced prefix (10 rows) but identical 24-row observation_tail.
-    mutable m_b: |mv|::MachineValues = |lpe|::lp_mv_default();
-    push_produced_range(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable m_b, 0u64, 10u64);
-    push_tail_range(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable m_b, 0u64, 24u64);
-    |lpe|::lp_mv_share_slices(@mutable meta, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable m_a);
-    |lpe|::lp_mv_share_slices(@mutable meta, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable m_b);
+    mutable m_b: |machine_values|::MachineValues = |lowered_program|::lp_mv_default();
+    push_produced_range(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable m_b, 0u64, 10u64);
+    push_tail_range(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable m_b, 0u64, 24u64);
+    |lowered_program|::lp_mv_share_slices(@mutable metadata, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable m_a);
+    |lowered_program|::lp_mv_share_slices(@mutable metadata, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable m_b);
     require_true(m_a.produced_section != m_b.produced_section);
     require_true(m_a.observation_tail_section == m_b.observation_tail_section);
-    require_true(meta.interned_count == 3u64);
+    require_true(metadata.interned_count == 3u64);
 
     // CoW set on m_b's shared observation_tail isolates m_a cleanly.
-    let updated: |mv|::ValueRow = |mv|::ValueRow {
+    let updated: |machine_values|::ValueRow = |machine_values|::ValueRow {
         scalar_type_tag: 9u16,
-        origin_kind: |mv|::VALUE_ORIGIN_MACHINE_RESULT,
+        origin_kind: |machine_values|::VALUE_ORIGIN_MACHINE_RESULT,
         origin_payload: 777u32
     };
-    require_true(|lpe|::lp_mv_set_slices(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable m_b, 11u64, updated));
+    require_true(|lowered_program|::lp_mv_set_slices(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable m_b, 11u64, updated));
     require_true(m_a.observation_tail_section != m_b.observation_tail_section);
-    require_true(|lpe|::lp_mv_get_slices(@meta, @sections[..], @rows[..], m_b, 11u64).row.origin_payload == 777u32);
-    require_true(|lpe|::lp_mv_get_slices(@meta, @sections[..], @rows[..], m_a, 41u64).row.origin_payload == 0u32);
+    require_true(|lowered_program|::lp_mv_get_slices(@metadata, @sections[..], @rows[..], m_b, 11u64).row.origin_payload == 777u32);
+    require_true(|lowered_program|::lp_mv_get_slices(@metadata, @sections[..], @rows[..], m_a, 41u64).row.origin_payload == 0u32);
 
     // Intern 20 more distinct 1-row sections to reach 23/23 prime slots (100% load, > legacy 16-section cap!).
-    intern_distinct_sections(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable intern_slots[..], 0u64, 20u64);
-    require_true(meta.interned_count == 23u64 && meta.section_count > 16u64);
+    intern_distinct_sections(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable intern_slots[..], 0u64, 20u64);
+    require_true(metadata.interned_count == 23u64 && metadata.section_count > 16u64);
 
     // Duplicate of an already-interned section still deduplicates at 100% prime slot load!
-    mutable dup_mv: |mv|::MachineValues = |lpe|::lp_mv_default();
-    let dup_row: |mv|::ValueRow = |mv|::ValueRow {
+    mutable dup_mv: |machine_values|::MachineValues = |lowered_program|::lp_mv_default();
+    let dup_row: |machine_values|::ValueRow = |machine_values|::ValueRow {
         scalar_type_tag: 5u16,
-        origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+        origin_kind: |machine_values|::VALUE_ORIGIN_PARAM,
         origin_payload: 1005u32
     };
-    require_true(|lpe|::lp_mv_push_slices(@mutable meta, @mutable sections[..], @mutable rows[..], @mutable dup_mv, dup_row) == 1u64);
+    require_true(|lowered_program|::lp_mv_push_slices(@mutable metadata, @mutable sections[..], @mutable rows[..], @mutable dup_mv, dup_row) == 1u64);
     let before_sec: u64 = dup_mv.produced_section;
-    |lpe|::lp_mv_share_slices(@mutable meta, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable dup_mv);
-    require_true(dup_mv.produced_section != before_sec && meta.interned_count == 23u64);
+    |lowered_program|::lp_mv_share_slices(@mutable metadata, @mutable sections[..], @rows[..], @mutable intern_slots[..], @mutable dup_mv);
+    require_true(dup_mv.produced_section != before_sec && metadata.interned_count == 23u64);
 
     // Fail-closed negative twins: empty sections init, full rows slab push, and full sections CoW set.
-    mutable tiny_meta: |mv|::ValuePoolSliceMeta;
-    mutable tiny_sections: [|mv|::ValueSectionHeader; 2];
-    mutable tiny_rows: [|mv|::ValueRow; 1];
+    mutable tiny_meta: |machine_values|::ValuePoolSliceMeta;
+    mutable tiny_sections: [|machine_values|::ValueSectionHeader; 2];
+    mutable tiny_rows: [|machine_values|::ValueRow; 1];
     mutable tiny_slots: [u64; 2];
-    require_true(!|lpe|::lp_mv_pool_slices_init(@mutable tiny_meta, @mutable tiny_sections[..0u64], @mutable tiny_slots[..]));
-    require_true(|lpe|::lp_mv_pool_slices_init(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_slots[..]));
-    mutable tiny_mv: |mv|::MachineValues = |lpe|::lp_mv_default();
-    require_true(|lpe|::lp_mv_push_slices(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_rows[..], @mutable tiny_mv, updated) == 1u64);
-    require_true(|lpe|::lp_mv_push_slices(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_rows[..], @mutable tiny_mv, updated) == 0u64);
-    |lpe|::lp_mv_share_slices(@mutable tiny_meta, @mutable tiny_sections[..], @tiny_rows[..], @mutable tiny_slots[..], @mutable tiny_mv);
-    require_true(!|lpe|::lp_mv_set_slices(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_rows[..], @mutable tiny_mv, 1u64, dup_row));
-    require_true(|lpe|::lp_mv_get_slices(@tiny_meta, @tiny_sections[..], @tiny_rows[..], tiny_mv, 1u64).row.origin_payload == 777u32);
+    require_true(!|lowered_program|::lp_mv_pool_slices_init(@mutable tiny_meta, @mutable tiny_sections[..0u64], @mutable tiny_slots[..]));
+    require_true(|lowered_program|::lp_mv_pool_slices_init(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_slots[..]));
+    mutable tiny_mv: |machine_values|::MachineValues = |lowered_program|::lp_mv_default();
+    require_true(|lowered_program|::lp_mv_push_slices(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_rows[..], @mutable tiny_mv, updated) == 1u64);
+    require_true(|lowered_program|::lp_mv_push_slices(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_rows[..], @mutable tiny_mv, updated) == 0u64);
+    |lowered_program|::lp_mv_share_slices(@mutable tiny_meta, @mutable tiny_sections[..], @tiny_rows[..], @mutable tiny_slots[..], @mutable tiny_mv);
+    require_true(!|lowered_program|::lp_mv_set_slices(@mutable tiny_meta, @mutable tiny_sections[..], @mutable tiny_rows[..], @mutable tiny_mv, 1u64, dup_row));
+    require_true(|lowered_program|::lp_mv_get_slices(@tiny_meta, @tiny_sections[..], @tiny_rows[..], tiny_mv, 1u64).row.origin_payload == 777u32);
 
     machine fill_dirty_u64(
         buffer: @mutable [u64],
@@ -219,10 +219,10 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     }
 
     machine push_produced_range(
-        mask: @mutable |mv|::ValuePoolSliceMeta,
-        secs: @mutable [|mv|::ValueSectionHeader],
-        rws: @mutable [|mv|::ValueRow],
-        target: @mutable |mv|::MachineValues,
+        mask: @mutable |machine_values|::ValuePoolSliceMeta,
+        secs: @mutable [|machine_values|::ValueSectionHeader],
+        rws: @mutable [|machine_values|::ValueRow],
+        target: @mutable |machine_values|::MachineValues,
         step: u64,
         limit: u64
     )
@@ -233,22 +233,22 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         match step < limit {
             false -> {},
             true -> {
-                let row: |mv|::ValueRow = |mv|::ValueRow {
+                let row: |machine_values|::ValueRow = |machine_values|::ValueRow {
                     scalar_type_tag: 1u16,
-                    origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+                    origin_kind: |machine_values|::VALUE_ORIGIN_PARAM,
                     origin_payload: step as u32
                 };
-                require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, target, row) == step + 1u64);
+                require_true(|lowered_program|::lp_mv_push_slices(mask, secs, rws, target, row) == step + 1u64);
                 push_produced_range(mask, secs, rws, target, step + 1u64, limit)
             }
         };
     }
 
     machine push_tail_range(
-        mask: @mutable |mv|::ValuePoolSliceMeta,
-        secs: @mutable [|mv|::ValueSectionHeader],
-        rws: @mutable [|mv|::ValueRow],
-        target: @mutable |mv|::MachineValues,
+        mask: @mutable |machine_values|::ValuePoolSliceMeta,
+        secs: @mutable [|machine_values|::ValueSectionHeader],
+        rws: @mutable [|machine_values|::ValueRow],
+        target: @mutable |machine_values|::MachineValues,
         step: u64,
         limit: u64
     )
@@ -259,21 +259,21 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         match step < limit {
             false -> {},
             true -> {
-                let row: |mv|::ValueRow = |mv|::ValueRow {
+                let row: |machine_values|::ValueRow = |machine_values|::ValueRow {
                     scalar_type_tag: 2u16,
-                    origin_kind: |mv|::VALUE_ORIGIN_STORAGE_CONTENT,
+                    origin_kind: |machine_values|::VALUE_ORIGIN_STORAGE_CONTENT,
                     origin_payload: step as u32
                 };
-                require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, target, row) > 0u64);
+                require_true(|lowered_program|::lp_mv_push_slices(mask, secs, rws, target, row) > 0u64);
                 push_tail_range(mask, secs, rws, target, step + 1u64, limit)
             }
         };
     }
 
     machine intern_distinct_sections(
-        mask: @mutable |mv|::ValuePoolSliceMeta,
-        secs: @mutable [|mv|::ValueSectionHeader],
-        rws: @mutable [|mv|::ValueRow],
+        mask: @mutable |machine_values|::ValuePoolSliceMeta,
+        secs: @mutable [|machine_values|::ValueSectionHeader],
+        rws: @mutable [|machine_values|::ValueRow],
         islots: @mutable [u64],
         step: u64,
         limit: u64
@@ -285,14 +285,14 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         match step < limit {
             false -> {},
             true -> {
-                mutable current: |mv|::MachineValues = |lpe|::lp_mv_default();
-                let row: |mv|::ValueRow = |mv|::ValueRow {
+                mutable current: |machine_values|::MachineValues = |lowered_program|::lp_mv_default();
+                let row: |machine_values|::ValueRow = |machine_values|::ValueRow {
                     scalar_type_tag: 5u16,
-                    origin_kind: |mv|::VALUE_ORIGIN_PARAM,
+                    origin_kind: |machine_values|::VALUE_ORIGIN_PARAM,
                     origin_payload: (1000u64 + step) as u32
                 };
-                require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, @mutable current, row) == 1u64);
-                |lpe|::lp_mv_share_slices(mask, secs, @rws[..], islots, @mutable current);
+                require_true(|lowered_program|::lp_mv_push_slices(mask, secs, rws, @mutable current, row) == 1u64);
+                |lowered_program|::lp_mv_share_slices(mask, secs, @rws[..], islots, @mutable current);
                 intern_distinct_sections(mask, secs, rws, islots, step + 1u64, limit)
             }
         };

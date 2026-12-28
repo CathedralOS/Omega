@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {lowered_program_names}/publication_facts.omg as published;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
@@ -30,7 +30,7 @@ public trait NativeImportSelectionTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -44,7 +44,7 @@ data Page [linear] {
 
 machine page_create(
 ) -> Page
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
@@ -66,7 +66,7 @@ machine page_create(
 machine page_release(
     input: Page
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { file as _, items as _, members as _, resolved } = move input;
     |symbols|::resolved_syntax_side_table_release(move resolved);
@@ -109,7 +109,7 @@ machine author(
     name: @[u8],
     position: |syntax|::SyntaxSourceSpan
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let key: u32 = |symbols|::intern_name(@mutable input.resolved.names, name);
@@ -134,7 +134,7 @@ machine install(
     written: |syntax|::SyntaxSourceSpan,
     path: @[u8]
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable operand: |published_types|::ProductOperands;
@@ -185,7 +185,7 @@ machine selects(
     index: u64,
     expected: @[u8]
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable output: |authored|::EntryImports;
@@ -221,7 +221,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     b: @mutable |fixtures|::Buffers
 )
     satisfies NativeImportSelectionTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -290,9 +290,9 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     )
         crashes? Trap
     {
-        let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable buffers.session_buffers.returned_native);
-        |pages|::check(rows_mut.length > 0u64);
-        rows_mut[0].declaration.selecting_machine = span;
+        let mutable_rows: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable buffers.session_buffers.returned_native);
+        |pages|::check(mutable_rows.length > 0u64);
+        mutable_rows[0].declaration.selecting_machine = span;
     }
 }
 
@@ -300,7 +300,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     b: @mutable |fixtures|::Buffers
 )
     satisfies NativeImportSelectionTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {

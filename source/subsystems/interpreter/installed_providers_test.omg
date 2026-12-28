@@ -1,6 +1,6 @@
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {psi_declaration_encoding}/tags.omg;
-use memory/storage.omg as st;
+use memory/storage.omg;
 use installed_providers.omg as providers;
 use engine_test.omg as fixtures;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
@@ -20,7 +20,8 @@ public machine test_install_joins_the_selected_target_schema_and_body(
 )
     satisfies InstalledProviderTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
         machine_count: 1,
         boundary_machine_count: 1,
@@ -32,14 +33,14 @@ public machine test_install_joins_the_selected_target_schema_and_body(
     };
     bufs.tables.services[0].service_id = 11;
     bufs.tables.services[0].identity = 2;
-    mutable boundaries: [|st|::CatalogBoundaryRow; 2];
+    mutable boundaries: [|storage|::CatalogBoundaryRow; 2];
     boundaries[0].has_owning_service = true;
     boundaries[0].owning_service = 11;
     boundaries[0].boundary_id = 19;
     boundaries[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
     boundaries[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
     boundaries[0].unconditional_termination = true;
-    mutable implementations: [|st|::CatalogMachineRow; 1];
+    mutable implementations: [|storage|::CatalogMachineRow; 1];
     implementations[0].body.machine_id = 43;
     implementations[0].contract.termination = |contracts|::TERMINATION_TERMINATES;
     bufs.tables.service_schemas[0].declaration = 1;
@@ -157,7 +158,8 @@ machine test_install_numeric_boundary(
 )
     satisfies InstalledProviderTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Float::equal(f64, f64) -> bool8, followed by the signature on the wire.
     mutable bytes: [u8; 35] = [
         1, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 3, 2, 3, 2, 1, 1, 0
@@ -228,13 +230,20 @@ machine test_install_numeric_boundary(
     machine accepts(
         bytes: @[u8],
         row: |calling|::BoundaryMachineRow,
-        bufs: @|fixtures|::EngineTestBufs
+        buffers: @|fixtures|::EngineTestBufs
     ) -> bool8 {
         let counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { machine_count: 1, boundary_machine_count: 1, .. };
         let boundaries: [|calling|::BoundaryMachineRow; 1] = [row];
         mutable bodies: [u64; 1] = [43];
-        |providers|::install(bytes, "linux_x86_64", @counts, @bufs.tables, @boundaries[..], |st|::catalog_machines(@bufs.catalog_bufs), @mutable bodies[..])
-            && bodies[0] == 0
+        |providers|::install(
+            bytes,
+            "linux_x86_64",
+            @counts,
+            @buffers.tables,
+            @boundaries[..],
+            |storage|::catalog_machines(@buffers.catalog_bufs),
+            @mutable bodies[..]
+        ) && bodies[0] == 0
     }
 }
 
@@ -243,38 +252,39 @@ public machine test_fused_calls_require_exact_argument_path_and_domain(
 )
     satisfies InstalledProviderTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 64];
     let boundary: |calling|::BoundaryMachineRow = |calling|::BoundaryMachineRow { has_contract_clauses: true, structural_parameter_count: 1, .. };
-    mutable args: [|st|::ArgumentQualifications; 1];
+    mutable arguments: [|storage|::ArgumentQualifications; 1];
     // Require domain 41 at the root. A superset on the same argument suffices.
     bytes[0] = 1;
     bytes[12] = 41;
     bytes[24] = 2;
     bytes[28] = 37;
     bytes[36] = 41;
-    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
-    args[0].carried.qual_start = 24;
-    args[0].carried.qual_end = 44;
-    |fixtures|::require_ok(|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
-    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 0));
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
+    arguments[0].carried.qual_start = 24;
+    arguments[0].carried.qual_end = 44;
+    |fixtures|::require_ok(|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 0));
     bytes[4] = 1;
-    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
     bytes[4] = 0;
     bytes[12] = 42;
-    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
     // A matching root is insufficient for a projected requirement.
     bytes[8] = 1;
     bytes[12] = 3;
     bytes[13] = 41;
-    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
-    args[0].carried.proj_qual_start = 44;
-    args[0].carried.proj_qual_end = 61;
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
+    arguments[0].carried.proj_qual_start = 44;
+    arguments[0].carried.proj_qual_end = 61;
     bytes[44] = 1;
     bytes[48] = 1;
     bytes[52] = 3;
     bytes[53] = 41;
-    |fixtures|::require_ok(|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    |fixtures|::require_ok(|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
     bytes[52] = 10;
-    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @args[..], 1));
+    |fixtures|::require_ok(!|providers|::arguments_satisfy(@bytes[..], @boundary, @arguments[..], 1));
 }

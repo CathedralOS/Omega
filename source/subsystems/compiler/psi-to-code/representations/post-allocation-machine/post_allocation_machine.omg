@@ -4,44 +4,44 @@
 // - Root: `post_allocation_machine.omg` (entry facade), `adapters.omg`, `instructions.omg`, `operands.omg`, `program.omg`
 // - `body-facts/`: body facts subpackage (`backend_body_facts`)
 
-use {backend_body_facts}/body_facts.omg as bf;
-use adapters.omg as ad;
-use instructions.omg as inst;
-use operands.omg as op;
+use {backend_body_facts}/body_facts.omg;
+use adapters.omg;
+use instructions.omg;
+use operands.omg;
 use program.omg as prog;
 
 public machine retain_and_frame_body_facts(
-    semantic: |bf|::SemanticEmissionFacts,
+    semantic: |body_facts|::SemanticEmissionFacts,
     private_refs_start: u64,
     private_refs_len: u64,
-    installations: |bf|::PlannedInstallationResources,
-    stored_refs: @[|bf|::MachineFunctionIdentity],
-    actual_refs: @[|bf|::MachineFunctionIdentity]
-) -> |bf|::FramedBodyFactsOutcome {
-    let retained: |bf|::NativeBodyFacts = |bf|::retain_selected_body_facts(semantic, private_refs_start, private_refs_len, installations);
-    |bf|::into_framed_body_facts(retained, stored_refs, actual_refs)
+    installations: |body_facts|::PlannedInstallationResources,
+    stored_refs: @[|body_facts|::MachineFunctionIdentity],
+    actual_refs: @[|body_facts|::MachineFunctionIdentity]
+) -> |body_facts|::FramedBodyFactsOutcome {
+    let retained: |body_facts|::NativeBodyFacts = |body_facts|::retain_selected_body_facts(semantic, private_refs_start, private_refs_len, installations);
+    |body_facts|::into_framed_body_facts(retained, stored_refs, actual_refs)
 }
 
 public machine body_contracts_require_branch_checks(
-    contracts: |bf|::BoundBodyContracts
+    contracts: |body_facts|::BoundBodyContracts
 ) -> bool8 {
-    |bf|::needs_installed_branch_checks(contracts)
+    |body_facts|::needs_installed_branch_checks(contracts)
 }
 
 // 1. adapters.omg
 public machine pam_reg_bit(
     register: u8
 ) -> u64 {
-    |ad|::reg_bit(register)
+    |adapters|::reg_bit(register)
 }
 
 // 2. instructions.omg + 3. operands.omg
 public machine pam_find_operand_footprint(
-    instruction: @|inst|::PostAllocationMachineInstruction,
-    operand_pool: @[|op|::PhysicalOperandFootprint],
+    instruction: @|instructions|::PostAllocationMachineInstruction,
+    operand_pool: @[|operands|::PhysicalOperandFootprint],
     operand: u16
-) -> |inst|::OptFootprintIndex {
-    |inst|::find_operand_footprint(instruction, operand_pool, operand)
+) -> |instructions|::OptFootprintIndex {
+    |instructions|::find_operand_footprint(instruction, operand_pool, operand)
 }
 
 // 4. program.omg

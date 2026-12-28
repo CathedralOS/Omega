@@ -4,16 +4,16 @@
 // rejection, byte/allocation/element/depth limits, UTF-8/bool8/duration/nonzero
 // validation, canonical renumbering, generation remapping, and multi-frame budgets.
 
-use limits.omg as lim;
+use limits.omg;
 use record_storage.omg as entrypoints;
-use writer.omg as wr;
-use reader.omg as rd;
+use writer.omg;
+use reader.omg;
 use values.omg as val;
 
 public data RecordTestBufs {
     buf: [u8; 512];
-    writer: |wr|::RecordWriter;
-    reader: |rd|::RecordReader;
+    writer: |writer|::RecordWriter;
+    reader: |reader|::RecordReader;
 }
 
 public trait RecordStorageTests {
@@ -28,8 +28,8 @@ public data RecordTestFn = machine(bufs: @mutable RecordTestBufs) crashes? Trap;
 public machine with_record_test_bufs<const Test: RecordTestFn>()
     crashes? Trap
 {
-    mutable bufs: RecordTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: RecordTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -58,67 +58,67 @@ public machine test_primitives_utf8_and_limits_roundtrip(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
-    |wr|::rw_init(@mutable bufs.writer, limits);
+    let limits: |limits|::RecordLimits = |limits|::record_limits_default();
+    |writer|::rw_init(@mutable bufs.writer, limits);
 
     let message: [u8; 11] = "declaration";
-    require_true(|wr|::rw_write_u16(@mutable bufs.writer, @mutable bufs.buf[..], 65535u16).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_i64(@mutable bufs.writer, @mutable bufs.buf[..], -1234567i64).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_bool(@mutable bufs.writer, @mutable bufs.buf[..], true).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @message[..]).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_duration(@mutable bufs.writer, @mutable bufs.buf[..], 9u64, 500000000u32).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_nonzero_u64(@mutable bufs.writer, @mutable bufs.buf[..], 42u64).code == |lim|::REC_OK);
+    require_true(|writer|::rw_write_u16(@mutable bufs.writer, @mutable bufs.buf[..], 65535u16).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_i64(@mutable bufs.writer, @mutable bufs.buf[..], -1234567i64).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_bool(@mutable bufs.writer, @mutable bufs.buf[..], true).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @message[..]).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_duration(@mutable bufs.writer, @mutable bufs.buf[..], 9u64, 500000000u32).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_nonzero_u64(@mutable bufs.writer, @mutable bufs.buf[..], 42u64).code == |limits|::REC_OK);
 
     let written: u64 = bufs.writer.pos;
     require_true(written == 43);
 
-    require_true(|rd|::rr_init(@mutable bufs.reader, written, limits).code == |lim|::REC_OK);
-    let r16: |rd|::ReadU16Res = |rd|::rr_read_u16(@mutable bufs.reader, @bufs.buf[0..43]);
-    let ri64: |rd|::ReadI64Res = |rd|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..43]);
-    let rb: |rd|::ReadBoolRes = |rd|::rr_read_bool(@mutable bufs.reader, @bufs.buf[0..43]);
-    let rs: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..43]);
-    let rdur: |rd|::ReadDurationRes = |rd|::rr_read_duration(@mutable bufs.reader, @bufs.buf[0..43]);
-    let rnz: |rd|::ReadU64Res = |rd|::rr_read_nonzero_u64(@mutable bufs.reader, @bufs.buf[0..43]);
+    require_true(|reader|::rr_init(@mutable bufs.reader, written, limits).code == |limits|::REC_OK);
+    let r16: |reader|::ReadU16Res = |reader|::rr_read_u16(@mutable bufs.reader, @bufs.buf[0..43]);
+    let ri64: |reader|::ReadI64Res = |reader|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rb: |reader|::ReadBoolRes = |reader|::rr_read_bool(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rs: |reader|::TakeResult = |reader|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rdur: |reader|::ReadDurationRes = |reader|::rr_read_duration(@mutable bufs.reader, @bufs.buf[0..43]);
+    let rnz: |reader|::ReadU64Res = |reader|::rr_read_nonzero_u64(@mutable bufs.reader, @bufs.buf[0..43]);
 
-    require_true(r16.status.code == |lim|::REC_OK && r16.value == 65535u16);
-    require_true(ri64.status.code == |lim|::REC_OK && ri64.value == -1234567i64);
-    require_true(rb.status.code == |lim|::REC_OK && rb.value);
-    require_true(rs.status.code == |lim|::REC_OK && rs.end >= rs.start && rs.end - rs.start == 11);
-    require_true(rdur.status.code == |lim|::REC_OK && rdur.secs == 9u64 && rdur.nanos == 500000000u32);
-    require_true(rnz.status.code == |lim|::REC_OK && rnz.value == 42u64);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..43]).code == |lim|::REC_OK);
+    require_true(r16.status.code == |limits|::REC_OK && r16.value == 65535u16);
+    require_true(ri64.status.code == |limits|::REC_OK && ri64.value == -1234567i64);
+    require_true(rb.status.code == |limits|::REC_OK && rb.value);
+    require_true(rs.status.code == |limits|::REC_OK && rs.end >= rs.start && rs.end - rs.start == 11);
+    require_true(rdur.status.code == |limits|::REC_OK && rdur.secs == 9u64 && rdur.nanos == 500000000u32);
+    require_true(rnz.status.code == |limits|::REC_OK && rnz.value == 42u64);
+    require_true(|reader|::rr_finish(@bufs.reader, @bufs.buf[0..43]).code == |limits|::REC_OK);
 
     // Trailing byte must be rejected.
     bufs.buf[43] = 0u8;
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..44]).code == |lim|::REC_ERR_TRAILING);
+    require_true(|reader|::rr_finish(@bufs.reader, @bufs.buf[0..44]).code == |limits|::REC_ERR_TRAILING);
 
     // Shared layout calculation for `[usize; 2]` + u64 (8B, align 8) = 24B, and 10B align 32 = 64B.
-    let lay: |lim|::OptSize = |lim|::shared_allocation_bytes(8u64, 8u64);
+    let lay: |limits|::OptSize = |limits|::shared_allocation_bytes(8u64, 8u64);
     require_true(lay.some && lay.value == 24u64);
-    let lay32: |lim|::OptSize = |lim|::shared_allocation_bytes(10u64, 32u64);
+    let lay32: |limits|::OptSize = |limits|::shared_allocation_bytes(10u64, 32u64);
     require_true(lay32.some && lay32.value == 64u64);
-    let lay_bad: |lim|::OptSize = |lim|::shared_allocation_bytes(8u64, 3u64);
+    let lay_bad: |limits|::OptSize = |limits|::shared_allocation_bytes(8u64, 3u64);
     require_true(!lay_bad.some);
 
     // Empty string, multibyte UTF-8 ("é"), i64::MIN, and 2-byte varint boundary round-trip.
     let empty_s: [u8; 0] = [];
     let utf8_s: [u8; 6] = [97u8, 195u8, 169u8, 226u8, 130u8, 172u8]; // "aé€"
-    |wr|::rw_init(@mutable bufs.writer, limits);
-    require_true(|wr|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @empty_s[..]).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @utf8_s[..]).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_i64(@mutable bufs.writer, @mutable bufs.buf[..], -9223372036854775808i64).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16383u64).code == |lim|::REC_OK);
+    |writer|::rw_init(@mutable bufs.writer, limits);
+    require_true(|writer|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @empty_s[..]).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @utf8_s[..]).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_i64(@mutable bufs.writer, @mutable bufs.buf[..], -9223372036854775808i64).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16383u64).code == |limits|::REC_OK);
     require_true(bufs.writer.pos == 18u64);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 18u64, limits).code == |lim|::REC_OK);
-    let rs0: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..18]);
-    let rs1: |rd|::TakeResult = |rd|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..18]);
-    let rmin: |rd|::ReadI64Res = |rd|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..18]);
-    let rv2: |rd|::ReadU64Res = |rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[0..18]);
-    require_true(rs0.status.code == |lim|::REC_OK && rs0.start == rs0.end);
-    require_true(rs1.status.code == |lim|::REC_OK && rs1.end >= rs1.start && rs1.end - rs1.start == 6u64);
-    require_true(rmin.status.code == |lim|::REC_OK && rmin.value == -9223372036854775808i64);
-    require_true(rv2.status.code == |lim|::REC_OK && rv2.value == 16383u64);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..18]).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 18u64, limits).code == |limits|::REC_OK);
+    let rs0: |reader|::TakeResult = |reader|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..18]);
+    let rs1: |reader|::TakeResult = |reader|::rr_read_str(@mutable bufs.reader, @bufs.buf[0..18]);
+    let rmin: |reader|::ReadI64Res = |reader|::rr_read_i64(@mutable bufs.reader, @bufs.buf[0..18]);
+    let rv2: |reader|::ReadU64Res = |reader|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[0..18]);
+    require_true(rs0.status.code == |limits|::REC_OK && rs0.start == rs0.end);
+    require_true(rs1.status.code == |limits|::REC_OK && rs1.end >= rs1.start && rs1.end - rs1.start == 6u64);
+    require_true(rmin.status.code == |limits|::REC_OK && rmin.value == -9223372036854775808i64);
+    require_true(rv2.status.code == |limits|::REC_OK && rv2.value == 16383u64);
+    require_true(|reader|::rr_finish(@bufs.reader, @bufs.buf[0..18]).code == |limits|::REC_OK);
 }
 
 public machine test_shared_identity_external_and_cycle_rejection(
@@ -127,46 +127,46 @@ public machine test_shared_identity_external_and_cycle_rejection(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
+    let limits: |limits|::RecordLimits = |limits|::record_limits_default();
     let ext_type: u64 = 100u64;
-    let ext_ptr: u64 = 0x1000u64;
-    let other_ptr: u64 = 0x2000u64;
+    let external_pointer: u64 = 0x1000u64;
+    let other_pointer: u64 = 0x2000u64;
 
     // External value gets identity 1 (`first == false`); second allocation of same type fails closed.
-    mutable wh: |wr|::RecordWriterHeader;
-    mutable keys: [|wr|::SharedKeyEntry; 8];
-    require_true(|wr|::rw_init_beside_slice(@mutable wh, @mutable keys[..], limits, ext_type, ext_ptr).code == |lim|::REC_OK);
-    let id1: |wr|::SharedIdentityResult = |wr|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], ext_type, ext_ptr, 0u64);
-    require_true(id1.status.code == |lim|::REC_OK && id1.identity == 1 && !id1.first);
+    mutable wh: |writer|::RecordWriterHeader;
+    mutable keys: [|writer|::SharedKeyEntry; 8];
+    require_true(|writer|::rw_init_beside_slice(@mutable wh, @mutable keys[..], limits, ext_type, external_pointer).code == |limits|::REC_OK);
+    let id1: |writer|::SharedIdentityResult = |writer|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], ext_type, external_pointer, 0u64);
+    require_true(id1.status.code == |limits|::REC_OK && id1.identity == 1 && !id1.first);
 
-    let stray: |wr|::SharedIdentityResult = |wr|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], ext_type, other_ptr, 0u64);
-    require_true(stray.status.code == |lim|::REC_ERR_EXTERNAL_SECOND);
+    let stray: |writer|::SharedIdentityResult = |writer|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], ext_type, other_pointer, 0u64);
+    require_true(stray.status.code == |limits|::REC_ERR_EXTERNAL_SECOND);
 
     // Non-external shared object: first visit assigns 2 (`first == true`), second returns 2 (`first == false`).
     let payload_type: u64 = 200u64;
-    let s_first: |wr|::SharedIdentityResult = |wr|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], payload_type, 0x3000u64, 0u64);
-    let s_second: |wr|::SharedIdentityResult = |wr|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], payload_type, 0x3000u64, 0u64);
-    require_true(s_first.status.code == |lim|::REC_OK && s_first.identity == 2 && s_first.first);
-    require_true(s_second.status.code == |lim|::REC_OK && s_second.identity == 2 && !s_second.first);
+    let s_first: |writer|::SharedIdentityResult = |writer|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], payload_type, 0x3000u64, 0u64);
+    let s_second: |writer|::SharedIdentityResult = |writer|::rw_shared_identity_slice(@mutable wh, @mutable keys[..], payload_type, 0x3000u64, 0u64);
+    require_true(s_first.status.code == |limits|::REC_OK && s_first.identity == 2 && s_first.first);
+    require_true(s_second.status.code == |limits|::REC_OK && s_second.identity == 2 && !s_second.first);
 
     // Reader beside: slot 1 already filled; forward/cyclic/wrong-type lookups rejected.
-    mutable rh: |rd|::RecordReaderHeader;
-    mutable slots: [|rd|::SharedSlot; 8];
-    require_true(|rd|::rr_init_beside_slice(@mutable rh, @mutable slots[..], 0u64, limits, ext_type, 777u64).code == |lim|::REC_OK);
-    let r_ext: |rd|::ReadU64Res = |rd|::rr_shared_slice(@rh, @slots[..], 1u64, ext_type);
-    require_true(r_ext.status.code == |lim|::REC_OK && r_ext.value == 777u64);
-    require_true(|rd|::rr_shared_slice(@rh, @slots[..], 1u64, payload_type).status.code == |lim|::REC_ERR_SHARED_MISSING);
+    mutable rh: |reader|::RecordReaderHeader;
+    mutable slots: [|reader|::SharedSlot; 8];
+    require_true(|reader|::rr_init_beside_slice(@mutable rh, @mutable slots[..], 0u64, limits, ext_type, 777u64).code == |limits|::REC_OK);
+    let r_ext: |reader|::ReadU64Res = |reader|::rr_shared_slice(@rh, @slots[..], 1u64, ext_type);
+    require_true(r_ext.status.code == |limits|::REC_OK && r_ext.value == 777u64);
+    require_true(|reader|::rr_shared_slice(@rh, @slots[..], 1u64, payload_type).status.code == |limits|::REC_ERR_SHARED_MISSING);
 
     // Reserve slot 2: reading slot 2 before finish is cyclic -> rejected!
-    require_true(|rd|::rr_begin_shared_slice(@mutable rh, @mutable slots[..], 2u64).code == |lim|::REC_OK);
-    require_true(|rd|::rr_shared_slice(@rh, @slots[..], 2u64, payload_type).status.code == |lim|::REC_ERR_SHARED_MISSING);
+    require_true(|reader|::rr_begin_shared_slice(@mutable rh, @mutable slots[..], 2u64).code == |limits|::REC_OK);
+    require_true(|reader|::rr_shared_slice(@rh, @slots[..], 2u64, payload_type).status.code == |limits|::REC_ERR_SHARED_MISSING);
     // Out-of-order reservation (slot 4) rejected.
-    require_true(|rd|::rr_begin_shared_slice(@mutable rh, @mutable slots[..], 4u64).code == |lim|::REC_ERR_SHARED_ORDER);
+    require_true(|reader|::rr_begin_shared_slice(@mutable rh, @mutable slots[..], 4u64).code == |limits|::REC_ERR_SHARED_ORDER);
     // Finish slot 2 -> readable, double finish rejected.
-    require_true(|rd|::rr_finish_shared_slice(@mutable rh, @mutable slots[..], 2u64, payload_type, 999u64, 32u64).code == |lim|::REC_OK);
-    let r2: |rd|::ReadU64Res = |rd|::rr_shared_slice(@rh, @slots[..], 2u64, payload_type);
-    require_true(r2.status.code == |lim|::REC_OK && r2.value == 999u64);
-    require_true(|rd|::rr_finish_shared_slice(@mutable rh, @mutable slots[..], 2u64, payload_type, 999u64, 32u64).code == |lim|::REC_ERR_SHARED_DUPLICATE);
+    require_true(|reader|::rr_finish_shared_slice(@mutable rh, @mutable slots[..], 2u64, payload_type, 999u64, 32u64).code == |limits|::REC_OK);
+    let r2: |reader|::ReadU64Res = |reader|::rr_shared_slice(@rh, @slots[..], 2u64, payload_type);
+    require_true(r2.status.code == |limits|::REC_OK && r2.value == 999u64);
+    require_true(|reader|::rr_finish_shared_slice(@mutable rh, @mutable slots[..], 2u64, payload_type, 999u64, 32u64).code == |limits|::REC_ERR_SHARED_DUPLICATE);
 }
 
 public machine test_malformed_inputs_and_budgets_rejected(
@@ -175,79 +175,79 @@ public machine test_malformed_inputs_and_budgets_rejected(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
+    let limits: |limits|::RecordLimits = |limits|::record_limits_default();
 
     // Allocation abuse: u64::MAX sequence length rejected.
-    let huge_seq: [u8; 10] = [
+    let huge_sequence: [u8; 10] = [
         255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 1u8
     ];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 10, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_sequence(@mutable bufs.reader, @huge_seq[..], 8u64).status.code == |lim|::REC_ERR_ELEM_LIMIT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 10, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_sequence(@mutable bufs.reader, @huge_sequence[..], 8u64).status.code == |limits|::REC_ERR_ELEM_LIMIT);
 
     // Invalid boolean byte 2 rejected.
     let bad_bool: [u8; 1] = [2u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 1, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_bool(@mutable bufs.reader, @bad_bool[..]).status.code == |lim|::REC_ERR_INVALID_BOOL);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 1, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_bool(@mutable bufs.reader, @bad_bool[..]).status.code == |limits|::REC_ERR_INVALID_BOOL);
 
     // Invalid UTF-8 (surrogate 0xED 0xA0 0x80 and lone continuation 0x80) rejected.
     let bad_utf8: [u8; 4] = [3u8, 237u8, 160u8, 128u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 4, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_str(@mutable bufs.reader, @bad_utf8[..]).status.code == |lim|::REC_ERR_INVALID_UTF8);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 4, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_str(@mutable bufs.reader, @bad_utf8[..]).status.code == |limits|::REC_ERR_INVALID_UTF8);
 
     // Invalid duration nanos (1_000_000_000) and zero nonzero_u64 rejected.
     let bad_dur: [u8; 12] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 202u8, 154u8, 59u8
     ];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 12, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_duration(@mutable bufs.reader, @bad_dur[..]).status.code == |lim|::REC_ERR_INVALID_DURATION);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 12, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_duration(@mutable bufs.reader, @bad_dur[..]).status.code == |limits|::REC_ERR_INVALID_DURATION);
 
     let zero_u64: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 8, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_nonzero_u64(@mutable bufs.reader, @zero_u64[..]).status.code == |lim|::REC_ERR_ZERO_NONZERO);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 8, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_nonzero_u64(@mutable bufs.reader, @zero_u64[..]).status.code == |limits|::REC_ERR_ZERO_NONZERO);
 
     // Tight byte and depth limits enforced.
-    let tight: |lim|::RecordLimits = |lim|::RecordLimits { bytes: 4u64, allocation: 16u64, elements: 2u64, depth: 1u64 };
-    |wr|::rw_init(@mutable bufs.writer, tight);
-    require_true(|wr|::rw_enter_record(@mutable bufs.writer).code == |lim|::REC_OK);
-    require_true(|wr|::rw_enter_record(@mutable bufs.writer).code == |lim|::REC_ERR_DEPTH_LIMIT);
-    |wr|::rw_leave_record(@mutable bufs.writer);
-    require_true(|wr|::rw_write_u64(@mutable bufs.writer, @mutable bufs.buf[..], 1u64).code == |lim|::REC_ERR_BYTE_LIMIT);
+    let tight: |limits|::RecordLimits = |limits|::RecordLimits { bytes: 4u64, allocation: 16u64, elements: 2u64, depth: 1u64 };
+    |writer|::rw_init(@mutable bufs.writer, tight);
+    require_true(|writer|::rw_enter_record(@mutable bufs.writer).code == |limits|::REC_OK);
+    require_true(|writer|::rw_enter_record(@mutable bufs.writer).code == |limits|::REC_ERR_DEPTH_LIMIT);
+    |writer|::rw_leave_record(@mutable bufs.writer);
+    require_true(|writer|::rw_write_u64(@mutable bufs.writer, @mutable bufs.buf[..], 1u64).code == |limits|::REC_ERR_BYTE_LIMIT);
 
     // Reader budget atomicity: allocation failure must NOT debit remaining_elements.
-    let alloc_tight: |lim|::RecordLimits = |lim|::RecordLimits { bytes: 64u64, allocation: 4u64, elements: 10u64, depth: 8u64 };
-    let seq_10: [u8; 1] = [10u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 1u64, alloc_tight).code == |lim|::REC_OK);
-    require_true(|rd|::rr_sequence(@mutable bufs.reader, @seq_10[..], 1u64).status.code == |lim|::REC_ERR_ALLOC_LIMIT);
+    let allocation_tight: |limits|::RecordLimits = |limits|::RecordLimits { bytes: 64u64, allocation: 4u64, elements: 10u64, depth: 8u64 };
+    let sequence_10: [u8; 1] = [10u8];
+    require_true(|reader|::rr_init(@mutable bufs.reader, 1u64, allocation_tight).code == |limits|::REC_OK);
+    require_true(|reader|::rr_sequence(@mutable bufs.reader, @sequence_10[..], 1u64).status.code == |limits|::REC_ERR_ALLOC_LIMIT);
     require_true(bufs.reader.remaining_elements == 10u64 && bufs.reader.remaining_allocation == 4u64);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 1u64, alloc_tight).code == |lim|::REC_OK);
-    require_true(|rd|::rr_sequence(@mutable bufs.reader, @seq_10[..], 4u64).status.code == |lim|::REC_ERR_ALLOC_LIMIT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 1u64, allocation_tight).code == |limits|::REC_OK);
+    require_true(|reader|::rr_sequence(@mutable bufs.reader, @sequence_10[..], 4u64).status.code == |limits|::REC_ERR_ALLOC_LIMIT);
     require_true(bufs.reader.remaining_elements == 10u64 && bufs.reader.remaining_allocation == 4u64);
-    mutable alloc_hdr: |rd|::RecordReaderHeader;
-    mutable alloc_slots: [|rd|::SharedSlot; 4];
-    require_true(|rd|::rr_init_header(@mutable alloc_hdr, 1u64, alloc_tight).code == |lim|::REC_OK);
-    require_true(|rd|::rr_begin_shared_slice(@mutable alloc_hdr, @mutable alloc_slots[..], 1u64).code == |lim|::REC_ERR_ALLOC_LIMIT);
-    require_true(alloc_hdr.remaining_elements == 10u64 && alloc_hdr.shared_count == 0u64);
+    mutable allocation_header: |reader|::RecordReaderHeader;
+    mutable allocation_slots: [|reader|::SharedSlot; 4];
+    require_true(|reader|::rr_init_header(@mutable allocation_header, 1u64, allocation_tight).code == |limits|::REC_OK);
+    require_true(|reader|::rr_begin_shared_slice(@mutable allocation_header, @mutable allocation_slots[..], 1u64).code == |limits|::REC_ERR_ALLOC_LIMIT);
+    require_true(allocation_header.remaining_elements == 10u64 && allocation_header.shared_count == 0u64);
 
     // Writer atomicity: byte-limit / buffer-cap failures must NOT advance pos, overwrite buf, or debit remaining_elements.
-    let wr_tight: |lim|::RecordLimits = |lim|::RecordLimits { bytes: 4u64, allocation: 64u64, elements: 10u64, depth: 8u64 };
-    |wr|::rw_init(@mutable bufs.writer, wr_tight);
+    let wr_tight: |limits|::RecordLimits = |limits|::RecordLimits { bytes: 4u64, allocation: 64u64, elements: 10u64, depth: 8u64 };
+    |writer|::rw_init(@mutable bufs.writer, wr_tight);
     bufs.buf[0u64] = 0xAAu8;
-    require_true(|wr|::rw_fixed_u64_sequence(@mutable bufs.writer, @mutable bufs.buf[..], 3u64).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|writer|::rw_fixed_u64_sequence(@mutable bufs.writer, @mutable bufs.buf[..], 3u64).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xAAu8);
     let long_str: [u8; 5] = "hello";
-    require_true(|wr|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @long_str[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|writer|::rw_write_str(@mutable bufs.writer, @mutable bufs.buf[..], @long_str[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xAAu8);
-    require_true(|wr|::rw_write_fixed_u64_str(@mutable bufs.writer, @mutable bufs.buf[..], @long_str[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|writer|::rw_write_fixed_u64_str(@mutable bufs.writer, @mutable bufs.buf[..], @long_str[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xAAu8);
-    let dur_tight: |lim|::RecordLimits = |lim|::RecordLimits {
+    let dur_tight: |limits|::RecordLimits = |limits|::RecordLimits {
         bytes: 10u64,
         allocation: 64u64,
         elements: 10u64,
         depth: 8u64
     };
-    |wr|::rw_init(@mutable bufs.writer, dur_tight);
+    |writer|::rw_init(@mutable bufs.writer, dur_tight);
     bufs.buf[0u64] = 0xBBu8;
-    require_true(|wr|::rw_write_duration(@mutable bufs.writer, @mutable bufs.buf[..], 1u64, 2u32).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|writer|::rw_write_duration(@mutable bufs.writer, @mutable bufs.buf[..], 1u64, 2u32).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.buf[0u64] == 0xBBu8);
 }
 
@@ -257,34 +257,42 @@ public machine test_renumbering_generations_and_shared_budget(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
-    |wr|::rw_init(@mutable bufs.writer, limits);
+    let limits: |limits|::RecordLimits = |limits|::record_limits_default();
+    |writer|::rw_init(@mutable bufs.writer, limits);
 
     // Canonical renumbering maps slots 0->2, 1->0, 2->1 and refuses slot 3.
-    mutable wh: |wr|::RecordWriterHeader;
-    |wr|::rw_init_header(@mutable wh, limits);
-    mutable renum_buf: [u32; 8];
+    mutable wh: |writer|::RecordWriterHeader;
+    |writer|::rw_init_header(@mutable wh, limits);
+    mutable renum_buffer: [u32; 8];
     let map: [u32; 3] = [2u32, 0u32, 1u32];
-    require_true(|wr|::rw_install_renumbering_slice(@mutable wh, @mutable renum_buf[..], 55u64, 1u64, @map[..]).code == |lim|::REC_OK);
-    let m0: |wr|::RenumberResult = |wr|::rw_renumbered_slice(@wh, @renum_buf[..], 55u64, 0u64);
-    let m1: |wr|::RenumberResult = |wr|::rw_renumbered_slice(@wh, @renum_buf[..], 55u64, 1u64);
-    let m_oob: |wr|::RenumberResult = |wr|::rw_renumbered_slice(@wh, @renum_buf[..], 55u64, 3u64);
-    let m_other: |wr|::RenumberResult = |wr|::rw_renumbered_slice(@wh, @renum_buf[..], 99u64, 7u64);
-    require_true(m0.status.code == |lim|::REC_OK && m0.mapped == 2);
-    require_true(m1.status.code == |lim|::REC_OK && m1.mapped == 0);
-    require_true(m_oob.status.code == |lim|::REC_ERR_RENUMBER_OOB);
-    require_true(m_other.status.code == |lim|::REC_OK && m_other.mapped == 7);
+    require_true(|writer|::rw_install_renumbering_slice(@mutable wh, @mutable renum_buffer[..], 55u64, 1u64, @map[..]).code == |limits|::REC_OK);
+    let m0: |writer|::RenumberResult = |writer|::rw_renumbered_slice(@wh, @renum_buffer[..], 55u64, 0u64);
+    let m1: |writer|::RenumberResult = |writer|::rw_renumbered_slice(@wh, @renum_buffer[..], 55u64, 1u64);
+    let m_oob: |writer|::RenumberResult = |writer|::rw_renumbered_slice(@wh, @renum_buffer[..], 55u64, 3u64);
+    let m_other: |writer|::RenumberResult = |writer|::rw_renumbered_slice(@wh, @renum_buffer[..], 99u64, 7u64);
+    require_true(m0.status.code == |limits|::REC_OK && m0.mapped == 2);
+    require_true(m1.status.code == |limits|::REC_OK && m1.mapped == 0);
+    require_true(m_oob.status.code == |limits|::REC_ERR_RENUMBER_OOB);
+    require_true(m_other.status.code == |limits|::REC_OK && m_other.mapped == 7);
 
     // Generation remapping: explicit empty domain refuses missing, out-of-order sorted lookups, idempotence, and conflict refusal.
-    mutable rh: |rd|::RecordReaderHeader;
+    mutable rh: |reader|::RecordReaderHeader;
     mutable gen_domains: [u64; 8];
-    mutable gen_entries: [|rd|::GenRemapEntry; 8];
-    require_true(|rd|::rr_init_header(@mutable rh, 0u64, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_remap_generations_slice(@mutable rh, @mutable gen_domains[..], 30u64).code == |lim|::REC_OK);
-    require_true(|rd|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 30u64, 1u32).status.code == |lim|::REC_ERR_GEN_MISSING);
+    mutable gen_entries: [|reader|::GenRemapEntry; 8];
+    require_true(|reader|::rr_init_header(@mutable rh, 0u64, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_remap_generations_slice(@mutable rh, @mutable gen_domains[..], 30u64).code == |limits|::REC_OK);
+    require_true(|reader|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 30u64, 1u32).status.code == |limits|::REC_ERR_GEN_MISSING);
 
-    let g30: |rd|::ReadU32Res = |rd|::rr_define_generation_slice(@mutable rh, @mutable gen_domains[..], @mutable gen_entries[..], 10u64, 30u32, 300u32, 0x30u64);
-    let g1: |rd|::ReadU32Res = |rd|::rr_define_generation_slice(
+    let g30: |reader|::ReadU32Res = |reader|::rr_define_generation_slice(
+        @mutable rh,
+        @mutable gen_domains[..],
+        @mutable gen_entries[..],
+        10u64,
+        30u32,
+        300u32,
+        0x30u64
+    );
+    let g1: |reader|::ReadU32Res = |reader|::rr_define_generation_slice(
         @mutable rh,
         @mutable gen_domains[..],
         @mutable gen_entries[..],
@@ -293,8 +301,16 @@ public machine test_renumbering_generations_and_shared_budget(
         100u32,
         0xaaaa_bbbbu64
     );
-    let g15: |rd|::ReadU32Res = |rd|::rr_define_generation_slice(@mutable rh, @mutable gen_domains[..], @mutable gen_entries[..], 10u64, 15u32, 150u32, 0x15u64);
-    let g1_again: |rd|::ReadU32Res = |rd|::rr_define_generation_slice(
+    let g15: |reader|::ReadU32Res = |reader|::rr_define_generation_slice(
+        @mutable rh,
+        @mutable gen_domains[..],
+        @mutable gen_entries[..],
+        10u64,
+        15u32,
+        150u32,
+        0x15u64
+    );
+    let g1_again: |reader|::ReadU32Res = |reader|::rr_define_generation_slice(
         @mutable rh,
         @mutable gen_domains[..],
         @mutable gen_entries[..],
@@ -303,7 +319,7 @@ public machine test_renumbering_generations_and_shared_budget(
         200u32,
         0xaaaa_bbbbu64
     );
-    let g1_conflict: |rd|::ReadU32Res = |rd|::rr_define_generation_slice(
+    let g1_conflict: |reader|::ReadU32Res = |reader|::rr_define_generation_slice(
         @mutable rh,
         @mutable gen_domains[..],
         @mutable gen_entries[..],
@@ -312,61 +328,61 @@ public machine test_renumbering_generations_and_shared_budget(
         200u32,
         0xcccc_ddddu64
     );
-    let g_lookup: |rd|::ReadU32Res = |rd|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 5u32);
-    let g_lookup15: |rd|::ReadU32Res = |rd|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 15u32);
-    let g_lookup30: |rd|::ReadU32Res = |rd|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 30u32);
-    let g_missing: |rd|::ReadU32Res = |rd|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 6u32);
-    let g_unmapped_dom: |rd|::ReadU32Res = |rd|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 20u64, 9u32);
-    require_true(g30.status.code == |lim|::REC_OK && g30.value == 300u32);
-    require_true(g1.status.code == |lim|::REC_OK && g1.value == 100u32);
-    require_true(g15.status.code == |lim|::REC_OK && g15.value == 150u32);
-    require_true(g1_again.status.code == |lim|::REC_OK && g1_again.value == 100u32);
-    require_true(g1_conflict.status.code == |lim|::REC_ERR_GEN_CONFLICT);
-    require_true(g_lookup.status.code == |lim|::REC_OK && g_lookup.value == 100u32);
-    require_true(g_lookup15.status.code == |lim|::REC_OK && g_lookup15.value == 150u32);
-    require_true(g_lookup30.status.code == |lim|::REC_OK && g_lookup30.value == 300u32);
-    require_true(g_missing.status.code == |lim|::REC_ERR_GEN_MISSING);
-    require_true(g_unmapped_dom.status.code == |lim|::REC_OK && g_unmapped_dom.value == 9u32);
+    let g_lookup: |reader|::ReadU32Res = |reader|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 5u32);
+    let g_lookup15: |reader|::ReadU32Res = |reader|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 15u32);
+    let g_lookup30: |reader|::ReadU32Res = |reader|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 30u32);
+    let g_missing: |reader|::ReadU32Res = |reader|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 10u64, 6u32);
+    let g_unmapped_dom: |reader|::ReadU32Res = |reader|::rr_generation_slice(@rh, @gen_domains[..], @gen_entries[..], 20u64, 9u32);
+    require_true(g30.status.code == |limits|::REC_OK && g30.value == 300u32);
+    require_true(g1.status.code == |limits|::REC_OK && g1.value == 100u32);
+    require_true(g15.status.code == |limits|::REC_OK && g15.value == 150u32);
+    require_true(g1_again.status.code == |limits|::REC_OK && g1_again.value == 100u32);
+    require_true(g1_conflict.status.code == |limits|::REC_ERR_GEN_CONFLICT);
+    require_true(g_lookup.status.code == |limits|::REC_OK && g_lookup.value == 100u32);
+    require_true(g_lookup15.status.code == |limits|::REC_OK && g_lookup15.value == 150u32);
+    require_true(g_lookup30.status.code == |limits|::REC_OK && g_lookup30.value == 300u32);
+    require_true(g_missing.status.code == |limits|::REC_ERR_GEN_MISSING);
+    require_true(g_unmapped_dom.status.code == |limits|::REC_OK && g_unmapped_dom.value == 9u32);
 
     // Shared multi-frame budget debit (`decode_with_budget`)
-    mutable shared_budget: |lim|::RecordLimits = |lim|::RecordLimits {
+    mutable shared_budget: |limits|::RecordLimits = |limits|::RecordLimits {
         bytes: 64u64,
         allocation: 32u64,
         elements: 10u64,
         depth: 8u64
     };
     let frame: [u8; 1] = [4u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, frame.length, shared_budget).code == |lim|::REC_OK);
-    let seq1: |rd|::ReadU64Res = |rd|::rr_sequence(@mutable bufs.reader, @frame[..], 4u64);
-    require_true(seq1.status.code == |lim|::REC_OK && seq1.value == 4);
-    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, frame.length, shared_budget).code == |limits|::REC_OK);
+    let seq1: |reader|::ReadU64Res = |reader|::rr_sequence(@mutable bufs.reader, @frame[..], 4u64);
+    require_true(seq1.status.code == |limits|::REC_OK && seq1.value == 4);
+    require_true(|reader|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |limits|::REC_OK);
     require_true(shared_budget.allocation == 16u64 && shared_budget.elements == 6u64);
     // Committing another frame that spent against a stale higher snapshot debits monotonically instead of inflating budget.
     let frame_small: [u8; 1] = [1u8];
-    let stale_snapshot: |lim|::RecordLimits = |lim|::RecordLimits {
+    let stale_snapshot: |limits|::RecordLimits = |limits|::RecordLimits {
         bytes: 64u64,
         allocation: 32u64,
         elements: 10u64,
         depth: 8u64
     };
-    require_true(|rd|::rr_init(@mutable bufs.reader, frame_small.length, stale_snapshot).code == |lim|::REC_OK);
-    require_true(|rd|::rr_sequence(@mutable bufs.reader, @frame_small[..], 4u64).status.code == |lim|::REC_OK);
-    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame_small[..], @mutable shared_budget).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, frame_small.length, stale_snapshot).code == |limits|::REC_OK);
+    require_true(|reader|::rr_sequence(@mutable bufs.reader, @frame_small[..], 4u64).status.code == |limits|::REC_OK);
+    require_true(|reader|::rr_commit_budget(@bufs.reader, @frame_small[..], @mutable shared_budget).code == |limits|::REC_OK);
     require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
     // Exceeding remaining shared allocation or elements, or corrupt reader remaining > limits, fails closed atomically.
-    require_true(|rd|::rr_init(@mutable bufs.reader, frame.length, stale_snapshot).code == |lim|::REC_OK);
-    require_true(|rd|::rr_sequence(@mutable bufs.reader, @frame[..], 4u64).status.code == |lim|::REC_OK);
-    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |lim|::REC_ERR_ALLOC_LIMIT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, frame.length, stale_snapshot).code == |limits|::REC_OK);
+    require_true(|reader|::rr_sequence(@mutable bufs.reader, @frame[..], 4u64).status.code == |limits|::REC_OK);
+    require_true(|reader|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |limits|::REC_ERR_ALLOC_LIMIT);
     require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
     let frame_six: [u8; 1] = [6u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, frame_six.length, stale_snapshot).code == |lim|::REC_OK);
-    require_true(|rd|::rr_sequence(@mutable bufs.reader, @frame_six[..], 1u64).status.code == |lim|::REC_OK);
-    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame_six[..], @mutable shared_budget).code == |lim|::REC_ERR_ELEM_LIMIT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, frame_six.length, stale_snapshot).code == |limits|::REC_OK);
+    require_true(|reader|::rr_sequence(@mutable bufs.reader, @frame_six[..], 1u64).status.code == |limits|::REC_OK);
+    require_true(|reader|::rr_commit_budget(@bufs.reader, @frame_six[..], @mutable shared_budget).code == |limits|::REC_ERR_ELEM_LIMIT);
     require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 0u64, shared_budget).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 0u64, shared_budget).code == |limits|::REC_OK);
     bufs.reader.remaining_allocation = 13u64;
     let empty_frame: [u8; 0] = [];
-    require_true(|rd|::rr_commit_budget(@bufs.reader, @empty_frame[..], @mutable shared_budget).code == |lim|::REC_ERR_ALLOC_LIMIT);
+    require_true(|reader|::rr_commit_budget(@bufs.reader, @empty_frame[..], @mutable shared_budget).code == |limits|::REC_ERR_ALLOC_LIMIT);
     require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
 }
 
@@ -376,8 +392,8 @@ public machine test_values_codecs_and_canonical_order(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
-    |wr|::rw_init(@mutable bufs.writer, limits);
+    let limits: |limits|::RecordLimits = |limits|::record_limits_default();
+    |writer|::rw_init(@mutable bufs.writer, limits);
 
     // Unicode scalar, Option, Result, Range, fixed array, and Unix OsString round-trips.
     require_true(|val|::is_unicode_scalar(0x03A9u32));
@@ -386,79 +402,79 @@ public machine test_values_codecs_and_canonical_order(
 
     let fixed4: [u8; 4] = [10u8, 20u8, 30u8, 40u8];
     let unix_path: [u8; 5] = [47u8, 116u8, 109u8, 112u8, 47u8];
-    require_true(|val|::rw_write_char(@mutable bufs.writer, @mutable bufs.buf[..], 0x03A9u32).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_char(@mutable bufs.writer, @mutable bufs.buf[..], 0xD800u32).code == |lim|::REC_ERR_INVALID_TAG);
-    require_true(|val|::rw_write_option_u64(@mutable bufs.writer, @mutable bufs.buf[..], false, 0u64).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_option_u64(@mutable bufs.writer, @mutable bufs.buf[..], true, 999u64).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_result_u64_u32(@mutable bufs.writer, @mutable bufs.buf[..], true, 777u64, 0u32).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_result_u64_u32(@mutable bufs.writer, @mutable bufs.buf[..], false, 0u64, 404u32).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_range_u64(@mutable bufs.writer, @mutable bufs.buf[..], 10u64, 25u64).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_fixed_bytes(@mutable bufs.writer, @mutable bufs.buf[..], @fixed4[..]).code == |lim|::REC_OK);
-    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_OK);
+    require_true(|val|::rw_write_char(@mutable bufs.writer, @mutable bufs.buf[..], 0x03A9u32).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_char(@mutable bufs.writer, @mutable bufs.buf[..], 0xD800u32).code == |limits|::REC_ERR_INVALID_TAG);
+    require_true(|val|::rw_write_option_u64(@mutable bufs.writer, @mutable bufs.buf[..], false, 0u64).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_option_u64(@mutable bufs.writer, @mutable bufs.buf[..], true, 999u64).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_result_u64_u32(@mutable bufs.writer, @mutable bufs.buf[..], true, 777u64, 0u32).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_result_u64_u32(@mutable bufs.writer, @mutable bufs.buf[..], false, 0u64, 404u32).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_range_u64(@mutable bufs.writer, @mutable bufs.buf[..], 10u64, 25u64).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_fixed_bytes(@mutable bufs.writer, @mutable bufs.buf[..], @fixed4[..]).code == |limits|::REC_OK);
+    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |limits|::REC_OK);
 
     let written: u64 = bufs.writer.pos;
     require_true(written == 56u64);
-    require_true(|rd|::rr_init(@mutable bufs.reader, written, limits).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, written, limits).code == |limits|::REC_OK);
 
-    let c_res: |rd|::ReadU32Res = |val|::rr_read_char(@mutable bufs.reader, @bufs.buf[0..56]);
+    let c_res: |reader|::ReadU32Res = |val|::rr_read_char(@mutable bufs.reader, @bufs.buf[0..56]);
     let o_none: |val|::ReadOptionU64Res = |val|::rr_read_option_u64(@mutable bufs.reader, @bufs.buf[0..56]);
     let o_some: |val|::ReadOptionU64Res = |val|::rr_read_option_u64(@mutable bufs.reader, @bufs.buf[0..56]);
-    let r_ok: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..56]);
-    let r_err: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..56]);
+    let decoded_success: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..56]);
+    let decoded_error: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @bufs.buf[0..56]);
     let rng: |val|::ReadRangeU64Res = |val|::rr_read_range_u64(@mutable bufs.reader, @bufs.buf[0..56]);
-    let fx: |rd|::TakeResult = |val|::rr_read_fixed_bytes(@mutable bufs.reader, @bufs.buf[0..56], 4u64);
-    let os: |rd|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..56]);
+    let fx: |reader|::TakeResult = |val|::rr_read_fixed_bytes(@mutable bufs.reader, @bufs.buf[0..56], 4u64);
+    let os: |reader|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..56]);
 
-    require_true(c_res.status.code == |lim|::REC_OK && c_res.value == 0x03A9u32);
-    require_true(o_none.status.code == |lim|::REC_OK && !o_none.some);
-    require_true(o_some.status.code == |lim|::REC_OK && o_some.some && o_some.value == 999u64);
-    require_true(r_ok.status.code == |lim|::REC_OK && r_ok.is_ok && r_ok.ok_value == 777u64);
-    require_true(r_err.status.code == |lim|::REC_OK && !r_err.is_ok && r_err.err_value == 404u32);
-    require_true(rng.status.code == |lim|::REC_OK && rng.start == 10u64 && rng.end == 25u64);
-    require_true(fx.status.code == |lim|::REC_OK && fx.end >= fx.start && fx.end - fx.start == 4u64);
-    require_true(os.status.code == |lim|::REC_OK && os.end >= os.start && os.end - os.start == 5u64);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..56]).code == |lim|::REC_OK);
+    require_true(c_res.status.code == |limits|::REC_OK && c_res.value == 0x03A9u32);
+    require_true(o_none.status.code == |limits|::REC_OK && !o_none.some);
+    require_true(o_some.status.code == |limits|::REC_OK && o_some.some && o_some.value == 999u64);
+    require_true(decoded_success.status.code == |limits|::REC_OK && decoded_success.is_ok && decoded_success.ok_value == 777u64);
+    require_true(decoded_error.status.code == |limits|::REC_OK && !decoded_error.is_ok && decoded_error.err_value == 404u32);
+    require_true(rng.status.code == |limits|::REC_OK && rng.start == 10u64 && rng.end == 25u64);
+    require_true(fx.status.code == |limits|::REC_OK && fx.end >= fx.start && fx.end - fx.start == 4u64);
+    require_true(os.status.code == |limits|::REC_OK && os.end >= os.start && os.end - os.start == 5u64);
+    require_true(|reader|::rr_finish(@bufs.reader, @bufs.buf[0..56]).code == |limits|::REC_OK);
 
     // Truncated Result::Ok and Range::end payloads must zero all output fields on error.
     let trunc_ok_result: [u8; 5] = [0u8, 1u8, 2u8, 3u8, 4u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 5u64, limits).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 5u64, limits).code == |limits|::REC_OK);
     let bad_ok_res: |val|::ReadResultU64U32Res = |val|::rr_read_result_u64_u32(@mutable bufs.reader, @trunc_ok_result[..]);
-    require_true(bad_ok_res.status.code == |lim|::REC_ERR_TRUNCATED && !bad_ok_res.is_ok && bad_ok_res.ok_value == 0u64 && bad_ok_res.err_value == 0u32);
+    require_true(bad_ok_res.status.code == |limits|::REC_ERR_TRUNCATED && !bad_ok_res.is_ok && bad_ok_res.ok_value == 0u64 && bad_ok_res.err_value == 0u32);
     require_true(bufs.reader.remaining_depth == limits.depth);
 
     let trunc_range_end: [u8; 12] = [10u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, 4u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 12u64, limits).code == |lim|::REC_OK);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 12u64, limits).code == |limits|::REC_OK);
     let bad_range_res: |val|::ReadRangeU64Res = |val|::rr_read_range_u64(@mutable bufs.reader, @trunc_range_end[..]);
-    require_true(bad_range_res.status.code == |lim|::REC_ERR_TRUNCATED && bad_range_res.start == 0u64 && bad_range_res.end == 0u64);
+    require_true(bad_range_res.status.code == |limits|::REC_ERR_TRUNCATED && bad_range_res.start == 0u64 && bad_range_res.end == 0u64);
 
     // Reject foreign OsString tag (`1u8`) and enforce symmetric depth framing on write and read.
     let foreign_os: [u8; 2] = [1u8, 0u8];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 2u64, limits).code == |lim|::REC_OK);
-    require_true(|val|::rr_read_unix_os_str(@mutable bufs.reader, @foreign_os[..]).status.code == |lim|::REC_ERR_INVALID_TAG);
-    let zero_depth_limits: |lim|::RecordLimits = |lim|::RecordLimits {
+    require_true(|reader|::rr_init(@mutable bufs.reader, 2u64, limits).code == |limits|::REC_OK);
+    require_true(|val|::rr_read_unix_os_str(@mutable bufs.reader, @foreign_os[..]).status.code == |limits|::REC_ERR_INVALID_TAG);
+    let zero_depth_limits: |limits|::RecordLimits = |limits|::RecordLimits {
         bytes: limits.bytes,
         allocation: limits.allocation,
         elements: limits.elements,
         depth: 0u64
     };
-    |wr|::rw_init(@mutable bufs.writer, zero_depth_limits);
+    |writer|::rw_init(@mutable bufs.writer, zero_depth_limits);
     bufs.buf[0u64] = 0xCCu8;
-    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_ERR_DEPTH_LIMIT);
+    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |limits|::REC_ERR_DEPTH_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.buf[0u64] == 0xCCu8);
-    let one_depth_limits: |lim|::RecordLimits = |lim|::RecordLimits {
+    let one_depth_limits: |limits|::RecordLimits = |limits|::RecordLimits {
         bytes: limits.bytes,
         allocation: limits.allocation,
         elements: limits.elements,
         depth: 1u64
     };
-    |wr|::rw_init(@mutable bufs.writer, one_depth_limits);
-    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_OK);
+    |writer|::rw_init(@mutable bufs.writer, one_depth_limits);
+    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |limits|::REC_OK);
     require_true(bufs.writer.remaining_depth == 1u64 && bufs.writer.pos == 7u64);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 7u64, zero_depth_limits).code == |lim|::REC_OK);
-    require_true(|val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..7]).status.code == |lim|::REC_ERR_DEPTH_LIMIT);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 7u64, one_depth_limits).code == |lim|::REC_OK);
-    let os_one_depth: |rd|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..7]);
-    require_true(os_one_depth.status.code == |lim|::REC_OK && os_one_depth.end >= os_one_depth.start && os_one_depth.end - os_one_depth.start == 5u64);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 7u64, zero_depth_limits).code == |limits|::REC_OK);
+    require_true(|val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..7]).status.code == |limits|::REC_ERR_DEPTH_LIMIT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 7u64, one_depth_limits).code == |limits|::REC_OK);
+    let os_one_depth: |reader|::TakeResult = |val|::rr_read_unix_os_str(@mutable bufs.reader, @bufs.buf[0..7]);
+    require_true(os_one_depth.status.code == |limits|::REC_OK && os_one_depth.end >= os_one_depth.start && os_one_depth.end - os_one_depth.start == 5u64);
     require_true(bufs.reader.remaining_depth == 1u64);
 
     // Canonical key ordering (empty, singleton, multi-key, and duplicate rejection).
@@ -526,56 +542,58 @@ public machine test_values_codecs_and_canonical_order(
     require_true(tied_keyed[0u64].payload_id == 10u64 && tied_keyed[1u64].payload_id == 30u64 && tied_keyed[2u64].payload_id == 20u64);
 
     // Bulk u32, u64, and bool8 slice codecs round-trip and report exact invalid bool8 byte position.
-    let u32_src: [u32; 3] = [10u32, 0x1234_5678u32, 4294967295u32];
-    let u64_src: [u64; 2] = [0x0102_0304_0506_0708u64, 18446744073709551615u64];
-    let bool_src: [bool8; 4] = [true, false, true, true];
-    |wr|::rw_init(@mutable bufs.writer, limits);
-    require_true(|entrypoints|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_src[..]).code == |lim|::REC_OK);
-    require_true(|entrypoints|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_src[..]).code == |lim|::REC_OK);
-    require_true(|entrypoints|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_src[..]).code == |lim|::REC_OK);
+    let u32_source: [u32; 3] = [10u32, 0x1234_5678u32, 4294967295u32];
+    let u64_source: [u64; 2] = [0x0102_0304_0506_0708u64, 18446744073709551615u64];
+    let bool_source: [bool8; 4] = [true, false, true, true];
+    |writer|::rw_init(@mutable bufs.writer, limits);
+    require_true(|entrypoints|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_source[..]).code == |limits|::REC_OK);
+    require_true(|entrypoints|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_source[..]).code == |limits|::REC_OK);
+    require_true(|entrypoints|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_source[..]).code == |limits|::REC_OK);
     require_true(bufs.writer.pos == 35u64);
 
-    mutable u32_dst: [u32; 4];
-    mutable u64_dst: [u64; 4];
-    mutable bool_dst: [bool8; 4];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 35u64, limits).code == |lim|::REC_OK);
-    let r_u32: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u32_dst[..]);
-    let r_u64: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u64_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u64_dst[..]);
-    let r_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable bool_dst[..]);
-    require_true(r_u32.status.code == |lim|::REC_OK && r_u32.count == 3u64 && u32_dst[0u64] == 10u32 && u32_dst[1u64] == 0x1234_5678u32 && u32_dst[2u64] == 4294967295u32);
-    require_true(r_u64.status.code == |lim|::REC_OK && r_u64.count == 2u64 && u64_dst[0u64] == 0x0102_0304_0506_0708u64 && u64_dst[1u64] == 18446744073709551615u64);
-    require_true(r_bool.status.code == |lim|::REC_OK && r_bool.count == 4u64 && bool_dst[0u64] && !bool_dst[1u64] && bool_dst[2u64] && bool_dst[3u64]);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..35]).code == |lim|::REC_OK);
+    mutable u32_destination: [u32; 4];
+    mutable u64_destination: [u64; 4];
+    mutable bool_destination: [bool8; 4];
+    require_true(|reader|::rr_init(@mutable bufs.reader, 35u64, limits).code == |limits|::REC_OK);
+    let r_u32: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u32_destination[..]);
+    let r_u64: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u64_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u64_destination[..]);
+    let r_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable bool_destination[..]);
+    require_true(r_u32.status.code == |limits|::REC_OK && r_u32.count == 3u64 && u32_destination[0u64] == 10u32 && u32_destination[1u64] == 0x1234_5678u32
+        && u32_destination[2u64] == 4294967295u32);
+    require_true(r_u64.status.code == |limits|::REC_OK && r_u64.count == 2u64 && u64_destination[0u64] == 0x0102_0304_0506_0708u64 && u64_destination[1u64] == 18446744073709551615u64);
+    require_true(r_bool.status.code == |limits|::REC_OK && r_bool.count == 4u64 && bool_destination[0u64] && !bool_destination[1u64] && bool_destination[2u64]
+        && bool_destination[3u64]);
+    require_true(|reader|::rr_finish(@bufs.reader, @bufs.buf[0..35]).code == |limits|::REC_OK);
 
     // Reject invalid bool8 byte in bulk bool8 slice at exact 1-based byte offset (4), report zero count,
     // and leave destination `bool_dst` untouched (atomic decode).
-    bool_dst[0u64] = false;
-    bool_dst[1u64] = true;
+    bool_destination[0u64] = false;
+    bool_destination[1u64] = true;
     bufs.buf[33u64] = 2u8;
-    require_true(|rd|::rr_init(@mutable bufs.reader, 5u64, limits).code == |lim|::REC_OK);
-    let bad_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[30..35], @mutable bool_dst[..]);
-    require_true(bad_bool.status.code == |lim|::REC_ERR_INVALID_BOOL && bad_bool.status.position == 4u64 && bad_bool.count == 0u64);
-    require_true(!bool_dst[0u64] && bool_dst[1u64]);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 5u64, limits).code == |limits|::REC_OK);
+    let bad_bool: |val|::ReadSliceLenRes = |entrypoints|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[30..35], @mutable bool_destination[..]);
+    require_true(bad_bool.status.code == |limits|::REC_ERR_INVALID_BOOL && bad_bool.status.position == 4u64 && bad_bool.count == 0u64);
+    require_true(!bool_destination[0u64] && bool_destination[1u64]);
 
     // Compound value writers fail atomically without advancing pos, mutating buf, or debiting remaining_elements.
-    let val_tight: |lim|::RecordLimits = |lim|::RecordLimits { bytes: 3u64, allocation: 64u64, elements: 10u64, depth: 8u64 };
-    |wr|::rw_init(@mutable bufs.writer, val_tight);
+    let value_tight: |limits|::RecordLimits = |limits|::RecordLimits { bytes: 3u64, allocation: 64u64, elements: 10u64, depth: 8u64 };
+    |writer|::rw_init(@mutable bufs.writer, value_tight);
     bufs.buf[0u64] = 0xDDu8;
-    require_true(|val|::rw_write_option_u64(@mutable bufs.writer, @mutable bufs.buf[..], true, 1u64).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|val|::rw_write_option_u64(@mutable bufs.writer, @mutable bufs.buf[..], true, 1u64).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|val|::rw_write_result_u64_u32(@mutable bufs.writer, @mutable bufs.buf[..], false, 0u64, 1u32).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|val|::rw_write_result_u64_u32(@mutable bufs.writer, @mutable bufs.buf[..], false, 0u64, 1u32).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|val|::rw_write_range_u64(@mutable bufs.writer, @mutable bufs.buf[..], 1u64, 2u64).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|val|::rw_write_range_u64(@mutable bufs.writer, @mutable bufs.buf[..], 1u64, 2u64).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|val|::rw_write_fixed_bytes(@mutable bufs.writer, @mutable bufs.buf[..], @fixed4[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|val|::rw_write_fixed_bytes(@mutable bufs.writer, @mutable bufs.buf[..], @fixed4[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|val|::rw_write_unix_os_str(@mutable bufs.writer, @mutable bufs.buf[..], @unix_path[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|entrypoints|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_src[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|entrypoints|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_source[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|entrypoints|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_src[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|entrypoints|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_source[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xDDu8);
-    require_true(|entrypoints|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_src[..]).code == |lim|::REC_ERR_BYTE_LIMIT);
+    require_true(|entrypoints|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_source[..]).code == |limits|::REC_ERR_BYTE_LIMIT);
     require_true(bufs.writer.pos == 0u64 && bufs.writer.remaining_elements == 10u64 && bufs.buf[0u64] == 0xDDu8);
 
     let dup_spans: [|val|::KeyByteSpan; 2] = [
@@ -626,70 +644,76 @@ public machine test_varint_wire_limits(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
-    |wr|::rw_init(@mutable bufs.writer, limits);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 127).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 128).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16383u64).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16384u64).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 4294967296u64).code == |lim|::REC_OK);
-    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 18446744073709551615u64).code == |lim|::REC_OK);
+    let limits: |limits|::RecordLimits = |limits|::record_limits_default();
+    |writer|::rw_init(@mutable bufs.writer, limits);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 127).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 128).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16383u64).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16384u64).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 4294967296u64).code == |limits|::REC_OK);
+    require_true(|writer|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 18446744073709551615u64).code == |limits|::REC_OK);
     require_true(bufs.writer.pos == 23u64 && bufs.buf[0] == 127u8 && bufs.buf[1] == 128u8 && bufs.buf[2] == 1u8 && bufs.buf[22] == 1u8);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 23u64, limits).code == |lim|::REC_OK);
-    let v127: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
-    let v128: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
-    let v16383: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
-    let v16384: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
-    require_true(v127.status.code == |lim|::REC_OK && v127.value == 127u32);
-    require_true(v128.status.code == |lim|::REC_OK && v128.value == 128u32);
-    require_true(v16383.status.code == |lim|::REC_OK && v16383.value == 16383u32);
-    require_true(v16384.status.code == |lim|::REC_OK && v16384.value == 16384u32);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 23u64, limits).code == |limits|::REC_OK);
+    let v127: |reader|::ReadU32Res = |reader|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    let v128: |reader|::ReadU32Res = |reader|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    let v16383: |reader|::ReadU32Res = |reader|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    let v16384: |reader|::ReadU32Res = |reader|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    require_true(v127.status.code == |limits|::REC_OK && v127.value == 127u32);
+    require_true(v128.status.code == |limits|::REC_OK && v128.value == 128u32);
+    require_true(v16383.status.code == |limits|::REC_OK && v16383.value == 16383u32);
+    require_true(v16384.status.code == |limits|::REC_OK && v16384.value == 16384u32);
     // 2^32 overflows `rr_read_var_u32` cleanly.
-    let v_u32_ovf: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
-    require_true(v_u32_ovf.status.code == |lim|::REC_ERR_OVERFLOW);
-    let max: |rd|::ReadU64Res = |rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[0..23]);
-    require_true(max.status.code == |lim|::REC_OK && max.value == 18446744073709551615u64);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..23]).code == |lim|::REC_OK);
+    let v_u32_ovf: |reader|::ReadU32Res = |reader|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    require_true(v_u32_ovf.status.code == |limits|::REC_ERR_OVERFLOW);
+    let max: |reader|::ReadU64Res = |reader|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[0..23]);
+    require_true(max.status.code == |limits|::REC_OK && max.value == 18446744073709551615u64);
+    require_true(|reader|::rr_finish(@bufs.reader, @bufs.buf[0..23]).code == |limits|::REC_OK);
     bufs.buf[22] = 2u8;
-    require_true(|rd|::rr_init(@mutable bufs.reader, 10u64, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..23]).status.code == |lim|::REC_ERR_OVERFLOW);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 9u64, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..22]).status.code == |lim|::REC_ERR_TRUNCATED);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 10u64, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..23]).status.code == |limits|::REC_ERR_OVERFLOW);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 9u64, limits).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..22]).status.code == |limits|::REC_ERR_TRUNCATED);
 
     // Scratch reset preserves installed renumbering and external binding while clearing position, budgets, and non-external shared identities.
     let renum: [u32; 2] = [1u32, 0u32];
-    mutable wh: |wr|::RecordWriterHeader;
-    mutable scratch_keys: [|wr|::SharedKeyEntry; 8];
+    mutable wh: |writer|::RecordWriterHeader;
+    mutable scratch_keys: [|writer|::SharedKeyEntry; 8];
     mutable scratch_renum: [u32; 4];
-    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable scratch_keys[..], limits, 99u64, 700u64).code == |lim|::REC_OK);
+    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable scratch_keys[..], limits, 99u64, 700u64).code == |limits|::REC_OK);
     require_true(!|entrypoints|::rw_header_is_renumbering(@wh));
-    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable scratch_renum[..], 5u64, 11u64, @renum[..]).code == |lim|::REC_OK);
+    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable scratch_renum[..], 5u64, 11u64, @renum[..]).code == |limits|::REC_OK);
     require_true(|entrypoints|::rw_header_is_renumbering(@wh));
-    let before_reset_shared: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 55u64, 800u64, 8u64);
-    require_true(before_reset_shared.status.code == |lim|::REC_OK && before_reset_shared.first && before_reset_shared.identity == 2u64);
+    let before_reset_shared: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(
+        @mutable wh,
+        @mutable scratch_keys[..],
+        55u64,
+        800u64,
+        8u64
+    );
+    require_true(before_reset_shared.status.code == |limits|::REC_OK && before_reset_shared.first && before_reset_shared.identity == 2u64);
     wh.pos = 12u64;
     |entrypoints|::rw_reset_scratch_slice(@mutable wh, @mutable scratch_keys[..]);
     require_true(wh.pos == 0u64 && wh.shared_count == 1u64 && wh.has_external);
     require_true(wh.external_type_tag == 99u64 && wh.external_ptr_id == 700u64);
-    let ext_after_reset: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 99u64, 700u64, 0u64);
-    require_true(ext_after_reset.status.code == |lim|::REC_OK && !ext_after_reset.first && ext_after_reset.identity == 1u64);
-    let ext_second_after_reset: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(
+    let ext_after_reset: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 99u64, 700u64, 0u64);
+    require_true(ext_after_reset.status.code == |limits|::REC_OK && !ext_after_reset.first && ext_after_reset.identity == 1u64);
+    let ext_second_after_reset: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(
         @mutable wh,
         @mutable scratch_keys[..],
         99u64,
         701u64,
         0u64
     );
-    require_true(ext_second_after_reset.status.code == |lim|::REC_ERR_EXTERNAL_SECOND);
-    let fresh_after_reset: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 55u64, 800u64, 8u64);
-    require_true(fresh_after_reset.status.code == |lim|::REC_OK && fresh_after_reset.first && fresh_after_reset.identity == 2u64);
+    require_true(ext_second_after_reset.status.code == |limits|::REC_ERR_EXTERNAL_SECOND);
+    let fresh_after_reset: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 55u64, 800u64, 8u64);
+    require_true(fresh_after_reset.status.code == |limits|::REC_OK && fresh_after_reset.first && fresh_after_reset.identity == 2u64);
     require_true(|entrypoints|::rw_header_is_renumbering(@wh));
     require_true(|entrypoints|::rw_renumbered_slice(@wh, @scratch_renum[..], 5u64, 0u64).mapped == 1u64);
     |entrypoints|::rw_clear_renumbering_header(@mutable wh);
     require_true(!|entrypoints|::rw_header_is_renumbering(@wh));
     require_true(|entrypoints|::rw_renumbered_slice(@wh, @scratch_renum[..], 5u64, 0u64).mapped == 0u64);
-    |wr|::rw_init_header(@mutable wh, limits);
-    require_true(|entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 55u64, 800u64, 8u64).status.code == |lim|::REC_OK);
+    |writer|::rw_init_header(@mutable wh, limits);
+    require_true(|entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable scratch_keys[..], 55u64, 800u64, 8u64).status.code == |limits|::REC_OK);
     |entrypoints|::rw_reset_scratch_slice(@mutable wh, @mutable scratch_keys[..]);
     require_true(wh.pos == 0u64 && wh.shared_count == 0u64 && !wh.has_external);
 }
@@ -700,9 +724,9 @@ public machine test_wired_record_storage_entrypoints(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let lims: |lim|::RecordLimits = |entrypoints|::record_limits_default();
+    let lims: |limits|::RecordLimits = |entrypoints|::record_limits_default();
     |entrypoints|::rw_init(@mutable bufs.writer, lims);
-    let r_ok: |lim|::RecordStatus = |entrypoints|::rr_init(@mutable bufs.reader, 16u64, lims);
+    let r_ok: |limits|::RecordStatus = |entrypoints|::rr_init(@mutable bufs.reader, 16u64, lims);
     require_true(r_ok.code == 0u8);
 
     require_true(|entrypoints|::is_unicode_scalar(65u32));
@@ -715,37 +739,37 @@ public machine test_reader_and_writer_unbounded_slices(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let lims: |lim|::RecordLimits = |lim|::record_limits_default();
+    let lims: |limits|::RecordLimits = |limits|::record_limits_default();
 
     // 1. Reader shared slots beyond RR_MAX_SHARED (64): 80 slots.
-    mutable rh: |rd|::RecordReaderHeader;
-    mutable shared_80: [|rd|::SharedSlot; 80];
-    require_true(|rd|::rr_init_header(@mutable rh, 0u64, lims).code == |lim|::REC_OK);
+    mutable rh: |reader|::RecordReaderHeader;
+    mutable shared_80: [|reader|::SharedSlot; 80];
+    require_true(|reader|::rr_init_header(@mutable rh, 0u64, lims).code == |limits|::REC_OK);
     rh.position = 77u64;
-    require_true(|entrypoints|::rr_init_beside_slice(@mutable rh, @mutable shared_80[0u64..0u64], 16u64, lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rr_init_beside_slice(@mutable rh, @mutable shared_80[0u64..0u64], 16u64, lims, 7u64, 1u64).code == |limits|::REC_ERR_BUFFER_CAP);
     require_true(rh.position == 77u64);
-    require_true(|entrypoints|::rr_init_beside_slice(@mutable rh, @mutable shared_80[..], 16u64, lims, 7u64, 1u64).code == |lim|::REC_OK);
-    require_true(|rd|::rr_init_header(@mutable rh, 16u64, lims).code == |lim|::REC_OK);
+    require_true(|entrypoints|::rr_init_beside_slice(@mutable rh, @mutable shared_80[..], 16u64, lims, 7u64, 1u64).code == |limits|::REC_OK);
+    require_true(|reader|::rr_init_header(@mutable rh, 16u64, lims).code == |limits|::REC_OK);
     register_80_reader_shared(@mutable rh, @mutable shared_80[..], 0u64);
-    let second_value: |rd|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 1u64, 42u64);
-    let r80: |rd|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 80u64, 42u64);
-    require_true(second_value.status.code == |lim|::REC_OK && second_value.value == 1001u64);
-    require_true(r80.status.code == |lim|::REC_OK && r80.value == 1080u64);
+    let second_value: |reader|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 1u64, 42u64);
+    let r80: |reader|::ReadU64Res = |entrypoints|::rr_shared_slice(@rh, @shared_80[..], 80u64, 42u64);
+    require_true(second_value.status.code == |limits|::REC_OK && second_value.value == 1001u64);
+    require_true(r80.status.code == |limits|::REC_OK && r80.value == 1080u64);
     // 81st shared slot exceeds 80-entry slice capacity -> fails closed.
-    require_true(|entrypoints|::rr_begin_shared_slice(@mutable rh, @mutable shared_80[..], 81u64).code == |lim|::REC_ERR_SHARED_ORDER);
+    require_true(|entrypoints|::rr_begin_shared_slice(@mutable rh, @mutable shared_80[..], 81u64).code == |limits|::REC_ERR_SHARED_ORDER);
 
     // 2. Reader generation remapping beyond RR_MAX_DOMAINS (16) and RR_MAX_GENS (64):
     //    20 distinct domains x 4 generations = 80 entries inserted in reverse order.
     mutable domains_20: [u64; 20];
-    mutable gens_80: [|rd|::GenRemapEntry; 80];
+    mutable gens_80: [|reader|::GenRemapEntry; 80];
     register_80_generations(@mutable rh, @mutable domains_20[..], @mutable gens_80[..], 0u64);
     require_true(rh.gen_domain_count == 20u64 && rh.gen_count == 80u64);
-    let g_first: |rd|::ReadU32Res = |entrypoints|::rr_generation_slice(@rh, @domains_20[..], @gens_80[..], 100u64, 0u32);
-    let g_last: |rd|::ReadU32Res = |entrypoints|::rr_generation_slice(@rh, @domains_20[..], @gens_80[..], 119u64, 3u32);
-    require_true(g_first.status.code == |lim|::REC_OK && g_first.value == 5000u32);
-    require_true(g_last.status.code == |lim|::REC_OK && g_last.value == 5079u32);
+    let g_first: |reader|::ReadU32Res = |entrypoints|::rr_generation_slice(@rh, @domains_20[..], @gens_80[..], 100u64, 0u32);
+    let g_last: |reader|::ReadU32Res = |entrypoints|::rr_generation_slice(@rh, @domains_20[..], @gens_80[..], 119u64, 3u32);
+    require_true(g_first.status.code == |limits|::REC_OK && g_first.value == 5000u32);
+    require_true(g_last.status.code == |limits|::REC_OK && g_last.value == 5079u32);
     // Conflicting payload hash on existing generation fails closed with REC_ERR_GEN_CONFLICT.
-    let g_conflict: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(
+    let g_conflict: |reader|::ReadU32Res = |entrypoints|::rr_define_generation_slice(
         @mutable rh,
         @mutable domains_20[..],
         @mutable gens_80[..],
@@ -754,9 +778,9 @@ public machine test_reader_and_writer_unbounded_slices(
         5079u32,
         999999u64
     );
-    require_true(g_conflict.status.code == |lim|::REC_ERR_GEN_CONFLICT);
+    require_true(g_conflict.status.code == |limits|::REC_ERR_GEN_CONFLICT);
     // 81st generation exceeds 80-entry slice -> REC_ERR_ELEM_LIMIT.
-    let g_full: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(
+    let g_full: |reader|::ReadU32Res = |entrypoints|::rr_define_generation_slice(
         @mutable rh,
         @mutable domains_20[..],
         @mutable gens_80[..],
@@ -765,43 +789,43 @@ public machine test_reader_and_writer_unbounded_slices(
         6000u32,
         123u64
     );
-    require_true(g_full.status.code == |lim|::REC_ERR_ELEM_LIMIT);
+    require_true(g_full.status.code == |limits|::REC_ERR_ELEM_LIMIT);
     // 21st domain exceeds 20-domain slice -> REC_ERR_ELEM_LIMIT.
-    require_true(|entrypoints|::rr_remap_generations_slice(@mutable rh, @mutable domains_20[..], 200u64).code == |lim|::REC_ERR_ELEM_LIMIT);
+    require_true(|entrypoints|::rr_remap_generations_slice(@mutable rh, @mutable domains_20[..], 200u64).code == |limits|::REC_ERR_ELEM_LIMIT);
 
     // 3. Writer shared keys beyond RW_MAX_SHARED (64): 80 shared identities.
-    mutable wh: |wr|::RecordWriterHeader;
-    mutable keys_80: [|wr|::SharedKeyEntry; 80];
-    |wr|::rw_init_header(@mutable wh, lims);
+    mutable wh: |writer|::RecordWriterHeader;
+    mutable keys_80: [|writer|::SharedKeyEntry; 80];
+    |writer|::rw_init_header(@mutable wh, lims);
     wh.pos = 88u64;
-    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable keys_80[0u64..0u64], lims, 7u64, 1u64).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable keys_80[0u64..0u64], lims, 7u64, 1u64).code == |limits|::REC_ERR_BUFFER_CAP);
     require_true(wh.pos == 88u64);
-    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable keys_80[..], lims, 7u64, 1u64).code == |lim|::REC_OK);
-    |wr|::rw_init_header(@mutable wh, lims);
+    require_true(|entrypoints|::rw_init_beside_slice(@mutable wh, @mutable keys_80[..], lims, 7u64, 1u64).code == |limits|::REC_OK);
+    |writer|::rw_init_header(@mutable wh, lims);
     register_80_writer_shared(@mutable wh, @mutable keys_80[..], 0u64);
-    let w_dup: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 5079u64, 16u64);
-    require_true(w_dup.status.code == |lim|::REC_OK && !w_dup.first && w_dup.identity == 80u64);
-    let w_full: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 9999u64, 16u64);
-    require_true(w_full.status.code == |lim|::REC_ERR_BUFFER_CAP);
+    let w_dup: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 5079u64, 16u64);
+    require_true(w_dup.status.code == |limits|::REC_OK && !w_dup.first && w_dup.identity == 80u64);
+    let w_full: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(@mutable wh, @mutable keys_80[..], 9u64, 9999u64, 16u64);
+    require_true(w_full.status.code == |limits|::REC_ERR_BUFFER_CAP);
 
     // 4. Writer renumbering table beyond RW_MAX_RENUMBER (256): 300 entries.
-    mutable src_300: [u32; 300];
-    mutable dst_300: [u32; 300];
-    fill_renum_300(@mutable src_300[..], 0u64);
-    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable dst_300[..], 55u64, 1u64, @src_300[..]).code == |lim|::REC_OK);
-    let m0: |wr|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @dst_300[..], 55u64, 0u64);
-    let m299: |wr|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @dst_300[..], 55u64, 299u64);
-    let m300: |wr|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @dst_300[..], 55u64, 300u64);
-    require_true(m0.status.code == |lim|::REC_OK && m0.mapped == 299u64);
-    require_true(m299.status.code == |lim|::REC_OK && m299.mapped == 0u64);
-    require_true(m300.status.code == |lim|::REC_ERR_RENUMBER_OOB);
+    mutable source_300: [u32; 300];
+    mutable destination_300: [u32; 300];
+    fill_renum_300(@mutable source_300[..], 0u64);
+    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable destination_300[..], 55u64, 1u64, @source_300[..]).code == |limits|::REC_OK);
+    let m0: |writer|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @destination_300[..], 55u64, 0u64);
+    let m299: |writer|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @destination_300[..], 55u64, 299u64);
+    let m300: |writer|::RenumberResult = |entrypoints|::rw_renumbered_slice(@wh, @destination_300[..], 55u64, 300u64);
+    require_true(m0.status.code == |limits|::REC_OK && m0.mapped == 299u64);
+    require_true(m299.status.code == |limits|::REC_OK && m299.mapped == 0u64);
+    require_true(m300.status.code == |limits|::REC_ERR_RENUMBER_OOB);
     // Undersized slices (299 < 300 and 256 < 300) fail closed with REC_ERR_BUFFER_CAP.
-    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable dst_300[0u64..299u64], 55u64, 1u64, @src_300[..]).code == |lim|::REC_ERR_BUFFER_CAP);
-    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable dst_300[0u64..256u64], 55u64, 1u64, @src_300[..]).code == |lim|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable destination_300[0u64..299u64], 55u64, 1u64, @source_300[..]).code == |limits|::REC_ERR_BUFFER_CAP);
+    require_true(|entrypoints|::rw_install_renumbering_slice(@mutable wh, @mutable destination_300[0u64..256u64], 55u64, 1u64, @source_300[..]).code == |limits|::REC_ERR_BUFFER_CAP);
 
     machine register_80_reader_shared(
-        handle: @mutable |rd|::RecordReaderHeader,
-        slots: @mutable [|rd|::SharedSlot],
+        handle: @mutable |reader|::RecordReaderHeader,
+        slots: @mutable [|reader|::SharedSlot],
         index: u64
     )
         requires slots.length == 80u64 && index <= 80u64
@@ -814,8 +838,8 @@ public machine test_reader_and_writer_unbounded_slices(
         }
 
         machine register_80_reader_shared_advance(
-            handle: @mutable |rd|::RecordReaderHeader,
-            slots: @mutable [|rd|::SharedSlot],
+            handle: @mutable |reader|::RecordReaderHeader,
+            slots: @mutable [|reader|::SharedSlot],
             index: u64
         )
             requires slots.length == 80u64 && index <= 80u64
@@ -824,16 +848,16 @@ public machine test_reader_and_writer_unbounded_slices(
             requires index < 80u64
         {
             let id: u64 = index + 1u64;
-            require_true(|entrypoints|::rr_begin_shared_slice(handle, slots, id).code == |lim|::REC_OK);
-            require_true(|entrypoints|::rr_finish_shared_slice(handle, slots, id, 42u64, 1000u64 + id, 8u64).code == |lim|::REC_OK);
+            require_true(|entrypoints|::rr_begin_shared_slice(handle, slots, id).code == |limits|::REC_OK);
+            require_true(|entrypoints|::rr_finish_shared_slice(handle, slots, id, 42u64, 1000u64 + id, 8u64).code == |limits|::REC_OK);
             register_80_reader_shared(handle, slots, index + 1u64)
         }
     }
 
     machine register_80_generations(
-        handle: @mutable |rd|::RecordReaderHeader,
+        handle: @mutable |reader|::RecordReaderHeader,
         domains: @mutable [u64],
-        entries: @mutable [|rd|::GenRemapEntry],
+        entries: @mutable [|reader|::GenRemapEntry],
         index: u64
     )
         requires domains.length == 20u64 && entries.length == 80u64 && index <= 80u64
@@ -846,9 +870,9 @@ public machine test_reader_and_writer_unbounded_slices(
         }
 
         machine register_80_generations_advance(
-            handle: @mutable |rd|::RecordReaderHeader,
+            handle: @mutable |reader|::RecordReaderHeader,
             domains: @mutable [u64],
-            entries: @mutable [|rd|::GenRemapEntry],
+            entries: @mutable [|reader|::GenRemapEntry],
             index: u64
         )
             requires domains.length == 20u64 && entries.length == 80u64 && index <= 80u64
@@ -860,15 +884,15 @@ public machine test_reader_and_writer_unbounded_slices(
             let dom: u64 = 100u64 + (rev / 4u64);
             let orig: u32 = (rev % 4u64) as u32;
             let rest: u32 = (5000u64 + rev) as u32;
-            let outcome: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(handle, domains, entries, dom, orig, rest, 7000u64 + rev);
-            require_true(outcome.status.code == |lim|::REC_OK && outcome.value == rest);
+            let outcome: |reader|::ReadU32Res = |entrypoints|::rr_define_generation_slice(handle, domains, entries, dom, orig, rest, 7000u64 + rev);
+            require_true(outcome.status.code == |limits|::REC_OK && outcome.value == rest);
             register_80_generations(handle, domains, entries, index + 1u64)
         }
     }
 
     machine register_80_writer_shared(
-        handle: @mutable |wr|::RecordWriterHeader,
-        keys: @mutable [|wr|::SharedKeyEntry],
+        handle: @mutable |writer|::RecordWriterHeader,
+        keys: @mutable [|writer|::SharedKeyEntry],
         index: u64
     )
         requires keys.length == 80u64 && index <= 80u64
@@ -881,8 +905,8 @@ public machine test_reader_and_writer_unbounded_slices(
         }
 
         machine register_80_writer_shared_advance(
-            handle: @mutable |wr|::RecordWriterHeader,
-            keys: @mutable [|wr|::SharedKeyEntry],
+            handle: @mutable |writer|::RecordWriterHeader,
+            keys: @mutable [|writer|::SharedKeyEntry],
             index: u64
         )
             requires keys.length == 80u64 && index <= 80u64
@@ -890,34 +914,34 @@ public machine test_reader_and_writer_unbounded_slices(
             crashes? Trap
             requires index < 80u64
         {
-            let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(handle, keys, 9u64, 5000u64 + index, 16u64);
-            require_true(outcome.status.code == |lim|::REC_OK && outcome.first && outcome.identity == index + 1u64);
+            let outcome: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(handle, keys, 9u64, 5000u64 + index, 16u64);
+            require_true(outcome.status.code == |limits|::REC_OK && outcome.first && outcome.identity == index + 1u64);
             register_80_writer_shared(handle, keys, index + 1u64)
         }
     }
 
     machine fill_renum_300(
-        out: @mutable [u32],
+        output: @mutable [u32],
         index: u64
     )
-        requires out.length == 300u64 && index <= 300u64
+        requires output.length == 300u64 && index <= 300u64
         terminates by 300u64 - index
     {
         transition index < 300u64 {
-            true -> fill_renum_300_advance(out, index),
+            true -> fill_renum_300_advance(output, index),
             _ -> {}
         }
 
         machine fill_renum_300_advance(
-            out: @mutable [u32],
+            output: @mutable [u32],
             index: u64
         )
-            requires out.length == 300u64 && index <= 300u64
+            requires output.length == 300u64 && index <= 300u64
             terminates by 300u64 - index
             requires index < 300u64
         {
-            out[index] = (299u64 - index) as u32;
-            fill_renum_300(out, index + 1u64)
+            output[index] = (299u64 - index) as u32;
+            fill_renum_300(output, index + 1u64)
         }
     }
 }
@@ -928,65 +952,65 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     satisfies RecordStorageTests::run
     crashes? Trap
 {
-    let lims: |lim|::RecordLimits = |lim|::record_limits_default();
-    mutable hdr: |wr|::RecordWriterHeader;
-    |wr|::rw_init_header(@mutable hdr, lims);
-    mutable slots32: [|wr|::SharedKeyEntry; 32];
-    |entrypoints|::rw_shared_table_clear(@mutable hdr, @mutable slots32[..]);
-    mutable slots64: [|wr|::SharedKeyEntry; 64];
-    mutable slots128: [|wr|::SharedKeyEntry; 128];
-    mutable slots256: [|wr|::SharedKeyEntry; 256];
+    let lims: |limits|::RecordLimits = |limits|::record_limits_default();
+    mutable header: |writer|::RecordWriterHeader;
+    |writer|::rw_init_header(@mutable header, lims);
+    mutable slots32: [|writer|::SharedKeyEntry; 32];
+    |entrypoints|::rw_shared_table_clear(@mutable header, @mutable slots32[..]);
+    mutable slots64: [|writer|::SharedKeyEntry; 64];
+    mutable slots128: [|writer|::SharedKeyEntry; 128];
+    mutable slots256: [|writer|::SharedKeyEntry; 256];
 
     // 1. Insert 22 entries into 32-slot table (22*10 <= 32*7 = 224), 23rd triggers 70% load cap.
-    insert_range(@mutable hdr, @mutable slots32[..], 0u64, 22u64);
-    require_true(hdr.shared_count == 22u64);
+    insert_range(@mutable header, @mutable slots32[..], 0u64, 22u64);
+    require_true(header.shared_count == 22u64);
     require_true(|entrypoints|::rw_shared_table_needs_grow(22u64, 32u64));
-    let cap32: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr, @mutable slots32[..], 77u64, 1022u64, 8u64);
-    require_true(cap32.status.code == |lim|::REC_ERR_BUFFER_CAP && hdr.shared_count == 22u64);
+    let cap32: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable header, @mutable slots32[..], 77u64, 1022u64, 8u64);
+    require_true(cap32.status.code == |limits|::REC_ERR_BUFFER_CAP && header.shared_count == 22u64);
 
     // 2. Rehash 32 -> 64, insert 22..44; rehash 64 -> 128, insert 44..89; rehash 128 -> 256, insert 89..128.
     require_true(|entrypoints|::rw_shared_table_rehash(@slots32[..], @mutable slots64[..]));
-    insert_range(@mutable hdr, @mutable slots64[..], 22u64, 44u64);
+    insert_range(@mutable header, @mutable slots64[..], 22u64, 44u64);
     require_true(|entrypoints|::rw_shared_table_needs_grow(44u64, 64u64));
 
     require_true(|entrypoints|::rw_shared_table_rehash(@slots64[..], @mutable slots128[..]));
-    insert_range(@mutable hdr, @mutable slots128[..], 44u64, 89u64);
+    insert_range(@mutable header, @mutable slots128[..], 44u64, 89u64);
     require_true(|entrypoints|::rw_shared_table_needs_grow(89u64, 128u64));
 
     require_true(|entrypoints|::rw_shared_table_rehash(@slots128[..], @mutable slots256[..]));
-    insert_range(@mutable hdr, @mutable slots256[..], 89u64, 128u64);
-    require_true(hdr.shared_count == 128u64);
+    insert_range(@mutable header, @mutable slots256[..], 89u64, 128u64);
+    require_true(header.shared_count == 128u64);
 
     // 3. Every single one of the 128 keys resolves back to its exact 1-based identity with first == false.
-    verify_range(@mutable hdr, @mutable slots256[..], 0u64, 128u64);
+    verify_range(@mutable header, @mutable slots256[..], 0u64, 128u64);
 
     // 4. In-place clear resets table cleanly for scratch reuse (`#20367` + `#21667`).
-    |entrypoints|::rw_shared_table_clear(@mutable hdr, @mutable slots256[..]);
-    require_true(hdr.shared_count == 0u64);
-    let fresh: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr, @mutable slots256[..], 77u64, 1005u64, 8u64);
-    require_true(fresh.status.code == |lim|::REC_OK && fresh.first && fresh.identity == 1u64);
+    |entrypoints|::rw_shared_table_clear(@mutable header, @mutable slots256[..]);
+    require_true(header.shared_count == 0u64);
+    let fresh: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable header, @mutable slots256[..], 77u64, 1005u64, 8u64);
+    require_true(fresh.status.code == |limits|::REC_OK && fresh.first && fresh.identity == 1u64);
 
     // Negative twin: non-power-of-two slot slice (30) fails closed on both lookup and rehash,
     // and undersized power-of-two rehash target fails atomically without zeroing existing sentinel slots.
-    mutable bad_slots: [|wr|::SharedKeyEntry; 30];
-    let bad_res: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr, @mutable bad_slots[..], 77u64, 9999u64, 8u64);
-    require_true(bad_res.status.code == |lim|::REC_ERR_BUFFER_CAP);
+    mutable bad_slots: [|writer|::SharedKeyEntry; 30];
+    let bad_res: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable header, @mutable bad_slots[..], 77u64, 9999u64, 8u64);
+    require_true(bad_res.status.code == |limits|::REC_ERR_BUFFER_CAP);
     require_true(!|entrypoints|::rw_shared_table_rehash(@slots256[..], @mutable bad_slots[..]));
-    mutable tiny_pow2: [|wr|::SharedKeyEntry; 16];
-    tiny_pow2[0u64] = |wr|::SharedKeyEntry { type_tag: 1u64, ptr_id: 2u64, len: 3u64, identity: 999u64 };
+    mutable tiny_pow2: [|writer|::SharedKeyEntry; 16];
+    tiny_pow2[0u64] = |writer|::SharedKeyEntry { type_tag: 1u64, ptr_id: 2u64, len: 3u64, identity: 999u64 };
     require_true(!|entrypoints|::rw_shared_table_rehash(@slots32[..], @mutable tiny_pow2[..]));
     require_true(tiny_pow2[0u64].identity == 999u64);
     // Rehash into a power-of-two target that fits raw count (12 <= 16) but exceeds the 70% load cap
     // (12*10 > 16*7) must fail atomically without zeroing sentinel slots, while 11 entries fit (11*10 <= 16*7).
-    mutable hdr_load: |wr|::RecordWriterHeader;
-    |wr|::rw_init_header(@mutable hdr_load, lims);
-    mutable slots_src32: [|wr|::SharedKeyEntry; 32];
-    |entrypoints|::rw_shared_table_clear(@mutable hdr_load, @mutable slots_src32[..]);
-    insert_range(@mutable hdr_load, @mutable slots_src32[..], 0u64, 11u64);
+    mutable header_load: |writer|::RecordWriterHeader;
+    |writer|::rw_init_header(@mutable header_load, lims);
+    mutable slots_src32: [|writer|::SharedKeyEntry; 32];
+    |entrypoints|::rw_shared_table_clear(@mutable header_load, @mutable slots_src32[..]);
+    insert_range(@mutable header_load, @mutable slots_src32[..], 0u64, 11u64);
     require_true(|entrypoints|::rw_shared_table_rehash(@slots_src32[..], @mutable tiny_pow2[..]));
-    let twelfth: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable hdr_load, @mutable slots_src32[..], 77u64, 1011u64, 8u64);
-    require_true(twelfth.status.code == |lim|::REC_OK && twelfth.first && twelfth.identity == 12u64);
-    tiny_pow2[0u64] = |wr|::SharedKeyEntry { type_tag: 1u64, ptr_id: 2u64, len: 3u64, identity: 777u64 };
+    let twelfth: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable header_load, @mutable slots_src32[..], 77u64, 1011u64, 8u64);
+    require_true(twelfth.status.code == |limits|::REC_OK && twelfth.first && twelfth.identity == 12u64);
+    tiny_pow2[0u64] = |writer|::SharedKeyEntry { type_tag: 1u64, ptr_id: 2u64, len: 3u64, identity: 777u64 };
     require_true(!|entrypoints|::rw_shared_table_rehash(@slots_src32[..], @mutable tiny_pow2[..]));
     require_true(tiny_pow2[0u64].identity == 777u64);
 
@@ -997,101 +1021,119 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     let ov_10: [u8; 10] = [
         128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 0u8
     ];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 2u64, lims).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @ov_2_zero[..]).status.code == |lim|::REC_ERR_NONCANONICAL_VARINT);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 2u64, lims).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @ov_2_one[..]).status.code == |lim|::REC_ERR_NONCANONICAL_VARINT);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 3u64, lims).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @ov_3[..]).status.code == |lim|::REC_ERR_NONCANONICAL_VARINT);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 10u64, lims).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @ov_10[..]).status.code == |lim|::REC_ERR_NONCANONICAL_VARINT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 2u64, lims).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_var_u64(@mutable bufs.reader, @ov_2_zero[..]).status.code == |limits|::REC_ERR_NONCANONICAL_VARINT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 2u64, lims).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_var_u64(@mutable bufs.reader, @ov_2_one[..]).status.code == |limits|::REC_ERR_NONCANONICAL_VARINT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 3u64, lims).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_var_u64(@mutable bufs.reader, @ov_3[..]).status.code == |limits|::REC_ERR_NONCANONICAL_VARINT);
+    require_true(|reader|::rr_init(@mutable bufs.reader, 10u64, lims).code == |limits|::REC_OK);
+    require_true(|reader|::rr_read_var_u64(@mutable bufs.reader, @ov_10[..]).status.code == |limits|::REC_ERR_NONCANONICAL_VARINT);
 
     // 6. Reader beside rejects an inline definition of the externally supplied type without charging allocation.
-    mutable beside_rh: |rd|::RecordReaderHeader;
-    mutable beside_slots: [|rd|::SharedSlot; 4];
-    require_true(|entrypoints|::rr_init_beside_slice(@mutable beside_rh, @mutable beside_slots[..], 0u64, lims, 777u64, 42u64).code == |lim|::REC_OK);
-    require_true(|entrypoints|::rr_begin_shared_slice(@mutable beside_rh, @mutable beside_slots[..], 2u64).code == |lim|::REC_OK);
-    let alloc_before: u64 = beside_rh.remaining_allocation;
-    require_true(|entrypoints|::rr_finish_shared_slice(@mutable beside_rh, @mutable beside_slots[..], 2u64, 777u64, 99u64, 64u64).code == |lim|::REC_ERR_EXTERNAL_SECOND);
-    require_true(beside_rh.remaining_allocation == alloc_before);
-    require_true(|entrypoints|::rr_shared_slice(@beside_rh, @beside_slots[..], 2u64, 777u64).status.code == |lim|::REC_ERR_SHARED_MISSING);
+    mutable beside_rh: |reader|::RecordReaderHeader;
+    mutable beside_slots: [|reader|::SharedSlot; 4];
+    require_true(|entrypoints|::rr_init_beside_slice(@mutable beside_rh, @mutable beside_slots[..], 0u64, lims, 777u64, 42u64).code == |limits|::REC_OK);
+    require_true(|entrypoints|::rr_begin_shared_slice(@mutable beside_rh, @mutable beside_slots[..], 2u64).code == |limits|::REC_OK);
+    let allocation_before: u64 = beside_rh.remaining_allocation;
+    require_true(|entrypoints|::rr_finish_shared_slice(@mutable beside_rh, @mutable beside_slots[..], 2u64, 777u64, 99u64, 64u64).code == |limits|::REC_ERR_EXTERNAL_SECOND);
+    require_true(beside_rh.remaining_allocation == allocation_before);
+    require_true(|entrypoints|::rr_shared_slice(@beside_rh, @beside_slots[..], 2u64, 777u64).status.code == |limits|::REC_ERR_SHARED_MISSING);
 
     // 7. rw_shared_table_clear preserves an installed external binding at identity 1.
-    mutable ext_hdr: |wr|::RecordWriterHeader;
-    mutable ext_linear: [|wr|::SharedKeyEntry; 4];
-    require_true(|entrypoints|::rw_init_beside_slice(@mutable ext_hdr, @mutable ext_linear[..], lims, 555u64, 0xCAFEu64).code == |lim|::REC_OK);
-    |entrypoints|::rw_shared_table_clear(@mutable ext_hdr, @mutable slots32[..]);
-    require_true(ext_hdr.shared_count == 1u64);
-    let ext_lookup: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable ext_hdr, @mutable slots32[..], 555u64, 0xCAFEu64, 0u64);
-    require_true(ext_lookup.status.code == |lim|::REC_OK && !ext_lookup.first && ext_lookup.identity == 1u64);
-    let ext_second: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable ext_hdr, @mutable slots32[..], 555u64, 0xBEEFu64, 0u64);
-    require_true(ext_second.status.code == |lim|::REC_ERR_EXTERNAL_SECOND);
-    let non_ext: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(@mutable ext_hdr, @mutable slots32[..], 556u64, 0x1111u64, 8u64);
-    require_true(non_ext.status.code == |lim|::REC_OK && non_ext.first && non_ext.identity == 2u64);
+    mutable external_header: |writer|::RecordWriterHeader;
+    mutable external_entries: [|writer|::SharedKeyEntry; 4];
+    require_true(|entrypoints|::rw_init_beside_slice(@mutable external_header, @mutable external_entries[..], lims, 555u64, 0xCAFEu64).code == |limits|::REC_OK);
+    |entrypoints|::rw_shared_table_clear(@mutable external_header, @mutable slots32[..]);
+    require_true(external_header.shared_count == 1u64);
+    let ext_lookup: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(
+        @mutable external_header,
+        @mutable slots32[..],
+        555u64,
+        0xCAFEu64,
+        0u64
+    );
+    require_true(ext_lookup.status.code == |limits|::REC_OK && !ext_lookup.first && ext_lookup.identity == 1u64);
+    let ext_second: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(
+        @mutable external_header,
+        @mutable slots32[..],
+        555u64,
+        0xBEEFu64,
+        0u64
+    );
+    require_true(ext_second.status.code == |limits|::REC_ERR_EXTERNAL_SECOND);
+    let non_ext: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(
+        @mutable external_header,
+        @mutable slots32[..],
+        556u64,
+        0x1111u64,
+        8u64
+    );
+    require_true(non_ext.status.code == |limits|::REC_OK && non_ext.first && non_ext.identity == 2u64);
 
-    |wr|::rw_init(@mutable bufs.writer, lims);
+    |writer|::rw_init(@mutable bufs.writer, lims);
 
     machine insert_range(
-        handle: @mutable |wr|::RecordWriterHeader,
-        slots: @mutable [|wr|::SharedKeyEntry],
+        handle: @mutable |writer|::RecordWriterHeader,
+        slots: @mutable [|writer|::SharedKeyEntry],
         index: u64,
-        end_idx: u64
+        end_index: u64
     )
-        requires index <= end_idx && end_idx <= 128u64
-        terminates by end_idx - index
+        requires index <= end_index && end_index <= 128u64
+        terminates by end_index - index
         crashes? Trap
     {
-        transition index < end_idx {
+        transition index < end_index {
             false -> {},
-            true -> insert_range_advance(handle, slots, index, end_idx)
+            true -> insert_range_advance(handle, slots, index, end_index)
         }
 
         machine insert_range_advance(
-            handle: @mutable |wr|::RecordWriterHeader,
-            slots: @mutable [|wr|::SharedKeyEntry],
+            handle: @mutable |writer|::RecordWriterHeader,
+            slots: @mutable [|writer|::SharedKeyEntry],
             index: u64,
-            end_idx: u64
+            end_index: u64
         )
-            requires index <= end_idx && end_idx <= 128u64
-            terminates by end_idx - index
+            requires index <= end_index && end_index <= 128u64
+            terminates by end_index - index
             crashes? Trap
-            requires index < end_idx
+            requires index < end_index
         {
-            let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
-            require_true(outcome.status.code == |lim|::REC_OK && outcome.first && outcome.identity == index + 1u64);
-            insert_range(handle, slots, index + 1u64, end_idx)
+            let outcome: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
+            require_true(outcome.status.code == |limits|::REC_OK && outcome.first && outcome.identity == index + 1u64);
+            insert_range(handle, slots, index + 1u64, end_index)
         }
     }
 
     machine verify_range(
-        handle: @mutable |wr|::RecordWriterHeader,
-        slots: @mutable [|wr|::SharedKeyEntry],
+        handle: @mutable |writer|::RecordWriterHeader,
+        slots: @mutable [|writer|::SharedKeyEntry],
         index: u64,
-        end_idx: u64
+        end_index: u64
     )
-        requires index <= end_idx && end_idx <= 128u64
-        terminates by end_idx - index
+        requires index <= end_index && end_index <= 128u64
+        terminates by end_index - index
         crashes? Trap
     {
-        transition index < end_idx {
+        transition index < end_index {
             false -> {},
-            true -> verify_range_advance(handle, slots, index, end_idx)
+            true -> verify_range_advance(handle, slots, index, end_index)
         }
 
         machine verify_range_advance(
-            handle: @mutable |wr|::RecordWriterHeader,
-            slots: @mutable [|wr|::SharedKeyEntry],
+            handle: @mutable |writer|::RecordWriterHeader,
+            slots: @mutable [|writer|::SharedKeyEntry],
             index: u64,
-            end_idx: u64
+            end_index: u64
         )
-            requires index <= end_idx && end_idx <= 128u64
-            terminates by end_idx - index
+            requires index <= end_index && end_index <= 128u64
+            terminates by end_index - index
             crashes? Trap
-            requires index < end_idx
+            requires index < end_index
         {
-            let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
-            require_true(outcome.status.code == |lim|::REC_OK && !outcome.first && outcome.identity == index + 1u64);
-            verify_range(handle, slots, index + 1u64, end_idx)
+            let outcome: |writer|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
+            require_true(outcome.status.code == |limits|::REC_OK && !outcome.first && outcome.identity == index + 1u64);
+            verify_range(handle, slots, index + 1u64, end_index)
         }
     }
 }

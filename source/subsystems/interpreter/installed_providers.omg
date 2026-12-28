@@ -1,12 +1,12 @@
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body_wire;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use engine/indexing.omg as idx;
-use engine.omg as eng;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use engine/indexing.omg;
+use engine.omg;
 use numeric_boundaries.omg as numeric;
 use boundaries.omg as lookup;
 use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
-use memory/storage.omg as st;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use memory/storage.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 // Join the target's fused selections to candidate bodies in the inspected
 // module. Receipt verifies schema references, custody, candidate signatures
 // and interned identities before the interpreter selects a body.
@@ -184,7 +184,7 @@ machine same_requirements(
 public machine arguments_satisfy(
     semantic: @[u8],
     boundary: @|calling|::BoundaryMachineRow,
-    arguments: @[|st|::ArgumentQualifications],
+    arguments: @[|storage|::ArgumentQualifications],
     count: u64
 ) -> bool8 {
     let outcome: bool8 = match {
@@ -201,7 +201,7 @@ public machine arguments_satisfy(
 machine check_requirements(
     semantic: @[u8],
     reader: @mutable |wire|::WireReader,
-    arguments: @[|st|::ArgumentQualifications],
+    arguments: @[|storage|::ArgumentQualifications],
     count: u64,
     remaining: u64
 ) -> bool8
@@ -210,10 +210,10 @@ machine check_requirements(
     let outcome: bool8 = match {
         remaining == 0 -> true,
         _ -> {
-            let arg: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-            let index: u64 = arg.value as u64;
+            let argument: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+            let index: u64 = argument.value as u64;
             match {
-                arg.status != |codec|::CODEC_OK || index >= count || index >= arguments.length -> false,
+                argument.status != |codec|::CODEC_OK || index >= count || index >= arguments.length -> false,
                 arguments[index].cast_destination != 0 || !|domains|::satisfies(semantic, reader, arguments[index], true) -> false,
                 _ -> check_requirements(semantic, reader, arguments, count, remaining - 1)
             }
@@ -269,21 +269,21 @@ machine selection(
 // A standalone guest exits its own simulated process. A checked provider
 // must run its body, so never replace a selected provider with a host exit.
 public machine install_process_exits(
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     boundaries: @[|calling|::BoundaryMachineRow],
-    vm: @mutable |st|::InterpreterState
+    vm: @mutable |storage|::InterpreterState
 ) -> bool8 {
     let count: u64 = summary.counts.boundary_machine_count;
     let outcome: bool8 = match {
-        count == 0 || count > boundaries.length || vm.process_domain_id == |st|::MAX_U64 -> false,
-        vm.provider_count != count || count > |st|::opt_len::<u64>(@vm.provider_machines) -> false,
+        count == 0 || count > boundaries.length || vm.process_domain_id == |storage|::MAX_U64 -> false,
+        vm.provider_count != count || count > |storage|::opt_len::<u64>(@vm.provider_machines) -> false,
         _ -> {
             let domain: u64 = vm.process_domain_id + 1u64;
-            |st|::set_process_exit_context(vm, summary.identity.program_fingerprint, true, domain);
+            |storage|::set_process_exit_context(vm, summary.identity.program_fingerprint, true, domain);
             match bind_exits(@boundaries[..count], vm, 0u64) && vm.external_grant_count != 0u64 {
                 true -> true,
                 false -> {
-                    |st|::retire_process(vm);
+                    |storage|::retire_process(vm);
                     false
                 }
             }
@@ -294,7 +294,7 @@ public machine install_process_exits(
 
 machine bind_exits(
     boundaries: @[|calling|::BoundaryMachineRow],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     index: u64
 ) -> bool8
     requires index <= boundaries.length
@@ -305,21 +305,21 @@ machine bind_exits(
         false -> {
             let row: |calling|::BoundaryMachineRow = boundaries[index];
             match {
-                row.execution.tag != |execution|::HOSTED_PRIMITIVE -> bind_exits(boundaries, vm, index + 1u64),
-                !valid_exit_pair(row, boundaries, |st|::opt_as_slice::<u64>(@vm.provider_machines)) -> false,
-                |st|::admits_external_completion_vm(vm, row.external_completion_requirement, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT) ->
-                    bind_exits(boundaries, vm, index + 1u64),
+                row.execution.tag != |execution|::HOSTED_PRIMITIVE -> bind_exits(boundaries, interpreter, index + 1u64),
+                !valid_exit_pair(row, boundaries, |storage|::opt_as_slice::<u64>(@interpreter.provider_machines)) -> false,
+                |storage|::admits_external_completion_vm(interpreter, row.external_completion_requirement, |storage|::EXTERNAL_COMPLETION_PROCESS_EXIT) ->
+                    bind_exits(boundaries, interpreter, index + 1u64),
                 _ -> {
-                    let grant: |st|::ExternalCompletionGrant = |st|::ExternalCompletionGrant {
+                    let grant: |storage|::ExternalCompletionGrant = |storage|::ExternalCompletionGrant {
                         active: true,
                         boundary_id: row.external_completion_requirement,
-                        completion_kind: |st|::EXTERNAL_COMPLETION_PROCESS_EXIT,
-                        program_fingerprint: vm.program_fingerprint,
-                        has_process_domain: vm.has_process_domain,
-                        process_domain_id: vm.process_domain_id
+                        completion_kind: |storage|::EXTERNAL_COMPLETION_PROCESS_EXIT,
+                        program_fingerprint: interpreter.program_fingerprint,
+                        has_process_domain: interpreter.has_process_domain,
+                        process_domain_id: interpreter.process_domain_id
                     };
-                    match |st|::install_external_completion_grant(vm, grant) {
-                        true -> bind_exits(boundaries, vm, index + 1u64),
+                    match |storage|::install_external_completion_grant(interpreter, grant) {
+                        true -> bind_exits(boundaries, interpreter, index + 1u64),
                         false -> false
                     }
                 }
@@ -355,24 +355,24 @@ machine valid_exit_pair(
 machine confirm_calls(
     semantic: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
-    buffers: @|st|::CatalogBuffers,
-    vm: @mutable |st|::InterpreterState
+    buffers: @|storage|::CatalogBuffers,
+    interpreter: @mutable |storage|::InterpreterState
 ) -> bool8
     terminates?
 {
-    let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(buffers);
-    let rows: @[|calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(buffers);
-    let descriptors: @[|contracts|::MachineDescriptorRow] = |st|::catalog_callable_descriptors(buffers);
+    let machines: @[|catalog|::MachineEntryRow] = |storage|::catalog_machines(buffers);
+    let rows: @[|calling|::BoundaryMachineRow] = |storage|::catalog_boundary_machines(buffers);
+    let descriptors: @[|contracts|::MachineDescriptorRow] = |storage|::catalog_callable_descriptors(buffers);
     transition {
         counts.machine_count > machines.length || counts.boundary_machine_count > rows.length -> false,
-        counts.callable_descriptor_count > descriptors.length || vm.frame_depth == 0 || !vm.all_machines_indexed -> false,
+        counts.callable_descriptor_count > descriptors.length || interpreter.frame_depth == 0 || !interpreter.all_machines_indexed -> false,
         _ ->
             follow(
                 semantic,
                 @machines[..counts.machine_count],
                 @rows[..counts.boundary_machine_count],
                 @descriptors[..counts.callable_descriptor_count],
-                vm,
+                interpreter,
                 0,
                 0,
                 false
@@ -388,7 +388,7 @@ machine follow(
     machines: @[|catalog|::MachineEntryRow],
     rows: @[|calling|::BoundaryMachineRow],
     descriptors: @[|contracts|::MachineDescriptorRow],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     index: u64,
     block: u64,
     expanded: bool8
@@ -396,36 +396,36 @@ machine follow(
     terminates?
 {
     let outcome: bool8 = match {
-        index == vm.indexed_op_total && block == vm.block_total -> true,
-        index == vm.indexed_op_total -> {
-            let blocks: @[|st|::IndexedBlock] = |st|::opt_as_slice::<|st|::IndexedBlock>(@vm.blocks);
+        index == interpreter.indexed_op_total && block == interpreter.block_total -> true,
+        index == interpreter.indexed_op_total -> {
+            let blocks: @[|storage|::IndexedBlock] = |storage|::opt_as_slice::<|storage|::IndexedBlock>(@interpreter.blocks);
             match {
-                block >= vm.block_total || block >= blocks.length -> false,
+                block >= interpreter.block_total || block >= blocks.length -> false,
                 _ -> {
-                    let meta: |st|::BlockMeta = blocks[block].meta;
-                    match follow_terminator(semantic, machines, rows, vm, meta.term_offset, meta.term_tag) {
+                    let meta: |storage|::BlockMeta = blocks[block].meta;
+                    match follow_terminator(semantic, machines, rows, interpreter, meta.term_offset, meta.term_tag) {
                         false -> false,
-                        true -> follow(semantic, machines, rows, descriptors, vm, index, block + 1, expanded)
+                        true -> follow(semantic, machines, rows, descriptors, interpreter, index, block + 1, expanded)
                     }
                 }
             }
         },
-        index > vm.indexed_op_total -> false,
+        index > interpreter.indexed_op_total -> false,
         _ -> {
-            let ops: @[|st|::IndexedOp] = |st|::opt_as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
-            match index < ops.length {
+            let operations: @[|storage|::IndexedOp] = |storage|::opt_as_slice::<|storage|::IndexedOp>(@interpreter.indexed_ops);
+            match index < operations.length {
                 false -> false,
                 true -> {
-                    let site: |st|::IndexedOp = ops[index];
+                    let site: |storage|::IndexedOp = operations[index];
                     let catalog_call: bool8 = site.op.tag == 139u8;
                     let valid: bool8 = match {
-                        catalog_call -> expanded || expand_catalog(semantic, machines, descriptors, vm, 0),
-                        site.op.tag == 35u8 || |idx|::direct_operation(site.op.tag) -> follow_call(semantic, machines, rows, vm, site),
-                        _ -> site.op.tag == 122u8 || |idx|::local_operation(site.op.tag)
+                        catalog_call -> expanded || expand_catalog(semantic, machines, descriptors, interpreter, 0),
+                        site.op.tag == 35u8 || |indexing|::direct_operation(site.op.tag) -> follow_call(semantic, machines, rows, interpreter, site),
+                        _ -> site.op.tag == 122u8 || |indexing|::local_operation(site.op.tag)
                     };
                     match valid {
                         false -> false,
-                        true -> follow(semantic, machines, rows, descriptors, vm, index + 1, block, expanded || catalog_call)
+                        true -> follow(semantic, machines, rows, descriptors, interpreter, index + 1, block, expanded || catalog_call)
                     }
                 }
             }
@@ -438,27 +438,27 @@ machine follow_call(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
     rows: @[|calling|::BoundaryMachineRow],
-    vm: @mutable |st|::InterpreterState,
-    site: |st|::IndexedOp
+    interpreter: @mutable |storage|::InterpreterState,
+    site: |storage|::IndexedOp
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.op.payload_start };
     let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
     let outcome: bool8 = match {
         id.status != |codec|::CODEC_OK || reader.offset > site.op.payload_end -> false,
-        site.op.tag != 35u8 -> expand(semantic, machines, vm, id.value),
+        site.op.tag != 35u8 -> expand(semantic, machines, interpreter, id.value),
         _ -> {
             let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, id.value);
-            let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
+            let bodies: @[u64] = |storage|::opt_as_slice::<u64>(@interpreter.provider_machines);
             match {
                 !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
                 _ -> {
                     let body: u64 = bodies[slot.index];
                     let internal: bool8 = body != 0 || rows[slot.index].execution.tag == |execution|::NUMERIC_PRIMITIVE;
-                    let adapter: bool8 = |st|::find_host_boundary_slot(vm, id.value).found;
+                    let adapter: bool8 = |storage|::find_host_boundary_slot(interpreter, id.value).found;
                     match {
                         internal == adapter -> false,
                         body == 0 -> true,
-                        _ -> expand(semantic, machines, vm, body)
+                        _ -> expand(semantic, machines, interpreter, body)
                     }
                 }
             }
@@ -470,18 +470,18 @@ machine follow_call(
 machine expand(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     id: u64
 ) -> bool8 {
-    let slot: |st|::IndexLookupResult = |st|::find_machine_index(machines, id);
-    slot.found && |idx|::ensure_machine_indexed(semantic, machines, slot.index, vm) == |eng|::INIT_OK
+    let slot: |storage|::IndexLookupResult = |storage|::find_machine_index(machines, id);
+    slot.found && |indexing|::ensure_machine_indexed(semantic, machines, slot.index, interpreter) == |engine|::INIT_OK
 }
 
 machine follow_terminator(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
     rows: @[|calling|::BoundaryMachineRow],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     offset: u64,
     tag: u8
 ) -> bool8 {
@@ -493,13 +493,13 @@ machine follow_terminator(
             let edge: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, boundary.value);
-            let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
+            let bodies: @[u64] = |storage|::opt_as_slice::<u64>(@interpreter.provider_machines);
             match {
                 edge.status != |codec|::CODEC_OK || boundary.status != |codec|::CODEC_OK -> false,
                 !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
                 _ -> {
                     let id: u64 = bodies[slot.index];
-                    id == 0 || expand(semantic, machines, vm, id)
+                    id == 0 || expand(semantic, machines, interpreter, id)
                 }
             }
         },
@@ -508,22 +508,22 @@ machine follow_terminator(
             let count: |wire|::ReadU64Result = |body_wire|::terminator_callees(semantic, offset, tag, @mutable small[..]);
             match {
                 count.status != |codec|::CODEC_OK -> false,
-                count.value <= small.length -> expand_all(semantic, machines, vm, @small[..count.value], 0),
+                count.value <= small.length -> expand_all(semantic, machines, interpreter, @small[..count.value], 0),
                 _ -> {
-                    match |dyn|::allocate_zeroed::<u64>(count.value) {
-                        |dyn|::CreateOutcome::Failed -> false,
-                        |dyn|::CreateOutcome::Ok { buffer } -> {
-                            mutable owned: |dyn|::DynamicBuffer<u64> = move buffer;
-                            let all: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable owned);
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(count.value) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> false,
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                            mutable owned: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+                            let all: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable owned);
                             let read: |wire|::ReadU64Result = |body_wire|::terminator_callees(semantic, offset, tag, all);
                             let valid: bool8 = read.status == |codec|::CODEC_OK && read.value == count.value && count.value <= all.length && expand_all(
                                 semantic,
                                 machines,
-                                vm,
+                                interpreter,
                                 @all[..count.value],
                                 0
                             );
-                            |dyn|::release::<u64>(move owned);
+                            |dynamic_buffer|::release::<u64>(move owned);
                             valid
                         }
                     }
@@ -537,17 +537,17 @@ machine follow_terminator(
 machine expand_all(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
-    vm: @mutable |st|::InterpreterState,
-    ids: @[u64],
+    interpreter: @mutable |storage|::InterpreterState,
+    identifiers: @[u64],
     index: u64
 ) -> bool8
-    requires index <= ids.length
-    terminates by ids.length - index
+    requires index <= identifiers.length
+    terminates by identifiers.length - index
 {
     let outcome: bool8 = match {
-        index == ids.length -> true,
-        !expand(semantic, machines, vm, ids[index]) -> false,
-        _ -> expand_all(semantic, machines, vm, ids, index + 1)
+        index == identifiers.length -> true,
+        !expand(semantic, machines, interpreter, identifiers[index]) -> false,
+        _ -> expand_all(semantic, machines, interpreter, identifiers, index + 1)
     };
     outcome
 }
@@ -556,7 +556,7 @@ machine expand_catalog(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
     descriptors: @[|contracts|::MachineDescriptorRow],
-    vm: @mutable |st|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     index: u64
 ) -> bool8
     requires index <= descriptors.length
@@ -565,8 +565,8 @@ machine expand_catalog(
     let outcome: bool8 = match {
         descriptors.length == 0 -> false,
         index == descriptors.length -> true,
-        !expand(semantic, machines, vm, descriptors[index].machine_id) -> false,
-        _ -> expand_catalog(semantic, machines, descriptors, vm, index + 1)
+        !expand(semantic, machines, interpreter, descriptors[index].machine_id) -> false,
+        _ -> expand_catalog(semantic, machines, descriptors, interpreter, index + 1)
     };
     outcome
 }

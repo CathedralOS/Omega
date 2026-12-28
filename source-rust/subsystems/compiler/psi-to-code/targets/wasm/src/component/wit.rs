@@ -56,8 +56,8 @@ impl WitType {
             Self::Record { fields, .. } => {
                 let mut offset = 0u32;
                 let mut max_align = 1u32;
-                for f in fields {
-                    let (sz, al) = f.ty.cabi_size_align();
+                for field in fields {
+                    let (sz, al) = field.ty.cabi_size_align();
                     offset = align_u32(offset, al);
                     offset += sz;
                     max_align = max_align.max(al);
@@ -86,8 +86,8 @@ impl WitType {
                 out.push(ValType::I32);
             }
             Self::Record { fields, .. } => {
-                for f in fields {
-                    f.ty.push_flat_val_types(out);
+                for field in fields {
+                    field.ty.push_flat_val_types(out);
                 }
             }
         }
@@ -174,25 +174,25 @@ impl WitType {
 
     pub fn collect_records<'a>(
         &'a self,
-        out: &mut FlatMap<std::sync::Arc<str>, &'a [WitRecordField]>,
+        output_flat_map: &mut FlatMap<std::sync::Arc<str>, &'a [WitRecordField]>,
     ) {
         if let Self::Record { name, fields } = self {
-            for f in fields {
-                f.ty.collect_records(out);
+            for field in fields {
+                field.ty.collect_records(output_flat_map);
             }
-            out.or_insert_with(std::sync::Arc::clone(name), || fields.as_slice());
+            output_flat_map.or_insert_with(std::sync::Arc::clone(name), || fields.as_slice());
         }
     }
 
     pub fn collect_records_borrowed<'a>(
         &'a self,
-        out: &mut FlatMap<&'a str, &'a [WitRecordField]>,
+        output_flat_map: &mut FlatMap<&'a str, &'a [WitRecordField]>,
     ) {
         if let Self::Record { name, fields } = self {
             for field in fields {
-                field.ty.collect_records_borrowed(out);
+                field.ty.collect_records_borrowed(output_flat_map);
             }
-            out.or_insert_with(name.as_ref(), || fields.as_slice());
+            output_flat_map.or_insert_with(name.as_ref(), || fields.as_slice());
         }
     }
 }
@@ -244,10 +244,10 @@ impl WitExportSpec {
 }
 
 pub fn wit_to_component_val_type(
-    ty: &WitType,
+    value_type: &WitType,
     defined_type_indices: &FlatMap<std::sync::Arc<str>, u32>,
 ) -> ComponentValType {
-    match ty {
+    match value_type {
         WitType::Bool => ComponentValType::Primitive(ComponentPrimType::Bool),
         WitType::S8 => ComponentValType::Primitive(ComponentPrimType::S8),
         WitType::U8 => ComponentValType::Primitive(ComponentPrimType::U8),
@@ -349,15 +349,15 @@ pub fn structural_to_wit_type(
         return None;
     }
     let layout = layouts.get(struct_id)?;
-    let decl = module.structural_type(struct_id);
-    let raw_name = decl
+    let declaration = module.structural_type(struct_id);
+    let raw_name = declaration
         .and_then(|d| module.identities.text(d.identity))
         .unwrap_or("record");
 
     match &layout.kind {
         WasmTypeLayoutKind::Scalar(sc) => Some(scalar_to_wit_type(*sc, is_memory64)),
         // A pointer and length alone do not establish a UTF-8 contract.
-        WasmTypeLayoutKind::FatDescriptor => match &decl?.shape {
+        WasmTypeLayoutKind::FatDescriptor => match &declaration?.shape {
             StructuralTypeShape::ByteSequence(carrier) if carrier.is_borrowed() => {
                 Some(WitType::ListU8)
             }
@@ -401,7 +401,7 @@ pub fn structural_to_wit_type(
             visiting.push(struct_id);
             let mut wit_fields = Vec::with_capacity(fields.len());
             let mut used_names = FlatSet::new();
-            let decl_fields = decl.and_then(|d| match &d.shape {
+            let declaration_fields = declaration.and_then(|d| match &d.shape {
                 StructuralTypeShape::Record { fields, .. } => Some(fields.as_slice()),
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::BorrowingOpaque { .. }
@@ -417,7 +417,7 @@ pub fn structural_to_wit_type(
                 | StructuralTypeShape::TypeParameter => None,
             });
             for (idx, fl) in fields.iter().enumerate() {
-                let raw_fname = decl_fields
+                let raw_fname = declaration_fields
                     .and_then(|dfs| {
                         dfs.get(idx)
                             .filter(|f| f.id == fl.id)
@@ -554,7 +554,7 @@ pub(crate) fn prepare_wit_exports(
         CompiledFunctionMeta,
     >,
     imported_count: u32,
-    cabi_realloc_func_idx: u32,
+    cabi_realloc_function_index: u32,
     stack_limit: u64,
     is_memory64: bool,
     types: &mut Vec<FuncType>,
@@ -562,7 +562,7 @@ pub(crate) fn prepare_wit_exports(
     core_exports: &mut Vec<crate::wasm::codec::Export>,
     exported_names: &mut FlatSet<String>,
 ) -> Result<Vec<WitExportSpec>, Vec<diagnostics::Diagnostic>> {
-    let mut out = Vec::new();
+    let mut wit_exports = Vec::new();
     let mut used_wit_names = FlatSet::new();
     let fn_index = AbstractFunctionIndex::new(&plan.functions, export_specs.len(), |f| f.machine);
 
@@ -586,29 +586,29 @@ pub(crate) fn prepare_wit_exports(
             }
         }
 
-        let (param_order, _) = plan
+        let (parameter_order, _) = plan
             .abi()
             .function(spec.machine_id)
             .ok_or_else(|| vec![diagnostics::Diagnostic::error("missing WIT export ABI")])?;
-        let mut wit_params = Vec::with_capacity(param_order.len());
-        let mut scalar_idx = 0usize;
-        let mut struct_idx = 0usize;
+        let mut wit_parameters = Vec::with_capacity(parameter_order.len());
+        let mut scalar_index = 0usize;
+        let mut struct_index = 0usize;
         let mut unsupported = false;
-        for (arg_pos, kind) in param_order.iter().enumerate() {
+        for (arg_pos, kind) in parameter_order.iter().enumerate() {
             match kind {
                 BoundaryParameterKind::Scalar => {
-                    let p = &abs_fn.parameters[scalar_idx];
-                    wit_params.push(WitParamSpec {
+                    let p = &abs_fn.parameters[scalar_index];
+                    wit_parameters.push(WitParamSpec {
                         name: format!("p{arg_pos}").into(),
                         ty: scalar_to_wit_type(p.scalar_type, is_memory64),
                         is_structural: false,
                         structural_type: None,
-                        group_index: scalar_idx,
+                        group_index: scalar_index,
                     });
-                    scalar_idx += 1;
+                    scalar_index += 1;
                 }
                 BoundaryParameterKind::Structural => {
-                    let sp = &abs_fn.structural_parameters[struct_idx];
+                    let sp = &abs_fn.structural_parameters[struct_index];
                     let mut visiting = Vec::new();
                     if let Some(wty) = structural_to_wit_type(
                         sp.structural_type,
@@ -617,18 +617,18 @@ pub(crate) fn prepare_wit_exports(
                         is_memory64,
                         &mut visiting,
                     ) {
-                        wit_params.push(WitParamSpec {
+                        wit_parameters.push(WitParamSpec {
                             name: format!("p{arg_pos}").into(),
                             ty: wty,
                             is_structural: true,
                             structural_type: Some(sp.structural_type),
-                            group_index: struct_idx,
+                            group_index: struct_index,
                         });
                     } else {
                         unsupported = true;
                         break;
                     }
-                    struct_idx += 1;
+                    struct_index += 1;
                 }
             }
         }
@@ -659,9 +659,9 @@ pub(crate) fn prepare_wit_exports(
 
         if unsupported {
             // Fall back to direct flat scalar mapping matching the core function signature.
-            let mut fallback_params = Vec::new();
+            let mut fallback_parameters = Vec::new();
             for (i, vt) in meta.sig.params.iter().enumerate() {
-                fallback_params.push(WitParamSpec {
+                fallback_parameters.push(WitParamSpec {
                     name: format!("p{i}").into(),
                     ty: val_type_to_wit(*vt),
                     is_structural: false,
@@ -674,17 +674,17 @@ pub(crate) fn prepare_wit_exports(
                 .results
                 .first()
                 .map(|vt| (val_type_to_wit(*vt), false));
-            let abi_plan = evaluate_wit_canonical_abi(&fallback_params, fallback_res.as_ref())?;
+            let abi_plan = evaluate_wit_canonical_abi(&fallback_parameters, fallback_res.as_ref())?;
             let (core_export_name, core_func_idx) = if abi_plan.indirect_params {
                 synthesize_wit_export_adapter(
                     &spec.export_name,
                     meta,
                     abs_fn,
-                    &fallback_params,
+                    &fallback_parameters,
                     fallback_res.as_ref().map(|(t, s)| (t, *s)),
                     &abi_plan,
                     layouts,
-                    cabi_realloc_func_idx,
+                    cabi_realloc_function_index,
                     imported_count,
                     stack_limit,
                     is_memory64,
@@ -696,12 +696,12 @@ pub(crate) fn prepare_wit_exports(
             } else {
                 (spec.export_name.clone(), meta.wasm_func_idx)
             };
-            out.push(WitExportSpec {
+            wit_exports.push(WitExportSpec {
                 raw_export_name: spec.export_name.clone(),
                 wit_name: wit_name.into(),
                 core_export_name,
                 core_func_idx,
-                params: fallback_params,
+                params: fallback_parameters,
                 result: fallback_res,
                 needs_memory: abi_plan.needs_memory,
                 needs_realloc: false,
@@ -710,26 +710,26 @@ pub(crate) fn prepare_wit_exports(
             continue;
         }
 
-        let abi_plan = evaluate_wit_canonical_abi(&wit_params, wit_result.as_ref())?;
-        let has_structural = wit_params.iter().any(|p| p.is_structural)
+        let abi_plan = evaluate_wit_canonical_abi(&wit_parameters, wit_result.as_ref())?;
+        let has_structural = wit_parameters.iter().any(|p| p.is_structural)
             || wit_result.as_ref().is_some_and(|(_, is_st)| *is_st);
-        let needs_utf8 = wit_params.iter().any(|p| p.ty.contains_string())
+        let needs_utf8 = wit_parameters.iter().any(|p| p.ty.contains_string())
             || wit_result
                 .as_ref()
                 .is_some_and(|(t, _)| t.contains_string());
         let needs_memory = abi_plan.needs_memory;
-        let needs_realloc = wit_params.iter().any(|p| p.ty.contains_memory());
+        let needs_realloc = wit_parameters.iter().any(|p| p.ty.contains_memory());
 
         let (core_export_name, core_func_idx) = if has_structural || abi_plan.indirect_params {
             synthesize_wit_export_adapter(
                 &spec.export_name,
                 meta,
                 abs_fn,
-                &wit_params,
+                &wit_parameters,
                 wit_result.as_ref().map(|(t, s)| (t, *s)),
                 &abi_plan,
                 layouts,
-                cabi_realloc_func_idx,
+                cabi_realloc_function_index,
                 imported_count,
                 stack_limit,
                 is_memory64,
@@ -742,12 +742,12 @@ pub(crate) fn prepare_wit_exports(
             (spec.export_name.clone(), meta.wasm_func_idx)
         };
 
-        out.push(WitExportSpec {
+        wit_exports.push(WitExportSpec {
             raw_export_name: spec.export_name.clone(),
             wit_name: wit_name.into(),
             core_export_name,
             core_func_idx,
-            params: wit_params,
+            params: wit_parameters,
             result: wit_result,
             needs_memory,
             needs_realloc,
@@ -755,7 +755,7 @@ pub(crate) fn prepare_wit_exports(
         });
     }
 
-    Ok(out)
+    Ok(wit_exports)
 }
 
 fn val_type_to_wit(vt: ValType) -> WitType {
@@ -768,8 +768,8 @@ fn val_type_to_wit(vt: ValType) -> WitType {
     }
 }
 
-fn wit_type_value_shape(ty: &WitType) -> calling_conventions::ValueShape {
-    match ty {
+fn wit_type_value_shape(value_type: &WitType) -> calling_conventions::ValueShape {
+    match value_type {
         WitType::Bool | WitType::S8 | WitType::U8 => calling_conventions::ValueShape::integer(1, 1),
         WitType::S16 | WitType::U16 => calling_conventions::ValueShape::integer(2, 2),
         WitType::S32 | WitType::U32 | WitType::Char => {
@@ -779,7 +779,7 @@ fn wit_type_value_shape(ty: &WitType) -> calling_conventions::ValueShape {
         WitType::F32 => calling_conventions::ValueShape::float(4),
         WitType::F64 => calling_conventions::ValueShape::float(8),
         WitType::String | WitType::ListU8 | WitType::Record { .. } => {
-            let (byte_size, alignment) = ty.cabi_size_align();
+            let (byte_size, alignment) = value_type.cabi_size_align();
             calling_conventions::ValueShape::integer(
                 byte_size.max(1),
                 u16::try_from(alignment.max(1)).unwrap_or(1),
@@ -789,25 +789,26 @@ fn wit_type_value_shape(ty: &WitType) -> calling_conventions::ValueShape {
 }
 
 fn evaluate_wit_canonical_abi(
-    params: &[WitParamSpec],
+    parameters: &[WitParamSpec],
     result: Option<&(WitType, bool)>,
 ) -> Result<calling_conventions::WasmCanonicalAbiEntryPlan, Vec<diagnostics::Diagnostic>> {
     let signature = calling_conventions::CallSignature {
-        parameters: params
+        parameters: parameters
             .iter()
             .map(|param| wit_type_value_shape(&param.ty))
             .collect(),
         result: result.map(|(ty, _)| wit_type_value_shape(ty)),
     };
-    let flat_param_counts: Vec<usize> = params.iter().map(|param| param.ty.flat_len()).collect();
+    let flat_param_counts: Vec<usize> =
+        parameters.iter().map(|param| param.ty.flat_len()).collect();
     let flat_result_count = result.map_or(0, |(ty, _)| ty.flat_len());
-    let has_memory_param = params.iter().any(|param| param.ty.contains_memory());
+    let has_memory_parameter = parameters.iter().any(|param| param.ty.contains_memory());
     let has_memory_result = result.is_some_and(|(ty, _)| ty.contains_memory());
     calling_conventions::evaluate_wasm_canonical_abi_entry(
         &signature,
         &flat_param_counts,
         flat_result_count,
-        has_memory_param,
+        has_memory_parameter,
         has_memory_result,
     )
     .map_err(|diagnostic| vec![diagnostics::Diagnostic::error(&*diagnostic.0)])
@@ -817,11 +818,11 @@ fn synthesize_wit_export_adapter(
     raw_name: &str,
     meta: &CompiledFunctionMeta,
     abs_fn: &AbstractFunction,
-    wit_params: &[WitParamSpec],
+    wit_parameters: &[WitParamSpec],
     wit_result: Option<(&WitType, bool)>,
     abi_plan: &calling_conventions::WasmCanonicalAbiEntryPlan,
     layouts: &WasmLayouts,
-    cabi_realloc_func_idx: u32,
+    cabi_realloc_function_index: u32,
     imported_count: u32,
     stack_limit: u64,
     is_memory64: bool,
@@ -831,12 +832,12 @@ fn synthesize_wit_export_adapter(
     exported_names: &mut FlatSet<String>,
 ) -> (std::sync::Arc<str>, u32) {
     let mut flat_params = Vec::new();
-    for p in wit_params {
-        p.ty.push_flat_val_types(&mut flat_params);
+    for wit_parameter in wit_parameters {
+        wit_parameter.ty.push_flat_val_types(&mut flat_params);
     }
     // Canonical ABI indirect/flat selection is owned by `call_plan_evaluation.rs`.
-    let indirect_params = abi_plan.indirect_params;
-    let core_params = if indirect_params {
+    let indirect_parameters = abi_plan.indirect_params;
+    let core_parameters = if indirect_parameters {
         vec![ValType::I32]
     } else {
         flat_params
@@ -853,15 +854,15 @@ fn synthesize_wit_export_adapter(
         Some(_) => vec![ValType::I32],
     };
 
-    let sig = FuncType {
-        params: core_params.clone(),
+    let signature = FuncType {
+        params: core_parameters.clone(),
         results: core_results,
     };
-    let type_idx = intern_type_vec(types, sig);
+    let type_idx = intern_type_vec(types, signature);
 
     // Local indices: params first, then allocated scratch locals.
     let mut locals = Vec::<ValType>::new();
-    let mut next_local = core_params.len() as u32;
+    let mut next_local = core_parameters.len() as u32;
     let mut alloc_local = |vt: ValType| -> u32 {
         let idx = next_local;
         next_local += 1;
@@ -878,13 +879,13 @@ fn synthesize_wit_export_adapter(
     // Compute shadow frame slots for every structural param and optional sret.
     let mut frame_cursor = 0u64;
     let mut struct_param_offsets = vec![0u64; abs_fn.structural_parameters.len()];
-    for p in wit_params {
-        if let Some(st_id) = p.structural_type {
+    for wit_parameter in wit_parameters {
+        if let Some(st_id) = wit_parameter.structural_type {
             let (sz, al) = layouts
                 .get(st_id)
                 .map_or((8, 4), |l| (l.size.max(1), l.align.max(1)));
             frame_cursor = align_up(frame_cursor, al);
-            struct_param_offsets[p.group_index] = frame_cursor;
+            struct_param_offsets[wit_parameter.group_index] = frame_cursor;
             frame_cursor += sz;
         }
     }
@@ -917,19 +918,21 @@ fn synthesize_wit_export_adapter(
     let mut scalar_locals: Vec<u32> = vec![0; abs_fn.parameters.len()];
     let mut flat_local_cursor = 0u32;
     let mut mem_param_cursor = 0u32;
-    for p in wit_params {
-        if !p.is_structural {
-            let core_vt = if indirect_params {
-                let (sz, al) = p.ty.cabi_size_align();
+    for wit_parameter in wit_parameters {
+        if !wit_parameter.is_structural {
+            let core_vt = if indirect_parameters {
+                let (sz, al) = wit_parameter.ty.cabi_size_align();
                 mem_param_cursor = align_u32(mem_param_cursor, al);
-                let val_vt =
-                    scalar_to_val_type(abs_fn.parameters[p.group_index].scalar_type, is_memory64);
+                let val_vt = scalar_to_val_type(
+                    abs_fn.parameters[wit_parameter.group_index].scalar_type,
+                    is_memory64,
+                );
                 let l = alloc_local(val_vt);
                 body.push(Instruction::LocalGet(0));
-                emit_load_wit_scalar(&p.ty, mem_param_cursor as u64, &mut body);
+                emit_load_wit_scalar(&wit_parameter.ty, mem_param_cursor as u64, &mut body);
                 if val_vt == ValType::I64
                     && matches!(
-                        p.ty,
+                        wit_parameter.ty,
                         WitType::S8
                             | WitType::U8
                             | WitType::S16
@@ -940,7 +943,7 @@ fn synthesize_wit_export_adapter(
                             | WitType::Char
                     )
                 {
-                    if matches!(p.ty, WitType::S8 | WitType::S16 | WitType::S32) {
+                    if matches!(wit_parameter.ty, WitType::S8 | WitType::S16 | WitType::S32) {
                         body.push(Instruction::I64ExtendI32S);
                     } else {
                         body.push(Instruction::I64ExtendI32U);
@@ -954,14 +957,14 @@ fn synthesize_wit_export_adapter(
                 flat_local_cursor += 1;
                 l
             };
-            scalar_locals[p.group_index] = core_vt;
+            scalar_locals[wit_parameter.group_index] = core_vt;
         } else {
-            let frame_off = struct_param_offsets[p.group_index];
-            if indirect_params {
-                let (sz, al) = p.ty.cabi_size_align();
+            let frame_off = struct_param_offsets[wit_parameter.group_index];
+            if indirect_parameters {
+                let (sz, al) = wit_parameter.ty.cabi_size_align();
                 mem_param_cursor = align_u32(mem_param_cursor, al);
                 emit_copy_wit_mem_to_omega_mem(
-                    &p.ty,
+                    &wit_parameter.ty,
                     0,
                     mem_param_cursor as u64,
                     frame_base_local,
@@ -972,7 +975,7 @@ fn synthesize_wit_export_adapter(
                 mem_param_cursor += sz;
             } else {
                 emit_store_wit_flat_to_omega_mem(
-                    &p.ty,
+                    &wit_parameter.ty,
                     &mut flat_local_cursor,
                     frame_base_local,
                     frame_off,
@@ -1061,22 +1064,22 @@ fn synthesize_wit_export_adapter(
                 body.push(Instruction::I32Const(0));
                 body.push(Instruction::I32Const(cabi_al as i32));
                 body.push(Instruction::I32Const(cabi_sz as i32));
-                body.push(Instruction::Call(cabi_realloc_func_idx));
+                body.push(Instruction::Call(cabi_realloc_function_index));
                 body.push(Instruction::LocalSet(ret_ptr_local));
 
-                let tmp_ptr = alloc_local(ValType::I32);
-                let tmp_len = alloc_local(ValType::I32);
-                let tmp_dst = alloc_local(ValType::I32);
+                let temporary_pointer_local = alloc_local(ValType::I32);
+                let temporary_length_local = alloc_local(ValType::I32);
+                let temporary_destination_local = alloc_local(ValType::I32);
                 emit_copy_omega_mem_to_cabi_ret(
                     ret_wit,
                     frame_base_local,
                     sret_off,
                     ret_ptr_local,
                     0,
-                    cabi_realloc_func_idx,
-                    tmp_ptr,
-                    tmp_len,
-                    tmp_dst,
+                    cabi_realloc_function_index,
+                    temporary_pointer_local,
+                    temporary_length_local,
+                    temporary_destination_local,
                     is_memory64,
                     &mut body,
                 );
@@ -1097,7 +1100,7 @@ fn synthesize_wit_export_adapter(
         core_name.push('_');
     }
     let core_name: std::sync::Arc<str> = core_name.into();
-    let func_idx = imported_count + functions.len() as u32;
+    let function_index = imported_count + functions.len() as u32;
     functions.push(DefinedFunction {
         type_idx,
         name: Some(std::sync::Arc::clone(&core_name)),
@@ -1107,15 +1110,15 @@ fn synthesize_wit_export_adapter(
     core_exports.push(crate::wasm::codec::Export {
         name: std::sync::Arc::clone(&core_name),
         kind: crate::wasm::codec::ExportKind::Func,
-        index: func_idx,
+        index: function_index,
     });
 
-    (core_name, func_idx)
+    (core_name, function_index)
 }
 
-fn emit_load_wit_scalar(ty: &WitType, offset: u64, body: &mut Vec<Instruction>) {
+fn emit_load_wit_scalar(value_type: &WitType, offset: u64, body: &mut Vec<Instruction>) {
     let mem0 = MemArg { align: 0, offset };
-    match ty {
+    match value_type {
         WitType::Bool | WitType::U8 => body.push(Instruction::I32Load8U(mem0)),
         WitType::S8 => body.push(Instruction::I32Load8S(mem0)),
         WitType::U16 => body.push(Instruction::I32Load16U(mem0)),
@@ -1133,9 +1136,9 @@ fn emit_load_wit_scalar(ty: &WitType, offset: u64, body: &mut Vec<Instruction>) 
     }
 }
 
-fn emit_store_wit_scalar(ty: &WitType, offset: u64, body: &mut Vec<Instruction>) {
+fn emit_store_wit_scalar(value_type: &WitType, offset: u64, body: &mut Vec<Instruction>) {
     let mem0 = MemArg { align: 0, offset };
-    match ty {
+    match value_type {
         WitType::Bool | WitType::U8 | WitType::S8 => body.push(Instruction::I32Store8(mem0)),
         WitType::U16 | WitType::S16 => body.push(Instruction::I32Store16(mem0)),
         WitType::S32 | WitType::U32 | WitType::Char => body.push(Instruction::I32Store(mem0)),
@@ -1165,71 +1168,74 @@ macro_rules! wit_scalar_pat {
     };
 }
 
-fn emit_store_fat_word(dst_offset: u64, is_memory64: bool, body: &mut Vec<Instruction>) {
+fn emit_store_fat_word(destination_offset: u64, is_memory64: bool, body: &mut Vec<Instruction>) {
     if is_memory64 {
         body.push(Instruction::I64ExtendI32U);
         body.push(Instruction::I64Store(MemArg {
             align: 0,
-            offset: dst_offset,
+            offset: destination_offset,
         }));
     } else {
         body.push(Instruction::I32Store(MemArg {
             align: 0,
-            offset: dst_offset,
+            offset: destination_offset,
         }));
     }
 }
 
 fn emit_load_fat_word(
-    src_base_local: u32,
-    src_offset: u64,
-    dst_local: u32,
+    source_base_local: u32,
+    source_offset: u64,
+    destination_local: u32,
     is_memory64: bool,
     body: &mut Vec<Instruction>,
 ) {
-    body.push(Instruction::LocalGet(src_base_local));
+    body.push(Instruction::LocalGet(source_base_local));
     if is_memory64 {
         body.push(Instruction::I64Load(MemArg {
             align: 0,
-            offset: src_offset,
+            offset: source_offset,
         }));
         body.push(Instruction::I32WrapI64);
     } else {
         body.push(Instruction::I32Load(MemArg {
             align: 0,
-            offset: src_offset,
+            offset: source_offset,
         }));
     }
-    body.push(Instruction::LocalSet(dst_local));
+    body.push(Instruction::LocalSet(destination_local));
 }
 
 fn emit_store_wit_flat_to_omega_mem(
-    ty: &WitType,
+    value_type: &WitType,
     flat_cursor: &mut u32,
-    dst_base_local: u32,
-    dst_offset: u64,
+    destination_base_local: u32,
+    destination_offset: u64,
     is_memory64: bool,
     body: &mut Vec<Instruction>,
 ) {
-    match ty {
+    match value_type {
         WitType::String | WitType::ListU8 => {
             let ptr_local = *flat_cursor;
             let len_local = *flat_cursor + 1;
             *flat_cursor += 2;
             let ptr_size = if is_memory64 { 8 } else { 4 };
-            for (local, offset) in [(ptr_local, dst_offset), (len_local, dst_offset + ptr_size)] {
-                body.push(Instruction::LocalGet(dst_base_local));
+            for (local, offset) in [
+                (ptr_local, destination_offset),
+                (len_local, destination_offset + ptr_size),
+            ] {
+                body.push(Instruction::LocalGet(destination_base_local));
                 body.push(Instruction::LocalGet(local));
                 emit_store_fat_word(offset, is_memory64, body);
             }
         }
         WitType::Record { fields, .. } => {
-            for f in fields {
+            for field in fields {
                 emit_store_wit_flat_to_omega_mem(
-                    &f.ty,
+                    &field.ty,
                     flat_cursor,
-                    dst_base_local,
-                    dst_offset + f.omega_offset,
+                    destination_base_local,
+                    destination_offset + field.omega_offset,
                     is_memory64,
                     body,
                 );
@@ -1238,49 +1244,49 @@ fn emit_store_wit_flat_to_omega_mem(
         scalar @ wit_scalar_pat!() => {
             let val_local = *flat_cursor;
             *flat_cursor += 1;
-            body.push(Instruction::LocalGet(dst_base_local));
+            body.push(Instruction::LocalGet(destination_base_local));
             body.push(Instruction::LocalGet(val_local));
-            emit_store_wit_scalar(scalar, dst_offset, body);
+            emit_store_wit_scalar(scalar, destination_offset, body);
         }
     }
 }
 
 fn emit_copy_wit_mem_to_omega_mem(
-    ty: &WitType,
-    src_base_local: u32,
-    src_offset: u64,
-    dst_base_local: u32,
-    dst_offset: u64,
+    value_type: &WitType,
+    source_base_local: u32,
+    source_offset: u64,
+    destination_base_local: u32,
+    destination_offset: u64,
     is_memory64: bool,
     body: &mut Vec<Instruction>,
 ) {
-    match ty {
+    match value_type {
         WitType::String | WitType::ListU8 => {
             let ptr_size = if is_memory64 { 8 } else { 4 };
-            for (src_off, dst_off) in [
-                (src_offset, dst_offset),
-                (src_offset + 4, dst_offset + ptr_size),
+            for (source_word_offset, destination_word_offset) in [
+                (source_offset, destination_offset),
+                (source_offset + 4, destination_offset + ptr_size),
             ] {
-                body.push(Instruction::LocalGet(dst_base_local));
-                body.push(Instruction::LocalGet(src_base_local));
+                body.push(Instruction::LocalGet(destination_base_local));
+                body.push(Instruction::LocalGet(source_base_local));
                 body.push(Instruction::I32Load(MemArg {
                     align: 0,
-                    offset: src_off,
+                    offset: source_word_offset,
                 }));
-                emit_store_fat_word(dst_off, is_memory64, body);
+                emit_store_fat_word(destination_word_offset, is_memory64, body);
             }
         }
         WitType::Record { fields, .. } => {
             let mut cabi_cursor = 0u32;
-            for f in fields {
-                let (sz, al) = f.ty.cabi_size_align();
+            for field in fields {
+                let (sz, al) = field.ty.cabi_size_align();
                 cabi_cursor = align_u32(cabi_cursor, al);
                 emit_copy_wit_mem_to_omega_mem(
-                    &f.ty,
-                    src_base_local,
-                    src_offset + cabi_cursor as u64,
-                    dst_base_local,
-                    dst_offset + f.omega_offset,
+                    &field.ty,
+                    source_base_local,
+                    source_offset + cabi_cursor as u64,
+                    destination_base_local,
+                    destination_offset + field.omega_offset,
                     is_memory64,
                     body,
                 );
@@ -1288,35 +1294,41 @@ fn emit_copy_wit_mem_to_omega_mem(
             }
         }
         scalar @ wit_scalar_pat!() => {
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(src_base_local));
-            emit_load_wit_scalar(scalar, src_offset, body);
-            emit_store_wit_scalar(scalar, dst_offset, body);
+            body.push(Instruction::LocalGet(destination_base_local));
+            body.push(Instruction::LocalGet(source_base_local));
+            emit_load_wit_scalar(scalar, source_offset, body);
+            emit_store_wit_scalar(scalar, destination_offset, body);
         }
     }
 }
 
 fn emit_copy_omega_mem_to_cabi_ret(
-    ty: &WitType,
-    src_base_local: u32,
-    src_offset: u64,
-    dst_base_local: u32,
-    dst_offset: u64,
-    cabi_realloc_func_idx: u32,
-    tmp_ptr: u32,
-    tmp_len: u32,
-    tmp_dst: u32,
+    value_type: &WitType,
+    source_base_local: u32,
+    source_offset: u64,
+    destination_base_local: u32,
+    destination_offset: u64,
+    cabi_realloc_function_index: u32,
+    temporary_pointer_local: u32,
+    temporary_length_local: u32,
+    temporary_destination_local: u32,
     is_memory64: bool,
     body: &mut Vec<Instruction>,
 ) {
-    match ty {
+    match value_type {
         WitType::String | WitType::ListU8 => {
             let ptr_size = if is_memory64 { 8 } else { 4 };
-            emit_load_fat_word(src_base_local, src_offset, tmp_ptr, is_memory64, body);
             emit_load_fat_word(
-                src_base_local,
-                src_offset + ptr_size,
-                tmp_len,
+                source_base_local,
+                source_offset,
+                temporary_pointer_local,
+                is_memory64,
+                body,
+            );
+            emit_load_fat_word(
+                source_base_local,
+                source_offset + ptr_size,
+                temporary_length_local,
                 is_memory64,
                 body,
             );
@@ -1324,38 +1336,41 @@ fn emit_copy_omega_mem_to_cabi_ret(
             body.push(Instruction::I32Const(0));
             body.push(Instruction::I32Const(0));
             body.push(Instruction::I32Const(1));
-            body.push(Instruction::LocalGet(tmp_len));
-            body.push(Instruction::Call(cabi_realloc_func_idx));
-            body.push(Instruction::LocalSet(tmp_dst));
+            body.push(Instruction::LocalGet(temporary_length_local));
+            body.push(Instruction::Call(cabi_realloc_function_index));
+            body.push(Instruction::LocalSet(temporary_destination_local));
 
-            body.push(Instruction::LocalGet(tmp_dst));
-            body.push(Instruction::LocalGet(tmp_ptr));
-            body.push(Instruction::LocalGet(tmp_len));
+            body.push(Instruction::LocalGet(temporary_destination_local));
+            body.push(Instruction::LocalGet(temporary_pointer_local));
+            body.push(Instruction::LocalGet(temporary_length_local));
             body.push(Instruction::MemoryCopy {
                 dst_mem: 0,
                 src_mem: 0,
             });
-            for (local, offset) in [(tmp_dst, dst_offset), (tmp_len, dst_offset + 4)] {
-                body.push(Instruction::LocalGet(dst_base_local));
+            for (local, offset) in [
+                (temporary_destination_local, destination_offset),
+                (temporary_length_local, destination_offset + 4),
+            ] {
+                body.push(Instruction::LocalGet(destination_base_local));
                 body.push(Instruction::LocalGet(local));
                 body.push(Instruction::I32Store(MemArg { align: 0, offset }));
             }
         }
         WitType::Record { fields, .. } => {
             let mut cabi_cursor = 0u32;
-            for f in fields {
-                let (sz, al) = f.ty.cabi_size_align();
+            for field in fields {
+                let (sz, al) = field.ty.cabi_size_align();
                 cabi_cursor = align_u32(cabi_cursor, al);
                 emit_copy_omega_mem_to_cabi_ret(
-                    &f.ty,
-                    src_base_local,
-                    src_offset + f.omega_offset,
-                    dst_base_local,
-                    dst_offset + cabi_cursor as u64,
-                    cabi_realloc_func_idx,
-                    tmp_ptr,
-                    tmp_len,
-                    tmp_dst,
+                    &field.ty,
+                    source_base_local,
+                    source_offset + field.omega_offset,
+                    destination_base_local,
+                    destination_offset + cabi_cursor as u64,
+                    cabi_realloc_function_index,
+                    temporary_pointer_local,
+                    temporary_length_local,
+                    temporary_destination_local,
                     is_memory64,
                     body,
                 );
@@ -1363,10 +1378,10 @@ fn emit_copy_omega_mem_to_cabi_ret(
             }
         }
         scalar @ wit_scalar_pat!() => {
-            body.push(Instruction::LocalGet(dst_base_local));
-            body.push(Instruction::LocalGet(src_base_local));
-            emit_load_wit_scalar(scalar, src_offset, body);
-            emit_store_wit_scalar(scalar, dst_offset, body);
+            body.push(Instruction::LocalGet(destination_base_local));
+            body.push(Instruction::LocalGet(source_base_local));
+            emit_load_wit_scalar(scalar, source_offset, body);
+            emit_store_wit_scalar(scalar, destination_offset, body);
         }
     }
 }
@@ -1411,48 +1426,52 @@ pub fn render_wit_document(
         }
     }
 
-    let mut out = String::with_capacity(128 + records.len() * 64 + wit_exports.len() * 64);
-    let _ = writeln!(out, "package omega:{pkg}@0.1.0;\n");
-    let _ = writeln!(out, "world {pkg} {{");
+    let mut output_text = String::with_capacity(128 + records.len() * 64 + wit_exports.len() * 64);
+    let _ = writeln!(output_text, "package omega:{pkg}@0.1.0;\n");
+    let _ = writeln!(output_text, "world {pkg} {{");
     for (rec_name, fields) in &records {
-        let _ = writeln!(out, "  record {} {{", wit_identifier(rec_name));
+        let _ = writeln!(output_text, "  record {} {{", wit_identifier(rec_name));
         for field in *fields {
             let _ = writeln!(
-                out,
+                output_text,
                 "    {}: {},",
                 wit_identifier(&field.name),
                 field.ty.wit_syntax()
             );
         }
-        out.push_str("  }\n");
+        output_text.push_str("  }\n");
     }
     if !records.is_empty() && (!wit_exports.is_empty() || has_run_export) {
-        out.push('\n');
+        output_text.push('\n');
     }
     if has_run_export {
-        out.push_str("  export wasi:cli/run@0.2.0;\n");
+        output_text.push_str("  export wasi:cli/run@0.2.0;\n");
     }
     for exp in wit_exports {
-        let _ = write!(out, "  export {}: func(", wit_identifier(&exp.wit_name));
-        for (param_index, param) in exp.params.iter().enumerate() {
-            if param_index > 0 {
-                out.push_str(", ");
+        let _ = write!(
+            output_text,
+            "  export {}: func(",
+            wit_identifier(&exp.wit_name)
+        );
+        for (parameter_index, param) in exp.params.iter().enumerate() {
+            if parameter_index > 0 {
+                output_text.push_str(", ");
             }
             let _ = write!(
-                out,
+                output_text,
                 "{}: {}",
                 wit_identifier(&param.name),
                 param.ty.wit_syntax()
             );
         }
-        out.push(')');
+        output_text.push(')');
         if let Some((ret, _)) = &exp.result {
-            let _ = write!(out, " -> {}", ret.wit_syntax());
+            let _ = write!(output_text, " -> {}", ret.wit_syntax());
         }
-        out.push_str(";\n");
+        output_text.push_str(";\n");
     }
-    out.push_str("}\n");
-    out
+    output_text.push_str("}\n");
+    output_text
 }
 
 #[cfg(test)]

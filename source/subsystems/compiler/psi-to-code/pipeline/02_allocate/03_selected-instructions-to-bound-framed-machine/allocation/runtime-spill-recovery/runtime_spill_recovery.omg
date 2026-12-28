@@ -5,12 +5,12 @@
 // - `candidates.omg`, `frontier.omg`, `next_use.omg`, `traffic.omg`, `uses.omg`: spill recovery candidate, frontier, next-use, and traffic analysis
 
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use candidates.omg as cand;
-use frontier.omg as fr;
-use next_use.omg as nu;
-use traffic.omg as tr;
-use uses.omg as u;
+use frontier.omg;
+use next_use.omg;
+use traffic.omg;
+use uses.omg;
 
 // 1. candidates.omg
 public machine spill_recovery_loop_depth_weight(
@@ -32,7 +32,8 @@ public machine spill_recovery_discount_conditional_cold_call_depths_euler(
         && latch_count <= latches.length
         && block_count <= dom_tin.length
         && block_count <= dom_tout.length
-        && block_count <= depths.length {
+        && block_count <= depths.length
+{
     |cand|::discount_conditional_cold_call_depths_euler(block_count, has_call, latches, latch_count, dom_tin, dom_tout, depths)
 }
 
@@ -43,9 +44,10 @@ public machine spill_recovery_collect_natural_loop_latches_csr(
     dom_tin: @[u32],
     dom_tout: @[u32],
     latches_out: @mutable [u32]
-) -> |cb|::OptU64
+) -> |codec_bytes|::OptU64
     requires block_count <= 4294967295u64 && block_count + 1u64 <= succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
-    ensures result.value <= latches_out.length {
+    ensures result.value <= latches_out.length
+{
     |cand|::collect_natural_loop_latches_csr(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out)
 }
 
@@ -62,8 +64,9 @@ public machine spill_recovery_find_shortage_clique_bitset(
     chosen_words_scratch: @mutable [u64],
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length {
-    |fr|::find_shortage_clique_bitset(
+    ensures result <= out_members.length
+{
+    |frontier|::find_shortage_clique_bitset(
         adj_words,
         row_words,
         peer_count,
@@ -90,8 +93,9 @@ public machine spill_recovery_find_shortage_witness_bitset(
     cand_members_scratch: @mutable [u64],
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length {
-    |fr|::find_shortage_witness_bitset(
+    ensures result <= out_members.length
+{
+    |frontier|::find_shortage_witness_bitset(
         adj_words,
         row_words,
         peer_count,
@@ -108,9 +112,9 @@ public machine spill_recovery_find_shortage_witness_bitset(
 
 public machine spill_recovery_certify_shortage_bitset(
     selected: |selections|::OptimizationSelections,
-    domain_rows: @[|fr|::FrontierDomainRow],
+    domain_rows: @[|frontier|::FrontierDomainRow],
     sorted_views: @[u32],
-    edges: @[|fr|::FrontierEdge],
+    edges: @[|frontier|::FrontierEdge],
     failures: @[u32],
     has_consecutive_tuples: bool8,
     peers_scratch: @mutable [u32],
@@ -129,12 +133,13 @@ public machine spill_recovery_certify_shortage_bitset(
     obstruction_out: @mutable [u32],
     rematerialize_out: @mutable [u32],
     simultaneous_out: @mutable [u32]
-) -> |fr|::ShortageCertificateSummary
+) -> |frontier|::ShortageCertificateSummary
     ensures result.member_count <= members_out.length
     ensures result.obstruction_count <= obstruction_out.length
     ensures result.rematerialize_count <= rematerialize_out.length
-    ensures result.simultaneous_count <= simultaneous_out.length {
-    |fr|::certify_shortage_bitset(
+    ensures result.simultaneous_count <= simultaneous_out.length
+{
+    |frontier|::certify_shortage_bitset(
         selected,
         domain_rows,
         sorted_views,
@@ -164,40 +169,43 @@ public machine spill_recovery_certify_shortage_bitset(
 public machine spill_recovery_access_reads(
     access: u8
 ) -> bool8 {
-    |nu|::access_reads(access)
+    |next_use|::access_reads(access)
 }
 
 // 4. traffic.omg
 public machine spill_recovery_zero_traffic_totals(
-) -> |tr|::TrafficTotals
-    reaches none {
-    |tr|::zero_traffic_totals()
+) -> |traffic|::TrafficTotals
+    reaches none
+{
+    |traffic|::zero_traffic_totals()
 }
 
 public machine spill_recovery_minimum_spill_traffic_slice(
-    requests: @[|tr|::SpillRequest],
+    requests: @[|traffic|::SpillRequest],
     request_count: u64,
     slots: @mutable [u32],
-    current: @mutable [|tr|::TrafficEntry],
-    next: @mutable [|tr|::TrafficEntry]
-) -> |tr|::TrafficOptimumResult
-    reaches none {
-    |tr|::minimum_spill_traffic_slice(requests, request_count, slots, current, next)
+    current: @mutable [|traffic|::TrafficEntry],
+    next: @mutable [|traffic|::TrafficEntry]
+) -> |traffic|::TrafficOptimumResult
+    reaches none
+{
+    |traffic|::minimum_spill_traffic_slice(requests, request_count, slots, current, next)
 }
 
 public machine spill_recovery_measure_block_traffic_slice(
-    insts: @[|tr|::TrafficInstruction],
+    insts: @[|traffic|::TrafficInstruction],
     inst_count: u64,
     speculative: bool8,
-    totals: @mutable |tr|::TrafficTotals,
+    totals: @mutable |traffic|::TrafficTotals,
     slots: @mutable [u32],
-    current: @mutable [|tr|::TrafficEntry],
-    next: @mutable [|tr|::TrafficEntry],
-    window_requests: @mutable [|tr|::SpillRequest]
+    current: @mutable [|traffic|::TrafficEntry],
+    next: @mutable [|traffic|::TrafficEntry],
+    window_requests: @mutable [|traffic|::SpillRequest]
 )
     requires inst_count <= insts.length
-    reaches none {
-    |tr|::measure_block_traffic_slice(insts, inst_count, speculative, totals, slots, current, next, window_requests);
+    reaches none
+{
+    |traffic|::measure_block_traffic_slice(insts, inst_count, speculative, totals, slots, current, next, window_requests);
 }
 
 // 5. uses.omg
@@ -205,16 +213,17 @@ public machine spill_recovery_classify_spill_width(
     scalar_kind: u8,
     integer_bits: u16
 ) -> u8 {
-    |u|::classify_spill_width(scalar_kind, integer_bits)
+    |uses|::classify_spill_width(scalar_kind, integer_bits)
 }
 
 public machine spill_recovery_collect_established_stores_with_scratch(
-    accesses: @[|u|::MemoryAccessRow],
+    accesses: @[|uses|::MemoryAccessRow],
     access_count: u64,
     definition_inst: u32,
     out_stores: @mutable [u32],
-    establishing: @mutable [|u|::OpPlace]
-) -> |cb|::OptU64
-    requires access_count <= accesses.length {
-    |u|::collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, establishing)
+    establishing: @mutable [|uses|::OpPlace]
+) -> |codec_bytes|::OptU64
+    requires access_count <= accesses.length
+{
+    |uses|::collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, establishing)
 }

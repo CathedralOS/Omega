@@ -14,11 +14,11 @@ public machine run_slp_test<const Test: SlpTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +27,7 @@ machine assert_true(
 }
 
 machine mk_row(
-    inst_id: u32,
+    instruction_id: u32,
     kind: u8,
     byte_offset: u32,
     byte_size: u8,
@@ -38,7 +38,7 @@ machine mk_row(
 ) -> |slp|::SlpRow {
     let is_store: bool8 = kind == |slp|::SLP_KIND_STORE;
     |slp|::SlpRow {
-        inst_id: inst_id,
+        inst_id: instruction_id,
         kind: kind,
         byte_offset: byte_offset,
         byte_size: byte_size,
@@ -128,25 +128,25 @@ public machine test_slp_packs_clean_four_lane_interval()
         costs: mk_costs()
     };
     mutable scratch: [u64; 40];
-    mutable out_insts: [|slp|::SlpEmitInst; 24];
-    mutable out_remap: [|slp|::SlpRemapEntry; 24];
-    let out: |slp|::SlpTreeOutcome = |slp|::slp_try_store_tree(
+    mutable output_instructions: [|slp|::SlpEmitInst; 24];
+    mutable output_remap: [|slp|::SlpRemapEntry; 24];
+    let output: |slp|::SlpTreeOutcome = |slp|::slp_try_store_tree(
         @rows[..],
         @store_positions[..],
         4u64,
         spec,
         @mutable scratch[..],
-        @mutable out_insts[..],
-        @mutable out_remap[..]
+        @mutable output_instructions[..],
+        @mutable output_remap[..]
     );
-    assert_true(out.accepted);
-    assert_true(out.start_pos == 0u64 && out.end_pos == 15u64);
-    assert_true(out.inst_len == 4u64 && out.vreg_count == 3u32 && out.remap_len == 16u64);
-    assert_true(out.load_count == 2u32 && out.packed_cost < out.scalar_cost);
-    assert_true(out_insts[0u64].form_kind == |slp|::SLP_FORM_LOAD);
-    assert_true(out_insts[1u64].form_kind == |slp|::SLP_FORM_LOAD);
-    assert_true(out_insts[2u64].form_kind == |slp|::SLP_FORM_BINARY);
-    assert_true(out_insts[3u64].form_kind == |slp|::SLP_FORM_STORE);
+    assert_true(output.accepted);
+    assert_true(output.start_pos == 0u64 && output.end_pos == 15u64);
+    assert_true(output.inst_len == 4u64 && output.vreg_count == 3u32 && output.remap_len == 16u64);
+    assert_true(output.load_count == 2u32 && output.packed_cost < output.scalar_cost);
+    assert_true(output_instructions[0u64].form_kind == |slp|::SLP_FORM_LOAD);
+    assert_true(output_instructions[1u64].form_kind == |slp|::SLP_FORM_LOAD);
+    assert_true(output_instructions[2u64].form_kind == |slp|::SLP_FORM_BINARY);
+    assert_true(output_instructions[3u64].form_kind == |slp|::SLP_FORM_STORE);
 }
 
 public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
@@ -169,8 +169,8 @@ public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
     ];
     let store_positions: [u64; 4] = [8u64, 9u64, 10u64, 11u64];
     mutable scratch: [u64; 40];
-    mutable out_insts: [|slp|::SlpEmitInst; 24];
-    mutable out_remap: [|slp|::SlpRemapEntry; 24];
+    mutable output_instructions: [|slp|::SlpEmitInst; 24];
+    mutable output_remap: [|slp|::SlpRemapEntry; 24];
     let spec_overlap: |slp|::SlpTreeSpec = |slp|::SlpTreeSpec {
         base_vreg: 1u32,
         base_is_multi: false,
@@ -192,8 +192,8 @@ public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
         4u64,
         spec_overlap,
         @mutable scratch[..],
-        @mutable out_insts[..],
-        @mutable out_remap[..]
+        @mutable output_instructions[..],
+        @mutable output_remap[..]
     ).accepted);
 
     mutable rows_obl: [|slp|::SlpRow; 12] = [
@@ -231,8 +231,8 @@ public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
         4u64,
         spec_ok,
         @mutable scratch[..],
-        @mutable out_insts[..],
-        @mutable out_remap[..]
+        @mutable output_instructions[..],
+        @mutable output_remap[..]
     ).accepted);
     rows_obl[4u64].has_obligations = true;
     assert_true(!|slp|::slp_try_store_tree(
@@ -241,8 +241,8 @@ public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
         4u64,
         spec_ok,
         @mutable scratch[..],
-        @mutable out_insts[..],
-        @mutable out_remap[..]
+        @mutable output_instructions[..],
+        @mutable output_remap[..]
     ).accepted);
     rows_obl[4u64].has_obligations = false;
     let spec_multi: |slp|::SlpTreeSpec = |slp|::SlpTreeSpec {
@@ -266,7 +266,7 @@ public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
         4u64,
         spec_multi,
         @mutable scratch[..],
-        @mutable out_insts[..],
-        @mutable out_remap[..]
+        @mutable output_instructions[..],
+        @mutable output_remap[..]
     ).accepted);
 }

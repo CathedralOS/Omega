@@ -3,12 +3,12 @@ use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/identifiers.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 
 machine clamp_u64_to_u32(
     value: u64
@@ -23,29 +23,29 @@ machine map_symbol_kind_to_borrow_kind(
     symbol_kind: u8
 ) -> u8 {
     transition {
-        symbol_kind == |rside|::KIND_MACHINE -> |borrow_fac|::SYMBOL_KIND_MACHINE,
-        symbol_kind == |rside|::KIND_STATE -> |borrow_fac|::SYMBOL_KIND_STATE,
+        symbol_kind == |resolved_syntax_side_table|::KIND_MACHINE -> |borrow_fac|::SYMBOL_KIND_MACHINE,
+        symbol_kind == |resolved_syntax_side_table|::KIND_STATE -> |borrow_fac|::SYMBOL_KIND_STATE,
         _ -> |borrow_fac|::SYMBOL_KIND_OTHER
     }
 }
 
 machine make_binary_operand_info(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     type_id: u32
 ) -> |dom_queries|::BinaryOperandInfo {
-    let type_kind: u8 = |tside|::type_kind(pool, type_id);
-    let is_anonymous: bool8 = type_kind == |tside|::TY_KIND_UNTYPED_INT || type_kind == |tside|::TY_KIND_UNTYPED_FLOAT;
-    let operand_kind: u8 = match (type_kind == |tside|::TY_KIND_INT || type_kind == |tside|::TY_KIND_FLOAT) {
+    let type_kind: u8 = |typed_syntax_side_table|::type_kind(pool, type_id);
+    let is_anonymous: bool8 = type_kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT || type_kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_FLOAT;
+    let operand_kind: u8 = match (type_kind == |typed_syntax_side_table|::TY_KIND_INT || type_kind == |typed_syntax_side_table|::TY_KIND_FLOAT) {
         true -> 1u8,
         false ->
-            match (type_kind == |tside|::TY_KIND_GENERIC_PARAM) {
+            match (type_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) {
                 true -> 2u8,
                 false -> 0u8
             }
     };
     |dom_queries|::BinaryOperandInfo {
         is_anonymous: is_anonymous,
-        has_type: type_id != |tside|::TYPE_NONE,
+        has_type: type_id != |typed_syntax_side_table|::TYPE_NONE,
         symbol_id: type_id,
         type_id: type_id,
         kind: operand_kind
@@ -54,7 +54,7 @@ machine make_binary_operand_info(
 
 machine expr_span_start(
     tables: @|trees|::SyntaxTreeTables,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> u64 {
     let outcome: u64 = match handle.arena_index == 0u32 {
         true -> 0u64,
@@ -71,7 +71,7 @@ machine expr_span_start(
 
 machine expr_span_end(
     tables: @|trees|::SyntaxTreeTables,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> u64 {
     let outcome: u64 = match handle.arena_index == 0u32 {
         true -> 0u64,
@@ -88,24 +88,24 @@ machine expr_span_end(
 
 machine lookup_identifier_name_id(
     source: @|spelling_pool|::StringPool,
-    owned_arena: @|ids|::IdentifierTextArena,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    identifier: |ids|::Identifier
+    owned_arena: @|identifiers|::IdentifierTextArena,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    identifier: |identifiers|::Identifier
 ) -> u32 {
     let outcome: u32 = match identifier.kind {
-        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+        |identifiers|::IDENT_KIND_SOURCE_BACKED -> {
             let start: u64 = identifier.source_span.span.start as u64;
             let end: u64 = identifier.source_span.span.end as u64;
             match start <= end && end <= source.length {
-                true -> |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
+                true -> |resolved_syntax_side_table|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                 false -> 0u32
             }
         },
-        |ids|::IDENT_KIND_OWNED -> {
+        |identifiers|::IDENT_KIND_OWNED -> {
             let start: u64 = identifier.owned_start as u64;
             let length: u64 = identifier.owned_len as u64;
-            match start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
-                true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
+            match start <= |identifiers|::IDENT_TEXT_CAP && length <= |identifiers|::IDENT_TEXT_CAP - start {
+                true -> |resolved_syntax_side_table|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
                 false -> 0u32
             }
         },
@@ -115,14 +115,14 @@ machine lookup_identifier_name_id(
 }
 
 machine boolean_carrier(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     carrier: u32
 ) -> bool8 {
-    let kind: u8 = |tside|::type_kind(pool, carrier);
-    kind == |tside|::TY_KIND_BOOL || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::boolean_family(
+    let kind: u8 = |typed_syntax_side_table|::type_kind(pool, carrier);
+    kind == |typed_syntax_side_table|::TY_KIND_BOOL || (kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && |type_declarations|::boolean_family(
         resolved,
-        |tside|::type_data_a(pool, carrier)
+        |typed_syntax_side_table|::type_data_a(pool, carrier)
     ))
 }
 
@@ -138,14 +138,14 @@ machine comparison_operator(
 data TruthSource [copy] {
     case Fixed;
     case Intrinsic;
-    case Block(tail: |rel|::PageHandle);
+    case Block(tail: |relocation|::PageHandle);
 }
 
 machine truth_source(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle,
-    typed: @|tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    handle: |relocation|::PageHandle,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> TruthSource {
     let index: u64 = handle.arena_index as u64;
     let outcome: TruthSource = match {
@@ -162,12 +162,15 @@ machine truth_source(
                     },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
-                            && |rside|::expr_syms_get(resolved, index - 1) == |rside|::SYMBOL_NONE && |tside|::call_targets_get(typed, index - 1) == 0) {
+                            && |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1) == |resolved_syntax_side_table|::SYMBOL_NONE && |typed_syntax_side_table|::call_targets_get(
+                            typed,
+                            index - 1
+                        ) == 0) {
                         true -> TruthSource::Intrinsic,
                         false -> TruthSource::Fixed
                     },
                 |exprs|::ExpressionNode::Block { value } ->
-                    match value.tail.arena_index != 0 && value.tail.generation == handle.generation && get_expr_type(typed, value.tail) == |tside|::TYPE_BOOL {
+                    match value.tail.arena_index != 0 && value.tail.generation == handle.generation && get_expr_type(typed, value.tail) == |typed_syntax_side_table|::TYPE_BOOL {
                         true -> TruthSource::Block { tail: value.tail },
                         false -> TruthSource::Fixed
                     },
@@ -181,17 +184,17 @@ machine truth_source(
 // An acyclic chain cannot visit more expressions than its page contains.
 machine fresh_truth(
     tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    handle: |rel|::PageHandle,
-    typed: @|tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    handle: |relocation|::PageHandle,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> bool8 {
     observe(tables, resolved, handle, typed, tables.expressions.count)
 
     machine observe(
         tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        handle: |rel|::PageHandle,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        handle: |relocation|::PageHandle,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         remaining: u64
     ) -> bool8
         terminates by remaining
@@ -210,16 +213,16 @@ machine fresh_truth(
 }
 
 machine get_expr_type(
-    typed: @|tside|::TypedSyntaxSideTable,
-    handle: |rel|::PageHandle
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    handle: |relocation|::PageHandle
 ) -> u32 {
     let outcome: u32 = match handle.arena_index == 0u32 {
-        true -> |tside|::TYPE_NONE,
+        true -> |typed_syntax_side_table|::TYPE_NONE,
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            match slot < |tside|::PAGE_ROW_LIMIT {
-                true -> |tside|::expr_types_get(typed, slot),
-                false -> |tside|::TYPE_NONE
+            match slot < |typed_syntax_side_table|::PAGE_ROW_LIMIT {
+                true -> |typed_syntax_side_table|::expr_types_get(typed, slot),
+                false -> |typed_syntax_side_table|::TYPE_NONE
             }
         }
     };

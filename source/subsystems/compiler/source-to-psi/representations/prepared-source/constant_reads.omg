@@ -161,11 +161,11 @@ public machine is_pure_literal_initializer_with_scratch(
                     true -> false,
                     false -> {
                         let top_index: u64 = stack_depth - 1u64;
-                        let expr_id: u64 = stack[top_index];
-                        match expr_id < exprs.length {
+                        let expression_id: u64 = stack[top_index];
+                        match expression_id < exprs.length {
                             false -> false,
                             true -> {
-                                let node: ExprNodeDesc = exprs[expr_id];
+                                let node: ExprNodeDesc = exprs[expression_id];
                                 let needs_children: bool8 = match node.kind {
                                     1u8 -> true,
                                     2u8 -> true,

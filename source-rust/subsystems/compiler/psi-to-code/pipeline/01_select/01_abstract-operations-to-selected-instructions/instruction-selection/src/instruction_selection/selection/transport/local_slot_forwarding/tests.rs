@@ -35,13 +35,13 @@ fn u64_ty() -> ScalarType {
 
 const LOCAL: TestInstructions = TestInstructions(RegisterConstraintKey::instruction(1));
 
-fn vreg(id: u32, def_inst: u32, scalar_type: ScalarType) -> VirtualRegister {
+fn vreg(id: u32, def_instruction: u32, scalar_type: ScalarType) -> VirtualRegister {
     VirtualRegister {
         id: VirtualRegisterId(id),
         scalar_type,
         class: gpr_class(),
         origin: VirtualRegisterOrigin::InstructionResult {
-            instruction: SelectedInstructionId(def_inst),
+            instruction: SelectedInstructionId(def_instruction),
             source_value: ValueId::new(u64::from(id) + 1).unwrap(),
         },
         definition_site: None,
@@ -161,7 +161,7 @@ fn forwards_sub64_unsigned_store_and_address_offset_while_preserving_sibling_fie
         LOCAL.load32(7, 0, 3, 5),
         LOCAL.wrap_add(8, 4, 5, 6),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u32_ty()),
         vreg(1, 1, u32_ty()),
         vreg(2, 2, u64_ty()),
@@ -170,7 +170,7 @@ fn forwards_sub64_unsigned_store_and_address_offset_while_preserving_sibling_fie
         vreg(5, 7, u32_ty()),
         vreg(6, 8, u32_ty()),
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 6);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 6);
     cleanup(&mut func);
 
     let load32_count = func.blocks[0]
@@ -213,7 +213,7 @@ fn rejects_signed_narrow_store_to_load_and_overlapping_stores_but_reuses_exact_l
         LOCAL.load32(6, 0, 1, 4),
         LOCAL.wrap_add(7, 3, 4, 5),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, i32_ty()),
         vreg(1, 1, u64_ty()),
         vreg(2, 3, i32_ty()),
@@ -229,7 +229,7 @@ fn rejects_signed_narrow_store_to_load_and_overlapping_stores_but_reuses_exact_l
         byte_count: 1,
         role: SelectedMemoryAccessRole::WriteLocal { slot },
     }];
-    let mut func = make_view_function(instructions, vregs, accesses, 5);
+    let mut func = make_view_function(instructions, virtual_registers, accesses, 5);
     cleanup(&mut func);
 
     let load32_defs: Vec<_> = func.blocks[0]
@@ -266,7 +266,7 @@ fn forwards_narrow_u64_constant_into_return_fixed_view_across_write_place_siblin
         LOCAL.store(4, 8, 8, 2, 1),
         LOCAL.load32(5, 0, 2, 3),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         vreg(2, 2, u64_ty()),
@@ -290,7 +290,7 @@ fn forwards_narrow_u64_constant_into_return_fixed_view_across_write_place_siblin
             role: SelectedMemoryAccessRole::WritePlace,
         },
     ];
-    let mut func = make_view_function(instructions, vregs, accesses, 3);
+    let mut func = make_view_function(instructions, virtual_registers, accesses, 3);
     func.blocks[0].instructions.pop();
     if let SelectedTerminator::Return { instruction, .. } = &mut func.blocks[0].terminator {
         instruction.kind = SelectedInstructionKind::ReturnScalar;
@@ -368,7 +368,7 @@ fn eliminates_overwritten_and_unread_stores_while_preserving_partial_overwrite_a
         LOCAL.wrap_add(16, 7, 8, 9),
         LOCAL.wrap_add(17, 9, 6, 10),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         vreg(2, 2, u64_ty()),
@@ -381,7 +381,7 @@ fn eliminates_overwritten_and_unread_stores_while_preserving_partial_overwrite_a
         vreg(9, 16, u64_ty()),
         vreg(10, 17, u64_ty()),
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 10);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 10);
     cleanup(&mut func);
 
     let surviving_stores: Vec<(u32, u8)> = func.blocks[0]
@@ -443,13 +443,13 @@ fn elides_dead_packed128_zero_init_when_entry_block_fully_overwrites_before_esca
         // Escape pointer AFTER full overwrite:
         LOCAL.wrap_add(8, 0, 2, 3),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u128_ty()),
         vreg(2, 3, u32_ty()),
         vreg(3, 8, u64_ty()),
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 3);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 3);
     std::sync::Arc::make_mut(&mut func.contracts)
         .local_storage_slots
         .push(selected_instructions::SelectedLocalStorageSlot {
@@ -574,13 +574,13 @@ fn elides_constant_size_zero_bytes_when_copy_bytes_fully_overwrites_slot() {
         operation: OperationId::new(12).unwrap(),
         place: PlaceId::new(12).unwrap(),
     };
-    let src_slot = LocalStorageSlotId::Structural {
+    let source_slot = LocalStorageSlotId::Structural {
         operation: OperationId::new(13).unwrap(),
         place: PlaceId::new(13).unwrap(),
     };
     let instructions = vec![
         LOCAL.local_address(0, slot, 0, 0),
-        LOCAL.local_address(1, src_slot, 0, 1),
+        LOCAL.local_address(1, source_slot, 0, 1),
         LOCAL.unsigned(2, 320, 2),
         LOCAL.with_operands(
             3,
@@ -604,7 +604,7 @@ fn elides_constant_size_zero_bytes_when_copy_bytes_fully_overwrites_slot() {
         ),
         LOCAL.load64(5, 0, 0, 6),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         vreg(2, 2, u64_ty()),
@@ -613,7 +613,7 @@ fn elides_constant_size_zero_bytes_when_copy_bytes_fully_overwrites_slot() {
         vreg(5, 4, u64_ty()),
         vreg(6, 5, u64_ty()),
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 6);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 6);
     let slots = &mut std::sync::Arc::make_mut(&mut func.contracts).local_storage_slots;
     slots.push(selected_instructions::SelectedLocalStorageSlot {
         id: slot,
@@ -622,10 +622,10 @@ fn elides_constant_size_zero_bytes_when_copy_bytes_fully_overwrites_slot() {
         reason: selected_instructions::StackSlotReason::for_test_slot(slot),
     });
     slots.push(selected_instructions::SelectedLocalStorageSlot {
-        id: src_slot,
+        id: source_slot,
         byte_size: 320,
         alignment: 8,
-        reason: selected_instructions::StackSlotReason::for_test_slot(src_slot),
+        reason: selected_instructions::StackSlotReason::for_test_slot(source_slot),
     });
     cleanup(&mut func);
     assert!(
@@ -714,9 +714,9 @@ fn forwards_structural_abi_transport_load_for_normalized_foreign_call_and_elides
             ..Default::default()
         },
     );
-    let mut load_inst = LOCAL.load64(3, 0, 1, 2);
-    load_inst.provenance = foreign_provenance.clone();
-    let mut copy_inst = LOCAL.with_operands(
+    let mut load_instruction = LOCAL.load64(3, 0, 1, 2);
+    load_instruction.provenance = foreign_provenance.clone();
+    let mut copy_instruction = LOCAL.with_operands(
         4,
         SelectedInstructionKind::CopyI64,
         vec![
@@ -724,8 +724,8 @@ fn forwards_structural_abi_transport_load_for_normalized_foreign_call_and_elides
             op(1, 3, RegisterOperandAccess::Def),
         ],
     );
-    copy_inst.provenance = foreign_provenance.clone();
-    let mut call_inst = LOCAL.with_operands(
+    copy_instruction.provenance = foreign_provenance.clone();
+    let mut call_instruction = LOCAL.with_operands(
         5,
         SelectedInstructionKind::NormalizedForeignCall {
             boundary,
@@ -741,17 +741,17 @@ fn forwards_structural_abi_transport_load_for_normalized_foreign_call_and_elides
             early_clobber: false,
         }],
     );
-    call_inst.provenance = foreign_provenance;
+    call_instruction.provenance = foreign_provenance;
 
     let instructions = vec![
         LOCAL.unsigned(0, 0x1000, 0),
         LOCAL.local_address(1, slot, 0, 1),
         LOCAL.store(2, 0, 8, 1, 0),
-        load_inst,
-        copy_inst,
-        call_inst,
+        load_instruction,
+        copy_instruction,
+        call_instruction,
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         VirtualRegister {
@@ -779,7 +779,7 @@ fn forwards_structural_abi_transport_load_for_normalized_foreign_call_and_elides
             entry_fixed_view: None,
         },
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 0);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 0);
     let contracts = std::sync::Arc::make_mut(&mut func.contracts);
     contracts
         .local_storage_slots
@@ -852,7 +852,7 @@ fn preserves_scalar_instruction_result_and_boundary_loads_for_normalized_foreign
             ..Default::default()
         },
     );
-    let mut call_inst = LOCAL.with_operands(
+    let mut call_instruction = LOCAL.with_operands(
         7,
         SelectedInstructionKind::NormalizedForeignCall {
             boundary,
@@ -860,7 +860,7 @@ fn preserves_scalar_instruction_result_and_boundary_loads_for_normalized_foreign
         },
         vec![],
     );
-    call_inst.provenance = SelectedInstructionProvenance::from_data(
+    call_instruction.provenance = SelectedInstructionProvenance::from_data(
         selected_instructions::SelectedInstructionProvenanceData {
             operations: vec![foreign_operation],
             ..Default::default()
@@ -875,9 +875,9 @@ fn preserves_scalar_instruction_result_and_boundary_loads_for_normalized_foreign
         LOCAL.local_address(4, boundary_slot, 0, 3),
         LOCAL.store(5, 0, 8, 3, 0),
         boundary_load,
-        call_inst,
+        call_instruction,
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         VirtualRegister {
@@ -905,7 +905,7 @@ fn preserves_scalar_instruction_result_and_boundary_loads_for_normalized_foreign
             entry_fixed_view: None,
         },
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 2);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 2);
     let contracts = std::sync::Arc::make_mut(&mut func.contracts);
     contracts
         .local_storage_slots
@@ -974,7 +974,7 @@ fn entry_pre_escape_dse_preserves_store_read_through_untracked_fixed_view_copy()
         LOCAL.load64(7, 0, 0, 5),
         LOCAL.wrap_add(8, 4, 5, 6),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         vreg(2, 2, u64_ty()),
@@ -983,7 +983,7 @@ fn entry_pre_escape_dse_preserves_store_read_through_untracked_fixed_view_copy()
         vreg(5, 7, u64_ty()),
         vreg(6, 8, u64_ty()),
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 6);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 6);
     std::sync::Arc::make_mut(&mut func.contracts)
         .local_storage_slots
         .push(selected_instructions::SelectedLocalStorageSlot {
@@ -1043,7 +1043,7 @@ fn forward_local_slot_loads_preserves_exact_arithmetic_source_value_provenance()
                 ],
             ),
         ];
-        let vregs = vec![
+        let virtual_registers = vec![
             vreg(0, 0, u64_ty()),
             VirtualRegister {
                 id: VirtualRegisterId(1),
@@ -1069,7 +1069,7 @@ fn forward_local_slot_loads_preserves_exact_arithmetic_source_value_provenance()
             },
             vreg(3, 4, u64_ty()),
         ];
-        let mut func = make_view_function(instructions, vregs, Vec::new(), 3);
+        let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 3);
         std::sync::Arc::make_mut(&mut func.contracts)
             .local_storage_slots
             .push(selected_instructions::SelectedLocalStorageSlot {
@@ -1131,12 +1131,12 @@ fn forward_local_slot_loads_preserves_provenance_on_operation_continuation() {
         LOCAL.store(2, 0, 8, 0, 1),
         load,
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 1, u64_ty()),
         vreg(2, 3, u64_ty()),
     ];
-    let mut func = make_view_function(instructions, vregs, Vec::new(), 2);
+    let mut func = make_view_function(instructions, virtual_registers, Vec::new(), 2);
     func.blocks[0].terminator = SelectedTerminator::Jump {
         instruction: LOCAL.with_operands(99, SelectedInstructionKind::Jump, Vec::new()),
         successor: SelectedSuccessor {
@@ -1181,9 +1181,9 @@ fn forward_local_slot_loads_propagates_across_jump_with_program_counter_implicit
         place: PlaceId::new(44).unwrap(),
     };
 
-    let mut jump_inst = LOCAL.with_operands(90, SelectedInstructionKind::Jump, Vec::new());
-    jump_inst.implicit_uses = [RegisterUnitId(162)].as_slice().into();
-    jump_inst.implicit_defs = [RegisterUnitId(162)].as_slice().into();
+    let mut jump_instruction = LOCAL.with_operands(90, SelectedInstructionKind::Jump, Vec::new());
+    jump_instruction.implicit_uses = [RegisterUnitId(162)].as_slice().into();
+    jump_instruction.implicit_defs = [RegisterUnitId(162)].as_slice().into();
 
     let block0_insts = vec![
         LOCAL.unsigned(0, 42, 0),
@@ -1202,18 +1202,18 @@ fn forward_local_slot_loads_propagates_across_jump_with_program_counter_implicit
         LOCAL.wrap_add(4, 2, 2, 3),
     ];
 
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         vreg(1, 2, u64_ty()),
         vreg(2, 3, u64_ty()),
         vreg(3, 4, u64_ty()),
     ];
-    let mut func = make_view_function(block1_insts, vregs, Vec::new(), 3);
+    let mut func = make_view_function(block1_insts, virtual_registers, Vec::new(), 3);
     let return_term = func.blocks[0].terminator.clone();
     let b1_insts = std::mem::take(&mut func.blocks[0].instructions);
     func.blocks[0].instructions = block0_insts;
     func.blocks[0].terminator = SelectedTerminator::Jump {
-        instruction: jump_inst,
+        instruction: jump_instruction,
         successor: SelectedSuccessor {
             role: SelectedSuccessorRole::EdgeTransferContinuation,
             psi_edge: None,
@@ -1291,7 +1291,7 @@ fn local_slot_forwarding_skips_edge_transported_stored_value_across_edge() {
         LOCAL.load64(3, 0, 2, 3),
         LOCAL.wrap_add(4, 1, 3, 4),
     ];
-    let vregs = vec![
+    let virtual_registers = vec![
         vreg(0, 0, u64_ty()),
         VirtualRegister {
             id: VirtualRegisterId(1),
@@ -1309,7 +1309,7 @@ fn local_slot_forwarding_skips_edge_transported_stored_value_across_edge() {
         vreg(3, 3, u64_ty()),
         vreg(4, 4, u64_ty()),
     ];
-    let mut func = make_view_function(block1_insts, vregs, Vec::new(), 4);
+    let mut func = make_view_function(block1_insts, virtual_registers, Vec::new(), 4);
     let return_term = func.blocks[0].terminator.clone();
     let b1_insts = std::mem::take(&mut func.blocks[0].instructions);
     func.blocks[0].instructions = block0_insts;

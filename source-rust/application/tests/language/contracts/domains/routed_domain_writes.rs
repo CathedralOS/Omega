@@ -53,27 +53,33 @@ const ENTRY: &str =
 #[test]
 fn a_field_writer_can_change_an_issued_ticket_but_cannot_mint_one() {
     let policy = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(change)]");
-    let (ok, report) = check(&policy, CHANGE, ENTRY);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = check(&policy, CHANGE, ENTRY);
+    assert!(command_succeeded, "{report}");
 
     let issuer_writes = policy.replace(
         "{ raw as +Stamped }",
         "{ mutable issued: Ticket in Stamped = raw as +Stamped; issued.amount = 9u32; issued }",
     );
-    let (ok, report) = check(&issuer_writes, CHANGE, ENTRY);
-    assert!(!ok && report.contains("not allowed to write"), "{report}");
+    let (command_succeeded, report) = check(&issuer_writes, CHANGE, ENTRY);
+    assert!(
+        !command_succeeded && report.contains("not allowed to write"),
+        "{report}"
+    );
 
     let sealed = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(stamp)]");
-    let (ok, report) = check(&sealed, CHANGE, ENTRY);
-    assert!(!ok && report.contains("not allowed to write"), "{report}");
+    let (command_succeeded, report) = check(&sealed, CHANGE, ENTRY);
+    assert!(
+        !command_succeeded && report.contains("not allowed to write"),
+        "{report}"
+    );
 
-    let (ok, report) = check(
+    let (command_succeeded, report) = check(
         &policy,
         "machine change(raw: Ticket) -> Ticket in Stamped { raw as +Stamped }",
         "let ticket: Ticket in Stamped = change(Ticket { amount: 1u32 });",
     );
     assert!(
-        !ok && report.contains("not one of the domain's establishment routes"),
+        !command_succeeded && report.contains("not one of the domain's establishment routes"),
         "{report}"
     );
 }
@@ -85,18 +91,21 @@ fn sealing_a_field_protects_its_mutable_loans_and_leaves_siblings_writable() {
     let entry = "let ticket: Ticket in Stamped = stamp(Ticket { amount: 1u32 });
         mutable stub: Stub = Stub { ticket: ticket, count: 0u32 }; change(@mutable stub);";
     let policy = DECLARATIONS.replace("WRITERS", "[|reflect|::callable(change)]");
-    let (ok, report) = check(&policy, lend, entry);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = check(&policy, lend, entry);
+    assert!(command_succeeded, "{report}");
 
     let sealed = DECLARATIONS.replace("WRITERS", "[]");
-    let (ok, report) = check(&sealed, lend, entry);
-    assert!(!ok && report.contains("not allowed to write"), "{report}");
-    let (ok, report) = check(
+    let (command_succeeded, report) = check(&sealed, lend, entry);
+    assert!(
+        !command_succeeded && report.contains("not allowed to write"),
+        "{report}"
+    );
+    let (command_succeeded, report) = check(
         &sealed,
         "machine change(stub: @mutable Stub) { stub.count = 2u32; }",
         entry,
     );
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
 }
 
 #[test]
@@ -129,12 +138,12 @@ machine is_empty(answer: @Answer in Answer::Sealed) -> bool8 {
         ("schema", bind, false),
     ] {
         let source = template.replace("SUBJECT", subject).replace("ARM", arm);
-        let (ok, report) = check(
+        let (command_succeeded, report) = check(
             &source,
             "",
             "let a: Answer in Answer::Sealed = seal(); _ = is_empty(@a);",
         );
-        assert_eq!(ok, allowed, "{subject} with {arm}: {report}");
+        assert_eq!(command_succeeded, allowed, "{subject} with {arm}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to read"), "{report}");
         }
@@ -148,7 +157,7 @@ fn issuance_alone_allows_an_ordinary_field_write() {
         .filter(|line| !line.contains("allow_writers"))
         .collect::<Vec<_>>()
         .join("\n");
-    let (ok, report) = check(
+    let (command_succeeded, report) = check(
         &policy,
         "machine change(ticket: Ticket in Stamped) -> Ticket in Stamped {
             mutable held: Ticket in Stamped = ticket; held.amount = 9u32; held
@@ -156,7 +165,7 @@ fn issuance_alone_allows_an_ordinary_field_write() {
         "let ticket: Ticket in Stamped = stamp(Ticket { amount: 1u32 });
          let changed: Ticket in Stamped = change(ticket);",
     );
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
 }
 
 const SELECT_CLOCK: &str = r#"use main.omg as app;
@@ -183,7 +192,7 @@ fn a_selected_scalar_observation_preserves_a_write_sealed_ticket() {
             false,
         ),
     ] {
-        let main = format!(
+        let main_source = format!(
             r#"{policy}
 public boundary trait Clock {{ machine tick({parameter}) -> u32 reaches none {wait}; }}
 public ClockProvider satisfies Clock {{ machine tick({parameter}) -> u32 {{ 0u32 }} }}
@@ -197,12 +206,15 @@ public machine main() {wait} {{
     _ = {wait} observe({loan}ticket);
 }}"#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "sealed-observation",
-            &[("main.omg", main.as_str()), ("build.omg", SELECT_CLOCK)],
+            &[
+                ("main.omg", main_source.as_str()),
+                ("build.omg", SELECT_CLOCK),
+            ],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
+        assert_eq!(command_succeeded, allowed, "{report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{report}");
         }
@@ -219,7 +231,7 @@ fn a_selected_numeric_write_checks_the_storage_at_its_actual_argument() {
             .replace("WRITERS", "[]")
             .replace("allow_writers", restriction);
         for (field, allowed) in [("count", true), ("ticket.amount", false)] {
-            let main = format!(
+            let main_source = format!(
                 r#"{policy}
 public boundary trait Clock {{ machine tick(cell: @mutable u32) reaches none; }}
 public ClockProvider satisfies Clock {{
@@ -235,16 +247,19 @@ public machine main() crashes? Trap {{
     machine bad() crashes? Trap {{ crash Trap; }}
 }}"#
             );
-            let (ok, report) = project::check(
+            let (command_succeeded, report) = project::check(
                 "sealed-sibling",
-                &[("main.omg", main.as_str()), ("build.omg", SELECT_CLOCK)],
+                &[
+                    ("main.omg", main_source.as_str()),
+                    ("build.omg", SELECT_CLOCK),
+                ],
                 if allowed {
                     &["run", "--target", "linux_x86_64", "build.omg"]
                 } else {
                     &["--check", "--target", "linux_x86_64", "build.omg"]
                 },
             );
-            assert_eq!(ok, allowed, "{report}");
+            assert_eq!(command_succeeded, allowed, "{report}");
             if !allowed {
                 assert!(report.contains(denied), "{report}");
             }
@@ -304,14 +319,18 @@ public machine main() reaches SERVICE crashes? Trap {
             Some("memory accesses are unresolved"),
         ),
     ] {
-        let main = source.replace("ARRAY", array).replace("SERVICE", service);
+        let main_source = source.replace("ARRAY", array).replace("SERVICE", service);
         let command = if refusal.is_some() { "--check" } else { "run" };
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "selected-slice",
-            &[("main.omg", &main), ("build.omg", SELECT_CLOCK)],
+            &[("main.omg", &main_source), ("build.omg", SELECT_CLOCK)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, refusal.is_none(), "{service} on {array}: {report}");
+        assert_eq!(
+            command_succeeded,
+            refusal.is_none(),
+            "{service} on {array}: {report}"
+        );
         if let Some(reason) = refusal {
             assert!(report.contains(reason), "{service} on {array}: {report}");
         }
@@ -357,12 +376,12 @@ public machine main() crashes? Trap {{
 }}"#
         );
         let command = if allowed { "run" } else { "--check" };
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "delegated-boundary-writer",
             &[("main.omg", &source), ("build.omg", &platforms)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
+        assert_eq!(command_succeeded, allowed, "{report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{report}");
         }
@@ -400,12 +419,12 @@ public machine main() crashes? Trap {{
 }}"#
         );
         let command = if allowed { "run" } else { "--check" };
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "inline-provider-input",
             &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
+        assert_eq!(command_succeeded, allowed, "{report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{report}");
         }
@@ -446,12 +465,12 @@ public machine main() crashes? Trap {{
 }}"#
         );
         let command = if allowed { "run" } else { "--check" };
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "provider-record-slice",
             &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
+        assert_eq!(command_succeeded, allowed, "{report}");
         if !allowed {
             assert!(report.contains("not allowed to read"), "{report}");
         }
@@ -485,20 +504,23 @@ public machine main() crashes? Trap {{
             &[command, "--target", "linux_x86_64", "build.omg"],
         )
     };
-    let (ok, report) = invoke(&source, "run");
-    assert!(ok, "{report}");
+    let (command_succeeded, report) = invoke(&source, "run");
+    assert!(command_succeeded, "{report}");
 
     let changed = source.replace("ticket.amount", "ticket.amount = 9u32; ticket.amount");
-    let (ok, report) = invoke(&changed, "--check");
-    assert!(!ok && report.contains("not allowed to write"), "{report}");
+    let (command_succeeded, report) = invoke(&changed, "--check");
+    assert!(
+        !command_succeeded && report.contains("not allowed to write"),
+        "{report}"
+    );
 
     let forged = source.replace(
         "stamp(Ticket { amount: 8u32 })",
         "Ticket { amount: 8u32 } as +Stamped",
     );
-    let (ok, report) = invoke(&forged, "--check");
+    let (command_succeeded, report) = invoke(&forged, "--check");
     assert!(
-        !ok && report.contains("not one of the domain's establishment routes"),
+        !command_succeeded && report.contains("not one of the domain's establishment routes"),
         "{report}"
     );
 }
@@ -534,12 +556,12 @@ public machine main() crashes? Trap {{
 }}"#
         );
         let command = if allowed { "run" } else { "--check" };
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             "owned-boundary-reader",
             &[("main.omg", &source), ("build.omg", SELECT_CLOCK)],
             &[command, "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
+        assert_eq!(command_succeeded, allowed, "{report}");
         if !allowed {
             assert!(
                 report.contains("not allowed to read this value in machine `ordinary`"),
@@ -636,12 +658,12 @@ public WindowsProvider satisfies Fs {{
 {ordinary_caller}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -733,7 +755,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Args, |app|::ArgsProvider>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }"#;
-    for (label, wake_field, array, call, expected_err) in [
+    for (label, wake_field, array, call, expected_error) in [
         (
             "wake-open-atomic",
             "open",
@@ -770,18 +792,22 @@ machine build(builder: @mutable BuildPlan) {
             Some("not allowed to write"),
         ),
     ] {
-        let main = source
+        let main_source = source
             .replace("WAKE_FIELD", wake_field)
             .replace("ARRAY", array)
             .replace("CALL", call);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
-            &[("main.omg", &main), ("build.omg", build)],
+            &[("main.omg", &main_source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, expected_err.is_none(), "{label}: {report}");
-        if let Some(err) = expected_err {
-            assert!(report.contains(err), "{label}: {report}");
+        assert_eq!(
+            command_succeeded,
+            expected_error.is_none(),
+            "{label}: {report}"
+        );
+        if let Some(expected_fragment) = expected_error {
+            assert!(report.contains(expected_fragment), "{label}: {report}");
         }
     }
 }
@@ -875,13 +901,13 @@ fn provider_writes_check_each_borrowed_slice_at_the_callers_storage() {
         ("sealed-bytes", "records", "fixed.bytes", false),
         ("sealed-rows", "pages.fixed.rows", "scratch", false),
     ] {
-        let main = source.replace("ROWS", rows).replace("ARRAY", bytes);
-        let (ok, report) = project::check(
+        let main_source = source.replace("ROWS", rows).replace("ARRAY", bytes);
+        let (command_succeeded, report) = project::check(
             label,
-            &[("main.omg", &main), ("build.omg", build)],
+            &[("main.omg", &main_source), ("build.omg", build)],
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -905,13 +931,13 @@ fn provider_slice_checks_the_lent_field_under_observation_rules() {
         |access|::observe(@mutable policy, |reflect|::field(Page::HIDDEN), |layout|::FieldAccess::Inaccessible);"#,
         );
     for (hidden, allowed) in [("rows", true), ("bytes", false)] {
-        let main = source.replace("HIDDEN", hidden);
-        let (ok, report) = project::check(
+        let main_source = source.replace("HIDDEN", hidden);
+        let (command_succeeded, report) = project::check(
             &format!("provider-hidden-{hidden}"),
-            &[("main.omg", &main), ("build.omg", build)],
+            &[("main.omg", &main_source), ("build.omg", build)],
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{hidden}: {report}");
+        assert_eq!(command_succeeded, allowed, "{hidden}: {report}");
         if !allowed {
             assert!(report.contains("inaccessible"), "{report}");
         }
@@ -993,13 +1019,13 @@ public machine main()
             .replace("BLOCK", effect);
         for (field, allowed) in [("scratch", true), ("fixed", false)] {
             let label = format!("{name}-{field}");
-            let main = program.replace("FIELD", field);
-            let (ok, report) = project::check(
+            let main_source = program.replace("FIELD", field);
+            let (command_succeeded, report) = project::check(
                 &label,
-                &[("main.omg", &main), ("build.omg", SELECT_CHANGE)],
+                &[("main.omg", &main_source), ("build.omg", SELECT_CHANGE)],
                 &["--check", "--target", "windows_x86_64", "build.omg"],
             );
-            assert_eq!(ok, allowed, "{label}: {report}");
+            assert_eq!(command_succeeded, allowed, "{label}: {report}");
             if !allowed {
                 assert!(report.contains("not allowed to write"), "{label}: {report}");
             }
@@ -1053,15 +1079,15 @@ public machine main()
 }
 "#;
     for (field, allowed) in [("scratch", true), ("fixed", false)] {
-        let main = source
+        let main_source = source
             .replace("DECLARATIONS", &declarations)
             .replace("FIELD", field);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             &format!("provider-bytes-{field}"),
-            &[("main.omg", &main), ("build.omg", SELECT_CHANGE)],
+            &[("main.omg", &main_source), ("build.omg", SELECT_CHANGE)],
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{field}: {report}");
+        assert_eq!(command_succeeded, allowed, "{field}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to read"), "{field}: {report}");
         }
@@ -1157,15 +1183,15 @@ public machine main()
             false,
         ),
     ] {
-        let main = source
+        let main_source = source
             .replace("DECLARATIONS", &declarations)
             .replace("CALL", call);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             &format!("provider-scalar-slice-{case}"),
-            &[("main.omg", &main), ("build.omg", &build)],
+            &[("main.omg", &main_source), ("build.omg", &build)],
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{case}: {report}");
+        assert_eq!(command_succeeded, allowed, "{case}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to read"), "{case}: {report}");
         }
@@ -1215,18 +1241,18 @@ public machine main()
 "#;
     let build = SELECT_CHANGE.replace("windows_x86_64", "linux_x86_64");
     for (field, allowed) in [("scratch", true), ("fixed.ticket", false)] {
-        let main = source
+        let main_source = source
             .replace("DECLARATIONS", &declarations)
             .replace("FIELD", field);
         let project = project::stage(
             &format!("blocking-slice-{field}"),
-            &[("main.omg", &main), ("build.omg", &build)],
+            &[("main.omg", &main_source), ("build.omg", &build)],
         );
-        let (ok, report) = project::status(&project::omega(
+        let (command_succeeded, report) = project::status(&project::omega(
             project.path(),
             &["--check", "--target", "linux_x86_64", "build.omg"],
         ));
-        assert_eq!(ok, allowed, "{field}: {report}");
+        assert_eq!(command_succeeded, allowed, "{field}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{field}: {report}");
         } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
@@ -1297,15 +1323,15 @@ machine build(builder: @mutable BuildPlan) {
         ("open-host-slice", "scratch", true),
         ("protected-host-slice", "fixed", false),
     ] {
-        let main = source
+        let main_source = source
             .replace("DECLARATIONS", &declarations)
             .replace("FIELD", field);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
-            &[("main.omg", &main), ("build.omg", build)],
+            &[("main.omg", &main_source), ("build.omg", build)],
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -1356,16 +1382,16 @@ machine build(builder: @mutable BuildPlan) {
         ),
         ("required-host", "edit", "scratch", Some("no provider")),
     ] {
-        let main = source
+        let main_source = source
             .replace("DECLARATIONS", &declarations)
             .replace("FIELD", field);
         let build = build.replace("ENTRY", entry);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
-            &[("main.omg", &main), ("build.omg", &build)],
+            &[("main.omg", &main_source), ("build.omg", &build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, refusal.is_none(), "{label}: {report}");
+        assert_eq!(command_succeeded, refusal.is_none(), "{label}: {report}");
         if let Some(message) = refusal {
             assert!(report.contains(message), "{label}: {report}");
         }
@@ -1458,13 +1484,13 @@ machine build(
         ("foreign-writable-slice", execution, "scratch", true),
         ("foreign-sealed-slice", execution, "fixed.bytes", false),
     ] {
-        let main = source.replace("ARRAY", field).replace("REACH", effect);
-        let (ok, report) = project::check(
+        let main_source = source.replace("ARRAY", field).replace("REACH", effect);
+        let (command_succeeded, report) = project::check(
             label,
-            &[("main.omg", &main), ("build.omg", build)],
+            &[("main.omg", &main_source), ("build.omg", build)],
             &["--check", "--target", "windows_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(
                 report.contains("not allowed to write")
@@ -1546,7 +1572,7 @@ public machine main() {
     let _sum: u64 = read_loop(@pool, 0u64, 2u64, 0u64);
 }
 "#;
-    for (label, rule, write_field, read_field, expected_err) in [
+    for (label, rule, write_field, read_field, expected_error) in [
         ("open-fields", "allow_writers", "open", "open", None),
         (
             "sealed-write",
@@ -1563,18 +1589,18 @@ public machine main() {
             Some("not allowed to read"),
         ),
     ] {
-        let main = source
+        let main_source = source
             .replace("RULE", rule)
             .replace("WRITE_FIELD", write_field)
             .replace("READ_FIELD", read_field);
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[
                 (
                     "build.omg",
                     include_str!("../../../fixtures/domains/run/access_plan_issuer/build.omg"),
                 ),
-                ("main.omg", &main),
+                ("main.omg", &main_source),
             ],
             &[
                 "--check",
@@ -1585,9 +1611,13 @@ public machine main() {
                 "build.omg",
             ],
         );
-        assert_eq!(ok, expected_err.is_none(), "{label}: {report}");
-        if let Some(err) = expected_err {
-            assert!(report.contains(err), "{label}: {report}");
+        assert_eq!(
+            command_succeeded,
+            expected_error.is_none(),
+            "{label}: {report}"
+        );
+        if let Some(expected_fragment) = expected_error {
+            assert!(report.contains(expected_fragment), "{label}: {report}");
         }
     }
 }
@@ -1649,12 +1679,12 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
-    let (ok, report) = project::check(
+    let (command_succeeded, report) = project::check(
         "copy8-domain",
         &[("main.omg", source), ("build.omg", build)],
         &["--check", "--target", "linux_x86_64", "build.omg"],
     );
-    assert!(ok, "copy8-domain: {report}");
+    assert!(command_succeeded, "copy8-domain: {report}");
 }
 
 #[test]
@@ -1750,12 +1780,12 @@ public machine ping() -> u64 {{ 0u64 }}
 {ordinary_caller}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -1825,12 +1855,12 @@ public machine main() terminates? {{
 }}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -1878,12 +1908,12 @@ public machine main() terminates? {{
 }}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -1934,12 +1964,12 @@ public machine main() terminates? {{
 }}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to read"), "{label}: {report}");
         }
@@ -2004,12 +2034,12 @@ public machine main() terminates? {{
 }}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -2075,12 +2105,12 @@ public machine main() terminates? {{
 }}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }
@@ -2194,12 +2224,12 @@ public machine main() terminates? {{
 }}
 "#
         );
-        let (ok, report) = project::check(
+        let (command_succeeded, report) = project::check(
             label,
             &[("main.omg", &source), ("build.omg", build)],
             &["--check", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{label}: {report}");
+        assert_eq!(command_succeeded, allowed, "{label}: {report}");
         if !allowed {
             assert!(report.contains("not allowed to write"), "{label}: {report}");
         }

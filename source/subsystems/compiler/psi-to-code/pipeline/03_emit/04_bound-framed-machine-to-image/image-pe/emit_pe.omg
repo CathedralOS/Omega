@@ -3,13 +3,13 @@
 // headers, and FILE_ALIGNMENT-padded raw section payloads).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/emit_pe.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {native_image}/imports_and_thunks.omg as thk;
-use headers.omg as hdr;
-use imports/imports.omg as imp;
-use sections.omg as sec;
-use shared_component.omg as sc;
-use unwind/unwind.omg as unw;
+use {wire}/codec_bytes.omg;
+use {native_image}/imports_and_thunks.omg;
+use headers.omg;
+use imports/imports.omg;
+use sections.omg;
+use shared_component.omg;
+use unwind/unwind.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {published_object_verification}/containers/obj_verify.omg;
 
@@ -39,8 +39,8 @@ public data PeEmitResult [copy] {
     output_too_small: bool8;
     ok: bool8;
     bytes_written: u64;
-    plan: |sec|::PeSectionsPlan;
-    layout: |sec|::FinalImageLayout;
+    plan: |sections|::PeSectionsPlan;
+    layout: |sections|::FinalImageLayout;
     entry_rva: u32;
 }
 
@@ -93,23 +93,23 @@ machine copy_at(
     machine loop(
         source: @[u8],
         destination: @mutable [u8],
-        dst_pos: u64,
+        destination_position: u64,
         index: u64
     )
-        requires index <= source.length && dst_pos <= destination.length
+        requires index <= source.length && destination_position <= destination.length
         reaches none
         terminates by source.length - index
     {
-        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
+        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && destination_position <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
-                loop (source, destination, dst_pos + 8u64, index + 8u64)
+                |byte_obs|::store_u64_le(destination, destination_position, |byte_obs|::load_u64_le(source, index));
+                loop (source, destination, destination_position + 8u64, index + 8u64)
             },
             false ->
-                match index < source.length && dst_pos < destination.length {
+                match index < source.length && destination_position < destination.length {
                     true -> {
-                        destination[dst_pos] = source[index];
-                        loop (source, destination, dst_pos + 1u64, index + 1u64)
+                        destination[destination_position] = source[index];
+                        loop (source, destination, destination_position + 1u64, index + 1u64)
                     },
                     false -> {}
                 }
@@ -118,7 +118,7 @@ machine copy_at(
 }
 
 machine fail_emit(
-    position: |sec|::PeSectionsPlan,
+    position: |sections|::PeSectionsPlan,
     output_too_small: bool8
 ) -> PeEmitResult
     ensures result.bytes_written == 0u64
@@ -129,7 +129,7 @@ machine fail_emit(
         output_too_small: output_too_small,
         bytes_written: 0u64,
         plan: position,
-        layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
+        layout: |sections|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
         entry_rva: 0u32
     }
 }
@@ -147,46 +147,52 @@ public machine emit_pe_container(
 ) -> PeEmitResult
     ensures result.bytes_written <= out.length
 {
-    let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(text_bytes.length, rdata_bytes.length, data_bytes.length, reloc_bytes.length, spec.bss_size);
+    let plan: |sections|::PeSectionsPlan = |sections|::plan_pe_sections(
+        text_bytes.length,
+        rdata_bytes.length,
+        data_bytes.length,
+        reloc_bytes.length,
+        spec.bss_size
+    );
     let outcome: PeEmitResult = match !plan.ok {
         true -> fail_emit(plan, false),
         false -> {
-            let valid_isa: bool8 = spec.isa == |hdr|::PE_ISA_X86_64 || spec.isa == |hdr|::PE_ISA_AARCH64;
+            let valid_isa: bool8 = spec.isa == |headers|::PE_ISA_X86_64 || spec.isa == |headers|::PE_ISA_AARCH64;
             let valid_kind: bool8 = spec.kind == PE_KIND_EXECUTABLE || spec.kind == PE_KIND_DLL;
-            let entry_off: u64 = spec.entry_text_offset;
-            let arm64_entry_bad: bool8 = spec.isa == |hdr|::PE_ISA_AARCH64 && spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length
-                || (entry_off & 3u64) != 0u64 || text_bytes.length - entry_off < 4u64);
+            let entry_offset: u64 = spec.entry_text_offset;
+            let arm64_entry_bad: bool8 = spec.isa == |headers|::PE_ISA_AARCH64 && spec.kind == PE_KIND_EXECUTABLE && (entry_offset >= text_bytes.length
+                || (entry_offset & 3u64) != 0u64 || text_bytes.length - entry_offset < 4u64);
             match {
-                !valid_isa || !valid_kind || arm64_entry_bad || (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64)) || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 - plan.reloc_raw_size || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size ->
+                !valid_isa || !valid_kind || arm64_entry_bad || (spec.kind == PE_KIND_EXECUTABLE && (entry_offset >= text_bytes.length || entry_offset > 4294963199u64)) || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 - plan.reloc_raw_size || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size ->
                     fail_emit(plan, false),
                 plan.reloc_raw_size > out.length || plan.reloc_raw > out.length - plan.reloc_raw_size -> fail_emit(plan, true),
                 _ -> {
                     let file_size: u64 = plan.reloc_raw + plan.reloc_raw_size;
-                    let entry_rva: u32 = match spec.kind == PE_KIND_EXECUTABLE && entry_off <= 4294963199u64 {
-                        true -> ((|hdr|::TEXT_RVA as u64) + entry_off) as u32,
+                    let entry_rva: u32 = match spec.kind == PE_KIND_EXECUTABLE && entry_offset <= 4294963199u64 {
+                        true -> ((|headers|::TEXT_RVA as u64) + entry_offset) as u32,
                         false -> 0u32
                     };
                     let file_chars: u16 = match spec.kind == PE_KIND_EXECUTABLE {
-                        true -> |hdr|::FILE_CHAR_EXECUTABLE,
-                        false -> |hdr|::FILE_CHAR_DLL
+                        true -> |headers|::FILE_CHAR_EXECUTABLE,
+                        false -> |headers|::FILE_CHAR_DLL
                     };
                     let stack_res: u64 = match spec.kind == PE_KIND_EXECUTABLE {
                         true -> spec.stack_reserve,
                         false -> WINDOWS_LOADER_STACK_RESERVE
                     };
-                    let reloc_dir_rva: u32 = match plan.has_reloc {
+                    let relocation_dir_rva: u32 = match plan.has_reloc {
                         true -> plan.reloc_rva,
                         false -> 0u32
                     };
-                    let reloc_dir_sz: u32 = match plan.has_reloc {
+                    let relocation_dir_sz: u32 = match plan.has_reloc {
                         true -> reloc_bytes.length as u32,
                         false -> 0u32
                     };
-                    let r_dos: |cb|::WriteResult = |hdr|::write_dos_header(out, 0u64);
+                    let r_dos: |codec_bytes|::WriteResult = |headers|::write_dos_header(out, 0u64);
                     match !r_dos.ok {
                         true -> fail_emit(plan, false),
                         false -> {
-                            let hdr_in: |hdr|::PeHeaderInput = |hdr|::PeHeaderInput {
+                            let header_in: |headers|::PeHeaderInput = |headers|::PeHeaderInput {
                                 isa: spec.isa,
                                 section_count: plan.section_count as u16,
                                 entry_rva: entry_rva,
@@ -198,8 +204,8 @@ public machine emit_pe_container(
                                 import_directory_size: spec.import_directory_size,
                                 iat_rva: spec.iat_rva,
                                 iat_size: spec.iat_size,
-                                reloc_directory_rva: reloc_dir_rva,
-                                reloc_directory_size: reloc_dir_sz,
+                                reloc_directory_rva: relocation_dir_rva,
+                                reloc_directory_size: relocation_dir_sz,
                                 has_reloc: plan.has_reloc,
                                 subsystem: spec.subsystem,
                                 file_characteristics: file_chars,
@@ -209,23 +215,23 @@ public machine emit_pe_container(
                                 exception_directory_rva: spec.exception_directory_rva,
                                 exception_directory_size: spec.exception_directory_size
                             };
-                            let r_pe: |cb|::WriteResult = |hdr|::write_pe_headers(out, r_dos.next_pos, hdr_in);
+                            let r_pe: |codec_bytes|::WriteResult = |headers|::write_pe_headers(out, r_dos.next_pos, header_in);
                             match !r_pe.ok {
                                 true -> fail_emit(plan, false),
                                 false -> {
-                                    let r_s0: |cb|::WriteResult = |hdr|::write_section_header(
+                                    let r_s0: |codec_bytes|::WriteResult = |headers|::write_section_header(
                                         out,
                                         r_pe.next_pos,
                                         ".text",
                                         plan.text_virtual_size as u32,
-                                        |hdr|::TEXT_RVA,
+                                        |headers|::TEXT_RVA,
                                         plan.text_raw_size as u32,
                                         plan.text_raw as u32,
-                                        |hdr|::SEC_CHAR_TEXT
+                                        |headers|::SEC_CHAR_TEXT
                                     );
-                                    let r_s1: |cb|::WriteResult = match r_s0.ok && plan.has_rdata {
+                                    let r_s1: |codec_bytes|::WriteResult = match r_s0.ok && plan.has_rdata {
                                         true ->
-                                            |hdr|::write_section_header(
+                                            |headers|::write_section_header(
                                                 out,
                                                 r_s0.next_pos,
                                                 ".rdata",
@@ -233,13 +239,13 @@ public machine emit_pe_container(
                                                 plan.rdata_rva,
                                                 plan.rdata_raw_size as u32,
                                                 plan.rdata_raw as u32,
-                                                |hdr|::SEC_CHAR_RDATA
+                                                |headers|::SEC_CHAR_RDATA
                                             ),
                                         false -> r_s0
                                     };
-                                    let r_s2: |cb|::WriteResult = match r_s1.ok && plan.has_data {
+                                    let r_s2: |codec_bytes|::WriteResult = match r_s1.ok && plan.has_data {
                                         true ->
-                                            |hdr|::write_section_header(
+                                            |headers|::write_section_header(
                                                 out,
                                                 r_s1.next_pos,
                                                 ".data",
@@ -247,13 +253,13 @@ public machine emit_pe_container(
                                                 plan.data_rva,
                                                 plan.data_raw_size as u32,
                                                 plan.data_raw as u32,
-                                                |hdr|::SEC_CHAR_DATA
+                                                |headers|::SEC_CHAR_DATA
                                             ),
                                         false -> r_s1
                                     };
-                                    let r_s3: |cb|::WriteResult = match r_s2.ok && plan.has_reloc {
+                                    let r_s3: |codec_bytes|::WriteResult = match r_s2.ok && plan.has_reloc {
                                         true ->
-                                            |hdr|::write_section_header(
+                                            |headers|::write_section_header(
                                                 out,
                                                 r_s2.next_pos,
                                                 ".reloc",
@@ -261,13 +267,13 @@ public machine emit_pe_container(
                                                 plan.reloc_rva,
                                                 plan.reloc_raw_size as u32,
                                                 plan.reloc_raw as u32,
-                                                |hdr|::SEC_CHAR_RELOC
+                                                |headers|::SEC_CHAR_RELOC
                                             ),
                                         false -> r_s2
                                     };
-                                    let r_s4: |cb|::WriteResult = match r_s3.ok && plan.has_bss {
+                                    let r_s4: |codec_bytes|::WriteResult = match r_s3.ok && plan.has_bss {
                                         true ->
-                                            |hdr|::write_section_header(
+                                            |headers|::write_section_header(
                                                 out,
                                                 r_s3.next_pos,
                                                 ".bss",
@@ -275,7 +281,7 @@ public machine emit_pe_container(
                                                 plan.bss_rva,
                                                 0u32,
                                                 0u32,
-                                                |hdr|::SEC_CHAR_BSS
+                                                |headers|::SEC_CHAR_BSS
                                             ),
                                         false -> r_s3
                                     };
@@ -320,7 +326,7 @@ public machine emit_pe_container(
                                                         output_too_small: false,
                                                         bytes_written: file_size,
                                                         plan: plan,
-                                                        layout: |sec|::final_image_layout(plan),
+                                                        layout: |sections|::final_image_layout(plan),
                                                         entry_rva: entry_rva
                                                     },
                                                 false -> fail_emit(plan, false)
@@ -344,7 +350,7 @@ public machine apply_data_export_patches(
     rdata: @mutable [u8],
     export_directory_rdata_offset: u64,
     data_rva: u32,
-    patches: @[|sc|::DataExportPatch]
+    patches: @[|shared_component|::DataExportPatch]
 ) -> bool8
     reaches none
 {
@@ -352,9 +358,9 @@ public machine apply_data_export_patches(
 
     machine patch_loop(
         rdata: @mutable [u8],
-        export_dir_off: u64,
+        export_dir_offset: u64,
         data_rva: u32,
-        patches: @[|sc|::DataExportPatch],
+        patches: @[|shared_component|::DataExportPatch],
         index: u64
     ) -> bool8
         requires index <= patches.length
@@ -364,11 +370,11 @@ public machine apply_data_export_patches(
         let outcome: bool8 = match index < patches.length {
             false -> true,
             true -> {
-                let patch: |sc|::DataExportPatch = patches[index];
-                match patch.symbol_offset > 4294967295u32 - data_rva || patch.eat_offset > 18446744073709551615u64 - export_dir_off {
+                let patch: |shared_component|::DataExportPatch = patches[index];
+                match patch.symbol_offset > 4294967295u32 - data_rva || patch.eat_offset > 18446744073709551615u64 - export_dir_offset {
                     true -> false,
                     false -> {
-                        let patch_offset: u64 = export_dir_off + patch.eat_offset;
+                        let patch_offset: u64 = export_dir_offset + patch.eat_offset;
                         match rdata.length >= 4u64 {
                             false -> false,
                             true ->
@@ -377,7 +383,7 @@ public machine apply_data_export_patches(
                                     true -> {
                                         let rva: u32 = data_rva + patch.symbol_offset;
                                         put_u32_le_at(rdata, patch_offset, rva);
-                                        patch_loop(rdata, export_dir_off, data_rva, patches, index + 1u64)
+                                        patch_loop(rdata, export_dir_offset, data_rva, patches, index + 1u64)
                                     }
                                 }
                         }
@@ -396,7 +402,7 @@ public machine apply_data_export_patches(
         requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
         reaches none
     {
-        let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
+        let encoded: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
         buffer[offset] = encoded[0];
         buffer[offset + 1u64] = encoded[1];
         buffer[offset + 2u64] = encoded[2];
@@ -419,8 +425,8 @@ public data PeEmitWithImportsResult [copy] {
     detail_code: u8;
     output_too_small: bool8;
     bytes_written: u64;
-    plan: |sec|::PeSectionsPlan;
-    layout: |sec|::FinalImageLayout;
+    plan: |sections|::PeSectionsPlan;
+    layout: |sections|::FinalImageLayout;
     entry_rva: u32;
     import_directory_rva: u32;
     import_directory_size: u32;
@@ -430,10 +436,10 @@ public data PeEmitWithImportsResult [copy] {
 }
 
 machine empty_pe_sections_plan(
-) -> |sec|::PeSectionsPlan
+) -> |sections|::PeSectionsPlan
     reaches none
 {
-    |sec|::PeSectionsPlan {
+    |sections|::PeSectionsPlan {
         ok: false,
         section_count: 0u64,
         headers_size: 0u64,
@@ -463,7 +469,7 @@ machine fail_emit_with_imports(
     status: u8,
     detail_code: u8,
     output_too_small: bool8,
-    plan: |sec|::PeSectionsPlan
+    plan: |sections|::PeSectionsPlan
 ) -> PeEmitWithImportsResult
     ensures result.bytes_written == 0u64
     reaches none
@@ -475,7 +481,7 @@ machine fail_emit_with_imports(
         output_too_small: output_too_small,
         bytes_written: 0u64,
         plan: plan,
-        layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
+        layout: |sections|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
         entry_rva: 0u32,
         import_directory_rva: 0u32,
         import_directory_size: 0u32,
@@ -499,10 +505,10 @@ public machine emit_pe_executable_with_imports(
     data_bytes: @[u8],
     reloc_bytes: @[u8],
     import_name_pool: @[u8],
-    imports: @[|imp|::PeImportSpec],
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    imports: @[|imports|::PeImportSpec],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    scratch_groups: @mutable [|imports|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],
     out_iat_table_offsets: @mutable [u64],
@@ -512,15 +518,15 @@ public machine emit_pe_executable_with_imports(
     requires text_length <= text_bytes.length
     ensures result.bytes_written <= out.length
 {
-    let empty_plan: |sec|::PeSectionsPlan = empty_pe_sections_plan();
+    let empty_plan: |sections|::PeSectionsPlan = empty_pe_sections_plan();
     let empty_section: [u8; 0] = [];
     let outcome: PeEmitWithImportsResult = match imports.length == 0u64 {
         true ->
             match thunks.length > 0u64 {
-                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, |thk|::THUNK_ERR_BOUNDS, false, empty_plan),
+                true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, |imports_and_thunks|::THUNK_ERR_BOUNDS, false, empty_plan),
                 false ->
                     match iat_call_sites.length > 0u64 {
-                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, |thk|::THUNK_ERR_BOUNDS, false, empty_plan),
+                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, |imports_and_thunks|::THUNK_ERR_BOUNDS, false, empty_plan),
                         false ->
                             match text_length == 0u64 {
                                 true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
@@ -586,11 +592,11 @@ public machine emit_pe_executable_with_imports(
             match subsystem >= 10u16 && subsystem <= 12u16 {
                 true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
                 false -> {
-                    let rdata_rva_opt: |sec|::OptU32 = |sec|::next_section_rva(|hdr|::TEXT_RVA, text_length);
+                    let rdata_rva_opt: |sections|::OptU32 = |sections|::next_section_rva(|headers|::TEXT_RVA, text_length);
                     match text_length == 0u64 || !rdata_rva_opt.some {
                         true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
                         false -> {
-                            let import_table: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
+                            let import_table: |imports|::PeImportTableResult = |imports|::emit_pe_import_table(
                                 import_name_pool,
                                 imports,
                                 rdata_rva_opt.value,
@@ -600,16 +606,17 @@ public machine emit_pe_executable_with_imports(
                                 out_iat_table_offsets,
                                 rdata_scratch
                             );
-                            match import_table.status != |imp|::IMPORT_TABLE_OK {
+                            match import_table.status != |imports|::IMPORT_TABLE_OK {
                                 true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, import_table.status, false, empty_plan),
                                 false ->
                                     match import_table.import_directory_size > 4294967295u64 || import_table.iat_size > 4294967295u64 || import_table.bytes_written > rdata_scratch.length {
-                                        true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, |imp|::IMPORT_TABLE_ERR_RVA_OVERFLOW, false, empty_plan),
+                                        true ->
+                                            fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IMPORT_TABLE, |imports|::IMPORT_TABLE_ERR_RVA_OVERFLOW, false, empty_plan),
                                         false -> {
-                                            let text_address: u64 = |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64);
+                                            let text_address: u64 = |headers|::IMAGE_BASE + (|headers|::TEXT_RVA as u64);
                                             let thunk_status: u8 = match thunks.length > 0u64 {
                                                 true ->
-                                                    |imp|::patch_pe_import_thunks(
+                                                    |imports|::patch_pe_import_thunks(
                                                         isa,
                                                         text_address,
                                                         import_table.import_directory_rva,
@@ -617,14 +624,14 @@ public machine emit_pe_executable_with_imports(
                                                         @out_iat_table_offsets[..],
                                                         @mutable text_bytes[0u64..text_length]
                                                     ),
-                                                false -> |thk|::THUNK_OK
+                                                false -> |imports_and_thunks|::THUNK_OK
                                             };
-                                            match thunk_status != |thk|::THUNK_OK {
+                                            match thunk_status != |imports_and_thunks|::THUNK_OK {
                                                 true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
                                                 false -> {
                                                     let iat_call_status: u8 = match iat_call_sites.length > 0u64 {
                                                         true ->
-                                                            |imp|::patch_pe_iat_calls(
+                                                            |imports|::patch_pe_iat_calls(
                                                                 isa,
                                                                 text_address,
                                                                 import_table.import_directory_rva,
@@ -632,9 +639,9 @@ public machine emit_pe_executable_with_imports(
                                                                 @out_iat_table_offsets[..],
                                                                 @mutable text_bytes[0u64..text_length]
                                                             ),
-                                                        false -> |thk|::THUNK_OK
+                                                        false -> |imports_and_thunks|::THUNK_OK
                                                     };
-                                                    match iat_call_status != |thk|::THUNK_OK {
+                                                    match iat_call_status != |imports_and_thunks|::THUNK_OK {
                                                         true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_call_status, false, empty_plan),
                                                         false -> {
                                                             let import_dir_size_u32: u32 = import_table.import_directory_size as u32;
@@ -733,18 +740,18 @@ public machine append_pe_coff_symtab(
             match lfanew > 4294967200u64 || base_size > 4294967295u64 || symtab.length > out.length - base_size || base_size > 18446744073709551615u64 - symtab.length {
                 true -> base_size,
                 false -> {
-                    let sym_ptr_off: u64 = lfanew + 12u64;
-                    let sym_cnt_off: u64 = lfanew + 16u64;
-                    let str_off: u64 = base_size + symtab.length;
-                    match sym_cnt_off > base_size - 4u64 || strtab.length > out.length - str_off || str_off > 18446744073709551615u64 - strtab.length {
+                    let symbol_pointer_offset: u64 = lfanew + 12u64;
+                    let symbol_count_offset: u64 = lfanew + 16u64;
+                    let str_offset: u64 = base_size + symtab.length;
+                    match symbol_count_offset > base_size - 4u64 || strtab.length > out.length - str_offset || str_offset > 18446744073709551615u64 - strtab.length {
                         true -> base_size,
                         false -> {
-                            let w_sym: |cb|::WriteResult = |cb|::write_bytes(out, base_size, symtab);
-                            let w_str: |cb|::WriteResult = |cb|::write_bytes(out, str_off, strtab);
-                            let first_param: |cb|::WriteResult = |cb|::write_u32(out, sym_ptr_off, base_size as u32);
-                            let second_param: |cb|::WriteResult = |cb|::write_u32(out, sym_cnt_off, nsyms as u32);
-                            match w_sym.ok && w_str.ok && first_param.ok && second_param.ok {
-                                true -> str_off + strtab.length,
+                            let w_sym: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, base_size, symtab);
+                            let w_str: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, str_offset, strtab);
+                            let after_writing_base_size: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, symbol_pointer_offset, base_size as u32);
+                            let after_writing_nsyms: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, symbol_count_offset, nsyms as u32);
+                            match w_sym.ok && w_str.ok && after_writing_base_size.ok && after_writing_nsyms.ok {
+                                true -> str_offset + strtab.length,
                                 false -> base_size
                             }
                         }
@@ -787,7 +794,7 @@ machine fail_emit_with_unwind(
     status: u8,
     detail_code: u8,
     output_too_small: bool8,
-    plan: |sec|::PeSectionsPlan
+    plan: |sections|::PeSectionsPlan
 ) -> PeEmitWithUnwindResult
     ensures result.base.bytes_written == 0u64
 {
@@ -801,13 +808,13 @@ machine fail_emit_with_unwind(
 machine stage_pe_imports_if_any(
     rdata_rva: u32,
     import_name_pool: @[u8],
-    imports: @[|imp|::PeImportSpec],
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    imports: @[|imports|::PeImportSpec],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    scratch_groups: @mutable [|imports|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],
-    out_iat_table_offsets: @mutable [u64],
+    output_iat_table_offsets: @mutable [u64],
     rdata_scratch: @mutable [u8]
 ) -> PeImportStageResult {
     let outcome: PeImportStageResult = match imports.length == 0u64 {
@@ -817,7 +824,7 @@ machine stage_pe_imports_if_any(
                     PeImportStageResult {
                         ok: false,
                         status: PE_IMPORT_EMIT_ERR_THUNK_PATCH,
-                        detail_code: |thk|::THUNK_ERR_BOUNDS,
+                        detail_code: |imports_and_thunks|::THUNK_ERR_BOUNDS,
                         bytes_written: 0u64,
                         import_directory_rva: 0u32,
                         import_directory_size: 0u32,
@@ -829,7 +836,7 @@ machine stage_pe_imports_if_any(
                     PeImportStageResult {
                         ok: false,
                         status: PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH,
-                        detail_code: |thk|::THUNK_ERR_BOUNDS,
+                        detail_code: |imports_and_thunks|::THUNK_ERR_BOUNDS,
                         bytes_written: 0u64,
                         import_directory_rva: 0u32,
                         import_directory_size: 0u32,
@@ -851,17 +858,17 @@ machine stage_pe_imports_if_any(
                     }
             },
         false -> {
-            let tbl: |imp|::PeImportTableResult = |imp|::emit_pe_import_table(
+            let tbl: |imports|::PeImportTableResult = |imports|::emit_pe_import_table(
                 import_name_pool,
                 imports,
                 rdata_rva,
                 scratch_groups,
                 scratch_next_in_library,
                 scratch_hint_name_offsets,
-                out_iat_table_offsets,
+                output_iat_table_offsets,
                 rdata_scratch
             );
-            match tbl.status != |imp|::IMPORT_TABLE_OK {
+            match tbl.status != |imports|::IMPORT_TABLE_OK {
                 true ->
                     PeImportStageResult {
                         ok: false,
@@ -880,7 +887,7 @@ machine stage_pe_imports_if_any(
                             PeImportStageResult {
                                 ok: false,
                                 status: PE_IMPORT_EMIT_ERR_IMPORT_TABLE,
-                                detail_code: |imp|::IMPORT_TABLE_ERR_RVA_OVERFLOW,
+                                detail_code: |imports|::IMPORT_TABLE_ERR_RVA_OVERFLOW,
                                 bytes_written: 0u64,
                                 import_directory_rva: 0u32,
                                 import_directory_size: 0u32,
@@ -911,19 +918,19 @@ machine stage_pe_imports_if_any(
 machine append_pe_unwind_into_rdata(
     isa: u8,
     rdata_rva: u32,
-    import_len: u64,
+    import_length: u64,
     text_length: u64,
-    unwind_functions: @[|unw|::PeFunctionUnwindSpan],
-    prologue_steps: @[|unw|::FrameProtocolStep],
-    epilogue_steps: @[|unw|::FrameProtocolStep],
+    unwind_functions: @[|unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|unwind|::FrameProtocolStep],
+    epilogue_steps: @[|unwind|::FrameProtocolStep],
     epilogue_offsets: @[u32],
-    pdata_scratch: @mutable [|unw|::PePdataRow],
+    pdata_scratch: @mutable [|unwind|::PePdataRow],
     rdata_scratch: @mutable [u8]
 ) -> PeUnwindAppendResult
-    requires import_len <= rdata_scratch.length
+    requires import_length <= rdata_scratch.length
     ensures result.rdata_len <= rdata_scratch.length
 {
-    let fail_res: PeUnwindAppendResult = PeUnwindAppendResult {
+    let failure_result: PeUnwindAppendResult = PeUnwindAppendResult {
         ok: false,
         rdata_len: 0u64,
         exception_directory_rva: 0u32,
@@ -932,28 +939,28 @@ machine append_pe_unwind_into_rdata(
     let outcome: PeUnwindAppendResult = match unwind_functions.length == 0u64 {
         true -> PeUnwindAppendResult {
                 ok: true,
-                rdata_len: import_len,
+                rdata_len: import_length,
                 exception_directory_rva: 0u32,
                 exception_directory_size: 0u32
             },
         false -> {
-            let rem4: u64 = import_len & 3u64;
+            let rem4: u64 = import_length & 3u64;
             let pad: u64 = match rem4 == 0u64 {
                 true -> 0u64,
                 false -> 4u64 - rem4
             };
-            match pad > rdata_scratch.length - import_len || import_len > 18446744073709551615u64 - pad {
-                true -> fail_res,
+            match pad > rdata_scratch.length - import_length || import_length > 18446744073709551615u64 - pad {
+                true -> failure_result,
                 false -> {
-                    let unwind_off: u64 = import_len + pad;
-                    zero_range(rdata_scratch, import_len, unwind_off);
-                    let base_rva_opt: |sec|::OptU32 = |sc|::directory_rva_of(rdata_rva, unwind_off);
+                    let unwind_offset: u64 = import_length + pad;
+                    zero_range(rdata_scratch, import_length, unwind_offset);
+                    let base_rva_opt: |sections|::OptU32 = |shared_component|::directory_rva_of(rdata_rva, unwind_offset);
                     match !base_rva_opt.some {
-                        true -> fail_res,
+                        true -> failure_result,
                         false -> {
-                            let built: |unw|::PeUnwindTablesResult = |unw|::build_pe_unwind_tables(
-                                isa == |hdr|::PE_ISA_AARCH64,
-                                |hdr|::TEXT_RVA,
+                            let built: |unwind|::PeUnwindTablesResult = |unwind|::build_pe_unwind_tables(
+                                isa == |headers|::PE_ISA_AARCH64,
+                                |headers|::TEXT_RVA,
                                 base_rva_opt.value,
                                 text_length,
                                 unwind_functions,
@@ -961,27 +968,30 @@ machine append_pe_unwind_into_rdata(
                                 epilogue_steps,
                                 epilogue_offsets,
                                 pdata_scratch,
-                                @mutable rdata_scratch[unwind_off..]
+                                @mutable rdata_scratch[unwind_offset..]
                             );
-                            match !built.ok || built.bytes_written > rdata_scratch.length - unwind_off {
-                                true -> fail_res,
+                            match !built.ok || built.bytes_written > rdata_scratch.length - unwind_offset {
+                                true -> failure_result,
                                 false -> {
                                     match built.directory_size == 0u64 {
                                         true ->
                                             PeUnwindAppendResult {
                                                 ok: true,
-                                                rdata_len: import_len,
+                                                rdata_len: import_length,
                                                 exception_directory_rva: 0u32,
                                                 exception_directory_size: 0u32
                                             },
                                         false -> {
-                                            let exc_rva_opt: |sec|::OptU32 = |sc|::directory_rva_of(base_rva_opt.value, built.directory_offset);
+                                            let exc_rva_opt: |sections|::OptU32 = |shared_component|::directory_rva_of(
+                                                base_rva_opt.value,
+                                                built.directory_offset
+                                            );
                                             match !exc_rva_opt.some || built.directory_size > 4294967295u64 {
-                                                true -> fail_res,
+                                                true -> failure_result,
                                                 false ->
                                                     PeUnwindAppendResult {
                                                         ok: true,
-                                                        rdata_len: unwind_off + built.bytes_written,
+                                                        rdata_len: unwind_offset + built.bytes_written,
                                                         exception_directory_rva: exc_rva_opt.value,
                                                         exception_directory_size: built.directory_size as u32
                                                     }
@@ -1002,27 +1012,27 @@ machine append_pe_unwind_into_rdata(
 machine patch_pe_text_imports(
     isa: u8,
     import_directory_rva: u32,
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    out_iat_table_offsets: @[u64],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    output_iat_table_offsets: @[u64],
     text_slice: @mutable [u8],
-    empty_plan: |sec|::PeSectionsPlan
+    empty_plan: |sections|::PeSectionsPlan
 ) -> PeEmitWithUnwindResult
     ensures result.base.bytes_written == 0u64
 {
-    let text_address: u64 = |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64);
+    let text_address: u64 = |headers|::IMAGE_BASE + (|headers|::TEXT_RVA as u64);
     let thunk_status: u8 = match thunks.length > 0u64 {
-        true -> |imp|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, out_iat_table_offsets, text_slice),
-        false -> |thk|::THUNK_OK
+        true -> |imports|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, output_iat_table_offsets, text_slice),
+        false -> |imports_and_thunks|::THUNK_OK
     };
-    let outcome: PeEmitWithUnwindResult = match thunk_status != |thk|::THUNK_OK {
+    let outcome: PeEmitWithUnwindResult = match thunk_status != |imports_and_thunks|::THUNK_OK {
         true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
         false -> {
             let iat_status: u8 = match iat_call_sites.length > 0u64 {
-                true -> |imp|::patch_pe_iat_calls(isa, text_address, import_directory_rva, iat_call_sites, out_iat_table_offsets, text_slice),
-                false -> |thk|::THUNK_OK
+                true -> |imports|::patch_pe_iat_calls(isa, text_address, import_directory_rva, iat_call_sites, output_iat_table_offsets, text_slice),
+                false -> |imports_and_thunks|::THUNK_OK
             };
-            match iat_status != |thk|::THUNK_OK {
+            match iat_status != |imports_and_thunks|::THUNK_OK {
                 true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_status, false, empty_plan),
                 false ->
                     PeEmitWithUnwindResult {
@@ -1033,7 +1043,7 @@ machine patch_pe_text_imports(
                             output_too_small: false,
                             bytes_written: 0u64,
                             plan: empty_plan,
-                            layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
+                            layout: |sections|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
                             entry_rva: 0u32,
                             import_directory_rva: 0u32,
                             import_directory_size: 0u32,
@@ -1059,25 +1069,25 @@ machine finalize_pe_with_unwind(
     text_bytes: @mutable [u8],
     text_length: u64,
     data_bytes: @[u8],
-    reloc_bytes: @[u8],
+    relocation_bytes: @[u8],
     staged_imp: PeImportStageResult,
     staged_uw: PeUnwindAppendResult,
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    out_iat_table_offsets: @[u64],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    output_iat_table_offsets: @[u64],
     rdata_scratch: @[u8],
-    out: @mutable [u8],
-    empty_plan: |sec|::PeSectionsPlan
+    output_bytes: @mutable [u8],
+    empty_plan: |sections|::PeSectionsPlan
 ) -> PeEmitWithUnwindResult
     requires text_length <= text_bytes.length && staged_uw.rdata_len <= rdata_scratch.length
-    ensures result.base.bytes_written <= out.length
+    ensures result.base.bytes_written <= output_bytes.length
 {
     let patched: PeEmitWithUnwindResult = patch_pe_text_imports(
         isa,
         staged_imp.import_directory_rva,
         thunks,
         iat_call_sites,
-        out_iat_table_offsets,
+        output_iat_table_offsets,
         @mutable text_bytes[0u64..text_length],
         empty_plan
     );
@@ -1105,8 +1115,8 @@ machine finalize_pe_with_unwind(
                 @text_bytes[0u64..text_length],
                 @rdata_scratch[0u64..staged_uw.rdata_len],
                 data_bytes,
-                reloc_bytes,
-                out
+                relocation_bytes,
+                output_bytes
             );
             match !emitted.ok {
                 true -> {
@@ -1117,7 +1127,7 @@ machine finalize_pe_with_unwind(
                     fail_emit_with_unwind(status, 0u8, emitted.output_too_small, emitted.plan)
                 },
                 false ->
-                    match |obj_verify|::verify_pe64_image(@out[0u64..emitted.bytes_written], emitted.bytes_written).ok {
+                    match |obj_verify|::verify_pe64_image(@output_bytes[0u64..emitted.bytes_written], emitted.bytes_written).ok {
                         false -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_CONTAINER, 0u8, false, emitted.plan),
                         true ->
                             PeEmitWithUnwindResult {
@@ -1160,29 +1170,29 @@ public machine emit_pe_executable_with_imports_and_unwind(
     data_bytes: @[u8],
     reloc_bytes: @[u8],
     import_name_pool: @[u8],
-    imports: @[|imp|::PeImportSpec],
-    thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|thk|::SlotCallSite],
-    scratch_groups: @mutable [|imp|::PeLibraryGroup],
+    imports: @[|imports|::PeImportSpec],
+    thunks: @[|imports|::PeImportThunkRecord],
+    iat_call_sites: @[|imports_and_thunks|::SlotCallSite],
+    scratch_groups: @mutable [|imports|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],
     out_iat_table_offsets: @mutable [u64],
-    unwind_functions: @[|unw|::PeFunctionUnwindSpan],
-    prologue_steps: @[|unw|::FrameProtocolStep],
-    epilogue_steps: @[|unw|::FrameProtocolStep],
+    unwind_functions: @[|unwind|::PeFunctionUnwindSpan],
+    prologue_steps: @[|unwind|::FrameProtocolStep],
+    epilogue_steps: @[|unwind|::FrameProtocolStep],
     epilogue_offsets: @[u32],
-    pdata_scratch: @mutable [|unw|::PePdataRow],
+    pdata_scratch: @mutable [|unwind|::PePdataRow],
     rdata_scratch: @mutable [u8],
     out: @mutable [u8]
 ) -> PeEmitWithUnwindResult
     requires text_length <= text_bytes.length
     ensures result.base.bytes_written <= out.length
 {
-    let empty_plan: |sec|::PeSectionsPlan = empty_pe_sections_plan();
+    let empty_plan: |sections|::PeSectionsPlan = empty_pe_sections_plan();
     let outcome: PeEmitWithUnwindResult = match imports.length > 0u64 && subsystem >= 10u16 && subsystem <= 12u16 {
         true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
         false -> {
-            let rdata_rva_opt: |sec|::OptU32 = |sec|::next_section_rva(|hdr|::TEXT_RVA, text_length);
+            let rdata_rva_opt: |sections|::OptU32 = |sections|::next_section_rva(|headers|::TEXT_RVA, text_length);
             match text_length == 0u64 || !rdata_rva_opt.some {
                 true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
                 false -> {

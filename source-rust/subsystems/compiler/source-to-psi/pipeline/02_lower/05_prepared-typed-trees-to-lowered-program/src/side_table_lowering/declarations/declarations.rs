@@ -100,10 +100,10 @@ pub(super) fn collect_prelude_array_extent_machine_symbols(
 
 pub(super) fn state_signature_mentions_type_params_prelude(
     syntax: &syntax_trees::SyntaxTrees,
-    state_sig: &syntax_trees::item::StateSignature,
-    trait_params: &[syntax_trees::item::TypeParameter],
+    state_signature: &syntax_trees::item::StateSignature,
+    trait_parameters: &[syntax_trees::item::TypeParameter],
 ) -> bool {
-    state_signature_mentions_type_params(syntax, state_sig, trait_params)
+    state_signature_mentions_type_params(syntax, state_signature, trait_parameters)
 }
 use self::providers_and_policies::*;
 pub(super) use self::reachability::preregister_builtin_atomic_in_type_ref;
@@ -487,8 +487,8 @@ pub(crate) fn lower_declarations_and_signatures(
             snapshot,
             bootstrap_machine,
         );
-        for (scalar, arg_ref) in candidates {
-            let _ = context.resident_qualification(bootstrap_machine, scalar, arg_ref, &[]);
+        for (scalar, argument_ref) in candidates {
+            let _ = context.resident_qualification(bootstrap_machine, scalar, argument_ref, &[]);
         }
     } else {
         context.preregister_resident_generic_scalar_applications(bootstrap_machine);
@@ -858,7 +858,7 @@ pub(crate) fn lower_declarations_and_signatures(
         let mut pass3c_selected_methods = Vec::new();
         let mut pass3c_skipped_generic = Vec::new();
         if pass3c_target_simple {
-            for (trait_idx, trait_entry) in snapshot.prelude_boundary_traits.iter().enumerate() {
+            for (trait_index, trait_entry) in snapshot.prelude_boundary_traits.iter().enumerate() {
                 if !in_scope(trait_entry.source_id) {
                     continue;
                 }
@@ -897,7 +897,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 let Item::Trait(trait_def) = context.syntax.items.item(trait_entry.handle) else {
                     continue;
                 };
-                for (method_idx, method) in trait_entry.methods.iter().enumerate() {
+                for (method_index, method) in trait_entry.methods.iter().enumerate() {
                     let skip_generic_trait = trait_entry.is_generic_trait
                         && (declaration_roots
                             || !selected_service
@@ -935,7 +935,12 @@ pub(crate) fn lower_declarations_and_signatures(
                         continue;
                     }
                     let _ = trait_def;
-                    pass3c_selected_methods.push((trait_idx, method_idx, satisfied, description));
+                    pass3c_selected_methods.push((
+                        trait_index,
+                        method_index,
+                        satisfied,
+                        description,
+                    ));
                 }
             }
         }
@@ -1185,13 +1190,13 @@ pub(crate) fn lower_declarations_and_signatures(
                                 == Some(owner)
                     })
             });
-        let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
+        let signature_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
             .syntax
             .items
             .state_signatures(trait_def.machines)
             .to_vec();
-        let trait_has_overloads = sig_handles.len() > 1 && {
-            let mut names: Vec<&str> = sig_handles
+        let trait_has_overloads = signature_handles.len() > 1 && {
+            let mut names: Vec<&str> = signature_handles
                 .iter()
                 .map(|&handle| {
                     context
@@ -1205,23 +1210,23 @@ pub(crate) fn lower_declarations_and_signatures(
             names.sort_unstable();
             names.windows(2).any(|pair| pair[0] == pair[1])
         };
-        for sig_handle in sig_handles {
-            let state_sig = context.syntax.items.state_signature(sig_handle);
-            let trait_params = context
+        for signature_handle in signature_handles {
+            let state_sig = context.syntax.items.state_signature(signature_handle);
+            let trait_parameters = context
                 .syntax
                 .items
                 .type_parameters(trait_def.type_parameters);
-            let skip_generic_trait = !trait_params.is_empty()
+            let skip_generic_trait = !trait_parameters.is_empty()
                 && (declaration_roots
                     || !selected_service
                     || state_signature_mentions_type_params(
                         context.syntax,
                         state_sig,
-                        trait_params,
+                        trait_parameters,
                     ));
             if skip_generic_trait || !state_sig.type_parameters.is_empty() {
                 if selected_service
-                    && let Some(member) = context.resolved.boundary_member(sig_handle)
+                    && let Some(member) = context.resolved.boundary_member(signature_handle)
                 {
                     context.selected_generic_members.push(member);
                 }
@@ -1236,7 +1241,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     .resolved
                     .build_prelude_members
                     .iter()
-                    .any(|&(signature, _)| signature == sig_handle);
+                    .any(|&(signature, _)| signature == signature_handle);
             let description = if installed_selection {
                 context.resolved.call_routes.iter().find_map(|entry| {
                     let symbol_resolved_trees::side_table::CallRouteKind::InstalledBuild(operation) = entry.route.kind else { return None };
@@ -1246,7 +1251,7 @@ pub(crate) fn lower_declarations_and_signatures(
             } else {
                 None
             };
-            let member_symbol = context.resolved.boundary_member(sig_handle);
+            let member_symbol = context.resolved.boundary_member(signature_handle);
             let satisfied = context
                 .resolved
                 .item_symbol(context.dense_index, *item_handle)
@@ -1268,7 +1273,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     .resolved
                     .build_prelude_members
                     .iter()
-                    .find(|(signature, _)| *signature == sig_handle)
+                    .find(|(signature, _)| *signature == signature_handle)
             {
                 let operation =
                     super::build_ops::request_operation(method_name).ok_or_else(|| {
@@ -1284,7 +1289,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 bootstrap_machine,
                 trait_name,
                 method_name,
-                sig_handle,
+                signature_handle,
                 BoundaryTraitMethodOptions {
                     request,
                     description,
@@ -1328,7 +1333,7 @@ pub(crate) fn lower_declarations_and_signatures(
                         service,
                         requirement: super::BoundaryRequirement {
                             owner,
-                            signature: sig_handle,
+                            signature: signature_handle,
                         },
                         boundary,
                     });
@@ -1371,8 +1376,8 @@ pub(crate) fn lower_declarations_and_signatures(
                 &mut visited,
                 &mut inherited,
             );
-            for (sig_handle, parent_type_args) in inherited {
-                let state_sig = context.syntax.items.state_signature(sig_handle);
+            for (signature_handle, parent_type_arguments) in inherited {
+                let state_sig = context.syntax.items.state_signature(signature_handle);
                 let method_name = state_sig.name.as_str(context.syntax).to_owned();
                 if state_sig.service_reach_keyword_source_spans.is_empty() {
                     return Err(crate::reject(
@@ -1391,9 +1396,9 @@ pub(crate) fn lower_declarations_and_signatures(
                     bootstrap_machine,
                     trait_name,
                     &method_name,
-                    sig_handle,
+                    signature_handle,
                     BoundaryTraitMethodOptions {
-                        type_args: &parent_type_args,
+                        type_args: &parent_type_arguments,
                         ..BoundaryTraitMethodOptions::default()
                     },
                 );
@@ -1411,7 +1416,7 @@ pub(crate) fn lower_declarations_and_signatures(
                             service,
                             requirement: super::BoundaryRequirement {
                                 owner,
-                                signature: sig_handle,
+                                signature: signature_handle,
                             },
                             boundary,
                         });
@@ -1658,12 +1663,12 @@ pub(crate) fn lower_declarations_and_signatures(
                     })
                     .map(|&slot| {
                         let entry = context.prepared.specs[slot];
-                        let args = std::sync::Arc::from(
+                        let arguments = std::sync::Arc::from(
                             context
                                 .prepared
                                 .specialization_type_args(SpecId::from_zero_based(slot)),
                         );
-                        (entry.declaration_symbol_id, args)
+                        (entry.declaration_symbol_id, arguments)
                     })
                     .collect();
                 let live_tail_slots: Vec<usize> = ordered_slots[1..]
@@ -1774,7 +1779,7 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            let spec_type_args = context.prepared.specialization_type_args(spec_id);
+            let spec_type_arguments = context.prepared.specialization_type_args(spec_id);
             if matches!(source, MachineSource::Item(handle) if is_proof_step(handle)) {
                 continue;
             }
@@ -1795,7 +1800,11 @@ pub(crate) fn lower_declarations_and_signatures(
                     && !is_abstract_law
                     && (needs_static_arguments(context, decl)
                         || context.enclosing_machine_parameters(source).is_some()
-                        || machine_has_uninstantiated_generic_param(context, decl, spec_type_args))
+                        || machine_has_uninstantiated_generic_param(
+                            context,
+                            decl,
+                            spec_type_arguments,
+                        ))
                 {
                     continue;
                 }
@@ -2097,8 +2106,8 @@ pub(crate) fn lower_declarations_and_signatures(
             let Some(decl) = context.machine_decl(source) else {
                 continue;
             };
-            let decl_source_id = decl.name.source_span().source_id;
-            if !checked_files.contains_key(decl_source_id.0)
+            let declaration_source_id = decl.name.source_span().source_id;
+            if !checked_files.contains_key(declaration_source_id.0)
                 || decl.bodyless
                 || decl.boundary
                 || !decl.conformance_bounds.is_empty()
@@ -2109,18 +2118,18 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            let type_params = context.syntax.items.type_parameters(decl.type_parameters);
-            let all_pure_types = type_params
+            let type_parameters = context.syntax.items.type_parameters(decl.type_parameters);
+            let all_pure_types = type_parameters
                 .iter()
                 .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
-            let has_linear_param = type_params
+            let has_linear_parameter = type_parameters
                 .iter()
                 .any(|param| param.bounds.multiplicity == language_core::Multiplicity::Linear);
-            if !all_pure_types || !has_linear_param {
+            if !all_pure_types || !has_linear_parameter {
                 continue;
             }
-            let mut witnesses = Vec::with_capacity(type_params.len());
-            for (param_index, param) in type_params.iter().enumerate() {
+            let mut witnesses = Vec::with_capacity(type_parameters.len());
+            for (parameter_index, param) in type_parameters.iter().enumerate() {
                 let multiplicity = match param.bounds.multiplicity {
                     language_core::Multiplicity::Unrestricted => {
                         terminal_psi::StructuralMultiplicity::Unrestricted
@@ -2144,7 +2153,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 context
                     .record_metadata
                     .push(LoweredRecordMetadata::default());
-                witnesses.push((param_index, witness_id));
+                witnesses.push((parameter_index, witness_id));
             }
             let prev_witnesses_len = context.active_some_witnesses.len();
             context.active_some_witnesses.extend_from_slice(&witnesses);
@@ -2161,11 +2170,11 @@ pub(crate) fn lower_declarations_and_signatures(
             context.active_some_witnesses.truncate(prev_witnesses_len);
             plan_res?;
             for planned in &context.machine_plans[prev_plans_len..] {
-                context.template_witness_params.extend(
-                    witnesses.iter().map(|&(param_index, record_id)| {
-                        (planned.machine_id, param_index, record_id)
-                    }),
-                );
+                context.template_witness_params.extend(witnesses.iter().map(
+                    |&(parameter_index, record_id)| {
+                        (planned.machine_id, parameter_index, record_id)
+                    },
+                ));
             }
         }
     }
@@ -2230,10 +2239,10 @@ pub(crate) fn lower_declarations_and_signatures(
             .items
             .state_signature(spec.requirement.signature);
         let method_name = state_sig.name.as_str(context.syntax).to_owned();
-        let total_params = trait_def.type_parameters.len() + state_sig.type_parameters.len();
-        let mut type_args = vec![0u32; total_params];
+        let total_parameters = trait_def.type_parameters.len() + state_sig.type_parameters.len();
+        let mut type_args = vec![0u32; total_parameters];
         for &(slot, value) in &spec.const_overrides {
-            if slot < total_params
+            if slot < total_parameters
                 && let Some(const_ty) = find_interned_const_u64(context.typed, value)
             {
                 type_args[slot] = const_ty;
@@ -2509,7 +2518,7 @@ fn state_signature_mentions_type_params(
 fn collect_inherited_ordinary_trait_methods(
     context: &SideTableContext<'_>,
     parents: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
-    current_type_args: &[u32],
+    current_type_arguments: &[u32],
     visited: &mut Vec<SymbolId>,
     out: &mut Vec<(syntax_trees::item::StateSignatureHandle, Vec<u32>)>,
 ) {
@@ -2538,30 +2547,30 @@ fn collect_inherited_ordinary_trait_methods(
             continue;
         }
         visited.push(parent_symbol);
-        let parent_args: Vec<u32> = match context.syntax.type_references.type_reference(parent_ref)
-        {
-            syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => context
-                .syntax
-                .type_references
-                .type_reference_handles(*arguments)
-                .iter()
-                .map(|&arg_ref| {
-                    context.type_reference_type(arg_ref).map_or(0, |ty| {
-                        substitute_generic_param_type(context, ty, current_type_args).raw()
+        let parent_arguments: Vec<u32> =
+            match context.syntax.type_references.type_reference(parent_ref) {
+                syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } => context
+                    .syntax
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .iter()
+                    .map(|&arg_ref| {
+                        context.type_reference_type(arg_ref).map_or(0, |ty| {
+                            substitute_generic_param_type(context, ty, current_type_arguments).raw()
+                        })
                     })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+                    .collect(),
+                _ => Vec::new(),
+            };
         for &sig_handle in context.syntax.items.state_signatures(parent_def.machines) {
             if !out.iter().any(|(existing, _)| *existing == sig_handle) {
-                out.push((sig_handle, parent_args.clone()));
+                out.push((sig_handle, parent_arguments.clone()));
             }
         }
         collect_inherited_ordinary_trait_methods(
             context,
             parent_def.parents,
-            &parent_args,
+            &parent_arguments,
             visited,
             out,
         );

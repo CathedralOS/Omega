@@ -374,18 +374,18 @@ public machine swap_fixed_index_path(
     {
         let outcome: u64 = match index < source.length {
             true -> {
-                let seg: PathSeg = source[index];
-                let out_seg: PathSeg = match seg.kind == SEG_FIXED_INDEX {
+                let path_segment: PathSeg = source[index];
+                let out_seg: PathSeg = match path_segment.kind == SEG_FIXED_INDEX {
                     true ->
-                        match seg.value == left {
+                        match path_segment.value == left {
                             true -> PathSeg { kind: SEG_FIXED_INDEX, value: right },
                             false ->
-                                match seg.value == right {
+                                match path_segment.value == right {
                                     true -> PathSeg { kind: SEG_FIXED_INDEX, value: left },
-                                    false -> seg
+                                    false -> path_segment
                                 }
                         },
-                    false -> seg
+                    false -> path_segment
                 };
                 destination[index] = out_seg;
                 copy(source, destination, left, right, index + 1u64)

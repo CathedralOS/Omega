@@ -1,15 +1,15 @@
-use storage_and_access.omg as sa;
-use results_and_case_conditions.omg as rc;
-use cleanup_and_callable_contracts.omg as ccc;
+use storage_and_access.omg;
+use results_and_case_conditions.omg;
+use cleanup_and_callable_contracts.omg;
 use optimization_unit_semantics.omg as ouse;
 use unit_flow_operations_and_calls.omg as ufoc;
 
 public data OusTestBufs {
     loan_free: [bool8; 16];
-    worklist: [|rc|::CaseWorkItem; 32];
-    visited: [|rc|::CaseWorkItem; 32];
-    kv_out: [|rc|::KvPair; 16];
-    kv_scratch: [|rc|::KvPair; 16];
+    worklist: [|results_and_case_conditions|::CaseWorkItem; 32];
+    visited: [|results_and_case_conditions|::CaseWorkItem; 32];
+    kv_out: [|results_and_case_conditions|::KvPair; 16];
+    kv_scratch: [|results_and_case_conditions|::KvPair; 16];
 }
 
 public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap;
@@ -17,8 +17,8 @@ public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap;
 public machine with_ous_bufs<const Test: OusTestFn>()
     crashes? Trap
 {
-    mutable bufs: OusTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: OusTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait OptimizationUnitSemanticsTests {
@@ -29,11 +29,11 @@ public trait OptimizationUnitSemanticsTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -48,21 +48,24 @@ public machine test_loan_freedom_and_structural_access_lattice(
     crashes? Trap
 {
     // 4x4 structural access supply lattice.
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_OWNED));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_SHARED_BORROW));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_MUTABLE_BORROW));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_WRITE_ONLY_BORROW));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_SHARED_BORROW));
-    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_MUTABLE_BORROW));
-    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
-    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_OWNED));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_SHARED_BORROW));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_MUTABLE_BORROW));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
-    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_OWNED));
-    require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_WRITE_ONLY_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
-    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_WRITE_ONLY_BORROW, |sa|::ACCESS_SHARED_BORROW));
-    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, 99u8));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_OWNED, |storage_and_access|::ACCESS_OWNED));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_OWNED, |storage_and_access|::ACCESS_SHARED_BORROW));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_OWNED, |storage_and_access|::ACCESS_MUTABLE_BORROW));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_OWNED, |storage_and_access|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_SHARED_BORROW, |storage_and_access|::ACCESS_SHARED_BORROW));
+    require_ok(!|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_SHARED_BORROW, |storage_and_access|::ACCESS_MUTABLE_BORROW));
+    require_ok(!|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_SHARED_BORROW, |storage_and_access|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(!|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_SHARED_BORROW, |storage_and_access|::ACCESS_OWNED));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_MUTABLE_BORROW, |storage_and_access|::ACCESS_SHARED_BORROW));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_MUTABLE_BORROW, |storage_and_access|::ACCESS_MUTABLE_BORROW));
+    require_ok(|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_MUTABLE_BORROW, |storage_and_access|::ACCESS_WRITE_ONLY_BORROW));
+    require_ok(!|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_MUTABLE_BORROW, |storage_and_access|::ACCESS_OWNED));
+    require_ok(|storage_and_access|::structural_access_can_supply(
+        |storage_and_access|::ACCESS_WRITE_ONLY_BORROW,
+        |storage_and_access|::ACCESS_WRITE_ONLY_BORROW
+    ));
+    require_ok(!|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_WRITE_ONLY_BORROW, |storage_and_access|::ACCESS_SHARED_BORROW));
+    require_ok(!|storage_and_access|::structural_access_can_supply(|storage_and_access|::ACCESS_OWNED, 99u8));
 
     // Loan-freedom type graph:
     //  1: PrimitiveScalar -> loan-free
@@ -73,10 +76,10 @@ public machine test_loan_freedom_and_structural_access_lattice(
     //  6: FixedArray(4) -> loan-free
     //  7: Sum { case0(4) } -> loan-free
     //  8: Recursive Record { child: 8 } -> fails closed (false)
-    let types: [|sa|::LoanTypeDecl; 8] = [
-        |sa|::LoanTypeDecl {
+    let types: [|storage_and_access|::LoanTypeDecl; 8] = [
+        |storage_and_access|::LoanTypeDecl {
             type_id: 1u64,
-            shape_kind: |sa|::SHAPE_PRIMITIVE_OR_ATOMIC,
+            shape_kind: |storage_and_access|::SHAPE_PRIMITIVE_OR_ATOMIC,
             is_borrowed: false,
             element_type_id: 0u64,
             field_offset: 0u64,
@@ -84,9 +87,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 0u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 2u64,
-            shape_kind: |sa|::SHAPE_BYTE_SEQUENCE,
+            shape_kind: |storage_and_access|::SHAPE_BYTE_SEQUENCE,
             is_borrowed: false,
             element_type_id: 0u64,
             field_offset: 0u64,
@@ -94,9 +97,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 0u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 3u64,
-            shape_kind: |sa|::SHAPE_BYTE_SEQUENCE,
+            shape_kind: |storage_and_access|::SHAPE_BYTE_SEQUENCE,
             is_borrowed: true,
             element_type_id: 0u64,
             field_offset: 0u64,
@@ -104,9 +107,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 0u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 4u64,
-            shape_kind: |sa|::SHAPE_RECORD,
+            shape_kind: |storage_and_access|::SHAPE_RECORD,
             is_borrowed: false,
             element_type_id: 0u64,
             field_offset: 0u64,
@@ -114,9 +117,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 0u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 5u64,
-            shape_kind: |sa|::SHAPE_RECORD,
+            shape_kind: |storage_and_access|::SHAPE_RECORD,
             is_borrowed: false,
             element_type_id: 0u64,
             field_offset: 3u64,
@@ -124,9 +127,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 0u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 6u64,
-            shape_kind: |sa|::SHAPE_FIXED_ARRAY,
+            shape_kind: |storage_and_access|::SHAPE_FIXED_ARRAY,
             is_borrowed: false,
             element_type_id: 4u64,
             field_offset: 0u64,
@@ -134,9 +137,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 0u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 7u64,
-            shape_kind: |sa|::SHAPE_SUM,
+            shape_kind: |storage_and_access|::SHAPE_SUM,
             is_borrowed: false,
             element_type_id: 0u64,
             field_offset: 0u64,
@@ -144,9 +147,9 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_offset: 0u64,
             case_count: 1u64
         },
-        |sa|::LoanTypeDecl {
+        |storage_and_access|::LoanTypeDecl {
             type_id: 8u64,
-            shape_kind: |sa|::SHAPE_RECORD,
+            shape_kind: |storage_and_access|::SHAPE_RECORD,
             is_borrowed: false,
             element_type_id: 0u64,
             field_offset: 5u64,
@@ -155,122 +158,122 @@ public machine test_loan_freedom_and_structural_access_lattice(
             case_count: 0u64
         }
     ];
-    let fields: [|sa|::LoanFieldDecl; 7] = [
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_SCALAR_OR_ATOMIC,
+    let fields: [|storage_and_access|::LoanFieldDecl; 7] = [
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_SCALAR_OR_ATOMIC,
             is_borrowed: false,
             child_type_id: 0u64,
             is_erased_relevance: false
         },
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_BYTE_SEQUENCE,
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_BYTE_SEQUENCE,
             is_borrowed: false,
             child_type_id: 0u64,
             is_erased_relevance: false
         },
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_ERASED,
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_ERASED,
             is_borrowed: false,
             child_type_id: 0u64,
             is_erased_relevance: true
         },
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_SCALAR_OR_ATOMIC,
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_SCALAR_OR_ATOMIC,
             is_borrowed: false,
             child_type_id: 0u64,
             is_erased_relevance: false
         },
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_BYTE_SEQUENCE,
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_BYTE_SEQUENCE,
             is_borrowed: true,
             child_type_id: 0u64,
             is_erased_relevance: false
         },
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_STRUCTURAL,
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_STRUCTURAL,
             is_borrowed: false,
             child_type_id: 8u64,
             is_erased_relevance: false
         },
-        |sa|::LoanFieldDecl {
-            field_kind: |sa|::FIELD_STRUCTURAL,
+        |storage_and_access|::LoanFieldDecl {
+            field_kind: |storage_and_access|::FIELD_STRUCTURAL,
             is_borrowed: false,
             child_type_id: 4u64,
             is_erased_relevance: false
         }
     ];
-    let cases: [|sa|::LoanCaseDecl; 1] = [|sa|::LoanCaseDecl { field_offset: 6u64, field_count: 1u64 }];
+    let cases: [|storage_and_access|::LoanCaseDecl; 1] = [|storage_and_access|::LoanCaseDecl { field_offset: 6u64, field_count: 1u64 }];
 
-    require_ok(|sa|::compute_loan_freedom_slices(@types[..], @fields[..], @cases[..], @mutable bufs.loan_free[..]));
-    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 1u64));
-    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 2u64));
-    require_ok(!|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 3u64));
-    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 4u64));
-    require_ok(!|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 5u64));
-    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 6u64));
-    require_ok(|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 7u64));
-    require_ok(!|sa|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 8u64));
+    require_ok(|storage_and_access|::compute_loan_freedom_slices(@types[..], @fields[..], @cases[..], @mutable bufs.loan_free[..]));
+    require_ok(|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 1u64));
+    require_ok(|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 2u64));
+    require_ok(!|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 3u64));
+    require_ok(|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 4u64));
+    require_ok(!|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 5u64));
+    require_ok(|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 6u64));
+    require_ok(|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 7u64));
+    require_ok(!|storage_and_access|::query_loan_freedom_slices(@types[..], @bufs.loan_free[..], 8u64));
 
     // View recipe chain validation.
-    let view_nodes: [|sa|::ViewNode; 5] = [
-        |sa|::ViewNode {
-            kind: |sa|::VIEW_ROOT_PARAM,
-            access: |sa|::ACCESS_MUTABLE_BORROW,
+    let view_nodes: [|storage_and_access|::ViewNode; 5] = [
+        |storage_and_access|::ViewNode {
+            kind: |storage_and_access|::VIEW_ROOT_PARAM,
+            access: |storage_and_access|::ACCESS_MUTABLE_BORROW,
             multiplicity: 0u8,
             source_access: 0u8,
             parent_idx: 0u64,
             has_disallowed_quals: false
         },
-        |sa|::ViewNode {
-            kind: |sa|::VIEW_STEP_ELEMENT_VIEW,
+        |storage_and_access|::ViewNode {
+            kind: |storage_and_access|::VIEW_STEP_ELEMENT_VIEW,
             access: 0u8,
-            multiplicity: |sa|::MULT_AFFINE,
-            source_access: |sa|::ACCESS_MUTABLE_BORROW,
+            multiplicity: |storage_and_access|::MULT_AFFINE,
+            source_access: |storage_and_access|::ACCESS_MUTABLE_BORROW,
             parent_idx: 0u64,
             has_disallowed_quals: false
         },
-        |sa|::ViewNode {
-            kind: |sa|::VIEW_STEP_SUBSLICE,
+        |storage_and_access|::ViewNode {
+            kind: |storage_and_access|::VIEW_STEP_SUBSLICE,
             access: 0u8,
-            multiplicity: |sa|::MULT_UNRESTRICTED,
-            source_access: |sa|::ACCESS_SHARED_BORROW,
+            multiplicity: |storage_and_access|::MULT_UNRESTRICTED,
+            source_access: |storage_and_access|::ACCESS_SHARED_BORROW,
             parent_idx: 1u64,
             has_disallowed_quals: false
         },
-        |sa|::ViewNode {
-            kind: |sa|::VIEW_ROOT_BYTE_LITERAL,
+        |storage_and_access|::ViewNode {
+            kind: |storage_and_access|::VIEW_ROOT_BYTE_LITERAL,
             access: 0u8,
             multiplicity: 0u8,
             source_access: 0u8,
             parent_idx: 0u64,
             has_disallowed_quals: false
         },
-        |sa|::ViewNode {
-            kind: |sa|::VIEW_STEP_SUBSLICE,
+        |storage_and_access|::ViewNode {
+            kind: |storage_and_access|::VIEW_STEP_SUBSLICE,
             access: 0u8,
-            multiplicity: |sa|::MULT_AFFINE,
-            source_access: |sa|::ACCESS_MUTABLE_BORROW,
+            multiplicity: |storage_and_access|::MULT_AFFINE,
+            source_access: |storage_and_access|::ACCESS_MUTABLE_BORROW,
             parent_idx: 3u64,
             has_disallowed_quals: false
         }
     ];
-    let ok_mut: |sa|::OptAccess = |sa|::view_access_supply_chain(@view_nodes[..], 1u64);
-    let ok_shared: |sa|::OptAccess = |sa|::view_access_supply_chain(@view_nodes[..], 2u64);
-    let bad_lit_mut: |sa|::OptAccess = |sa|::view_access_supply_chain(@view_nodes[..], 4u64);
-    require_ok(ok_mut.some && ok_mut.access == |sa|::ACCESS_MUTABLE_BORROW);
-    require_ok(ok_shared.some && ok_shared.access == |sa|::ACCESS_SHARED_BORROW);
+    let ok_mut: |storage_and_access|::OptAccess = |storage_and_access|::view_access_supply_chain(@view_nodes[..], 1u64);
+    let ok_shared: |storage_and_access|::OptAccess = |storage_and_access|::view_access_supply_chain(@view_nodes[..], 2u64);
+    let bad_lit_mut: |storage_and_access|::OptAccess = |storage_and_access|::view_access_supply_chain(@view_nodes[..], 4u64);
+    require_ok(ok_mut.some && ok_mut.access == |storage_and_access|::ACCESS_MUTABLE_BORROW);
+    require_ok(ok_shared.some && ok_shared.access == |storage_and_access|::ACCESS_SHARED_BORROW);
     require_ok(!bad_lit_mut.some);
 
     // Direct 1-based fast-path and binary-search machine/type index lookups.
-    require_ok(|sa|::find_type_idx(@types[..], 1u64) == 0u64);
-    require_ok(|sa|::find_type_idx(@types[..], 8u64) == 7u64);
-    require_ok(|sa|::find_type_idx(@types[..], 99u64) == 8u64);
+    require_ok(|storage_and_access|::find_type_idx(@types[..], 1u64) == 0u64);
+    require_ok(|storage_and_access|::find_type_idx(@types[..], 8u64) == 7u64);
+    require_ok(|storage_and_access|::find_type_idx(@types[..], 99u64) == 8u64);
     let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
     let sparse_machines: [u64; 3] = [2u64, 7u64, 15u64];
-    require_ok(|sa|::find_sorted_machine_index(@dense_machines[..], 3u64, 2u64) == 1u64);
-    require_ok(|sa|::find_sorted_machine_index(@sparse_machines[..], 3u64, 7u64) == 1u64);
-    require_ok(|sa|::find_sorted_machine_index(@sparse_machines[..], 3u64, 15u64) == 2u64);
-    require_ok(|sa|::find_sorted_machine_index(@sparse_machines[..], 3u64, 9u64) == 3u64);
+    require_ok(|storage_and_access|::find_sorted_machine_index(@dense_machines[..], 3u64, 2u64) == 1u64);
+    require_ok(|storage_and_access|::find_sorted_machine_index(@sparse_machines[..], 3u64, 7u64) == 1u64);
+    require_ok(|storage_and_access|::find_sorted_machine_index(@sparse_machines[..], 3u64, 15u64) == 2u64);
+    require_ok(|storage_and_access|::find_sorted_machine_index(@sparse_machines[..], 3u64, 9u64) == 3u64);
 }
 
 public machine test_access_results_derive_agree_and_reconcile(
@@ -280,57 +283,57 @@ public machine test_access_results_derive_agree_and_reconcile(
     crashes? Trap
 {
     require_ok(bufs.kv_out.length == 16u64);
-    let unanimous: [|rc|::OptU64; 3] = [
-        |rc|::OptU64 { some: true, value: 42u64 },
-        |rc|::OptU64 { some: true, value: 42u64 },
-        |rc|::OptU64 { some: true, value: 42u64 }
+    let unanimous: [|results_and_case_conditions|::OptU64; 3] = [
+        |results_and_case_conditions|::OptU64 { some: true, value: 42u64 },
+        |results_and_case_conditions|::OptU64 { some: true, value: 42u64 },
+        |results_and_case_conditions|::OptU64 { some: true, value: 42u64 }
     ];
-    let with_gap: [|rc|::OptU64; 3] = [
-        |rc|::OptU64 { some: true, value: 42u64 },
-        |rc|::OptU64 { some: false, value: 0u64 },
-        |rc|::OptU64 { some: true, value: 42u64 }
+    let with_gap: [|results_and_case_conditions|::OptU64; 3] = [
+        |results_and_case_conditions|::OptU64 { some: true, value: 42u64 },
+        |results_and_case_conditions|::OptU64 { some: false, value: 0u64 },
+        |results_and_case_conditions|::OptU64 { some: true, value: 42u64 }
     ];
-    let conflicting: [|rc|::OptU64; 3] = [
-        |rc|::OptU64 { some: true, value: 42u64 },
-        |rc|::OptU64 { some: false, value: 0u64 },
-        |rc|::OptU64 { some: true, value: 99u64 }
+    let conflicting: [|results_and_case_conditions|::OptU64; 3] = [
+        |results_and_case_conditions|::OptU64 { some: true, value: 42u64 },
+        |results_and_case_conditions|::OptU64 { some: false, value: 0u64 },
+        |results_and_case_conditions|::OptU64 { some: true, value: 99u64 }
     ];
 
-    let d_ok: |rc|::DeriveOutcome = |rc|::derive_interpretations(@unanimous[..], 0u64, 3u64);
-    let d_inc: |rc|::DeriveOutcome = |rc|::derive_interpretations(@with_gap[..], 0u64, 3u64);
-    let d_conf: |rc|::DeriveOutcome = |rc|::derive_interpretations(@conflicting[..], 0u64, 3u64);
-    require_ok(d_ok.status == |rc|::DERIVE_OK && d_ok.value == 42u64);
-    require_ok(d_inc.status == |rc|::DERIVE_INCOMPLETE);
-    require_ok(d_conf.status == |rc|::DERIVE_CONFLICT);
+    let d_ok: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::derive_interpretations(@unanimous[..], 0u64, 3u64);
+    let d_inc: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::derive_interpretations(@with_gap[..], 0u64, 3u64);
+    let d_conf: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::derive_interpretations(@conflicting[..], 0u64, 3u64);
+    require_ok(d_ok.status == |results_and_case_conditions|::DERIVE_OK && d_ok.value == 42u64);
+    require_ok(d_inc.status == |results_and_case_conditions|::DERIVE_INCOMPLETE);
+    require_ok(d_conf.status == |results_and_case_conditions|::DERIVE_CONFLICT);
 
-    let a_ok: |rc|::OptU64 = |rc|::agree_interpretations(@unanimous[..]);
-    let a_gap: |rc|::OptU64 = |rc|::agree_interpretations(@with_gap[..]);
+    let a_ok: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::agree_interpretations(@unanimous[..]);
+    let a_gap: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::agree_interpretations(@with_gap[..]);
     require_ok(a_ok.some && a_ok.value == 42u64);
     require_ok(!a_gap.some);
 
-    let pub42: |rc|::OptU64 = |rc|::OptU64 { some: true, value: 42u64 };
-    let pub99: |rc|::OptU64 = |rc|::OptU64 { some: true, value: 99u64 };
-    let pub_none: |rc|::OptU64 = |rc|::OptU64 { some: false, value: 0u64 };
-    require_ok(|rc|::reconcile_interpretations(pub42, d_ok).some);
-    require_ok(!|rc|::reconcile_interpretations(pub99, d_ok).some);
-    require_ok(!|rc|::reconcile_interpretations(pub42, d_conf).some);
-    require_ok(|rc|::reconcile_interpretations(pub42, d_inc).some);
-    require_ok(|rc|::reconcile_interpretations(pub_none, d_ok).some);
-    require_ok(!|rc|::reconcile_interpretations(pub_none, d_inc).some);
-    let d_unknown: |rc|::DeriveOutcome = |rc|::DeriveOutcome { status: 99u8, value: 42u64 };
-    require_ok(!|rc|::reconcile_interpretations(pub42, d_unknown).some);
+    let pub42: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::OptU64 { some: true, value: 42u64 };
+    let pub99: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::OptU64 { some: true, value: 99u64 };
+    let pub_none: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::OptU64 { some: false, value: 0u64 };
+    require_ok(|results_and_case_conditions|::reconcile_interpretations(pub42, d_ok).some);
+    require_ok(!|results_and_case_conditions|::reconcile_interpretations(pub99, d_ok).some);
+    require_ok(!|results_and_case_conditions|::reconcile_interpretations(pub42, d_conf).some);
+    require_ok(|results_and_case_conditions|::reconcile_interpretations(pub42, d_inc).some);
+    require_ok(|results_and_case_conditions|::reconcile_interpretations(pub_none, d_ok).some);
+    require_ok(!|results_and_case_conditions|::reconcile_interpretations(pub_none, d_inc).some);
+    let d_unknown: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::DeriveOutcome { status: 99u8, value: 42u64 };
+    require_ok(!|results_and_case_conditions|::reconcile_interpretations(pub42, d_unknown).some);
 
-    let slots: [|rc|::SlotDescriptor; 3] = [
-        |rc|::SlotDescriptor { path_hash: 100u64, source_offset: 0u64, source_count: 3u64 },
-        |rc|::SlotDescriptor { path_hash: 200u64, source_offset: 0u64, source_count: 1u64 },
-        |rc|::SlotDescriptor { path_hash: 200u64, source_offset: 1u64, source_count: 1u64 }
+    let slots: [|results_and_case_conditions|::SlotDescriptor; 3] = [
+        |results_and_case_conditions|::SlotDescriptor { path_hash: 100u64, source_offset: 0u64, source_count: 3u64 },
+        |results_and_case_conditions|::SlotDescriptor { path_hash: 200u64, source_offset: 0u64, source_count: 1u64 },
+        |results_and_case_conditions|::SlotDescriptor { path_hash: 200u64, source_offset: 1u64, source_count: 1u64 }
     ];
-    let r_ok: |rc|::DeriveOutcome = |rc|::resolve_result_slot(@slots[..], @unanimous[..], 100u64);
-    let r_dup: |rc|::DeriveOutcome = |rc|::resolve_result_slot(@slots[..], @unanimous[..], 200u64);
-    let r_miss: |rc|::DeriveOutcome = |rc|::resolve_result_slot(@slots[..], @unanimous[..], 300u64);
-    require_ok(r_ok.status == |rc|::DERIVE_OK && r_ok.value == 42u64);
-    require_ok(r_dup.status == |rc|::DERIVE_CONFLICT);
-    require_ok(r_miss.status == |rc|::DERIVE_INCOMPLETE);
+    let r_ok: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::resolve_result_slot(@slots[..], @unanimous[..], 100u64);
+    let r_dup: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::resolve_result_slot(@slots[..], @unanimous[..], 200u64);
+    let r_miss: |results_and_case_conditions|::DeriveOutcome = |results_and_case_conditions|::resolve_result_slot(@slots[..], @unanimous[..], 300u64);
+    require_ok(r_ok.status == |results_and_case_conditions|::DERIVE_OK && r_ok.value == 42u64);
+    require_ok(r_dup.status == |results_and_case_conditions|::DERIVE_CONFLICT);
+    require_ok(r_miss.status == |results_and_case_conditions|::DERIVE_INCOMPLETE);
 }
 
 public machine test_case_conditions_and_sorted_kv_tables(
@@ -343,37 +346,37 @@ public machine test_case_conditions_and_sorted_kv_tables(
     // Value 2: BooleanNot(1) at block 10, node 1
     // Value 3: BlockParam at block 20 (incoming from block 10 node 2 with arg=2)
     // Value 4: BlockParam at block 30 (self-loop cycle -> must refuse!)
-    let defs: [|rc|::CaseValueDef; 4] = [
-        |rc|::CaseValueDef {
+    let definitions: [|results_and_case_conditions|::CaseValueDef; 4] = [
+        |results_and_case_conditions|::CaseValueDef {
             value_id: 1u64,
-            kind: |rc|::DEF_CASE_MEMBERSHIP,
+            kind: |results_and_case_conditions|::DEF_CASE_MEMBERSHIP,
             block_id: 10u64,
             node_idx: 0u64,
             subject_id: 77u64,
             case_id: 3u64,
             operand_value: 0u64
         },
-        |rc|::CaseValueDef {
+        |results_and_case_conditions|::CaseValueDef {
             value_id: 2u64,
-            kind: |rc|::DEF_BOOL_NOT,
+            kind: |results_and_case_conditions|::DEF_BOOL_NOT,
             block_id: 10u64,
             node_idx: 1u64,
             subject_id: 0u64,
             case_id: 0u64,
             operand_value: 1u64
         },
-        |rc|::CaseValueDef {
+        |results_and_case_conditions|::CaseValueDef {
             value_id: 3u64,
-            kind: |rc|::DEF_BLOCK_PARAM,
+            kind: |results_and_case_conditions|::DEF_BLOCK_PARAM,
             block_id: 20u64,
             node_idx: 0u64,
             subject_id: 0u64,
             case_id: 0u64,
             operand_value: 0u64
         },
-        |rc|::CaseValueDef {
+        |results_and_case_conditions|::CaseValueDef {
             value_id: 4u64,
-            kind: |rc|::DEF_BLOCK_PARAM,
+            kind: |results_and_case_conditions|::DEF_BLOCK_PARAM,
             block_id: 30u64,
             node_idx: 0u64,
             subject_id: 0u64,
@@ -381,8 +384,8 @@ public machine test_case_conditions_and_sorted_kv_tables(
             operand_value: 0u64
         }
     ];
-    let edges: [|rc|::CaseIncomingEdge; 2] = [
-        |rc|::CaseIncomingEdge {
+    let edges: [|results_and_case_conditions|::CaseIncomingEdge; 2] = [
+        |results_and_case_conditions|::CaseIncomingEdge {
             target_block: 20u64,
             source_block: 10u64,
             source_node: 2u64,
@@ -390,7 +393,7 @@ public machine test_case_conditions_and_sorted_kv_tables(
             param_value: 3u64,
             arg_value: 2u64
         },
-        |rc|::CaseIncomingEdge {
+        |results_and_case_conditions|::CaseIncomingEdge {
             target_block: 30u64,
             source_block: 30u64,
             source_node: 1u64,
@@ -399,12 +402,12 @@ public machine test_case_conditions_and_sorted_kv_tables(
             arg_value: 4u64
         }
     ];
-    let no_mut: [|rc|::CaseMutatingNode; 0] = [];
-    let with_mut: [|rc|::CaseMutatingNode; 1] = [|rc|::CaseMutatingNode { block_id: 10u64, node_idx: 1u64 }];
+    let no_mut: [|results_and_case_conditions|::CaseMutatingNode; 0] = [];
+    let with_mut: [|results_and_case_conditions|::CaseMutatingNode; 1] = [|results_and_case_conditions|::CaseMutatingNode { block_id: 10u64, node_idx: 1u64 }];
 
     // Trace through BlockParam -> BooleanNot -> StructuralCaseMembership.
-    let res_ok: |rc|::CapturedCaseTest = |rc|::trace_case_condition_slices(
-        @defs[..],
+    let res_ok: |results_and_case_conditions|::CapturedCaseTest = |results_and_case_conditions|::trace_case_condition_slices(
+        @definitions[..],
         @edges[..],
         @no_mut[..],
         3u64,
@@ -416,8 +419,8 @@ public machine test_case_conditions_and_sorted_kv_tables(
     require_ok(res_ok.found && res_ok.obs_block == 10u64 && res_ok.obs_node == 0u64 && res_ok.subject_id == 77u64 && res_ok.case_id == 3u64 && !res_ok.truth);
 
     // Intervening mutation between node 0 and node 2 blocks tracing of value 1 at node 2.
-    let res_mut: |rc|::CapturedCaseTest = |rc|::trace_case_condition_slices(
-        @defs[..],
+    let res_mut: |results_and_case_conditions|::CapturedCaseTest = |results_and_case_conditions|::trace_case_condition_slices(
+        @definitions[..],
         @edges[..],
         @with_mut[..],
         1u64,
@@ -429,8 +432,8 @@ public machine test_case_conditions_and_sorted_kv_tables(
     require_ok(!res_mut.found);
 
     // Self-looping block param terminates cleanly and refuses via cycle stack.
-    let res_cyc: |rc|::CapturedCaseTest = |rc|::trace_case_condition_slices(
-        @defs[..],
+    let res_cyc: |results_and_case_conditions|::CapturedCaseTest = |results_and_case_conditions|::trace_case_condition_slices(
+        @definitions[..],
         @edges[..],
         @no_mut[..],
         4u64,
@@ -442,22 +445,32 @@ public machine test_case_conditions_and_sorted_kv_tables(
     require_ok(!res_cyc.found);
 
     // First-wins vs last-wins sorted lookup tables.
-    let pairs: [|rc|::KvPair; 4] = [
-        |rc|::KvPair { key: 20u64, value: 1u64 },
-        |rc|::KvPair { key: 10u64, value: 2u64 },
-        |rc|::KvPair { key: 20u64, value: 9u64 },
-        |rc|::KvPair { key: 5u64, value: 3u64 }
+    let pairs: [|results_and_case_conditions|::KvPair; 4] = [
+        |results_and_case_conditions|::KvPair { key: 20u64, value: 1u64 },
+        |results_and_case_conditions|::KvPair { key: 10u64, value: 2u64 },
+        |results_and_case_conditions|::KvPair { key: 20u64, value: 9u64 },
+        |results_and_case_conditions|::KvPair { key: 5u64, value: 3u64 }
     ];
-    let built_first: |rc|::KvBuildResult = |rc|::build_kv_slices(@pairs[..], false, @mutable bufs.kv_out[..], @mutable bufs.kv_scratch[..]);
+    let built_first: |results_and_case_conditions|::KvBuildResult = |results_and_case_conditions|::build_kv_slices(
+        @pairs[..],
+        false,
+        @mutable bufs.kv_out[..],
+        @mutable bufs.kv_scratch[..]
+    );
     require_ok(built_first.ok && built_first.count == 3u64);
-    let f20: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_first.count, 20u64);
+    let f20: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::lookup_kv_slices(@bufs.kv_out[..], built_first.count, 20u64);
     require_ok(f20.some && f20.value == 1u64);
 
-    let built_last: |rc|::KvBuildResult = |rc|::build_kv_slices(@pairs[..], true, @mutable bufs.kv_out[..], @mutable bufs.kv_scratch[..]);
+    let built_last: |results_and_case_conditions|::KvBuildResult = |results_and_case_conditions|::build_kv_slices(
+        @pairs[..],
+        true,
+        @mutable bufs.kv_out[..],
+        @mutable bufs.kv_scratch[..]
+    );
     require_ok(built_last.ok && built_last.count == 3u64);
-    let l20: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 20u64);
-    let l10: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 10u64);
-    let l99: |rc|::OptU64 = |rc|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 99u64);
+    let l20: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 20u64);
+    let l10: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 10u64);
+    let l99: |results_and_case_conditions|::OptU64 = |results_and_case_conditions|::lookup_kv_slices(@bufs.kv_out[..], built_last.count, 99u64);
     require_ok(l20.some && l20.value == 9u64);
     require_ok(l10.some && l10.value == 2u64);
     require_ok(!l99.some);
@@ -469,116 +482,128 @@ public machine test_cleanup_and_callable_contracts(
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap
 {
-    let callees: [|ccc|::CleanupCalleeSummary; 2] = [
-        |ccc|::CleanupCalleeSummary {
+    let callees: [|cleanup_and_callable_contracts|::CleanupCalleeSummary; 2] = [
+        |cleanup_and_callable_contracts|::CleanupCalleeSummary {
             machine_id: 70u64,
             returns_unit: true,
             scalar_parameter_count: 0u64,
             structural_parameter_count: 1u64,
             first_formal_position: 0u64,
             first_formal_type_id: 12u64,
-            first_formal_access: |sa|::ACCESS_OWNED,
-            first_formal_multiplicity: |sa|::MULT_AFFINE
+            first_formal_access: |storage_and_access|::ACCESS_OWNED,
+            first_formal_multiplicity: |storage_and_access|::MULT_AFFINE
         },
-        |ccc|::CleanupCalleeSummary {
+        |cleanup_and_callable_contracts|::CleanupCalleeSummary {
             machine_id: 71u64,
             returns_unit: false,
             scalar_parameter_count: 0u64,
             structural_parameter_count: 1u64,
             first_formal_position: 0u64,
             first_formal_type_id: 12u64,
-            first_formal_access: |sa|::ACCESS_OWNED,
-            first_formal_multiplicity: |sa|::MULT_AFFINE
+            first_formal_access: |storage_and_access|::ACCESS_OWNED,
+            first_formal_multiplicity: |storage_and_access|::MULT_AFFINE
         }
     ];
-    let ok_cleanup: |ccc|::OwnedCleanupActionSummary = |ccc|::OwnedCleanupActionSummary {
+    let ok_cleanup: |cleanup_and_callable_contracts|::OwnedCleanupActionSummary = |cleanup_and_callable_contracts|::OwnedCleanupActionSummary {
         structural_type_id: 12u64,
         declaration_identity: 500u64,
         has_nominal_cleanup: true,
         nominal_declaration_identity: 500u64,
         nominal_cleanup_machine_id: 70u64,
         cleanup_machine_id: 70u64,
-        subject_access: |sa|::ACCESS_OWNED,
+        subject_access: |storage_and_access|::ACCESS_OWNED,
         path_contains_referent: false,
         has_nonzero_claim_transfer_index: false,
         tip_structural_type_id: 12u64,
-        declared_owned_multiplicity: |sa|::MULT_AFFINE
+        declared_owned_multiplicity: |storage_and_access|::MULT_AFFINE
     };
-    require_ok(|ccc|::validate_owned_cleanup_contract(ok_cleanup, @callees[..]) == |ccc|::CLEANUP_CONTRACT_OK);
+    require_ok(|cleanup_and_callable_contracts|::validate_owned_cleanup_contract(ok_cleanup, @callees[..]) == |cleanup_and_callable_contracts|::CLEANUP_CONTRACT_OK);
 
-    let bad_referent: |ccc|::OwnedCleanupActionSummary = |ccc|::OwnedCleanupActionSummary {
+    let bad_referent: |cleanup_and_callable_contracts|::OwnedCleanupActionSummary = |cleanup_and_callable_contracts|::OwnedCleanupActionSummary {
         structural_type_id: 12u64,
         declaration_identity: 500u64,
         has_nominal_cleanup: true,
         nominal_declaration_identity: 500u64,
         nominal_cleanup_machine_id: 70u64,
         cleanup_machine_id: 70u64,
-        subject_access: |sa|::ACCESS_OWNED,
+        subject_access: |storage_and_access|::ACCESS_OWNED,
         path_contains_referent: true,
         has_nonzero_claim_transfer_index: false,
         tip_structural_type_id: 12u64,
-        declared_owned_multiplicity: |sa|::MULT_AFFINE
+        declared_owned_multiplicity: |storage_and_access|::MULT_AFFINE
     };
-    require_ok(|ccc|::validate_owned_cleanup_contract(bad_referent, @callees[..]) == |ccc|::CLEANUP_ERR_REFERENT_PATH);
+    require_ok(|cleanup_and_callable_contracts|::validate_owned_cleanup_contract(bad_referent, @callees[..]) == |cleanup_and_callable_contracts|::CLEANUP_ERR_REFERENT_PATH);
 
-    let bad_callee_ret: |ccc|::OwnedCleanupActionSummary = |ccc|::OwnedCleanupActionSummary {
+    let bad_callee_ret: |cleanup_and_callable_contracts|::OwnedCleanupActionSummary = |cleanup_and_callable_contracts|::OwnedCleanupActionSummary {
         structural_type_id: 12u64,
         declaration_identity: 500u64,
         has_nominal_cleanup: true,
         nominal_declaration_identity: 500u64,
         nominal_cleanup_machine_id: 71u64,
         cleanup_machine_id: 71u64,
-        subject_access: |sa|::ACCESS_OWNED,
+        subject_access: |storage_and_access|::ACCESS_OWNED,
         path_contains_referent: false,
         has_nonzero_claim_transfer_index: false,
         tip_structural_type_id: 12u64,
-        declared_owned_multiplicity: |sa|::MULT_AFFINE
+        declared_owned_multiplicity: |storage_and_access|::MULT_AFFINE
     };
-    require_ok(|ccc|::validate_owned_cleanup_contract(bad_callee_ret, @callees[..]) == |ccc|::CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE);
+    require_ok(|cleanup_and_callable_contracts|::validate_owned_cleanup_contract(bad_callee_ret, @callees[..]) == |cleanup_and_callable_contracts|::CLEANUP_ERR_CALLEE_LOOKUP_OR_SIGNATURE);
 
-    let params: [|ccc|::ArrivalParameterRow; 1] = [|ccc|::ArrivalParameterRow { place_id: 1u64, structural_type_id: 10u64, multiplicity: |sa|::MULT_UNRESTRICTED, access: |sa|::ACCESS_SHARED_BORROW }];
-    let nodes: [|ccc|::BlockNodeSourceRow; 3] = [
-        |ccc|::BlockNodeSourceRow {
-            node_kind: |ccc|::SOURCE_NODE_BYTE_SEQUENCE_LITERAL,
+    let parameters: [|cleanup_and_callable_contracts|::ArrivalParameterRow; 1] = [|cleanup_and_callable_contracts|::ArrivalParameterRow { place_id: 1u64, structural_type_id: 10u64, multiplicity: |storage_and_access|::MULT_UNRESTRICTED, access: |storage_and_access|::ACCESS_SHARED_BORROW }];
+    let nodes: [|cleanup_and_callable_contracts|::BlockNodeSourceRow; 3] = [
+        |cleanup_and_callable_contracts|::BlockNodeSourceRow {
+            node_kind: |cleanup_and_callable_contracts|::SOURCE_NODE_BYTE_SEQUENCE_LITERAL,
             place_id: 2u64,
             structural_type_id: 20u64,
-            multiplicity: |sa|::MULT_UNRESTRICTED,
-            access: |sa|::ACCESS_SHARED_BORROW,
+            multiplicity: |storage_and_access|::MULT_UNRESTRICTED,
+            access: |storage_and_access|::ACCESS_SHARED_BORROW,
             contract_valid: true
         },
-        |ccc|::BlockNodeSourceRow {
-            node_kind: |ccc|::SOURCE_NODE_TRIVIAL_AFFINE_LOCAL,
+        |cleanup_and_callable_contracts|::BlockNodeSourceRow {
+            node_kind: |cleanup_and_callable_contracts|::SOURCE_NODE_TRIVIAL_AFFINE_LOCAL,
             place_id: 3u64,
             structural_type_id: 30u64,
-            multiplicity: |sa|::MULT_AFFINE,
-            access: |sa|::ACCESS_OWNED,
+            multiplicity: |storage_and_access|::MULT_AFFINE,
+            access: |storage_and_access|::ACCESS_OWNED,
             contract_valid: true
         },
-        |ccc|::BlockNodeSourceRow {
-            node_kind: |ccc|::SOURCE_NODE_STRUCTURAL_RESULT,
+        |cleanup_and_callable_contracts|::BlockNodeSourceRow {
+            node_kind: |cleanup_and_callable_contracts|::SOURCE_NODE_STRUCTURAL_RESULT,
             place_id: 3u64,
             structural_type_id: 31u64,
-            multiplicity: |sa|::MULT_UNRESTRICTED,
-            access: |sa|::ACCESS_MUTABLE_BORROW,
+            multiplicity: |storage_and_access|::MULT_UNRESTRICTED,
+            access: |storage_and_access|::ACCESS_MUTABLE_BORROW,
             contract_valid: true
         }
     ];
-    let r_param: |ccc|::ResolvedSourceContract = |ccc|::resolve_structural_source_contract(@params[..], @nodes[..], 1u64);
-    require_ok(r_param.found && r_param.structural_type_id == 10u64 && r_param.access == |sa|::ACCESS_SHARED_BORROW);
-    let r_lit: |ccc|::ResolvedSourceContract = |ccc|::resolve_structural_source_contract(@params[..], @nodes[..], 2u64);
-    require_ok(r_lit.found && r_lit.structural_type_id == 20u64 && r_lit.access == |sa|::ACCESS_SHARED_BORROW);
+    let r_param: |cleanup_and_callable_contracts|::ResolvedSourceContract = |cleanup_and_callable_contracts|::resolve_structural_source_contract(
+        @parameters[..],
+        @nodes[..],
+        1u64
+    );
+    require_ok(r_param.found && r_param.structural_type_id == 10u64 && r_param.access == |storage_and_access|::ACCESS_SHARED_BORROW);
+    let r_lit: |cleanup_and_callable_contracts|::ResolvedSourceContract = |cleanup_and_callable_contracts|::resolve_structural_source_contract(
+        @parameters[..],
+        @nodes[..],
+        2u64
+    );
+    require_ok(r_lit.found && r_lit.structural_type_id == 20u64 && r_lit.access == |storage_and_access|::ACCESS_SHARED_BORROW);
     // Structural result takes precedence over trivial affine local in single-pass resolution.
-    let r_result: |ccc|::ResolvedSourceContract = |ccc|::resolve_structural_source_contract(@params[..], @nodes[..], 3u64);
-    require_ok(r_result.found && r_result.structural_type_id == 31u64 && r_result.access == |sa|::ACCESS_MUTABLE_BORROW);
+    let r_result: |cleanup_and_callable_contracts|::ResolvedSourceContract = |cleanup_and_callable_contracts|::resolve_structural_source_contract(
+        @parameters[..],
+        @nodes[..],
+        3u64
+    );
+    require_ok(r_result.found && r_result.structural_type_id == 31u64 && r_result.access == |storage_and_access|::ACCESS_MUTABLE_BORROW);
 
-    require_ok(|ccc|::classify_callable_definition_kind(true, false, false, false) == |ccc|::CALLABLE_DEF_CONSTRUCTED);
-    require_ok(|ccc|::classify_callable_definition_kind(false, true, true, true) == |ccc|::CALLABLE_DEF_OPENED_STORED);
-    require_ok(|ccc|::classify_callable_definition_kind(false, false, true, false) == |ccc|::CALLABLE_DEF_PRIMARY_INVOCATION);
-    require_ok(|ccc|::classify_callable_definition_kind(false, false, false, true) == |ccc|::CALLABLE_DEF_STORED);
-    require_ok(|ccc|::classify_callable_definition_kind(false, false, false, false) == |ccc|::CALLABLE_DEF_UNSUPPORTED);
-    require_ok(|ccc|::classify_callable_invocation_site(true, false) == |ccc|::INVOCATION_SITE_INVOKE_NO_NORMAL);
-    require_ok(|ccc|::classify_callable_invocation_site(false, true) == |ccc|::INVOCATION_SITE_EXTERNAL_COMPLETION);
-    require_ok(|ccc|::classify_callable_invocation_site(false, false) == |ccc|::INVOCATION_SITE_OPERATION);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_definition_kind(true, false, false, false) == |cleanup_and_callable_contracts|::CALLABLE_DEF_CONSTRUCTED);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_definition_kind(false, true, true, true) == |cleanup_and_callable_contracts|::CALLABLE_DEF_OPENED_STORED);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_definition_kind(false, false, true, false) == |cleanup_and_callable_contracts|::CALLABLE_DEF_PRIMARY_INVOCATION);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_definition_kind(false, false, false, true) == |cleanup_and_callable_contracts|::CALLABLE_DEF_STORED);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_definition_kind(false, false, false, false) == |cleanup_and_callable_contracts|::CALLABLE_DEF_UNSUPPORTED);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_invocation_site(true, false) == |cleanup_and_callable_contracts|::INVOCATION_SITE_INVOKE_NO_NORMAL);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_invocation_site(false, true) == |cleanup_and_callable_contracts|::INVOCATION_SITE_EXTERNAL_COMPLETION);
+    require_ok(|cleanup_and_callable_contracts|::classify_callable_invocation_site(false, false) == |cleanup_and_callable_contracts|::INVOCATION_SITE_OPERATION);
 }
 
 public machine test_wired_all_optimization_unit_semantics_entrypoints(
@@ -590,26 +615,26 @@ public machine test_wired_all_optimization_unit_semantics_entrypoints(
     require_ok(bufs.kv_out.length == 16u64);
 
     // 1. cleanup_and_callable_contracts.omg
-    require_ok(|ouse|::ous_classify_callable_definition_kind(true, false, false, false) == |ccc|::CALLABLE_DEF_CONSTRUCTED);
-    require_ok(|ouse|::ous_classify_callable_definition_kind(false, false, false, false) == |ccc|::CALLABLE_DEF_UNSUPPORTED);
+    require_ok(|ouse|::ous_classify_callable_definition_kind(true, false, false, false) == |cleanup_and_callable_contracts|::CALLABLE_DEF_CONSTRUCTED);
+    require_ok(|ouse|::ous_classify_callable_definition_kind(false, false, false, false) == |cleanup_and_callable_contracts|::CALLABLE_DEF_UNSUPPORTED);
 
     // 2. results_and_case_conditions.omg (positive agreement vs fail-closed disagreement)
-    let same_alts: [|rc|::OptU64; 2] = [
-        |rc|::OptU64 { some: true, value: 9u64 },
-        |rc|::OptU64 { some: true, value: 9u64 }
+    let same_alts: [|results_and_case_conditions|::OptU64; 2] = [
+        |results_and_case_conditions|::OptU64 { some: true, value: 9u64 },
+        |results_and_case_conditions|::OptU64 { some: true, value: 9u64 }
     ];
-    let diff_alts: [|rc|::OptU64; 2] = [
-        |rc|::OptU64 { some: true, value: 9u64 },
-        |rc|::OptU64 { some: true, value: 10u64 }
+    let diff_alts: [|results_and_case_conditions|::OptU64; 2] = [
+        |results_and_case_conditions|::OptU64 { some: true, value: 9u64 },
+        |results_and_case_conditions|::OptU64 { some: true, value: 10u64 }
     ];
-    let ag_ok: |rc|::OptU64 = |ouse|::ous_agree_interpretations(@same_alts[..]);
-    let ag_bad: |rc|::OptU64 = |ouse|::ous_agree_interpretations(@diff_alts[..]);
+    let ag_ok: |results_and_case_conditions|::OptU64 = |ouse|::ous_agree_interpretations(@same_alts[..]);
+    let ag_bad: |results_and_case_conditions|::OptU64 = |ouse|::ous_agree_interpretations(@diff_alts[..]);
     require_ok(ag_ok.some && ag_ok.value == 9u64);
     require_ok(!ag_bad.some);
 
     // 3. storage_and_access.omg
-    require_ok(|ouse|::ous_structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_SHARED_BORROW));
-    require_ok(!|ouse|::ous_structural_access_can_supply(|sa|::ACCESS_SHARED_BORROW, |sa|::ACCESS_MUTABLE_BORROW));
+    require_ok(|ouse|::ous_structural_access_can_supply(|storage_and_access|::ACCESS_MUTABLE_BORROW, |storage_and_access|::ACCESS_SHARED_BORROW));
+    require_ok(!|ouse|::ous_structural_access_can_supply(|storage_and_access|::ACCESS_SHARED_BORROW, |storage_and_access|::ACCESS_MUTABLE_BORROW));
 
     // 4. unit_flow_adapter.omg (empty cohort has no native address effects)
     let empty_nodes: [|ufoc|::UnitNodeInputRow; 0] = [];
@@ -630,10 +655,10 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     //    - type 1: primitive scalar (loan-free)
     //    - types 2..78: FixedArray wrapping type (id - 1) -> all 78 loan-free!
     //    - types 79 <-> 80: 2-cycle of FixedArrays -> both fail closed (false)!
-    mutable types: [|sa|::LoanTypeDecl; 80];
+    mutable types: [|storage_and_access|::LoanTypeDecl; 80];
     init_80_types(@mutable types[..], 0u64);
-    let empty_fields: [|sa|::LoanFieldDecl; 0] = [];
-    let empty_cases: [|sa|::LoanCaseDecl; 0] = [];
+    let empty_fields: [|storage_and_access|::LoanFieldDecl; 0] = [];
+    let empty_cases: [|storage_and_access|::LoanCaseDecl; 0] = [];
     mutable loan_free: [bool8; 80];
     require_ok(|ouse|::ous_compute_loan_freedom_slices(@types[..], @empty_fields[..], @empty_cases[..], @mutable loan_free[..]));
     require_ok(|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 1u64));
@@ -645,23 +670,33 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
 
     // 2. 120 raw KV rows collapsing to 80 unique 1-based keys (> legacy MAX_KV_ROWS = 64):
     //    keys 1..=80 in reverse order, with a second entry for every even key.
-    mutable raw_kv: [|rc|::KvPair; 120];
+    mutable raw_kv: [|results_and_case_conditions|::KvPair; 120];
     init_120_kv_rows(@mutable raw_kv[..], 0u64, 0u64);
-    mutable out_first: [|rc|::KvPair; 120];
-    mutable out_last: [|rc|::KvPair; 120];
-    mutable scratch_kv: [|rc|::KvPair; 120];
-    let res_first: |rc|::KvBuildResult = |ouse|::ous_build_kv_slices(@raw_kv[..], false, @mutable out_first[..], @mutable scratch_kv[..]);
-    let res_last: |rc|::KvBuildResult = |ouse|::ous_build_kv_slices(@raw_kv[..], true, @mutable out_last[..], @mutable scratch_kv[..]);
+    mutable output_first: [|results_and_case_conditions|::KvPair; 120];
+    mutable output_last: [|results_and_case_conditions|::KvPair; 120];
+    mutable scratch_kv: [|results_and_case_conditions|::KvPair; 120];
+    let res_first: |results_and_case_conditions|::KvBuildResult = |ouse|::ous_build_kv_slices(
+        @raw_kv[..],
+        false,
+        @mutable output_first[..],
+        @mutable scratch_kv[..]
+    );
+    let res_last: |results_and_case_conditions|::KvBuildResult = |ouse|::ous_build_kv_slices(
+        @raw_kv[..],
+        true,
+        @mutable output_last[..],
+        @mutable scratch_kv[..]
+    );
     require_ok(res_first.ok && res_first.count == 80u64);
     require_ok(res_last.ok && res_last.count == 80u64);
 
     // 1-based dense direct-index fast path hits for keys 1, 40, 79, 80; key 81 absent.
-    let f1: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 1u64);
-    let f40: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 40u64);
-    let l40: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_last[..], res_last.count, 40u64);
-    let f80: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 80u64);
-    let l80: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_last[..], res_last.count, 80u64);
-    let miss: |rc|::OptU64 = |ouse|::ous_lookup_kv_slices(@out_first[..], res_first.count, 81u64);
+    let f1: |results_and_case_conditions|::OptU64 = |ouse|::ous_lookup_kv_slices(@output_first[..], res_first.count, 1u64);
+    let f40: |results_and_case_conditions|::OptU64 = |ouse|::ous_lookup_kv_slices(@output_first[..], res_first.count, 40u64);
+    let l40: |results_and_case_conditions|::OptU64 = |ouse|::ous_lookup_kv_slices(@output_last[..], res_last.count, 40u64);
+    let f80: |results_and_case_conditions|::OptU64 = |ouse|::ous_lookup_kv_slices(@output_first[..], res_first.count, 80u64);
+    let l80: |results_and_case_conditions|::OptU64 = |ouse|::ous_lookup_kv_slices(@output_last[..], res_last.count, 80u64);
+    let miss: |results_and_case_conditions|::OptU64 = |ouse|::ous_lookup_kv_slices(@output_first[..], res_first.count, 81u64);
     require_ok(f1.some && f1.value == 11u64);
     require_ok(f40.some && f40.value == 401u64);
     require_ok(l40.some && l40.value == 402u64);
@@ -671,14 +706,14 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
 
     // 3. 48-hop chained boolean-not case trace (> legacy MAX_CASE_STACK = 32):
     //    succeeds with 64-slot scratch slices and fails closed with 32-slot scratch.
-    mutable chain_defs: [|rc|::CaseValueDef; 49];
-    init_48_hop_defs(@mutable chain_defs[..], 0u64);
-    let empty_edges: [|rc|::CaseIncomingEdge; 0] = [];
-    let empty_mut: [|rc|::CaseMutatingNode; 0] = [];
-    mutable worklist_64: [|rc|::CaseWorkItem; 64];
-    mutable visited_64: [|rc|::CaseWorkItem; 64];
-    let traced: |rc|::CapturedCaseTest = |ouse|::ous_trace_case_condition_slices(
-        @chain_defs[..],
+    mutable chain_definitions: [|results_and_case_conditions|::CaseValueDef; 49];
+    init_48_hop_defs(@mutable chain_definitions[..], 0u64);
+    let empty_edges: [|results_and_case_conditions|::CaseIncomingEdge; 0] = [];
+    let empty_mut: [|results_and_case_conditions|::CaseMutatingNode; 0] = [];
+    mutable worklist_64: [|results_and_case_conditions|::CaseWorkItem; 64];
+    mutable visited_64: [|results_and_case_conditions|::CaseWorkItem; 64];
+    let traced: |results_and_case_conditions|::CapturedCaseTest = |ouse|::ous_trace_case_condition_slices(
+        @chain_definitions[..],
         @empty_edges[..],
         @empty_mut[..],
         49u64,
@@ -690,9 +725,9 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     require_ok(traced.found && traced.subject_id == 777u64 && traced.case_id == 3u64 && traced.truth);
 
     // Undersized 32-slot visited scratch fails closed on the 48-hop chain.
-    mutable visited_32: [|rc|::CaseWorkItem; 32];
-    let traced_small: |rc|::CapturedCaseTest = |ouse|::ous_trace_case_condition_slices(
-        @chain_defs[..],
+    mutable visited_32: [|results_and_case_conditions|::CaseWorkItem; 32];
+    let traced_small: |results_and_case_conditions|::CapturedCaseTest = |ouse|::ous_trace_case_condition_slices(
+        @chain_definitions[..],
         @empty_edges[..],
         @empty_mut[..],
         49u64,
@@ -704,19 +739,19 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     require_ok(!traced_small.found);
 
     machine init_48_hop_defs(
-        defs: @mutable [|rc|::CaseValueDef],
+        definitions: @mutable [|results_and_case_conditions|::CaseValueDef],
         index: u64
     )
-        requires defs.length == 49u64 && index <= 49u64
+        requires definitions.length == 49u64 && index <= 49u64
         terminates by 49u64 - index
     {
         match index < 49u64 {
             true -> {
                 match index == 0u64 {
                     true -> {
-                        defs[0u64] = |rc|::CaseValueDef {
+                        definitions[0u64] = |results_and_case_conditions|::CaseValueDef {
                             value_id: 1u64,
-                            kind: |rc|::DEF_CASE_MEMBERSHIP,
+                            kind: |results_and_case_conditions|::DEF_CASE_MEMBERSHIP,
                             block_id: 1u64,
                             node_idx: 0u64,
                             subject_id: 777u64,
@@ -725,9 +760,9 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                         };
                     },
                     _ -> {
-                        defs[index] = |rc|::CaseValueDef {
+                        definitions[index] = |results_and_case_conditions|::CaseValueDef {
                             value_id: index + 1u64,
-                            kind: |rc|::DEF_BOOL_NOT,
+                            kind: |results_and_case_conditions|::DEF_BOOL_NOT,
                             block_id: 1u64,
                             node_idx: index,
                             subject_id: 0u64,
@@ -736,14 +771,14 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                         };
                     }
                 };
-                init_48_hop_defs(defs, index + 1u64)
+                init_48_hop_defs(definitions, index + 1u64)
             },
             _ -> {}
         };
     }
 
     machine init_80_types(
-        types: @mutable [|sa|::LoanTypeDecl],
+        types: @mutable [|storage_and_access|::LoanTypeDecl],
         index: u64
     )
         requires types.length == 80u64 && index <= 80u64
@@ -754,9 +789,9 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                 let tid: u64 = index + 1u64;
                 match index == 0u64 {
                     true -> {
-                        types[0u64] = |sa|::LoanTypeDecl {
+                        types[0u64] = |storage_and_access|::LoanTypeDecl {
                             type_id: 1u64,
-                            shape_kind: |sa|::SHAPE_PRIMITIVE_OR_ATOMIC,
+                            shape_kind: |storage_and_access|::SHAPE_PRIMITIVE_OR_ATOMIC,
                             is_borrowed: false,
                             element_type_id: 0u64,
                             field_offset: 0u64,
@@ -766,7 +801,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                         };
                     },
                     _ -> {
-                        let elem: u64 = match tid == 79u64 {
+                        let element: u64 = match tid == 79u64 {
                             true -> 80u64,
                             _ ->
                                 match tid == 80u64 {
@@ -774,11 +809,11 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                                     _ -> tid - 1u64
                                 }
                         };
-                        types[index] = |sa|::LoanTypeDecl {
+                        types[index] = |storage_and_access|::LoanTypeDecl {
                             type_id: tid,
-                            shape_kind: |sa|::SHAPE_FIXED_ARRAY,
+                            shape_kind: |storage_and_access|::SHAPE_FIXED_ARRAY,
                             is_borrowed: false,
-                            element_type_id: elem,
+                            element_type_id: element,
                             field_offset: 0u64,
                             field_count: 0u64,
                             case_offset: 0u64,
@@ -793,7 +828,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     }
 
     machine init_120_kv_rows(
-        raw: @mutable [|rc|::KvPair],
+        raw: @mutable [|results_and_case_conditions|::KvPair],
         step: u64,
         width: u64
     )
@@ -805,14 +840,14 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                 let key: u64 = 80u64 - step;
                 let w1: u64 = match width < 120u64 {
                     true -> {
-                        raw[width] = |rc|::KvPair { key: key, value: key * 10u64 + 1u64 };
+                        raw[width] = |results_and_case_conditions|::KvPair { key: key, value: key * 10u64 + 1u64 };
                         width + 1u64
                     },
                     _ -> width
                 };
                 let w2: u64 = match (key % 2u64) == 0u64 && w1 < 120u64 {
                     true -> {
-                        raw[w1] = |rc|::KvPair { key: key, value: key * 10u64 + 2u64 };
+                        raw[w1] = |results_and_case_conditions|::KvPair { key: key, value: key * 10u64 + 2u64 };
                         w1 + 1u64
                     },
                     _ -> w1

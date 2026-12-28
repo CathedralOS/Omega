@@ -103,17 +103,17 @@ machine find_structural_param(
                     match needle == first {
                         true -> 0u64,
                         false -> {
-                            let last_idx: u64 = params.length - 1u64;
-                            let last: u64 = params[last_idx].place_id;
+                            let last_index: u64 = params.length - 1u64;
+                            let last: u64 = params[last_index].place_id;
                             match needle > last {
                                 true -> params.length,
                                 false ->
                                     match needle == last {
-                                        true -> last_idx,
+                                        true -> last_index,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> params.length,
-                                                false -> bsearch(params, needle, 1u64, last_idx)
+                                                false -> bsearch(params, needle, 1u64, last_index)
                                             }
                                     }
                             }
@@ -165,7 +165,7 @@ public machine match_returned_stored_scalar(
     field_version: u32,
     field_root: u64,
     field_path: @[PathSegSpec],
-    sorted_structural_params: @[StructuralParamSpec],
+    sorted_structural_parameters: @[StructuralParamSpec],
     returned_writes: @[PublishedWriteSpec],
     written_field_pool: @[u64]
 ) -> StoredScalarMatch {
@@ -176,11 +176,11 @@ public machine match_returned_stored_scalar(
         ) {
         true -> absent,
         false -> {
-            let slot: u64 = find_structural_param(sorted_structural_params, field_root);
-            match slot >= sorted_structural_params.length {
+            let slot: u64 = find_structural_param(sorted_structural_parameters, field_root);
+            match slot >= sorted_structural_parameters.length {
                 true -> absent,
                 false -> {
-                    let formal: StructuralParamSpec = sorted_structural_params[slot];
+                    let formal: StructuralParamSpec = sorted_structural_parameters[slot];
                     match formal.access == ACCESS_WRITE_ONLY_BORROW && formal.structural_type_id != 0u64 && write_covers(
                             returned_writes,
                             written_field_pool,
@@ -284,8 +284,8 @@ public machine validate_observation_terms(
     nodes: @[ObsTermNode],
     child_indices: @[u64],
     root_indices: @[u64],
-    sorted_structural_params: @[StructuralParamSpec],
-    scalar_params: @[ScalarParamSpec],
+    sorted_structural_parameters: @[StructuralParamSpec],
+    scalar_parameters: @[ScalarParamSpec],
     field_paths: @[PathSegSpec],
     returned_writes: @[PublishedWriteSpec],
     written_field_pool: @[u64],
@@ -307,8 +307,8 @@ public machine validate_observation_terms(
             walk(
                 nodes,
                 child_indices,
-                sorted_structural_params,
-                scalar_params,
+                sorted_structural_parameters,
+                scalar_parameters,
                 field_paths,
                 returned_writes,
                 written_field_pool,

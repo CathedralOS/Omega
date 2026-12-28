@@ -7,7 +7,7 @@ use verification/operation_evidence.omg as evidence;
 use {psi_declaration_encoding}/error.omg as codec;
 use codecs/sections/structure/machine_body/leaf_primitives.omg as mb_leaf;
 use codecs/sections/structure/machine_body/content_and_cleanup.omg as mb_clean;
-use codecs/sections/structure/machine_body/operation_kinds.omg as mb_ops;
+use codecs/sections/structure/machine_body/operation_kinds.omg;
 
 // ============================================================================
 // Terminator (all 11 tags) and AssemblyExit
@@ -286,7 +286,7 @@ public machine decode_terminator_invoke_no_normal(
         false -> contract_status
     };
     transition callee_status == |codec|::CODEC_OK {
-        true -> |mb_ops|::skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
+        true -> |operation_kinds|::skip_full_call_arguments_and_routes(reader, bytes, keys, sites),
         false -> callee_status
     }
 }

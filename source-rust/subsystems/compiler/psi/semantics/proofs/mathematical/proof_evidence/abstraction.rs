@@ -387,7 +387,7 @@ pub fn quantify_declaration_parameters(
         context: 0,
         depth: 0,
     };
-    let mut ty = rewrite.term(conclusion, empty)?;
+    let mut type_term = rewrite.term(conclusion, empty)?;
     for (ordinal, &index) in selected.iter().enumerate().rev() {
         let domain = rewrite.term(
             declarations[index as usize].ty,
@@ -396,12 +396,12 @@ pub fn quantify_declaration_parameters(
                 ..empty
             },
         )?;
-        ty = rewrite.arena.insert(Term::Pi {
+        type_term = rewrite.arena.insert(Term::Pi {
             domain,
-            codomain: ty,
+            codomain: type_term,
         });
     }
-    Ok(ty)
+    Ok(type_term)
 }
 
 /// Abstract a definition over selected assumptions while keeping independent
@@ -457,7 +457,7 @@ pub fn abstract_definition_parameters(
         context: 0,
         depth: 0,
     };
-    let mut ty = rewrite.term(source.ty, scope)?;
+    let mut type_term = rewrite.term(source.ty, scope)?;
     let mut body = rewrite.term(body, scope)?;
     for (ordinal, &index) in selected.iter().enumerate().rev() {
         let domain = rewrite.term(
@@ -467,13 +467,13 @@ pub fn abstract_definition_parameters(
                 ..scope
             },
         )?;
-        ty = rewrite.arena.insert(Term::Pi {
+        type_term = rewrite.arena.insert(Term::Pi {
             domain,
-            codomain: ty,
+            codomain: type_term,
         });
         body = rewrite.arena.insert(Term::Lambda { domain, body });
     }
-    Ok(Declaration::definition(source.level_arity, ty, body))
+    Ok(Declaration::definition(source.level_arity, type_term, body))
 }
 
 /// Select assumptions in the caller's intended binder order. A retained global

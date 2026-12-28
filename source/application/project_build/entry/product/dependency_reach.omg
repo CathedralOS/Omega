@@ -15,8 +15,8 @@ use {checked_program_to_psi}/production/storage_types.omg as storage;
 use {checked_program_to_psi}/production/boundary_calls.omg as boundaries;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {wire}/record_views.omg as views;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Result [copy] {
     case Admitted;
@@ -26,11 +26,11 @@ public data Result [copy] {
 }
 
 data Walk [linear] {
-    first: |db|::DynamicBuffer<u64>;
-    next: |db|::DynamicBuffer<u64>;
-    seen: |db|::DynamicBuffer<bool8>;
-    queue: |db|::DynamicBuffer<u64>;
-    owners: |db|::DynamicBuffer<|symbols|::FileOwner>;
+    first: |dynamic_buffer|::DynamicBuffer<u64>;
+    next: |dynamic_buffer|::DynamicBuffer<u64>;
+    seen: |dynamic_buffer|::DynamicBuffer<bool8>;
+    queue: |dynamic_buffer|::DynamicBuffer<u64>;
+    owners: |dynamic_buffer|::DynamicBuffer<|symbols|::FileOwner>;
 }
 
 data WalkOutcome {
@@ -42,17 +42,17 @@ machine walk_create(
     machine_count: u64,
     edge_count: u64
 ) -> WalkOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WalkOutcome = match |db|::allocate_zeroed::<u64>(machine_count) {
-        |db|::CreateOutcome::<u64>::Failed -> WalkOutcome::Failed,
-        |db|::CreateOutcome::<u64>::Ok { buffer as first } ->
-            match |db|::allocate_zeroed::<u64>(edge_count) {
-                |db|::CreateOutcome::<u64>::Failed -> {
-                    |db|::release::<u64>(move first);
+    let outcome: WalkOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(machine_count) {
+        |dynamic_buffer|::CreateOutcome::<u64>::Failed -> WalkOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as first } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(edge_count) {
+                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move first);
                     WalkOutcome::Failed
                 },
-                |db|::CreateOutcome::<u64>::Ok { buffer as next } -> walk_create_tail(machine_count, move first, move next)
+                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as next } -> walk_create_tail(machine_count, move first, move next)
             }
     };
     outcome
@@ -60,35 +60,35 @@ machine walk_create(
 
 machine walk_create_tail(
     machine_count: u64,
-    first: |db|::DynamicBuffer<u64>,
-    next: |db|::DynamicBuffer<u64>
+    first: |dynamic_buffer|::DynamicBuffer<u64>,
+    next: |dynamic_buffer|::DynamicBuffer<u64>
 ) -> WalkOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: WalkOutcome = match |db|::allocate_zeroed::<bool8>(machine_count) {
-        |db|::CreateOutcome::<bool8>::Failed -> {
-            |db|::release::<u64>(move next);
-            |db|::release::<u64>(move first);
+    let outcome: WalkOutcome = match |dynamic_buffer|::allocate_zeroed::<bool8>(machine_count) {
+        |dynamic_buffer|::CreateOutcome::<bool8>::Failed -> {
+            |dynamic_buffer|::release::<u64>(move next);
+            |dynamic_buffer|::release::<u64>(move first);
             WalkOutcome::Failed
         },
-        |db|::CreateOutcome::<bool8>::Ok { buffer as seen } ->
-            match |db|::allocate_zeroed::<u64>(machine_count) {
-                |db|::CreateOutcome::<u64>::Failed -> {
-                    |db|::release::<bool8>(move seen);
-                    |db|::release::<u64>(move next);
-                    |db|::release::<u64>(move first);
+        |dynamic_buffer|::CreateOutcome::<bool8>::Ok { buffer as seen } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(machine_count) {
+                |dynamic_buffer|::CreateOutcome::<u64>::Failed -> {
+                    |dynamic_buffer|::release::<bool8>(move seen);
+                    |dynamic_buffer|::release::<u64>(move next);
+                    |dynamic_buffer|::release::<u64>(move first);
                     WalkOutcome::Failed
                 },
-                |db|::CreateOutcome::<u64>::Ok { buffer as queue } ->
-                    match |db|::allocate_zeroed::<|symbols|::FileOwner>(machine_count) {
-                        |db|::CreateOutcome::<|symbols|::FileOwner>::Failed -> {
-                            |db|::release::<u64>(move queue);
-                            |db|::release::<bool8>(move seen);
-                            |db|::release::<u64>(move next);
-                            |db|::release::<u64>(move first);
+                |dynamic_buffer|::CreateOutcome::<u64>::Ok { buffer as queue } ->
+                    match |dynamic_buffer|::allocate_zeroed::<|symbols|::FileOwner>(machine_count) {
+                        |dynamic_buffer|::CreateOutcome::<|symbols|::FileOwner>::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move queue);
+                            |dynamic_buffer|::release::<bool8>(move seen);
+                            |dynamic_buffer|::release::<u64>(move next);
+                            |dynamic_buffer|::release::<u64>(move first);
                             WalkOutcome::Failed
                         },
-                        |db|::CreateOutcome::<|symbols|::FileOwner>::Ok { buffer as owners } ->
+                        |dynamic_buffer|::CreateOutcome::<|symbols|::FileOwner>::Ok { buffer as owners } ->
                             WalkOutcome::Ok {
                                 walk: Walk {
                                     first: move first,
@@ -120,7 +120,7 @@ public machine check(
     entry: u64,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let entries: [u64; 1] = [entry];
     check_entries(closure, closure_bufs, product, program, verdict, @entries[..], scratch)
@@ -137,7 +137,7 @@ public machine check_entries(
     entries: @[u64],
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let resolved: @|symbols|::Publication = @program.types.publication;
     let typed: @|types|::LoweredTypes = @program.types;
@@ -167,11 +167,11 @@ public machine check_entries(
                         queue as owned_queue,
                         owners as owned_owners
                     } = move walk;
-                    mutable first_buf: |db|::DynamicBuffer<u64> = move owned_first;
-                    mutable next_buf: |db|::DynamicBuffer<u64> = move owned_next;
-                    mutable seen_buf: |db|::DynamicBuffer<bool8> = move owned_seen;
-                    mutable queue_buf: |db|::DynamicBuffer<u64> = move owned_queue;
-                    mutable owners_buf: |db|::DynamicBuffer<|symbols|::FileOwner> = move owned_owners;
+                    mutable first_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move owned_first;
+                    mutable next_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move owned_next;
+                    mutable seen_buffer: |dynamic_buffer|::DynamicBuffer<bool8> = move owned_seen;
+                    mutable queue_buffer: |dynamic_buffer|::DynamicBuffer<u64> = move owned_queue;
+                    mutable owners_buffer: |dynamic_buffer|::DynamicBuffer<|symbols|::FileOwner> = move owned_owners;
                     let result: Result = check_with_buffers(
                         closure,
                         closure_bufs,
@@ -182,18 +182,18 @@ public machine check_entries(
                         @call_edges[..length],
                         count,
                         entries,
-                        |db|::as_mut_slice::<u64>(@mutable first_buf),
-                        |db|::as_mut_slice::<u64>(@mutable next_buf),
-                        |db|::as_mut_slice::<bool8>(@mutable seen_buf),
-                        |db|::as_mut_slice::<u64>(@mutable queue_buf),
-                        |db|::as_mut_slice::<|symbols|::FileOwner>(@mutable owners_buf),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable first_buffer),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable next_buffer),
+                        |dynamic_buffer|::as_mut_slice::<bool8>(@mutable seen_buffer),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable queue_buffer),
+                        |dynamic_buffer|::as_mut_slice::<|symbols|::FileOwner>(@mutable owners_buffer),
                         scratch
                     );
-                    |db|::release::<|symbols|::FileOwner>(move owners_buf);
-                    |db|::release::<u64>(move queue_buf);
-                    |db|::release::<bool8>(move seen_buf);
-                    |db|::release::<u64>(move next_buf);
-                    |db|::release::<u64>(move first_buf);
+                    |dynamic_buffer|::release::<|symbols|::FileOwner>(move owners_buffer);
+                    |dynamic_buffer|::release::<u64>(move queue_buffer);
+                    |dynamic_buffer|::release::<bool8>(move seen_buffer);
+                    |dynamic_buffer|::release::<u64>(move next_buffer);
+                    |dynamic_buffer|::release::<u64>(move first_buffer);
                     result
                 }
             }
@@ -218,7 +218,7 @@ machine valid_entries(
 
 machine check_with_buffers(
     closure: @|packages|::Closure,
-    closure_bufs: @|packages|::ClosureBuffers,
+    closure_buffers: @|packages|::ClosureBuffers,
     product: Selection,
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
@@ -254,11 +254,11 @@ machine check_with_buffers(
                 true -> Result::Unresolved,
                 false -> {
                     let uses: Result = match product.registered {
-                        true -> crossings(closure, closure_bufs, program, resolved, call_edges, seen, owners, scratch, 0),
+                        true -> crossings(closure, closure_buffers, program, resolved, call_edges, seen, owners, scratch, 0),
                         false -> Result::Admitted
                     };
                     match uses in Result::Admitted && typed.boundary_count != 0 {
-                        true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
+                        true -> bindings(closure, closure_buffers, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
                         false -> uses
                     }
                 }
@@ -404,7 +404,7 @@ machine visit(
 
 machine crossings(
     closure: @|packages|::Closure,
-    closure_bufs: @|packages|::ClosureBuffers,
+    closure_buffers: @|packages|::ClosureBuffers,
     program: @|ir|::LoweredProgram,
     resolved: @|symbols|::Publication,
     calls: @[|checked|::CheckedCall],
@@ -428,7 +428,7 @@ machine crossings(
                 _ ->
                     check_use(
                         closure,
-                        closure_bufs,
+                        closure_buffers,
                         resolved,
                         @program.reach,
                         scratch,
@@ -442,7 +442,7 @@ machine crossings(
                     )
             };
             match result in Result::Admitted {
-                true -> crossings(closure, closure_bufs, program, resolved, calls, seen, owners, scratch, index + 1),
+                true -> crossings(closure, closure_buffers, program, resolved, calls, seen, owners, scratch, index + 1),
                 false -> result
             }
         }
@@ -460,7 +460,7 @@ data Crossing [copy] {
 
 machine check_use(
     closure: @|packages|::Closure,
-    closure_bufs: @|packages|::ClosureBuffers,
+    closure_buffers: @|packages|::ClosureBuffers,
     resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -482,7 +482,7 @@ machine check_use(
                             let issuer: |graph|::PackageKeyDigest = package_key(closure, origin);
                             match |graph|::digest_eq(@issuer, @recipient) {
                                 true -> Result::Admitted,
-                                false -> check_edges(closure, closure_bufs, resolved, rows, scratch, call, @issuer, @recipient, 0, false)
+                                false -> check_edges(closure, closure_buffers, resolved, rows, scratch, call, @issuer, @recipient, 0, false)
                             }
                         }
                     }
@@ -535,7 +535,7 @@ machine bindings(
 
     machine blocks_in_body(
         closure: @|packages|::Closure,
-        closure_bufs: @|packages|::ClosureBuffers,
+        closure_buffers: @|packages|::ClosureBuffers,
         product: Selection,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
@@ -558,9 +558,9 @@ machine bindings(
                 match {
                     first > limit || limit > program.insts.length || limit >(program.inst_count as u64) -> Result::Unresolved,
                     _ -> {
-                        let result: Result = sites(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, first, limit);
+                        let result: Result = sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, first, limit);
                         match result in Result::Admitted {
-                            true -> blocks_in_body(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
+                            true -> blocks_in_body(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
                             false -> result
                         }
                     }
@@ -572,7 +572,7 @@ machine bindings(
 
     machine sites(
         closure: @|packages|::Closure,
-        closure_bufs: @|packages|::ClosureBuffers,
+        closure_buffers: @|packages|::ClosureBuffers,
         product: Selection,
         resolved: @|symbols|::Publication,
         typed: @|types|::LoweredTypes,
@@ -589,11 +589,11 @@ machine bindings(
         let outcome: Result = match index == end {
             true -> Result::Admitted,
             false -> {
-                let inst: |ir|::LoweredInst = |ir|::insts_at(program, index);
-                let app: u64 = inst.arg_a as u64;
+                let instruction: |ir|::LoweredInst = |ir|::insts_at(program, index);
+                let app: u64 = instruction.arg_a as u64;
                 let slot: u64 = app -| 1;
                 let result: Result = match {
-                    inst.op != |ir|::OP_BOUNDARY_CALL -> Result::Admitted,
+                    instruction.op != |ir|::OP_BOUNDARY_CALL -> Result::Admitted,
                     app == 0 || app > typed.boundary_count || slot >= typed.boundary_applications.length -> Result::Unresolved,
                     _ -> {
                         let member: u32 = |types|::boundary_application_at(typed, slot).symbol;
@@ -621,7 +621,7 @@ machine bindings(
                                     true ->
                                         check_use(
                                             closure,
-                                            closure_bufs,
+                                            closure_buffers,
                                             resolved,
                                             @program.requirement_reach,
                                             scratch,
@@ -637,7 +637,7 @@ machine bindings(
                 };
                 match result in Result::Admitted {
                     false -> result,
-                    true -> sites(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
+                    true -> sites(closure, closure_buffers, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
                 }
             }
         };
@@ -677,7 +677,7 @@ machine package_key(
 // this use. Never combine the grants from two aliases.
 machine check_edges(
     closure: @|packages|::Closure,
-    closure_bufs: @|packages|::ClosureBuffers,
+    closure_buffers: @|packages|::ClosureBuffers,
     resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -690,7 +690,7 @@ machine check_edges(
     requires index <= closure.length
     terminates by closure.length - index
 {
-    let edges_view: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(closure_bufs);
+    let edges_view: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(closure_buffers);
     let outcome: Result = match {
         index == closure.length && found -> Result::Admitted,
         index == closure.length || index >= edges_view.length -> Result::Unresolved,
@@ -698,12 +698,12 @@ machine check_edges(
             let edge: |graph|::PackageDependencyEdge = edges_view[index];
             match {
                 !|graph|::digest_eq(@edge.requester, issuer) || !|graph|::digest_eq(@edge.target, target) ->
-                    check_edges(closure, closure_bufs, resolved, rows, scratch, call, issuer, target, index + 1, found),
+                    check_edges(closure, closure_buffers, resolved, rows, scratch, call, issuer, target, index + 1, found),
                 _ -> {
-                    let result: Result = services(closure, closure_bufs, resolved, rows, scratch, call, index, edge.alias_offset, 0);
+                    let result: Result = services(closure, closure_buffers, resolved, rows, scratch, call, index, edge.alias_offset, 0);
                     match result in Result::Admitted {
                         false -> result,
-                        true -> check_edges(closure, closure_bufs, resolved, rows, scratch, call, issuer, target, index + 1, true)
+                        true -> check_edges(closure, closure_buffers, resolved, rows, scratch, call, issuer, target, index + 1, true)
                     }
                 }
             }
@@ -714,7 +714,7 @@ machine check_edges(
 
 machine services(
     closure: @|packages|::Closure,
-    closure_bufs: @|packages|::ClosureBuffers,
+    closure_buffers: @|packages|::ClosureBuffers,
     resolved: @|symbols|::Publication,
     rows: @|ir|::ServiceRows,
     scratch: @mutable |canonical|::CanonicalPublishInput,
@@ -738,11 +738,11 @@ machine services(
                 false -> {
                     let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
                     let position: u64 = base +| index;
-                    let row_syms: @[u64] = |ir|::service_row_symbols_slice(rows);
-                    match position >= row_syms.length {
+                    let row_symbols: @[u64] = |ir|::service_row_symbols_slice(rows);
+                    match position >= row_symbols.length {
                         true -> Result::Unresolved,
                         false -> {
-                            let symbol: u64 = row_syms[position];
+                            let symbol: u64 = row_symbols[position];
                             match {
                                 symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
                                 _ -> {
@@ -751,14 +751,14 @@ machine services(
                                     let end: u64 = name.start +| name.len;
                                     match {
                                         name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
-                                        !permits(closure, closure_bufs, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
+                                        !permits(closure, closure_buffers, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
                                             Result::Exceeded {
                                                 edge: edge,
                                                 service: symbol as u32,
                                                 caller: call.caller,
                                                 callee: call.callee
                                             },
-                                        _ -> services(closure, closure_bufs, resolved, rows, scratch, call, edge, alias_offset, index + 1)
+                                        _ -> services(closure, closure_buffers, resolved, rows, scratch, call, edge, alias_offset, index + 1)
                                     }
                                 }
                             }
@@ -802,7 +802,7 @@ machine resolved_ceilings(
 
 machine permits(
     closure: @|packages|::Closure,
-    closure_bufs: @|packages|::ClosureBuffers,
+    closure_buffers: @|packages|::ClosureBuffers,
     offset: u64,
     owner: u32,
     service: @[u8],
@@ -811,8 +811,8 @@ machine permits(
     requires index <= closure.ceilings.count
     terminates by closure.ceilings.count - index
 {
-    let ceiling_services: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
-    let ceiling_names: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
+    let ceiling_services: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_buffers.ceilings);
+    let ceiling_names: @[u8] = |ceilings|::names_slice(@closure_buffers.ceilings);
     let outcome: bool8 = match {
         index == closure.ceilings.count || index >= ceiling_services.length -> false,
         _ -> {
@@ -824,7 +824,7 @@ machine permits(
             };
             match row.alias_offset == offset && same {
                 true -> true,
-                false -> permits(closure, closure_bufs, offset, owner, service, index + 1)
+                false -> permits(closure, closure_buffers, offset, owner, service, index + 1)
             }
         }
     };

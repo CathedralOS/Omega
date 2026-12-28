@@ -28,21 +28,21 @@ public data VregOriginInfo [copy] {
 }
 
 machine check_operands_in_range(
-    operand_vregs: @[u32],
+    operand_virtual_registers: @[u32],
     index: u64,
     end: u64,
-    reg_count: u64
+    register_count: u64
 ) -> bool8
     requires index <= end
-    requires end <= operand_vregs.length
+    requires end <= operand_virtual_registers.length
     terminates by end - index
 {
     let outcome: bool8 = match index >= end {
         true -> true,
         _ -> {
-            match (operand_vregs[index] as u64) >= reg_count {
+            match (operand_virtual_registers[index] as u64) >= register_count {
                 true -> false,
-                _ -> check_operands_in_range(operand_vregs, index + 1u64, end, reg_count)
+                _ -> check_operands_in_range(operand_virtual_registers, index + 1u64, end, register_count)
             }
         }
     };
@@ -50,35 +50,35 @@ machine check_operands_in_range(
 }
 
 machine mark_instructions_loop(
-    insts: @[InstRefInfo],
-    operand_vregs: @[u32],
-    reg_count: u64,
+    instructions: @[InstRefInfo],
+    operand_virtual_registers: @[u32],
+    register_count: u64,
     index: u64,
     defined: @mutable [bool8]
 ) -> u8
-    requires index <= insts.length
-    terminates by insts.length - index
+    requires index <= instructions.length
+    terminates by instructions.length - index
 {
-    let outcome: u8 = match index >= insts.length {
+    let outcome: u8 = match index >= instructions.length {
         true -> REF_OK,
         _ -> {
-            let inst: InstRefInfo = insts[index];
-            let id_idx: u64 = inst.id as u64;
-            match id_idx >= defined.length {
+            let instruction: InstRefInfo = instructions[index];
+            let id_index: u64 = instruction.id as u64;
+            match id_index >= defined.length {
                 true -> REF_ERR_DUPLICATE_INST_ID,
                 _ -> {
-                    match defined[id_idx] {
+                    match defined[id_index] {
                         true -> REF_ERR_DUPLICATE_INST_ID,
                         _ -> {
-                            defined[id_idx] = true;
-                            let start: u64 = inst.operands_start as u64;
-                            let end: u64 = start + (inst.operands_len as u64);
-                            match start > operand_vregs.length || end > operand_vregs.length {
+                            defined[id_index] = true;
+                            let start: u64 = instruction.operands_start as u64;
+                            let end: u64 = start + (instruction.operands_len as u64);
+                            match start > operand_virtual_registers.length || end > operand_virtual_registers.length {
                                 true -> REF_ERR_MISSING_REG,
                                 _ -> {
-                                    match !check_operands_in_range(operand_vregs, start, end, reg_count) {
+                                    match !check_operands_in_range(operand_virtual_registers, start, end, register_count) {
                                         true -> REF_ERR_MISSING_REG,
-                                        _ -> mark_instructions_loop(insts, operand_vregs, reg_count, index + 1u64, defined)
+                                        _ -> mark_instructions_loop(instructions, operand_virtual_registers, register_count, index + 1u64, defined)
                                     }
                                 }
                             }
@@ -113,9 +113,9 @@ machine all_u32_lt(
 
 machine id_defined(
     defined: @[bool8],
-    inst_id: u32
+    instruction_id: u32
 ) -> bool8 {
-    let index: u64 = inst_id as u64;
+    let index: u64 = instruction_id as u64;
     transition index >= defined.length {
         true -> false,
         _ -> defined[index]
@@ -146,7 +146,7 @@ machine check_origins_loop(
     origins: @[VregOriginInfo],
     index: u64,
     block_count: u64,
-    reg_count: u64,
+    register_count: u64,
     defined: @[bool8]
 ) -> bool8
     requires index <= origins.length
@@ -156,10 +156,10 @@ machine check_origins_loop(
         true -> true,
         _ -> {
             let offset: VregOriginInfo = origins[index];
-            let ok: bool8 = origin_resolves(offset, block_count, reg_count, defined);
+            let ok: bool8 = origin_resolves(offset, block_count, register_count, defined);
             match !ok {
                 true -> false,
-                _ -> check_origins_loop(origins, index + 1u64, block_count, reg_count, defined)
+                _ -> check_origins_loop(origins, index + 1u64, block_count, register_count, defined)
             }
         }
     };
@@ -169,14 +169,14 @@ machine check_origins_loop(
 machine origin_resolves(
     offset: VregOriginInfo,
     block_count: u64,
-    reg_count: u64,
+    register_count: u64,
     defined: @[bool8]
 ) -> bool8 {
     let outcome: bool8 = match offset.kind {
         0u8 -> true,
         1u8 -> id_defined(defined, offset.instruction_id),
         2u8 -> {
-            id_defined(defined, offset.instruction_id) && (offset.spilled_vreg as u64) < reg_count
+            id_defined(defined, offset.instruction_id) && (offset.spilled_vreg as u64) < register_count
         },
         3u8 -> {
             (offset.block_id as u64) < block_count
@@ -220,17 +220,17 @@ public machine references_resolve(
             match (entry_block as u64) >= block_count {
                 true -> REF_ERR_MISSING_ENTRY,
                 false -> {
-                    let defined_len: u64 = defined.length;
-                    clear_bool_prefix(defined, defined_len, 0u64);
-                    let reg_count: u64 = origins.length;
-                    let mark_rc: u8 = mark_instructions_loop(insts, operand_vregs, reg_count, 0u64, defined);
+                    let defined_length: u64 = defined.length;
+                    clear_bool_prefix(defined, defined_length, 0u64);
+                    let register_count: u64 = origins.length;
+                    let mark_rc: u8 = mark_instructions_loop(insts, operand_vregs, register_count, 0u64, defined);
                     match mark_rc != REF_OK {
                         true -> mark_rc,
                         false -> {
                             match !all_u32_lt(successor_blocks, 0u64, block_count) {
                                 true -> REF_ERR_MISSING_SUCCESSOR,
                                 false -> {
-                                    match !check_origins_loop(origins, 0u64, block_count, reg_count, defined) {
+                                    match !check_origins_loop(origins, 0u64, block_count, register_count, defined) {
                                         true -> REF_ERR_BAD_ORIGIN,
                                         false -> {
                                             match !all_inst_ids_defined(call_and_mem_inst_ids, 0u64, defined) {
@@ -301,7 +301,7 @@ machine expand_callees_loop(
 
 machine call_graph_dfs(
     target_starts: @[u32],
-    target_lens: @[u32],
+    target_lengths: @[u32],
     targets: @[u32],
     reached: @mutable [bool8],
     expanded: @mutable [bool8],
@@ -315,28 +315,29 @@ machine call_graph_dfs(
     let outcome: bool8 = match p_len == 0u64 {
         true -> true,
         _ -> {
-            let next_len: u64 = p_len - 1u64;
-            let caller: u64 = pending[next_len] as u64;
-            match caller >= target_starts.length || caller >= target_lens.length {
+            let next_length: u64 = p_len - 1u64;
+            let caller: u64 = pending[next_length] as u64;
+            match caller >= target_starts.length || caller >= target_lengths.length {
                 true -> false,
                 _ -> {
                     let state: u64 = target_starts[caller] as u64;
-                    let entry: u64 = state + (target_lens[caller] as u64);
+                    let entry: u64 = state + (target_lengths[caller] as u64);
                     match state > targets.length || entry > targets.length {
                         true -> false,
                         _ -> {
-                            let exp: ExpandResult = expand_callees_loop(targets, state, entry, reached, expanded, pending, next_len);
+                            let exp: ExpandResult = expand_callees_loop(targets, state, entry, reached, expanded, pending, next_length);
                             match !exp.ok {
                                 true -> false,
                                 _ -> {
                                     let pushed: u64 = exp.p_len;
-                                    let added: u64 = pushed - next_len;
+                                    let added: u64 = pushed - next_length;
                                     match added <= rem_unvisited {
                                         false -> false,
                                         true -> {
-                                            let next_rem: u64 = rem_unvisited - added;
-                                            match 2u64 * next_rem + pushed < 2u64 * rem_unvisited + p_len {
-                                                true -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, next_rem),
+                                            let next_remaining: u64 = rem_unvisited - added;
+                                            match 2u64 * next_remaining + pushed < 2u64 * rem_unvisited + p_len {
+                                                true ->
+                                                    call_graph_dfs(target_starts, target_lengths, targets, reached, expanded, pending, pushed, next_remaining),
                                                 false -> false
                                             }
                                         }
@@ -400,12 +401,12 @@ machine direct_targets_match_in_bounds(
 }
 
 machine reach_bound(
-    reached_len: u64,
-    expanded_len: u64
+    reached_length: u64,
+    expanded_length: u64
 ) -> u64 {
-    transition reached_len < expanded_len {
-        true -> reached_len,
-        _ -> expanded_len
+    transition reached_length < expanded_length {
+        true -> reached_length,
+        _ -> expanded_length
     }
 }
 
@@ -424,29 +425,29 @@ public machine calls_stay_within_reach(
         true -> true,
         _ -> {
             let start_index: u64 = start_fn as u64;
-            let exp_cap: u64 = expanded.length;
-            match start_index >= exp_cap || start_index >= target_starts.length || start_index >= target_lens.length || pending.length == 0u64
-                    || exp_cap > 1048576u64 || pending.length > 1048576u64 {
+            let exp_capacity: u64 = expanded.length;
+            match start_index >= exp_capacity || start_index >= target_starts.length || start_index >= target_lens.length || pending.length == 0u64
+                    || exp_capacity > 1048576u64 || pending.length > 1048576u64 {
                 true -> false,
                 _ -> {
                     let start_offset: u64 = target_starts[start_index] as u64;
-                    let start_len: u64 = target_lens[start_index] as u64;
+                    let start_length: u64 = target_lens[start_index] as u64;
                     // Fast reject when `start_fn` made no calls in the input graph.
-                    match start_len == 0u64 {
+                    match start_length == 0u64 {
                         true -> false,
                         _ -> {
-                            let reach_limit: u64 = reach_bound(reached.length, exp_cap);
+                            let reach_limit: u64 = reach_bound(reached.length, exp_capacity);
                             // Fast accept when `after_calls` matches `start_fn`'s direct targets verbatim.
-                            match start_len == after_calls.length && start_offset <= targets.length && start_len <= targets.length - start_offset
+                            match start_length == after_calls.length && start_offset <= targets.length && start_length <= targets.length - start_offset
                                     && direct_targets_match_in_bounds(targets, start_offset, after_calls, 0u64, reach_limit) {
                                 true -> true,
                                 _ -> {
-                                    let reached_len: u64 = reached.length;
-                                    clear_bool_prefix(reached, reached_len, 0u64);
-                                    clear_bool_prefix(expanded, exp_cap, 0u64);
+                                    let reached_length: u64 = reached.length;
+                                    clear_bool_prefix(reached, reached_length, 0u64);
+                                    clear_bool_prefix(expanded, exp_capacity, 0u64);
                                     expanded[start_index] = true;
                                     pending[0u64] = start_fn;
-                                    let ok: bool8 = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, exp_cap - 1u64);
+                                    let ok: bool8 = call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, 1u64, exp_capacity - 1u64);
                                     match !ok {
                                         true -> false,
                                         _ -> all_after_calls_reached(after_calls, 0u64, reached)
@@ -560,18 +561,18 @@ public machine calls_and_entry_unchanged(
 
 machine copy_u32_prefix(
     source_values: @[u32],
-    dest_values: @mutable [u32],
+    destination_values: @mutable [u32],
     count: u64,
     slot_index: u64
 )
-    requires count <= source_values.length && count <= dest_values.length && slot_index <= count
+    requires count <= source_values.length && count <= destination_values.length && slot_index <= count
     terminates by count - slot_index
 {
     match slot_index < count {
         false -> {},
         true -> {
-            dest_values[slot_index] = source_values[slot_index];
-            copy_u32_prefix(source_values, dest_values, count, slot_index + 1u64)
+            destination_values[slot_index] = source_values[slot_index];
+            copy_u32_prefix(source_values, destination_values, count, slot_index + 1u64)
         }
     };
 }
@@ -814,13 +815,13 @@ machine bsearch_body_by_machine(
             match half <= span_minus_one && half < bodies.length - low {
                 false -> BodyLookup { found: false, position: 0u64 },
                 true -> {
-                    let mid: u64 = low + half;
-                    let mid_machine: u32 = bodies[mid].machine_id;
+                    let midpoint: u64 = low + half;
+                    let mid_machine: u32 = bodies[midpoint].machine_id;
                     match mid_machine == target_machine {
-                        true -> BodyLookup { found: true, position: mid },
+                        true -> BodyLookup { found: true, position: midpoint },
                         false ->
                             match mid_machine < target_machine {
-                                true -> bsearch_body_by_machine(bodies, target_machine, mid + 1u64, span_minus_one - half),
+                                true -> bsearch_body_by_machine(bodies, target_machine, midpoint + 1u64, span_minus_one - half),
                                 false -> bsearch_body_by_machine(bodies, target_machine, low, half)
                             }
                     }
@@ -854,12 +855,12 @@ machine filter_retained_ranges_loop(
     after_bodies: @[SelectedFunctionBodyIdentity],
     input_range_machines: @[u32],
     range_index: u64,
-    out_retained: @mutable [u32],
+    output_retained: @mutable [u32],
     written: u64
 ) -> RetainedRangeFilterResult
     requires range_index <= input_range_machines.length
-    requires written <= out_retained.length
-    ensures result.retained_count <= out_retained.length
+    requires written <= output_retained.length
+    ensures result.retained_count <= output_retained.length
     terminates by input_range_machines.length - range_index
 {
     let outcome: RetainedRangeFilterResult = match range_index < input_range_machines.length {
@@ -878,13 +879,13 @@ machine filter_retained_ranges_loop(
                 }
             };
             match keep {
-                false -> filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, out_retained, written),
+                false -> filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, output_retained, written),
                 true -> {
-                    match written < out_retained.length {
+                    match written < output_retained.length {
                         false -> RetainedRangeFilterResult { ok: false, retained_count: written },
                         true -> {
-                            out_retained[written] = machine_id;
-                            filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, out_retained, written + 1u64)
+                            output_retained[written] = machine_id;
+                            filter_retained_ranges_loop(before_bodies, after_bodies, input_range_machines, range_index + 1u64, output_retained, written + 1u64)
                         }
                     }
                 }
@@ -987,13 +988,13 @@ machine bsearch_u32(
             match half <= span_minus_one && half < values.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let mid_val: u32 = values[mid];
-                    match mid_val == target {
+                    let midpoint: u64 = low + half;
+                    let mid_value: u32 = values[midpoint];
+                    match mid_value == target {
                         true -> true,
                         false ->
-                            match mid_val < target {
-                                true -> bsearch_u32(values, target, mid + 1u64, span_minus_one - half),
+                            match mid_value < target {
+                                true -> bsearch_u32(values, target, midpoint + 1u64, span_minus_one - half),
                                 false -> bsearch_u32(values, target, low, half)
                             }
                     }
@@ -1022,13 +1023,13 @@ machine bsearch_inlined_record(
             match half <= span_minus_one && half < records.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let mid_rec: InlinedCalleeRecord = records[mid];
+                    let midpoint: u64 = low + half;
+                    let mid_rec: InlinedCalleeRecord = records[midpoint];
                     match inlined_record_eq(mid_rec, target) {
                         true -> true,
                         false ->
                             match inlined_record_lt(mid_rec, target) {
-                                true -> bsearch_inlined_record(records, target, mid + 1u64, span_minus_one - half),
+                                true -> bsearch_inlined_record(records, target, midpoint + 1u64, span_minus_one - half),
                                 false -> bsearch_inlined_record(records, target, low, half)
                             }
                     }
@@ -1145,23 +1146,23 @@ machine dedup_sorted_inlined_records(
     machine dedup_loop(
         records: @mutable [InlinedCalleeRecord],
         count: u64,
-        read_idx: u64,
-        write_idx: u64
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires count <= records.length && read_idx <= count && write_idx >= 1u64 && write_idx <= read_idx
+        requires count <= records.length && read_index <= count && write_index >= 1u64 && write_index <= read_index
         ensures result <= count && result <= records.length
-        terminates by count - read_idx
+        terminates by count - read_index
     {
-        let outcome: u64 = match read_idx < count {
-            false -> write_idx,
+        let outcome: u64 = match read_index < count {
+            false -> write_index,
             true -> {
-                let current: InlinedCalleeRecord = records[read_idx];
-                let prev: InlinedCalleeRecord = records[write_idx - 1u64];
-                match inlined_record_eq(current, prev) {
-                    true -> dedup_loop(records, count, read_idx + 1u64, write_idx),
+                let current: InlinedCalleeRecord = records[read_index];
+                let previous: InlinedCalleeRecord = records[write_index - 1u64];
+                match inlined_record_eq(current, previous) {
+                    true -> dedup_loop(records, count, read_index + 1u64, write_index),
                     false -> {
-                        records[write_idx] = current;
-                        dedup_loop(records, count, read_idx + 1u64, write_idx + 1u64)
+                        records[write_index] = current;
+                        dedup_loop(records, count, read_index + 1u64, write_index + 1u64)
                     }
                 }
             }
@@ -1193,17 +1194,17 @@ machine inlined_records_prefix_equal(
 machine copy_inlined_records_at(
     source: @[InlinedCalleeRecord],
     destination: @mutable [InlinedCalleeRecord],
-    dst_offset: u64,
+    destination_offset: u64,
     index: u64
 )
-    requires index <= source.length && dst_offset <= destination.length && source.length <= destination.length - dst_offset
+    requires index <= source.length && destination_offset <= destination.length && source.length <= destination.length - destination_offset
     terminates by source.length - index
 {
     match index < source.length {
         false -> {},
         true -> {
-            destination[dst_offset + index] = source[index];
-            copy_inlined_records_at(source, destination, dst_offset, index + 1u64)
+            destination[destination_offset + index] = source[index];
+            copy_inlined_records_at(source, destination, destination_offset, index + 1u64)
         }
     };
 }
@@ -1212,11 +1213,11 @@ machine collect_authored_call_sites_loop(
     input_machines: @[u32],
     call_sites: @[AuthoredCallSiteInput],
     index: u64,
-    out_sites: @mutable [InlinedCalleeRecord],
+    output_sites: @mutable [InlinedCalleeRecord],
     written: u64
 ) -> CollectAuthoredCallSitesResult
-    requires index <= call_sites.length && written <= out_sites.length
-    ensures result.site_count <= out_sites.length
+    requires index <= call_sites.length && written <= output_sites.length
+    ensures result.site_count <= output_sites.length
     terminates by call_sites.length - index
 {
     let outcome: CollectAuthoredCallSitesResult = match index < call_sites.length {
@@ -1226,25 +1227,25 @@ machine collect_authored_call_sites_loop(
             let eligible: bool8 = site.has_operation_owner && site.is_machine_target && site.is_authored_origin && !site.has_suspension_crossing
                 && bsearch_u32(input_machines, site.callee_machine, 0u64, input_machines.length);
             match eligible {
-                false -> collect_authored_call_sites_loop(input_machines, call_sites, index + 1u64, out_sites, written),
+                false -> collect_authored_call_sites_loop(input_machines, call_sites, index + 1u64, output_sites, written),
                 true -> {
-                    match written < out_sites.length {
+                    match written < output_sites.length {
                         false -> CollectAuthoredCallSitesResult { ok: false, site_count: written },
                         true -> {
                             let caller: u32 = match site.has_inline_path {
                                 true -> site.last_inline_caller,
                                 false -> site.function_machine
                             };
-                            let call_op: u64 = match site.has_inline_path {
+                            let call_operation: u64 = match site.has_inline_path {
                                 true -> site.last_inline_operation,
                                 false -> site.operation
                             };
-                            out_sites[written] = InlinedCalleeRecord {
+                            output_sites[written] = InlinedCalleeRecord {
                                 caller: caller,
                                 callee: site.callee_machine,
-                                call_operation: call_op
+                                call_operation: call_operation
                             };
-                            collect_authored_call_sites_loop(input_machines, call_sites, index + 1u64, out_sites, written + 1u64)
+                            collect_authored_call_sites_loop(input_machines, call_sites, index + 1u64, output_sites, written + 1u64)
                         }
                     }
                 }
@@ -1325,19 +1326,19 @@ public machine validate_inlined_callees_postcondition(
                             match !all_step_inlines_authored(@sites_scratch[..], collected.site_count, step_inlined_callees, 0u64) {
                                 true -> false,
                                 false -> {
-                                    let in_len: u64 = input_inlined_callees.length;
-                                    let step_len: u64 = step_inlined_callees.length;
-                                    match in_len <= expected_scratch.length && step_len <= expected_scratch.length - in_len {
+                                    let in_length: u64 = input_inlined_callees.length;
+                                    let step_length: u64 = step_inlined_callees.length;
+                                    match in_length <= expected_scratch.length && step_length <= expected_scratch.length - in_length {
                                         false -> false,
                                         true -> {
                                             copy_inlined_records_at(input_inlined_callees, expected_scratch, 0u64, 0u64);
-                                            copy_inlined_records_at(step_inlined_callees, expected_scratch, in_len, 0u64);
-                                            let merged_len: u64 = in_len + step_len;
-                                            sort_inlined_records_prefix(expected_scratch, merged_len);
-                                            let deduped_len: u64 = dedup_sorted_inlined_records(expected_scratch, merged_len);
-                                            match deduped_len == output_inlined_callees.length {
+                                            copy_inlined_records_at(step_inlined_callees, expected_scratch, in_length, 0u64);
+                                            let merged_length: u64 = in_length + step_length;
+                                            sort_inlined_records_prefix(expected_scratch, merged_length);
+                                            let deduped_length: u64 = dedup_sorted_inlined_records(expected_scratch, merged_length);
+                                            match deduped_length == output_inlined_callees.length {
                                                 false -> false,
-                                                true -> inlined_records_prefix_equal(@expected_scratch[..], output_inlined_callees, deduped_len, 0u64)
+                                                true -> inlined_records_prefix_equal(@expected_scratch[..], output_inlined_callees, deduped_length, 0u64)
                                             }
                                         }
                                     }

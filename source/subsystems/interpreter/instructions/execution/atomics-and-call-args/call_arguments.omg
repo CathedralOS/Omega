@@ -22,70 +22,72 @@ public data PartitionSliceOutcome [copy] {
 }
 
 machine partition_call_arguments_slice_loop(
-    params: @[CallParamSpec],
-    param_index: u64,
-    param_count: u64,
-    out_opaque_places: @mutable [u64],
-    opaque_len: u64,
-    out_array_places: @mutable [u64],
-    array_len: u64
+    parameters: @[CallParamSpec],
+    parameter_index: u64,
+    parameter_count: u64,
+    output_opaque_places: @mutable [u64],
+    opaque_length: u64,
+    output_array_places: @mutable [u64],
+    array_length: u64
 ) -> PartitionSliceOutcome
-    requires param_count <= params.length
-    requires param_index <= param_count
-    requires opaque_len <= out_opaque_places.length
-    requires array_len <= out_array_places.length
-    terminates by param_count - param_index
+    requires parameter_count <= parameters.length
+    requires parameter_index <= parameter_count
+    requires opaque_length <= output_opaque_places.length
+    requires array_length <= output_array_places.length
+    terminates by parameter_count - parameter_index
 {
-    let outcome: PartitionSliceOutcome = match (param_index >= param_count) {
+    let outcome: PartitionSliceOutcome = match (parameter_index >= parameter_count) {
         true -> PartitionSliceOutcome {
                 status: ARG_OK,
-                opaque_len: opaque_len,
-                array_len: array_len,
-                skipped_boundary_prep: opaque_len == 0u64
+                opaque_len: opaque_length,
+                array_len: array_length,
+                skipped_boundary_prep: opaque_length == 0u64
             },
         false -> {
-            let param: CallParamSpec = params[param_index];
-            match (param.is_scalar_array && param.is_owned) {
+            let parameter: CallParamSpec = parameters[parameter_index];
+            match (parameter.is_scalar_array && parameter.is_owned) {
                 true -> {
-                    match (array_len >= out_array_places.length) {
-                        true -> PartitionSliceOutcome {
+                    match (array_length >= output_array_places.length) {
+                        true ->
+                            PartitionSliceOutcome {
                                 status: ARG_MALFORMED,
-                                opaque_len: opaque_len,
-                                array_len: array_len,
+                                opaque_len: opaque_length,
+                                array_len: array_length,
                                 skipped_boundary_prep: false
                             },
                         false -> {
-                            out_array_places[array_len] = param.place_id;
+                            output_array_places[array_length] = parameter.place_id;
                             partition_call_arguments_slice_loop(
-                                params,
-                                param_index + 1u64,
-                                param_count,
-                                out_opaque_places,
-                                opaque_len,
-                                out_array_places,
-                                array_len + 1u64
+                                parameters,
+                                parameter_index + 1u64,
+                                parameter_count,
+                                output_opaque_places,
+                                opaque_length,
+                                output_array_places,
+                                array_length + 1u64
                             )
                         }
                     }
                 },
                 false -> {
-                    match (opaque_len >= out_opaque_places.length) {
-                        true -> PartitionSliceOutcome {
+                    match (opaque_length >= output_opaque_places.length) {
+                        true ->
+                            PartitionSliceOutcome {
                                 status: ARG_MALFORMED,
-                                opaque_len: opaque_len,
-                                array_len: array_len,
+                                opaque_len: opaque_length,
+                                array_len: array_length,
                                 skipped_boundary_prep: false
                             },
                         false -> {
-                            out_opaque_places[opaque_len] = param.place_id;
+                            output_opaque_places[opaque_length] = parameter.place_id;
                             partition_call_arguments_slice_loop(
-                                params,
-                                param_index + 1u64,
-                                param_count,
-                                out_opaque_places,
-                                opaque_len + 1u64,
-                                out_array_places,
-                                array_len
+                                parameters,
+                                parameter_index + 1u64,
+                                parameter_count,
+                                output_opaque_places,
+                                opaque_length + 1u64,
+                                output_array_places,
+                                array_length
                             )
                         }
                     }
@@ -97,52 +99,52 @@ machine partition_call_arguments_slice_loop(
 }
 
 machine preflight_partition_call_arguments_slice_loop(
-    params: @[CallParamSpec],
-    param_index: u64,
-    param_count: u64,
-    opaque_cap: u64,
-    opaque_len: u64,
-    array_cap: u64,
-    array_len: u64
+    parameters: @[CallParamSpec],
+    parameter_index: u64,
+    parameter_count: u64,
+    opaque_capacity: u64,
+    opaque_length: u64,
+    array_capacity: u64,
+    array_length: u64
 ) -> bool8
-    requires param_count <= params.length
-    requires param_index <= param_count
-    requires opaque_len <= opaque_cap
-    requires array_len <= array_cap
-    terminates by param_count - param_index
+    requires parameter_count <= parameters.length
+    requires parameter_index <= parameter_count
+    requires opaque_length <= opaque_capacity
+    requires array_length <= array_capacity
+    terminates by parameter_count - parameter_index
 {
-    let outcome: bool8 = match (param_index >= param_count) {
+    let outcome: bool8 = match (parameter_index >= parameter_count) {
         true -> true,
         false -> {
-            let param: CallParamSpec = params[param_index];
-            match (param.is_scalar_array && param.is_owned) {
+            let parameter: CallParamSpec = parameters[parameter_index];
+            match (parameter.is_scalar_array && parameter.is_owned) {
                 true -> {
-                    match (array_len >= array_cap) {
+                    match (array_length >= array_capacity) {
                         true -> false,
                         false ->
                             preflight_partition_call_arguments_slice_loop(
-                                params,
-                                param_index + 1u64,
-                                param_count,
-                                opaque_cap,
-                                opaque_len,
-                                array_cap,
-                                array_len + 1u64
+                                parameters,
+                                parameter_index + 1u64,
+                                parameter_count,
+                                opaque_capacity,
+                                opaque_length,
+                                array_capacity,
+                                array_length + 1u64
                             )
                     }
                 },
                 false -> {
-                    match (opaque_len >= opaque_cap) {
+                    match (opaque_length >= opaque_capacity) {
                         true -> false,
                         false ->
                             preflight_partition_call_arguments_slice_loop(
-                                params,
-                                param_index + 1u64,
-                                param_count,
-                                opaque_cap,
-                                opaque_len + 1u64,
-                                array_cap,
-                                array_len
+                                parameters,
+                                parameter_index + 1u64,
+                                parameter_count,
+                                opaque_capacity,
+                                opaque_length + 1u64,
+                                array_capacity,
+                                array_length
                             )
                     }
                 }
@@ -232,21 +234,21 @@ machine contains_place_slice(
 }
 
 machine params_slice_has_place_before(
-    params: @[CallParamSpec],
+    parameters: @[CallParamSpec],
     scan_index: u64,
     limit: u64,
     place: u64
 ) -> bool8
-    requires limit <= params.length
+    requires limit <= parameters.length
     requires scan_index <= limit
     terminates by limit - scan_index
 {
     let outcome: bool8 = match (scan_index >= limit) {
         true -> false,
         false -> {
-            match (params[scan_index].place_id == place) {
+            match (parameters[scan_index].place_id == place) {
                 true -> true,
-                false -> params_slice_has_place_before(params, scan_index + 1u64, limit, place)
+                false -> params_slice_has_place_before(parameters, scan_index + 1u64, limit, place)
             }
         }
     };
@@ -254,50 +256,50 @@ machine params_slice_has_place_before(
 }
 
 machine validate_partition_slice_loop(
-    params: @[CallParamSpec],
-    param_index: u64,
-    param_count: u64,
+    parameters: @[CallParamSpec],
+    parameter_index: u64,
+    parameter_count: u64,
     opaque_places: @[u64],
-    opaque_len: u64,
+    opaque_length: u64,
     array_places: @[u64],
-    array_len: u64,
+    array_length: u64,
     opaque_cursor: u64
 ) -> bool8
-    requires param_count <= params.length
-    requires param_index <= param_count
-    requires opaque_len <= opaque_places.length
-    requires array_len <= array_places.length
-    requires opaque_cursor <= opaque_len
-    terminates by param_count - param_index
+    requires parameter_count <= parameters.length
+    requires parameter_index <= parameter_count
+    requires opaque_length <= opaque_places.length
+    requires array_length <= array_places.length
+    requires opaque_cursor <= opaque_length
+    terminates by parameter_count - parameter_index
 {
-    let outcome: bool8 = match (param_index >= param_count) {
-        true -> opaque_cursor == opaque_len,
+    let outcome: bool8 = match (parameter_index >= parameter_count) {
+        true -> opaque_cursor == opaque_length,
         false -> {
-            let param: CallParamSpec = params[param_index];
-            let place_id: u64 = param.place_id;
-            let expected_array: bool8 = param.is_scalar_array && param.is_owned;
-            let in_opaque: bool8 = contains_place_slice(opaque_places, 0u64, opaque_len, place_id);
-            let in_array: bool8 = contains_place_slice(array_places, 0u64, array_len, place_id);
-            let dup_param: bool8 = params_slice_has_place_before(params, 0u64, param_index, place_id);
-            match (dup_param || in_opaque == in_array || in_array != expected_array) {
+            let parameter: CallParamSpec = parameters[parameter_index];
+            let place_id: u64 = parameter.place_id;
+            let expected_array: bool8 = parameter.is_scalar_array && parameter.is_owned;
+            let in_opaque: bool8 = contains_place_slice(opaque_places, 0u64, opaque_length, place_id);
+            let in_array: bool8 = contains_place_slice(array_places, 0u64, array_length, place_id);
+            let dup_parameter: bool8 = params_slice_has_place_before(parameters, 0u64, parameter_index, place_id);
+            match (dup_parameter || in_opaque == in_array || in_array != expected_array) {
                 true -> false,
                 false -> {
                     match (in_opaque) {
                         true -> {
-                            match (opaque_cursor >= opaque_len) {
+                            match (opaque_cursor >= opaque_length) {
                                 true -> false,
                                 false -> {
                                     match (opaque_places[opaque_cursor] != place_id) {
                                         true -> false,
                                         false ->
                                             validate_partition_slice_loop(
-                                                params,
-                                                param_index + 1u64,
-                                                param_count,
+                                                parameters,
+                                                parameter_index + 1u64,
+                                                parameter_count,
                                                 opaque_places,
-                                                opaque_len,
+                                                opaque_length,
                                                 array_places,
-                                                array_len,
+                                                array_length,
                                                 opaque_cursor + 1u64
                                             )
                                     }
@@ -306,13 +308,13 @@ machine validate_partition_slice_loop(
                         },
                         false ->
                             validate_partition_slice_loop(
-                                params,
-                                param_index + 1u64,
-                                param_count,
+                                parameters,
+                                parameter_index + 1u64,
+                                parameter_count,
                                 opaque_places,
-                                opaque_len,
+                                opaque_length,
                                 array_places,
-                                array_len,
+                                array_length,
                                 opaque_cursor
                             )
                     }

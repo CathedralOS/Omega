@@ -152,9 +152,9 @@ fn shrink_vec<T>(vec: &mut Vec<T>) {
 }
 
 fn shrink_table<Id: arena::NumericId, T>(table: &mut IdTable<Id, T>) {
-    let len = table.len();
+    let row_count = table.len();
     let cap = table.capacity();
-    if cap >= 16 && cap > len + len / 8 {
+    if cap >= 16 && cap > row_count + row_count / 8 {
         table.shrink_to_fit();
     }
 }

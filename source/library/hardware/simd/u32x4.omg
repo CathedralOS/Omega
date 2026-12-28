@@ -260,11 +260,11 @@ public machine swap_bytes(
     let b3: |simd|::Lanes<u32, 4> = shift_left::<24u64>(input);
     let low_bytes: |simd|::Lanes<u32, 4> = shift_right::<24u64>(input);
     let byte_mask: |simd|::Lanes<u32, 4> = splat(0x0000FF00u32);
-    let mid_lo: |simd|::Lanes<u32, 4> = bit_and(input, @byte_mask);
-    let b2: |simd|::Lanes<u32, 4> = shift_left::<8u64>(@mid_lo);
-    let mid_hi: |simd|::Lanes<u32, 4> = shift_right::<8u64>(input);
-    let high_bytes: |simd|::Lanes<u32, 4> = bit_and(@mid_hi, @byte_mask);
-    let high_half: |simd|::Lanes<u32, 4> = bit_or(@b3, @b2);
+    let mid_low: |simd|::Lanes<u32, 4> = bit_and(input, @byte_mask);
+    let third_byte_shifted: |simd|::Lanes<u32, 4> = shift_left::<8u64>(@mid_low);
+    let mid_high: |simd|::Lanes<u32, 4> = shift_right::<8u64>(input);
+    let high_bytes: |simd|::Lanes<u32, 4> = bit_and(@mid_high, @byte_mask);
+    let high_half: |simd|::Lanes<u32, 4> = bit_or(@b3, @third_byte_shifted);
     let low_half: |simd|::Lanes<u32, 4> = bit_or(@high_bytes, @low_bytes);
     bit_or(@high_half, @low_half)
 }
@@ -322,8 +322,8 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
 ) -> |mask|::Mask<u32, 4> {
-    let eq: |mask|::Mask<u32, 4> = cmp_eq(left, right);
-    |mask|::not_u32x4(@eq)
+    let equal_mask: |mask|::Mask<u32, 4> = cmp_eq(left, right);
+    |mask|::not_u32x4(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -430,8 +430,8 @@ public machine clamp(
 ) -> |simd|::Lanes<u32, 4>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
-    let bounded_lo: |simd|::Lanes<u32, 4> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<u32, 4> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine shift_elements_left(

@@ -652,8 +652,8 @@ impl AffineLinearExpr {
         }
     }
 
-    pub(super) fn from_var(owner_symbol: u32, param_index: u32) -> Self {
-        let key = ((owner_symbol as u64) << 32) | (param_index as u64);
+    pub(super) fn from_var(owner_symbol: u32, parameter_index: u32) -> Self {
+        let key = ((owner_symbol as u64) << 32) | (parameter_index as u64);
         Self {
             constant: 0,
             terms: vec![(key, 1)],
@@ -1453,8 +1453,8 @@ impl<'input> SideTableTyper<'input> {
         self.typed.record_build_only_machine(slot);
     }
 
-    fn unwrap_layout_storage_value_type(&self, ty: TypeId) -> Option<TypeId> {
-        let row = self.typed.type_pool.row(ty)?;
+    fn unwrap_layout_storage_value_type(&self, type_id: TypeId) -> Option<TypeId> {
+        let row = self.typed.type_pool.row(type_id)?;
         if row.kind != TypeKind::GenericInstance {
             return None;
         }
@@ -1466,11 +1466,11 @@ impl<'input> SideTableTyper<'input> {
         {
             return None;
         }
-        let args = self
+        let arguments = self
             .typed
             .type_pool
             .arguments_slice(row.data_second, row.data_third);
-        TypeId::new(*args.first()?)
+        TypeId::new(*arguments.first()?)
     }
 
     fn symbol_type(&self, symbol: SymbolId) -> Option<TypeId> {

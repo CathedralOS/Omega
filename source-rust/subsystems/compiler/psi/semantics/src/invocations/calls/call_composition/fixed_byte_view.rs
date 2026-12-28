@@ -122,8 +122,8 @@ fn fixed_byte_array_window_with_carrier<'types, 'path>(
     if !readable_collection_loan(actual, argument, expected) {
         return None;
     }
-    let expected_decl = types.find_declaration(expected.structural_type)?;
-    let bounded_capacity = match &expected_decl.shape {
+    let expected_declaration = types.find_declaration(expected.structural_type)?;
+    let bounded_capacity = match &expected_declaration.shape {
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
             capacity, ..
         }) => Some(*capacity),

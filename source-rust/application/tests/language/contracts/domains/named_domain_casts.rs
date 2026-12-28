@@ -78,7 +78,7 @@ machine main() crashes? Trap {
 ",
     );
 
-    for (name, cast_expr, expected_domain) in [
+    for (name, cast_expression, expected_domain) in [
         ("unlisted", "trip as =Km", "Positive"),
         ("add_present", "trip as +Km =Positive", "Km"),
         ("remove_absent", "length as =Km -Positive", "Positive"),
@@ -91,7 +91,7 @@ machine main() crashes? Trap {
              machine main() {{
                  let trip: i32 in Km & Positive = 5 as +Km +Positive;
                  let length: i32 in Km = trip as =Km -Positive;
-                 let bad: i32 in Km = {cast_expr};
+                 let bad: i32 in Km = {cast_expression};
                  let _plain: i32 = bad as -Km;
              }}"
         );

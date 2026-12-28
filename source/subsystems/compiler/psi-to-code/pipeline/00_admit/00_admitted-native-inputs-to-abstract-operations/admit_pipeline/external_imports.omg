@@ -54,11 +54,11 @@ public machine append_import(
                 true -> 0u64,
                 false -> |publication|::append_external_import_name(table, library)
             };
-            let sym_start: u64 = match syscall {
+            let symbol_start: u64 = match syscall {
                 true -> 0u64,
                 false -> |publication|::append_external_import_name(table, symbol)
             };
-            match lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
+            match lib_start > capacity || symbol_start > capacity || library.length > capacity || symbol.length > capacity {
                 true -> {
                     table.name_len = start;
                     false
@@ -66,7 +66,7 @@ public machine append_import(
                 false -> {
                     entry.library_start = lib_start as u32;
                     entry.library_len = library.length as u32;
-                    entry.symbol_start = sym_start as u32;
+                    entry.symbol_start = symbol_start as u32;
                     entry.symbol_len = symbol.length as u32;
                     table.entries[slot] = entry;
                     table.count = slot + 1;

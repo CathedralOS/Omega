@@ -18,14 +18,14 @@ const BIT_MASK: [u8; 16] = [
 #[inline(always)]
 pub(super) unsafe fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
     unsafe {
-        let bytes_ptr = bytes.as_ptr();
+        let bytes_pointer = bytes.as_ptr();
         let zero = vdupq_n_u8(b'0');
         let case = vdupq_n_u8(0x20);
         let binary = vdupq_n_u8(b'b');
         let octal = vdupq_n_u8(b'o');
         let pair = |offset| {
-            let first = vld1q_u8(bytes_ptr.add(offset));
-            let next = vorrq_u8(vld1q_u8(bytes_ptr.add(offset + 1)), case);
+            let first = vld1q_u8(bytes_pointer.add(offset));
+            let next = vorrq_u8(vld1q_u8(bytes_pointer.add(offset + 1)), case);
             vandq_u8(
                 vceqq_u8(first, zero),
                 vorrq_u8(vceqq_u8(next, binary), vceqq_u8(next, octal)),
@@ -108,11 +108,11 @@ unsafe fn movemask_pair(
 #[inline(always)]
 pub(super) unsafe fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
     unsafe {
-        let chunk_ptr = chunk.as_ptr();
-        let v0 = vld1q_u8(chunk_ptr);
-        let v1 = vld1q_u8(chunk_ptr.add(16));
-        let v2 = vld1q_u8(chunk_ptr.add(32));
-        let v3 = vld1q_u8(chunk_ptr.add(48));
+        let chunk_pointer = chunk.as_ptr();
+        let v0 = vld1q_u8(chunk_pointer);
+        let v1 = vld1q_u8(chunk_pointer.add(16));
+        let v2 = vld1q_u8(chunk_pointer.add(32));
+        let v3 = vld1q_u8(chunk_pointer.add(48));
 
         let nibble_mask = vdupq_n_u8(0x0F);
         let lo0 = vandq_u8(v0, nibble_mask);
@@ -193,11 +193,11 @@ pub(super) unsafe fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
 #[inline(always)]
 pub(super) unsafe fn complex_mask64(chunk: &[u8; 64]) -> u64 {
     unsafe {
-        let chunk_ptr = chunk.as_ptr();
-        let v0 = vld1q_u8(chunk_ptr);
-        let v1 = vld1q_u8(chunk_ptr.add(16));
-        let v2 = vld1q_u8(chunk_ptr.add(32));
-        let v3 = vld1q_u8(chunk_ptr.add(48));
+        let chunk_pointer = chunk.as_ptr();
+        let v0 = vld1q_u8(chunk_pointer);
+        let v1 = vld1q_u8(chunk_pointer.add(16));
+        let v2 = vld1q_u8(chunk_pointer.add(32));
+        let v3 = vld1q_u8(chunk_pointer.add(48));
 
         let nibble_mask = vdupq_n_u8(0x0F);
         let lo0 = vandq_u8(v0, nibble_mask);
@@ -438,7 +438,7 @@ unsafe fn or_lanes_u64(input_vec: uint8x16_t) -> u64 {
 
 #[inline(always)]
 unsafe fn resolve_pairs_greedy_inline(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     chunk_start: usize,
     mut remaining_pairs: u64,
@@ -449,8 +449,8 @@ unsafe fn resolve_pairs_greedy_inline(
         while remaining_pairs != 0 {
             let bit_pos = remaining_pairs.trailing_zeros() as usize;
             let abs_pos = chunk_start + bit_pos;
-            let pair =
-                std::ptr::read_unaligned(bytes_ptr.add(abs_pos - 1).cast::<u16>()).to_le_bytes();
+            let pair = std::ptr::read_unaligned(bytes_pointer.add(abs_pos - 1).cast::<u16>())
+                .to_le_bytes();
             let matched = *OP_FIRST_256.get_unchecked(pair[0] as usize)
                 & *OP_SECOND_256.get_unchecked(pair[1] as usize);
             if matched != 0 {
@@ -458,7 +458,7 @@ unsafe fn resolve_pairs_greedy_inline(
                     let next_abs = abs_pos + 1;
                     let third_active = bit_pos >= 63 || ((active >> (bit_pos + 1)) & 1) != 0;
                     let has_third = if third_active && next_abs < source_len {
-                        let third_byte = *bytes_ptr.add(next_abs);
+                        let third_byte = *bytes_pointer.add(next_abs);
                         let third_cls = *OP_SECOND_256.get_unchecked(third_byte as usize);
                         ((matched & OP_RANGE) != 0 && (third_cls & OP_EQUAL) != 0)
                             || ((matched & OP_SHIFT) != 0 && (third_cls & OP_POLICY) != 0)
@@ -486,18 +486,18 @@ unsafe fn resolve_pairs_greedy_inline(
 
 #[inline(always)]
 unsafe fn swar_has_triple_op_64(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     chunk_start: usize,
     has_range: bool,
     has_shift: bool,
 ) -> bool {
     unsafe {
-        let chunk_ptr = bytes_ptr.add(chunk_start);
+        let chunk_pointer = bytes_pointer.add(chunk_start);
         if has_range {
             let mut w_idx = 0usize;
             while w_idx < 8 {
-                let word = std::ptr::read_unaligned(chunk_ptr.add(w_idx * 8).cast::<u64>());
+                let word = std::ptr::read_unaligned(chunk_pointer.add(w_idx * 8).cast::<u64>());
                 let xor_word = word ^ 0x3D3D_3D3D_3D3D_3D3Du64;
                 let mut eq = xor_word.wrapping_sub(0x0101_0101_0101_0101u64)
                     & !xor_word
@@ -507,18 +507,18 @@ unsafe fn swar_has_triple_op_64(
                     eq &= eq - 1;
                     let abs_pos = chunk_start + w_idx * 8 + lane;
                     if abs_pos >= 2
-                        && *bytes_ptr.add(abs_pos - 1) == b'.'
-                        && *bytes_ptr.add(abs_pos - 2) == b'.'
+                        && *bytes_pointer.add(abs_pos - 1) == b'.'
+                        && *bytes_pointer.add(abs_pos - 2) == b'.'
                     {
                         return true;
                     }
                 }
                 w_idx += 1;
             }
-            if *chunk_ptr.add(63) == b'.'
-                && *chunk_ptr.add(62) == b'.'
+            if *chunk_pointer.add(63) == b'.'
+                && *chunk_pointer.add(62) == b'.'
                 && chunk_start + 64 < source_len
-                && *bytes_ptr.add(chunk_start + 64) == b'='
+                && *bytes_pointer.add(chunk_start + 64) == b'='
             {
                 return true;
             }
@@ -526,12 +526,12 @@ unsafe fn swar_has_triple_op_64(
         if has_shift {
             let mut byte_pos = 0usize;
             while byte_pos < 64 {
-                if *chunk_ptr.add(byte_pos) == b'<' {
+                if *chunk_pointer.add(byte_pos) == b'<' {
                     let abs_pos = chunk_start + byte_pos;
-                    if abs_pos > 0 && *bytes_ptr.add(abs_pos - 1) == b'<' {
+                    if abs_pos > 0 && *bytes_pointer.add(abs_pos - 1) == b'<' {
                         let next_abs = abs_pos + 1;
                         if next_abs < source_len
-                            && matches!(*bytes_ptr.add(next_abs), b'%' | b'!' | b'|')
+                            && matches!(*bytes_pointer.add(next_abs), b'%' | b'!' | b'|')
                         {
                             return true;
                         }
@@ -546,7 +546,7 @@ unsafe fn swar_has_triple_op_64(
 
 #[inline(always)]
 unsafe fn chunk_has_real_float_boundary_gpr(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     chunk_start: usize,
     prev_c_b: u8,
@@ -554,7 +554,7 @@ unsafe fn chunk_has_real_float_boundary_gpr(
     active: u64,
 ) -> bool {
     unsafe {
-        let chunk_ptr = bytes_ptr.add(chunk_start);
+        let chunk_pointer = bytes_pointer.add(chunk_start);
         let mut prev_was_dig_us = (prev_c_b & NEON_DIGIT_US) != 0;
         let mut prev_was_exp = (prev_c_b & NEON_EXP) != 0;
         let mut prev_was_dot = (prev_f_b & OP_RANGE) != 0;
@@ -567,12 +567,12 @@ unsafe fn chunk_has_real_float_boundary_gpr(
                 byte_pos += 1;
                 continue;
             }
-            let curr = *chunk_ptr.add(byte_pos);
+            let curr = *chunk_pointer.add(byte_pos);
             let abs_pos = chunk_start + byte_pos;
             if curr == b'.' {
                 if prev_was_dig_us {
                     let next = if abs_pos + 1 < source_len {
-                        *bytes_ptr.add(abs_pos + 1)
+                        *bytes_pointer.add(abs_pos + 1)
                     } else {
                         0
                     };
@@ -585,7 +585,7 @@ unsafe fn chunk_has_real_float_boundary_gpr(
                 prev_was_dot = true;
             } else if curr == b'+' || curr == b'-' {
                 if prev_was_exp && abs_pos >= 2 {
-                    let prev2 = *bytes_ptr.add(abs_pos - 2);
+                    let prev2 = *bytes_pointer.add(abs_pos - 2);
                     if prev2.is_ascii_digit() || prev2 == b'_' || prev2 == b'.' {
                         return true;
                     }
@@ -595,9 +595,9 @@ unsafe fn chunk_has_real_float_boundary_gpr(
                 prev_was_dot = false;
             } else {
                 if prev_was_dot && curr.is_ascii_digit() {
-                    let prev2_dot = abs_pos >= 2 && *bytes_ptr.add(abs_pos - 2) == b'.';
+                    let prev2_dot = abs_pos >= 2 && *bytes_pointer.add(abs_pos - 2) == b'.';
                     let prev3_dot =
-                        prev2_dot && abs_pos >= 3 && *bytes_ptr.add(abs_pos - 3) == b'.';
+                        prev2_dot && abs_pos >= 3 && *bytes_pointer.add(abs_pos - 3) == b'.';
                     if !prev2_dot || prev3_dot {
                         return true;
                     }
@@ -613,12 +613,16 @@ unsafe fn chunk_has_real_float_boundary_gpr(
 }
 
 #[inline(always)]
-unsafe fn canonical_prev_class(bytes_ptr: *const u8, chunk_idx: usize, prev_neon_class: u8) -> u8 {
+unsafe fn canonical_prev_class(
+    bytes_pointer: *const u8,
+    chunk_index: usize,
+    prev_neon_class: u8,
+) -> u8 {
     unsafe {
-        if chunk_idx == 0 || prev_neon_class == 0 {
+        if chunk_index == 0 || prev_neon_class == 0 {
             return 0;
         }
-        let prev_byte = *bytes_ptr.add(chunk_idx * 64 - 1);
+        let prev_byte = *bytes_pointer.add(chunk_index * 64 - 1);
         let full = *ASCII_CLASS_256.get_unchecked(prev_byte as usize);
         if (prev_neon_class & NEON_OP) != 0 {
             full
@@ -677,11 +681,11 @@ enum NeonLeafExit {
 ///   and single `/` division/policy operators (`/`, `/=`, `/%`, `/!`, `/|`) in-register.
 #[inline(never)]
 unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     full_chunks: usize,
-    out_ptr: *mut u64,
-    non_trivia_ptr: *mut u64,
+    out_pointer: *mut u64,
+    non_trivia_pointer: *mut u64,
     state: &mut FastScanState,
 ) -> NeonLeafExit {
     unsafe {
@@ -719,7 +723,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
         let (init_prev_c, init_prev_f) = neon_prev_state_from_canonical(state);
         let mut prev_c = vdupq_n_u8(init_prev_c);
         let mut prev_f = vdupq_n_u8(init_prev_f);
-        let mut chunk_idx = state.chunk_idx;
+        let mut chunk_index = state.chunk_idx;
         let mut token_count = state.token_count;
         let mut non_trivia_count = state.non_trivia_count;
 
@@ -731,15 +735,15 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
 
         let mut exit = NeonLeafExit::Done;
 
-        'outer: while chunk_idx < full_chunks {
+        'outer: while chunk_index < full_chunks {
             if (prev_in_string | prev_in_line_comment | prev_slash) == 0 {
-                while chunk_idx < full_chunks {
-                    let chunk_start = chunk_idx * 64;
-                    let chunk_ptr = bytes_ptr.add(chunk_start);
+                while chunk_index < full_chunks {
+                    let chunk_start = chunk_index * 64;
+                    let chunk_pointer = bytes_pointer.add(chunk_start);
 
                     // Half 0 (bytes 0..32)
-                    let v0 = vld1q_u8(chunk_ptr);
-                    let v1 = vld1q_u8(chunk_ptr.add(16));
+                    let v0 = vld1q_u8(chunk_pointer);
+                    let v1 = vld1q_u8(chunk_pointer.add(16));
                     let c0 = classify_16_tbx(v0, t00, t20, t40, t60, v20);
                     let c1 = classify_16_tbx(v1, t00, t20, t40, t60, v20);
                     if vminvq_u8(vminq_u8(c0, c1)) == 0 {
@@ -791,8 +795,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     z_acc = vorrq_u8(z_acc, vandq_u8(vshrq_n_u8::<1>(ext_c1), c1));
 
                     // Half 1 (bytes 32..64)
-                    let v2 = vld1q_u8(chunk_ptr.add(32));
-                    let v3 = vld1q_u8(chunk_ptr.add(48));
+                    let v2 = vld1q_u8(chunk_pointer.add(32));
+                    let v3 = vld1q_u8(chunk_pointer.add(48));
                     let c2 = classify_16_tbx(v2, t00, t20, t40, t60, v20);
                     let c3 = classify_16_tbx(v3, t00, t20, t40, t60, v20);
                     if vminvq_u8(vminq_u8(c2, c3)) == 0 {
@@ -879,7 +883,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             let has_ov = (rare_flags & 0x0101_0101_0101_0101) != 0;
                             let need_full_resolve = has_ov
                                 || swar_has_triple_op_64(
-                                    bytes_ptr,
+                                    bytes_pointer,
                                     source_len,
                                     chunk_start,
                                     (rare_flags & 0x4040_4040_4040_4040) != 0,
@@ -887,7 +891,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                                 );
                             if need_full_resolve {
                                 let mut pair_mask = 0u64;
-                                let first_b = *chunk_ptr as usize;
+                                let first_b = *chunk_pointer as usize;
                                 if prev_f_b != 0
                                     && (prev_f_b & *OP_SECOND_256.get_unchecked(first_b)) != 0
                                 {
@@ -896,7 +900,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                                 let mut prev_op_f = *OP_FIRST_256.get_unchecked(first_b);
                                 let mut byte_pos = 1usize;
                                 while byte_pos < 64 {
-                                    let byte = *chunk_ptr.add(byte_pos) as usize;
+                                    let byte = *chunk_pointer.add(byte_pos) as usize;
                                     if (prev_op_f & *OP_SECOND_256.get_unchecked(byte)) != 0 {
                                         pair_mask |= 1u64 << byte_pos;
                                     }
@@ -904,7 +908,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                                     byte_pos += 1;
                                 }
                                 let Some(resolved_cont) = resolve_pairs_greedy_inline(
-                                    bytes_ptr,
+                                    bytes_pointer,
                                     source_len,
                                     chunk_start,
                                     pair_mask,
@@ -927,11 +931,11 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         // Check cross-chunk `0|b` / `0|o` BEFORE float bail.
                         if (rare_flags & 0x0808_0808_0808_0808) != 0
                             && (prev_c_b & NEON_ZERO) != 0
-                            && chunk_idx > 0
+                            && chunk_index > 0
                         {
-                            let first_lower = *chunk_ptr | 0x20;
+                            let first_lower = *chunk_pointer | 0x20;
                             if first_lower == b'b' || first_lower == b'o' {
-                                let prev_starts = *out_ptr.add(chunk_idx - 1);
+                                let prev_starts = *out_pointer.add(chunk_index - 1);
                                 if (prev_starts as i64) < 0 {
                                     exit = NeonLeafExit::CheckRadixPrev {
                                         prev_chunk_start: chunk_start - 64,
@@ -944,7 +948,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
 
                         if (rare_flags & 0x3030_3030_3030_3030) != 0
                             && chunk_has_real_float_boundary_gpr(
-                                bytes_ptr,
+                                bytes_pointer,
                                 source_len,
                                 chunk_start,
                                 prev_c_b,
@@ -962,8 +966,8 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             while rem_starts != 0 {
                                 let bit_pos = rem_starts.trailing_zeros() as usize;
                                 rem_starts &= rem_starts - 1;
-                                if *chunk_ptr.add(bit_pos) == b'0' {
-                                    let second = *chunk_ptr.add(bit_pos + 1) | 0x20;
+                                if *chunk_pointer.add(bit_pos) == b'0' {
+                                    let second = *chunk_pointer.add(bit_pos + 1) | 0x20;
                                     if second == b'b' || second == b'o' {
                                         has_bo = true;
                                         break;
@@ -972,7 +976,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             }
                             if has_bo {
                                 let last_class =
-                                    *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
+                                    *ASCII_CLASS_256.get_unchecked(*chunk_pointer.add(63) as usize);
                                 let next_previous_byte_class = if (starts as i64) < 0 {
                                     last_class
                                 } else {
@@ -998,18 +1002,18 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         }
                     }
 
-                    *out_ptr.add(chunk_idx) = starts;
+                    *out_pointer.add(chunk_index) = starts;
                     token_count += starts.count_ones() as usize;
                     if WITH_NON_TRIVIA {
                         let non_trivia = starts & !ws_mask;
-                        *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                        *non_trivia_pointer.add(chunk_index) = non_trivia;
                         non_trivia_count += non_trivia.count_ones() as usize;
                     }
                     prev_c = next_prev_c;
                     prev_f = next_prev_f;
-                    chunk_idx += 1;
+                    chunk_index += 1;
                 }
-                if chunk_idx >= full_chunks {
+                if chunk_index >= full_chunks {
                     break 'outer;
                 }
             }
@@ -1020,13 +1024,13 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
             let v_slash = vdupq_n_u8(b'/');
             let v_hash = vdupq_n_u8(b'#');
 
-            while chunk_idx < full_chunks {
-                let chunk_start = chunk_idx * 64;
-                let chunk_ptr = bytes_ptr.add(chunk_start);
-                let v0 = vld1q_u8(chunk_ptr);
-                let v1 = vld1q_u8(chunk_ptr.add(16));
-                let v2 = vld1q_u8(chunk_ptr.add(32));
-                let v3 = vld1q_u8(chunk_ptr.add(48));
+            while chunk_index < full_chunks {
+                let chunk_start = chunk_index * 64;
+                let chunk_pointer = bytes_pointer.add(chunk_start);
+                let v0 = vld1q_u8(chunk_pointer);
+                let v1 = vld1q_u8(chunk_pointer.add(16));
+                let v2 = vld1q_u8(chunk_pointer.add(32));
+                let v3 = vld1q_u8(chunk_pointer.add(48));
 
                 if prev_in_line_comment != 0 {
                     let nl_any = vorrq_u8(
@@ -1034,13 +1038,13 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         vorrq_u8(vceqq_u8(v2, v_nl), vceqq_u8(v3, v_nl)),
                     );
                     if vmaxvq_u8(nl_any) == 0 {
-                        *out_ptr.add(chunk_idx) = 0;
+                        *out_pointer.add(chunk_index) = 0;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = 0;
+                            *non_trivia_pointer.add(chunk_index) = 0;
                         }
                         prev_c = zero;
                         prev_f = zero;
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         continue;
                     }
                 }
@@ -1080,10 +1084,10 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                 let prev_cls_b = vgetq_lane_u8::<15>(prev_c);
                 let prev_f_b = vgetq_lane_u8::<15>(prev_f);
 
-                if (prev_cls_b & NEON_ZERO) != 0 && chunk_idx > 0 {
-                    let first_lower = *chunk_ptr | 0x20;
+                if (prev_cls_b & NEON_ZERO) != 0 && chunk_index > 0 {
+                    let first_lower = *chunk_pointer | 0x20;
                     if first_lower == b'b' || first_lower == b'o' {
-                        let prev_starts = *out_ptr.add(chunk_idx - 1);
+                        let prev_starts = *out_pointer.add(chunk_index - 1);
                         if (prev_starts as i64) < 0 {
                             exit = NeonLeafExit::CheckRadixPrev {
                                 prev_chunk_start: chunk_start - 64,
@@ -1165,13 +1169,13 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         prev_escaped = next_prev_escaped;
                         prev_c = zero;
                         prev_f = zero;
-                        *out_ptr.add(chunk_idx) = string_starts;
+                        *out_pointer.add(chunk_index) = string_starts;
                         token_count += string_starts.count_ones() as usize;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = string_starts;
+                            *non_trivia_pointer.add(chunk_index) = string_starts;
                             non_trivia_count += string_starts.count_ones() as usize;
                         }
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         continue;
                     }
 
@@ -1195,7 +1199,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         let first = vgetq_lane_u8::<0>(c0);
                         if ((prev_cls_b & NEON_OP) != 0 && (first & (NEON_OP | CLS_IDENT)) != 0)
                             || ((prev_cls_b & CLS_IDENT) != 0
-                                && matches!(*chunk_ptr, b'.' | b'+' | b'-'))
+                                && matches!(*chunk_pointer, b'.' | b'+' | b'-'))
                         {
                             exit = NeonLeafExit::ColdBridge;
                             break 'outer;
@@ -1218,7 +1222,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     let op_pair = op_raw & (op_raw << 1);
                     let op_cont = if op_pair != 0 {
                         let Some(cont) = resolve_pairs_greedy_inline(
-                            bytes_ptr,
+                            bytes_pointer,
                             source_len,
                             chunk_start,
                             op_pair,
@@ -1254,7 +1258,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         != 0
                         || ((prev_f_b & OP_RANGE) != 0 && (dig_us & 1) != 0))
                         && chunk_has_real_float_boundary_gpr(
-                            bytes_ptr,
+                            bytes_pointer,
                             source_len,
                             chunk_start,
                             prev_cls_b,
@@ -1285,7 +1289,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             z_starts &= z_starts - 1;
                             let next_abs = chunk_start + bit_pos + 1;
                             if next_abs < source_len {
-                                let second = *bytes_ptr.add(next_abs) | 0x20;
+                                let second = *bytes_pointer.add(next_abs) | 0x20;
                                 if second == b'b' || second == b'o' {
                                     has_bo = true;
                                     break;
@@ -1302,7 +1306,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     let next_in_str = ((in_string as i64) >> 63) as u64;
                     if has_bo {
                         let last_class =
-                            *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
+                            *ASCII_CLASS_256.get_unchecked(*chunk_pointer.add(63) as usize);
                         let next_previous_byte_class = if (active as i64) >= 0 {
                             0
                         } else if (starts as i64) < 0 {
@@ -1332,20 +1336,21 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         prev_f = zero;
                     } else if (starts as i64) < 0 {
                         prev_c = c3;
-                        prev_f =
-                            vdupq_n_u8(*OP_FIRST_256.get_unchecked(*chunk_ptr.add(63) as usize));
+                        prev_f = vdupq_n_u8(
+                            *OP_FIRST_256.get_unchecked(*chunk_pointer.add(63) as usize),
+                        );
                     } else {
                         prev_c = vandq_u8(c3, veb);
                         prev_f = zero;
                     }
-                    *out_ptr.add(chunk_idx) = starts;
+                    *out_pointer.add(chunk_index) = starts;
                     token_count += starts.count_ones() as usize;
                     if WITH_NON_TRIVIA {
                         let non_trivia = starts & !ws;
-                        *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                        *non_trivia_pointer.add(chunk_index) = non_trivia;
                         non_trivia_count += non_trivia.count_ones() as usize;
                     }
-                    chunk_idx += 1;
+                    chunk_index += 1;
                     if prev_in_string == 0 {
                         continue 'outer;
                     }
@@ -1375,7 +1380,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         if (slash_mask & 1) != 0 {
                             in_lc = u64::MAX;
                         } else if matches!(
-                            *bytes_ptr.add(chunk_start),
+                            *bytes_pointer.add(chunk_start),
                             b'*' | b'%' | b'|' | b'!' | b'='
                         ) {
                             bail = true;
@@ -1410,7 +1415,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             } else if slash_offset == 63 {
                                 if WITH_NON_TRIVIA
                                     && (chunk_start + 64 >= source_len
-                                        || *bytes_ptr.add(chunk_start + 64) != b'/')
+                                        || *bytes_pointer.add(chunk_start + 64) != b'/')
                                 {
                                     bail = true;
                                     break;
@@ -1420,7 +1425,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                                 next_prev_slash = 1;
                                 break;
                             } else {
-                                let next_b = *bytes_ptr.add(chunk_start + slash_offset + 1);
+                                let next_b = *bytes_pointer.add(chunk_start + slash_offset + 1);
                                 if next_b == b'*' {
                                     bail = true;
                                     break;
@@ -1453,12 +1458,12 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         prev_slash = next_prev_slash;
                         prev_c = zero;
                         prev_f = zero;
-                        *out_ptr.add(chunk_idx) = comment_starts;
+                        *out_pointer.add(chunk_index) = comment_starts;
                         token_count += comment_starts.count_ones() as usize;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = 0;
+                            *non_trivia_pointer.add(chunk_index) = 0;
                         }
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         if (prev_in_line_comment | prev_slash) == 0 {
                             continue 'outer;
                         }
@@ -1490,12 +1495,12 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             vdupq_n_u8(NEON_NON_OP | CLS_WS)
                         };
                         prev_f = zero;
-                        *out_ptr.add(chunk_idx) = starts;
+                        *out_pointer.add(chunk_index) = starts;
                         token_count += starts.count_ones() as usize;
                         if WITH_NON_TRIVIA {
-                            *non_trivia_ptr.add(chunk_idx) = 0;
+                            *non_trivia_pointer.add(chunk_index) = 0;
                         }
-                        chunk_idx += 1;
+                        chunk_index += 1;
                         if (prev_in_line_comment | prev_slash) == 0 {
                             continue 'outer;
                         }
@@ -1507,7 +1512,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         let first = vgetq_lane_u8::<0>(c0);
                         if ((prev_cls_b & NEON_OP) != 0 && (first & (NEON_OP | CLS_IDENT)) != 0)
                             || ((prev_cls_b & CLS_IDENT) != 0
-                                && matches!(*chunk_ptr, b'.' | b'+' | b'-'))
+                                && matches!(*chunk_pointer, b'.' | b'+' | b'-'))
                         {
                             exit = NeonLeafExit::ColdBridge;
                             break 'outer;
@@ -1530,7 +1535,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     let op_pair = op_raw & (op_raw << 1);
                     let op_cont = if op_pair != 0 {
                         let Some(cont) = resolve_pairs_greedy_inline(
-                            bytes_ptr,
+                            bytes_pointer,
                             source_len,
                             chunk_start,
                             op_pair,
@@ -1566,7 +1571,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         != 0
                         || ((prev_f_b & OP_RANGE) != 0 && (dig_us & 1) != 0))
                         && chunk_has_real_float_boundary_gpr(
-                            bytes_ptr,
+                            bytes_pointer,
                             source_len,
                             chunk_start,
                             prev_cls_b,
@@ -1597,7 +1602,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                             z_starts &= z_starts - 1;
                             let next_abs = chunk_start + bit_pos + 1;
                             if next_abs < source_len {
-                                let second = *bytes_ptr.add(next_abs) | 0x20;
+                                let second = *bytes_pointer.add(next_abs) | 0x20;
                                 if second == b'b' || second == b'o' {
                                     has_bo = true;
                                     break;
@@ -1607,7 +1612,7 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                     }
                     if has_bo {
                         let last_class =
-                            *ASCII_CLASS_256.get_unchecked(*chunk_ptr.add(63) as usize);
+                            *ASCII_CLASS_256.get_unchecked(*chunk_pointer.add(63) as usize);
                         let next_previous_byte_class = if (active as i64) >= 0 {
                             0
                         } else if (starts as i64) < 0 {
@@ -1640,20 +1645,21 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
                         prev_f = zero;
                     } else if (starts as i64) < 0 {
                         prev_c = c3;
-                        prev_f =
-                            vdupq_n_u8(*OP_FIRST_256.get_unchecked(*chunk_ptr.add(63) as usize));
+                        prev_f = vdupq_n_u8(
+                            *OP_FIRST_256.get_unchecked(*chunk_pointer.add(63) as usize),
+                        );
                     } else {
                         prev_c = vandq_u8(c3, veb);
                         prev_f = zero;
                     }
-                    *out_ptr.add(chunk_idx) = starts;
+                    *out_pointer.add(chunk_index) = starts;
                     token_count += starts.count_ones() as usize;
                     if WITH_NON_TRIVIA {
                         let non_trivia = starts & !ws & !comment_starts;
-                        *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                        *non_trivia_pointer.add(chunk_index) = non_trivia;
                         non_trivia_count += non_trivia.count_ones() as usize;
                     }
-                    chunk_idx += 1;
+                    chunk_index += 1;
                     if (prev_in_line_comment | prev_slash) == 0 {
                         continue 'outer;
                     }
@@ -1667,29 +1673,29 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
 
         let prev_raw = vgetq_lane_u8::<15>(prev_c);
         if matches!(exit, NeonLeafExit::Done)
-            && chunk_idx == full_chunks
-            && chunk_idx > 0
-            && chunk_idx * 64 < source_len
+            && chunk_index == full_chunks
+            && chunk_index > 0
+            && chunk_index * 64 < source_len
             && (prev_raw & NEON_ZERO) != 0
         {
-            let tail_lower = *bytes_ptr.add(chunk_idx * 64) | 0x20;
+            let tail_lower = *bytes_pointer.add(chunk_index * 64) | 0x20;
             if tail_lower == b'b' || tail_lower == b'o' {
-                let prev_starts = *out_ptr.add(chunk_idx - 1);
+                let prev_starts = *out_pointer.add(chunk_index - 1);
                 if (prev_starts as i64) < 0 {
                     exit = NeonLeafExit::CheckRadixPrev {
-                        prev_chunk_start: (chunk_idx - 1) * 64,
+                        prev_chunk_start: (chunk_index - 1) * 64,
                         prev_starts,
                     };
                 }
             }
         }
 
-        state.chunk_idx = chunk_idx;
+        state.chunk_idx = chunk_index;
         state.token_count = token_count;
         state.non_trivia_count = non_trivia_count;
-        state.previous_byte_class = canonical_prev_class(bytes_ptr, chunk_idx, prev_raw);
-        state.prev_byte = if chunk_idx > 0 {
-            *bytes_ptr.add(chunk_idx * 64 - 1)
+        state.previous_byte_class = canonical_prev_class(bytes_pointer, chunk_index, prev_raw);
+        state.prev_byte = if chunk_index > 0 {
+            *bytes_pointer.add(chunk_index * 64 - 1)
         } else {
             0
         };
@@ -1706,21 +1712,21 @@ unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
 unsafe fn scan_run_neon_driver<const WITH_NON_TRIVIA: bool>(
     source: &str,
     full_chunks: usize,
-    out_ptr: *mut u64,
-    non_trivia_ptr: *mut u64,
+    out_pointer: *mut u64,
+    non_trivia_pointer: *mut u64,
     state: &mut FastScanState,
 ) -> bool {
     unsafe {
         let bytes = source.as_bytes();
-        let bytes_ptr = bytes.as_ptr();
+        let bytes_pointer = bytes.as_ptr();
         let source_len = bytes.len();
         loop {
             match scan_run_neon_leaf::<WITH_NON_TRIVIA>(
-                bytes_ptr,
+                bytes_pointer,
                 source_len,
                 full_chunks,
-                out_ptr,
-                non_trivia_ptr,
+                out_pointer,
+                non_trivia_pointer,
                 state,
             ) {
                 NeonLeafExit::Done | NeonLeafExit::ColdBridge => return false,
@@ -1748,14 +1754,14 @@ unsafe fn scan_run_neon_driver<const WITH_NON_TRIVIA: bool>(
                     if crate::bitmask_index::has_split_radix_in_chunk(source, chunk_start, starts) {
                         return true;
                     }
-                    *out_ptr.add(state.chunk_idx) = starts;
+                    *out_pointer.add(state.chunk_idx) = starts;
                     state.token_count += starts.count_ones() as usize;
                     if WITH_NON_TRIVIA {
-                        *non_trivia_ptr.add(state.chunk_idx) = non_trivia;
+                        *non_trivia_pointer.add(state.chunk_idx) = non_trivia;
                         state.non_trivia_count += non_trivia.count_ones() as usize;
                     }
                     state.previous_byte_class = next_previous_byte_class;
-                    state.prev_byte = *bytes_ptr.add(chunk_start + 63);
+                    state.prev_byte = *bytes_pointer.add(chunk_start + 63);
                     state.prev_in_string = next_prev_in_string;
                     state.prev_escaped = next_prev_escaped;
                     state.open_string_start = next_open_string_start;
@@ -1772,11 +1778,17 @@ unsafe fn scan_run_neon_driver<const WITH_NON_TRIVIA: bool>(
 pub(super) unsafe fn scan_fast_run_aarch64(
     source: &str,
     full_chunks: usize,
-    out_ptr: *mut u64,
+    out_pointer: *mut u64,
     state: &mut FastScanState,
 ) -> bool {
     unsafe {
-        scan_run_neon_driver::<false>(source, full_chunks, out_ptr, std::ptr::null_mut(), state)
+        scan_run_neon_driver::<false>(
+            source,
+            full_chunks,
+            out_pointer,
+            std::ptr::null_mut(),
+            state,
+        )
     }
 }
 
@@ -1784,11 +1796,13 @@ pub(super) unsafe fn scan_fast_run_aarch64(
 pub(super) unsafe fn scan_fast_run_aarch64_with_non_trivia(
     source: &str,
     full_chunks: usize,
-    out_ptr: *mut u64,
-    non_trivia_ptr: *mut u64,
+    out_pointer: *mut u64,
+    non_trivia_pointer: *mut u64,
     state: &mut FastScanState,
 ) -> bool {
-    unsafe { scan_run_neon_driver::<true>(source, full_chunks, out_ptr, non_trivia_ptr, state) }
+    unsafe {
+        scan_run_neon_driver::<true>(source, full_chunks, out_pointer, non_trivia_pointer, state)
+    }
 }
 
 #[inline(always)]
@@ -1804,16 +1818,16 @@ pub(super) unsafe fn scan_special_run_aarch64(
 #[inline]
 pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
     unsafe {
-        let len = bytes.len();
-        let bytes_ptr = bytes.as_ptr();
+        let byte_count = bytes.len();
+        let bytes_pointer = bytes.as_ptr();
         let vn = vdupq_n_u8(needle);
         let mut offset = 0usize;
 
-        while offset + 64 <= len {
-            let m0 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset)), vn);
-            let m1 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset + 16)), vn);
-            let m2 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset + 32)), vn);
-            let m3 = vceqq_u8(vld1q_u8(bytes_ptr.add(offset + 48)), vn);
+        while offset + 64 <= byte_count {
+            let m0 = vceqq_u8(vld1q_u8(bytes_pointer.add(offset)), vn);
+            let m1 = vceqq_u8(vld1q_u8(bytes_pointer.add(offset + 16)), vn);
+            let m2 = vceqq_u8(vld1q_u8(bytes_pointer.add(offset + 32)), vn);
+            let m3 = vceqq_u8(vld1q_u8(bytes_pointer.add(offset + 48)), vn);
             let any = vorrq_u8(vorrq_u8(m0, m1), vorrq_u8(m2, m3));
             if vmaxvq_u8(any) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
@@ -1823,8 +1837,8 @@ pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
             offset += 64;
         }
 
-        while offset + 16 <= len {
-            let matched = vceqq_u8(vld1q_u8(bytes_ptr.add(offset)), vn);
+        while offset + 16 <= byte_count {
+            let matched = vceqq_u8(vld1q_u8(bytes_pointer.add(offset)), vn);
             if vmaxvq_u8(matched) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
                 let mask = movemask16(matched, bit_mask);
@@ -1833,7 +1847,7 @@ pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
             offset += 16;
         }
 
-        while offset < len {
+        while offset < byte_count {
             if *bytes.get_unchecked(offset) == needle {
                 return Some(offset);
             }
@@ -1846,17 +1860,17 @@ pub(super) unsafe fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
 #[inline]
 pub(super) unsafe fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Option<usize> {
     unsafe {
-        let len = bytes.len();
-        let bytes_ptr = bytes.as_ptr();
+        let byte_count = bytes.len();
+        let bytes_pointer = bytes.as_ptr();
         let va = vdupq_n_u8(first_byte);
         let vb = vdupq_n_u8(second_byte);
         let mut offset = 0usize;
 
-        while offset + 64 <= len {
-            let v0 = vld1q_u8(bytes_ptr.add(offset));
-            let v1 = vld1q_u8(bytes_ptr.add(offset + 16));
-            let v2 = vld1q_u8(bytes_ptr.add(offset + 32));
-            let v3 = vld1q_u8(bytes_ptr.add(offset + 48));
+        while offset + 64 <= byte_count {
+            let v0 = vld1q_u8(bytes_pointer.add(offset));
+            let v1 = vld1q_u8(bytes_pointer.add(offset + 16));
+            let v2 = vld1q_u8(bytes_pointer.add(offset + 32));
+            let v3 = vld1q_u8(bytes_pointer.add(offset + 48));
             let m0 = vorrq_u8(vceqq_u8(v0, va), vceqq_u8(v0, vb));
             let m1 = vorrq_u8(vceqq_u8(v1, va), vceqq_u8(v1, vb));
             let m2 = vorrq_u8(vceqq_u8(v2, va), vceqq_u8(v2, vb));
@@ -1870,8 +1884,8 @@ pub(super) unsafe fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -
             offset += 64;
         }
 
-        while offset + 16 <= len {
-            let lanes = vld1q_u8(bytes_ptr.add(offset));
+        while offset + 16 <= byte_count {
+            let lanes = vld1q_u8(bytes_pointer.add(offset));
             let matched = vorrq_u8(vceqq_u8(lanes, va), vceqq_u8(lanes, vb));
             if vmaxvq_u8(matched) != 0 {
                 let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
@@ -1881,7 +1895,7 @@ pub(super) unsafe fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -
             offset += 16;
         }
 
-        while offset < len {
+        while offset < byte_count {
             let byte = *bytes.get_unchecked(offset);
             if byte == first_byte || byte == second_byte {
                 return Some(offset);
@@ -1901,16 +1915,16 @@ pub(super) unsafe fn find_byte4(
     bytes: &[u8],
 ) -> Option<usize> {
     unsafe {
-        let len = bytes.len();
-        let bytes_ptr = bytes.as_ptr();
+        let byte_count = bytes.len();
+        let bytes_pointer = bytes.as_ptr();
         let va = vdupq_n_u8(first_byte);
         let vb = vdupq_n_u8(second_byte);
         let vc = vdupq_n_u8(third_byte);
         let vd = vdupq_n_u8(fourth_byte);
         let mut offset = 0usize;
 
-        while offset + 16 <= len {
-            let lanes = vld1q_u8(bytes_ptr.add(offset));
+        while offset + 16 <= byte_count {
+            let lanes = vld1q_u8(bytes_pointer.add(offset));
             let matched = vorrq_u8(
                 vorrq_u8(vceqq_u8(lanes, va), vceqq_u8(lanes, vb)),
                 vorrq_u8(vceqq_u8(lanes, vc), vceqq_u8(lanes, vd)),
@@ -1923,7 +1937,7 @@ pub(super) unsafe fn find_byte4(
             offset += 16;
         }
 
-        while offset < len {
+        while offset < byte_count {
             let byte = *bytes.get_unchecked(offset);
             if byte == first_byte
                 || byte == second_byte

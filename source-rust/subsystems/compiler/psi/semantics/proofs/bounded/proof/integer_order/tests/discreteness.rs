@@ -143,21 +143,21 @@ fn wide_adjacent_bounds_recheck_in_both_directions() {
     let integer = IntegerType::new(IntegerSign::Signed, 257).unwrap();
     let scalar = ScalarType::Integer(integer);
     let id = ValueId::new(1).unwrap();
-    let x = ScalarTerm::value(id, scalar);
+    let variable_term = ScalarTerm::value(id, scalar);
     let context = PropositionContext::from_value_types([(id, scalar)]).unwrap();
     let power = bignum::BigInt::from_u64(1).shl_bits(130);
     for limit in [power.clone(), bignum::BigInt::zero().sub(&power)] {
-        let k = ScalarTerm::integer_literal(integer, limit.clone()).unwrap();
+        let limit_term = ScalarTerm::integer_literal(integer, limit.clone()).unwrap();
         let next =
             ScalarTerm::integer_literal(integer, limit.add(&bignum::BigInt::from_u64(1))).unwrap();
         for (strict, weak) in [
             (
-                Proposition::LessThan(x.clone(), next.clone()),
-                Proposition::LessOrEqual(x.clone(), k.clone()),
+                Proposition::LessThan(variable_term.clone(), next.clone()),
+                Proposition::LessOrEqual(variable_term.clone(), limit_term.clone()),
             ),
             (
-                Proposition::LessThan(k.clone(), x.clone()),
-                Proposition::LessOrEqual(next.clone(), x.clone()),
+                Proposition::LessThan(limit_term.clone(), variable_term.clone()),
+                Proposition::LessOrEqual(next.clone(), variable_term.clone()),
             ),
         ] {
             for (premise, goal) in [(&strict, &weak), (&weak, &strict)] {

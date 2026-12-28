@@ -898,22 +898,22 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
     let mut second_root = body.contract.structural_parameters[0].clone();
     second_root.place = PlaceId::new(3).unwrap();
     second_root.position = 1;
-    let mut second_param = body.blocks[1].structural_parameters[0].clone();
-    second_param.place = PlaceId::new(4).unwrap();
-    second_param.position = 1;
+    let mut second_parameter = body.blocks[1].structural_parameters[0].clone();
+    second_parameter.place = PlaceId::new(4).unwrap();
+    second_parameter.position = 1;
     let first_root = body.contract.structural_parameters[0].clone();
-    let first_param = body.blocks[1].structural_parameters[0].clone();
+    let first_parameter = body.blocks[1].structural_parameters[0].clone();
     let unrelated = PlaceId::new(5).unwrap();
     body.contract
         .structural_parameters
         .push(second_root.clone());
     body.blocks[1]
         .structural_parameters
-        .push(second_param.clone());
+        .push(second_parameter.clone());
     for (block, extra) in body
         .blocks
         .iter_mut()
-        .zip([second_root.place, second_param.place])
+        .zip([second_root.place, second_parameter.place])
     {
         jump_term_mut(&mut block.terminator)
             .0
@@ -936,7 +936,7 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
     assert_eq!(forwarded(&module, &function).len(), 1);
 
     // Cross-slot aliasing of slot 0's root or header parameter must fail closed.
-    for (block_index, aliased) in [(0, first_root.place), (1, first_param.place)] {
+    for (block_index, aliased) in [(0, first_root.place), (1, first_parameter.place)] {
         let mut changed = module.clone();
         jump_term_mut(&mut changed.machines[0].blocks[block_index].terminator).0[1].place = aliased;
         assert!(forwarded(&changed, &function).is_empty());
@@ -951,7 +951,7 @@ fn check_multi_parameter_header(mut module: TerminalModule, function: LegalizedS
     assert_eq!(forwarded(&retired_other, &function).len(), 1);
     for forbidden in [
         TerminalAffineCleanupAction::DiscardRoot(unrelated),
-        TerminalAffineCleanupAction::RetireHome(first_param.place),
+        TerminalAffineCleanupAction::RetireHome(first_parameter.place),
         TerminalAffineCleanupAction::RetireHome(first_root.place),
     ] {
         let mut changed = module.clone();

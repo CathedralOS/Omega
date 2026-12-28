@@ -151,17 +151,18 @@ machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> DecodeU64 {
-    let first_value: DecodeU32 = read_u32_le(buffer, offset);
-    let outcome: DecodeU64 = match first_value.code == OK {
-        false -> DecodeU64 { code: first_value.code, value: 0u64, offset: offset },
+    let u32_le_decoding: DecodeU32 = read_u32_le(buffer, offset);
+    let outcome: DecodeU64 = match u32_le_decoding.code == OK {
+        false -> DecodeU64 { code: u32_le_decoding.code, value: 0u64, offset: offset },
         true -> {
-            let second_value: DecodeU32 = read_u32_le(buffer, first_value.offset);
-            match second_value.code == OK {
-                false -> DecodeU64 { code: second_value.code, value: 0u64, offset: offset },
-                true -> DecodeU64 {
+            let u32_le_decoding_2: DecodeU32 = read_u32_le(buffer, u32_le_decoding.offset);
+            match u32_le_decoding_2.code == OK {
+                false -> DecodeU64 { code: u32_le_decoding_2.code, value: 0u64, offset: offset },
+                true ->
+                    DecodeU64 {
                         code: OK,
-                        value: (first_value.value as u64) | ((second_value.value as u64) << 32u64),
-                        offset: second_value.offset
+                        value: (u32_le_decoding.value as u64) | ((u32_le_decoding_2.value as u64) << 32u64),
+                        offset: u32_le_decoding_2.offset
                     }
             }
         }
@@ -264,7 +265,7 @@ public machine validate_encodable_shape(
 public machine decode_declaration_header(
     buffer: @[u8],
     offset: u64,
-    out: @mutable DeclarationHeader
+    output: @mutable DeclarationHeader
 ) -> u32 {
     mutable cursor: WireCursor = WireCursor { code: OK, offset: offset };
     let quotient: u64 = match flag(buffer, @mutable cursor) {
@@ -314,21 +315,21 @@ public machine decode_declaration_header(
                     let shape: ShapeHeaderDecoded = decode_shape_header(buffer, cursor.offset);
                     match shape.code == OK {
                         true -> {
-                            out.quotient_carrier = quotient;
-                            out.type_id = type_id;
-                            out.identity = identity;
-                            out.declaration_identity = declaration;
-                            out.owns_linear_claim = linear;
-                            out.no_code_affine_cleanup = affine;
-                            out.descriptor_cleanup = descriptor;
-                            out.has_erased_lifetimes = erased;
-                            out.multiplicity = multiplicity;
-                            out.has_nominal_cleanup = has_cleanup;
-                            out.cleanup_declaration = cleanup_declaration;
-                            out.cleanup_machine = cleanup_machine;
-                            out.authorized_consumers_offset = consumers_offset;
-                            out.authorized_consumer_count = consumer_count;
-                            out.shape = shape;
+                            output.quotient_carrier = quotient;
+                            output.type_id = type_id;
+                            output.identity = identity;
+                            output.declaration_identity = declaration;
+                            output.owns_linear_claim = linear;
+                            output.no_code_affine_cleanup = affine;
+                            output.descriptor_cleanup = descriptor;
+                            output.has_erased_lifetimes = erased;
+                            output.multiplicity = multiplicity;
+                            output.has_nominal_cleanup = has_cleanup;
+                            output.cleanup_declaration = cleanup_declaration;
+                            output.cleanup_machine = cleanup_machine;
+                            output.authorized_consumers_offset = consumers_offset;
+                            output.authorized_consumer_count = consumer_count;
+                            output.shape = shape;
                         },
                         false -> {}
                     };
@@ -620,16 +621,16 @@ public machine decode_authored_field_storage(
 machine read_storage(
     reader: @mutable |wire|::WireReader,
     buffer: @[u8],
-    out: @mutable FieldStorageDecoded
+    output: @mutable FieldStorageDecoded
 ) -> u8 {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, buffer);
-    out.tag = tag.value;
+    output.tag = tag.value;
     transition {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
-        tag.value == FIELD_STORAGE_FRAGMENTED -> read_fragments(reader, buffer, out),
+        tag.value == FIELD_STORAGE_FRAGMENTED -> read_fragments(reader, buffer, output),
         tag.value > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> read_offset_storage(reader, buffer, tag.value, out)
+        _ -> read_offset_storage(reader, buffer, tag.value, output)
     }
 }
 
@@ -637,22 +638,22 @@ machine read_offset_storage(
     reader: @mutable |wire|::WireReader,
     buffer: @[u8],
     tag: u8,
-    out: @mutable FieldStorageDecoded
+    output: @mutable FieldStorageDecoded
 ) -> u8 {
     let at: |wire|::ReadU64Result = |wire|::read_u64(reader, buffer);
-    out.byte_offset = at.value;
+    output.byte_offset = at.value;
     let outcome: u8 = match {
         at.status != |codec|::CODEC_OK -> at.status,
         tag == FIELD_STORAGE_SCALAR_STORED -> {
             let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buffer);
-            out.stored_scalar = scalar.value;
+            output.stored_scalar = scalar.value;
             scalar.status
         },
         _ -> {
             match tag == FIELD_STORAGE_REPEATED {
                 true -> {
                     let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buffer);
-                    out.element_stride = stride.value;
+                    output.element_stride = stride.value;
                     stride.status
                 },
                 false -> |codec|::CODEC_OK
@@ -665,13 +666,13 @@ machine read_offset_storage(
 machine read_fragments(
     reader: @mutable |wire|::WireReader,
     buffer: @[u8],
-    out: @mutable FieldStorageDecoded
+    output: @mutable FieldStorageDecoded
 ) -> u8 {
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, buffer);
     let outcome: u8 = match count.status == |codec|::CODEC_OK && count.value != 0 {
         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         true -> {
-            out.fragment_count = count.value as u64;
+            output.fragment_count = count.value as u64;
             take_recipe(reader, buffer, (count.value as u64) * 40)
         }
     };
@@ -744,7 +745,7 @@ public machine encode_declaration_header_with_consumers(
         !header.has_nominal_cleanup && (header.cleanup_machine != 0u64 || authorized_consumers.length != 0u64) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let start_offset: u64 = writer.offset;
-            let s0: u8 = match header.quotient_carrier == 0u64 {
+            let byte_0_write_status: u8 = match header.quotient_carrier == 0u64 {
                 true -> |wire|::write_u8(writer, bytes, 0u8),
                 false -> {
                     let q0: u8 = |wire|::write_u8(writer, bytes, 1u8);
@@ -754,56 +755,56 @@ public machine encode_declaration_header_with_consumers(
                     }
                 }
             };
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let type_id_write_status: u8 = match byte_0_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(writer, bytes, header.type_id),
-                false -> s0
+                false -> byte_0_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let identity_write_status: u8 = match type_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, bytes, header.identity),
-                false -> s1
+                false -> type_id_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let declaration_identity_write_status: u8 = match identity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, bytes, header.declaration_identity),
-                false -> s2
+                false -> identity_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let owns_linear_claim_write_status: u8 = match declaration_identity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, bytes, header.owns_linear_claim),
-                false -> s3
+                false -> declaration_identity_write_status
             };
-            let s5: u8 = match s4 == |codec|::CODEC_OK {
+            let no_code_affine_cleanup_write_status: u8 = match owns_linear_claim_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, bytes, header.no_code_affine_cleanup),
-                false -> s4
+                false -> owns_linear_claim_write_status
             };
-            let s6: u8 = match s5 == |codec|::CODEC_OK {
+            let descriptor_cleanup_write_status: u8 = match no_code_affine_cleanup_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, bytes, header.descriptor_cleanup),
-                false -> s5
+                false -> no_code_affine_cleanup_write_status
             };
-            let s7: u8 = match s6 == |codec|::CODEC_OK {
+            let has_erased_lifetimes_write_status: u8 = match descriptor_cleanup_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, bytes, header.has_erased_lifetimes),
-                false -> s6
+                false -> descriptor_cleanup_write_status
             };
-            let s8: u8 = match s7 == |codec|::CODEC_OK {
+            let multiplicity_write_status: u8 = match has_erased_lifetimes_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(writer, bytes, header.multiplicity),
-                false -> s7
+                false -> has_erased_lifetimes_write_status
             };
-            let status: u8 = match s8 == |codec|::CODEC_OK {
-                false -> s8,
+            let status: u8 = match multiplicity_write_status == |codec|::CODEC_OK {
+                false -> multiplicity_write_status,
                 true ->
                     match !header.has_nominal_cleanup {
                         true -> |wire|::write_u8(writer, bytes, 0u8),
                         false -> {
                             let c0: u8 = |wire|::write_u8(writer, bytes, 1u8);
-                            let c1: u8 = match c0 == |codec|::CODEC_OK {
+                            let cleanup_declaration_write_status: u8 = match c0 == |codec|::CODEC_OK {
                                 true -> |wire|::write_u32(writer, bytes, header.cleanup_declaration),
                                 false -> c0
                             };
-                            let c2: u8 = match c1 == |codec|::CODEC_OK {
+                            let cleanup_machine_write_status: u8 = match cleanup_declaration_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_optional_id(writer, bytes, header.cleanup_machine != 0u64, header.cleanup_machine),
-                                false -> c1
+                                false -> cleanup_declaration_write_status
                             };
-                            match c2 == |codec|::CODEC_OK {
+                            match cleanup_machine_write_status == |codec|::CODEC_OK {
                                 true -> |wire|::write_ids(writer, bytes, authorized_consumers),
-                                false -> c2
+                                false -> cleanup_machine_write_status
                             }
                         }
                     }
@@ -847,18 +848,18 @@ public machine encode_case_header(
     let outcome: u8 = match {
         case_id == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         _ -> {
-            let s0: u8 = |wire|::write_u32(writer, bytes, declaration_identity);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let declaration_identity_write_status: u8 = |wire|::write_u32(writer, bytes, declaration_identity);
+            let case_id_write_status: u8 = match declaration_identity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(writer, bytes, case_id),
-                false -> s0
+                false -> declaration_identity_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let identity_write_status: u8 = match case_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, bytes, identity),
-                false -> s1
+                false -> case_id_write_status
             };
-            match s2 == |codec|::CODEC_OK {
+            match identity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_len(writer, bytes, field_count),
-                false -> s2
+                false -> identity_write_status
             }
         }
     };
@@ -872,18 +873,18 @@ public machine encode_fixed_array_literal_shape(
     element_type_id: u64,
     literal_length: u64
 ) -> u8 {
-    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIXED_ARRAY);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let tag_fixed_array_write_status: u8 = |wire|::write_u8(writer, bytes, TAG_FIXED_ARRAY);
+    let element_type_id_write_status: u8 = match tag_fixed_array_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_id(writer, bytes, element_type_id),
-        false -> s0
+        false -> tag_fixed_array_write_status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let extent_literal_write_status: u8 = match element_type_id_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u8(writer, bytes, EXTENT_LITERAL),
-        false -> s1
+        false -> element_type_id_write_status
     };
-    transition s2 == |codec|::CODEC_OK {
+    transition extent_literal_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u64(writer, bytes, literal_length),
-        false -> s2
+        false -> extent_literal_write_status
     }
 }
 
@@ -893,10 +894,10 @@ public machine encode_primitive_scalar_shape(
     bytes: @mutable [u8],
     scalar: |places|::ScalarTypeWire
 ) -> u8 {
-    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_PRIMITIVE_SCALAR);
-    transition s0 == |codec|::CODEC_OK {
+    let tag_primitive_scalar_write_status: u8 = |wire|::write_u8(writer, bytes, TAG_PRIMITIVE_SCALAR);
+    transition tag_primitive_scalar_write_status == |codec|::CODEC_OK {
         true -> |places|::encode_scalar_type_wire(writer, bytes, scalar),
-        false -> s0
+        false -> tag_primitive_scalar_write_status
     }
 }
 
@@ -910,14 +911,14 @@ public machine encode_reference_shape(
     let outcome: u8 = match {
         access_tag < 2u8 || access_tag > 4u8 -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
-            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_REFERENCE);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let tag_reference_write_status: u8 = |wire|::write_u8(writer, bytes, TAG_REFERENCE);
+            let referent_type_id_write_status: u8 = match tag_reference_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(writer, bytes, referent_type_id),
-                false -> s0
+                false -> tag_reference_write_status
             };
-            match s1 == |codec|::CODEC_OK {
+            match referent_type_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u8(writer, bytes, access_tag),
-                false -> s1
+                false -> referent_type_id_write_status
             }
         }
     };
@@ -935,18 +936,18 @@ public machine encode_element_view_shape(
     let outcome: u8 = match {
         has_access && (access_tag < 2u8 || access_tag > 4u8) -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
-            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_ELEMENT_VIEW);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let tag_element_view_write_status: u8 = |wire|::write_u8(writer, bytes, TAG_ELEMENT_VIEW);
+            let element_type_id_write_status: u8 = match tag_element_view_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_id(writer, bytes, element_type_id),
-                false -> s0
+                false -> tag_element_view_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let has_access_write_status: u8 = match element_type_id_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, bytes, has_access),
-                false -> s1
+                false -> element_type_id_write_status
             };
-            match s2 == |codec|::CODEC_OK && has_access {
+            match has_access_write_status == |codec|::CODEC_OK && has_access {
                 true -> |wire|::write_u8(writer, bytes, access_tag),
-                false -> s2
+                false -> has_access_write_status
             }
         }
     };
@@ -962,10 +963,10 @@ public machine encode_borrowing_opaque_shape(
     let outcome: u8 = match {
         lifetime_count == 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_BORROWING_OPAQUE);
-            match s0 == |codec|::CODEC_OK {
+            let tag_borrowing_opaque_write_status: u8 = |wire|::write_u8(writer, bytes, TAG_BORROWING_OPAQUE);
+            match tag_borrowing_opaque_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, bytes, lifetime_count),
-                false -> s0
+                false -> tag_borrowing_opaque_write_status
             }
         }
     };

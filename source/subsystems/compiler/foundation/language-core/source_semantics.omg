@@ -810,23 +810,23 @@ public machine is_rooted_at(
 public machine write_place_label(
     root: @[u8],
     field: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> u64
     reaches none
 {
-    let outcome: u64 = match root.length >= out.length {
+    let outcome: u64 = match root.length >= output_bytes.length {
         true -> 0u64,
         false -> {
             let prefix: u64 = root.length + 1u64;
-            let avail: u64 = out.length - prefix;
+            let avail: u64 = output_bytes.length - prefix;
             match field.length > avail {
                 true -> 0u64,
                 false -> {
-                    _ = |slice_ops|::copy_bytes_range(root, out, 0u64, 0u64, root.length);
-                    out[root.length] = PLACE_MEMBER_SEPARATOR;
-                    _ = |slice_ops|::copy_bytes_range(field, out, 0u64, prefix, field.length);
+                    _ = |slice_ops|::copy_bytes_range(root, output_bytes, 0u64, 0u64, root.length);
+                    output_bytes[root.length] = PLACE_MEMBER_SEPARATOR;
+                    _ = |slice_ops|::copy_bytes_range(field, output_bytes, 0u64, prefix, field.length);
                     let unused: u64 = avail - field.length;
-                    out.length - unused
+                    output_bytes.length - unused
                 }
             }
         }

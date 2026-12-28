@@ -434,15 +434,15 @@ public machine encode_boundary_machine_with_scalar_requires(
     published_synchronous_entries: @[u64]
 ) -> u8 {
     let start_offset: u64 = writer.offset;
-    let s0: u8 = match declaration.present && parameter_types.length != parameter_order.length {
+    let parameter_types_write_status: u8 = match declaration.present && parameter_types.length != parameter_order.length {
         true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         false -> encode_boundary_header(writer, buffer, header, declaration, parameter_types)
     };
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let boundary_signature_write_status: u8 = match parameter_types_write_status == |codec|::CODEC_OK {
         true -> encode_boundary_signature(writer, buffer, parameter_order, scalar_parameters, structural_parameters, header.result),
-        false -> s0
+        false -> parameter_types_write_status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let published_synchronous_entries_write_status: u8 = match boundary_signature_write_status == |codec|::CODEC_OK {
         true ->
             encode_boundary_contracts_and_reach(
                 writer,
@@ -454,13 +454,13 @@ public machine encode_boundary_machine_with_scalar_requires(
                 published_service_ceiling,
                 published_synchronous_entries
             ),
-        false -> s1
+        false -> boundary_signature_write_status
     };
-    let outcome: u8 = match s2 == |codec|::CODEC_OK {
+    let outcome: u8 = match published_synchronous_entries_write_status == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
-            s2
+            published_synchronous_entries_write_status
         }
     };
     outcome
@@ -527,26 +527,26 @@ machine encode_boundary_header(
         header.requirement_kind > |cat_root|::BOUNDARY_REQUIREMENT_OPERATOR -> |codec|::CODEC_ERR_INVALID_TAG,
         header.completion > |cat_root|::BOUNDARY_COMPLETION_PROCESS_EXIT -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
-            let s0: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
+            let boundary_id_write_status: u8 = |wire|::write_id(writer, buffer, header.boundary_id);
+            let parameter_types_write_status: u8 = match boundary_id_write_status == |codec|::CODEC_OK {
                 true -> encode_boundary_declaration(writer, buffer, header, declaration, parameter_types),
-                false -> s0
+                false -> boundary_id_write_status
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let bool_write_status: u8 = match parameter_types_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_bool(writer, buffer, false),
-                false -> s1
+                false -> parameter_types_write_status
             };
-            let s3: u8 = match s2 == |codec|::CODEC_OK {
+            let identity_write_status: u8 = match bool_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, buffer, header.identity),
-                false -> s2
+                false -> bool_write_status
             };
-            let s4: u8 = match s3 == |codec|::CODEC_OK {
+            let owner_write_status: u8 = match identity_write_status == |codec|::CODEC_OK {
                 true -> |wire|::write_u32(writer, buffer, header.owner),
-                false -> s3
+                false -> identity_write_status
             };
-            match s4 == |codec|::CODEC_OK {
+            match owner_write_status == |codec|::CODEC_OK {
                 true -> encode_boundary_header_tail(writer, buffer, header),
-                false -> s4
+                false -> owner_write_status
             }
         }
     };
@@ -558,22 +558,22 @@ machine encode_boundary_header_tail(
     buffer: @mutable [u8],
     header: @|cat_root|::BoundaryMachineMinimalWire
 ) -> u8 {
-    let s0: u8 = |wire|::write_u8(writer, buffer, header.role);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let role_write_status: u8 = |wire|::write_u8(writer, buffer, header.role);
+    let requirement_kind_write_status: u8 = match role_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u8(writer, buffer, header.requirement_kind),
-        false -> s0
+        false -> role_write_status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let completion_write_status: u8 = match requirement_kind_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u8(writer, buffer, header.completion),
-        false -> s1
+        false -> requirement_kind_write_status
     };
-    let s3: u8 = match s2 == |codec|::CODEC_OK {
+    let unconditional_termination_write_status: u8 = match completion_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_bool(writer, buffer, header.unconditional_termination),
-        false -> s2
+        false -> completion_write_status
     };
-    transition s3 == |codec|::CODEC_OK {
+    transition unconditional_termination_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_optional_id(writer, buffer, header.has_attachment, header.attachment),
-        false -> s3
+        false -> unconditional_termination_write_status
     }
 }
 
@@ -585,30 +585,30 @@ machine encode_boundary_signature(
     structural_parameters: @[|cat_root|::BoundaryStructuralParamWire],
     result: |cat_root|::BoundaryCallResultWire
 ) -> u8 {
-    let s0: u8 = write_parameter_kinds(writer, buffer, parameter_order);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let parameter_order_write_status: u8 = write_parameter_kinds(writer, buffer, parameter_order);
+    let scalar_parameters_write_status: u8 = match parameter_order_write_status == |codec|::CODEC_OK {
         true -> write_scalar_type_list(writer, buffer, scalar_parameters),
-        false -> s0
+        false -> parameter_order_write_status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let u32_write_status: u8 = match scalar_parameters_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u32(writer, buffer, 0u32),
-        false -> s1
+        false -> scalar_parameters_write_status
     };
-    let s3: u8 = match s2 == |codec|::CODEC_OK {
+    let boundary_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
         true -> write_structural_param_list(writer, buffer, structural_parameters, |cat_root|::ParameterRecord::Boundary),
-        false -> s2
+        false -> u32_write_status
     };
-    let s4: u8 = match s3 == |codec|::CODEC_OK {
+    let call_result_wire_write_status: u8 = match boundary_write_status == |codec|::CODEC_OK {
         true -> write_call_result_wire(writer, buffer, result),
-        false -> s3
+        false -> boundary_write_status
     };
-    let s5: u8 = match s4 == |codec|::CODEC_OK {
+    let u32_write_status_2: u8 = match call_result_wire_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_u32(writer, buffer, 0u32),
-        false -> s4
+        false -> call_result_wire_write_status
     };
-    transition s5 == |codec|::CODEC_OK {
+    transition u32_write_status_2 == |codec|::CODEC_OK {
         true -> |wire|::write_bool(writer, buffer, false),
-        false -> s5
+        false -> u32_write_status_2
     }
 }
 
@@ -622,8 +622,8 @@ machine encode_boundary_contracts_and_reach(
     published_service_ceiling: @[u64],
     published_synchronous_entries: @[u64]
 ) -> u8 {
-    let s0: u8 = write_domain_req_list(writer, buffer, requires);
-    let s1: u8 = match s0 == |codec|::CODEC_OK {
+    let requires_write_status: u8 = write_domain_req_list(writer, buffer, requires);
+    let zero_u32_count_write_status: u8 = match requires_write_status == |codec|::CODEC_OK {
         true ->
             match scalar_requires_bytes.length == 0 {
                 true -> write_zero_u32_count(writer, buffer, 9u64),
@@ -639,27 +639,27 @@ machine encode_boundary_contracts_and_reach(
                     }
                 }
             },
-        false -> s0
+        false -> requires_write_status
     };
-    let s2: u8 = match s1 == |codec|::CODEC_OK {
+    let fixed_service_reach_write_status: u8 = match zero_u32_count_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, fixed_service_reach),
-        false -> s1
+        false -> zero_u32_count_write_status
     };
-    let s3: u8 = match s2 == |codec|::CODEC_OK {
+    let service_reach_is_installation_bound_write_status: u8 = match fixed_service_reach_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_bool(writer, buffer, header.service_reach_is_installation_bound),
-        false -> s2
+        false -> fixed_service_reach_write_status
     };
-    let s4: u8 = match s3 == |codec|::CODEC_OK {
+    let owning_service_write_status: u8 = match service_reach_is_installation_bound_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_optional_id(writer, buffer, header.has_owning_service, header.owning_service),
-        false -> s3
+        false -> service_reach_is_installation_bound_write_status
     };
-    let s5: u8 = match s4 == |codec|::CODEC_OK {
+    let published_service_ceiling_write_status: u8 = match owning_service_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, published_service_ceiling),
-        false -> s4
+        false -> owning_service_write_status
     };
-    transition s5 == |codec|::CODEC_OK {
+    transition published_service_ceiling_write_status == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, published_synchronous_entries),
-        false -> s5
+        false -> published_service_ceiling_write_status
     }
 }
 
@@ -673,10 +673,10 @@ machine write_zero_u32_count(
     let outcome: u8 = match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let st: u8 = |wire|::write_u32(writer, buffer, 0u32);
-            match st == |codec|::CODEC_OK {
+            let u32_write_status: u8 = |wire|::write_u32(writer, buffer, 0u32);
+            match u32_write_status == |codec|::CODEC_OK {
                 true -> write_zero_u32_count(writer, buffer, remaining - 1u64),
-                false -> st
+                false -> u32_write_status
             }
         }
     };
@@ -688,10 +688,10 @@ machine write_parameter_kinds(
     buffer: @mutable [u8],
     kinds: @[u8]
 ) -> u8 {
-    let s0: u8 = |wire|::write_len(writer, buffer, kinds.length);
-    transition s0 == |codec|::CODEC_OK {
+    let kinds_length_write_status: u8 = |wire|::write_len(writer, buffer, kinds.length);
+    transition kinds_length_write_status == |codec|::CODEC_OK {
         true -> loop_kinds(writer, buffer, kinds, 0u64),
-        false -> s0
+        false -> kinds_length_write_status
     }
 
     machine loop_kinds(
@@ -707,10 +707,10 @@ machine write_parameter_kinds(
             index == kinds.length -> |codec|::CODEC_OK,
             kinds[index] > |cat_root|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
             _ -> {
-                let st: u8 = |wire|::write_u8(writer, buffer, kinds[index]);
-                match st == |codec|::CODEC_OK {
+                let kinds_write_status: u8 = |wire|::write_u8(writer, buffer, kinds[index]);
+                match kinds_write_status == |codec|::CODEC_OK {
                     true -> loop_kinds(writer, buffer, kinds, index + 1u64),
-                    false -> st
+                    false -> kinds_write_status
                 }
             }
         };
@@ -723,10 +723,10 @@ machine write_scalar_type_list(
     buffer: @mutable [u8],
     scalars: @[|places|::ScalarTypeWire]
 ) -> u8 {
-    let s0: u8 = |wire|::write_len(writer, buffer, scalars.length);
-    transition s0 == |codec|::CODEC_OK {
+    let scalars_length_write_status: u8 = |wire|::write_len(writer, buffer, scalars.length);
+    transition scalars_length_write_status == |codec|::CODEC_OK {
         true -> loop_scalars(writer, buffer, scalars, 0u64),
-        false -> s0
+        false -> scalars_length_write_status
     }
 
     machine loop_scalars(
@@ -741,10 +741,10 @@ machine write_scalar_type_list(
         let outcome: u8 = match index == scalars.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let st: u8 = |places|::encode_scalar_type_wire(writer, buffer, scalars[index]);
-                match st == |codec|::CODEC_OK {
+                let scalars_write_status: u8 = |places|::encode_scalar_type_wire(writer, buffer, scalars[index]);
+                match scalars_write_status == |codec|::CODEC_OK {
                     true -> loop_scalars(writer, buffer, scalars, index + 1u64),
-                    false -> st
+                    false -> scalars_write_status
                 }
             }
         };
@@ -777,10 +777,10 @@ public machine write_structural_param_list(
         let outcome: u8 = match index == params.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let st: u8 = write_one_structural_param(writer, buffer, params[index], record, index);
-                match st == |codec|::CODEC_OK {
+                let one_structural_parameter_write_status: u8 = write_one_structural_param(writer, buffer, params[index], record, index);
+                match one_structural_parameter_write_status == |codec|::CODEC_OK {
                     true -> loop_params(writer, buffer, params, record, index + 1u64),
-                    false -> st
+                    false -> one_structural_parameter_write_status
                 }
             }
         };
@@ -803,23 +803,23 @@ public machine write_structural_param_list(
                     |cat_root|::ParameterRecord::Boundary -> |wire|::write_id(writer, buffer, param.place_id),
                     |cat_root|::ParameterRecord::Provider -> |codec|::CODEC_OK
                 };
-                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                let parameter_position_write_status: u8 = match s0 == |codec|::CODEC_OK {
                     true -> |wire|::write_u32(writer, buffer, param.position),
                     false -> s0
                 };
-                let s2: u8 = match s1 == |codec|::CODEC_OK {
+                let structural_type_write_status: u8 = match parameter_position_write_status == |codec|::CODEC_OK {
                     true -> |wire|::write_id(writer, buffer, param.structural_type),
-                    false -> s1
+                    false -> parameter_position_write_status
                 };
-                let s3: u8 = match s2 == |codec|::CODEC_OK {
+                let multiplicity_write_status: u8 = match structural_type_write_status == |codec|::CODEC_OK {
                     true -> |wire|::write_u8(writer, buffer, param.multiplicity),
-                    false -> s2
+                    false -> structural_type_write_status
                 };
-                let s4: u8 = match s3 == |codec|::CODEC_OK {
+                let access_write_status: u8 = match multiplicity_write_status == |codec|::CODEC_OK {
                     true -> |wire|::write_u8(writer, buffer, param.access),
-                    false -> s3
+                    false -> multiplicity_write_status
                 };
-                match s4 == |codec|::CODEC_OK {
+                match access_write_status == |codec|::CODEC_OK {
                     true ->
                         write_zero_u32_count(
                             writer,
@@ -829,7 +829,7 @@ public machine write_structural_param_list(
                                 |cat_root|::ParameterRecord::Provider -> 2u64
                             }
                         ),
-                    false -> s4
+                    false -> access_write_status
                 }
             }
         };
@@ -864,13 +864,13 @@ machine write_call_result_wire(
                         true -> |wire|::write_id(writer, buffer, result.structural_type),
                         false -> s0
                     };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                    let multiplicity_write_status: u8 = match s1 == |codec|::CODEC_OK {
                         true -> |wire|::write_u8(writer, buffer, result.multiplicity),
                         false -> s1
                     };
-                    match s2 == |codec|::CODEC_OK {
+                    match multiplicity_write_status == |codec|::CODEC_OK {
                         true -> write_zero_u32_count(writer, buffer, 2u64),
-                        false -> s2
+                        false -> multiplicity_write_status
                     }
                 }
             }
@@ -905,19 +905,19 @@ public machine write_domain_req_list(
         let outcome: u8 = match index == requires.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let req: |cat_root|::BoundaryDomainReqWire = requires [index];
-                let s0: u8 = |wire|::write_u32(writer, buffer, req.argument_index);
-                let s1: u8 = match s0 == |codec|::CODEC_OK {
+                let domain_requirement: |cat_root|::BoundaryDomainReqWire = requires [index];
+                let s0: u8 = |wire|::write_u32(writer, buffer, domain_requirement.argument_index);
+                let u32_write_status: u8 = match s0 == |codec|::CODEC_OK {
                     true -> |wire|::write_u32(writer, buffer, 0u32),
                     false -> s0
                 };
-                let s2: u8 = match s1 == |codec|::CODEC_OK {
-                    true -> |wire|::write_id(writer, buffer, req.domain),
-                    false -> s1
+                let domain_write_status: u8 = match u32_write_status == |codec|::CODEC_OK {
+                    true -> |wire|::write_id(writer, buffer, domain_requirement.domain),
+                    false -> u32_write_status
                 };
-                match s2 == |codec|::CODEC_OK {
+                match domain_write_status == |codec|::CODEC_OK {
                     true -> loop_reqs(writer, buffer, requires, index + 1u64),
-                    false -> s2
+                    false -> domain_write_status
                 }
             }
         };

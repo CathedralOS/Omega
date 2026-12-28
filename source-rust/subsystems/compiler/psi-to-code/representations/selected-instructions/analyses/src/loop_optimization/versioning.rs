@@ -225,9 +225,9 @@ mod tests {
             clobbers: Default::default(),
             provenance: empty_prov(),
         };
-        let op = |idx, reg, access| SelectedOperand {
-            operand: idx,
-            virtual_register: VirtualRegisterId(reg),
+        let make_operand = |operand_index, register, access| SelectedOperand {
+            operand: operand_index,
+            virtual_register: VirtualRegisterId(register),
             access,
             class: RegisterClassId(0),
             fixed_view: None,
@@ -288,13 +288,13 @@ mod tests {
                         SelectedInstructionKind::RegisterAccess {
                             operation: RegisterOperation::CpuFeatureProbe(avx2),
                         },
-                        vec![op(0, 0, RegisterOperandAccess::Def)].into(),
+                        vec![make_operand(0, 0, RegisterOperandAccess::Def)].into(),
                     )],
                     terminator: SelectedTerminator::ConditionalBranch {
                         instruction: inst(
                             1,
                             SelectedInstructionKind::BranchIfNonZeroI64,
-                            vec![op(0, 0, RegisterOperandAccess::Use)].into(),
+                            vec![make_operand(0, 0, RegisterOperandAccess::Use)].into(),
                         ),
                         when_nonzero: succ(1),
                         when_zero: succ(2),

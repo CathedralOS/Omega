@@ -304,13 +304,13 @@ pub(crate) fn settle_empty_releases<'execution>(
                         ),
                     ]);
                 }
-                let valid_param = matches!(
+                let valid_parameter = matches!(
                     boundary.scalar_parameters.as_slice(),
                     [semantic_vocabulary::ScalarType::Integer(integer)]
                         if integer.bits() == Some(8)
                             && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
                 );
-                if !valid_param
+                if !valid_parameter
                     || !boundary.structural_parameters.is_empty()
                     || !matches!(boundary.result, terminal_psi::BoundaryMachineResult::Unit)
                 {

@@ -8,7 +8,7 @@ impl<'input> SideTableTyper<'input> {
         trait_sym: u32,
         callee_name: &str,
         argument_handles: &[ExpressionHandle],
-        receiver_type_args: &[TypeId],
+        receiver_type_arguments: &[TypeId],
     ) -> Option<(
         typed_trees::side_table::TraitMethodId,
         TypeId,
@@ -49,12 +49,12 @@ impl<'input> SideTableTyper<'input> {
         if same_arity.len() <= 1 {
             return same_arity.into_iter().next();
         }
-        let arg_types: Vec<Option<TypeId>> = argument_handles
+        let argument_types: Vec<Option<TypeId>> = argument_handles
             .iter()
             .map(|&arg| self.type_expression(arg, None))
             .collect();
-        let bindings = if !receiver_type_args.is_empty() {
-            let raw_args: Vec<u32> = receiver_type_args.iter().map(|ty| ty.raw()).collect();
+        let bindings = if !receiver_type_arguments.is_empty() {
+            let raw_args: Vec<u32> = receiver_type_arguments.iter().map(|ty| ty.raw()).collect();
             generic_bindings_for_owner(&self.generic_params, trait_sym, &raw_args)
         } else {
             Vec::new()
@@ -69,29 +69,32 @@ impl<'input> SideTableTyper<'input> {
             let Some(row) = self.typed.type_pool.row(sig) else {
                 continue;
             };
-            let params = self
+            let parameters = self
                 .typed
                 .type_pool
                 .arguments_slice(row.data_first, row.data_second)
                 .to_vec();
-            let matches = params.iter().zip(arg_types.iter()).all(|(&p_raw, &a_opt)| {
-                let Some(formal) = TypeId::new(p_raw) else {
-                    return false;
-                };
-                let Some(actual) = a_opt else {
-                    return false;
-                };
-                if self.typed.type_pool.row(formal).is_some_and(|r| {
-                    r.kind == TypeKind::GenericParam
-                        && (r.data_first == cand.3
-                            || self
-                                .generic_params
-                                .is_owner_param_symbol(cand.3, r.data_first))
-                }) {
-                    return true;
-                }
-                self.overload_argument_compatible(formal, actual, 0)
-            });
+            let matches = parameters
+                .iter()
+                .zip(argument_types.iter())
+                .all(|(&p_raw, &a_opt)| {
+                    let Some(formal) = TypeId::new(p_raw) else {
+                        return false;
+                    };
+                    let Some(actual) = a_opt else {
+                        return false;
+                    };
+                    if self.typed.type_pool.row(formal).is_some_and(|r| {
+                        r.kind == TypeKind::GenericParam
+                            && (r.data_first == cand.3
+                                || self
+                                    .generic_params
+                                    .is_owner_param_symbol(cand.3, r.data_first))
+                    }) {
+                        return true;
+                    }
+                    self.overload_argument_compatible(formal, actual, 0)
+                });
             if matches {
                 compatible.push(cand);
             }

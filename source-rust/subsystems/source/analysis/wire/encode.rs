@@ -11,11 +11,15 @@ fn index(value: usize) -> Result<u32, WireError> {
     u32::try_from(value).map_err(|_| WireError::LengthOverflow)
 }
 
-fn reference<Row: Ord>(out: &mut Vec<u8>, table: &[Row], row: Row) -> Result<(), WireError> {
+fn reference<Row: Ord>(
+    output_bytes: &mut Vec<u8>,
+    table: &[Row],
+    row: Row,
+) -> Result<(), WireError> {
     let ordinal = table
         .binary_search(&row)
         .map_err(|_| WireError::InvalidReference)?;
-    write_u32(out, index(ordinal)?);
+    write_u32(output_bytes, index(ordinal)?);
     Ok(())
 }
 
@@ -69,33 +73,33 @@ impl<'a> Tables<'a> {
         })
     }
 
-    fn write(&self, out: &mut Vec<u8>) -> Result<(), WireError> {
-        write_u32(out, index(self.strings.len())?);
+    fn write(&self, output_bytes: &mut Vec<u8>) -> Result<(), WireError> {
+        write_u32(output_bytes, index(self.strings.len())?);
         for text in &self.strings {
-            write_u32(out, index(text.len())?);
-            out.extend_from_slice(text.as_bytes());
+            write_u32(output_bytes, index(text.len())?);
+            output_bytes.extend_from_slice(text.as_bytes());
         }
-        write_u32(out, index(self.identities.len())?);
+        write_u32(output_bytes, index(self.identities.len())?);
         for &(kind, id, name) in &self.identities {
-            out.push(kind);
-            write_u64(out, id);
-            reference(out, &self.strings, name)?;
+            output_bytes.push(kind);
+            write_u64(output_bytes, id);
+            reference(output_bytes, &self.strings, name)?;
         }
         Ok(())
     }
 
-    fn finding(&self, out: &mut Vec<u8>, finding: &Finding) -> Result<(), WireError> {
-        out.extend([
+    fn finding(&self, output_bytes: &mut Vec<u8>, finding: &Finding) -> Result<(), WireError> {
+        output_bytes.extend([
             finding.rule().tag(),
             finding.observation.tag(),
             finding.advice.tag(),
         ]);
-        reference(out, &self.identities, subject(finding))?;
-        out.push(u8::from(finding.location.is_some()));
+        reference(output_bytes, &self.identities, subject(finding))?;
+        output_bytes.push(u8::from(finding.location.is_some()));
         if let Some(location) = &finding.location {
-            reference(out, &self.strings, location.path.as_str())?;
-            write_u32(out, location.line);
-            write_u32(out, location.column);
+            reference(output_bytes, &self.strings, location.path.as_str())?;
+            write_u32(output_bytes, location.line);
+            write_u32(output_bytes, location.column);
         }
         match &finding.evidence {
             Evidence::Padding(padding) => {
@@ -107,45 +111,45 @@ impl<'a> Tables<'a> {
                     padding.trailing,
                     padding.alternative,
                 ] {
-                    write_u32(out, value);
+                    write_u32(output_bytes, value);
                 }
-                write_u32(out, index(padding.fields.len())?);
+                write_u32(output_bytes, index(padding.fields.len())?);
                 for field in &padding.fields {
-                    reference(out, &self.strings, field.name.as_str())?;
-                    write_u32(out, field.offset);
-                    write_u32(out, field.size);
-                    write_u32(out, field.alignment);
+                    reference(output_bytes, &self.strings, field.name.as_str())?;
+                    write_u32(output_bytes, field.offset);
+                    write_u32(output_bytes, field.size);
+                    write_u32(output_bytes, field.alignment);
                 }
                 for &ordinal in &padding.order {
-                    write_u32(out, ordinal);
+                    write_u32(output_bytes, ordinal);
                 }
             }
             Evidence::Sparse(sparse) => {
                 reference(
-                    out,
+                    output_bytes,
                     &self.identities,
                     (RECORD, sparse.element, sparse.name.as_str()),
                 )?;
-                write_u64(out, sparse.cycle);
-                write_u32(out, sparse.element_size);
-                write_u32(out, sparse.accessed_bytes);
-                write_u32(out, index(sparse.fields.len())?);
+                write_u64(output_bytes, sparse.cycle);
+                write_u32(output_bytes, sparse.element_size);
+                write_u32(output_bytes, sparse.accessed_bytes);
+                write_u32(output_bytes, index(sparse.fields.len())?);
                 for field in &sparse.fields {
-                    reference(out, &self.strings, field.as_str())?;
+                    reference(output_bytes, &self.strings, field.as_str())?;
                 }
             }
             Evidence::Allocation(allocation) => {
-                write_u64(out, allocation.block);
-                write_u64(out, allocation.operation);
-                write_u64(out, allocation.cycle);
-                out.extend([allocation.kind.tag(), allocation.lifetime.tag()]);
-                encode_option_u64(out, allocation.requested);
-                encode_option_u64(out, allocation.bound);
-                out.push(u8::from(allocation.via.is_some()));
+                write_u64(output_bytes, allocation.block);
+                write_u64(output_bytes, allocation.operation);
+                write_u64(output_bytes, allocation.cycle);
+                output_bytes.extend([allocation.kind.tag(), allocation.lifetime.tag()]);
+                encode_option_u64(output_bytes, allocation.requested);
+                encode_option_u64(output_bytes, allocation.bound);
+                output_bytes.push(u8::from(allocation.via.is_some()));
                 if let Some(via) = &allocation.via {
-                    reference(out, &self.strings, via.as_str())?;
+                    reference(output_bytes, &self.strings, via.as_str())?;
                 }
-                encode_option_u64(out, allocation.max_visits);
+                encode_option_u64(output_bytes, allocation.max_visits);
             }
         }
         Ok(())

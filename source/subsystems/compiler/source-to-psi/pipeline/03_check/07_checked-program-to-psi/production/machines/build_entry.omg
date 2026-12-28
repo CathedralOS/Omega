@@ -2,7 +2,7 @@
 // machines for a spelling. Keep its typed receiver tied to the lowered row.
 use {lowered_program_names}/publication_facts.omg as symbols;
 use {lowered_program_names}/lowered_types.omg as types;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use production/storage_types.omg as storage;
@@ -10,7 +10,7 @@ use production/storage_types.omg as storage;
 machine original_parameter(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    local: |ir|::LoweredLocal,
+    local: |lowered_program|::LoweredLocal,
     machine_symbol: u32,
     borrow: u32
 ) -> bool8 {
@@ -29,7 +29,7 @@ machine original_parameter(
 public machine receiver_type(
     resolved: @|symbols|::Publication,
     typed: @|types|::LoweredTypes,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     machine_id: u32,
     symbol: u32,
     plan: u32
@@ -37,14 +37,14 @@ public machine receiver_type(
     let index: u64 = (machine_id as u64) -| 1;
     let slot: u64 = (symbol as u64) -| 1;
     let outcome: u32 = match {
-        !|ir|::is_ok(program) -> |types|::TYPE_NONE,
+        !|lowered_program|::is_ok(program) -> |types|::TYPE_NONE,
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
         symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length -> |types|::TYPE_NONE,
         plan == 0 || plan != resolved.build_plan || plan > resolved.symbol_count || (plan as u64) > resolved.symbol_kind.length -> |types|::TYPE_NONE,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MACHINE || |symbols|::machine_attached_data_at(resolved, slot) != 0 -> |types|::TYPE_NONE,
         |symbols|::symbol_kind_at(resolved, (plan - 1) as u64) != |symbols|::KIND_DATA -> |types|::TYPE_NONE,
         _ -> {
-            let row: |ir|::LoweredMachine = |ir|::machines_at(program, index);
+            let row: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, index);
             let parameter: u64 = row.param_start as u64;
             let signature: u32 = |types|::sym_type_at(typed, slot) as u32;
             let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
@@ -52,7 +52,7 @@ public machine receiver_type(
                 row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
                 row.param_start != row.local_start || row.local_count == 0 || parameter >= (program.local_count as u64) || parameter >= program.locals.length ->
                     |types|::TYPE_NONE,
-                |ir|::residual_requires_at(program, index) || !(|ir|::local_entry_range_at(program, parameter) in |ir|::EntryRange::Unrestricted) ->
+                |lowered_program|::residual_requires_at(program, index) || !(|lowered_program|::local_entry_range_at(program, parameter) in |lowered_program|::EntryRange::Unrestricted) ->
                     |types|::TYPE_NONE,
                 |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 || |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT ->
                     |types|::TYPE_NONE,
@@ -62,7 +62,7 @@ public machine receiver_type(
                     let record: u32 = |types|::type_data_a(@typed.pool, borrow);
                     let kind: u8 = |types|::type_kind(@typed.pool, record);
                     match {
-                        !original_parameter(resolved, typed, |ir|::locals_at(program, parameter), symbol, borrow) -> |types|::TYPE_NONE,
+                        !original_parameter(resolved, typed, |lowered_program|::locals_at(program, parameter), symbol, borrow) -> |types|::TYPE_NONE,
                         |types|::type_kind(@typed.pool, borrow) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, borrow) != |types|::REF_ACCESS_MUTABLE ->
                             |types|::TYPE_NONE,
                         kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> |types|::TYPE_NONE,
@@ -86,9 +86,9 @@ public machine matches_parameter(
     entry: u64,
     record: u32
 ) -> bool8 {
-    let ty: u64 = record as u64;
+    let type_index: u64 = record as u64;
     let outcome: bool8 = match {
-        entry == 0 || entry > input.machine_count || entry > input.machines.length || ty == 0 || ty > map.ids.length -> false,
+        entry == 0 || entry > input.machine_count || entry > input.machines.length || type_index == 0 || type_index > map.ids.length -> false,
         _ -> {
             let row: |codec|::PublishedMachineSpec = input.machines[entry - 1];
             let first: u64 = row.first_structural_param as u64;
@@ -99,7 +99,7 @@ public machine matches_parameter(
                     let parameter: |codec|::PublishedStructuralParam = input.structural_params[first];
                     parameter.position == 0 && parameter.access == |declaration|::ACCESS_MUTABLE_BORROW && parameter.structural_type != 0 && parameter.structural_type == |storage|::id_at(
                         map,
-                        ty - 1
+                        type_index - 1
                     )
                 }
             }

@@ -66,11 +66,11 @@ pub(in super::super) fn domain_carrier_type_param_name(
         return None;
     };
     let name = ident.as_str(context.syntax);
-    let type_params = context
+    let type_parameters = context
         .syntax
         .items
         .type_parameters(domain_def.type_parameters);
-    type_params
+    type_parameters
         .iter()
         .any(|param| {
             matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
@@ -121,14 +121,16 @@ pub(in super::super) fn bind_domain_carrier_type_param(
     let Some(carrier_ty) = scalar_type_to_type_id(context, scalar_type) else {
         return;
     };
-    let type_params = context
+    let type_parameters = context
         .syntax
         .items
         .type_parameters(domain_def.type_parameters);
-    for param in type_params {
-        if matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
-            && param.name.as_str(context.syntax) == carrier_name
-            && let Some(param_symbol) = context.resolved.parameter_symbol(param.name.source_span())
+    for parameter in type_parameters {
+        if matches!(parameter.kind, syntax_trees::item::TypeParameterKind::Type)
+            && parameter.name.as_str(context.syntax) == carrier_name
+            && let Some(param_symbol) = context
+                .resolved
+                .parameter_symbol(parameter.name.source_span())
             && !domain_scope
                 .type_param_bindings
                 .iter()
@@ -159,7 +161,7 @@ pub(in super::super) fn domain_width_const_binding(
 pub(crate) fn lower_domain_entry_clauses(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
     domain_def: &DomainDefinition,
     scalar_type: ScalarType,
     mut const_bindings: Vec<(Arc<str>, ScalarTerm, ScalarType)>,
@@ -177,7 +179,7 @@ pub(crate) fn lower_domain_entry_clauses(
         const_bindings.push((width_name, term, ty));
     }
     let mut scope =
-        ClauseScope::for_domain_entry(machine_id, spec_type_args, scalar_type, const_bindings);
+        ClauseScope::for_domain_entry(machine_id, spec_type_arguments, scalar_type, const_bindings);
     bind_domain_carrier_type_param(context, domain_def, scalar_type, &mut scope);
     let mut lowered = Vec::new();
     for fact in facts {
@@ -199,8 +201,8 @@ pub(crate) fn lower_record_requires_facts(
     facts: &[(ProofFact, Vec<u32>)],
 ) -> Checked<Vec<Proposition>> {
     let mut lowered = Vec::new();
-    for (fact, fact_args) in facts {
-        let scope = ClauseScope::for_data_record(machine_id, fact_args, record_id);
+    for (fact, fact_arguments) in facts {
+        let scope = ClauseScope::for_data_record(machine_id, fact_arguments, record_id);
         lower_proof_fact(context, &scope, fact.clone(), &mut lowered)?;
     }
     Ok(lowered)
@@ -216,10 +218,10 @@ fn bind_value_parameters_to_record_fields(
     let Some(record_row) = context.records.get(record) else {
         return;
     };
-    let params = context.syntax.items.type_parameters(type_parameters);
-    for (ordinal, param) in params.iter().enumerate() {
+    let parameters = context.syntax.items.type_parameters(type_parameters);
+    for (ordinal, parameter) in parameters.iter().enumerate() {
         if !matches!(
-            param.kind,
+            parameter.kind,
             syntax_trees::item::TypeParameterKind::Value { .. }
         ) {
             continue;
@@ -249,9 +251,11 @@ fn bind_value_parameters_to_record_fields(
             },
             _ => continue,
         };
-        scope
-            .const_bindings
-            .push((Arc::from(param.name.as_str(context.syntax)), term, scalar));
+        scope.const_bindings.push((
+            Arc::from(parameter.name.as_str(context.syntax)),
+            term,
+            scalar,
+        ));
     }
 }
 
@@ -269,7 +273,7 @@ pub(in super::super) fn applied_record_predicate(
     bind_value_parameters_to_record_fields(context, definition.type_parameters, record, &mut scope);
     scope.type_param_bindings =
         type_param_bindings_from_type_params(context, definition.type_parameters, arguments);
-    let expected_type_params = context
+    let expected_type_parameters = context
         .syntax
         .items
         .type_parameters(definition.type_parameters)
@@ -281,7 +285,7 @@ pub(in super::super) fn applied_record_predicate(
             )
         })
         .count();
-    if scope.type_param_bindings.len() != expected_type_params {
+    if scope.type_param_bindings.len() != expected_type_parameters {
         return Err(super::super::access::unsupported(machine));
     }
     let mut clauses = Vec::new();
@@ -312,8 +316,8 @@ pub(in super::super) fn domain_predicate_with_arguments(
     definition: &DomainDefinition,
     carrier: ValueType,
     arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
-    spec_type_args: &[u32],
-    enclosing_type_params: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    spec_type_arguments: &[u32],
+    enclosing_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
 ) -> Checked<Proposition> {
     let mut base_scope = match carrier {
         ValueType::Scalar(scalar, _) => {
@@ -321,10 +325,10 @@ pub(in super::super) fn domain_predicate_with_arguments(
             if let Some(binding) = domain_width_const_binding(context, definition, scalar) {
                 bindings.push(binding);
             }
-            ClauseScope::for_domain_entry(machine, spec_type_args, scalar, bindings)
+            ClauseScope::for_domain_entry(machine, spec_type_arguments, scalar, bindings)
         }
         ValueType::Record(record, ..) => {
-            let mut scope = ClauseScope::for_data_record(machine, spec_type_args, record);
+            let mut scope = ClauseScope::for_data_record(machine, spec_type_arguments, record);
             bind_value_parameters_to_record_fields(
                 context,
                 definition.type_parameters,
@@ -335,20 +339,20 @@ pub(in super::super) fn domain_predicate_with_arguments(
         }
         _ => return Err(super::super::access::unsupported(machine)),
     };
-    if let Some(type_params) = enclosing_type_params {
+    if let Some(type_params) = enclosing_type_parameters {
         base_scope
             .const_bindings
             .extend(const_bindings_from_type_params(
                 context,
                 type_params,
-                spec_type_args,
+                spec_type_arguments,
             ));
         base_scope
             .type_param_bindings
             .extend(type_param_bindings_from_type_params(
                 context,
                 type_params,
-                spec_type_args,
+                spec_type_arguments,
             ));
     }
     let clauses = match carrier {
@@ -358,7 +362,7 @@ pub(in super::super) fn domain_predicate_with_arguments(
                 bindings.push(binding);
             }
             let mut scope =
-                ClauseScope::for_domain_entry(machine, spec_type_args, scalar, bindings);
+                ClauseScope::for_domain_entry(machine, spec_type_arguments, scalar, bindings);
             bind_domain_carrier_type_param(context, definition, scalar, &mut scope);
             if !arguments.is_empty() {
                 bind_domain_constraint_arguments(
@@ -374,7 +378,7 @@ pub(in super::super) fn domain_predicate_with_arguments(
             clauses
         }
         ValueType::Record(record, ..) => {
-            let mut scope = ClauseScope::for_data_record(machine, spec_type_args, record);
+            let mut scope = ClauseScope::for_data_record(machine, spec_type_arguments, record);
             if let Some(StorageShape::Reference { referent, .. }) =
                 context.records.get(record).map(|row| &row.shape)
                 && let Some((_, path, subject)) = &mut scope.self_structural
@@ -769,9 +773,9 @@ pub(crate) fn lower_data_requires(
     machine_id: MachineId,
     record_id: StructuralTypeId,
     definition: &DataDefinition,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
 ) -> Checked<Vec<Proposition>> {
-    if !definition.type_parameters.is_empty() && spec_type_args.is_empty() {
+    if !definition.type_parameters.is_empty() && spec_type_arguments.is_empty() {
         return Ok(Vec::new());
     }
     let facts: Vec<ProofFact> = context
@@ -779,19 +783,19 @@ pub(crate) fn lower_data_requires(
         .items
         .proof_facts(definition.requires_facts)
         .to_vec();
-    let mut scope = ClauseScope::for_data_record(machine_id, spec_type_args, record_id);
+    let mut scope = ClauseScope::for_data_record(machine_id, spec_type_arguments, record_id);
     scope.self_data_definition = Some(definition);
     scope.const_bindings.extend(const_bindings_from_type_params(
         context,
         definition.type_parameters,
-        spec_type_args,
+        spec_type_arguments,
     ));
     scope
         .type_param_bindings
         .extend(type_param_bindings_from_type_params(
             context,
             definition.type_parameters,
-            spec_type_args,
+            spec_type_arguments,
         ));
     let mut lowered: Vec<(Proposition, Option<usize>)> = Vec::new();
     for (fact_index, fact) in facts.into_iter().enumerate() {
@@ -800,7 +804,7 @@ pub(crate) fn lower_data_requires(
                 super::collect_contract_layout_queries(
                     context,
                     machine_id,
-                    spec_type_args,
+                    spec_type_arguments,
                     &scope.type_param_bindings,
                     expression_handle,
                     &mut scope.layout_queries,
@@ -1150,18 +1154,18 @@ fn lower_nested_field_value_indices(
             }
             TypeReferenceNode::StaticSelection(selection)
             | TypeReferenceNode::ConstructorCarrier(selection) => {
-                let mut static_args = Vec::new();
+                let mut static_arguments = Vec::new();
                 if let Some(app) = &selection.application {
-                    static_args.extend(app.arguments.iter());
+                    static_arguments.extend(app.arguments.iter());
                     if app.member.is_valid()
                         && let Some(member) = syntax.expressions.static_member(app.member)
                         && let Some(member_app) = &member.application
                     {
-                        static_args.extend(member_app.arguments.iter());
+                        static_arguments.extend(member_app.arguments.iter());
                     }
                 }
-                let static_arg = *static_args.get(position).ok_or_else(invalid)?;
-                if let Some(const_lit) = &static_arg.const_literal
+                let static_argument = *static_arguments.get(position).ok_or_else(invalid)?;
+                if let Some(const_lit) = &static_argument.const_literal
                     && let Some(literal_value) = const_lit.value_u64()
                 {
                     let ScalarType::Integer(integer_type) = scalar else {
@@ -1169,10 +1173,10 @@ fn lower_nested_field_value_indices(
                     };
                     ScalarTerm::integer_literal(integer_type, bignum::BigInt::from(literal_value))
                         .map_err(|_| invalid())?
-                } else if static_arg.type_reference.is_valid() {
+                } else if static_argument.type_reference.is_valid() {
                     match syntax
                         .type_references
-                        .type_reference(static_arg.type_reference)
+                        .type_reference(static_argument.type_reference)
                     {
                         TypeReferenceNode::ConstExpression(handle) => {
                             lower_scalar_term(context, scope, *handle, Some(scalar))?.0
@@ -1182,7 +1186,7 @@ fn lower_nested_field_value_indices(
                         }
                         _ => return Err(invalid()),
                     }
-                } else if let Some(name) = static_arg.path.last() {
+                } else if let Some(name) = static_argument.path.last() {
                     resolve_named(name.as_str(syntax), scalar)?
                 } else {
                     return Err(invalid());
@@ -1342,13 +1346,13 @@ pub(super) fn resolve_membership_domain<'a>(
     context: &'a SideTableContext<'a>,
     domain_members: &[Identifier],
     subject: ExpressionHandle,
-    expr_handle: Option<ExpressionHandle>,
+    expression_handle: Option<ExpressionHandle>,
 ) -> Option<&'a syntax_trees::item::DomainDefinition> {
     let resolved_symbol = domain_members
         .last()
         .and_then(|member| context.proof_symbol(member.source_span()))
         .or_else(|| {
-            expr_handle.and_then(|handle| {
+            expression_handle.and_then(|handle| {
                 context
                     .resolved
                     .expression_symbol(context.dense_index, handle)
@@ -1627,11 +1631,11 @@ pub(super) fn lower_membership_fact_into(
 pub(super) fn try_lower_structural_case_membership(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    value_expr: ExpressionHandle,
+    value_expression: ExpressionHandle,
     case_name: &str,
     symbol: Option<symbol_resolved_trees::side_table::SymbolId>,
 ) -> Option<Proposition> {
-    let (root_place, path, record_id) = resolve_structural_place(context, scope, value_expr)?;
+    let (root_place, path, record_id) = resolve_structural_place(context, scope, value_expression)?;
     let case_index = context.case_index(record_id, symbol, case_name)?;
     let record = context.records.get(record_id)?;
     let StorageShape::Sum(cases) = &record.shape else {
@@ -1647,7 +1651,7 @@ pub(super) fn try_lower_structural_case_membership(
 pub(super) fn expand_domain_facts_with_args(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    value_expr: ExpressionHandle,
+    value_expression: ExpressionHandle,
     domain_def: &DomainDefinition,
     domain_arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
     out: &mut Vec<Proposition>,
@@ -1667,7 +1671,7 @@ pub(super) fn expand_domain_facts_with_args(
     expand_carrier_predicates_with_args(
         context,
         scope,
-        value_expr,
+        value_expression,
         domain_def,
         domain_arguments,
         out,
@@ -1677,14 +1681,14 @@ pub(super) fn expand_domain_facts_with_args(
 pub(super) fn expand_carrier_predicates(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    value_expr: ExpressionHandle,
+    value_expression: ExpressionHandle,
     domain_def: &DomainDefinition,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
     expand_carrier_predicates_with_args(
         context,
         scope,
-        value_expr,
+        value_expression,
         domain_def,
         arena::HandleSpan::empty(),
         out,
@@ -1694,7 +1698,7 @@ pub(super) fn expand_carrier_predicates(
 pub(super) fn expand_carrier_predicates_with_args(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    value_expr: ExpressionHandle,
+    value_expression: ExpressionHandle,
     domain_def: &DomainDefinition,
     domain_arguments: arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>,
     out: &mut Vec<Proposition>,
@@ -1704,23 +1708,24 @@ pub(super) fn expand_carrier_predicates_with_args(
         return Ok(());
     }
     let mut domain_scope = if let Some((root_place, path, record_id)) =
-        resolve_structural_place(context, scope, value_expr)
+        resolve_structural_place(context, scope, value_expression)
     {
         scope.with_self_structural(root_place, path, record_id)
     } else {
-        let (subject_term, subject_scalar) = lower_scalar_term(context, scope, value_expr, None)?;
+        let (subject_term, subject_scalar) =
+            lower_scalar_term(context, scope, value_expression, None)?;
         scope.with_self_scalar(subject_term, subject_scalar)
     };
     if !domain_arguments.is_empty() {
-        let type_params = context
+        let type_parameters = context
             .syntax
             .items
             .type_parameters(domain_def.type_parameters);
-        let arg_handles = context
+        let argument_handles = context
             .syntax
             .type_references
             .type_reference_handles(domain_arguments);
-        for (param, &arg_ref) in type_params.iter().zip(arg_handles.iter()) {
+        for (param, &arg_ref) in type_parameters.iter().zip(argument_handles.iter()) {
             let syntax_trees::item::TypeParameterKind::Const { type_reference } = param.kind else {
                 continue;
             };
@@ -1729,11 +1734,13 @@ pub(super) fn expand_carrier_predicates_with_args(
             else {
                 continue;
             };
-            let param_scalar = context
+            let parameter_scalar = context
                 .type_reference_type(type_reference)
                 .and_then(|ty| context.integer_type(ty))
                 .map(ScalarType::Integer);
-            if let Ok((term, scalar)) = lower_scalar_term(context, scope, *arg_expr, param_scalar) {
+            if let Ok((term, scalar)) =
+                lower_scalar_term(context, scope, *arg_expr, parameter_scalar)
+            {
                 domain_scope.const_bindings.push((
                     Arc::from(param.name.as_str(context.syntax)),
                     term,
@@ -2044,7 +2051,7 @@ pub(super) fn bind_domain_constraint_arguments(
             .const_bindings
             .push((Arc::from(width_name.as_str()), term.clone(), ty));
     }
-    let type_params: Vec<_> = context
+    let type_parameters: Vec<_> = context
         .syntax
         .items
         .type_parameters(domain_def.type_parameters)
@@ -2056,11 +2063,11 @@ pub(super) fn bind_domain_constraint_arguments(
         })
         .cloned()
         .collect();
-    let domain_args = context
+    let domain_arguments = context
         .syntax
         .type_references
         .type_reference_handles(arguments);
-    for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+    for (param, &arg_ref) in type_parameters.iter().zip(domain_arguments.iter()) {
         match param.kind {
             syntax_trees::item::TypeParameterKind::Const { type_reference } => {
                 let expected_scalar = context
@@ -2080,11 +2087,11 @@ pub(super) fn bind_domain_constraint_arguments(
                         }
                     }
                     syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                        let arg_name = ident.as_str(context.syntax);
+                        let argument_name = ident.as_str(context.syntax);
                         if let Some((_, term, scalar_ty)) = base_scope
                             .const_bindings
                             .iter()
-                            .find(|(name, _, _)| name.as_ref() == arg_name)
+                            .find(|(name, _, _)| name.as_ref() == argument_name)
                             .cloned()
                             .or_else(|| {
                                 let symbol =
@@ -2109,7 +2116,7 @@ pub(super) fn bind_domain_constraint_arguments(
                 else {
                     continue;
                 };
-                let resolved_arg = context
+                let resolved_argument = context
                     .resolved
                     .type_symbol(context.dense_index, arg_ref)
                     .and_then(|sym| {
@@ -2124,7 +2131,7 @@ pub(super) fn bind_domain_constraint_arguments(
                             substitute_generic_param_type(context, raw, base_scope.spec_type_args)
                         })
                     });
-                if let Some(arg_ty) = resolved_arg {
+                if let Some(arg_ty) = resolved_argument {
                     domain_scope
                         .type_param_bindings
                         .push((param_symbol, arg_ty));
@@ -2150,8 +2157,8 @@ pub(super) fn expand_formal_domain_predicates(
     let Some(formal) = scope.formals.get(position) else {
         return Ok(());
     };
-    let formal_ty = formal.value_type;
-    let (self_scalar, self_structural) = match formal_ty {
+    let formal_type = formal.value_type;
+    let (self_scalar, self_structural) = match formal_type {
         ValueType::Scalar(scalar_type, _) => {
             if let Some(value_id) = formal.value {
                 (
@@ -2186,7 +2193,7 @@ pub(super) fn expand_formal_domain_predicates(
         type_ref,
         self_scalar,
         self_structural,
-        Some(formal_ty),
+        Some(formal_type),
         requires,
     )?;
     // Current place terms bind to the incoming storage at entry and to the

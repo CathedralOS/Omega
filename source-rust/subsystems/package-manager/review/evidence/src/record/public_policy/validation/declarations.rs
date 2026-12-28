@@ -699,7 +699,9 @@ mod tests {
         // 20 requirements (> 16 threshold), reversed to exercise unsorted BTreeSet paths.
         let mut reqs: Vec<_> = (0..20)
             .rev()
-            .map(|i| requirement_shape(&format!("pkg::BigTrait::op_{i:02}")))
+            .map(|operation_index| {
+                requirement_shape(&format!("pkg::BigTrait::op_{operation_index:02}"))
+            })
             .collect();
         let big_trait = PackagePolicyTraitShape {
             identity: trait_id.clone(),
@@ -721,11 +723,11 @@ mod tests {
         // Valid evidence referencing all 20 requirements (in unsorted order).
         let ev_reqs: Vec<_> = (0..20)
             .rev()
-            .map(|i| PackageReviewEvidenceRequirement {
+            .map(|operation_index| PackageReviewEvidenceRequirement {
                 declaring_trait: trait_id.clone(),
                 declaring_trait_lifetime_arguments: vec![],
                 declaring_trait_arguments: vec![],
-                requirement: nominal(&format!("pkg::BigTrait::op_{i:02}")),
+                requirement: nominal(&format!("pkg::BigTrait::op_{operation_index:02}")),
             })
             .collect();
         let ev = PackageReviewEvidenceInterface {
@@ -738,7 +740,9 @@ mod tests {
         assert!(evidence(&ev, &scope, &api, &owner()).is_ok());
 
         // Sorted trait requirements hit the binary-search fast path.
-        reqs.sort_by(|a, b| a.identity.cmp(&b.identity));
+        reqs.sort_by(|left_requirement, right_requirement| {
+            left_requirement.identity.cmp(&right_requirement.identity)
+        });
         let sorted_api = empty_api(vec![PackagePolicyTraitShape {
             requirements: reqs,
             ..big_trait

@@ -243,16 +243,16 @@ machine read_container_le_loop(
     let outcome: u64 = match (remaining == 0u64 || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
-            let next_rem: u64 = remaining - 1u64;
-            match (start > U64_MAX_VALUE - next_rem) {
+            let next_remaining: u64 = remaining - 1u64;
+            match (start > U64_MAX_VALUE - next_remaining) {
                 true -> accumulator,
                 false -> {
-                    let position: u64 = start + next_rem;
+                    let position: u64 = start + next_remaining;
                     match (position >= bytes.length) {
                         true -> accumulator,
                         false -> {
                             let right: u64 = bytes[position] as u64;
-                            read_container_le_loop(bytes, start, next_rem, accumulator * 256u64 + right)
+                            read_container_le_loop(bytes, start, next_remaining, accumulator * 256u64 + right)
                         }
                     }
                 }
@@ -265,14 +265,14 @@ machine read_container_le_loop(
 machine read_container_be_loop(
     bytes: @[u8],
     start: u64,
-    byte_len: u64,
+    byte_length: u64,
     index: u64,
     accumulator: u64
 ) -> u64
-    requires index <= byte_len
-    terminates by byte_len - index
+    requires index <= byte_length
+    terminates by byte_length - index
 {
-    let outcome: u64 = match (index >= byte_len || accumulator > 72057594037927935u64) {
+    let outcome: u64 = match (index >= byte_length || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
             match (start > U64_MAX_VALUE - index) {
@@ -283,7 +283,7 @@ machine read_container_be_loop(
                         true -> accumulator,
                         false -> {
                             let right: u64 = bytes[position] as u64;
-                            read_container_be_loop(bytes, start, byte_len, index + 1u64, accumulator * 256u64 + right)
+                            read_container_be_loop(bytes, start, byte_length, index + 1u64, accumulator * 256u64 + right)
                         }
                     }
                 }
@@ -309,14 +309,14 @@ public machine read_container(
 machine write_container_le_loop(
     bytes: @mutable [u8],
     start: u64,
-    byte_len: u64,
+    byte_length: u64,
     index: u64,
     value: u64
 )
-    requires index <= byte_len
-    terminates by byte_len - index
+    requires index <= byte_length
+    terminates by byte_length - index
 {
-    match (index >= byte_len) {
+    match (index >= byte_length) {
         true -> {},
         false -> {
             match (start > U64_MAX_VALUE - index) {
@@ -327,7 +327,7 @@ machine write_container_le_loop(
                         true -> {},
                         false -> {
                             bytes[position] = (value % 256u64) as u8;
-                            write_container_le_loop(bytes, start, byte_len, index + 1u64, value / 256u64)
+                            write_container_le_loop(bytes, start, byte_length, index + 1u64, value / 256u64)
                         }
                     }
                 }
@@ -347,16 +347,16 @@ machine write_container_be_loop(
     match (remaining == 0u64) {
         true -> {},
         false -> {
-            let next_rem: u64 = remaining - 1u64;
-            match (start > U64_MAX_VALUE - next_rem) {
+            let next_remaining: u64 = remaining - 1u64;
+            match (start > U64_MAX_VALUE - next_remaining) {
                 true -> {},
                 false -> {
-                    let position: u64 = start + next_rem;
+                    let position: u64 = start + next_remaining;
                     match (position >= bytes.length) {
                         true -> {},
                         false -> {
                             bytes[position] = (value % 256u64) as u8;
-                            write_container_be_loop(bytes, start, next_rem, value / 256u64)
+                            write_container_be_loop(bytes, start, next_remaining, value / 256u64)
                         }
                     }
                 }
@@ -394,14 +394,14 @@ public machine apply_fragment(
             match (!range.ok || range.end > materialization_len || fragment.source_lsb >= 64u64 || fragment.destination_lsb >= 64u64) {
                 true -> false,
                 false -> {
-                    let byte_len: u64 = fragment.container_width_bits / 8u64;
-                    let current: u64 = read_container(bytes, range.start, byte_len, byte_order);
+                    let byte_length: u64 = fragment.container_width_bits / 8u64;
+                    let current: u64 = read_container(bytes, range.start, byte_length, byte_order);
                     let fragment_mask: u64 = low_mask(fragment.width);
                     let extracted: u64 = (source_value >> fragment.source_lsb) & fragment_mask;
-                    let dest_mask: u64 = shl_u64(fragment_mask, fragment.destination_lsb);
-                    let keep_mask: u64 = dest_mask ^ U64_MAX_VALUE;
-                    let updated: u64 = (current & keep_mask) | (shl_u64(extracted, fragment.destination_lsb) & dest_mask);
-                    write_container(bytes, range.start, byte_len, byte_order, updated);
+                    let destination_mask: u64 = shl_u64(fragment_mask, fragment.destination_lsb);
+                    let keep_mask: u64 = destination_mask ^ U64_MAX_VALUE;
+                    let updated: u64 = (current & keep_mask) | (shl_u64(extracted, fragment.destination_lsb) & destination_mask);
+                    write_container(bytes, range.start, byte_length, byte_order, updated);
                     true
                 }
             }

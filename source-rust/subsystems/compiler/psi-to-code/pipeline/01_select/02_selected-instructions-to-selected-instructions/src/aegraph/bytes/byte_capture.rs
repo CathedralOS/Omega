@@ -17,7 +17,11 @@ pub(super) struct Capture {
 // Record selected rows independently of the e-graph. Keep the signed
 // IntegerValue, exact arithmetic obligation and accepted fact in the kind.
 // The cost key remains alpha-renamed, but this witness never is.
-fn instructions(arch: Architecture, rows: &[SelectedInstruction], totals: &[u32]) -> String {
+fn instructions(
+    architecture: Architecture,
+    rows: &[SelectedInstruction],
+    totals: &[u32],
+) -> String {
     let mut result = String::new();
     for row in rows {
         let destination = row.operands.last().expect("pure definition");
@@ -37,7 +41,7 @@ fn instructions(arch: Architecture, rows: &[SelectedInstruction], totals: &[u32]
         write!(
             result,
             "~{uses}~{}~{:?}~{:?}~{:?}~",
-            cost(byte_cost::encoded_bytes(arch, row)),
+            cost(byte_cost::encoded_bytes(architecture, row)),
             row.implicit_uses,
             row.implicit_defs,
             row.clobbers
@@ -61,8 +65,8 @@ fn cost(value: Option<u32>) -> String {
     value.map_or_else(|| "?".into(), |bytes| bytes.to_string())
 }
 
-fn sequence(arch: Architecture, rows: &[SelectedInstruction]) -> String {
-    cost(byte_cost::sequence_bytes(arch, rows).and_then(|bytes| bytes.try_into().ok()))
+fn sequence(architecture: Architecture, rows: &[SelectedInstruction]) -> String {
+    cost(byte_cost::sequence_bytes(architecture, rows).and_then(|bytes| bytes.try_into().ok()))
 }
 
 // Alpha-rename by first visit from ordered outputs. Class IDs and virtual
@@ -98,7 +102,7 @@ impl Capture {
 
     pub(super) fn begin(
         &mut self,
-        arch: Architecture,
+        architecture: Architecture,
         original: &[SelectedInstruction],
         totals: &[u32],
         constants: &[Option<u64>],
@@ -112,7 +116,7 @@ impl Capture {
             }
         }
         incoming.push('!');
-        incoming.push_str(&instructions(arch, original, totals));
+        incoming.push_str(&instructions(architecture, original, totals));
         self.incoming = Some(std::sync::Arc::from(incoming));
     }
 
@@ -235,7 +239,7 @@ impl Capture {
 
     pub(super) fn row(
         self,
-        arch: Architecture,
+        architecture: Architecture,
         original: &[SelectedInstruction],
         rewrite: Option<&[SelectedInstruction]>,
     ) -> String {
@@ -246,8 +250,8 @@ impl Capture {
         } else {
             "keep"
         };
-        let before = sequence(arch, original);
-        let after = rewrite.map_or_else(|| before.clone(), |rows| sequence(arch, rows));
+        let before = sequence(architecture, original);
+        let after = rewrite.map_or_else(|| before.clone(), |rows| sequence(architecture, rows));
         let payload = self.graph.as_deref().unwrap_or("uncaptured");
         format!("{mode} {before} {after} {payload}")
     }

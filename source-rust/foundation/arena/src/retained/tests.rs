@@ -465,7 +465,7 @@ fn unresolved_mutation_never_changes_the_default_row() {
 #[test]
 fn dense_generation_fast_path_direct_iter_from_and_split_roundtrip() {
     let mut rows = RetainedArena::<u32>::new();
-    let h1 = rows.append(10);
+    let first_handle = rows.append(10);
     rows.append(20);
     rows.finish_append_page();
     rows.append(30);
@@ -475,8 +475,11 @@ fn dense_generation_fast_path_direct_iter_from_and_split_roundtrip() {
 
     // Direct O(1) first_page_index agrees at every slot boundary.
     for slot in 0..=5 {
-        let vals: Vec<u32> = rows.iter_from(slot).map(|(_, &v)| v).collect();
-        assert_eq!(vals, &[10, 20, 30, 40][slot.min(4)..]);
+        let values: Vec<u32> = rows
+            .iter_from(slot)
+            .map(|(_, &item_value)| item_value)
+            .collect();
+        assert_eq!(values, &[10, 20, 30, 40][slot.min(4)..]);
     }
 
     // Split header + range round-trip matches full arena via single-pass reconstruction.
@@ -499,7 +502,7 @@ fn dense_generation_fast_path_direct_iter_from_and_split_roundtrip() {
 
     // Retiring a slot breaks dense generation and trips O(1) retired-count eq reject.
     let mut retired = rows.clone();
-    assert!(retired.free(h1));
+    assert!(retired.free(first_handle));
     assert!(!retired.has_dense_generation());
     assert!(!rows.eq_shared(&retired));
     assert_ne!(rows, retired);

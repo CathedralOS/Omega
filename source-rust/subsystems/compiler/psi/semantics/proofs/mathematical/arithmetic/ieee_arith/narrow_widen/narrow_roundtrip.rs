@@ -165,11 +165,11 @@ pub(super) fn emit_narrow_roundtrip(
                             (call bitlist_append_nil, zeros)))));
             let f_ru = (lam [r_: ri] {
                 let br = (lam [h: two, s: two] {
-                    let q3 = (shift prefix_term, 0, 3);
+                    let prefix_under_three_binders = (shift prefix_term, 0, 3);
                     let q_odd = (apply prec0, (lam [_: pos_type] two), (two_one), (lam [_: pos_type, _: two] (two_zero)),
-                        (lam [_: pos_type, _: two] (two_one)), q3);
+                        (lam [_: pos_type, _: two] (two_one)), prefix_under_three_binders);
                     let up = (expr two_and(builder, kernel_term!(builder, (var h)), two_or(builder, kernel_term!(builder, (var s)), q_odd)));
-                    (case_two (lam [_: two] pos_type), q3, (call arith.pos_succ, q3), up)
+                    (case_two (lam [_: two] pos_type), prefix_under_three_binders, (call arith.pos_succ, prefix_under_three_binders), up)
                 });
                 (call narrow_fin, (apply rrec0, (lam [_: ri] pos_type), br, (var r_)))
             });
@@ -186,9 +186,9 @@ pub(super) fn emit_narrow_roundtrip(
             let bl = (decl bit_list);
             let pos_type = (decl bin.bin_pos);
             let nr = (decl narrow_ty);
-            let c52 = (expr count_lit(builder, count_z, count_s, 52));
+            let bit_count_52 = (expr count_lit(builder, count_z, count_s, 52));
             (pi [zpad: ct, k: ct, exp64: pos_type, tail: bl]
-                (arrow (id ct, (call count_add, (var zpad), (var k)), c52), (id ct, (call bitlist_len, (var tail)), (var k)),
+                (arrow (id ct, (call count_add, (var zpad), (var k)), bit_count_52), (id ct, (call bitlist_len, (var tail)), (var k)),
                     (pi [f: bl]
                         (id nr, (call narrow_after_52, (call split_full, (var exp64), (var f))), (call narrow_sub, (var zpad), (var f)))),
                     (id nr, (call narrow_mag, (call prepend_zeros, (var zpad), (call prepend_bits, (var tail), (var exp64)))),
@@ -200,13 +200,13 @@ pub(super) fn emit_narrow_roundtrip(
             let pos_type = (decl bin.bin_pos);
             let sb = (decl split_bits_ty);
             let nr = (decl narrow_ty);
-            let c52 = (expr count_lit(builder, count_z, count_s, 52));
+            let bit_count_52 = (expr count_lit(builder, count_z, count_s, 52));
             (lam [
                 zpad: ct,
                 k: ct,
                 exp64: pos_type,
                 tail: bl,
-                hsum: (id ct, (call count_add, (var zpad), (var k)), c52),
+                hsum: (id ct, (call count_add, (var zpad), (var k)), bit_count_52),
                 hlen: (id ct, (call bitlist_len, (var tail)), (var k)),
                 hdisp: (pi [f: bl]
                     (id nr, (call narrow_after_52, (call split_full, (var exp64), (var f))), (call narrow_sub, (var zpad), (var f)))),
@@ -222,10 +222,10 @@ pub(super) fn emit_narrow_roundtrip(
                 let e_52 = (transport ct,
                     (lam [w: ct]
                         (id sb, (call split_bits, (var w), (shift widened, 0, 1)), (call split_full, (var exp64), (shift frac, 0, 1)))),
-                    (call count_add, (var zpad), (var k)), c52, (var hsum),
+                    (call count_add, (var zpad), (var k)), bit_count_52, (var hsum),
                     (call split_bits_prepend_zeros_full, (var zpad), (var k), pe, (var exp64), (var tail), e_k));
                 (trans_chain nr, (call narrow_mag, widened),
-                    [(call narrow_after_52, (call split_full, (var exp64), frac)), (cong sb, nr, (decl narrow_after_52), (call split_bits, c52, widened), (call split_full, (var exp64), frac),
+                    [(call narrow_after_52, (call split_full, (var exp64), frac)), (cong sb, nr, (decl narrow_after_52), (call split_bits, bit_count_52, widened), (call split_full, (var exp64), frac),
                             e_52)],
                     [(call narrow_sub, (var zpad), frac), (apply (var hdisp), frac)],
                     [(call narrow_fin, (call prepend_bits, (var tail), (decl bin.pos_one))), (call narrow_sub_of_zeros, (var zpad), (var tail))])
@@ -239,9 +239,9 @@ pub(super) fn emit_narrow_roundtrip(
                 let bl = (decl bit_list);
                 let nr = (decl narrow_ty);
                 let two = (two);
-                let c23 = (expr count_lit(builder, count_z, count_s, 23));
+                let bit_count_23 = (expr count_lit(builder, count_z, count_s, 23));
                 (pi [lm1: ct, tail: bl]
-                    (arrow (id two, (call count_lt, (var lm1), c23), (two_one)), (id ct, (call bitlist_len, (var tail)), (var lm1)),
+                    (arrow (id two, (call count_lt, (var lm1), bit_count_23), (two_one)), (id ct, (call bitlist_len, (var tail)), (var lm1)),
                         (id nr, (call narrow_mag, (call widen_sub_dispatch, (var lm1), (var tail))),
                             (call narrow_fin, (call prepend_bits, (var tail), (decl bin.pos_one))))))
             }
@@ -251,8 +251,8 @@ pub(super) fn emit_narrow_roundtrip(
                 let nr = kernel_term!(builder, (decl narrow_ty));
                 let two = kernel_term!(builder, (two));
                 let crec = kernel_term!(builder, (decl_level count_rec, 0));
-                let c23 = count_lit(builder, count_z, count_s, 23);
-                let c52 = count_lit(builder, count_z, count_s, 52);
+                let bit_count_23 = count_lit(builder, count_z, count_s, 23);
+                let bit_count_52 = count_lit(builder, count_z, count_s, 52);
 
                 let two_disc_local = |builder: &Builder<'_>, goal: TermHandle, eq: TermHandle| {
                     let zero_bit = kernel_term!(builder, (two_zero));
@@ -265,7 +265,7 @@ pub(super) fn emit_narrow_roundtrip(
                 let goal_for = |builder: &Builder<'_>, lm1: TermHandle| {
                     kernel_term!(builder, (pi [tail: bl] {
         let lm1 = (shift lm1, 0, 1);
-        (arrow (id two, (call count_lt, lm1, c23), (two_one)), (id ct, (call bitlist_len, (var tail)), lm1),
+        (arrow (id two, (call count_lt, lm1, bit_count_23), (two_one)), (id ct, (call bitlist_len, (var tail)), lm1),
             (id nr, (call narrow_mag, (call widen_sub_dispatch, lm1, (var tail))),
                 (call narrow_fin, (call prepend_bits, (var tail), (decl bin.pos_one)))))
     }))
@@ -278,7 +278,7 @@ pub(super) fn emit_narrow_roundtrip(
                     let zpad = count_lit(builder, count_z, count_s, 52 - count_term);
                     let exp64 = pos_lit(builder, bin, 874 + u128::from(count_term));
                     kernel_term!(builder, (lam [tail: bl, _hlt: (id two, (two_one), (two_one)), hlen: (id ct, (call bitlist_len, (var tail)), k_c)]
-        (call narrow_sub_roundtrip_case, zpad, k_c, exp64, (var tail), (refl ct, c52), (var hlen),
+        (call narrow_sub_roundtrip_case, zpad, k_c, exp64, (var tail), (refl ct, bit_count_52), (var hlen),
             (lam [f: bl] (refl nr, (call narrow_sub, zpad, (var f)))))))
                 };
 
@@ -289,7 +289,7 @@ pub(super) fn emit_narrow_roundtrip(
                     nr: TermHandle,
                     two: TermHandle,
                     crec: TermHandle,
-                    c23: TermHandle,
+                    bit_count_23: TermHandle,
                     count_z: u32,
                     count_s: u32,
                     count_lt: u32,
@@ -348,7 +348,7 @@ pub(super) fn emit_narrow_roundtrip(
                         }
                         kernel_term!(builder, (pi [tail: bl] {
         let lm1 = (shift lm1, 0, 1);
-        (arrow (id two, (call count_lt, lm1, c23), (two_one)), (id ct, (call bitlist_len, (var tail)), lm1),
+        (arrow (id two, (call count_lt, lm1, bit_count_23), (two_one)), (id ct, (call bitlist_len, (var tail)), lm1),
             (id nr, (call narrow_mag, (call widen_sub_dispatch, lm1, (var tail))),
                 (call narrow_fin, (call prepend_bits, (var tail), (decl pos_one)))))
     }))
@@ -362,7 +362,7 @@ pub(super) fn emit_narrow_roundtrip(
                             }
                             kernel_term!(builder, (pi [tail: bl] {
         let lm1 = (shift lm1, 0, 1);
-        (arrow (id two, (call count_lt, lm1, c23), (two_one)), (id ct, (call bitlist_len, (var tail)), lm1),
+        (arrow (id two, (call count_lt, lm1, bit_count_23), (two_one)), (id ct, (call bitlist_len, (var tail)), lm1),
             (id nr, (call narrow_mag, (call widen_sub_dispatch, lm1, (var tail))),
                 (call narrow_fin, (call prepend_bits, (var tail), (decl pos_one)))))
     }))
@@ -375,7 +375,7 @@ pub(super) fn emit_narrow_roundtrip(
                                 nr,
                                 two,
                                 crec,
-                                c23,
+                                bit_count_23,
                                 count_z,
                                 count_s,
                                 count_lt,
@@ -403,7 +403,7 @@ pub(super) fn emit_narrow_roundtrip(
                         nr,
                         two,
                         crec,
-                        c23,
+                        bit_count_23,
                         count_z,
                         count_s,
                         count_lt,
@@ -427,35 +427,35 @@ pub(super) fn emit_narrow_roundtrip(
             let ct = (decl count);
             let bl = (decl bit_list);
             let nr = (decl narrow_ty);
-            let c23 = (expr count_lit(builder, count_z, count_s, 23));
-            let c29 = (expr count_lit(builder, count_z, count_s, 29));
-            let c7 = (expr count_lit(builder, count_z, count_s, 7));
-            let zeros29 = (call bitlist_zeros, c29);
+            let bit_count_23 = (expr count_lit(builder, count_z, count_s, 23));
+            let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+            let bit_count_7 = (expr count_lit(builder, count_z, count_s, 7));
+            let zeros29 = (call bitlist_zeros, bit_count_29);
             (pi [exp64: (decl bin.bin_pos), frac23: bl]
-                (arrow (id ct, (call bitlist_len, (var frac23)), c23),
-                    (id nr, (call narrow_mag, (call prepend_zeros, c29, (call prepend_bits, (var frac23), (var exp64)))),
+                (arrow (id ct, (call bitlist_len, (var frac23)), bit_count_23),
+                    (id nr, (call narrow_mag, (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), (var exp64)))),
                         (call narrow_after_7, (var exp64), (call bitlist_append, zeros29, (var frac23)),
-                            (call split_bits, c7, (var exp64))))))
+                            (call split_bits, bit_count_7, (var exp64))))))
         }
         := {
             let ct = (decl count);
             let bl = (decl bit_list);
             let sb = (decl split_bits_ty);
             let nr = (decl narrow_ty);
-            let c23 = (expr count_lit(builder, count_z, count_s, 23));
-            let c29 = (expr count_lit(builder, count_z, count_s, 29));
-            let c52 = (expr count_lit(builder, count_z, count_s, 52));
-            let zeros29 = (call bitlist_zeros, c29);
-            (lam [exp64: (decl bin.bin_pos), frac23: bl, h23: (id ct, (call bitlist_len, (var frac23)), c23)] {
+            let bit_count_23 = (expr count_lit(builder, count_z, count_s, 23));
+            let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+            let bit_count_52 = (expr count_lit(builder, count_z, count_s, 52));
+            let zeros29 = (call bitlist_zeros, bit_count_29);
+            (lam [exp64: (decl bin.bin_pos), frac23: bl, h23: (id ct, (call bitlist_len, (var frac23)), bit_count_23)] {
                 let pe = (call prepend_bits, (var frac23), (var exp64));
                 let e_23 = (transport ct,
                     (lam [w: ct]
                         (id sb, (call split_bits, (var w), (shift pe, 0, 1)), (call split_full, (var exp64), (var frac23)))),
-                    (call bitlist_len, (var frac23)), c23, (var h23),
+                    (call bitlist_len, (var frac23)), bit_count_23, (var h23),
                     (call split_bits_prepend_exact, (var frac23), (var exp64)));
-                (cong sb, nr, (decl narrow_after_52), (call split_bits, c52, (call prepend_zeros, c29, pe)),
+                (cong sb, nr, (decl narrow_after_52), (call split_bits, bit_count_52, (call prepend_zeros, bit_count_29, pe)),
                     (call split_full, (var exp64), (call bitlist_append, zeros29, (var frac23))),
-                    (call split_bits_prepend_zeros_full, c29, c23, pe, (var exp64), (var frac23), e_23))
+                    (call split_bits_prepend_zeros_full, bit_count_29, bit_count_23, pe, (var exp64), (var frac23), e_23))
             })
         }
     }?;
@@ -464,8 +464,8 @@ pub(super) fn emit_narrow_roundtrip(
         {
             let bl = (decl bit_list);
             let nr = (decl narrow_ty);
-            let c29 = (expr count_lit(builder, count_z, count_s, 29));
-            let zeros29 = (call bitlist_zeros, c29);
+            let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+            let zeros29 = (call bitlist_zeros, bit_count_29);
             (pi [exp32: (decl bin.bin_pos), frac23: bl]
                 (id nr, (call narrow_norm, (var exp32), (call bitlist_append, zeros29, (var frac23))),
                     (call narrow_fin, (call prepend_bits, (var frac23), (var exp32)))))
@@ -480,8 +480,8 @@ pub(super) fn emit_narrow_roundtrip(
             let slrec0 = (decl_level sl_rec, 0);
             let rrec0 = (decl_level ri_rec, 0);
             let prec0 = (decl_level bin.pos_rec, 0);
-            let c29 = (expr count_lit(builder, count_z, count_s, 29));
-            let zeros29 = (call bitlist_zeros, c29);
+            let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+            let zeros29 = (call bitlist_zeros, bit_count_29);
             let inf32_mag = (expr pos_lit(builder, bin, 0x7f80_0000));
             (lam [exp32: pos_type, frac23: bl] {
                 let f64 = (call bitlist_append, zeros29, (var frac23));
@@ -502,8 +502,8 @@ pub(super) fn emit_narrow_roundtrip(
                     });
                     (apply slrec0, (lam [_: sl] nr), br, (var s))
                 });
-                let s1 = (cong sl, nr, f_nn, (call split_bitlist, c29, f64), (call sl_mk, zeros29, (var frac23)),
-                    (call split_bitlist_zeros, c29, (var frac23)));
+                let s1 = (cong sl, nr, f_nn, (call split_bitlist, bit_count_29, f64), (call sl_mk, zeros29, (var frac23)),
+                    (call split_bitlist_zeros, bit_count_29, (var frac23)));
                 let f_ri = (lam [r_: ri] {
                     let rbr = (lam [h: two, s_: two] {
                         let mag32 = (call prepend_bits, (var frac23), (var exp32));
@@ -521,7 +521,7 @@ pub(super) fn emit_narrow_roundtrip(
                 (trans nr, (call narrow_norm, (var exp32), f64), (apply f_ri, (call bitlist_rem_info, zeros29)),
                     (call narrow_fin, (call prepend_bits, (var frac23), (var exp32))), s1,
                     (cong ri, nr, f_ri, (call bitlist_rem_info, zeros29), (call ri_mk, (two_zero), (two_zero)),
-                        (call rem_info_zeros, c29)))
+                        (call rem_info_zeros, bit_count_29)))
             })
         }
     }?;
@@ -546,24 +546,24 @@ pub(super) fn emit_narrow_roundtrip(
             (pi [mag: (decl bin.bin_pos)]
                 (id nr, (call narrow_mag, (call widen_mag, (var mag))), (call narrow_fin, (var mag))))
             := {
-                let c23 = (expr count_lit(builder, count_z, count_s, 23));
-                let c29 = (expr count_lit(builder, count_z, count_s, 29));
-                let c7 = (expr count_lit(builder, count_z, count_s, 7));
-                let p7 = (expr pos_lit(builder, bin, 7));
-                let p8 = (expr pos_lit(builder, bin, 8));
-                let zeros29 = (call bitlist_zeros, c29);
+                let bit_count_23 = (expr count_lit(builder, count_z, count_s, 23));
+                let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+                let bit_count_7 = (expr count_lit(builder, count_z, count_s, 7));
+                let positive_7 = (expr pos_lit(builder, bin, 7));
+                let positive_8 = (expr pos_lit(builder, bin, 8));
+                let zeros29 = (call bitlist_zeros, bit_count_29);
                 let step_52_to_7 = (expr |builder: &Builder<'_>, exp64: TermHandle, frac23: TermHandle, h23: TermHandle| kernel_term!(builder, (call narrow_52_to_7_lemma, exp64, frac23, h23)));
                 let step_narrow_norm = (expr |builder: &Builder<'_>, exp32: TermHandle, frac23: TermHandle| kernel_term!(builder, (call narrow_norm_zeros_lemma, exp32, frac23)));
                 let spec_23 = (expr |builder: &Builder<'_>, mag: TermHandle, s: TermHandle| kernel_term!(builder, {
         let br_s = (lam [q: pos_type] {
             let quotient_term = (var q);
             (sigma [_1: (id pos_type, quotient_term, (shift mag, 0, 1))]
-                (id two, (call count_lt, (call strip_len, (shift quotient_term, 0, 1)), c23), (two_one)))
+                (id two, (call count_lt, (call strip_len, (shift quotient_term, 0, 1)), bit_count_23), (two_one)))
         });
         let br_f = (lam [hi: pos_type, lo: bl] {
             let high_term = (var hi);
             let low_term = (var lo);
-            (sigma [_1: (id ct, (call bitlist_len, low_term), c23)]
+            (sigma [_1: (id ct, (call bitlist_len, low_term), bit_count_23)]
                 (id pos_type, (call prepend_bits, (shift low_term, 0, 1), (shift high_term, 0, 1)), (shift mag, 0, 3)))
         });
         (apply srec1, (lam [_: sb] (type_sort 0)), br_s, br_f, s)
@@ -572,12 +572,12 @@ pub(super) fn emit_narrow_roundtrip(
         let br_s = (lam [q: pos_type] {
             let quotient_term = (var q);
             (sigma [_1: (id pos_type, quotient_term, (shift exp32, 0, 1))]
-                (id two, (call count_lt, (call strip_len, (shift quotient_term, 0, 1)), c7), (two_one)))
+                (id two, (call count_lt, (call strip_len, (shift quotient_term, 0, 1)), bit_count_7), (two_one)))
         });
         let br_f = (lam [hi: pos_type, lo: bl] {
             let high_term = (var hi);
             let low_term = (var lo);
-            (sigma [_1: (id ct, (call bitlist_len, low_term), c7)]
+            (sigma [_1: (id ct, (call bitlist_len, low_term), bit_count_7)]
                 (id pos_type, (call prepend_bits, (shift low_term, 0, 1), (shift high_term, 0, 1)), (shift exp32, 0, 3)))
         });
         (apply srec1, (lam [_: sb] (type_sort 0)), br_s, br_f, s)
@@ -594,25 +594,25 @@ pub(super) fn emit_narrow_roundtrip(
                             });
                             let br_f = (lam [exp32: pos_type, frac23: bl] {
                                 let e_small = (lam [e7: pos_type]
-                                    (call prepend_zeros, c29,
-                                        (call prepend_bits, (var frac23), (call prepend_bits, (call pad_to_bits, c7, (var e7)), p7))));
+                                    (call prepend_zeros, bit_count_29,
+                                        (call prepend_bits, (var frac23), (call prepend_bits, (call pad_to_bits, bit_count_7, (var e7)), positive_7))));
                                 let e_full = (lam [hi_e: pos_type, low7: bl] {
                                     let h1 = {
-                                        let junk = (call prepend_zeros, c29,
+                                        let junk = (call prepend_zeros, bit_count_29,
                                             (call prepend_bits, (var frac23),
                                                 (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (decl bin.pos_one)))))));
                                         (case_two (lam [_: two] pos_type),
-                                            (call prepend_zeros, c29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), p8))),
+                                            (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), positive_8))),
                                             junk, (call bitlist_all_one, (var low7)))
                                     };
                                     let h_gt1 = (expr |builder: &Builder<'_>, ctor: u32| kernel_term!(builder, (lam [r: pos_type, _ih: pos_type] {
         let exp64 = (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (call ctor, (var r))))));
-        (call prepend_zeros, c29, (call prepend_bits, (var frac23), exp64))
+        (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), exp64))
     })));
                                     (apply prec0, (lam [_: pos_type] pos_type), h1, (expr h_gt1(builder, bin.pos_x0)),
                                         (expr h_gt1(builder, bin.pos_x1)), (var hi_e))
                                 });
-                                (apply srec0, (lam [_: sb] pos_type), e_small, e_full, (call split_bits, c7, (var exp32)))
+                                (apply srec0, (lam [_: sb] pos_type), e_small, e_full, (call split_bits, bit_count_7, (var exp32)))
                             });
                             (apply srec0, (lam [_: sb] pos_type), br_s, br_f, s23)
                         };
@@ -621,7 +621,7 @@ pub(super) fn emit_narrow_roundtrip(
                     let br23_s = (lam [q: pos_type] {
                         let quotient_term = (var q);
                         let h_ty = (sigma [_1: (id pos_type, quotient_term, (var mag))]
-                            (id two, (call count_lt, (call strip_len, (shift quotient_term, 0, 1)), c23), (two_one)));
+                            (id two, (call count_lt, (call strip_len, (shift quotient_term, 0, 1)), bit_count_23), (two_one)));
                         (lam [h23: h_ty] {
                             let mst = (lam [st_: st] {
                                 let quotient_term = (var q);
@@ -631,12 +631,12 @@ pub(super) fn emit_narrow_roundtrip(
                                 let sp_st = (apply strec1, (lam [_: st] (type_sort 0)),
                                     (lam [t: bl, c: ct] {
                                         let current_term = (var t);
-                                        let q2 = (shift quotient_term, 0, 2);
+                                        let quotient_under_two_binders = (shift quotient_term, 0, 2);
                                         (sigma [_1: (id ct, (call bitlist_len, current_term), (var c))]
-                                            (id pos_type, (call prepend_bits, (shift current_term, 0, 1), (decl bin.pos_one)), (shift q2, 0, 1)))
+                                            (id pos_type, (call prepend_bits, (shift current_term, 0, 1), (decl bin.pos_one)), (shift quotient_under_two_binders, 0, 1)))
                                     }),
                                     (var st_));
-                                (arrow (id two, (call count_lt, sl_st, c23), (two_one)), sp_st,
+                                (arrow (id two, (call count_lt, sl_st, bit_count_23), (two_one)), sp_st,
                                     (id nr, (call narrow_mag, w_st), (call narrow_fin, (var mag))))
                             });
                             let br_st = (lam [t: bl, c: ct] {
@@ -645,7 +645,7 @@ pub(super) fn emit_narrow_roundtrip(
                                 let hsp_ty = (sigma [_1: (id ct, (call bitlist_len, current_term), (var c))]
                                     (id pos_type, (call prepend_bits, (shift current_term, 0, 1), (decl bin.pos_one)), (shift quotient_term, 0, 1)));
                                 (lam [
-                                    hlt: (id two, (call count_lt, (var c), c23), (two_one)),
+                                    hlt: (id two, (call count_lt, (var c), bit_count_23), (two_one)),
                                     hsp: (shift hsp_ty, 0, 1),
                                 ] {
                                     let pt1 = (call prepend_bits, (var t), (decl bin.pos_one));
@@ -663,13 +663,13 @@ pub(super) fn emit_narrow_roundtrip(
         let exp32 = (var exp32);
         let s7 = (var s7);
         let e_s = (lam [e7: pos_type]
-            (call prepend_zeros, c29,
-                (call prepend_bits, (var frac23), (call prepend_bits, (call pad_to_bits, c7, (var e7)), p7))));
+            (call prepend_zeros, bit_count_29,
+                (call prepend_bits, (var frac23), (call prepend_bits, (call pad_to_bits, bit_count_7, (var e7)), positive_7))));
         let e_f = (expr bind_lams(builder, &[("hi_e", pos_type), ("low7", bl)], |builder| {
                                 let mp = kernel_term!(builder, (lam [_: pos_type] pos_type));
                                 let cm = kernel_term!(builder, (lam [_: two] pos_type));
-                                let norm = kernel_term!(builder, (call prepend_zeros, c29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), p8))));
-                                let junk = kernel_term!(builder, (call prepend_zeros, c29,
+                                let norm = kernel_term!(builder, (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), positive_8))));
+                                let junk = kernel_term!(builder, (call prepend_zeros, bit_count_29,
         (call prepend_bits, (var frac23),
             (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (decl bin.pos_one))))))));
                                 let h1 =
@@ -677,7 +677,7 @@ pub(super) fn emit_narrow_roundtrip(
                                 let h_gt1 = |builder: &Builder<'_>, ctor: u32| {
                                     bind_lams(builder, &[("r", pos_type), ("_ih", pos_type)], |builder| {
                                         let exp64 = kernel_term!(builder, (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (call ctor, (var r)))))));
-                                        kernel_term!(builder, (call prepend_zeros, c29, (call prepend_bits, (var frac23), exp64)))
+                                        kernel_term!(builder, (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), exp64)))
                                     })
                                 };
                                 kernel_term!(builder, (apply prec0, mp, h1, (expr h_gt1(builder, bin.pos_x0)), (expr h_gt1(builder, bin.pos_x1)), (var hi_e)))
@@ -688,37 +688,37 @@ pub(super) fn emit_narrow_roundtrip(
                     let build_br7_s = (expr |builder: &Builder<'_>| kernel_term!(builder, (lam [e7: pos_type] {
         let e7 = (var e7);
         let h7_ty = (sigma [_1: (id pos_type, e7, (var exp32))]
-            (id two, (call count_lt, (call strip_len, (shift e7, 0, 1)), c7), (two_one)));
+            (id two, (call count_lt, (call strip_len, (shift e7, 0, 1)), bit_count_7), (two_one)));
         (lam [h7: h7_ty] {
             let e7 = (var e7);
             let frac23 = (var frac23);
             let h23 = (var h23);
-            let pad7 = (call pad_to_bits, c7, e7);
-            let exp64 = (call prepend_bits, pad7, p7);
+            let pad7 = (call pad_to_bits, bit_count_7, e7);
+            let exp64 = (call prepend_bits, pad7, positive_7);
             let f64 = (call bitlist_append, zeros29, frac23);
             let s1 = (expr step_52_to_7(builder, exp64, frac23, kernel_term!(builder, (fst h23))));
             let e_sp7 = (transport ct,
                 (lam [w_: ct]
-                    (id sb, (call split_bits, (var w_), (shift exp64, 0, 1)), (call split_full, p7, (shift pad7, 0, 1)))),
-                (call bitlist_len, pad7), c7, (call pad_to_bits_len, c7, e7),
-                (call split_bits_prepend_exact, pad7, p7));
+                    (id sb, (call split_bits, (var w_), (shift exp64, 0, 1)), (call split_full, positive_7, (shift pad7, 0, 1)))),
+                (call bitlist_len, pad7), bit_count_7, (call pad_to_bits_len, bit_count_7, e7),
+                (call split_bits_prepend_exact, pad7, positive_7));
             let s2 = (cong sb, nr, (lam [s: sb] (call narrow_after_7, (shift exp64, 0, 1), (shift f64, 0, 1), (var s))),
-                (call split_bits, c7, exp64), (call split_full, p7, pad7), e_sp7);
+                (call split_bits, bit_count_7, exp64), (call split_full, positive_7, pad7), e_sp7);
             let f_br7 = (lam [z: bi] {
                 let f64_1 = (shift f64, 0, 1);
-                let c30 = (expr count_lit(builder, count_z, count_s, 30));
-                (apply brec0, (lam [_: bi] nr), (call narrow_sub, c30, f64_1),
+                let bit_count_30 = (expr count_lit(builder, count_z, count_s, 30));
+                (apply brec0, (lam [_: bi] nr), (call narrow_sub, bit_count_30, f64_1),
                     (lam [e_: pos_type] (call narrow_norm, (var e_), (shift f64_1, 0, 1))),
                     (lam [_: pos_type] (decl narrow_zero)), (var z))
             });
             let s3 = (cong bi, nr, f_br7, (call bitlist_to_bin, pad7), (call bin.bin_pos_ctor, e7),
-                (call bitlist_to_bin_pad, c7, e7, (snd (var h7))));
+                (call bitlist_to_bin_pad, bit_count_7, e7, (snd (var h7))));
             let s4 = (expr step_narrow_norm(builder, e7, frac23));
             let s5 = (cong pos_type, nr, (lam [e_: pos_type] (call narrow_fin, (call prepend_bits, (shift frac23, 0, 1), (var e_)))),
                 e7, (var exp32), (fst (var h7)));
-            (trans_chain nr, (call narrow_mag, (call prepend_zeros, c29, (call prepend_bits, frac23, exp64))),
-                [(call narrow_after_7, exp64, f64, (call split_bits, c7, exp64)), s1],
-                [(call narrow_after_7, exp64, f64, (call split_full, p7, pad7)), s2],
+            (trans_chain nr, (call narrow_mag, (call prepend_zeros, bit_count_29, (call prepend_bits, frac23, exp64))),
+                [(call narrow_after_7, exp64, f64, (call split_bits, bit_count_7, exp64)), s1],
+                [(call narrow_after_7, exp64, f64, (call split_full, positive_7, pad7)), s2],
                 [(call narrow_norm, e7, f64), s3], [(call narrow_fin, (call prepend_bits, frac23, e7)), s4],
                 [(call narrow_fin, (call prepend_bits, frac23, (var exp32))), s5],
                 [(call narrow_fin, (var mag)), (cong pos_type, nr, (decl narrow_fin), (call prepend_bits, frac23, (var exp32)), (var mag), (snd h23))])
@@ -736,9 +736,9 @@ pub(super) fn emit_narrow_roundtrip(
             (lam [w_: ct]
                 (id sb, (call split_bits, (var w_), (shift exp64, 0, 1)),
                     (call split_full, (shift hi64, 0, 1), (shift low7, 0, 1)))),
-            (call bitlist_len, low7), c7, (fst (var h7)), (call split_bits_prepend_exact, low7, hi64));
+            (call bitlist_len, low7), bit_count_7, (fst (var h7)), (call split_bits_prepend_exact, low7, hi64));
         let s2 = (cong sb, nr, (lam [s: sb] (call narrow_after_7, (shift exp64, 0, 1), (shift f64, 0, 1), (var s))),
-            (call split_bits, c7, exp64), (call split_full, hi64, low7), e_sp7);
+            (call split_bits, bit_count_7, exp64), (call split_full, hi64, low7), e_sp7);
         let f_j = (lam [s: sl] {
             let low7_1 = (shift low7, 0, 1);
             let top_1 = (shift top, 0, 1);
@@ -749,13 +749,13 @@ pub(super) fn emit_narrow_roundtrip(
                             }));
             (apply slrec0, (lam [_: sl] nr), br, (var s))
         });
-        let s3 = (cong sl, nr, f_j, (call split_bitlist, c29, f64), (call sl_mk, zeros29, frac23),
-            (call split_bitlist_zeros, c29, frac23));
+        let s3 = (cong sl, nr, f_j, (call split_bitlist, bit_count_29, f64), (call sl_mk, zeros29, frac23),
+            (call split_bitlist_zeros, bit_count_29, frac23));
         let e_built = (call prepend_bits, low7, top);
         let s4 = (cong pos_type, nr, (lam [e_: pos_type] (call narrow_fin, (call prepend_bits, (shift frac23, 0, 1), (var e_)))),
             e_built, (var exp32), h_eq_exp32);
-        (trans_chain nr, (call narrow_mag, (call prepend_zeros, c29, (call prepend_bits, frac23, exp64))),
-            [(call narrow_after_7, exp64, f64, (call split_bits, c7, exp64)), s1],
+        (trans_chain nr, (call narrow_mag, (call prepend_zeros, bit_count_29, (call prepend_bits, frac23, exp64))),
+            [(call narrow_after_7, exp64, f64, (call split_bits, bit_count_7, exp64)), s1],
             [(call narrow_after_7, exp64, f64, (call split_full, hi64, low7)), s2],
             [(call narrow_fin, (call prepend_bits, frac23, e_built)), s3],
             [(call narrow_fin, (call prepend_bits, frac23, (var exp32))), s4],
@@ -765,15 +765,15 @@ pub(super) fn emit_narrow_roundtrip(
         let low7 = (var low7);
         let frac23 = (var frac23);
         let h23 = (var h23);
-        let exp64 = (call prepend_bits, low7, p8);
+        let exp64 = (call prepend_bits, low7, positive_8);
         let f64 = (call bitlist_append, zeros29, frac23);
         let s1 = (expr step_52_to_7(builder, exp64, frac23, kernel_term!(builder, (fst h23))));
         let e_sp7 = (transport ct,
             (lam [w_: ct]
-                (id sb, (call split_bits, (var w_), (shift exp64, 0, 1)), (call split_full, p8, (shift low7, 0, 1)))),
-            (call bitlist_len, low7), c7, (fst (var h7)), (call split_bits_prepend_exact, low7, p8));
+                (id sb, (call split_bits, (var w_), (shift exp64, 0, 1)), (call split_full, positive_8, (shift low7, 0, 1)))),
+            (call bitlist_len, low7), bit_count_7, (fst (var h7)), (call split_bits_prepend_exact, low7, positive_8));
         let s2 = (cong sb, nr, (lam [s: sb] (call narrow_after_7, (shift exp64, 0, 1), (shift f64, 0, 1), (var s))),
-            (call split_bits, c7, exp64), (call split_full, p8, low7), e_sp7);
+            (call split_bits, bit_count_7, exp64), (call split_full, positive_8, low7), e_sp7);
         let e_built = (call prepend_bits, low7, (decl bin.pos_one));
         let f_b8 = (lam [b_: two]
             (case_two (lam [_: two] nr), (call narrow_norm, (shift e_built, 0, 1), (shift f64, 0, 1)), (decl narrow_inf),
@@ -781,9 +781,9 @@ pub(super) fn emit_narrow_roundtrip(
         let s4 = (expr step_narrow_norm(builder, e_built, frac23));
         let s5 = (cong pos_type, nr, (lam [e_: pos_type] (call narrow_fin, (call prepend_bits, (shift frac23, 0, 1), (var e_)))),
             e_built, (var exp32), (var heq));
-        (trans_chain nr, (call narrow_mag, (call prepend_zeros, c29, (call prepend_bits, frac23, exp64))),
-            [(call narrow_after_7, exp64, f64, (call split_bits, c7, exp64)), s1],
-            [(call narrow_after_7, exp64, f64, (call split_full, p8, low7)), s2],
+        (trans_chain nr, (call narrow_mag, (call prepend_zeros, bit_count_29, (call prepend_bits, frac23, exp64))),
+            [(call narrow_after_7, exp64, f64, (call split_bits, bit_count_7, exp64)), s1],
+            [(call narrow_after_7, exp64, f64, (call split_full, positive_8, low7)), s2],
             [(call narrow_norm, e_built, f64), (cong two, nr, f_b8, (call bitlist_all_one, low7), (two_zero), (var hao))],
             [(call narrow_fin, (call prepend_bits, frac23, e_built)), s4],
             [(call narrow_fin, (call prepend_bits, frac23, (var exp32))), s5],
@@ -793,21 +793,21 @@ pub(super) fn emit_narrow_roundtrip(
                             let hi_e = kernel_term!(builder, (var hi_e));
                             let low7 = kernel_term!(builder, (var low7));
                             let exp32 = kernel_term!(builder, (var exp32));
-                            let h7_ty = kernel_term!(builder, (sigma [_1: (id ct, (call bitlist_len, low7), c7)]
+                            let h7_ty = kernel_term!(builder, (sigma [_1: (id ct, (call bitlist_len, low7), bit_count_7)]
         (id pos_type, (call prepend_bits, (shift low7, 0, 1), (shift hi_e, 0, 1)), (shift exp32, 0, 1))));
                             kernel_term!(builder, (lam [h7: h7_ty] {
         let m_hi = (lam [hi_: pos_type] {
             let low7 = (var low7);
             let frac23 = (var frac23);
-            let junk = (call prepend_zeros, c29,
+            let junk = (call prepend_zeros, bit_count_29,
                 (call prepend_bits, frac23,
                     (call prepend_bits, low7, (expr shl4(builder, kernel_term!(builder, (decl bin.pos_one)))))));
             let h1 = (case_two (lam [_: two] pos_type),
-                (call prepend_zeros, c29, (call prepend_bits, frac23, (call prepend_bits, low7, p8))), junk,
+                (call prepend_zeros, bit_count_29, (call prepend_bits, frac23, (call prepend_bits, low7, positive_8))), junk,
                 (call bitlist_all_one, low7));
             let h_gt1 = (expr |builder: &Builder<'_>, ctor: u32| kernel_term!(builder, (expr bind_lams(builder, &[("r", pos_type), ("_ih", pos_type)], |builder| {
                                             let exp64 = kernel_term!(builder, (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (call ctor, (var r)))))));
-                                            kernel_term!(builder, (call prepend_zeros, c29, (call prepend_bits, (var frac23), exp64)))
+                                            kernel_term!(builder, (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), exp64)))
                                         }))));
             let w_hi = (apply prec0, (lam [_: pos_type] pos_type), h1, (expr h_gt1(builder, bin.pos_x0)),
                 (expr h_gt1(builder, bin.pos_x1)), (var hi_));
@@ -817,8 +817,8 @@ pub(super) fn emit_narrow_roundtrip(
         let br_one = (lam [heq: (id pos_type, (call prepend_bits, (var low7), (decl bin.pos_one)), (var exp32))] {
             let mag = (var mag);
             let ao = (call bitlist_all_one, (var low7));
-            let norm_w = (call prepend_zeros, c29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), p8)));
-            let junk_w = (call prepend_zeros, c29,
+            let norm_w = (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), positive_8)));
+            let junk_w = (call prepend_zeros, bit_count_29,
                 (call prepend_bits, (var frac23),
                     (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (decl bin.pos_one)))))));
             let cm = (lam [b_: two]
@@ -846,17 +846,17 @@ pub(super) fn emit_narrow_roundtrip(
                         let exp32 = kernel_term!(builder, (var exp32));
                         let frac23 = kernel_term!(builder, (var frac23));
                         let mag = kernel_term!(builder, (var mag));
-                        let h_ty = kernel_term!(builder, (sigma [_1: (id ct, (call bitlist_len, frac23), c23)]
+                        let h_ty = kernel_term!(builder, (sigma [_1: (id ct, (call bitlist_len, frac23), bit_count_23)]
         (id pos_type, (call prepend_bits, (shift frac23, 0, 1), (shift exp32, 0, 1)), (shift mag, 0, 1))));
                         kernel_term!(builder, (lam [h23: h_ty] {
         let ms7 = (expr build_ms7(builder));
         let br7_s = (expr build_br7_s(builder));
         let br7_f = (expr build_br7_f(builder));
-        (apply (apply srec0, ms7, br7_s, br7_f, (call split_bits, c7, (var exp32))),
-            (call split_bits_spec, c7, (var exp32)))
+        (apply (apply srec0, ms7, br7_s, br7_f, (call split_bits, bit_count_7, (var exp32))),
+            (call split_bits_spec, bit_count_7, (var exp32)))
     }))
                     }));
-                    (apply (apply srec0, ms23, br23_s, br23_f, (call split_bits, c23, mag)), (call split_bits_spec, c23, mag))
+                    (apply (apply srec0, ms23, br23_s, br23_f, (call split_bits, bit_count_23, mag)), (call split_bits_spec, bit_count_23, mag))
                 })
             }
         }?;

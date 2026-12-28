@@ -1,9 +1,9 @@
 // Verification tests for Stage 06 storage read selectors, declared array
 // extents, read observation classification, and payloads_unchanged_at CFG walk.
 
-use selectors_and_extents.omg as sel;
-use observations.omg as obs;
-use reads.omg as ep;
+use selectors_and_extents.omg;
+use observations.omg;
+use reads.omg;
 
 public trait StorageReadsTests {
     machine run()
@@ -28,70 +28,70 @@ public machine test_declared_extent_term_ownership_and_integer_widening()
     satisfies StorageReadsTests::run
     crashes? Trap
 {
-    let lit: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
-        kind: |sel|::EXTENT_LITERAL,
+    let literal: |selectors_and_extents|::DeclaredExtentResult = |selectors_and_extents|::declared_extent_term(|selectors_and_extents|::ArrayExtentInput {
+        kind: |selectors_and_extents|::EXTENT_LITERAL,
         literal_len: 16u64,
         owner_machine: 1u64,
         current_machine: 1u64,
         ref_id: 0u64,
         has_decl: true,
-        scalar_class: |sel|::SCALAR_U64
+        scalar_class: |selectors_and_extents|::SCALAR_U64
     });
-    assert_true(lit.status == |sel|::EXTENT_OK_LITERAL && lit.value_or_len == 16u64);
+    assert_true(literal.status == |selectors_and_extents|::EXTENT_OK_LITERAL && literal.value_or_len == 16u64);
 
-    let foreign_param: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
-        kind: |sel|::EXTENT_PARAMETER,
+    let foreign_parameter: |selectors_and_extents|::DeclaredExtentResult = |selectors_and_extents|::declared_extent_term(|selectors_and_extents|::ArrayExtentInput {
+        kind: |selectors_and_extents|::EXTENT_PARAMETER,
         literal_len: 0u64,
         owner_machine: 2u64,
         current_machine: 1u64,
         ref_id: 7u64,
         has_decl: true,
-        scalar_class: |sel|::SCALAR_U64
+        scalar_class: |selectors_and_extents|::SCALAR_U64
     });
-    assert_true(foreign_param.status == |sel|::EXTENT_ERR_FOREIGN_OWNER);
+    assert_true(foreign_parameter.status == |selectors_and_extents|::EXTENT_ERR_FOREIGN_OWNER);
 
-    let widened_param: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
-        kind: |sel|::EXTENT_PARAMETER,
+    let widened_parameter: |selectors_and_extents|::DeclaredExtentResult = |selectors_and_extents|::declared_extent_term(|selectors_and_extents|::ArrayExtentInput {
+        kind: |selectors_and_extents|::EXTENT_PARAMETER,
         literal_len: 0u64,
         owner_machine: 1u64,
         current_machine: 1u64,
         ref_id: 9u64,
         has_decl: true,
-        scalar_class: |sel|::SCALAR_WIDENABLE_INT
+        scalar_class: |selectors_and_extents|::SCALAR_WIDENABLE_INT
     });
-    assert_true(widened_param.status == |sel|::EXTENT_OK_WIDENED_VALUE && widened_param.value_or_len == 9u64);
+    assert_true(widened_parameter.status == |selectors_and_extents|::EXTENT_OK_WIDENED_VALUE && widened_parameter.value_or_len == 9u64);
 
-    let bad_app: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
-        kind: |sel|::EXTENT_APPLICATION,
+    let bad_app: |selectors_and_extents|::DeclaredExtentResult = |selectors_and_extents|::declared_extent_term(|selectors_and_extents|::ArrayExtentInput {
+        kind: |selectors_and_extents|::EXTENT_APPLICATION,
         literal_len: 0u64,
         owner_machine: 1u64,
         current_machine: 1u64,
         ref_id: 3u64,
         has_decl: true,
-        scalar_class: |sel|::SCALAR_UNWIDENABLE_INT
+        scalar_class: |selectors_and_extents|::SCALAR_UNWIDENABLE_INT
     });
-    assert_true(bad_app.status == |sel|::EXTENT_ERR_CANNOT_WIDEN);
+    assert_true(bad_app.status == |selectors_and_extents|::EXTENT_ERR_CANNOT_WIDEN);
 
-    let direct_app: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
-        kind: |sel|::EXTENT_APPLICATION,
+    let direct_app: |selectors_and_extents|::DeclaredExtentResult = |selectors_and_extents|::declared_extent_term(|selectors_and_extents|::ArrayExtentInput {
+        kind: |selectors_and_extents|::EXTENT_APPLICATION,
         literal_len: 0u64,
         owner_machine: 1u64,
         current_machine: 1u64,
         ref_id: 5u64,
         has_decl: true,
-        scalar_class: |sel|::SCALAR_U64
+        scalar_class: |selectors_and_extents|::SCALAR_U64
     });
-    assert_true(direct_app.status == |sel|::EXTENT_OK_DIRECT_APP && direct_app.value_or_len == 5u64);
+    assert_true(direct_app.status == |selectors_and_extents|::EXTENT_OK_DIRECT_APP && direct_app.value_or_len == 5u64);
 }
 
 public machine test_read_coordinates_observation_key_and_captured_selector()
     satisfies StorageReadsTests::run
     crashes? Trap
 {
-    let values: [|sel|::ValueOriginInfo; 4] = [
+    let values: [|selectors_and_extents|::ValueOriginInfo; 4] = [
         // v0: machine parameter
-        |sel|::ValueOriginInfo {
-            origin_kind: |sel|::ORIGIN_MACHINE_PARAM,
+        |selectors_and_extents|::ValueOriginInfo {
+            origin_kind: |selectors_and_extents|::ORIGIN_MACHINE_PARAM,
             owner_block: 0u64,
             in_cycle: false,
             has_expanded_expr: false,
@@ -103,8 +103,8 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
             expanded_leaves_single_activation: true
         },
         // v1: non-cycle op expanding to literal 3
-        |sel|::ValueOriginInfo {
-            origin_kind: |sel|::ORIGIN_OPERATION,
+        |selectors_and_extents|::ValueOriginInfo {
+            origin_kind: |selectors_and_extents|::ORIGIN_OPERATION,
             owner_block: 0u64,
             in_cycle: false,
             has_expanded_expr: true,
@@ -116,8 +116,8 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
             expanded_leaves_single_activation: true
         },
         // v2: cycle-dependent op -> NOT single activation, stays RuntimeIndex(2)
-        |sel|::ValueOriginInfo {
-            origin_kind: |sel|::ORIGIN_OPERATION,
+        |selectors_and_extents|::ValueOriginInfo {
+            origin_kind: |selectors_and_extents|::ORIGIN_OPERATION,
             owner_block: 1u64,
             in_cycle: true,
             has_expanded_expr: true,
@@ -129,8 +129,8 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
             expanded_leaves_single_activation: false
         },
         // v3: non-cycle op expanding to pure expr hash 4242
-        |sel|::ValueOriginInfo {
-            origin_kind: |sel|::ORIGIN_OPERATION,
+        |selectors_and_extents|::ValueOriginInfo {
+            origin_kind: |selectors_and_extents|::ORIGIN_OPERATION,
             owner_block: 0u64,
             in_cycle: false,
             has_expanded_expr: true,
@@ -143,53 +143,66 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
         }
     ];
 
-    assert_true(|sel|::is_single_activation_leaf(values[0u64]));
-    assert_true(!|sel|::is_single_activation_leaf(values[2u64]));
+    assert_true(|selectors_and_extents|::is_single_activation_leaf(values[0u64]));
+    assert_true(!|selectors_and_extents|::is_single_activation_leaf(values[2u64]));
 
-    let raw_segs: [|sel|::ReadCoordinate; 3] = [
-        |sel|::ReadCoordinate { kind: |sel|::SEG_FIELD, payload: 1u64 },
-        |sel|::ReadCoordinate { kind: |sel|::SEG_RUNTIME_INDEX, payload: 1u64 },
-        |sel|::ReadCoordinate { kind: |sel|::SEG_RUNTIME_INDEX, payload: 2u64 }
+    let raw_segs: [|selectors_and_extents|::ReadCoordinate; 3] = [
+        |selectors_and_extents|::ReadCoordinate { kind: |selectors_and_extents|::SEG_FIELD, payload: 1u64 },
+        |selectors_and_extents|::ReadCoordinate {
+            kind: |selectors_and_extents|::SEG_RUNTIME_INDEX,
+            payload: 1u64
+        },
+        |selectors_and_extents|::ReadCoordinate {
+            kind: |selectors_and_extents|::SEG_RUNTIME_INDEX,
+            payload: 2u64
+        }
     ];
-    mutable out_key: [|sel|::ReadCoordinate; 3] = [
-        |sel|::ReadCoordinate { kind: 0u64, payload: 0u64 },
-        |sel|::ReadCoordinate { kind: 0u64, payload: 0u64 },
-        |sel|::ReadCoordinate { kind: 0u64, payload: 0u64 }
+    mutable out_key: [|selectors_and_extents|::ReadCoordinate; 3] = [
+        |selectors_and_extents|::ReadCoordinate { kind: 0u64, payload: 0u64 },
+        |selectors_and_extents|::ReadCoordinate { kind: 0u64, payload: 0u64 },
+        |selectors_and_extents|::ReadCoordinate { kind: 0u64, payload: 0u64 }
     ];
-    let count: u64 = |sel|::build_observation_key(@raw_segs[..], @values[..], @mutable out_key[..], 3u64);
+    let count: u64 = |selectors_and_extents|::build_observation_key(@raw_segs[..], @values[..], @mutable out_key[..], 3u64);
     assert_true(count == 3u64);
-    assert_true(out_key[0u64].kind == |sel|::SEG_FIELD && out_key[0u64].payload == 1u64);
-    assert_true(out_key[1u64].kind == |sel|::SEG_FIXED_INDEX && out_key[1u64].payload == 3u64);
-    assert_true(out_key[2u64].kind == |sel|::SEG_RUNTIME_INDEX && out_key[2u64].payload == 2u64);
+    assert_true(out_key[0u64].kind == |selectors_and_extents|::SEG_FIELD && out_key[0u64].payload == 1u64);
+    assert_true(out_key[1u64].kind == |selectors_and_extents|::SEG_FIXED_INDEX && out_key[1u64].payload == 3u64);
+    assert_true(out_key[2u64].kind == |selectors_and_extents|::SEG_RUNTIME_INDEX && out_key[2u64].payload == 2u64);
 
-    let cands: [|sel|::CapturedSelectorCandidate; 3] = [
-        |sel|::CapturedSelectorCandidate {
-            op_kind: |sel|::OP_ELEM_VIEW_READ,
+    let cands: [|selectors_and_extents|::CapturedSelectorCandidate; 3] = [
+        |selectors_and_extents|::CapturedSelectorCandidate {
+            op_kind: |selectors_and_extents|::OP_ELEM_VIEW_READ,
             dominates_use: false,
             selector_value: 3u64
         },
-        |sel|::CapturedSelectorCandidate {
-            op_kind: |sel|::OP_OTHER,
+        |selectors_and_extents|::CapturedSelectorCandidate {
+            op_kind: |selectors_and_extents|::OP_OTHER,
             dominates_use: true,
             selector_value: 3u64
         },
-        |sel|::CapturedSelectorCandidate {
-            op_kind: |sel|::OP_BYTE_SEQ_READ,
+        |selectors_and_extents|::CapturedSelectorCandidate {
+            op_kind: |selectors_and_extents|::OP_BYTE_SEQ_READ,
             dominates_use: true,
             selector_value: 3u64
         }
     ];
-    let found: u64 = |sel|::captured_read_selector(@cands[..], @values[..], |sel|::ReadCoordinate { kind: |sel|::COORD_EXPRESSION, payload: 4242u64 });
+    let found: u64 = |selectors_and_extents|::captured_read_selector(
+        @cands[..],
+        @values[..],
+        |selectors_and_extents|::ReadCoordinate {
+            kind: |selectors_and_extents|::COORD_EXPRESSION,
+            payload: 4242u64
+        }
+    );
     assert_true(found == 3u64);
 
-    let entry_hit: u64 = |sel|::entry_value_of_selector(|sel|::EntrySelectorRow {
+    let entry_hit: u64 = |selectors_and_extents|::entry_value_of_selector(|selectors_and_extents|::EntrySelectorRow {
         producer_is_op: true,
         is_read_leaf: true,
         root_ever_written: false,
         has_interned_entry: true,
         entry_value_id: 88u64
     });
-    let entry_dirty: u64 = |sel|::entry_value_of_selector(|sel|::EntrySelectorRow {
+    let entry_dirty: u64 = |selectors_and_extents|::entry_value_of_selector(|selectors_and_extents|::EntrySelectorRow {
         producer_is_op: true,
         is_read_leaf: true,
         root_ever_written: true,
@@ -197,7 +210,7 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
         entry_value_id: 88u64
     });
     assert_true(entry_hit == 88u64);
-    assert_true(entry_dirty == |sel|::NO_ID);
+    assert_true(entry_dirty == |selectors_and_extents|::NO_ID);
 }
 
 public machine test_index_segment_bounds_views_and_referent_refusal()
@@ -205,8 +218,8 @@ public machine test_index_segment_bounds_views_and_referent_refusal()
     crashes? Trap
 {
     // Dynamic view crossing referent refuses immediately.
-    let ref_err: |sel|::IndexSegmentResult = |sel|::resolve_index_segment(|sel|::IndexSegmentInput {
-        parent_shape: |sel|::PARENT_DYNAMIC_VIEW,
+    let reference_error: |selectors_and_extents|::IndexSegmentResult = |selectors_and_extents|::resolve_index_segment(|selectors_and_extents|::IndexSegmentInput {
+        parent_shape: |selectors_and_extents|::PARENT_DYNAMIC_VIEW,
         has_static_extent: false,
         static_extent: 0u64,
         parent_has_referent: false,
@@ -219,11 +232,11 @@ public machine test_index_segment_bounds_views_and_referent_refusal()
         has_captured_selector: false,
         captured_selector_id: 0u64
     });
-    assert_true(ref_err.status == |sel|::INDEX_SEG_ERR_VIEW_REFERENT);
+    assert_true(reference_error.status == |selectors_and_extents|::INDEX_SEG_ERR_VIEW_REFERENT);
 
     // Fixed array in-bounds vs out-of-bounds.
-    let in_bounds: |sel|::IndexSegmentResult = |sel|::resolve_index_segment(|sel|::IndexSegmentInput {
-        parent_shape: |sel|::PARENT_FIXED_ARRAY,
+    let in_bounds: |selectors_and_extents|::IndexSegmentResult = |selectors_and_extents|::resolve_index_segment(|selectors_and_extents|::IndexSegmentInput {
+        parent_shape: |selectors_and_extents|::PARENT_FIXED_ARRAY,
         has_static_extent: true,
         static_extent: 4u64,
         parent_has_referent: false,
@@ -236,10 +249,10 @@ public machine test_index_segment_bounds_views_and_referent_refusal()
         has_captured_selector: false,
         captured_selector_id: 0u64
     });
-    assert_true(in_bounds.status == |sel|::INDEX_SEG_FIXED && in_bounds.payload == 3u64);
+    assert_true(in_bounds.status == |selectors_and_extents|::INDEX_SEG_FIXED && in_bounds.payload == 3u64);
 
-    let oob: |sel|::IndexSegmentResult = |sel|::resolve_index_segment(|sel|::IndexSegmentInput {
-        parent_shape: |sel|::PARENT_FIXED_ARRAY,
+    let oob: |selectors_and_extents|::IndexSegmentResult = |selectors_and_extents|::resolve_index_segment(|selectors_and_extents|::IndexSegmentInput {
+        parent_shape: |selectors_and_extents|::PARENT_FIXED_ARRAY,
         has_static_extent: true,
         static_extent: 4u64,
         parent_has_referent: false,
@@ -252,11 +265,11 @@ public machine test_index_segment_bounds_views_and_referent_refusal()
         has_captured_selector: false,
         captured_selector_id: 0u64
     });
-    assert_true(oob.status == |sel|::INDEX_SEG_ERR_OUT_OF_EXTENT);
+    assert_true(oob.status == |selectors_and_extents|::INDEX_SEG_ERR_OUT_OF_EXTENT);
 
     // Dynamic view behind referent falls back to captured runtime selector.
-    let behind_ref: |sel|::IndexSegmentResult = |sel|::resolve_index_segment(|sel|::IndexSegmentInput {
-        parent_shape: |sel|::PARENT_DYNAMIC_VIEW,
+    let behind_reference: |selectors_and_extents|::IndexSegmentResult = |selectors_and_extents|::resolve_index_segment(|selectors_and_extents|::IndexSegmentInput {
+        parent_shape: |selectors_and_extents|::PARENT_DYNAMIC_VIEW,
         has_static_extent: false,
         static_extent: 0u64,
         parent_has_referent: true,
@@ -269,7 +282,7 @@ public machine test_index_segment_bounds_views_and_referent_refusal()
         has_captured_selector: true,
         captured_selector_id: 77u64
     });
-    assert_true(behind_ref.status == |sel|::INDEX_SEG_RUNTIME && behind_ref.payload == 77u64);
+    assert_true(behind_reference.status == |selectors_and_extents|::INDEX_SEG_RUNTIME && behind_reference.payload == 77u64);
 }
 
 public machine test_read_observations_payloads_unchanged_walk_and_local_write_lookup()
@@ -277,7 +290,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
     crashes? Trap
 {
     // Read classification rejects wide byte reads and provider-origin views.
-    assert_true(|obs|::classify_recordable_read(|obs|::ReadSourceInput {
+    assert_true(|observations|::classify_recordable_read(|observations|::ReadSourceInput {
         has_read_leaf: true,
         has_indexed_view: false,
         view_is_store: false,
@@ -285,8 +298,8 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         is_provider_referent: false,
         view_has_provider_origin: false,
         view_has_nonempty_payload_origins: false
-    }) == |obs|::READ_SRC_PLACE);
-    assert_true(|obs|::classify_recordable_read(|obs|::ReadSourceInput {
+    }) == |observations|::READ_SRC_PLACE);
+    assert_true(|observations|::classify_recordable_read(|observations|::ReadSourceInput {
         has_read_leaf: false,
         has_indexed_view: true,
         view_is_store: false,
@@ -294,8 +307,8 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         is_provider_referent: false,
         view_has_provider_origin: false,
         view_has_nonempty_payload_origins: true
-    }) == |obs|::READ_SRC_NONE);
-    assert_true(|obs|::classify_recordable_read(|obs|::ReadSourceInput {
+    }) == |observations|::READ_SRC_NONE);
+    assert_true(|observations|::classify_recordable_read(|observations|::ReadSourceInput {
         has_read_leaf: false,
         has_indexed_view: true,
         view_is_store: false,
@@ -303,7 +316,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         is_provider_referent: false,
         view_has_provider_origin: false,
         view_has_nonempty_payload_origins: true
-    }) == |obs|::READ_SRC_VIEW);
+    }) == |observations|::READ_SRC_VIEW);
 
     // Diamond CFG: b0 -> {b1, b2} -> b3.
     // Predecessor CSR: b0: [], b1: [0], b2: [0], b3: [1, 2].
@@ -314,20 +327,20 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
     // b0 pos 2 (op 10): overlaps payload bit 0 (BEFORE read at b0 pos 3!)
     // b2 pos 1 (op 20): overlaps payload bit 1 (BETWEEN read at b0 pos 3 and use at b3 pos 5!)
     // b3 pos 4 (op 30): overlaps payload bit 2
-    let log: [|obs|::WriteLogEntry; 3] = [
-        |obs|::WriteLogEntry {
+    let log: [|observations|::WriteLogEntry; 3] = [
+        |observations|::WriteLogEntry {
             block_id: 0u64,
             position: 2u64,
             operation_id: 10u64,
             payload_overlap_mask: 1u64
         },
-        |obs|::WriteLogEntry {
+        |observations|::WriteLogEntry {
             block_id: 2u64,
             position: 1u64,
             operation_id: 20u64,
             payload_overlap_mask: 2u64
         },
-        |obs|::WriteLogEntry {
+        |observations|::WriteLogEntry {
             block_id: 3u64,
             position: 4u64,
             operation_id: 30u64,
@@ -336,19 +349,19 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
     ];
 
     mutable visited: [bool8; 4];
-    mutable pending: [|obs|::PendingVisit; 8] = [
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
-        |obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 }
+    mutable pending: [|observations|::PendingVisit; 8] = [
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 },
+        |observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 }
     ];
 
     // Payload bit 0 was only written BEFORE producer (b0 pos 3) -> read IS current at b3 pos 5!
-    assert_true(|obs|::read_is_current(
+    assert_true(|observations|::read_is_current(
         true,
         @log[..],
         @pred_offsets[..],
@@ -364,7 +377,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         32u64
     ));
     // Payload bit 1 was written in b2 between b0 pos 3 and b3 pos 5 -> NOT current!
-    assert_true(!|obs|::read_is_current(
+    assert_true(!|observations|::read_is_current(
         true,
         @log[..],
         @pred_offsets[..],
@@ -380,7 +393,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         32u64
     ));
     // Non-dominating read is never current.
-    assert_true(!|obs|::read_is_current(
+    assert_true(!|observations|::read_is_current(
         false,
         @log[..],
         @pred_offsets[..],
@@ -396,27 +409,27 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
         32u64
     ));
     // Local write reverse lookup in b3 up_to=5 finds op 30 for bit 2; up_to=3 finds NO_ID.
-    assert_true(|obs|::find_local_overlapping_write_rev(@log[..], 3u64, 5u64, 4u64) == 30u64);
-    assert_true(|obs|::find_local_overlapping_write_rev(@log[..], 3u64, 3u64, 4u64) == |sel|::NO_ID);
+    assert_true(|observations|::find_local_overlapping_write_rev(@log[..], 3u64, 5u64, 4u64) == 30u64);
+    assert_true(|observations|::find_local_overlapping_write_rev(@log[..], 3u64, 3u64, 4u64) == |selectors_and_extents|::NO_ID);
 
     // Unknown extent kind fails closed to EXTENT_ERR_MISSING_DECL instead of falling through to application.
-    let bad_kind_ext: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
+    let bad_kind_ext: |selectors_and_extents|::DeclaredExtentResult = |selectors_and_extents|::declared_extent_term(|selectors_and_extents|::ArrayExtentInput {
         kind: 99u64,
         literal_len: 0u64,
         owner_machine: 1u64,
         current_machine: 1u64,
         ref_id: 5u64,
         has_decl: true,
-        scalar_class: |sel|::SCALAR_U64
+        scalar_class: |selectors_and_extents|::SCALAR_U64
     });
-    assert_true(bad_kind_ext.status == |sel|::EXTENT_ERR_MISSING_DECL);
+    assert_true(bad_kind_ext.status == |selectors_and_extents|::EXTENT_ERR_MISSING_DECL);
 
     // Position-0 writes in local lookup and non-producer predecessor blocks are detected.
-    let pos0_log: [|obs|::WriteLogEntry; 1] = [|obs|::WriteLogEntry { block_id: 2u64, position: 0u64, operation_id: 77u64, payload_overlap_mask: 8u64 }];
-    assert_true(|obs|::find_local_overlapping_write_rev(@pos0_log[..], 2u64, 0u64, 8u64) == 77u64);
-    assert_true(!|obs|::read_is_current(
+    let write_log_entry_buffer: [|observations|::WriteLogEntry; 1] = [|observations|::WriteLogEntry { block_id: 2u64, position: 0u64, operation_id: 77u64, payload_overlap_mask: 8u64 }];
+    assert_true(|observations|::find_local_overlapping_write_rev(@write_log_entry_buffer[..], 2u64, 0u64, 8u64) == 77u64);
+    assert_true(!|observations|::read_is_current(
         true,
-        @pos0_log[..],
+        @write_log_entry_buffer[..],
         @pred_offsets[..],
         @preds[..],
         4u64,
@@ -431,8 +444,8 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
     ));
 
     // Pending buffer overflow while pushing 2 predecessors of b3 fails closed (false) instead of dropping one.
-    mutable tiny_pending: [|obs|::PendingVisit; 1] = [|obs|::PendingVisit { block_id: 0u64, end_pos: 0u64 }];
-    assert_true(!|obs|::read_is_current(
+    mutable tiny_pending: [|observations|::PendingVisit; 1] = [|observations|::PendingVisit { block_id: 0u64, end_pos: 0u64 }];
+    assert_true(!|observations|::read_is_current(
         true,
         @log[0u64..0u64],
         @pred_offsets[..],
@@ -450,7 +463,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
 
     // Out-of-bounds predecessor id fails closed (false).
     let oob_preds: [u64; 4] = [0u64, 0u64, 99u64, 2u64];
-    assert_true(!|obs|::read_is_current(
+    assert_true(!|observations|::read_is_current(
         true,
         @log[0u64..0u64],
         @pred_offsets[..],
@@ -468,7 +481,7 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
 
     // Malformed predecessor CSR offsets (p_end > preds.length) fail closed (false).
     let bad_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 9u64];
-    assert_true(!|obs|::read_is_current(
+    assert_true(!|observations|::read_is_current(
         true,
         @log[0u64..0u64],
         @bad_offsets[..],
@@ -489,8 +502,8 @@ public machine test_reads_entrypoints_wiring()
     satisfies StorageReadsTests::run
     crashes? Trap
 {
-    let single_leaf: |sel|::ValueOriginInfo = |sel|::ValueOriginInfo {
-        origin_kind: |sel|::ORIGIN_MACHINE_PARAM,
+    let single_leaf: |selectors_and_extents|::ValueOriginInfo = |selectors_and_extents|::ValueOriginInfo {
+        origin_kind: |selectors_and_extents|::ORIGIN_MACHINE_PARAM,
         owner_block: 0u64,
         in_cycle: false,
         has_expanded_expr: false,
@@ -501,8 +514,8 @@ public machine test_reads_entrypoints_wiring()
         expanded_expr_hash: 0u64,
         expanded_leaves_single_activation: false
     };
-    let cycle_leaf: |sel|::ValueOriginInfo = |sel|::ValueOriginInfo {
-        origin_kind: |sel|::ORIGIN_OPERATION,
+    let cycle_leaf: |selectors_and_extents|::ValueOriginInfo = |selectors_and_extents|::ValueOriginInfo {
+        origin_kind: |selectors_and_extents|::ORIGIN_OPERATION,
         owner_block: 1u64,
         in_cycle: true,
         has_expanded_expr: false,
@@ -513,15 +526,21 @@ public machine test_reads_entrypoints_wiring()
         expanded_expr_hash: 0u64,
         expanded_leaves_single_activation: false
     };
-    assert_true(|ep|::reads_is_single_activation_leaf(single_leaf));
-    assert_true(!|ep|::reads_is_single_activation_leaf(cycle_leaf));
+    assert_true(|reads|::reads_is_single_activation_leaf(single_leaf));
+    assert_true(!|reads|::reads_is_single_activation_leaf(cycle_leaf));
 
-    let c1: |sel|::ReadCoordinate = |sel|::ReadCoordinate { kind: |sel|::SEG_FIELD, payload: 2u64 };
-    let c2: |sel|::ReadCoordinate = |sel|::ReadCoordinate { kind: |sel|::SEG_FIELD, payload: 3u64 };
-    assert_true(|ep|::reads_coordinate_eq(c1, c1));
-    assert_true(!|ep|::reads_coordinate_eq(c1, c2));
+    let first_read_coordinate: |selectors_and_extents|::ReadCoordinate = |selectors_and_extents|::ReadCoordinate {
+        kind: |selectors_and_extents|::SEG_FIELD,
+        payload: 2u64
+    };
+    let second_read_coordinate: |selectors_and_extents|::ReadCoordinate = |selectors_and_extents|::ReadCoordinate {
+        kind: |selectors_and_extents|::SEG_FIELD,
+        payload: 3u64
+    };
+    assert_true(|reads|::reads_coordinate_eq(first_read_coordinate, first_read_coordinate));
+    assert_true(!|reads|::reads_coordinate_eq(first_read_coordinate, second_read_coordinate));
 
-    let place_read: |obs|::ReadSourceInput = |obs|::ReadSourceInput {
+    let place_read: |observations|::ReadSourceInput = |observations|::ReadSourceInput {
         has_read_leaf: true,
         has_indexed_view: false,
         view_is_store: false,
@@ -530,7 +549,7 @@ public machine test_reads_entrypoints_wiring()
         view_has_provider_origin: false,
         view_has_nonempty_payload_origins: false
     };
-    let empty_read: |obs|::ReadSourceInput = |obs|::ReadSourceInput {
+    let empty_read: |observations|::ReadSourceInput = |observations|::ReadSourceInput {
         has_read_leaf: false,
         has_indexed_view: false,
         view_is_store: false,
@@ -539,6 +558,6 @@ public machine test_reads_entrypoints_wiring()
         view_has_provider_origin: false,
         view_has_nonempty_payload_origins: false
     };
-    assert_true(|ep|::reads_classify_recordable_read(place_read) == |obs|::READ_SRC_PLACE);
-    assert_true(|ep|::reads_classify_recordable_read(empty_read) == |obs|::READ_SRC_NONE);
+    assert_true(|reads|::reads_classify_recordable_read(place_read) == |observations|::READ_SRC_PLACE);
+    assert_true(|reads|::reads_classify_recordable_read(empty_read) == |observations|::READ_SRC_NONE);
 }

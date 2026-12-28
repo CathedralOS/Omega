@@ -88,14 +88,16 @@ public UncontendedWaitWake{parking}"#
             "build.omg",
         ][..],
     ] {
-        let (ok, report) = project::status(&project::omega(&root, arguments));
+        let (command_succeeded, report) = project::status(&project::omega(&root, arguments));
         if let Some(reason) = refusal {
             assert!(
-                !ok && !report.contains("internal compiler error") && report.contains(reason),
-                "{provider} {arguments:?} expected {reason:?}, accepted={ok}: {report}"
+                !command_succeeded
+                    && !report.contains("internal compiler error")
+                    && report.contains(reason),
+                "{provider} {arguments:?} expected {reason:?}, accepted={command_succeeded}: {report}"
             );
         } else {
-            assert!(ok, "{provider} {arguments:?}: {report}");
+            assert!(command_succeeded, "{provider} {arguments:?}: {report}");
             if arguments[0] == "build" {
                 if mode == "Independent" {
                     let manifest =

@@ -763,12 +763,12 @@ where
     /// may observe it as plain bytes. Padding or an inactive payload cannot
     /// supply missing bytes in a different case.
     pub(super) fn sum_bytes_are_initialized(&mut self, owner: StructuralTypeId) -> Option<bool> {
-        let ty = crate::structural_declaration(self.types.clone(), owner)?;
+        let value_type = crate::structural_declaration(self.types.clone(), owner)?;
         let StructuralTypeShape::TargetSum {
             fields,
             cases,
             storage,
-        } = &ty.shape
+        } = &value_type.shape
         else {
             return None;
         };
@@ -868,12 +868,12 @@ where
         {
             return Some(layout.size);
         }
-        let ty = crate::structural_declaration(self.types.clone(), child)?;
+        let value_type = crate::structural_declaration(self.types.clone(), child)?;
         visited.push(child);
-        let extent = match &ty.shape {
+        let extent = match &value_type.shape {
             StructuralTypeShape::Sum { .. } => terminal_psi::sum_zero_sentinel_total_integer_by(
                 |id| self.types.find_declaration(id),
-                ty,
+                value_type,
             )
             .and_then(|integer| crate::reference_storage_byte_width(ScalarType::Integer(integer)))
             .map(u64::from),
@@ -1005,8 +1005,8 @@ where
         source: StructuralTypeId,
         visited: &mut Vec<StructuralTypeId>,
     ) -> Option<bool> {
-        let ty = crate::structural_declaration(self.types.clone(), source)?;
-        let StructuralTypeShape::Record { fields, storage } = &ty.shape else {
+        let value_type = crate::structural_declaration(self.types.clone(), source)?;
+        let StructuralTypeShape::Record { fields, storage } = &value_type.shape else {
             return None;
         };
         let (size, selected_fields, little_endian) = match storage {

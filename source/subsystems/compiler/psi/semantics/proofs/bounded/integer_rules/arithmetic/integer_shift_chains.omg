@@ -43,7 +43,7 @@ machine repeats_operand(
 }
 
 public machine check_shift_chain_steps(
-    root_val: u32,
+    root_value: u32,
     target_val: u32,
     value_carrier: u8,
     value_width_bits: u16,
@@ -54,7 +54,7 @@ public machine check_shift_chain_steps(
         _ ->
             match steps.length == 0u64 {
                 true -> CHAIN_ERR_EMPTY,
-                _ -> walk(root_val, target_val, value_carrier, value_width_bits, steps, 0u64, false, 0u32)
+                _ -> walk(root_value, target_val, value_carrier, value_width_bits, steps, 0u64, false, 0u32)
             }
     };
     outcome
@@ -74,20 +74,29 @@ public machine check_shift_chain_steps(
     {
         let outcome: u8 = match index < steps.length {
             true -> {
-                let st: ShiftChainStep = steps[index];
-                match has_prev && prev_ax >= st.definition_axiom {
+                let shift_chain_step: ShiftChainStep = steps[index];
+                match has_prev && prev_ax >= shift_chain_step.definition_axiom {
                     true -> CHAIN_ERR_UNORDERED_AXIOMS,
                     _ ->
-                        match st.direction > SHIFT_RIGHT || st.value_carrier != value_carrier || st.operand_val != current {
+                        match shift_chain_step.direction > SHIFT_RIGHT || shift_chain_step.value_carrier != value_carrier || shift_chain_step.operand_val != current {
                             true -> CHAIN_ERR_MISMATCH,
                             _ ->
-                                match st.count >= width {
+                                match shift_chain_step.count >= width {
                                     true -> CHAIN_ERR_COUNT_OUTSIDE_WIDTH,
                                     _ ->
-                                        match repeats_operand(steps, st.next_val, index + 1u64) {
+                                        match repeats_operand(steps, shift_chain_step.next_val, index + 1u64) {
                                             true -> CHAIN_ERR_CYCLIC_VALUE,
                                             _ -> {
-                                                walk(st.next_val, target_val, value_carrier, width, steps, index + 1u64, true, st.definition_axiom)
+                                                walk(
+                                                    shift_chain_step.next_val,
+                                                    target_val,
+                                                    value_carrier,
+                                                    width,
+                                                    steps,
+                                                    index + 1u64,
+                                                    true,
+                                                    shift_chain_step.definition_axiom
+                                                )
                                             }
                                         }
                                 }

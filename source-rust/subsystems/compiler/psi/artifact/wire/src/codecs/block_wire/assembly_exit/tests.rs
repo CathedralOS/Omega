@@ -17,10 +17,10 @@ fn register(slot: usize) -> AsmRegisterView {
     AsmRegisterView::from_scratch_slot(slot).unwrap()
 }
 
-fn declaration(id: u64, ty: ScalarType) -> ValueDeclaration {
+fn declaration(id: u64, value_type: ScalarType) -> ValueDeclaration {
     ValueDeclaration {
         id: ValueId::new(id).unwrap(),
-        scalar_type: ty,
+        scalar_type: value_type,
         qualifications: Default::default(),
     }
 }

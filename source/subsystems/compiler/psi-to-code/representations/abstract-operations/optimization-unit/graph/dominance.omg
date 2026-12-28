@@ -17,11 +17,11 @@ machine find_block_pos_span(
     blocks: @[u64],
     count: u64,
     target: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> DomLookup
     requires count <=
-    blocks.length && lo <= count && span <= count - lo
+    blocks.length && lower_bound <= count && span <= count - lower_bound
     ensures !result.found || result.position < count
     terminates by span
 {
@@ -30,17 +30,17 @@ machine find_block_pos_span(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < count - lo {
+            match half <= span_m1 && half < count - lower_bound {
                 false -> DomLookup { found: false, position: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let value: u64 = blocks[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let value: u64 = blocks[midpoint];
                     match value == target {
-                        true -> DomLookup { found: true, position: mid },
+                        true -> DomLookup { found: true, position: midpoint },
                         false ->
                             match value < target {
-                                true -> find_block_pos_span(blocks, count, target, mid + 1u64, span_m1 - half),
-                                false -> find_block_pos_span(blocks, count, target, lo, half)
+                                true -> find_block_pos_span(blocks, count, target, midpoint + 1u64, span_m1 - half),
+                                false -> find_block_pos_span(blocks, count, target, lower_bound, half)
                             }
                     }
                 }
@@ -140,12 +140,12 @@ public machine dom_contains_slices(
                     };
                     match c_res.found {
                         true -> {
-                            let word_idx: u64 = c_res.position / 64u64;
-                            let bit_idx: u64 = c_res.position % 64u64;
+                            let word_index: u64 = c_res.position / 64u64;
+                            let bit_index: u64 = c_res.position % 64u64;
                             let row_base: u64 = t_res.position * word_count;
-                            let flat_idx: u64 = row_base + word_idx;
-                            match word_idx < word_count && flat_idx < rows.length {
-                                true -> (rows[flat_idx] & word_bit(bit_idx)) != 0u64,
+                            let flat_index: u64 = row_base + word_index;
+                            match word_index < word_count && flat_index < rows.length {
+                                true -> (rows[flat_index] & word_bit(bit_index)) != 0u64,
                                 false -> false
                             }
                         },
@@ -186,11 +186,12 @@ public machine dom_solve_slices(
                     && count <= out_cursor.length && count <= order.length && count <= seen.length && count <= stack_node.length && count <= stack_edge.length
                     && count <= dirty.length {
                 true -> {
-                    let wc: u64 = (count + 63u64) / 64u64;
+                    let word_count: u64 = (count + 63u64) / 64u64;
                     let total_edges: u64 = inc_offsets[count] as u64;
                     let csr_ok: bool8 = inc_offsets[0u64] == 0u32 && total_edges <= 1000000u64 && total_edges <= inc_sources.length && total_edges <= out_targets.length
                         && check_csr_offsets_u32(count, inc_offsets, 0u64) && check_csr_edges_u32(count, inc_sources, total_edges, 0u64);
-                    let row_ok: bool8 = wc >= 1u64 && wc <= 15626u64 && count * wc <= rows.length && (wc == 1u64 || wc <= next_row.length);
+                    let row_ok: bool8 = word_count >= 1u64 && word_count <= 15626u64 && count * word_count <= rows.length && (word_count == 1u64
+                        || word_count <= next_row.length);
                     match csr_ok && row_ok {
                         true -> {
                             let entry_lookup: DomLookup = match has_entry {
@@ -242,20 +243,20 @@ public machine dom_solve_slices(
                                 true -> U64_ALL_ONES,
                                 false -> (1u64 << rem_bits) - 1u64
                             };
-                            init_all_rows_slices(count, wc, last_mask, dirty, rows, 0u64);
+                            init_all_rows_slices(count, word_count, last_mask, dirty, rows, 0u64);
                             let init_pending: u64 = match entry_lookup.found && entry_lookup.position < count {
                                 true -> {
                                     let ep: u64 = entry_lookup.position;
-                                    let ebase: u64 = ep * wc;
-                                    match ebase <= rows.length && wc <= rows.length - ebase {
+                                    let ebase: u64 = ep * word_count;
+                                    match ebase <= rows.length && word_count <= rows.length - ebase {
                                         true -> {
-                                            zero_row_slice(rows, ebase, wc, 0u64);
+                                            zero_row_slice(rows, ebase, word_count, 0u64);
                                         },
                                         false -> {}
                                     };
                                     let eword: u64 = ep / 64u64;
                                     let ebit: u64 = ep % 64u64;
-                                    match eword < wc && ebase + eword < rows.length {
+                                    match eword < word_count && ebase + eword < rows.length {
                                         true -> {
                                             rows[ebase + eword] = word_bit(ebit);
                                         },
@@ -267,7 +268,7 @@ public machine dom_solve_slices(
                                 false -> count
                             };
                             let fp_budget: u64 = count * count + 4u64;
-                            match count <= 64u64 && wc == 1u64 {
+                            match count <= 64u64 && word_count == 1u64 {
                                 true ->
                                     fp_single_word_u32(
                                         count,
@@ -284,7 +285,7 @@ public machine dom_solve_slices(
                                 false ->
                                     fp_multi_word_u32(
                                         count,
-                                        wc,
+                                        word_count,
                                         inc_offsets,
                                         inc_sources,
                                         @out_offsets[..],
@@ -367,10 +368,10 @@ public machine dom_solve_slices(
         count: u64,
         inc_sources: @[u32],
         total: u64,
-        out_offsets: @mutable [u32],
+        output_offsets: @mutable [u32],
         entry: u64
     )
-        requires count <= 1000000u64 && count + 1u64 <= out_offsets.length && total <= inc_sources.length && entry <= total
+        requires count <= 1000000u64 && count + 1u64 <= output_offsets.length && total <= inc_sources.length && entry <= total
         terminates by total - entry
     {
         match entry < total {
@@ -379,12 +380,12 @@ public machine dom_solve_slices(
                 match pred < count {
                     true -> {
                         let slot: u64 = pred + 1u64;
-                        match slot < out_offsets.length {
+                        match slot < output_offsets.length {
                             true -> {
-                                let current: u64 = out_offsets[slot] as u64;
+                                let current: u64 = output_offsets[slot] as u64;
                                 match current < 1000000u64 {
                                     true -> {
-                                        out_offsets[slot] = (current + 1u64) as u32;
+                                        output_offsets[slot] = (current + 1u64) as u32;
                                     },
                                     false -> {}
                                 };
@@ -394,7 +395,7 @@ public machine dom_solve_slices(
                     },
                     false -> {}
                 };
-                count_degrees_u32(count, inc_sources, total, out_offsets, entry + 1u64)
+                count_degrees_u32(count, inc_sources, total, output_offsets, entry + 1u64)
             },
             false -> {}
         };
@@ -403,29 +404,29 @@ public machine dom_solve_slices(
     machine prefix_sum_u32(
         count: u64,
         total_edges: u64,
-        out_offsets: @mutable [u32],
-        out_cursor: @mutable [u32],
+        output_offsets: @mutable [u32],
+        output_cursor: @mutable [u32],
         right: u64,
         accumulator: u64
     )
         requires count <= 1000000u64 && total_edges <= 1000000u64
-        requires count + 1u64 <= out_offsets.length && count <= out_cursor.length && right <= count && accumulator <= total_edges
+        requires count + 1u64 <= output_offsets.length && count <= output_cursor.length && right <= count && accumulator <= total_edges
         terminates by count - right
     {
         match right < count {
             true -> {
-                let deg: u64 = out_offsets[right + 1u64] as u64;
+                let deg: u64 = output_offsets[right + 1u64] as u64;
                 let acc32: u32 = accumulator as u32;
-                out_offsets[right] = acc32;
-                out_cursor[right] = acc32;
+                output_offsets[right] = acc32;
+                output_cursor[right] = acc32;
                 let next_acc: u64 = match deg <= total_edges - accumulator {
                     true -> accumulator + deg,
                     false -> total_edges
                 };
-                prefix_sum_u32(count, total_edges, out_offsets, out_cursor, right + 1u64, next_acc)
+                prefix_sum_u32(count, total_edges, output_offsets, output_cursor, right + 1u64, next_acc)
             },
             false -> {
-                out_offsets[count] = accumulator as u32;
+                output_offsets[count] = accumulator as u32;
             }
         };
     }
@@ -436,10 +437,10 @@ public machine dom_solve_slices(
         inc_sources: @[u32],
         entry: u64,
         end: u64,
-        out_cursor: @mutable [u32],
-        out_targets: @mutable [u32]
+        output_cursor: @mutable [u32],
+        output_targets: @mutable [u32]
     )
-        requires count <= out_cursor.length && entry <= end && end <= inc_sources.length
+        requires count <= output_cursor.length && entry <= end && end <= inc_sources.length
         terminates by end - entry
     {
         match entry < end {
@@ -447,18 +448,18 @@ public machine dom_solve_slices(
                 let pred: u64 = inc_sources[entry] as u64;
                 match pred < count {
                     true -> {
-                        let position: u64 = out_cursor[pred] as u64;
-                        match position < out_targets.length && position < 1000000u64 {
+                        let position: u64 = output_cursor[pred] as u64;
+                        match position < output_targets.length && position < 1000000u64 {
                             true -> {
-                                out_targets[position] = target;
-                                out_cursor[pred] = (position + 1u64) as u32;
+                                output_targets[position] = target;
+                                output_cursor[pred] = (position + 1u64) as u32;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                scatter_row_u32(count, target, inc_sources, entry + 1u64, end, out_cursor, out_targets)
+                scatter_row_u32(count, target, inc_sources, entry + 1u64, end, output_cursor, output_targets)
             },
             false -> {}
         };
@@ -468,11 +469,11 @@ public machine dom_solve_slices(
         count: u64,
         inc_offsets: @[u32],
         inc_sources: @[u32],
-        out_cursor: @mutable [u32],
-        out_targets: @mutable [u32],
+        output_cursor: @mutable [u32],
+        output_targets: @mutable [u32],
         target: u64
     )
-        requires count <= 1000000u64 && count + 1u64 <= inc_offsets.length && count <= out_cursor.length && target <= count
+        requires count <= 1000000u64 && count + 1u64 <= inc_offsets.length && count <= output_cursor.length && target <= count
         terminates by count - target
     {
         match target < count {
@@ -481,11 +482,11 @@ public machine dom_solve_slices(
                 let end: u64 = inc_offsets[target + 1u64] as u64;
                 match start <= end && end <= inc_sources.length {
                     true -> {
-                        scatter_row_u32(count, target as u32, inc_sources, start, end, out_cursor, out_targets);
+                        scatter_row_u32(count, target as u32, inc_sources, start, end, output_cursor, output_targets);
                     },
                     false -> {}
                 };
-                scatter_targets_u32(count, inc_offsets, inc_sources, out_cursor, out_targets, target + 1u64)
+                scatter_targets_u32(count, inc_offsets, inc_sources, output_cursor, output_targets, target + 1u64)
             },
             false -> {}
         };
@@ -512,8 +513,8 @@ public machine dom_solve_slices(
 
     machine dfs_loop_u32(
         count: u64,
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         seen: @mutable [bool8],
         order: @mutable [u32],
         stack_node: @mutable [u32],
@@ -522,7 +523,7 @@ public machine dom_solve_slices(
         finished: u64,
         remaining: u64
     ) -> u64
-        requires count <= 1000000u64 && count + 1u64 <= out_offsets.length
+        requires count <= 1000000u64 && count + 1u64 <= output_offsets.length
         requires count <= seen.length && count <= order.length && count <= stack_node.length && count <= stack_edge.length
         requires sp <= count && finished <= count
         ensures result <= count
@@ -532,23 +533,23 @@ public machine dom_solve_slices(
             true -> {
                 let top: u64 = sp - 1u64;
                 let node: u64 = stack_node[top] as u64;
-                let edge_idx: u64 = stack_edge[top] as u64;
+                let edge_index: u64 = stack_edge[top] as u64;
                 match node < count {
                     true -> {
-                        let edge_end: u64 = out_offsets[node + 1u64] as u64;
-                        match edge_idx < edge_end && edge_idx < out_targets.length && edge_idx < 1000000u64 {
+                        let edge_end: u64 = output_offsets[node + 1u64] as u64;
+                        match edge_index < edge_end && edge_index < output_targets.length && edge_index < 1000000u64 {
                             true -> {
-                                stack_edge[top] = (edge_idx + 1u64) as u32;
-                                let succ: u64 = out_targets[edge_idx] as u64;
+                                stack_edge[top] = (edge_index + 1u64) as u32;
+                                let succ: u64 = output_targets[edge_index] as u64;
                                 match succ < count && !seen[succ] && sp < count {
                                     true -> {
                                         seen[succ] = true;
                                         stack_node[sp] = succ as u32;
-                                        stack_edge[sp] = out_offsets[succ];
+                                        stack_edge[sp] = output_offsets[succ];
                                         dfs_loop_u32(
                                             count,
-                                            out_offsets,
-                                            out_targets,
+                                            output_offsets,
+                                            output_targets,
                                             seen,
                                             order,
                                             stack_node,
@@ -558,7 +559,8 @@ public machine dom_solve_slices(
                                             remaining - 1u64
                                         )
                                     },
-                                    false -> dfs_loop_u32(count, out_offsets, out_targets, seen, order, stack_node, stack_edge, sp, finished, remaining - 1u64)
+                                    false ->
+                                        dfs_loop_u32(count, output_offsets, output_targets, seen, order, stack_node, stack_edge, sp, finished, remaining - 1u64)
                                 }
                             },
                             false -> {
@@ -569,11 +571,11 @@ public machine dom_solve_slices(
                                     },
                                     false -> finished
                                 };
-                                dfs_loop_u32(count, out_offsets, out_targets, seen, order, stack_node, stack_edge, top, next_fin, remaining - 1u64)
+                                dfs_loop_u32(count, output_offsets, output_targets, seen, order, stack_node, stack_edge, top, next_fin, remaining - 1u64)
                             }
                         }
                     },
-                    false -> dfs_loop_u32(count, out_offsets, out_targets, seen, order, stack_node, stack_edge, top, finished, remaining - 1u64)
+                    false -> dfs_loop_u32(count, output_offsets, output_targets, seen, order, stack_node, stack_edge, top, finished, remaining - 1u64)
                 }
             },
             false -> finished
@@ -584,8 +586,8 @@ public machine dom_solve_slices(
     machine dfs_root_u32(
         root: u64,
         count: u64,
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         seen: @mutable [bool8],
         order: @mutable [u32],
         stack_node: @mutable [u32],
@@ -593,7 +595,7 @@ public machine dom_solve_slices(
         finished: u64,
         budget: u64
     ) -> u64
-        requires root < count && count <= 1000000u64 && count + 1u64 <= out_offsets.length
+        requires root < count && count <= 1000000u64 && count + 1u64 <= output_offsets.length
         requires count <= seen.length && count <= order.length && count <= stack_node.length && count <= stack_edge.length
         requires finished <= count
         ensures result <= count
@@ -603,8 +605,8 @@ public machine dom_solve_slices(
             false -> {
                 seen[root] = true;
                 stack_node[0u64] = root as u32;
-                stack_edge[0u64] = out_offsets[root];
-                dfs_loop_u32(count, out_offsets, out_targets, seen, order, stack_node, stack_edge, 1u64, finished, budget)
+                stack_edge[0u64] = output_offsets[root];
+                dfs_loop_u32(count, output_offsets, output_targets, seen, order, stack_node, stack_edge, 1u64, finished, budget)
             }
         };
         outcome
@@ -613,8 +615,8 @@ public machine dom_solve_slices(
     machine dfs_all_u32(
         count: u64,
         root: u64,
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         seen: @mutable [bool8],
         order: @mutable [u32],
         stack_node: @mutable [u32],
@@ -622,7 +624,7 @@ public machine dom_solve_slices(
         finished: u64,
         budget: u64
     ) -> u64
-        requires count <= 1000000u64 && root <= count && count + 1u64 <= out_offsets.length
+        requires count <= 1000000u64 && root <= count && count + 1u64 <= output_offsets.length
         requires count <= seen.length && count <= order.length && count <= stack_node.length && count <= stack_edge.length
         requires finished <= count
         ensures result <= count
@@ -630,8 +632,8 @@ public machine dom_solve_slices(
     {
         let outcome: u64 = match root < count {
             true -> {
-                let next_fin: u64 = dfs_root_u32(root, count, out_offsets, out_targets, seen, order, stack_node, stack_edge, finished, budget);
-                dfs_all_u32(count, root + 1u64, out_offsets, out_targets, seen, order, stack_node, stack_edge, next_fin, budget)
+                let next_fin: u64 = dfs_root_u32(root, count, output_offsets, output_targets, seen, order, stack_node, stack_edge, finished, budget);
+                dfs_all_u32(count, root + 1u64, output_offsets, output_targets, seen, order, stack_node, stack_edge, next_fin, budget)
             },
             false -> finished
         };
@@ -729,19 +731,19 @@ public machine dom_solve_slices(
 
     machine mark_succs_dirty_u32(
         count: u64,
-        out_targets: @[u32],
+        output_targets: @[u32],
         entry: u64,
         end: u64,
         pending: u64,
         dirty: @mutable [bool8]
     ) -> u64
-        requires count <= 1000000u64 && count <= dirty.length && entry <= end && end <= out_targets.length && pending <= count
+        requires count <= 1000000u64 && count <= dirty.length && entry <= end && end <= output_targets.length && pending <= count
         ensures result <= count
         terminates by end - entry
     {
         let outcome: u64 = match entry < end {
             true -> {
-                let succ: u64 = out_targets[entry] as u64;
+                let succ: u64 = output_targets[entry] as u64;
                 let next_p: u64 = match succ < count && !dirty[succ] && pending < count {
                     true -> {
                         dirty[succ] = true;
@@ -749,7 +751,7 @@ public machine dom_solve_slices(
                     },
                     false -> pending
                 };
-                mark_succs_dirty_u32(count, out_targets, entry + 1u64, end, next_p, dirty)
+                mark_succs_dirty_u32(count, output_targets, entry + 1u64, end, next_p, dirty)
             },
             false -> pending
         };
@@ -785,15 +787,15 @@ public machine dom_solve_slices(
         count: u64,
         inc_offsets: @[u32],
         inc_sources: @[u32],
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         order: @[u32],
         dirty: @mutable [bool8],
         rows: @mutable [u64],
         ord_i: u64,
         pending: u64
     ) -> u64
-        requires count <= 64u64 && count + 1u64 <= inc_offsets.length && count + 1u64 <= out_offsets.length
+        requires count <= 64u64 && count + 1u64 <= inc_offsets.length && count + 1u64 <= output_offsets.length
         requires count <= order.length && count <= dirty.length && count <= rows.length && ord_i <= count && pending <= count
         ensures result <= count
         terminates by count - ord_i
@@ -808,10 +810,10 @@ public machine dom_solve_slices(
                             true -> pending - 1u64,
                             false -> 0u64
                         };
-                        let pos_next: u64 = position + 1u64;
+                        let position_next: u64 = position + 1u64;
                         let p_start: u64 = inc_offsets[position] as u64;
-                        let p_end: u64 = match pos_next < inc_offsets.length {
-                            true -> inc_offsets[pos_next] as u64,
+                        let p_end: u64 = match position_next < inc_offsets.length {
+                            true -> inc_offsets[position_next] as u64,
                             false -> p_start
                         };
                         let base_acc: u64 = match p_start < p_end && p_end <= inc_sources.length {
@@ -833,13 +835,13 @@ public machine dom_solve_slices(
                         match rows[position] != accumulator {
                             true -> {
                                 rows[position] = accumulator;
-                                let s_start: u64 = out_offsets[position] as u64;
-                                let s_end: u64 = match pos_next < out_offsets.length {
-                                    true -> out_offsets[pos_next] as u64,
+                                let s_start: u64 = output_offsets[position] as u64;
+                                let s_end: u64 = match position_next < output_offsets.length {
+                                    true -> output_offsets[position_next] as u64,
                                     false -> s_start
                                 };
-                                match s_start <= s_end && s_end <= out_targets.length {
-                                    true -> mark_succs_dirty_u32(count, out_targets, s_start, s_end, dec_p, dirty),
+                                match s_start <= s_end && s_end <= output_targets.length {
+                                    true -> mark_succs_dirty_u32(count, output_targets, s_start, s_end, dec_p, dirty),
                                     false -> dec_p
                                 }
                             },
@@ -852,7 +854,7 @@ public machine dom_solve_slices(
                     true -> next_pending,
                     false -> count
                 };
-                sweep_single_word_u32(count, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, ord_i + 1u64, clamped_pending)
+                sweep_single_word_u32(count, inc_offsets, inc_sources, output_offsets, output_targets, order, dirty, rows, ord_i + 1u64, clamped_pending)
             },
             false -> pending
         };
@@ -863,22 +865,22 @@ public machine dom_solve_slices(
         count: u64,
         inc_offsets: @[u32],
         inc_sources: @[u32],
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         order: @[u32],
         dirty: @mutable [bool8],
         rows: @mutable [u64],
         pending: u64,
         remaining: u64
     )
-        requires count <= 64u64 && count + 1u64 <= inc_offsets.length && count + 1u64 <= out_offsets.length
+        requires count <= 64u64 && count + 1u64 <= inc_offsets.length && count + 1u64 <= output_offsets.length
         requires count <= order.length && count <= dirty.length && count <= rows.length && pending <= count
         terminates by remaining
     {
         match pending > 0u64 && remaining > 0u64 {
             true -> {
-                let next_p: u64 = sweep_single_word_u32(count, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, 0u64, pending);
-                fp_single_word_u32(count, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, rows, next_p, remaining - 1u64)
+                let next_p: u64 = sweep_single_word_u32(count, inc_offsets, inc_sources, output_offsets, output_targets, order, dirty, rows, 0u64, pending);
+                fp_single_word_u32(count, inc_offsets, inc_sources, output_offsets, output_targets, order, dirty, rows, next_p, remaining - 1u64)
             },
             false -> {}
         };
@@ -887,18 +889,18 @@ public machine dom_solve_slices(
     // Multi-word arbitrary-width path (word_count > 1).
     machine copy_row_to_next(
         rows: @[u64],
-        src_base: u64,
+        source_base: u64,
         wc: u64,
         next_row: @mutable [u64],
         width: u64
     )
-        requires width <= wc && wc <= next_row.length && src_base <= rows.length && wc <= rows.length - src_base
+        requires width <= wc && wc <= next_row.length && source_base <= rows.length && wc <= rows.length - source_base
         terminates by wc - width
     {
         match width < wc {
             true -> {
-                next_row[width] = rows[src_base + width];
-                copy_row_to_next(rows, src_base, wc, next_row, width + 1u64)
+                next_row[width] = rows[source_base + width];
+                copy_row_to_next(rows, source_base, wc, next_row, width + 1u64)
             },
             false -> {}
         };
@@ -906,18 +908,18 @@ public machine dom_solve_slices(
 
     machine and_row_into_next(
         rows: @[u64],
-        src_base: u64,
+        source_base: u64,
         wc: u64,
         next_row: @mutable [u64],
         width: u64
     )
-        requires width <= wc && wc <= next_row.length && src_base <= rows.length && wc <= rows.length - src_base
+        requires width <= wc && wc <= next_row.length && source_base <= rows.length && wc <= rows.length - source_base
         terminates by wc - width
     {
         match width < wc {
             true -> {
-                next_row[width] = next_row[width] & rows[src_base + width];
-                and_row_into_next(rows, src_base, wc, next_row, width + 1u64)
+                next_row[width] = next_row[width] & rows[source_base + width];
+                and_row_into_next(rows, source_base, wc, next_row, width + 1u64)
             },
             false -> {}
         };
@@ -975,26 +977,26 @@ public machine dom_solve_slices(
     }
 
     machine commit_multi_row(
-        dst_base: u64,
+        destination_base: u64,
         wc: u64,
         next_row: @[u64],
         rows: @mutable [u64],
         width: u64,
         changed: bool8
     ) -> bool8
-        requires width <= wc && wc <= next_row.length && dst_base <= rows.length && wc <= rows.length - dst_base
+        requires width <= wc && wc <= next_row.length && destination_base <= rows.length && wc <= rows.length - destination_base
         terminates by wc - width
     {
         let outcome: bool8 = match width < wc {
             true -> {
                 let nv: u64 = next_row[width];
-                let old: u64 = rows[dst_base + width];
+                let old: u64 = rows[destination_base + width];
                 match old != nv {
                     true -> {
-                        rows[dst_base + width] = nv;
-                        commit_multi_row(dst_base, wc, next_row, rows, width + 1u64, true)
+                        rows[destination_base + width] = nv;
+                        commit_multi_row(destination_base, wc, next_row, rows, width + 1u64, true)
                     },
-                    false -> commit_multi_row(dst_base, wc, next_row, rows, width + 1u64, changed)
+                    false -> commit_multi_row(destination_base, wc, next_row, rows, width + 1u64, changed)
                 }
             },
             false -> changed
@@ -1007,8 +1009,8 @@ public machine dom_solve_slices(
         wc: u64,
         inc_offsets: @[u32],
         inc_sources: @[u32],
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         order: @[u32],
         dirty: @mutable [bool8],
         next_row: @mutable [u64],
@@ -1017,7 +1019,7 @@ public machine dom_solve_slices(
         pending: u64
     ) -> u64
         requires count <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && count * wc <= rows.length && wc <= next_row.length
-        requires count + 1u64 <= inc_offsets.length && count + 1u64 <= out_offsets.length
+        requires count + 1u64 <= inc_offsets.length && count + 1u64 <= output_offsets.length
         requires count <= order.length && count <= dirty.length && ord_i <= count && pending <= count
         ensures result <= count
         terminates by count - ord_i
@@ -1032,10 +1034,10 @@ public machine dom_solve_slices(
                             true -> pending - 1u64,
                             false -> 0u64
                         };
-                        let pos_next: u64 = position + 1u64;
+                        let position_next: u64 = position + 1u64;
                         let p_start: u64 = inc_offsets[position] as u64;
-                        let p_end: u64 = match pos_next < inc_offsets.length {
-                            true -> inc_offsets[pos_next] as u64,
+                        let p_end: u64 = match position_next < inc_offsets.length {
+                            true -> inc_offsets[position_next] as u64,
                             false -> p_start
                         };
                         match p_start < p_end && p_end <= inc_sources.length {
@@ -1077,20 +1079,20 @@ public machine dom_solve_slices(
                             },
                             false -> {}
                         };
-                        let dst_base: u64 = position * wc;
-                        let changed: bool8 = match dst_base <= rows.length && wc <= rows.length - dst_base {
-                            true -> commit_multi_row(dst_base, wc, @next_row[..], rows, 0u64, false),
+                        let destination_base: u64 = position * wc;
+                        let changed: bool8 = match destination_base <= rows.length && wc <= rows.length - destination_base {
+                            true -> commit_multi_row(destination_base, wc, @next_row[..], rows, 0u64, false),
                             false -> false
                         };
                         match changed {
                             true -> {
-                                let s_start: u64 = out_offsets[position] as u64;
-                                let s_end: u64 = match pos_next < out_offsets.length {
-                                    true -> out_offsets[pos_next] as u64,
+                                let s_start: u64 = output_offsets[position] as u64;
+                                let s_end: u64 = match position_next < output_offsets.length {
+                                    true -> output_offsets[position_next] as u64,
                                     false -> s_start
                                 };
-                                match s_start <= s_end && s_end <= out_targets.length {
-                                    true -> mark_succs_dirty_u32(count, out_targets, s_start, s_end, dec_p, dirty),
+                                match s_start <= s_end && s_end <= output_targets.length {
+                                    true -> mark_succs_dirty_u32(count, output_targets, s_start, s_end, dec_p, dirty),
                                     false -> dec_p
                                 }
                             },
@@ -1099,7 +1101,20 @@ public machine dom_solve_slices(
                     },
                     false -> pending
                 };
-                sweep_multi_word_u32(count, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, ord_i + 1u64, next_pending)
+                sweep_multi_word_u32(
+                    count,
+                    wc,
+                    inc_offsets,
+                    inc_sources,
+                    output_offsets,
+                    output_targets,
+                    order,
+                    dirty,
+                    next_row,
+                    rows,
+                    ord_i + 1u64,
+                    next_pending
+                )
             },
             false -> pending
         };
@@ -1111,8 +1126,8 @@ public machine dom_solve_slices(
         wc: u64,
         inc_offsets: @[u32],
         inc_sources: @[u32],
-        out_offsets: @[u32],
-        out_targets: @[u32],
+        output_offsets: @[u32],
+        output_targets: @[u32],
         order: @[u32],
         dirty: @mutable [bool8],
         next_row: @mutable [u64],
@@ -1121,7 +1136,7 @@ public machine dom_solve_slices(
         remaining: u64
     )
         requires count <= 1000000u64 && wc >= 1u64 && wc <= 15626u64 && count * wc <= rows.length && wc <= next_row.length
-        requires count + 1u64 <= inc_offsets.length && count + 1u64 <= out_offsets.length
+        requires count + 1u64 <= inc_offsets.length && count + 1u64 <= output_offsets.length
         requires count <= order.length && count <= dirty.length && pending <= count
         terminates by remaining
     {
@@ -1132,8 +1147,8 @@ public machine dom_solve_slices(
                     wc,
                     inc_offsets,
                     inc_sources,
-                    out_offsets,
-                    out_targets,
+                    output_offsets,
+                    output_targets,
                     order,
                     dirty,
                     next_row,
@@ -1141,7 +1156,7 @@ public machine dom_solve_slices(
                     0u64,
                     pending
                 );
-                fp_multi_word_u32(count, wc, inc_offsets, inc_sources, out_offsets, out_targets, order, dirty, next_row, rows, next_p, remaining - 1u64)
+                fp_multi_word_u32(count, wc, inc_offsets, inc_sources, output_offsets, output_targets, order, dirty, next_row, rows, next_p, remaining - 1u64)
             },
             false -> {}
         };

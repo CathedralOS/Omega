@@ -12,7 +12,7 @@ Bounded package source patch audit, Myers shortest-edit-script diff, and source 
 Zero `terminates?`: every traversal uses a proved `terminates by` bound.
 */
 
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 
 public const AUDIT_OK: u8 = 0;
 public const ERR_OUTPUT_EXCEEDED: u8 = 1;
@@ -46,28 +46,28 @@ public data SliceOut [copy] {
 }
 
 public machine slice_out_init(
-    out: @mutable SliceOut,
+    output: @mutable SliceOut,
     max_bytes: u64
 ) {
-    out.len = 0u64;
-    out.max_bytes = max_bytes;
+    output.len = 0u64;
+    output.max_bytes = max_bytes;
 }
 
 public machine slice_out_push_bytes(
-    out: @mutable SliceOut,
+    output: @mutable SliceOut,
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> bool8 {
-    let limit: u64 = match out.max_bytes <= buffer.length {
-        true -> out.max_bytes,
+    let limit: u64 = match output.max_bytes <= buffer.length {
+        true -> output.max_bytes,
         false -> buffer.length
     };
-    let outcome: bool8 = match out.len > limit || bytes.length > limit - out.len {
+    let outcome: bool8 = match output.len > limit || bytes.length > limit - output.len {
         true -> false,
         false -> {
-            let start: u64 = out.len;
+            let start: u64 = output.len;
             copy_slice_bytes_loop(@mutable buffer[start..start + bytes.length], bytes, 0u64);
-            out.len = start + bytes.length;
+            output.len = start + bytes.length;
             true
         }
     };
@@ -81,11 +81,11 @@ public data BoundedOut [copy] {
 }
 
 public machine bounded_out_init(
-    out: @mutable BoundedOut,
+    output: @mutable BoundedOut,
     max_bytes: u64
 ) {
-    out.len = 0u64;
-    out.max_bytes = match max_bytes <= MAX_OUT_BUF {
+    output.len = 0u64;
+    output.max_bytes = match max_bytes <= MAX_OUT_BUF {
         true -> max_bytes,
         false -> MAX_OUT_BUF
     };
@@ -115,45 +115,45 @@ machine copy_slice_bytes_loop(
 
 public machine bounded_slice_push_range(
     destination: @mutable [u8],
-    cur_len: u64,
+    current_length: u64,
     max_bytes: u64,
     source: @[u8],
-    src_off: u64,
+    source_offset: u64,
     count: u64
 ) -> BoundedSliceResult
-    requires src_off <= source.length, count <= source.length - src_off
+    requires source_offset <= source.length, count <= source.length - source_offset
     ensures result.len <= destination.length || result.err != AUDIT_OK
 {
-    let outcome: BoundedSliceResult = match cur_len <= max_bytes && max_bytes <= destination.length && count <= max_bytes - cur_len {
+    let outcome: BoundedSliceResult = match current_length <= max_bytes && max_bytes <= destination.length && count <= max_bytes - current_length {
         true -> {
-            let end_dst: u64 = cur_len + count;
-            let end_src: u64 = src_off + count;
-            copy_slice_bytes_loop(@mutable destination[cur_len..end_dst], @source[src_off..end_src], 0u64);
-            BoundedSliceResult { err: AUDIT_OK, len: end_dst }
+            let end_destination: u64 = current_length + count;
+            let end_source: u64 = source_offset + count;
+            copy_slice_bytes_loop(@mutable destination[current_length..end_destination], @source[source_offset..end_source], 0u64);
+            BoundedSliceResult { err: AUDIT_OK, len: end_destination }
         },
-        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: cur_len }
+        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: current_length }
     };
     outcome
 }
 
 public machine bounded_out_push_range(
-    out: @mutable BoundedOut,
+    output: @mutable BoundedOut,
     source: @[u8],
-    src_off: u64,
+    source_offset: u64,
     count: u64
 ) -> u8
-    requires src_off <= source.length, count <= source.length - src_off
+    requires source_offset <= source.length, count <= source.length - source_offset
 {
-    let outcome: BoundedSliceResult = bounded_slice_push_range(@mutable out.buf[..], out.len, out.max_bytes, source, src_off, count);
-    out.len = outcome.len;
+    let outcome: BoundedSliceResult = bounded_slice_push_range(@mutable output.buf[..], output.len, output.max_bytes, source, source_offset, count);
+    output.len = outcome.len;
     outcome.err
 }
 
 public machine bounded_out_push(
-    out: @mutable BoundedOut,
+    output: @mutable BoundedOut,
     source: @[u8]
 ) -> u8 {
-    bounded_out_push_range(out, source, 0u64, source.length)
+    bounded_out_push_range(output, source, 0u64, source.length)
 }
 
 machine format_u64_rev_loop(
@@ -164,35 +164,35 @@ machine format_u64_rev_loop(
     requires position <= 20u64, position > 0u64
     terminates by position
 {
-    let next_pos: u64 = position - 1u64;
+    let next_position: u64 = position - 1u64;
     let remaining: u64 = value % 10u64;
-    digits[next_pos] = 48u8 + (remaining as u8);
+    digits[next_position] = 48u8 + (remaining as u8);
     let quotient: u64 = value / 10u64;
-    transition quotient > 0u64 && next_pos > 0u64 {
-        true -> format_u64_rev_loop(quotient, digits, next_pos),
-        false -> next_pos
+    transition quotient > 0u64 && next_position > 0u64 {
+        true -> format_u64_rev_loop(quotient, digits, next_position),
+        false -> next_position
     }
 }
 
 public machine bounded_out_push_u64(
-    out: @mutable BoundedOut,
+    output: @mutable BoundedOut,
     value: u64
 ) -> u8 {
     mutable digits: [u8; 20];
     let start: u64 = format_u64_rev_loop(value, @mutable digits, 20u64);
     transition start <= 20u64 {
-        true -> bounded_out_push_range(out, @digits[..], start, 20u64 - start),
+        true -> bounded_out_push_range(output, @digits[..], start, 20u64 - start),
         false -> ERR_OUTPUT_EXCEEDED
     }
 }
 
 public machine bounded_out_push_hex32(
-    out: @mutable BoundedOut,
+    output: @mutable BoundedOut,
     digest: @[u8; 32]
 ) -> u8 {
     mutable hex: [u8; 64];
-    let _r: |de|::HexEncodeResult = |de|::hex_encode(@digest[..], @mutable hex[..]);
-    bounded_out_push(out, @hex[..])
+    let _r: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@digest[..], @mutable hex[..]);
+    bounded_out_push(output, @hex[..])
 }
 
 machine is_clean_printable(
@@ -220,7 +220,7 @@ machine hex_digit(
 // Batched clean-ASCII-run escaper matching our backported Rust optimization in `BoundedOutput::push_escaped`.
 machine push_escaped_slice_loop(
     destination: @mutable [u8],
-    cur_len: u64,
+    current_length: u64,
     max_bytes: u64,
     bytes: @[u8],
     index: u64,
@@ -232,18 +232,18 @@ machine push_escaped_slice_loop(
     let outcome: BoundedSliceResult = match index < bytes.length {
         false -> {
             match run_start < bytes.length {
-                true -> bounded_slice_push_range(destination, cur_len, max_bytes, bytes, run_start, bytes.length - run_start),
-                false -> BoundedSliceResult { err: AUDIT_OK, len: cur_len }
+                true -> bounded_slice_push_range(destination, current_length, max_bytes, bytes, run_start, bytes.length - run_start),
+                false -> BoundedSliceResult { err: AUDIT_OK, len: current_length }
             }
         },
         true -> {
             let byte: u8 = bytes[index];
             match is_clean_printable(byte) {
-                true -> push_escaped_slice_loop(destination, cur_len, max_bytes, bytes, index + 1u64, run_start),
+                true -> push_escaped_slice_loop(destination, current_length, max_bytes, bytes, index + 1u64, run_start),
                 false -> {
                     let flushed: BoundedSliceResult = match run_start < index {
-                        true -> bounded_slice_push_range(destination, cur_len, max_bytes, bytes, run_start, index - run_start),
-                        false -> BoundedSliceResult { err: AUDIT_OK, len: cur_len }
+                        true -> bounded_slice_push_range(destination, current_length, max_bytes, bytes, run_start, index - run_start),
+                        false -> BoundedSliceResult { err: AUDIT_OK, len: current_length }
                     };
                     match flushed.err != AUDIT_OK {
                         true -> flushed,
@@ -303,23 +303,27 @@ machine escaped_fits_loop(
 
 public machine bounded_slice_push_escaped(
     destination: @mutable [u8],
-    cur_len: u64,
+    current_length: u64,
     max_bytes: u64,
     bytes: @[u8]
 ) -> BoundedSliceResult {
-    let outcome: BoundedSliceResult = match cur_len <= max_bytes && max_bytes <= destination.length && escaped_fits_loop(bytes, 0u64, max_bytes - cur_len) {
-        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: cur_len },
-        true -> push_escaped_slice_loop(destination, cur_len, max_bytes, bytes, 0u64, 0u64)
+    let outcome: BoundedSliceResult = match current_length <= max_bytes && max_bytes <= destination.length && escaped_fits_loop(
+            bytes,
+            0u64,
+            max_bytes - current_length
+        ) {
+        false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: current_length },
+        true -> push_escaped_slice_loop(destination, current_length, max_bytes, bytes, 0u64, 0u64)
     };
     outcome
 }
 
 public machine bounded_out_push_escaped(
-    out: @mutable BoundedOut,
+    output: @mutable BoundedOut,
     bytes: @[u8]
 ) -> u8 {
-    let outcome: BoundedSliceResult = bounded_slice_push_escaped(@mutable out.buf[..], out.len, out.max_bytes, bytes);
-    out.len = outcome.len;
+    let outcome: BoundedSliceResult = bounded_slice_push_escaped(@mutable output.buf[..], output.len, output.max_bytes, bytes);
+    output.len = outcome.len;
     outcome.err
 }
 
@@ -343,13 +347,13 @@ machine count_lf_loop(
 {
     let outcome: u64 = match index < bytes.length {
         true -> {
-            let next_acc: u64 = match bytes[index] == 10u8 {
+            let next_accumulator: u64 = match bytes[index] == 10u8 {
                 true -> {
                     accumulator + 1u64
                 },
                 false -> accumulator
             };
-            count_lf_loop(bytes, index + 1u64, next_acc)
+            count_lf_loop(bytes, index + 1u64, next_accumulator)
         },
         false -> accumulator
     };
@@ -379,19 +383,19 @@ machine split_lines_slice_loop(
     index: u64,
     start: u64,
     count: u64,
-    out: @mutable [SourceLineSpan]
+    output: @mutable [SourceLineSpan]
 ) -> SplitLinesResult
-    requires index <= bytes.length, start <= index, count <= out.length
-    ensures result.count <= out.length
+    requires index <= bytes.length, start <= index, count <= output.length
+    ensures result.count <= output.length
     terminates by bytes.length - index
 {
     let outcome: SplitLinesResult = match index < bytes.length {
         false -> {
             match start < bytes.length {
                 true -> {
-                    match count < out.length {
+                    match count < output.length {
                         true -> {
-                            out[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
+                            output[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
                             SplitLinesResult { count: count + 1u64, capacity_exceeded: false }
                         },
                         false -> SplitLinesResult { count: count, capacity_exceeded: true }
@@ -403,15 +407,15 @@ machine split_lines_slice_loop(
         true -> {
             match bytes[index] == 10u8 {
                 true -> {
-                    match count < out.length {
+                    match count < output.length {
                         true -> {
-                            out[count] = SourceLineSpan { start: start, len: index - start, has_lf: true };
-                            split_lines_slice_loop(bytes, index + 1u64, index + 1u64, count + 1u64, out)
+                            output[count] = SourceLineSpan { start: start, len: index - start, has_lf: true };
+                            split_lines_slice_loop(bytes, index + 1u64, index + 1u64, count + 1u64, output)
                         },
                         false -> SplitLinesResult { count: count, capacity_exceeded: true }
                     }
                 },
-                false -> split_lines_slice_loop(bytes, index + 1u64, start, count, out)
+                false -> split_lines_slice_loop(bytes, index + 1u64, start, count, output)
             }
         }
     };
@@ -420,11 +424,11 @@ machine split_lines_slice_loop(
 
 public machine split_lines_into(
     bytes: @[u8],
-    out: @mutable [SourceLineSpan]
+    output: @mutable [SourceLineSpan]
 ) -> SplitLinesResult
-    ensures result.count <= out.length
+    ensures result.count <= output.length
 {
-    split_lines_slice_loop(bytes, 0u64, 0u64, 0u64, out)
+    split_lines_slice_loop(bytes, 0u64, 0u64, 0u64, output)
 }
 
 // ASCII-subset model text check (rejects NUL bytes; UTF-8 multi-byte valid flag passed for non-ASCII).
@@ -460,13 +464,13 @@ machine has_nul_loop(
 
 // Bit-exact `file_content_commitment` using `"omega-package-source-file-v1\0"`.
 public machine file_content_commitment(
-    enc: @mutable |de|::DomainDigestEncoder,
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     bytes: @[u8]
 ) -> [u8; 32] {
-    |de|::dde_init(enc, "omega-package-source-file-v1");
-    |de|::dde_byte(enc, 0u8);
-    |de|::dde_bytes(enc, bytes);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, "omega-package-source-file-v1");
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, bytes);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 // =========================================================================
@@ -487,20 +491,20 @@ public data MergeDiffSummary [copy] {
 
 machine merge_snapshots_loop(
     base: @[SnapshotEntrySummary],
-    base_len: u64,
+    base_length: u64,
     bi: u64,
     cand: @[SnapshotEntrySummary],
-    cand_len: u64,
+    candidate_length: u64,
     ci: u64,
     changed: u64,
     incomplete: u64,
     overflowed: bool8
 ) -> MergeDiffSummary
-    requires base_len <= base.length, bi <= base_len, base_len <= 1000000u64
-    requires cand_len <= cand.length, ci <= cand_len, cand_len <= 1000000u64
-    terminates by base_len - bi + (cand_len - ci)
+    requires base_length <= base.length, bi <= base_length, base_length <= 1000000u64
+    requires candidate_length <= cand.length, ci <= candidate_length, candidate_length <= 1000000u64
+    terminates by base_length - bi + (candidate_length - ci)
 {
-    let outcome: MergeDiffSummary = match bi < base_len && ci < cand_len {
+    let outcome: MergeDiffSummary = match bi < base_length && ci < candidate_length {
         true -> {
             let right: SnapshotEntrySummary = base[bi];
             let count: SnapshotEntrySummary = cand[ci];
@@ -520,7 +524,7 @@ machine merge_snapshots_loop(
                         },
                         false -> incomplete
                     };
-                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, overflowed || changed_ov || inc_ov)
+                    merge_snapshots_loop(base, base_length, bi + 1u64, cand, candidate_length, ci, nc, ni, overflowed || changed_ov || inc_ov)
                 },
                 false -> {
                     match right.path_id > count.path_id {
@@ -532,7 +536,7 @@ machine merge_snapshots_loop(
                                 },
                                 false -> incomplete
                             };
-                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
+                            merge_snapshots_loop(base, base_length, bi, cand, candidate_length, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
                         },
                         false -> {
                             match right.kind_and_content_hash != count.kind_and_content_hash {
@@ -545,9 +549,19 @@ machine merge_snapshots_loop(
                                         },
                                         false -> incomplete
                                     };
-                                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
+                                    merge_snapshots_loop(
+                                        base,
+                                        base_length,
+                                        bi + 1u64,
+                                        cand,
+                                        candidate_length,
+                                        ci + 1u64,
+                                        nc,
+                                        ni,
+                                        overflowed || changed_ov || inc_ov
+                                    )
                                 },
-                                false -> merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, changed, incomplete, overflowed)
+                                false -> merge_snapshots_loop(base, base_length, bi + 1u64, cand, candidate_length, ci + 1u64, changed, incomplete, overflowed)
                             }
                         }
                     }
@@ -555,7 +569,7 @@ machine merge_snapshots_loop(
             }
         },
         false -> {
-            match bi < base_len {
+            match bi < base_length {
                 true -> {
                     let second: SnapshotEntrySummary = base[bi];
                     let changed_ov: bool8 = changed >= 1000000u64;
@@ -572,10 +586,10 @@ machine merge_snapshots_loop(
                         },
                         false -> incomplete
                     };
-                    merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, overflowed || changed_ov || inc_ov)
+                    merge_snapshots_loop(base, base_length, bi + 1u64, cand, candidate_length, ci, nc, ni, overflowed || changed_ov || inc_ov)
                 },
                 false -> {
-                    match ci < cand_len {
+                    match ci < candidate_length {
                         true -> {
                             let third: SnapshotEntrySummary = cand[ci];
                             let changed_ov: bool8 = changed >= 1000000u64;
@@ -592,7 +606,7 @@ machine merge_snapshots_loop(
                                 },
                                 false -> incomplete
                             };
-                            merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
+                            merge_snapshots_loop(base, base_length, bi, cand, candidate_length, ci + 1u64, nc, ni, overflowed || changed_ov || inc_ov)
                         },
                         false -> MergeDiffSummary {
                                 changed_count: changed,
@@ -629,15 +643,15 @@ machine snapshots_strictly_ascending_loop(
 
 public machine merge_changed_entries(
     base: @[SnapshotEntrySummary],
-    base_len: u64,
+    base_length: u64,
     cand: @[SnapshotEntrySummary],
-    cand_len: u64
+    cand_length: u64
 ) -> MergeDiffSummary
-    requires base_len <= base.length, cand_len <= cand.length
+    requires base_length <= base.length, cand_length <= cand.length
 {
-    let outcome: MergeDiffSummary = match base_len <= 1000000u64 && cand_len <= 1000000u64 && snapshots_strictly_ascending_loop(base, base_len, 0u64)
-            && snapshots_strictly_ascending_loop(cand, cand_len, 0u64) {
-        true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64, false),
+    let outcome: MergeDiffSummary = match base_length <= 1000000u64 && cand_length <= 1000000u64 && snapshots_strictly_ascending_loop(base, base_length, 0u64)
+            && snapshots_strictly_ascending_loop(cand, cand_length, 0u64) {
+        true -> merge_snapshots_loop(base, base_length, 0u64, cand, cand_length, 0u64, 0u64, 0u64, false),
         false -> MergeDiffSummary {
                 changed_count: 0u64,
                 incomplete_count: 1u64,

@@ -1,51 +1,51 @@
 // Unit & parity tests for `knowledge.omg` and `bindings.omg`.
 
 use values/bindings.omg as bnd;
-use proofs/knowledge.omg as kn;
-use lowered_program_ir.omg as lpir;
+use proofs/knowledge.omg;
+use lowered_program_ir.omg as lowered_program;
 use lowered_program.omg as lpe;
 use lowered_types.omg;
 use publication_facts.omg as pub_facts;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data TablesTestBufs [linear] {
-    kn_body: [|kn|::KnowledgeRow; 4];
-    kn_phase: [|kn|::KnowledgeRow; 4];
+    kn_body: [|knowledge|::KnowledgeRow; 4];
+    kn_phase: [|knowledge|::KnowledgeRow; 4];
     place_nodes: [|bnd|::PlaceNode; 16];
     place_slots: [u64; 17];
     place_sorted: [u64; 8];
-    program: |lpir|::LoweredProgram;
+    program: |lowered_program|::LoweredProgram;
 }
 
 public trait TablesTests {
     machine run(
         bufs: @mutable TablesTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_tables_bufs<const Test: TablesTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |lpir|::lowered_program_create() {
-        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+    match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
-        |lpir|::LoweredProgramCreateOutcome::Ok { program } -> {
-            mutable bufs: TablesTestBufs = TablesTestBufs {
-                kn_body: zero_value::<[|kn|::KnowledgeRow; 4]>(),
-                kn_phase: zero_value::<[|kn|::KnowledgeRow; 4]>(),
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program } -> {
+            mutable buffers: TablesTestBufs = TablesTestBufs {
+                kn_body: zero_value::<[|knowledge|::KnowledgeRow; 4]>(),
+                kn_phase: zero_value::<[|knowledge|::KnowledgeRow; 4]>(),
                 place_nodes: zero_value::<[|bnd|::PlaceNode; 16]>(),
                 place_slots: zero_value::<[u64; 17]>(),
                 place_sorted: zero_value::<[u64; 8]>(),
                 program: move program
             };
-            Test(@mutable bufs);
+            Test(@mutable buffers);
             let {
                 kn_body as _,
                 kn_phase as _,
@@ -53,8 +53,8 @@ public machine with_tables_bufs<const Test: TablesTestFn>()
                 place_slots as _,
                 place_sorted as _,
                 program as release_program
-            } = move bufs;
-            |lpir|::lowered_program_release(move release_program);
+            } = move buffers;
+            |lowered_program|::lowered_program_release(move release_program);
         }
     };
 }
@@ -77,85 +77,116 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let st0: |kn|::MachineKnowledgeSliceState = |kn|::mk_slice_init();
-    require_true(|kn|::mk_slice_len(st0) == 0u64);
+    let machine_knowledge_slice_state: |knowledge|::MachineKnowledgeSliceState = |knowledge|::mk_slice_init();
+    require_true(|knowledge|::mk_slice_len(machine_knowledge_slice_state) == 0u64);
 
-    let r1: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
-    let r2: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 2u8, subject_id: 20u64, proposition_id: 200u64 };
-    let r3: |kn|::KnowledgeRow = |kn|::KnowledgeRow { kind: 3u8, subject_id: 30u64, proposition_id: 300u64 };
+    let first_knowledge_row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow { kind: 1u8, subject_id: 10u64, proposition_id: 100u64 };
+    let second_knowledge_row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow { kind: 2u8, subject_id: 20u64, proposition_id: 200u64 };
+    let third_knowledge_row: |knowledge|::KnowledgeRow = |knowledge|::KnowledgeRow { kind: 3u8, subject_id: 30u64, proposition_id: 300u64 };
 
-    let p1: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(st0, 4u64, @mutable bufs.kn_phase[..], r1);
-    require_true(p1.id == 1u64);
-    let p2: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(p1.state, 4u64, @mutable bufs.kn_phase[..], r2);
-    require_true(p2.id == 2u64);
-    let sh1: |kn|::KnowledgeShareSliceResult = |kn|::mk_slice_share_body(p2.state, @mutable bufs.kn_body[..], @bufs.kn_phase[..]);
-    require_true(sh1.ok);
+    let first_knowledge_push_slice_result: |knowledge|::KnowledgePushSliceResult = |knowledge|::mk_slice_push(
+        machine_knowledge_slice_state,
+        4u64,
+        @mutable bufs.kn_phase[..],
+        first_knowledge_row
+    );
+    require_true(first_knowledge_push_slice_result.id == 1u64);
+    let second_knowledge_push_slice_result: |knowledge|::KnowledgePushSliceResult = |knowledge|::mk_slice_push(
+        first_knowledge_push_slice_result.state,
+        4u64,
+        @mutable bufs.kn_phase[..],
+        second_knowledge_row
+    );
+    require_true(second_knowledge_push_slice_result.id == 2u64);
+    let knowledge_share_slice_result: |knowledge|::KnowledgeShareSliceResult = |knowledge|::mk_slice_share_body(
+        second_knowledge_push_slice_result.state,
+        @mutable bufs.kn_body[..],
+        @bufs.kn_phase[..]
+    );
+    require_true(knowledge_share_slice_result.ok);
     // Re-sharing fails closed
-    require_true(!|kn|::mk_slice_share_body(sh1.state, @mutable bufs.kn_body[..], @bufs.kn_phase[..]).ok);
-    require_true(sh1.state.body_len == 2u64 && sh1.state.phase_len == 0u64);
+    require_true(!|knowledge|::mk_slice_share_body(knowledge_share_slice_result.state, @mutable bufs.kn_body[..], @bufs.kn_phase[..]).ok);
+    require_true(knowledge_share_slice_result.state.body_len == 2u64 && knowledge_share_slice_result.state.phase_len == 0u64);
 
     // Phase append keeps dense ID 3 across shared body prefix
-    let p3: |kn|::KnowledgePushSliceResult = |kn|::mk_slice_push(sh1.state, 4u64, @mutable bufs.kn_phase[..], r3);
-    require_true(p3.id == 3u64);
-    require_true(|kn|::mk_slice_len(p3.state) == 3u64);
-    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 10u64);
-    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 2u64).row.subject_id == 20u64);
-    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 30u64);
-    require_true(!|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 0u64).found && !|kn|::mk_slice_get(
-        p3.state,
+    let third_knowledge_push_slice_result: |knowledge|::KnowledgePushSliceResult = |knowledge|::mk_slice_push(
+        knowledge_share_slice_result.state,
+        4u64,
+        @mutable bufs.kn_phase[..],
+        third_knowledge_row
+    );
+    require_true(third_knowledge_push_slice_result.id == 3u64);
+    require_true(|knowledge|::mk_slice_len(third_knowledge_push_slice_result.state) == 3u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 10u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 2u64).row.subject_id == 20u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 30u64);
+    require_true(!|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 0u64).found && !|knowledge|::mk_slice_get(
+        third_knowledge_push_slice_result.state,
         @bufs.kn_body[..],
         @bufs.kn_phase[..],
         4u64
     ).found);
 
     // Mutation in both body prefix and phase tail
-    require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 1u64, r3));
-    require_true(|kn|::mk_slice_set(p3.state, @mutable bufs.kn_body[..], @mutable bufs.kn_phase[..], 3u64, r1));
-    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 30u64);
-    require_true(|kn|::mk_slice_get(p3.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 10u64);
+    require_true(|knowledge|::mk_slice_set(
+        third_knowledge_push_slice_result.state,
+        @mutable bufs.kn_body[..],
+        @mutable bufs.kn_phase[..],
+        1u64,
+        third_knowledge_row
+    ));
+    require_true(|knowledge|::mk_slice_set(
+        third_knowledge_push_slice_result.state,
+        @mutable bufs.kn_body[..],
+        @mutable bufs.kn_phase[..],
+        3u64,
+        first_knowledge_row
+    ));
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 1u64).row.subject_id == 30u64);
+    require_true(|knowledge|::mk_slice_get(third_knowledge_push_slice_result.state, @bufs.kn_body[..], @bufs.kn_phase[..], 3u64).row.subject_id == 10u64);
 }
 
 public machine test_place_projection_interning_order_and_snapshot_rules(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable meta: |bnd|::PlaceSliceMeta = |bnd|::place_slice_meta_init();
+    mutable metadata: |bnd|::PlaceSliceMeta = |bnd|::place_slice_meta_init();
     |bnd|::place_slice_clear_slots(@mutable bufs.place_slots[..]);
-    let root: u64 = |bnd|::place_push_root_slices(@mutable meta, @mutable bufs.place_nodes[..], 1u64);
+    let root: u64 = |bnd|::place_push_root_slices(@mutable metadata, @mutable bufs.place_nodes[..], 1u64);
     require_true(root == 1u64);
 
     // Out-of-order field interning [3, 1, 2] sorts children as [1, 2, 3]
-    let f3: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 3u64 };
-    let f1: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 1u64 };
-    let f2: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 2u64 };
-    let f4: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 4u64 };
+    let first_place_segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 3u64 };
+    let second_place_segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 1u64 };
+    let third_place_segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 2u64 };
+    let fourth_place_segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 4u64 };
 
-    let c3: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f3);
-    let c1: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f1);
-    let c2: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f2);
+    let c3: u64 = |bnd|::intern_projection_slices(@mutable metadata, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, first_place_segment);
+    let c1: u64 = |bnd|::intern_projection_slices(@mutable metadata, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, second_place_segment);
+    let c2: u64 = |bnd|::intern_projection_slices(@mutable metadata, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, third_place_segment);
     require_true(c3 == 2u64 && c1 == 3u64 && c2 == 4u64);
-    require_true(|bnd|::place_collect_sorted_children_slices(@meta, @bufs.place_nodes[..], root, @mutable bufs.place_sorted[..]) == 3u64);
+    require_true(|bnd|::place_collect_sorted_children_slices(@metadata, @bufs.place_nodes[..], root, @mutable bufs.place_sorted[..]) == 3u64);
     require_true(bufs.place_sorted[0u64] == c1);
     require_true(bufs.place_sorted[1u64] == c2);
     require_true(bufs.place_sorted[2u64] == c3);
 
     // Duplicate interning returns existing id without growing table
-    require_true(|bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f2) == c2);
-    require_true(|bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f3) == c3);
-    require_true(meta.len == 4u64);
-    require_true(|bnd|::place_child_slices(@meta, @bufs.place_nodes[..], @bufs.place_slots[..], root, f2) == c2);
-    require_true(|bnd|::place_child_slices(@meta, @bufs.place_nodes[..], @bufs.place_slots[..], root, f4) == 0u64);
+    require_true(|bnd|::intern_projection_slices(@mutable metadata, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, third_place_segment) == c2);
+    require_true(|bnd|::intern_projection_slices(@mutable metadata, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, first_place_segment) == c3);
+    require_true(metadata.len == 4u64);
+    require_true(|bnd|::place_child_slices(@metadata, @bufs.place_nodes[..], @bufs.place_slots[..], root, third_place_segment) == c2);
+    require_true(|bnd|::place_child_slices(@metadata, @bufs.place_nodes[..], @bufs.place_slots[..], root, fourth_place_segment) == 0u64);
 
     // Tail fast path appends monotonic f4 at index 3
-    let c4: u64 = |bnd|::intern_projection_slices(@mutable meta, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, f4);
+    let c4: u64 = |bnd|::intern_projection_slices(@mutable metadata, @mutable bufs.place_nodes[..], @mutable bufs.place_slots[..], root, fourth_place_segment);
     require_true(c4 == 5u64);
-    require_true(|bnd|::place_collect_sorted_children_slices(@meta, @bufs.place_nodes[..], root, @mutable bufs.place_sorted[..]) == 4u64);
+    require_true(|bnd|::place_collect_sorted_children_slices(@metadata, @bufs.place_nodes[..], root, @mutable bufs.place_sorted[..]) == 4u64);
     require_true(bufs.place_sorted[3u64] == c4);
 
     // Entry snapshot segment rules
@@ -172,32 +203,32 @@ public machine test_machine_pages_and_capacity(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |lpir|::init_lowered_program(@mutable bufs.program);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
     fill(@mutable bufs.program, 0u32);
     require_true(bufs.program.machine_count == DYNAMIC_MACHINE_GROWTH_COUNT && bufs.program.machine_spec_indexed_count == DYNAMIC_MACHINE_GROWTH_COUNT);
     check(@bufs.program, 0u32);
-    |lpir|::rebuild_machine_spec_index(@mutable bufs.program);
+    |lowered_program|::rebuild_machine_spec_index(@mutable bufs.program);
     check(@bufs.program, 0u32);
     // Verify widened u32 type_id beyond legacy u16 ceiling (65,535) succeeds cleanly on locals and insts.
-    let wide_local: u32 = |lpir|::append_local(@mutable bufs.program, 11u32, 70000u32, true, false);
-    let locs: @[|lpir|::LoweredLocal] = |lpir|::locals_slice(@bufs.program);
+    let wide_local: u32 = |lowered_program|::append_local(@mutable bufs.program, 11u32, 70000u32, true, false);
+    let locs: @[|lowered_program|::LoweredLocal] = |lowered_program|::locals_slice(@bufs.program);
     require_true(wide_local == 1u32 && locs.length > 0u64 && locs[0u64].type_id == 70000u32);
-    let blk: u32 = |lpir|::append_block(@mutable bufs.program);
-    let wide_inst: u32 = |lpir|::append_inst(@mutable bufs.program, blk, |lpir|::OP_CONST_UINT, 70001u32, 0u32, 0u32, 42u64);
-    let ins: @[|lpir|::LoweredInst] = |lpir|::insts_slice(@bufs.program);
-    require_true(wide_inst == 1u32 && ins.length > 0u64 && ins[0u64].type_id == 70001u32);
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 257u32) == |lpir|::MACHINE_NONE);
+    let block: u32 = |lowered_program|::append_block(@mutable bufs.program);
+    let integer_42_constant: u32 = |lowered_program|::append_inst(@mutable bufs.program, block, |lowered_program|::OP_CONST_UINT, 70001u32, 0u32, 0u32, 42u64);
+    let instruction: @[|lowered_program|::LoweredInst] = |lowered_program|::insts_slice(@bufs.program);
+    require_true(integer_42_constant == 1u32 && instruction.length > 0u64 && instruction[0u64].type_id == 70001u32);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 257u32) == |lowered_program|::MACHINE_NONE);
 
     machine fill(
-        program: @mutable |lpir|::LoweredProgram,
+        program: @mutable |lowered_program|::LoweredProgram,
         count: u32
     )
         requires count <= DYNAMIC_MACHINE_GROWTH_COUNT
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by DYNAMIC_MACHINE_GROWTH_COUNT - count
         crashes? Trap
     {
@@ -205,15 +236,15 @@ public machine test_machine_pages_and_capacity(
             true -> {},
             false -> {
                 let next: u32 = count + 1u32;
-                let id: u32 = |lpir|::append_machine(program, |lpir|::LoweredMachine { sym_id: next, spec_id: next,.. });
-                require_true(id == next);
+                let machine_id: u32 = |lowered_program|::append_machine(program, |lowered_program|::LoweredMachine { sym_id: next, spec_id: next,.. });
+                require_true(machine_id == next);
                 fill(program, next)
             }
         };
     }
 
     machine check(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         count: u32
     )
         requires count <= DYNAMIC_MACHINE_GROWTH_COUNT
@@ -224,7 +255,7 @@ public machine test_machine_pages_and_capacity(
             true -> {},
             false -> {
                 let next: u32 = count + 1u32;
-                require_true(|lpir|::find_machine_by_spec(program, next) == next);
+                require_true(|lowered_program|::find_machine_by_spec(program, next) == next);
                 check(program, next)
             }
         };
@@ -235,171 +266,199 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Fresh program activates O(1) indexing on first append_machine.
-    let m0: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 10u32, spec_id: 77u32,.. });
-    require_true(m0 == 1u32 && bufs.program.machine_spec_epoch == 1u16 && bufs.program.machine_spec_indexed_count == 1u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 77u32) == 1u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 0u32) == |lpir|::MACHINE_NONE);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 88u32) == |lpir|::MACHINE_NONE);
+    let first_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 10u32, spec_id: 77u32,.. });
+    require_true(first_machine_id == 1u32 && bufs.program.machine_spec_epoch == 1u16 && bufs.program.machine_spec_indexed_count == 1u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 77u32) == 1u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 0u32) == |lowered_program|::MACHINE_NONE);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 88u32) == |lowered_program|::MACHINE_NONE);
 
     // 2. init_lowered_program bumps epoch in O(1); stale epoch entries read empty.
-    |lpir|::init_lowered_program(@mutable bufs.program);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
     require_true(bufs.program.machine_spec_epoch == 2u16 && bufs.program.machine_spec_indexed_count == 0u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 77u32) == |lpir|::MACHINE_NONE);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 77u32) == |lowered_program|::MACHINE_NONE);
 
     // 3. Append distinct specs, a zero spec, and a duplicate spec (first wins, matching linear scan).
-    let a: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 12u32,.. });
-    let b: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 0u32,.. });
-    let c: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 3u32, spec_id: 25u32,.. });
-    let d: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 4u32, spec_id: 12u32,.. });
-    require_true(a == 1u32 && b == 2u32 && c == 3u32 && d == 4u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 25u32) == 3u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 99u32) == |lpir|::MACHINE_NONE);
+    let second_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 12u32,.. });
+    let third_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 2u32, spec_id: 0u32,.. });
+    let fourth_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 3u32, spec_id: 25u32,.. });
+    let fifth_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 4u32, spec_id: 12u32,.. });
+    require_true(second_machine_id == 1u32 && third_machine_id == 2u32 && fourth_machine_id == 3u32 && fifth_machine_id == 4u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 25u32) == 3u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 99u32) == |lowered_program|::MACHINE_NONE);
 
     // 4. Direct mutation triggers transparent linear fallback; rebuild restores O(1) freshness.
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::LoweredMachine>(@mutable bufs.program.machines, 5u64));
-    let m_slice: @mutable [|lpir|::LoweredMachine] = |lpir|::machines_mut_slice(@mutable bufs.program);
-    m_slice[4u64] = |lpir|::LoweredMachine { sym_id: 5u32, spec_id: 105u32, .. };
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::LoweredMachine>(@mutable bufs.program.machines, 5u64));
+    let m_slice: @mutable [|lowered_program|::LoweredMachine] = |lowered_program|::machines_mut_slice(@mutable bufs.program);
+    m_slice[4u64] = |lowered_program|::LoweredMachine { sym_id: 5u32, spec_id: 105u32, .. };
     bufs.program.machine_count = 5u32;
     require_true(bufs.program.machine_spec_indexed_count != bufs.program.machine_count);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
-    |lpir|::rebuild_machine_spec_index(@mutable bufs.program);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
+    |lowered_program|::rebuild_machine_spec_index(@mutable bufs.program);
     require_true(bufs.program.machine_spec_indexed_count == 5u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
-    require_true(|lpir|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
+    require_true(|lowered_program|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
 }
 
 public machine test_lowered_program_comparison_and_crash_route_indices(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
-    let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
-    require_true(m1 == 1u32 && m2 == 2u32);
-    require_true(|lpir|::comparison_index_ready(@bufs.program));
-    require_true(|lpir|::crash_route_index_ready(@bufs.program, true));
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let first_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+    let second_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
+    require_true(first_machine_id == 1u32 && second_machine_id == 2u32);
+    require_true(|lowered_program|::comparison_index_ready(@bufs.program));
+    require_true(|lowered_program|::crash_route_index_ready(@bufs.program, true));
 
     // Append interleaved comparisons for owners 0 and 1 and verify FIFO order per machine.
-    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 0u64, left: 1u32, right: 2u32,.. }, 1u32));
-    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 1u64, left: 3u32, right: 4u32,.. }, 2u32));
-    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 0u64, left: 5u32, right: 6u32,.. }, 1u32));
-    require_true(|lpir|::comparison_index_ready(@bufs.program));
-    let c0: u64 = |lpir|::first_comparison_for_owner(@bufs.program, 0u64);
-    let c0_next: u64 = |lpir|::next_comparison_for_owner(@bufs.program, c0);
-    let c0_end: u64 = |lpir|::next_comparison_for_owner(@bufs.program, c0_next);
+    require_true(|lowered_program|::append_comparison(
+        @mutable bufs.program,
+        |lowered_program|::ParameterComparison { owner: 0u64, left: 1u32, right: 2u32, .. },
+        1u32
+    ));
+    require_true(|lowered_program|::append_comparison(
+        @mutable bufs.program,
+        |lowered_program|::ParameterComparison { owner: 1u64, left: 3u32, right: 4u32, .. },
+        2u32
+    ));
+    require_true(|lowered_program|::append_comparison(
+        @mutable bufs.program,
+        |lowered_program|::ParameterComparison { owner: 0u64, left: 5u32, right: 6u32, .. },
+        1u32
+    ));
+    require_true(|lowered_program|::comparison_index_ready(@bufs.program));
+    let c0: u64 = |lowered_program|::first_comparison_for_owner(@bufs.program, 0u64);
+    let c0_next: u64 = |lowered_program|::next_comparison_for_owner(@bufs.program, c0);
+    let c0_end: u64 = |lowered_program|::next_comparison_for_owner(@bufs.program, c0_next);
     require_true(c0 == 1u64 && c0_next == 3u64 && c0_end == 0u64);
-    let c1: u64 = |lpir|::first_comparison_for_owner(@bufs.program, 1u64);
-    require_true(c1 == 2u64 && |lpir|::next_comparison_for_owner(@bufs.program, c1) == 0u64);
+    let c1: u64 = |lowered_program|::first_comparison_for_owner(@bufs.program, 1u64);
+    require_true(c1 == 2u64 && |lowered_program|::next_comparison_for_owner(@bufs.program, c1) == 0u64);
 
     // Direct mutation invalidates readiness; rebuild restores it.
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::ParameterComparison>(@mutable bufs.program.comparisons, 4u64));
-    let c_slice: @mutable [|lpir|::ParameterComparison] = |lpir|::comparisons_mut_slice(@mutable bufs.program);
-    c_slice[3u64] = |lpir|::ParameterComparison { owner: 1u64, left: 7u32, right: 8u32, .. };
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::ParameterComparison>(@mutable bufs.program.comparisons, 4u64));
+    let c_slice: @mutable [|lowered_program|::ParameterComparison] = |lowered_program|::comparisons_mut_slice(@mutable bufs.program);
+    c_slice[3u64] = |lowered_program|::ParameterComparison { owner: 1u64, left: 7u32, right: 8u32, .. };
     bufs.program.comparison_count = 4u64;
-    require_true(!|lpir|::comparison_index_ready(@bufs.program));
-    |lpir|::rebuild_comparison_index(@mutable bufs.program);
-    require_true(|lpir|::comparison_index_ready(@bufs.program));
-    require_true(|lpir|::next_comparison_for_owner(@bufs.program, |lpir|::first_comparison_for_owner(@bufs.program, 1u64)) == 4u64);
+    require_true(!|lowered_program|::comparison_index_ready(@bufs.program));
+    |lowered_program|::rebuild_comparison_index(@mutable bufs.program);
+    require_true(|lowered_program|::comparison_index_ready(@bufs.program));
+    require_true(|lowered_program|::next_comparison_for_owner(@bufs.program, |lowered_program|::first_comparison_for_owner(@bufs.program, 1u64)) == 4u64);
 
     // Out-of-range owner keeps comparison_index_ready false so Stage 06 runs its refusal scan.
-    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 5u64, left: 1u32, right: 2u32,.. }, 1u32));
-    require_true(!|lpir|::comparison_index_ready(@bufs.program));
+    require_true(|lowered_program|::append_comparison(
+        @mutable bufs.program,
+        |lowered_program|::ParameterComparison { owner: 5u64, left: 1u32, right: 2u32, .. },
+        1u32
+    ));
+    require_true(!|lowered_program|::comparison_index_ready(@bufs.program));
 
     // Append interleaved crash routes and verify FIFO order + unconditional guard.
-    require_true(|lpir|::append_crash_route(
+    require_true(|lowered_program|::append_crash_route(
         @mutable bufs.program,
-        |lpir|::LoweredCrashRoute {
+        |lowered_program|::LoweredCrashRoute {
             machine_id: 1u32,
-            cause: |lpir|::CRASH_TRAP,
+            cause: |lowered_program|::CRASH_TRAP,
             unconditional: true,
             guaranteed: false
         },
         1u32
     ));
-    require_true(|lpir|::append_crash_route(
+    require_true(|lowered_program|::append_crash_route(
         @mutable bufs.program,
-        |lpir|::LoweredCrashRoute {
+        |lowered_program|::LoweredCrashRoute {
             machine_id: 2u32,
-            cause: |lpir|::CRASH_ABORT,
+            cause: |lowered_program|::CRASH_ABORT,
             unconditional: true,
             guaranteed: true
         },
         2u32
     ));
-    require_true(|lpir|::append_crash_route(
+    require_true(|lowered_program|::append_crash_route(
         @mutable bufs.program,
-        |lpir|::LoweredCrashRoute {
+        |lowered_program|::LoweredCrashRoute {
             machine_id: 1u32,
-            cause: |lpir|::CRASH_ABORT,
+            cause: |lowered_program|::CRASH_ABORT,
             unconditional: false,
             guaranteed: false
         },
         1u32
     ));
-    require_true(|lpir|::crash_route_index_ready(@bufs.program, false));
-    require_true(!|lpir|::crash_route_index_ready(@bufs.program, true));
-    let r1: u64 = |lpir|::first_crash_route_for_machine(@bufs.program, 1u32);
-    let r1_next: u64 = |lpir|::next_crash_route_for_machine(@bufs.program, r1);
-    require_true(r1 == 1u64 && r1_next == 3u64 && |lpir|::next_crash_route_for_machine(@bufs.program, r1_next) == 0u64);
-    require_true(|lpir|::first_crash_route_for_machine(@bufs.program, 2u32) == 2u64);
+    require_true(|lowered_program|::crash_route_index_ready(@bufs.program, false));
+    require_true(!|lowered_program|::crash_route_index_ready(@bufs.program, true));
+    let r1: u64 = |lowered_program|::first_crash_route_for_machine(@bufs.program, 1u32);
+    let r1_next: u64 = |lowered_program|::next_crash_route_for_machine(@bufs.program, r1);
+    require_true(r1 == 1u64 && r1_next == 3u64 && |lowered_program|::next_crash_route_for_machine(@bufs.program, r1_next) == 0u64);
+    require_true(|lowered_program|::first_crash_route_for_machine(@bufs.program, 2u32) == 2u64);
 
     // Epoch bump via init_lowered_program clears chains in O(1).
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    require_true(|lpir|::first_comparison_for_owner(@bufs.program, 0u64) == 0u64);
-    require_true(|lpir|::first_crash_route_for_machine(@bufs.program, 1u32) == 0u64);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    require_true(|lowered_program|::first_comparison_for_owner(@bufs.program, 0u64) == 0u64);
+    require_true(|lowered_program|::first_crash_route_for_machine(@bufs.program, 1u32) == 0u64);
 }
 
 public machine test_lowered_program_field_and_param_field_bound_indices(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
-    let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
-    require_true(m1 == 1u32 && m2 == 2u32);
-    require_true(|lpir|::field_bound_index_ready(@bufs.program));
-    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let first_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+    let second_machine_id: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
+    require_true(first_machine_id == 1u32 && second_machine_id == 2u32);
+    require_true(|lowered_program|::field_bound_index_ready(@bufs.program));
+    require_true(|lowered_program|::param_field_bound_index_ready(@bufs.program));
 
-    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 10u32, depth: 1u64, upper: true, endpoint: 50u64,.. }));
-    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 20u32, depth: 1u64, lower: true, endpoint: 1u64,.. }));
-    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 8202u32, depth: 1u64, upper: true, endpoint: 99u64,.. }));
-    require_true(|lpir|::append_field_bound(@mutable bufs.program, |lpir|::FieldBound { owner: 10u32, depth: 1u64, lower: true, endpoint: 5u64,.. }));
-    require_true(|lpir|::field_bound_index_ready(@bufs.program));
+    require_true(|lowered_program|::append_field_bound(
+        @mutable bufs.program,
+        |lowered_program|::FieldBound { owner: 10u32, depth: 1u64, upper: true, endpoint: 50u64, .. }
+    ));
+    require_true(|lowered_program|::append_field_bound(
+        @mutable bufs.program,
+        |lowered_program|::FieldBound { owner: 20u32, depth: 1u64, lower: true, endpoint: 1u64, .. }
+    ));
+    require_true(|lowered_program|::append_field_bound(
+        @mutable bufs.program,
+        |lowered_program|::FieldBound { owner: 8202u32, depth: 1u64, upper: true, endpoint: 99u64, .. }
+    ));
+    require_true(|lowered_program|::append_field_bound(
+        @mutable bufs.program,
+        |lowered_program|::FieldBound { owner: 10u32, depth: 1u64, lower: true, endpoint: 5u64, .. }
+    ));
+    require_true(|lowered_program|::field_bound_index_ready(@bufs.program));
 
-    let fb0: u64 = |lpir|::first_field_bound_for_owner(@bufs.program, 10u32);
-    let fb1: u64 = |lpir|::next_field_bound_for_owner(@bufs.program, fb0);
-    let fb2: u64 = |lpir|::next_field_bound_for_owner(@bufs.program, fb1);
-    let fb3: u64 = |lpir|::next_field_bound_for_owner(@bufs.program, fb2);
+    let fb0: u64 = |lowered_program|::first_field_bound_for_owner(@bufs.program, 10u32);
+    let fb1: u64 = |lowered_program|::next_field_bound_for_owner(@bufs.program, fb0);
+    let fb2: u64 = |lowered_program|::next_field_bound_for_owner(@bufs.program, fb1);
+    let fb3: u64 = |lowered_program|::next_field_bound_for_owner(@bufs.program, fb2);
     require_true(fb0 == 1u64 && fb1 == 3u64 && fb2 == 4u64 && fb3 == 0u64);
-    let fb20: u64 = |lpir|::first_field_bound_for_owner(@bufs.program, 20u32);
-    require_true(fb20 == 2u64 && |lpir|::next_field_bound_for_owner(@bufs.program, fb20) == 0u64);
-    require_true(|lpir|::first_field_bound_for_owner(@bufs.program, 30u32) == 0u64);
+    let fb20: u64 = |lowered_program|::first_field_bound_for_owner(@bufs.program, 20u32);
+    require_true(fb20 == 2u64 && |lowered_program|::next_field_bound_for_owner(@bufs.program, fb20) == 0u64);
+    require_true(|lowered_program|::first_field_bound_for_owner(@bufs.program, 30u32) == 0u64);
 
     // Direct field_bounds mutation invalidates readiness; rebuild restores it.
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::FieldBound>(@mutable bufs.program.field_bounds, 5u64));
-    let fb_slice: @mutable [|lpir|::FieldBound] = |lpir|::field_bounds_mut_slice(@mutable bufs.program);
-    fb_slice[4u64] = |lpir|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 42u64, .. };
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::FieldBound>(@mutable bufs.program.field_bounds, 5u64));
+    let fb_slice: @mutable [|lowered_program|::FieldBound] = |lowered_program|::field_bounds_mut_slice(@mutable bufs.program);
+    fb_slice[4u64] = |lowered_program|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 42u64, .. };
     bufs.program.field_bound_count = 5u64;
-    require_true(!|lpir|::field_bound_index_ready(@bufs.program));
-    |lpir|::rebuild_field_bound_index(@mutable bufs.program);
-    require_true(|lpir|::field_bound_index_ready(@bufs.program));
-    require_true(|lpir|::next_field_bound_for_owner(@bufs.program, |lpir|::first_field_bound_for_owner(@bufs.program, 20u32)) == 5u64);
+    require_true(!|lowered_program|::field_bound_index_ready(@bufs.program));
+    |lowered_program|::rebuild_field_bound_index(@mutable bufs.program);
+    require_true(|lowered_program|::field_bound_index_ready(@bufs.program));
+    require_true(|lowered_program|::next_field_bound_for_owner(@bufs.program, |lowered_program|::first_field_bound_for_owner(@bufs.program, 20u32)) == 5u64);
 
     // Interleaved param_field_bounds verify per-machine FIFO order.
-    require_true(|lpir|::append_param_field_bound(
+    require_true(|lowered_program|::append_param_field_bound(
         @mutable bufs.program,
-        |lpir|::ParameterFieldBound {
+        |lowered_program|::ParameterFieldBound {
             owner: 0u64,
             param_local: 1u32,
             depth: 1u64,
@@ -408,9 +467,9 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
             ..
         }
     ));
-    require_true(|lpir|::append_param_field_bound(
+    require_true(|lowered_program|::append_param_field_bound(
         @mutable bufs.program,
-        |lpir|::ParameterFieldBound {
+        |lowered_program|::ParameterFieldBound {
             owner: 1u64,
             param_local: 2u32,
             depth: 1u64,
@@ -419,9 +478,9 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
             ..
         }
     ));
-    require_true(|lpir|::append_param_field_bound(
+    require_true(|lowered_program|::append_param_field_bound(
         @mutable bufs.program,
-        |lpir|::ParameterFieldBound {
+        |lowered_program|::ParameterFieldBound {
             owner: 0u64,
             param_local: 1u32,
             depth: 1u64,
@@ -430,17 +489,17 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
             ..
         }
     ));
-    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
-    let p0: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64);
-    let p0_next: u64 = |lpir|::next_param_field_bound_for_owner(@bufs.program, p0);
-    require_true(p0 == 1u64 && p0_next == 3u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p0_next) == 0u64);
-    let p1: u64 = |lpir|::first_param_field_bound_for_owner(@bufs.program, 1u64);
-    require_true(p1 == 2u64 && |lpir|::next_param_field_bound_for_owner(@bufs.program, p1) == 0u64);
+    require_true(|lowered_program|::param_field_bound_index_ready(@bufs.program));
+    let p0: u64 = |lowered_program|::first_param_field_bound_for_owner(@bufs.program, 0u64);
+    let p0_next: u64 = |lowered_program|::next_param_field_bound_for_owner(@bufs.program, p0);
+    require_true(p0 == 1u64 && p0_next == 3u64 && |lowered_program|::next_param_field_bound_for_owner(@bufs.program, p0_next) == 0u64);
+    let p1: u64 = |lowered_program|::first_param_field_bound_for_owner(@bufs.program, 1u64);
+    require_true(p1 == 2u64 && |lowered_program|::next_param_field_bound_for_owner(@bufs.program, p1) == 0u64);
 
     // Direct param_field_bounds mutation invalidates readiness; rebuild restores it.
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::ParameterFieldBound>(@mutable bufs.program.param_field_bounds, 4u64));
-    let pfb_slice: @mutable [|lpir|::ParameterFieldBound] = |lpir|::param_field_bounds_mut_slice(@mutable bufs.program);
-    pfb_slice[3u64] = |lpir|::ParameterFieldBound {
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::ParameterFieldBound>(@mutable bufs.program.param_field_bounds, 4u64));
+    let pfb_slice: @mutable [|lowered_program|::ParameterFieldBound] = |lowered_program|::param_field_bounds_mut_slice(@mutable bufs.program);
+    pfb_slice[3u64] = |lowered_program|::ParameterFieldBound {
         owner: 1u64,
         param_local: 2u32,
         depth: 1u64,
@@ -449,15 +508,15 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
         ..
     };
     bufs.program.param_field_bound_count = 4u64;
-    require_true(!|lpir|::param_field_bound_index_ready(@bufs.program));
-    |lpir|::rebuild_param_field_bound_index(@mutable bufs.program);
-    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
-    require_true(|lpir|::next_param_field_bound_for_owner(@bufs.program, |lpir|::first_param_field_bound_for_owner(@bufs.program, 1u64)) == 4u64);
+    require_true(!|lowered_program|::param_field_bound_index_ready(@bufs.program));
+    |lowered_program|::rebuild_param_field_bound_index(@mutable bufs.program);
+    require_true(|lowered_program|::param_field_bound_index_ready(@bufs.program));
+    require_true(|lowered_program|::next_param_field_bound_for_owner(@bufs.program, |lowered_program|::first_param_field_bound_for_owner(@bufs.program, 1u64)) == 4u64);
 
     // Out-of-range owner keeps param_field_bound_index_ready false so Stage 06 runs its refusal scan.
-    require_true(|lpir|::append_param_field_bound(
+    require_true(|lowered_program|::append_param_field_bound(
         @mutable bufs.program,
-        |lpir|::ParameterFieldBound {
+        |lowered_program|::ParameterFieldBound {
             owner: 5u64,
             param_local: 1u32,
             depth: 1u64,
@@ -466,177 +525,214 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
             ..
         }
     ));
-    require_true(!|lpir|::param_field_bound_index_ready(@bufs.program));
+    require_true(!|lowered_program|::param_field_bound_index_ready(@bufs.program));
 
     // Guard index: FIFO per-machine chaining, record-level machine_id=0 exclusion,
     // direct mutation invalidation/rebuild, and out-of-range machine_id fail-closed fallback.
-    |lpir|::init_lowered_program(@mutable bufs.program);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
     bufs.program.machine_count = 3u32;
-    require_true(|lpir|::guard_index_ready(@bufs.program));
-    require_true(|lpir|::first_guard_for_machine(@bufs.program, 1u32) == 0u64);
-    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 2u32, carrier: 10u32,.. }, 2u32));
-    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 0u32, carrier: 11u32,.. }, 0u32));
-    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 1u32, carrier: 12u32,.. }, 1u32));
-    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 2u32, carrier: 13u32,.. }, 2u32));
-    require_true(|lpir|::guard_index_ready(@bufs.program));
-    let g2_first: u64 = |lpir|::first_guard_for_machine(@bufs.program, 2u32);
-    let g2_second: u64 = |lpir|::next_guard_for_machine(@bufs.program, g2_first);
-    require_true(g2_first == 1u64 && g2_second == 4u64 && |lpir|::next_guard_for_machine(@bufs.program, g2_second) == 0u64);
-    let g1_first: u64 = |lpir|::first_guard_for_machine(@bufs.program, 1u32);
-    require_true(g1_first == 3u64 && |lpir|::next_guard_for_machine(@bufs.program, g1_first) == 0u64);
-    require_true(|lpir|::first_guard_for_machine(@bufs.program, 0u32) == 0u64);
-    require_true(|lpir|::first_guard_for_machine(@bufs.program, 3u32) == 0u64);
+    require_true(|lowered_program|::guard_index_ready(@bufs.program));
+    require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 1u32) == 0u64);
+    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 2u32, carrier: 10u32,.. }, 2u32));
+    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 0u32, carrier: 11u32,.. }, 0u32));
+    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 1u32, carrier: 12u32,.. }, 1u32));
+    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 2u32, carrier: 13u32,.. }, 2u32));
+    require_true(|lowered_program|::guard_index_ready(@bufs.program));
+    let g2_first: u64 = |lowered_program|::first_guard_for_machine(@bufs.program, 2u32);
+    let g2_second: u64 = |lowered_program|::next_guard_for_machine(@bufs.program, g2_first);
+    require_true(g2_first == 1u64 && g2_second == 4u64 && |lowered_program|::next_guard_for_machine(@bufs.program, g2_second) == 0u64);
+    let g1_first: u64 = |lowered_program|::first_guard_for_machine(@bufs.program, 1u32);
+    require_true(g1_first == 3u64 && |lowered_program|::next_guard_for_machine(@bufs.program, g1_first) == 0u64);
+    require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 0u32) == 0u64);
+    require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 3u32) == 0u64);
 
     // Direct mutation invalidates readiness; rebuild restores it.
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::EntryGuard>(@mutable bufs.program.guards, 5u64));
-    let g_slice: @mutable [|lpir|::EntryGuard] = |lpir|::guards_mut_slice(@mutable bufs.program);
-    g_slice[4u64] = |lpir|::EntryGuard { machine_id: 1u32, carrier: 14u32, .. };
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::EntryGuard>(@mutable bufs.program.guards, 5u64));
+    let g_slice: @mutable [|lowered_program|::EntryGuard] = |lowered_program|::guards_mut_slice(@mutable bufs.program);
+    g_slice[4u64] = |lowered_program|::EntryGuard { machine_id: 1u32, carrier: 14u32, .. };
     bufs.program.guard_count = 5u64;
-    require_true(!|lpir|::guard_index_ready(@bufs.program));
-    |lpir|::rebuild_guard_index(@mutable bufs.program);
-    require_true(|lpir|::guard_index_ready(@bufs.program));
-    require_true(|lpir|::next_guard_for_machine(@bufs.program, |lpir|::first_guard_for_machine(@bufs.program, 1u32)) == 5u64);
+    require_true(!|lowered_program|::guard_index_ready(@bufs.program));
+    |lowered_program|::rebuild_guard_index(@mutable bufs.program);
+    require_true(|lowered_program|::guard_index_ready(@bufs.program));
+    require_true(|lowered_program|::next_guard_for_machine(@bufs.program, |lowered_program|::first_guard_for_machine(@bufs.program, 1u32)) == 5u64);
 
     // Out-of-range machine_id keeps guard_index_ready false so Stage 06 runs its linear scan.
-    require_true(|lpir|::append_guard(@mutable bufs.program, |lpir|::EntryGuard { machine_id: 99u32, carrier: 15u32,.. }, 0u32));
-    require_true(!|lpir|::guard_index_ready(@bufs.program));
+    require_true(|lowered_program|::append_guard(@mutable bufs.program, |lowered_program|::EntryGuard { machine_id: 99u32, carrier: 15u32,.. }, 0u32));
+    require_true(!|lowered_program|::guard_index_ready(@bufs.program));
 
     // Boundary tables (`boundary_requires`, `boundary_crashes`, `boundary_result_ranges`):
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    require_true(|lpir|::boundary_requires_index_ready(@bufs.program));
-    require_true(|lpir|::boundary_crash_index_ready(@bufs.program));
-    require_true(|lpir|::boundary_result_range_index_ready(@bufs.program));
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    require_true(|lowered_program|::boundary_requires_index_ready(@bufs.program));
+    require_true(|lowered_program|::boundary_crash_index_ready(@bufs.program));
+    require_true(|lowered_program|::boundary_result_range_index_ready(@bufs.program));
 
-    require_true(|lpir|::append_boundary_requires(
+    require_true(|lowered_program|::append_boundary_requires(
         @mutable bufs.program,
-        |lpir|::BoundaryRequirementPrecondition { member: 5u32, kind: |lpir|::BOUNDARY_REQ_SCALAR_BOUND, .. }
+        |lowered_program|::BoundaryRequirementPrecondition {
+            member: 5u32,
+            kind: |lowered_program|::BOUNDARY_REQ_SCALAR_BOUND,
+            ..
+        }
     ));
-    require_true(|lpir|::append_boundary_requires(
+    require_true(|lowered_program|::append_boundary_requires(
         @mutable bufs.program,
-        |lpir|::BoundaryRequirementPrecondition { member: 4101u32, kind: |lpir|::BOUNDARY_REQ_UNPROVED, .. }
+        |lowered_program|::BoundaryRequirementPrecondition {
+            member: 4101u32,
+            kind: |lowered_program|::BOUNDARY_REQ_UNPROVED,
+            ..
+        }
     ));
-    require_true(|lpir|::append_boundary_requires(
+    require_true(|lowered_program|::append_boundary_requires(
         @mutable bufs.program,
-        |lpir|::BoundaryRequirementPrecondition { member: 5u32, kind: |lpir|::BOUNDARY_REQ_FIELD_BOUND, .. }
+        |lowered_program|::BoundaryRequirementPrecondition {
+            member: 5u32,
+            kind: |lowered_program|::BOUNDARY_REQ_FIELD_BOUND,
+            ..
+        }
     ));
-    require_true(|lpir|::boundary_requires_index_ready(@bufs.program));
-    let br0: u64 = |lpir|::first_boundary_requires_for_member(@bufs.program, 5u32);
-    let br1: u64 = |lpir|::next_boundary_requires_for_member(@bufs.program, br0);
-    let br2: u64 = |lpir|::next_boundary_requires_for_member(@bufs.program, br1);
-    require_true(br0 == 1u64 && br1 == 2u64 && br2 == 3u64 && |lpir|::next_boundary_requires_for_member(@bufs.program, br2) == 0u64);
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::BoundaryRequirementPrecondition>(@mutable bufs.program.boundary_requires, 4u64));
-    let br_slice: @mutable [|lpir|::BoundaryRequirementPrecondition] = |lpir|::boundary_requires_mut_slice(@mutable bufs.program);
-    br_slice[3u64] = |lpir|::BoundaryRequirementPrecondition { member: 9u32, kind: |lpir|::BOUNDARY_REQ_UNPROVED, .. };
+    require_true(|lowered_program|::boundary_requires_index_ready(@bufs.program));
+    let br0: u64 = |lowered_program|::first_boundary_requires_for_member(@bufs.program, 5u32);
+    let br1: u64 = |lowered_program|::next_boundary_requires_for_member(@bufs.program, br0);
+    let br2: u64 = |lowered_program|::next_boundary_requires_for_member(@bufs.program, br1);
+    require_true(br0 == 1u64 && br1 == 2u64 && br2 == 3u64 && |lowered_program|::next_boundary_requires_for_member(@bufs.program, br2) == 0u64);
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::BoundaryRequirementPrecondition>(
+        @mutable bufs.program.boundary_requires,
+        4u64
+    ));
+    let br_slice: @mutable [|lowered_program|::BoundaryRequirementPrecondition] = |lowered_program|::boundary_requires_mut_slice(@mutable bufs.program);
+    br_slice[3u64] = |lowered_program|::BoundaryRequirementPrecondition {
+        member: 9u32,
+        kind: |lowered_program|::BOUNDARY_REQ_UNPROVED,
+        ..
+    };
     bufs.program.boundary_requires_count = 4u64;
-    require_true(!|lpir|::boundary_requires_index_ready(@bufs.program));
-    |lpir|::rebuild_boundary_requires_index(@mutable bufs.program);
-    require_true(|lpir|::boundary_requires_index_ready(@bufs.program));
-    require_true(|lpir|::first_boundary_requires_for_member(@bufs.program, 9u32) == 4u64);
+    require_true(!|lowered_program|::boundary_requires_index_ready(@bufs.program));
+    |lowered_program|::rebuild_boundary_requires_index(@mutable bufs.program);
+    require_true(|lowered_program|::boundary_requires_index_ready(@bufs.program));
+    require_true(|lowered_program|::first_boundary_requires_for_member(@bufs.program, 9u32) == 4u64);
 
-    require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 5u32, cause: |lpir|::CRASH_TRAP,.. }));
-    require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 4101u32, cause: |lpir|::CRASH_ABORT,.. }));
-    require_true(|lpir|::append_boundary_crash(@mutable bufs.program, |lpir|::BoundaryCrash { member: 5u32, cause: |lpir|::CRASH_ABORT,.. }));
-    require_true(|lpir|::boundary_crash_index_ready(@bufs.program));
-    let bc0: u64 = |lpir|::first_boundary_crash_for_member(@bufs.program, 5u32);
-    let bc1: u64 = |lpir|::next_boundary_crash_for_member(@bufs.program, bc0);
-    let bc2: u64 = |lpir|::next_boundary_crash_for_member(@bufs.program, bc1);
-    require_true(bc0 == 1u64 && bc1 == 2u64 && bc2 == 3u64 && |lpir|::next_boundary_crash_for_member(@bufs.program, bc2) == 0u64);
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::BoundaryCrash>(@mutable bufs.program.boundary_crashes, 4u64));
-    let bc_slice: @mutable [|lpir|::BoundaryCrash] = |lpir|::boundary_crashes_mut_slice(@mutable bufs.program);
-    bc_slice[3u64] = |lpir|::BoundaryCrash { member: 12u32, cause: |lpir|::CRASH_TRAP, .. };
+    require_true(|lowered_program|::append_boundary_crash(
+        @mutable bufs.program,
+        |lowered_program|::BoundaryCrash { member: 5u32, cause: |lowered_program|::CRASH_TRAP, .. }
+    ));
+    require_true(|lowered_program|::append_boundary_crash(
+        @mutable bufs.program,
+        |lowered_program|::BoundaryCrash { member: 4101u32, cause: |lowered_program|::CRASH_ABORT, .. }
+    ));
+    require_true(|lowered_program|::append_boundary_crash(
+        @mutable bufs.program,
+        |lowered_program|::BoundaryCrash { member: 5u32, cause: |lowered_program|::CRASH_ABORT, .. }
+    ));
+    require_true(|lowered_program|::boundary_crash_index_ready(@bufs.program));
+    let bc0: u64 = |lowered_program|::first_boundary_crash_for_member(@bufs.program, 5u32);
+    let bc1: u64 = |lowered_program|::next_boundary_crash_for_member(@bufs.program, bc0);
+    let bc2: u64 = |lowered_program|::next_boundary_crash_for_member(@bufs.program, bc1);
+    require_true(bc0 == 1u64 && bc1 == 2u64 && bc2 == 3u64 && |lowered_program|::next_boundary_crash_for_member(@bufs.program, bc2) == 0u64);
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::BoundaryCrash>(@mutable bufs.program.boundary_crashes, 4u64));
+    let bc_slice: @mutable [|lowered_program|::BoundaryCrash] = |lowered_program|::boundary_crashes_mut_slice(@mutable bufs.program);
+    bc_slice[3u64] = |lowered_program|::BoundaryCrash { member: 12u32, cause: |lowered_program|::CRASH_TRAP, .. };
     bufs.program.boundary_crash_count = 4u64;
-    require_true(!|lpir|::boundary_crash_index_ready(@bufs.program));
-    |lpir|::rebuild_boundary_crash_index(@mutable bufs.program);
-    require_true(|lpir|::boundary_crash_index_ready(@bufs.program));
-    require_true(|lpir|::first_boundary_crash_for_member(@bufs.program, 12u32) == 4u64);
+    require_true(!|lowered_program|::boundary_crash_index_ready(@bufs.program));
+    |lowered_program|::rebuild_boundary_crash_index(@mutable bufs.program);
+    require_true(|lowered_program|::boundary_crash_index_ready(@bufs.program));
+    require_true(|lowered_program|::first_boundary_crash_for_member(@bufs.program, 12u32) == 4u64);
 
-    require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 5u32, parameter: 1u32,.. }));
-    require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 4101u32, parameter: 2u32,.. }));
-    require_true(|lpir|::append_boundary_result_range(@mutable bufs.program, |lpir|::BoundaryResultRange { member: 5u32, parameter: 3u32,.. }));
-    require_true(|lpir|::boundary_result_range_index_ready(@bufs.program));
-    let found5: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 5u32);
-    let found4101: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 4101u32);
-    let found_miss: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(@bufs.program, 77u32);
-    require_true(found5.member == 5u32 && found5.parameter == 3u32);
-    require_true(found4101.member == 4101u32 && found4101.parameter == 2u32);
+    require_true(|lowered_program|::append_boundary_result_range(
+        @mutable bufs.program,
+        |lowered_program|::BoundaryResultRange { member: 5u32, parameter: 1u32, .. }
+    ));
+    require_true(|lowered_program|::append_boundary_result_range(
+        @mutable bufs.program,
+        |lowered_program|::BoundaryResultRange { member: 4101u32, parameter: 2u32, .. }
+    ));
+    require_true(|lowered_program|::append_boundary_result_range(
+        @mutable bufs.program,
+        |lowered_program|::BoundaryResultRange { member: 5u32, parameter: 3u32, .. }
+    ));
+    require_true(|lowered_program|::boundary_result_range_index_ready(@bufs.program));
+    let first_boundary_result_range: |lowered_program|::BoundaryResultRange = |lowered_program|::lookup_boundary_result_range(@bufs.program, 5u32);
+    let second_boundary_result_range: |lowered_program|::BoundaryResultRange = |lowered_program|::lookup_boundary_result_range(@bufs.program, 4101u32);
+    let found_miss: |lowered_program|::BoundaryResultRange = |lowered_program|::lookup_boundary_result_range(@bufs.program, 77u32);
+    require_true(first_boundary_result_range.member == 5u32 && first_boundary_result_range.parameter == 3u32);
+    require_true(second_boundary_result_range.member == 4101u32 && second_boundary_result_range.parameter == 2u32);
     require_true(found_miss.member == 0u32);
-    require_true(|dyn|::ensure_len_zeroed_in_place::<|lpir|::BoundaryResultRange>(@mutable bufs.program.boundary_result_ranges, 4u64));
-    let brr_slice: @mutable [|lpir|::BoundaryResultRange] = |lpir|::boundary_result_ranges_mut_slice(@mutable bufs.program);
-    brr_slice[3u64] = |lpir|::BoundaryResultRange { member: 5u32, parameter: 4u32, .. };
+    require_true(|dynamic_buffer|::ensure_len_zeroed_in_place::<|lowered_program|::BoundaryResultRange>(@mutable bufs.program.boundary_result_ranges, 4u64));
+    let brr_slice: @mutable [|lowered_program|::BoundaryResultRange] = |lowered_program|::boundary_result_ranges_mut_slice(@mutable bufs.program);
+    brr_slice[3u64] = |lowered_program|::BoundaryResultRange { member: 5u32, parameter: 4u32, .. };
     bufs.program.boundary_result_range_count = 4u64;
-    require_true(!|lpir|::boundary_result_range_index_ready(@bufs.program));
-    require_true(|lpir|::lookup_boundary_result_range(@bufs.program, 5u32).parameter == 4u32);
-    |lpir|::rebuild_boundary_result_range_index(@mutable bufs.program);
-    require_true(|lpir|::boundary_result_range_index_ready(@bufs.program));
-    require_true(|lpir|::lookup_boundary_result_range(@bufs.program, 5u32).parameter == 4u32);
+    require_true(!|lowered_program|::boundary_result_range_index_ready(@bufs.program));
+    require_true(|lowered_program|::lookup_boundary_result_range(@bufs.program, 5u32).parameter == 4u32);
+    |lowered_program|::rebuild_boundary_result_range_index(@mutable bufs.program);
+    require_true(|lowered_program|::boundary_result_range_index_ready(@bufs.program));
+    require_true(|lowered_program|::lookup_boundary_result_range(@bufs.program, 5u32).parameter == 4u32);
 
     // Epoch bump via init_lowered_program clears all chains in O(1).
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    require_true(|lpir|::field_bound_index_ready(@bufs.program));
-    require_true(|lpir|::param_field_bound_index_ready(@bufs.program));
-    require_true(|lpir|::guard_index_ready(@bufs.program));
-    require_true(|lpir|::boundary_requires_index_ready(@bufs.program));
-    require_true(|lpir|::boundary_crash_index_ready(@bufs.program));
-    require_true(|lpir|::boundary_result_range_index_ready(@bufs.program));
-    require_true(|lpir|::first_field_bound_for_owner(@bufs.program, 10u32) == 0u64);
-    require_true(|lpir|::first_param_field_bound_for_owner(@bufs.program, 0u64) == 0u64);
-    require_true(|lpir|::first_guard_for_machine(@bufs.program, 2u32) == 0u64);
-    require_true(|lpir|::first_boundary_requires_for_member(@bufs.program, 5u32) == 0u64);
-    require_true(|lpir|::first_boundary_crash_for_member(@bufs.program, 5u32) == 0u64);
-    require_true(|lpir|::first_boundary_result_range_for_member(@bufs.program, 5u32) == 0u64);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    require_true(|lowered_program|::field_bound_index_ready(@bufs.program));
+    require_true(|lowered_program|::param_field_bound_index_ready(@bufs.program));
+    require_true(|lowered_program|::guard_index_ready(@bufs.program));
+    require_true(|lowered_program|::boundary_requires_index_ready(@bufs.program));
+    require_true(|lowered_program|::boundary_crash_index_ready(@bufs.program));
+    require_true(|lowered_program|::boundary_result_range_index_ready(@bufs.program));
+    require_true(|lowered_program|::first_field_bound_for_owner(@bufs.program, 10u32) == 0u64);
+    require_true(|lowered_program|::first_param_field_bound_for_owner(@bufs.program, 0u64) == 0u64);
+    require_true(|lowered_program|::first_guard_for_machine(@bufs.program, 2u32) == 0u64);
+    require_true(|lowered_program|::first_boundary_requires_for_member(@bufs.program, 5u32) == 0u64);
+    require_true(|lowered_program|::first_boundary_crash_for_member(@bufs.program, 5u32) == 0u64);
+    require_true(|lowered_program|::first_boundary_result_range_for_member(@bufs.program, 5u32) == 0u64);
 }
 
 public machine test_place_projection_slices_unbounded_prime_and_sorted(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 98 places (> legacy 64 cap) with 50 children on root (> legacy 16 cap) and 97 prime slots at 100% load.
-    mutable meta: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
+    mutable metadata: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
     mutable nodes: [|bnd|::PlaceNode; 98];
     mutable slots: [u64; 97];
     dirty_slots(@mutable slots[..], 0u64);
     |lpe|::lp_place_slice_clear_slots(@mutable slots[..]);
 
-    let root: u64 = |lpe|::lp_place_push_root_slices(@mutable meta, @mutable nodes[..], 10u64);
-    require_true(root == 1u64 && meta.len == 1u64);
+    let root: u64 = |lpe|::lp_place_push_root_slices(@mutable metadata, @mutable nodes[..], 10u64);
+    require_true(root == 1u64 && metadata.len == 1u64);
 
     // Insert 20 odd fields in descending order (39, 37, ..., 1), 20 even fields (0, 2, ..., 38),
     // and 10 monotonic tail fields (40..49) -> 50 children total on root 1.
-    intern_odd_desc(@mutable meta, @mutable nodes[..], @mutable slots[..], root, 0u64);
-    intern_even_asc(@mutable meta, @mutable nodes[..], @mutable slots[..], root, 0u64);
-    intern_tail_asc(@mutable meta, @mutable nodes[..], @mutable slots[..], root, 40u64, 50u64);
-    require_true(meta.len == 51u64 && nodes[0u64].child_count == 50u64);
+    intern_odd_desc(@mutable metadata, @mutable nodes[..], @mutable slots[..], root, 0u64);
+    intern_even_asc(@mutable metadata, @mutable nodes[..], @mutable slots[..], root, 0u64);
+    intern_tail_asc(@mutable metadata, @mutable nodes[..], @mutable slots[..], root, 40u64, 50u64);
+    require_true(metadata.len == 51u64 && nodes[0u64].child_count == 50u64);
 
     // Collect sorted children of root 1 and verify exact ascending segment values 0..49.
     mutable sorted_children: [u64; 50];
-    let collected: u64 = |lpe|::lp_place_collect_sorted_children_slices(@meta, @nodes[..], root, @mutable sorted_children[..]);
+    let collected: u64 = |lpe|::lp_place_collect_sorted_children_slices(@metadata, @nodes[..], root, @mutable sorted_children[..]);
     require_true(collected == 50u64);
-    verify_sorted_root_children(@meta, @nodes[..], @slots[..], root, @sorted_children[..], 0u64);
+    verify_sorted_root_children(@metadata, @nodes[..], @slots[..], root, @sorted_children[..], 0u64);
 
     // Add 47 nested projections on sorted_children[0] to fill all 98 nodes and all 97 prime slots to 100% load.
     let first_child_id: u64 = sorted_children[0u64];
     require_true(first_child_id > 0u64 && first_child_id <= 98u64);
-    intern_nested(@mutable meta, @mutable nodes[..], @mutable slots[..], first_child_id, 0u64, 47u64);
-    require_true(meta.len == 98u64 && nodes[first_child_id - 1u64].child_count == 47u64);
-    verify_nested(@meta, @nodes[..], @slots[..], first_child_id, 0u64, 47u64);
+    intern_nested(@mutable metadata, @mutable nodes[..], @mutable slots[..], first_child_id, 0u64, 47u64);
+    require_true(metadata.len == 98u64 && nodes[first_child_id - 1u64].child_count == 47u64);
+    verify_nested(@metadata, @nodes[..], @slots[..], first_child_id, 0u64, 47u64);
 
     // At 100% load: miss lookup returns 0, duplicate interning returns existing id, new intern/root fail closed.
-    let miss_seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 999u64 };
-    require_true(|lpe|::lp_place_child_slices(@meta, @nodes[..], @slots[..], root, miss_seg) == 0u64);
+    let miss_segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 999u64 };
+    require_true(|lpe|::lp_place_child_slices(@metadata, @nodes[..], @slots[..], root, miss_segment) == 0u64);
     let dup_id: u64 = |lpe|::lp_intern_projection_slices(
-        @mutable meta,
+        @mutable metadata,
         @mutable nodes[..],
         @mutable slots[..],
         root,
         |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: 25u64 }
     );
-    require_true(dup_id == sorted_children[25u64] && meta.len == 98u64);
-    require_true(|lpe|::lp_intern_projection_slices(@mutable meta, @mutable nodes[..], @mutable slots[..], root, miss_seg) == 0u64);
-    require_true(|lpe|::lp_place_push_root_slices(@mutable meta, @mutable nodes[..], 20u64) == 0u64);
-    require_true(meta.len == 98u64);
+    require_true(dup_id == sorted_children[25u64] && metadata.len == 98u64);
+    require_true(|lpe|::lp_intern_projection_slices(@mutable metadata, @mutable nodes[..], @mutable slots[..], root, miss_segment) == 0u64);
+    require_true(|lpe|::lp_place_push_root_slices(@mutable metadata, @mutable nodes[..], 20u64) == 0u64);
+    require_true(metadata.len == 98u64);
 
     // Negative twin: slot table full while nodes still have space fails closed without advancing meta.len.
     mutable small_meta: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
@@ -714,11 +810,11 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match step < 20u64 {
             false -> {},
             true -> {
-                let v: u64 = (19u64 - step) * 2u64 + 1u64;
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: v };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let integer_value: u64 = (19u64 - step) * 2u64 + 1u64;
+                let segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: integer_value };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, segment);
                 require_true(cid > 0u64);
-                require_true(|lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg) == cid);
+                require_true(|lpe|::lp_intern_projection_slices(m, ns, sl, parent, segment) == cid);
                 intern_odd_desc(m, ns, sl, parent, step + 1u64)
             }
         };
@@ -738,9 +834,9 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match step < 20u64 {
             false -> {},
             true -> {
-                let v: u64 = step * 2u64;
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: v };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let integer_value: u64 = step * 2u64;
+                let segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: integer_value };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, segment);
                 require_true(cid > 0u64);
                 intern_even_asc(m, ns, sl, parent, step + 1u64)
             }
@@ -762,8 +858,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match cur < limit {
             false -> {},
             true -> {
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: cur };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: cur };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, segment);
                 require_true(cid > 0u64);
                 intern_tail_asc(m, ns, sl, parent, cur + 1u64, limit)
             }
@@ -791,15 +887,15 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                         crash Trap;
                     },
                     true -> {
-                        let node_idx: u64 = cid - 1u64;
-                        match node_idx < ns.length {
+                        let node_index: u64 = cid - 1u64;
+                        match node_index < ns.length {
                             false -> {
                                 crash Trap;
                             },
                             true -> {
-                                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: idx };
-                                require_true(ns[node_idx].segment.kind == |bnd|::SEG_FIELD && ns[node_idx].segment.value == idx);
-                                require_true(|lpe|::lp_place_child_slices(m, ns, sl, parent, seg) == cid);
+                                let segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIELD, value: idx };
+                                require_true(ns[node_index].segment.kind == |bnd|::SEG_FIELD && ns[node_index].segment.value == idx);
+                                require_true(|lpe|::lp_place_child_slices(m, ns, sl, parent, segment) == cid);
                                 verify_sorted_root_children(m, ns, sl, parent, sorted, idx + 1u64)
                             }
                         }
@@ -824,8 +920,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match step < limit {
             false -> {},
             true -> {
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
-                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg);
+                let segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
+                let cid: u64 = |lpe|::lp_intern_projection_slices(m, ns, sl, parent, segment);
                 require_true(cid > 0u64);
                 intern_nested(m, ns, sl, parent, step + 1u64, limit)
             }
@@ -847,20 +943,20 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         match step < limit {
             false -> {},
             true -> {
-                let seg: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
-                let cid: u64 = |lpe|::lp_place_child_slices(m, ns, sl, parent, seg);
+                let segment: |bnd|::PlaceSegment = |bnd|::PlaceSegment { kind: |bnd|::SEG_FIXED_INDEX, value: step };
+                let cid: u64 = |lpe|::lp_place_child_slices(m, ns, sl, parent, segment);
                 match cid > 0u64 {
                     false -> {
                         crash Trap;
                     },
                     true -> {
-                        let node_idx: u64 = cid - 1u64;
-                        match node_idx < ns.length {
+                        let node_index: u64 = cid - 1u64;
+                        match node_index < ns.length {
                             false -> {
                                 crash Trap;
                             },
                             true -> {
-                                require_true(ns[node_idx].parent_exact_id == parent && ns[node_idx].segment.value == step);
+                                require_true(ns[node_index].parent_exact_id == parent && ns[node_index].segment.value == step);
                                 verify_nested(m, ns, sl, parent, step + 1u64, limit)
                             }
                         }
@@ -875,7 +971,7 @@ public machine test_sealed_primitives_and_intrinsic_decls(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable bindings: |pub_facts|::Primitives;
@@ -944,7 +1040,7 @@ public trait LoweredProgramResetTests {
     machine run(
         bufs: @mutable TablesTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -952,61 +1048,65 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     bufs: @mutable TablesTestBufs
 )
     satisfies LoweredProgramResetTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 6u64);
-    let first_machine: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
-    let second_machine: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
+    |lowered_program|::init_lowered_program_for_symbols(@mutable bufs.program, 6u64);
+    let first_machine: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+    let second_machine: u32 = |lowered_program|::append_machine(@mutable bufs.program, |lowered_program|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
     require_true(first_machine == 1u32 && second_machine == 2u32);
 
-    |lpir|::set_empty_record(@mutable bufs.program, 5u64, true);
-    |lpir|::set_zeroable_application(@mutable bufs.program, 5u64, 42u32);
-    |lpir|::set_zeroable_record(@mutable bufs.program, 5u64, true);
-    |lpir|::set_callable_bound(@mutable bufs.program, 5u64, |lpir|::CallableBound::Input { maximum: 19u64 });
-    |lpir|::set_affine_record(@mutable bufs.program, 5u64, true);
-    |lpir|::set_record_at(@mutable bufs.program, 5u64, |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 });
-    |lpir|::set_record_at(@mutable bufs.program, 6u64, |lpir|::SourceRecord::Opaque);
-    |lpir|::set_zeroable_application(@mutable bufs.program, 6u64, 77u32);
+    |lowered_program|::set_empty_record(@mutable bufs.program, 5u64, true);
+    |lowered_program|::set_zeroable_application(@mutable bufs.program, 5u64, 42u32);
+    |lowered_program|::set_zeroable_record(@mutable bufs.program, 5u64, true);
+    |lowered_program|::set_callable_bound(@mutable bufs.program, 5u64, |lowered_program|::CallableBound::Input { maximum: 19u64 });
+    |lowered_program|::set_affine_record(@mutable bufs.program, 5u64, true);
+    |lowered_program|::set_record_at(@mutable bufs.program, 5u64, |lowered_program|::SourceRecord::Fields { first: 1u32, count: 2u32 });
+    |lowered_program|::set_record_at(@mutable bufs.program, 6u64, |lowered_program|::SourceRecord::Opaque);
+    |lowered_program|::set_zeroable_application(@mutable bufs.program, 6u64, 77u32);
 
-    require_true(|lpir|::set_service_row_authored(@mutable bufs.program.reach, 1u64, true));
-    require_true(|lpir|::set_service_row_count(@mutable bufs.program.reach, 1u64, 3u64));
-    require_true(|lpir|::set_service_row_authored(@mutable bufs.program.entries, 1u64, true));
-    require_true(|lpir|::set_service_row_count(@mutable bufs.program.entries, 1u64, 4u64));
-    require_true(|lpir|::set_result_binary(@mutable bufs.program, 1u64, |lpir|::ResultBinary { left: 1u32, right: 2u32, op: 3u8, suffix: 4u64 }));
-    require_true(|lpir|::set_result_embedding(@mutable bufs.program, 1u64, 5u32));
-    require_true(|lpir|::set_guarantee(@mutable bufs.program, 1u64, |lpir|::ScalarGuarantee::Precondition));
-    require_true(|lpir|::set_result_range(@mutable bufs.program, 1u64, |lpir|::EntryRange::Bounded { minimum: 1i128, maximum: 9i128 }));
-    require_true(|lpir|::set_result_upper_param(@mutable bufs.program, 1u64, 6u32));
-    |lpir|::set_deref_ensure(
+    require_true(|lowered_program|::set_service_row_authored(@mutable bufs.program.reach, 1u64, true));
+    require_true(|lowered_program|::set_service_row_count(@mutable bufs.program.reach, 1u64, 3u64));
+    require_true(|lowered_program|::set_service_row_authored(@mutable bufs.program.entries, 1u64, true));
+    require_true(|lowered_program|::set_service_row_count(@mutable bufs.program.entries, 1u64, 4u64));
+    require_true(|lowered_program|::set_result_binary(
         @mutable bufs.program,
         1u64,
-        |lpir|::DerefPostcondition {
+        |lowered_program|::ResultBinary { left: 1u32, right: 2u32, op: 3u8, suffix: 4u64 }
+    ));
+    require_true(|lowered_program|::set_result_embedding(@mutable bufs.program, 1u64, 5u32));
+    require_true(|lowered_program|::set_guarantee(@mutable bufs.program, 1u64, |lowered_program|::ScalarGuarantee::Precondition));
+    require_true(|lowered_program|::set_result_range(@mutable bufs.program, 1u64, |lowered_program|::EntryRange::Bounded { minimum: 1i128, maximum: 9i128 }));
+    require_true(|lowered_program|::set_result_upper_param(@mutable bufs.program, 1u64, 6u32));
+    |lowered_program|::set_deref_ensure(
+        @mutable bufs.program,
+        1u64,
+        |lowered_program|::DerefPostcondition {
             param_local: 2u32,
-            range: |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
+            range: |lowered_program|::EntryRange::Bounded { minimum: 0i128, maximum: 10i128 }
         }
     );
-    require_true(|lpir|::set_callback_symbol(@mutable bufs.program, 1u64, 7u32));
-    require_true(|lpir|::set_impossible_return(@mutable bufs.program, 1u64, true));
-    require_true(|lpir|::set_residual_ensures(@mutable bufs.program, 1u64, true));
-    require_true(|lpir|::set_residual_requires(@mutable bufs.program, 1u64, true));
-    require_true(|lpir|::set_progress(
+    require_true(|lowered_program|::set_callback_symbol(@mutable bufs.program, 1u64, 7u32));
+    require_true(|lowered_program|::set_impossible_return(@mutable bufs.program, 1u64, true));
+    require_true(|lowered_program|::set_residual_ensures(@mutable bufs.program, 1u64, true));
+    require_true(|lowered_program|::set_residual_requires(@mutable bufs.program, 1u64, true));
+    require_true(|lowered_program|::set_progress(
         @mutable bufs.program,
         1u64,
-        |lpir|::MachineProgress {
+        |lowered_program|::MachineProgress {
             may_diverge: true,
             derive_termination: true,
             rank_start: 1u32,
             rank_count: 2u32
         }
     ));
-    require_true(|lpir|::set_machine_requirement(@mutable bufs.program, 1u64, 8u32));
-    require_true(|lpir|::set_machine_result_lifetime(@mutable bufs.program, 1u64, true, 9u64));
-    require_true(|lpir|::set_machine_requirement(@mutable bufs.program, 2u64, 88u32));
+    require_true(|lowered_program|::set_machine_requirement(@mutable bufs.program, 1u64, 8u32));
+    require_true(|lowered_program|::set_machine_result_lifetime(@mutable bufs.program, 1u64, true, 9u64));
+    require_true(|lowered_program|::set_machine_requirement(@mutable bufs.program, 2u64, 88u32));
 
-    require_true(|lpir|::append_result_field_identity(
+    require_true(|lowered_program|::append_result_field_identity(
         @mutable bufs.program,
-        |lpir|::ResultFieldIdentity {
+        |lowered_program|::ResultFieldIdentity {
             owner: 1u64,
             parameter: 2u32,
             position: 3u32,
@@ -1016,9 +1116,9 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
             ..
         }
     ));
-    require_true(|lpir|::append_result_lower_bound(
+    require_true(|lowered_program|::append_result_lower_bound(
         @mutable bufs.program,
-        |lpir|::ResultLowerBound {
+        |lowered_program|::ResultLowerBound {
             owner: 1u64,
             param_local: 2u32,
             allow_zero_param: true,
@@ -1029,41 +1129,45 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
     ));
 
     // O(1) arena clear resets all tables cleanly without touching high-water OS pages.
-    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 2u64);
-    require_true(!|lpir|::is_empty_record(@bufs.program, 5u64) && |lpir|::zeroable_application_at(@bufs.program, 5u64) == 0u32 && !|lpir|::is_zeroable_record(
-        @bufs.program,
-        5u64
-    ));
-    require_true(|lpir|::callable_bound_at(@bufs.program, 5u64) in |lpir|::CallableBound::Absent);
-    require_true(!|lpir|::is_affine_record(@bufs.program, 5u64) && (|lpir|::record_at(@bufs.program, 5u64) in |lpir|::SourceRecord::Absent));
-    require_true(|lpir|::zeroable_application_at(@bufs.program, 6u64) == 0u32 && (|lpir|::record_at(@bufs.program, 6u64) in |lpir|::SourceRecord::Absent));
+    |lowered_program|::init_lowered_program_for_symbols(@mutable bufs.program, 2u64);
+    require_true(!|lowered_program|::is_empty_record(@bufs.program, 5u64) && |lowered_program|::zeroable_application_at(@bufs.program, 5u64) == 0u32
+        && !|lowered_program|::is_zeroable_record(@bufs.program, 5u64));
+    require_true(|lowered_program|::callable_bound_at(@bufs.program, 5u64) in |lowered_program|::CallableBound::Absent);
+    require_true(!|lowered_program|::is_affine_record(@bufs.program, 5u64) && (|lowered_program|::record_at(@bufs.program, 5u64) in |lowered_program|::SourceRecord::Absent));
+    require_true(|lowered_program|::zeroable_application_at(@bufs.program, 6u64) == 0u32 && (|lowered_program|::record_at(@bufs.program, 6u64) in |lowered_program|::SourceRecord::Absent));
 
-    require_true(!|lpir|::service_row_authored(@bufs.program.reach, 1u64) && |lpir|::service_row_count(@bufs.program.reach, 1u64) == 0u64);
-    require_true(!|lpir|::service_row_authored(@bufs.program.entries, 1u64) && |lpir|::service_row_count(@bufs.program.entries, 1u64) == 0u64);
-    require_true(|lpir|::result_binary_at(@bufs.program, 1u64).left == 0u32 && |lpir|::result_embedding_at(@bufs.program, 1u64) == 0u32);
-    require_true(|lpir|::guarantee_at(@bufs.program, 1u64) in |lpir|::ScalarGuarantee::Absent);
-    require_true(|lpir|::result_range_at(@bufs.program, 1u64) in |lpir|::EntryRange::Unrestricted);
-    require_true(|lpir|::result_upper_param_at(@bufs.program, 1u64) == 0u32 && |lpir|::deref_ensure_at(@bufs.program, 1u64).param_local == 0u32);
-    require_true(|lpir|::callback_symbol_at(@bufs.program, 1u64) == 0u32 && !|lpir|::impossible_return_at(@bufs.program, 1u64));
-    require_true(!|lpir|::residual_ensures_at(@bufs.program, 1u64) && !|lpir|::residual_requires_at(@bufs.program, 1u64));
-    require_true(!|lpir|::progress_at(@bufs.program, 1u64).may_diverge && |lpir|::machine_requirement_at(@bufs.program, 1u64) == 0u32);
-    require_true(!|lpir|::machine_result_lifetime_binder_at(@bufs.program, 1u64) && |lpir|::machine_result_lifetime_params_at(@bufs.program, 1u64) == 0u64);
-    require_true(|lpir|::machine_requirement_at(@bufs.program, 2u64) == 0u32);
+    require_true(!|lowered_program|::service_row_authored(@bufs.program.reach, 1u64) && |lowered_program|::service_row_count(@bufs.program.reach, 1u64) == 0u64);
+    require_true(!|lowered_program|::service_row_authored(@bufs.program.entries, 1u64) && |lowered_program|::service_row_count(@bufs.program.entries, 1u64) == 0u64);
+    require_true(|lowered_program|::result_binary_at(@bufs.program, 1u64).left == 0u32 && |lowered_program|::result_embedding_at(@bufs.program, 1u64) == 0u32);
+    require_true(|lowered_program|::guarantee_at(@bufs.program, 1u64) in |lowered_program|::ScalarGuarantee::Absent);
+    require_true(|lowered_program|::result_range_at(@bufs.program, 1u64) in |lowered_program|::EntryRange::Unrestricted);
+    require_true(|lowered_program|::result_upper_param_at(@bufs.program, 1u64) == 0u32 && |lowered_program|::deref_ensure_at(@bufs.program, 1u64).param_local == 0u32);
+    require_true(|lowered_program|::callback_symbol_at(@bufs.program, 1u64) == 0u32 && !|lowered_program|::impossible_return_at(@bufs.program, 1u64));
+    require_true(!|lowered_program|::residual_ensures_at(@bufs.program, 1u64) && !|lowered_program|::residual_requires_at(@bufs.program, 1u64));
+    require_true(!|lowered_program|::progress_at(@bufs.program, 1u64).may_diverge && |lowered_program|::machine_requirement_at(@bufs.program, 1u64) == 0u32);
+    require_true(!|lowered_program|::machine_result_lifetime_binder_at(@bufs.program, 1u64) && |lowered_program|::machine_result_lifetime_params_at(
+        @bufs.program,
+        1u64
+    ) == 0u64);
+    require_true(|lowered_program|::machine_requirement_at(@bufs.program, 2u64) == 0u32);
     require_true(bufs.program.result_field_identity_count == 0u64 && bufs.program.result_lower_bound_count == 0u64);
 
     // Re-growing after reset yields freshly zeroed slots.
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    |lpir|::set_record_at(@mutable bufs.program, 200u64, |lpir|::SourceRecord::Opaque);
-    require_true(|lpir|::set_machine_requirement(@mutable bufs.program, 200u64, 99u32));
-    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 1u64);
-    require_true((|lpir|::record_at(@bufs.program, 200u64) in |lpir|::SourceRecord::Absent) && |lpir|::machine_requirement_at(@bufs.program, 200u64) == 0u32);
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    |lowered_program|::set_record_at(@mutable bufs.program, 200u64, |lowered_program|::SourceRecord::Opaque);
+    require_true(|lowered_program|::set_machine_requirement(@mutable bufs.program, 200u64, 99u32));
+    |lowered_program|::init_lowered_program_for_symbols(@mutable bufs.program, 1u64);
+    require_true((|lowered_program|::record_at(@bufs.program, 200u64) in |lowered_program|::SourceRecord::Absent) && |lowered_program|::machine_requirement_at(
+        @bufs.program,
+        200u64
+    ) == 0u32);
 }
 
 public machine test_types_compatible_never_direction_twins(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let pool: @|lowered_types|::TypePool = @bufs.program.types.pool;
@@ -1080,23 +1184,23 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |lpir|::init_lowered_program(@mutable bufs.program);
-    let excluded: |lpir|::ResultExcludedVariant = |lpir|::ResultExcludedVariant { owner: 3u64, variant_symbol: 41u32 };
-    require_true(|lpir|::append_result_excluded_variant(@mutable bufs.program, excluded, 0u32));
-    mutable disj: |lpir|::ResultCaseDisjunction = |lpir|::ResultCaseDisjunction { owner: 3u64, variant_count: 2u8, .. };
+    |lowered_program|::init_lowered_program(@mutable bufs.program);
+    let excluded: |lowered_program|::ResultExcludedVariant = |lowered_program|::ResultExcludedVariant { owner: 3u64, variant_symbol: 41u32 };
+    require_true(|lowered_program|::append_result_excluded_variant(@mutable bufs.program, excluded, 0u32));
+    mutable disj: |lowered_program|::ResultCaseDisjunction = |lowered_program|::ResultCaseDisjunction { owner: 3u64, variant_count: 2u8, .. };
     disj.variants[0] = 42u32;
     disj.variants[1] = 43u32;
-    require_true(|lpir|::append_result_case_disjunction(@mutable bufs.program, disj, 0u32));
-    let guarded: |lpir|::EnsuresFieldBound = |lpir|::EnsuresFieldBound { owner: 3u64, guard_variant: 42u32, upper: true, .. };
-    require_true(|lpir|::append_ensures_field_bound(@mutable bufs.program, guarded, 0u32));
+    require_true(|lowered_program|::append_result_case_disjunction(@mutable bufs.program, disj, 0u32));
+    let guarded: |lowered_program|::EnsuresFieldBound = |lowered_program|::EnsuresFieldBound { owner: 3u64, guard_variant: 42u32, upper: true, .. };
+    require_true(|lowered_program|::append_ensures_field_bound(@mutable bufs.program, guarded, 0u32));
 
     // Positive twin: recorded rows retain exact owners, variants, and guard_variant.
-    let ex_s: @[|lpir|::ResultExcludedVariant] = |lpir|::result_excluded_variants_slice(@bufs.program);
-    let dj_s: @[|lpir|::ResultCaseDisjunction] = |lpir|::result_case_disjunctions_slice(@bufs.program);
-    let ef_s: @[|lpir|::EnsuresFieldBound] = |lpir|::ensures_field_bounds_slice(@bufs.program);
+    let ex_s: @[|lowered_program|::ResultExcludedVariant] = |lowered_program|::result_excluded_variants_slice(@bufs.program);
+    let dj_s: @[|lowered_program|::ResultCaseDisjunction] = |lowered_program|::result_case_disjunctions_slice(@bufs.program);
+    let ef_s: @[|lowered_program|::EnsuresFieldBound] = |lowered_program|::ensures_field_bounds_slice(@bufs.program);
     require_true(bufs.program.result_excluded_variant_count == 1u64);
     require_true(ex_s.length > 0u64 && ex_s[0u64].owner == 3u64 && ex_s[0u64].variant_symbol == 41u32);
     require_true(bufs.program.result_case_disjunction_count == 1u64);
@@ -1104,10 +1208,10 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
     require_true(bufs.program.ensures_field_bound_count == 1u64 && ef_s.length > 0u64 && ef_s[0u64].guard_variant == 42u32);
 
     // Reset clears counts in O(1), and appending grows dynamically past legacy MAX_RESULT_EXCLUDED_VARIANTS.
-    |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 4u64);
+    |lowered_program|::init_lowered_program_for_symbols(@mutable bufs.program, 4u64);
     require_true(bufs.program.result_excluded_variant_count == 0u64);
     require_true(bufs.program.result_case_disjunction_count == 0u64);
     require_true(bufs.program.ensures_field_bound_count == 0u64);
-    require_true(|lpir|::append_result_excluded_variant(@mutable bufs.program, excluded, 99u32));
-    require_true(bufs.program.result_excluded_variant_count == 1u64 && |lpir|::is_ok(@bufs.program));
+    require_true(|lowered_program|::append_result_excluded_variant(@mutable bufs.program, excluded, 99u32));
+    require_true(bufs.program.result_excluded_variant_count == 1u64 && |lowered_program|::is_ok(@bufs.program));
 }

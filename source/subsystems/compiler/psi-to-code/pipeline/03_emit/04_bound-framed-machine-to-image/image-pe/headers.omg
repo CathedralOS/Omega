@@ -2,7 +2,7 @@
 // directories), and 40-byte section headers.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/headers.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const DOS_HEADER_SIZE: u64 = 128u64;
@@ -151,16 +151,16 @@ machine put_u64_le(
 public machine write_dos_header(
     buffer: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match position > 18446744073709551487u64 || buffer.length < DOS_HEADER_SIZE || position > buffer.length - DOS_HEADER_SIZE {
-        true -> |cb|::WriteResult { ok: false, next_pos: position },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match position > 18446744073709551487u64 || buffer.length < DOS_HEADER_SIZE || position > buffer.length - DOS_HEADER_SIZE {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let end_pos: u64 = position + DOS_HEADER_SIZE;
-            zero_range_8(buffer, position, end_pos);
+            let end_position: u64 = position + DOS_HEADER_SIZE;
+            zero_range_8(buffer, position, end_position);
             buffer[position] = 77u8;
             buffer[position + 1u64] = 90u8;
             put_u32_le(buffer, position + 60u64, DOS_HEADER_SIZE as u32);
-            |cb|::WriteResult { ok: true, next_pos: end_pos }
+            |codec_bytes|::WriteResult { ok: true, next_pos: end_position }
         }
     };
     outcome
@@ -171,15 +171,15 @@ public machine write_pe_headers(
     buffer: @mutable [u8],
     position: u64,
     input: PeHeaderInput
-) -> |cb|::WriteResult {
+) -> |codec_bytes|::WriteResult {
     let total: u64 = 264u64;
     let valid_isa: bool8 = input.isa == PE_ISA_X86_64 || input.isa == PE_ISA_AARCH64;
-    let outcome: |cb|::WriteResult = match !valid_isa || position > 18446744073709551351u64 || buffer.length < total || position > buffer.length - total {
-        true -> |cb|::WriteResult { ok: false, next_pos: position },
+    let outcome: |codec_bytes|::WriteResult = match !valid_isa || position > 18446744073709551351u64 || buffer.length < total || position > buffer.length - total {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let end_pos: u64 = position + total;
-            zero_range_8(buffer, position, end_pos);
-            write_fields(buffer, position, input, end_pos)
+            let end_position: u64 = position + total;
+            zero_range_8(buffer, position, end_position);
+            write_fields(buffer, position, input, end_position)
         }
     };
     outcome
@@ -188,8 +188,8 @@ public machine write_pe_headers(
         buffer: @mutable [u8],
         position: u64,
         input: PeHeaderInput,
-        end_pos: u64
-    ) -> |cb|::WriteResult
+        end_position: u64
+    ) -> |codec_bytes|::WriteResult
         requires position <= 18446744073709551351u64 && buffer.length >= 264u64 && position <= buffer.length - 264u64
     {
         buffer[position] = 80u8;
@@ -232,7 +232,7 @@ public machine write_pe_headers(
         put_u32_le(buffer, dd + 44u64, input.reloc_directory_size);
         put_u32_le(buffer, dd + 96u64, input.iat_rva);
         put_u32_le(buffer, dd + 100u64, input.iat_size);
-        |cb|::WriteResult { ok: true, next_pos: end_pos }
+        |codec_bytes|::WriteResult { ok: true, next_pos: end_position }
     }
 }
 
@@ -246,13 +246,13 @@ public machine write_section_header(
     raw_size: u32,
     raw_pointer: u32,
     characteristics: u32
-) -> |cb|::WriteResult {
-    let outcome: |cb|::WriteResult = match position > 18446744073709551575u64 || buffer.length < SECTION_HEADER_SIZE || position > buffer.length - SECTION_HEADER_SIZE {
-        true -> |cb|::WriteResult { ok: false, next_pos: position },
+) -> |codec_bytes|::WriteResult {
+    let outcome: |codec_bytes|::WriteResult = match position > 18446744073709551575u64 || buffer.length < SECTION_HEADER_SIZE || position > buffer.length - SECTION_HEADER_SIZE {
+        true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let end_pos: u64 = position + SECTION_HEADER_SIZE;
-            zero_range_8(buffer, position, end_pos);
-            write_sec_fields(buffer, position, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, end_pos)
+            let end_position: u64 = position + SECTION_HEADER_SIZE;
+            zero_range_8(buffer, position, end_position);
+            write_sec_fields(buffer, position, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, end_position)
         }
     };
     outcome
@@ -266,37 +266,37 @@ public machine write_section_header(
         raw_size: u32,
         raw_pointer: u32,
         characteristics: u32,
-        end_pos: u64
-    ) -> |cb|::WriteResult
+        end_position: u64
+    ) -> |codec_bytes|::WriteResult
         requires position <= 18446744073709551575u64 && buffer.length >= SECTION_HEADER_SIZE && position <= buffer.length - SECTION_HEADER_SIZE
     {
-        let copy_len: u64 = match name.length < 8u64 {
+        let copy_length: u64 = match name.length < 8u64 {
             true -> name.length,
             false -> 8u64
         };
-        copy_prefix(buffer, position, name, 0u64, copy_len);
+        copy_prefix(buffer, position, name, 0u64, copy_length);
         put_u32_le(buffer, position + 8u64, virtual_size);
         put_u32_le(buffer, position + 12u64, virtual_address);
         put_u32_le(buffer, position + 16u64, raw_size);
         put_u32_le(buffer, position + 20u64, raw_pointer);
         put_u32_le(buffer, position + 36u64, characteristics);
-        |cb|::WriteResult { ok: true, next_pos: end_pos }
+        |codec_bytes|::WriteResult { ok: true, next_pos: end_position }
     }
 
     machine copy_prefix(
         buffer: @mutable [u8],
-        dst_pos: u64,
+        destination_position: u64,
         name: @[u8],
         byte_index: u64,
         byte_length: u64
     )
-        requires byte_index <= byte_length && byte_length <= name.length && dst_pos <= buffer.length
+        requires byte_index <= byte_length && byte_length <= name.length && destination_position <= buffer.length
         terminates by byte_length - byte_index
     {
-        match byte_index < byte_length && dst_pos < buffer.length {
+        match byte_index < byte_length && destination_position < buffer.length {
             true -> {
-                buffer[dst_pos] = name[byte_index];
-                copy_prefix(buffer, dst_pos + 1u64, name, byte_index + 1u64, byte_length)
+                buffer[destination_position] = name[byte_index];
+                copy_prefix(buffer, destination_position + 1u64, name, byte_index + 1u64, byte_length)
             },
             false -> {}
         };

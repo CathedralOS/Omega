@@ -9,7 +9,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/sections/structure/machine_body/leaf_primitives.omg as mb_leaf;
 use codecs/sections/structure/machine_body/content_and_cleanup.omg as mb_clean;
 use codecs/sections/structure/machine_body/terminators_and_exit.omg as mb_term;
-use codecs/sections/structure/machine_body/operation_kinds.omg as mb_ops;
+use codecs/sections/structure/machine_body/operation_kinds.omg;
 use codecs/sections/structure/machine_body_catalog.omg as cat_root;
 
 // ============================================================================
@@ -450,12 +450,12 @@ machine rank_type(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> |places|::ReadScalarTypeResult {
-    let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-    let outcome: |places|::ReadScalarTypeResult = match ty.status != |codec|::CODEC_OK {
-        true -> ty,
+    let integer_type_read: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
+    let outcome: |places|::ReadScalarTypeResult = match integer_type_read.status != |codec|::CODEC_OK {
+        true -> integer_type_read,
         false -> |places|::ReadScalarTypeResult {
                 status: |wire|::read_id(reader, bytes).status,
-                value: ty.value
+                value: integer_type_read.value
             }
     };
     outcome
@@ -976,21 +976,21 @@ machine decode_block_contents(
     block_id: u64,
     is_entry: bool8
 ) -> u8 {
-    let params_status: u8 = read_values(reader, bytes, sites, values);
-    let erased_scalars_status: u8 = match params_status == |codec|::CODEC_OK {
+    let parameters_status: u8 = read_values(reader, bytes, sites, values);
+    let erased_scalars_status: u8 = match parameters_status == |codec|::CODEC_OK {
         true -> skip_value_declarations(reader, bytes),
-        false -> params_status
+        false -> parameters_status
     };
     let erased_proofs_status: u8 = match erased_scalars_status == |codec|::CODEC_OK {
         true -> skip_proof_formals(reader, bytes),
         false -> erased_scalars_status
     };
-    let structural_params_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
+    let structural_parameters_status: u8 = match erased_proofs_status == |codec|::CODEC_OK {
         true -> decode_block_parameters(reader, bytes, keys, sites, is_entry),
         false -> erased_proofs_status
     };
-    let outcome: u8 = match structural_params_status != |codec|::CODEC_OK {
-        true -> structural_params_status,
+    let outcome: u8 = match structural_parameters_status != |codec|::CODEC_OK {
+        true -> structural_parameters_status,
         false -> {
             let operation_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
             match {
@@ -1313,7 +1313,7 @@ machine decode_single_operation(
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
         true ->
-            |mb_ops|::decode_operation_kind(
+            |operation_kinds|::decode_operation_kind(
                 reader,
                 bytes,
                 selected,

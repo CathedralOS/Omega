@@ -84,9 +84,9 @@ impl IdentityGraph {
             neighbors.resize(cursor, (0usize, first_edge));
             let mut write_cursors = neighbor_offsets[..term_count].to_vec();
             for (from, to, edge) in resolved_edges {
-                let dst_from = write_cursors[from];
-                neighbors[dst_from] = (to, edge);
-                write_cursors[from] = dst_from + 1;
+                let destination_from = write_cursors[from];
+                neighbors[destination_from] = (to, edge);
+                write_cursors[from] = destination_from + 1;
                 let dst_to = write_cursors[to];
                 neighbors[dst_to] = (from, edge);
                 write_cursors[to] = dst_to + 1;
@@ -730,8 +730,8 @@ impl Denotation {
                 } else {
                     let shifted_l = shift(&mut self.arena, pow_s, 0, 2);
                     let v1 = self.var(1);
-                    let rhs = self.app(pow2_head, v1);
-                    let body = self.id(int, shifted_l, rhs);
+                    let right_operand = self.app(pow2_head, v1);
+                    let body = self.id(int, shifted_l, right_operand);
                     let base = self.refl(int, pow_s);
                     self.id_elim(int, s_c, m_c, eq_c, base, body)
                 };
@@ -934,15 +934,15 @@ impl Denotation {
 
     fn closed_atomic_inhabitant(
         &mut self,
-        cur: TermHandle,
+        current_term_handle: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        if let Some((ty, left_term, right_term)) = self.identity_parts(cur) {
+        if let Some((ty, left_term, right_term)) = self.identity_parts(current_term_handle) {
             return Ok(self
                 .arena
                 .structurally_equal(left_term, right_term)
                 .then(|| self.refl(ty, left_term)));
         }
-        let Some(rel) = self.integer_relation(cur) else {
+        let Some(rel) = self.integer_relation(current_term_handle) else {
             return Ok(None);
         };
         let (strict, left_term, right_term) = match rel {

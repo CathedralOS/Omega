@@ -28,14 +28,14 @@ pub(crate) fn encode_fence(kind: MemoryFenceKind) -> Option<Vec<u8>> {
     Some((0xd503_30bf_u32 | (option << 8)).to_le_bytes().to_vec())
 }
 
-pub(crate) fn encode(operation: RegisterOperation, regs: &[u8]) -> Result<Vec<u8>, Error> {
-    let [operand] = regs else {
+pub(crate) fn encode(operation: RegisterOperation, registers: &[u8]) -> Result<Vec<u8>, Error> {
+    let [operand] = registers else {
         return Err(Error::OperandCountMismatch);
     };
     if *operand > 30 || !operation.is_admitted() {
         return Err(Error::AlternativeMismatch);
     }
-    let (base, reg) = match operation {
+    let (base, register) = match operation {
         RegisterOperation::SystemRead(system_register) => (0xd520_0000_u32, system_register),
         RegisterOperation::SystemWrite(system_register) => (0xd500_0000_u32, system_register),
         RegisterOperation::CpuPause
@@ -66,7 +66,7 @@ pub(crate) fn encode(operation: RegisterOperation, regs: &[u8]) -> Result<Vec<u8
     };
     let sel = SYSREG_TABLE
         .iter()
-        .find(|(system_register, _)| *system_register == reg)
+        .find(|(system_register, _)| *system_register == register)
         .map(|(_, encoding)| *encoding)
         .ok_or(Error::AlternativeMismatch)?;
     Ok((base | (u32::from(sel) << 5) | u32::from(*operand))

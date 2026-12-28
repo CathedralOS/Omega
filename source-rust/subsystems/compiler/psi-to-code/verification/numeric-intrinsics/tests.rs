@@ -182,7 +182,7 @@ fn const_catalog_realization_covers_conversions_and_rejects_non_catalog_widths()
         None,
     );
     assert_eq!(
-        CONVERT.map(|r| (r.operation, r.format)),
+        CONVERT.map(|intrinsic| (intrinsic.operation, intrinsic.format)),
         Some((Arithmetic::ConvertFormat, IeeeFloatFormat::Binary64))
     );
 
@@ -195,7 +195,7 @@ fn const_catalog_realization_covers_conversions_and_rejects_non_catalog_widths()
         None,
     );
     assert_eq!(
-        trunc.map(|r| (r.operation, r.format)),
+        trunc.map(|intrinsic| (intrinsic.operation, intrinsic.format)),
         Some((
             Arithmetic::TruncateToInteger {
                 target: Carrier::U16,

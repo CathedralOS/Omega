@@ -199,7 +199,7 @@ public machine classify_memory_access_op(
     iv_body: u64,
     resolved_root_home: u64
 ) -> MemoryAccessOutcome {
-    let idx_kind: u8 = match operation.mem_index_val == iv_body || operation.mem_index_val == iv_header {
+    let index_kind: u8 = match operation.mem_index_val == iv_body || operation.mem_index_val == iv_header {
         true -> INDEX_KIND_IV,
         false -> INDEX_KIND_OTHER
     };
@@ -215,7 +215,7 @@ public machine classify_memory_access_op(
                 true -> MemoryAccessOutcome {
                         status: MEM_ACCESS_OK,
                         root_home: resolved_root_home,
-                        index_kind: idx_kind,
+                        index_kind: index_kind,
                         access_kind: ACCESS_KIND_READ
                     }
             },
@@ -230,7 +230,7 @@ public machine classify_memory_access_op(
                 true -> MemoryAccessOutcome {
                         status: MEM_ACCESS_OK,
                         root_home: resolved_root_home,
-                        index_kind: idx_kind,
+                        index_kind: index_kind,
                         access_kind: ACCESS_KIND_WRITE
                     }
             },
@@ -245,7 +245,7 @@ public machine classify_memory_access_op(
                 true -> MemoryAccessOutcome {
                         status: MEM_ACCESS_OK,
                         root_home: resolved_root_home,
-                        index_kind: idx_kind,
+                        index_kind: index_kind,
                         access_kind: ACCESS_KIND_READ
                     }
             },
@@ -260,7 +260,7 @@ public machine classify_memory_access_op(
                 true -> MemoryAccessOutcome {
                         status: MEM_ACCESS_OK,
                         root_home: resolved_root_home,
-                        index_kind: idx_kind,
+                        index_kind: index_kind,
                         access_kind: ACCESS_KIND_WRITE
                     }
             },
@@ -275,7 +275,7 @@ public machine classify_memory_access_op(
                 true -> MemoryAccessOutcome {
                         status: MEM_ACCESS_OK,
                         root_home: resolved_root_home,
-                        index_kind: idx_kind,
+                        index_kind: index_kind,
                         access_kind: ACCESS_KIND_READ
                     }
             },
@@ -290,7 +290,7 @@ public machine classify_memory_access_op(
                 true -> MemoryAccessOutcome {
                         status: MEM_ACCESS_OK,
                         root_home: resolved_root_home,
-                        index_kind: idx_kind,
+                        index_kind: index_kind,
                         access_kind: ACCESS_KIND_WRITE
                     }
             },
@@ -351,7 +351,7 @@ public machine loop2_flags_have_dependence_conflict(
 machine lookup_binding(
     pairs: @[BindingPair],
     index: u64,
-    param_id: u64
+    parameter_id: u64
 ) -> u64
     requires index <= pairs.length
     terminates by pairs.length - index
@@ -359,9 +359,9 @@ machine lookup_binding(
     let outcome: u64 = match index < pairs.length {
         false -> NO_VAL_ID,
         true ->
-            match pairs[index].param_id == param_id {
+            match pairs[index].param_id == parameter_id {
                 true -> pairs[index].arg_id,
-                false -> lookup_binding(pairs, index + 1u64, param_id)
+                false -> lookup_binding(pairs, index + 1u64, parameter_id)
             }
     };
     outcome
@@ -370,7 +370,7 @@ machine lookup_binding(
 machine find_param_bound_to_arg(
     pairs: @[BindingPair],
     index: u64,
-    arg_id: u64
+    argument_id: u64
 ) -> u64
     requires index <= pairs.length
     terminates by pairs.length - index
@@ -378,9 +378,9 @@ machine find_param_bound_to_arg(
     let outcome: u64 = match index < pairs.length {
         false -> NO_VAL_ID,
         true ->
-            match pairs[index].arg_id == arg_id {
+            match pairs[index].arg_id == argument_id {
                 true -> pairs[index].param_id,
-                false -> find_param_bound_to_arg(pairs, index + 1u64, arg_id)
+                false -> find_param_bound_to_arg(pairs, index + 1u64, argument_id)
             }
     };
     outcome
@@ -530,7 +530,7 @@ data ConstHit [copy] {
 machine find_int_const(
     consts: @[IntConstRow],
     index: u64,
-    val_id: u64
+    value_id: u64
 ) -> ConstHit
     requires index <= consts.length
     terminates by consts.length - index
@@ -538,13 +538,13 @@ machine find_int_const(
     let outcome: ConstHit = match index < consts.length {
         false -> ConstHit { found: false, is_signed: false, bits: 0u64 },
         true ->
-            match consts[index].val_id == val_id {
+            match consts[index].val_id == value_id {
                 true -> ConstHit {
                         found: true,
                         is_signed: consts[index].is_signed,
                         bits: consts[index].bits
                     },
-                false -> find_int_const(consts, index + 1u64, val_id)
+                false -> find_int_const(consts, index + 1u64, value_id)
             }
     };
     outcome
@@ -552,24 +552,24 @@ machine find_int_const(
 
 machine is_zero_const(
     consts: @[IntConstRow],
-    val_id: u64
+    value_id: u64
 ) -> bool8 {
-    let handle: ConstHit = find_int_const(consts, 0u64, val_id);
+    let handle: ConstHit = find_int_const(consts, 0u64, value_id);
     handle.found && handle.bits == 0u64
 }
 
 machine is_one_const(
     consts: @[IntConstRow],
-    val_id: u64
+    value_id: u64
 ) -> bool8 {
-    let handle: ConstHit = find_int_const(consts, 0u64, val_id);
+    let handle: ConstHit = find_int_const(consts, 0u64, value_id);
     handle.found && handle.bits == 1u64
 }
 
 machine find_length_source(
     sources: @[LengthSourceRow],
     index: u64,
-    val_id: u64
+    value_id: u64
 ) -> u64
     requires index <= sources.length
     terminates by sources.length - index
@@ -577,9 +577,9 @@ machine find_length_source(
     let outcome: u64 = match index < sources.length {
         false -> NO_VAL_ID,
         true ->
-            match sources[index].val_id == val_id {
+            match sources[index].val_id == value_id {
                 true -> sources[index].home_id,
-                false -> find_length_source(sources, index + 1u64, val_id)
+                false -> find_length_source(sources, index + 1u64, value_id)
             }
     };
     outcome
@@ -637,17 +637,17 @@ data HeaderScanResult [copy] {
 }
 
 machine scan_header_ops(
-    ops: @[LoopOpRow],
+    operations: @[LoopOpRow],
     index: u64,
-    cond_val: u64,
+    condition_value: u64,
     found: bool8,
     iv_h: u64,
     bound: u64
 ) -> HeaderScanResult
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: HeaderScanResult = match index < ops.length {
+    let outcome: HeaderScanResult = match index < operations.length {
         false -> HeaderScanResult {
                 all_pure: true,
                 found_cond: found,
@@ -655,7 +655,7 @@ machine scan_header_ops(
                 bound: bound
             },
         true -> {
-            let operation: LoopOpRow = ops[index];
+            let operation: LoopOpRow = operations[index];
             match !is_pure_header_op_kind(operation.kind) {
                 true -> HeaderScanResult {
                         all_pure: false,
@@ -664,9 +664,9 @@ machine scan_header_ops(
                         bound: NO_VAL_ID
                     },
                 false ->
-                    match operation.kind == OP_INTEGER_LESS_THAN && operation.result_val == cond_val {
-                        true -> scan_header_ops(ops, index + 1u64, cond_val, true, operation.left_val, operation.right_val),
-                        false -> scan_header_ops(ops, index + 1u64, cond_val, found, iv_h, bound)
+                    match operation.kind == OP_INTEGER_LESS_THAN && operation.result_val == condition_value {
+                        true -> scan_header_ops(operations, index + 1u64, condition_value, true, operation.left_val, operation.right_val),
+                        false -> scan_header_ops(operations, index + 1u64, condition_value, found, iv_h, bound)
                     }
             }
         }
@@ -681,30 +681,30 @@ data ParamFindResult [copy] {
 }
 
 machine find_scalar_param(
-    params: @[ScalarParamRow],
+    parameters: @[ScalarParamRow],
     index: u64,
-    val_id: u64
+    value_id: u64
 ) -> ParamFindResult
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: ParamFindResult = match index < params.length {
+    let outcome: ParamFindResult = match index < parameters.length {
         false -> ParamFindResult { found: false, is_integer: false, iv_type: 0u32 },
         true ->
-            match params[index].val_id == val_id {
+            match parameters[index].val_id == value_id {
                 true -> ParamFindResult {
                         found: true,
-                        is_integer: params[index].is_integer,
-                        iv_type: params[index].iv_type
+                        is_integer: parameters[index].is_integer,
+                        iv_type: parameters[index].iv_type
                     },
-                false -> find_scalar_param(params, index + 1u64, val_id)
+                false -> find_scalar_param(parameters, index + 1u64, value_id)
             }
     };
     outcome
 }
 
 machine find_iv_increment_op(
-    body_ops: @[LoopOpRow],
+    body_operations: @[LoopOpRow],
     index: u64,
     iv_next: u64,
     iv_type: u32,
@@ -712,13 +712,13 @@ machine find_iv_increment_op(
     iv_body: u64,
     consts: @[IntConstRow]
 ) -> bool8
-    requires index <= body_ops.length
-    terminates by body_ops.length - index
+    requires index <= body_operations.length
+    terminates by body_operations.length - index
 {
-    let outcome: bool8 = match index < body_ops.length {
+    let outcome: bool8 = match index < body_operations.length {
         false -> false,
         true -> {
-            let operation: LoopOpRow = body_ops[index];
+            let operation: LoopOpRow = body_operations[index];
             let left_is_iv: bool8 = operation.left_val == iv_body || operation.left_val == iv_header;
             let right_is_iv: bool8 = operation.right_val == iv_body || operation.right_val == iv_header;
             let matches_inc: bool8 = operation.kind == OP_INTEGER_ARITHMETIC && operation.arith_op == ARITH_OP_ADD && operation.result_val == iv_next
@@ -728,7 +728,7 @@ machine find_iv_increment_op(
             )));
             match matches_inc {
                 true -> true,
-                false -> find_iv_increment_op(body_ops, index + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
+                false -> find_iv_increment_op(body_operations, index + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
             }
         }
     };
@@ -736,34 +736,34 @@ machine find_iv_increment_op(
 }
 
 machine check_scalar_params_invariant(
-    params: @[ScalarParamRow],
+    parameters: @[ScalarParamRow],
     index: u64,
     iv_header: u64,
     back_b: @[BindingPair],
     body_b: @[BindingPair]
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index < params.length {
+    let outcome: bool8 = match index < parameters.length {
         false -> true,
         true -> {
-            let pv: u64 = params[index].val_id;
+            let pv: u64 = parameters[index].val_id;
             match pv == iv_header {
-                true -> check_scalar_params_invariant(params, index + 1u64, iv_header, back_b, body_b),
+                true -> check_scalar_params_invariant(parameters, index + 1u64, iv_header, back_b, body_b),
                 false -> {
-                    let back_arg: u64 = lookup_binding(back_b, 0u64, pv);
-                    match back_arg == NO_VAL_ID {
+                    let back_argument: u64 = lookup_binding(back_b, 0u64, pv);
+                    match back_argument == NO_VAL_ID {
                         true -> false,
                         false -> {
-                            let body_arg: u64 = lookup_binding(body_b, 0u64, back_arg);
-                            let resolved: u64 = match body_arg != NO_VAL_ID {
-                                true -> body_arg,
-                                false -> back_arg
+                            let body_argument: u64 = lookup_binding(body_b, 0u64, back_argument);
+                            let resolved: u64 = match body_argument != NO_VAL_ID {
+                                true -> body_argument,
+                                false -> back_argument
                             };
                             match resolved == pv {
                                 false -> false,
-                                true -> check_scalar_params_invariant(params, index + 1u64, iv_header, back_b, body_b)
+                                true -> check_scalar_params_invariant(parameters, index + 1u64, iv_header, back_b, body_b)
                             }
                         }
                     }
@@ -775,30 +775,30 @@ machine check_scalar_params_invariant(
 }
 
 machine check_home_params_invariant(
-    home_params: @[u64],
+    home_parameters: @[u64],
     index: u64,
     back_h: @[BindingPair],
     body_h: @[BindingPair]
 ) -> bool8
-    requires index <= home_params.length
-    terminates by home_params.length - index
+    requires index <= home_parameters.length
+    terminates by home_parameters.length - index
 {
-    let outcome: bool8 = match index < home_params.length {
+    let outcome: bool8 = match index < home_parameters.length {
         false -> true,
         true -> {
-            let hp: u64 = home_params[index];
-            let back_arg: u64 = lookup_binding(back_h, 0u64, hp);
-            match back_arg == NO_VAL_ID {
+            let hp: u64 = home_parameters[index];
+            let back_argument: u64 = lookup_binding(back_h, 0u64, hp);
+            match back_argument == NO_VAL_ID {
                 true -> false,
                 false -> {
-                    let body_arg: u64 = lookup_binding(body_h, 0u64, back_arg);
-                    let resolved: u64 = match body_arg != NO_VAL_ID {
-                        true -> body_arg,
-                        false -> back_arg
+                    let body_argument: u64 = lookup_binding(body_h, 0u64, back_argument);
+                    let resolved: u64 = match body_argument != NO_VAL_ID {
+                        true -> body_argument,
+                        false -> back_argument
                     };
                     match resolved == hp {
                         false -> false,
-                        true -> check_home_params_invariant(home_params, index + 1u64, back_h, body_h)
+                        true -> check_home_params_invariant(home_parameters, index + 1u64, back_h, body_h)
                     }
                 }
             }
@@ -858,14 +858,14 @@ public machine recognize_counted_loop(
                         true -> unrecognized_loop(),
                         false -> {
                             let iv_p: ParamFindResult = find_scalar_param(header_params, 0u64, scan.iv_header);
-                            let init_val: u64 = lookup_binding(entry_scalar_b, 0u64, scan.iv_header);
+                            let init_value: u64 = lookup_binding(entry_scalar_b, 0u64, scan.iv_header);
                             let iv_next: u64 = lookup_binding(back_scalar_b, 0u64, scan.iv_header);
-                            match !iv_p.found || !iv_p.is_integer || init_val == NO_VAL_ID || !is_zero_const(consts, init_val) || iv_next == NO_VAL_ID {
+                            match !iv_p.found || !iv_p.is_integer || init_value == NO_VAL_ID || !is_zero_const(consts, init_value) || iv_next == NO_VAL_ID {
                                 true -> unrecognized_loop(),
                                 false -> {
-                                    let body_iv_param: u64 = find_param_bound_to_arg(body_scalar_b, 0u64, scan.iv_header);
-                                    let iv_body: u64 = match body_iv_param != NO_VAL_ID {
-                                        true -> body_iv_param,
+                                    let body_iv_parameter: u64 = find_param_bound_to_arg(body_scalar_b, 0u64, scan.iv_header);
+                                    let iv_body: u64 = match body_iv_parameter != NO_VAL_ID {
+                                        true -> body_iv_parameter,
                                         false -> scan.iv_header
                                     };
                                     match !find_iv_increment_op(body_ops, 0u64, iv_next, iv_p.iv_type, scan.iv_header, iv_body, consts) {
@@ -944,19 +944,19 @@ machine any_claim_eliminated(
 }
 
 machine lookup_def_block(
-    defs: @[ValueDefBlockRow],
+    definitions: @[ValueDefBlockRow],
     index: u64,
-    val_id: u64
+    value_id: u64
 ) -> u64
-    requires index <= defs.length
-    terminates by defs.length - index
+    requires index <= definitions.length
+    terminates by definitions.length - index
 {
-    let outcome: u64 = match index < defs.length {
+    let outcome: u64 = match index < definitions.length {
         false -> NO_BLOCK_ID,
         true ->
-            match defs[index].val_id == val_id {
-                true -> defs[index].block_id,
-                false -> lookup_def_block(defs, index + 1u64, val_id)
+            match definitions[index].val_id == value_id {
+                true -> definitions[index].block_id,
+                false -> lookup_def_block(definitions, index + 1u64, value_id)
             }
     };
     outcome
@@ -1013,9 +1013,9 @@ machine scan_dup_home_inner(
 
 machine op_uses_val(
     operation: LoopOpRow,
-    val_id: u64
+    value_id: u64
 ) -> bool8 {
-    val_id != NO_VAL_ID && (operation.left_val == val_id || operation.right_val == val_id || operation.mem_index_val == val_id || operation.mem_written_val == val_id)
+    value_id != NO_VAL_ID && (operation.left_val == value_id || operation.right_val == value_id || operation.mem_index_val == value_id || operation.mem_written_val == value_id)
 }
 
 machine op_uses_any_in(
@@ -1040,30 +1040,30 @@ machine op_uses_any_in(
 }
 
 machine check_bridge_hoist_ops(
-    bridge_ops: @[LoopOpRow],
+    bridge_operations: @[LoopOpRow],
     index: u64,
     l1: CountedLoopSummary,
     bridge_scalar_b: @[BindingPair],
     l1_entry_scalar_b: @[BindingPair],
-    defs: @[ValueDefBlockRow]
+    definitions: @[ValueDefBlockRow]
 ) -> bool8
-    requires index <= bridge_ops.length
-    terminates by bridge_ops.length - index
+    requires index <= bridge_operations.length
+    terminates by bridge_operations.length - index
 {
-    let outcome: bool8 = match index < bridge_ops.length {
+    let outcome: bool8 = match index < bridge_operations.length {
         false -> true,
         true -> {
-            let operation: LoopOpRow = bridge_ops[index];
+            let operation: LoopOpRow = bridge_operations[index];
             match !is_pure_header_op_kind(operation.kind) {
                 true -> false,
                 false -> {
                     let bad_direct: bool8 = op_uses_val(operation, l1.iv_header) || op_uses_val(operation, l1.iv_body) || op_uses_val(operation, l1.iv_next)
                         || op_uses_val(operation, l1.cond);
-                    let ok_left: bool8 = bridge_operand_hoistable(operation.left_val, l1, bridge_scalar_b, l1_entry_scalar_b, defs);
-                    let ok_right: bool8 = bridge_operand_hoistable(operation.right_val, l1, bridge_scalar_b, l1_entry_scalar_b, defs);
+                    let ok_left: bool8 = bridge_operand_hoistable(operation.left_val, l1, bridge_scalar_b, l1_entry_scalar_b, definitions);
+                    let ok_right: bool8 = bridge_operand_hoistable(operation.right_val, l1, bridge_scalar_b, l1_entry_scalar_b, definitions);
                     match !bad_direct && ok_left && ok_right {
                         false -> false,
-                        true -> check_bridge_hoist_ops(bridge_ops, index + 1u64, l1, bridge_scalar_b, l1_entry_scalar_b, defs)
+                        true -> check_bridge_hoist_ops(bridge_operations, index + 1u64, l1, bridge_scalar_b, l1_entry_scalar_b, definitions)
                     }
                 }
             }
@@ -1077,7 +1077,7 @@ machine bridge_operand_hoistable(
     l1: CountedLoopSummary,
     bridge_scalar_b: @[BindingPair],
     l1_entry_scalar_b: @[BindingPair],
-    defs: @[ValueDefBlockRow]
+    definitions: @[ValueDefBlockRow]
 ) -> bool8 {
     let outcome: bool8 = match value == NO_VAL_ID {
         true -> true,
@@ -1086,20 +1086,20 @@ machine bridge_operand_hoistable(
             match bp_mapped != NO_VAL_ID {
                 true -> {
                     let h1_pre: u64 = lookup_binding(l1_entry_scalar_b, 0u64, bp_mapped);
-                    let pre_val: u64 = match h1_pre != NO_VAL_ID {
+                    let pre_value: u64 = match h1_pre != NO_VAL_ID {
                         true -> h1_pre,
                         false -> bp_mapped
                     };
-                    let def_blk: u64 = lookup_def_block(defs, 0u64, pre_val);
-                    def_blk != l1.header && def_blk != l1.body
+                    let definition_block: u64 = lookup_def_block(definitions, 0u64, pre_value);
+                    definition_block != l1.header && definition_block != l1.body
                 },
                 false -> {
                     let h1_mapped: u64 = lookup_binding(l1_entry_scalar_b, 0u64, value);
                     match h1_mapped != NO_VAL_ID && value != l1.iv_header {
                         true -> true,
                         false -> {
-                            let def_blk: u64 = lookup_def_block(defs, 0u64, value);
-                            def_blk != l1.header && def_blk != l1.body
+                            let definition_block: u64 = lookup_def_block(definitions, 0u64, value);
+                            definition_block != l1.header && definition_block != l1.body
                         }
                     }
                 }
@@ -1115,32 +1115,32 @@ data ProducerDepsResult [copy] {
 }
 
 machine collect_producer_deps(
-    h1_ops: @[LoopOpRow],
+    h1_operations: @[LoopOpRow],
     index: u64,
-    deps_buf: @mutable [u64],
-    deps_len: u64
+    deps_buffer: @mutable [u64],
+    deps_length: u64
 ) -> ProducerDepsResult
-    requires index <= h1_ops.length
-    requires deps_len <= deps_buf.length
-    ensures result.len <= deps_buf.length
-    terminates by h1_ops.length - index
+    requires index <= h1_operations.length
+    requires deps_length <= deps_buffer.length
+    ensures result.len <= deps_buffer.length
+    terminates by h1_operations.length - index
 {
-    let outcome: ProducerDepsResult = match index < h1_ops.length {
-        false -> ProducerDepsResult { len: deps_len, overflowed: false },
+    let outcome: ProducerDepsResult = match index < h1_operations.length {
+        false -> ProducerDepsResult { len: deps_length, overflowed: false },
         true -> {
-            let operation: LoopOpRow = h1_ops[index];
-            match op_uses_any_in(operation, @deps_buf[..], deps_len, 0u64) {
-                false -> collect_producer_deps(h1_ops, index + 1u64, deps_buf, deps_len),
+            let operation: LoopOpRow = h1_operations[index];
+            match op_uses_any_in(operation, @deps_buffer[..], deps_length, 0u64) {
+                false -> collect_producer_deps(h1_operations, index + 1u64, deps_buffer, deps_length),
                 true ->
                     match operation.result_val != NO_VAL_ID {
-                        false -> collect_producer_deps(h1_ops, index + 1u64, deps_buf, deps_len),
+                        false -> collect_producer_deps(h1_operations, index + 1u64, deps_buffer, deps_length),
                         true ->
-                            match deps_len < deps_buf.length {
+                            match deps_length < deps_buffer.length {
                                 true -> {
-                                    deps_buf[deps_len] = operation.result_val;
-                                    collect_producer_deps(h1_ops, index + 1u64, deps_buf, deps_len + 1u64)
+                                    deps_buffer[deps_length] = operation.result_val;
+                                    collect_producer_deps(h1_operations, index + 1u64, deps_buffer, deps_length + 1u64)
                                 },
-                                false -> ProducerDepsResult { len: deps_len, overflowed: true }
+                                false -> ProducerDepsResult { len: deps_length, overflowed: true }
                             }
                     }
             }
@@ -1206,7 +1206,7 @@ data B1ScanResult [copy] {
 }
 
 machine scan_b1_ops(
-    b1_ops: @[LoopOpRow],
+    b1_operations: @[LoopOpRow],
     index: u64,
     l1: CountedLoopSummary,
     l2_body_h: @[BindingPair],
@@ -1215,61 +1215,61 @@ machine scan_b1_ops(
     l1_body_h: @[BindingPair],
     l1_entry_h: @[BindingPair],
     table: @mutable [HomeFlagRow],
-    table_len: u64
+    table_length: u64
 ) -> B1ScanResult
-    requires index <= b1_ops.length
-    requires table_len <= table.length
+    requires index <= b1_operations.length
+    requires table_length <= table.length
     ensures result.table_len <= table.length
-    terminates by b1_ops.length - index
+    terminates by b1_operations.length - index
 {
-    let outcome: B1ScanResult = match index < b1_ops.length {
-        false -> B1ScanResult { ok: true, table_len: table_len },
+    let outcome: B1ScanResult = match index < b1_operations.length {
+        false -> B1ScanResult { ok: true, table_len: table_length },
         true -> {
-            let operation: LoopOpRow = b1_ops[index];
+            let operation: LoopOpRow = b1_operations[index];
             match !is_allowed_body_op(operation) {
-                true -> B1ScanResult { ok: false, table_len: table_len },
+                true -> B1ScanResult { ok: false, table_len: table_length },
                 false -> {
                     let root_h: u64 = resolve_home_root(operation.mem_home, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h);
                     let ma: MemoryAccessOutcome = classify_memory_access_op(operation, l1.iv_header, l1.iv_body, root_h);
                     match {
-                        ma.status == MEM_ACCESS_DISALLOWED -> B1ScanResult { ok: false, table_len: table_len },
+                        ma.status == MEM_ACCESS_DISALLOWED -> B1ScanResult { ok: false, table_len: table_length },
                         ma.status == MEM_ACCESS_NONE ->
-                            scan_b1_ops(b1_ops, index + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_len),
+                            scan_b1_ops(b1_operations, index + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_length),
                         _ -> {
                             let bits: u8 = loop1_access_flag_bits(ma.index_kind, ma.access_kind);
-                            let slot: u64 = find_home_flag_slot(@table[..], table_len, 0u64, ma.root_home);
+                            let slot: u64 = find_home_flag_slot(@table[..], table_length, 0u64, ma.root_home);
                             let is_iv_write: bool8 = ma.access_kind == ACCESS_KIND_WRITE && ma.index_kind == INDEX_KIND_IV && operation.mem_written_val != NO_VAL_ID;
                             let is_other_write: bool8 = ma.access_kind == ACCESS_KIND_WRITE && !is_iv_write;
                             match slot != NO_VAL_ID {
                                 true -> {
-                                    let prev: HomeFlagRow = table[slot];
+                                    let previous: HomeFlagRow = table[slot];
                                     let next_has: bool8 = match {
                                         is_iv_write -> true,
                                         is_other_write -> false,
-                                        _ -> prev.has_iv_write
+                                        _ -> previous.has_iv_write
                                     };
-                                    let next_val: u64 = match is_iv_write {
+                                    let next_value: u64 = match is_iv_write {
                                         true -> operation.mem_written_val,
-                                        false -> prev.written_val
+                                        false -> previous.written_val
                                     };
-                                    let next_ty: u32 = match is_iv_write {
+                                    let next_type: u32 = match is_iv_write {
                                         true -> operation.mem_written_type,
-                                        false -> prev.written_type
+                                        false -> previous.written_type
                                     };
                                     table[slot] = HomeFlagRow {
-                                        root_home: prev.root_home,
-                                        flags: prev.flags | bits,
+                                        root_home: previous.root_home,
+                                        flags: previous.flags | bits,
                                         has_iv_write: next_has,
-                                        written_val: next_val,
-                                        written_type: next_ty
+                                        written_val: next_value,
+                                        written_type: next_type
                                     };
-                                    scan_b1_ops(b1_ops, index + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_len)
+                                    scan_b1_ops(b1_operations, index + 1u64, l1, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h, table, table_length)
                                 },
                                 false ->
-                                    match table_len < table.length {
-                                        false -> B1ScanResult { ok: false, table_len: table_len },
+                                    match table_length < table.length {
+                                        false -> B1ScanResult { ok: false, table_len: table_length },
                                         true -> {
-                                            table[table_len] = HomeFlagRow {
+                                            table[table_length] = HomeFlagRow {
                                                 root_home: ma.root_home,
                                                 flags: bits,
                                                 has_iv_write: is_iv_write,
@@ -1277,7 +1277,7 @@ machine scan_b1_ops(
                                                 written_type: operation.mem_written_type
                                             };
                                             scan_b1_ops(
-                                                b1_ops,
+                                                b1_operations,
                                                 index + 1u64,
                                                 l1,
                                                 l2_body_h,
@@ -1286,7 +1286,7 @@ machine scan_b1_ops(
                                                 l1_body_h,
                                                 l1_entry_h,
                                                 table,
-                                                table_len + 1u64
+                                                table_length + 1u64
                                             )
                                         }
                                     }
@@ -1307,7 +1307,7 @@ data B2ScanResult [copy] {
 }
 
 machine scan_b2_ops(
-    b2_ops: @[LoopOpRow],
+    b2_operations: @[LoopOpRow],
     index: u64,
     l2: CountedLoopSummary,
     l2_body_h: @[BindingPair],
@@ -1315,28 +1315,28 @@ machine scan_b2_ops(
     bridge_h: @[BindingPair],
     l1_body_h: @[BindingPair],
     l1_entry_h: @[BindingPair],
-    h2_def_vals: @[u64],
+    h2_definition_values: @[u64],
     prod_deps: @[u64],
-    prod_deps_len: u64,
+    prod_deps_length: u64,
     table: @mutable [HomeFlagRow],
-    table_len: u64,
+    table_length: u64,
     fwd_count: u64,
     skip_count: u64
 ) -> B2ScanResult
-    requires index <= b2_ops.length
-    requires prod_deps_len <= prod_deps.length
-    requires table_len <= table.length
-    terminates by b2_ops.length - index
+    requires index <= b2_operations.length
+    requires prod_deps_length <= prod_deps.length
+    requires table_length <= table.length
+    terminates by b2_operations.length - index
 {
-    let outcome: B2ScanResult = match index < b2_ops.length {
+    let outcome: B2ScanResult = match index < b2_operations.length {
         false -> B2ScanResult {
                 status: FUSION_OK,
                 forwarded_count: fwd_count,
                 skipped_count: skip_count
             },
         true -> {
-            let operation: LoopOpRow = b2_ops[index];
-            match op_uses_any_in(operation, h2_def_vals, h2_def_vals.length, 0u64) {
+            let operation: LoopOpRow = b2_operations[index];
+            match op_uses_any_in(operation, h2_definition_values, h2_definition_values.length, 0u64) {
                 true -> B2ScanResult {
                         status: FUSION_ERR_H2_ESCAPE,
                         forwarded_count: 0u64,
@@ -1360,7 +1360,7 @@ machine scan_b2_ops(
                                     },
                                 false -> {
                                     let slot: u64 = match ma.status == MEM_ACCESS_OK {
-                                        true -> find_home_flag_slot(@table[..], table_len, 0u64, ma.root_home),
+                                        true -> find_home_flag_slot(@table[..], table_length, 0u64, ma.root_home),
                                         false -> NO_VAL_ID
                                     };
                                     let has_entry: bool8 = slot != NO_VAL_ID;
@@ -1383,7 +1383,7 @@ machine scan_b2_ops(
                                             match operation.result_val == l2.iv_next {
                                                 true ->
                                                     scan_b2_ops(
-                                                        b2_ops,
+                                                        b2_operations,
                                                         index + 1u64,
                                                         l2,
                                                         l2_body_h,
@@ -1391,11 +1391,11 @@ machine scan_b2_ops(
                                                         bridge_h,
                                                         l1_body_h,
                                                         l1_entry_h,
-                                                        h2_def_vals,
+                                                        h2_definition_values,
                                                         prod_deps,
-                                                        prod_deps_len,
+                                                        prod_deps_length,
                                                         table,
-                                                        table_len,
+                                                        table_length,
                                                         fwd_count,
                                                         skip_count +% 1u64
                                                     ),
@@ -1406,7 +1406,7 @@ machine scan_b2_ops(
                                                     match can_forward {
                                                         true ->
                                                             scan_b2_ops(
-                                                                b2_ops,
+                                                                b2_operations,
                                                                 index + 1u64,
                                                                 l2,
                                                                 l2_body_h,
@@ -1414,11 +1414,11 @@ machine scan_b2_ops(
                                                                 bridge_h,
                                                                 l1_body_h,
                                                                 l1_entry_h,
-                                                                h2_def_vals,
+                                                                h2_definition_values,
                                                                 prod_deps,
-                                                                prod_deps_len,
+                                                                prod_deps_length,
                                                                 table,
-                                                                table_len,
+                                                                table_length,
                                                                 fwd_count +% 1u64,
                                                                 skip_count +% 1u64
                                                             ),
@@ -1426,13 +1426,13 @@ machine scan_b2_ops(
                                                             // If B2 writes to this home, stop forwarding L1's IV write for it.
                                                             match ma.status == MEM_ACCESS_OK && ma.access_kind == ACCESS_KIND_WRITE && slot != NO_VAL_ID {
                                                                 true -> {
-                                                                    let prev: HomeFlagRow = table[slot];
+                                                                    let previous: HomeFlagRow = table[slot];
                                                                     table[slot] = HomeFlagRow {
-                                                                        root_home: prev.root_home,
-                                                                        flags: prev.flags,
+                                                                        root_home: previous.root_home,
+                                                                        flags: previous.flags,
                                                                         has_iv_write: false,
-                                                                        written_val: prev.written_val,
-                                                                        written_type: prev.written_type
+                                                                        written_val: previous.written_val,
+                                                                        written_type: previous.written_type
                                                                     };
                                                                 },
                                                                 false -> {}
@@ -1441,7 +1441,7 @@ machine scan_b2_ops(
                                                             let uses_unavail: bool8 = op_uses_val(operation, l2.iv_next) || op_uses_any_in(
                                                                 operation,
                                                                 prod_deps,
-                                                                prod_deps_len,
+                                                                prod_deps_length,
                                                                 0u64
                                                             );
                                                             match uses_unavail {
@@ -1453,7 +1453,7 @@ machine scan_b2_ops(
                                                                     },
                                                                 false ->
                                                                     scan_b2_ops(
-                                                                        b2_ops,
+                                                                        b2_operations,
                                                                         index + 1u64,
                                                                         l2,
                                                                         l2_body_h,
@@ -1461,11 +1461,11 @@ machine scan_b2_ops(
                                                                         bridge_h,
                                                                         l1_body_h,
                                                                         l1_entry_h,
-                                                                        h2_def_vals,
+                                                                        h2_definition_values,
                                                                         prod_deps,
-                                                                        prod_deps_len,
+                                                                        prod_deps_length,
                                                                         table,
-                                                                        table_len,
+                                                                        table_length,
                                                                         fwd_count,
                                                                         skip_count
                                                                     )
@@ -1581,7 +1581,7 @@ public machine check_adjacent_loop_fusion_legality(
                                         hoisted_bridge_count: 0u64
                                     },
                                 false -> {
-                                    let b1_orig: u64 = resolve_scalar_origin(
+                                    let b1_original: u64 = resolve_scalar_origin(
                                         l1.bound,
                                         l1.iv_header,
                                         l2_body_scalar_b,
@@ -1590,7 +1590,7 @@ public machine check_adjacent_loop_fusion_legality(
                                         l1_body_scalar_b,
                                         l1_entry_scalar_b
                                     );
-                                    let b2_orig: u64 = resolve_scalar_origin(
+                                    let b2_original: u64 = resolve_scalar_origin(
                                         l2.bound,
                                         l1.iv_header,
                                         l2_body_scalar_b,
@@ -1600,8 +1600,8 @@ public machine check_adjacent_loop_fusion_legality(
                                         l1_entry_scalar_b
                                     );
                                     match !same_trip_bound(
-                                            b1_orig,
-                                            b2_orig,
+                                            b1_original,
+                                            b2_original,
                                             consts,
                                             length_sources,
                                             l2_body_home_b,
@@ -1637,12 +1637,12 @@ public machine check_adjacent_loop_fusion_legality(
                                                             },
                                                         false -> {
                                                             prod_deps_scratch[0u64] = l1.iv_header;
-                                                            let deps_res: ProducerDepsResult = collect_producer_deps(h1_ops, 0u64, prod_deps_scratch, 1u64);
-                                                            match deps_res.overflowed || (has_bridge && any_binding_arg_in(
+                                                            let deps_result: ProducerDepsResult = collect_producer_deps(h1_ops, 0u64, prod_deps_scratch, 1u64);
+                                                            match deps_result.overflowed || (has_bridge && any_binding_arg_in(
                                                                     bridge_scalar_b,
                                                                     0u64,
                                                                     @prod_deps_scratch[..],
-                                                                    deps_res.len
+                                                                    deps_result.len
                                                                 )) {
                                                                 true ->
                                                                     FusionLegalityOutcome {
@@ -1652,7 +1652,7 @@ public machine check_adjacent_loop_fusion_legality(
                                                                         hoisted_bridge_count: 0u64
                                                                     },
                                                                 false -> {
-                                                                    let b1_res: B1ScanResult = scan_b1_ops(
+                                                                    let b1_result: B1ScanResult = scan_b1_ops(
                                                                         b1_ops,
                                                                         0u64,
                                                                         l1,
@@ -1664,7 +1664,7 @@ public machine check_adjacent_loop_fusion_legality(
                                                                         home_table_scratch,
                                                                         0u64
                                                                     );
-                                                                    match !b1_res.ok {
+                                                                    match !b1_result.ok {
                                                                         true ->
                                                                             FusionLegalityOutcome {
                                                                                 status: FUSION_ERR_BODY_OP_OR_DEP,
@@ -1673,7 +1673,7 @@ public machine check_adjacent_loop_fusion_legality(
                                                                                 hoisted_bridge_count: 0u64
                                                                             },
                                                                         false -> {
-                                                                            let b2_res: B2ScanResult = scan_b2_ops(
+                                                                            let b2_result: B2ScanResult = scan_b2_ops(
                                                                                 b2_ops,
                                                                                 0u64,
                                                                                 l2,
@@ -1684,9 +1684,9 @@ public machine check_adjacent_loop_fusion_legality(
                                                                                 l1_entry_home_b,
                                                                                 h2_def_vals,
                                                                                 @prod_deps_scratch[..],
-                                                                                deps_res.len,
+                                                                                deps_result.len,
                                                                                 home_table_scratch,
-                                                                                b1_res.table_len,
+                                                                                b1_result.table_len,
                                                                                 0u64,
                                                                                 0u64
                                                                             );
@@ -1695,10 +1695,10 @@ public machine check_adjacent_loop_fusion_legality(
                                                                                 false -> 0u64
                                                                             };
                                                                             FusionLegalityOutcome {
-                                                                                status: b2_res.status,
-                                                                                forwarded_read_count: b2_res.forwarded_count,
-                                                                                skipped_b2_count: b2_res.skipped_count,
-                                                                                hoisted_bridge_count: match b2_res.status == FUSION_OK {
+                                                                                status: b2_result.status,
+                                                                                forwarded_read_count: b2_result.forwarded_count,
+                                                                                skipped_b2_count: b2_result.skipped_count,
+                                                                                hoisted_bridge_count: match b2_result.status == FUSION_OK {
                                                                                     true -> hoisted,
                                                                                     false -> 0u64
                                                                                 }

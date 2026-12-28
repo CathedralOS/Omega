@@ -285,13 +285,13 @@ public machine location_transported(
         loc.start > loc.end || source.start > source.end || destination.start > destination.end -> TransportResult::Invalid,
         _ -> {
             let tail: Suffix = suffix(@paths[..], source, loc);
-            let prefix_len: u64 = destination.end - destination.start;
+            let prefix_length: u64 = destination.end - destination.start;
             match {
                 !tail.present -> TransportResult::OutsideSource,
                 tail.start > loc.end -> TransportResult::Invalid,
-                prefix_len > paths.length - used -> TransportResult::Full,
+                prefix_length > paths.length - used -> TransportResult::Full,
                 _ -> {
-                    let split: u64 = used + prefix_len;
+                    let split: u64 = used + prefix_length;
                     let count: u64 = loc.end - tail.start;
                     match split <= 18446744073709551615u64 - count && count <= paths.length - split {
                         false -> TransportResult::Full,
@@ -316,17 +316,17 @@ machine copy_path(
     paths: @mutable [DescriptorPathSegment],
     source: u64,
     end: u64,
-    out: u64
+    output: u64
 ) -> bool8
     requires source <= end && end <= paths.length
     terminates by end - source
 {
     let outcome: bool8 = match {
         source == end -> true,
-        out >= paths.length -> false,
+        output >= paths.length -> false,
         _ -> {
-            paths[out] = paths[source];
-            copy_path(paths, source + 1u64, end, out + 1u64)
+            paths[output] = paths[source];
+            copy_path(paths, source + 1u64, end, output + 1u64)
         }
     };
     outcome
@@ -376,29 +376,29 @@ machine is_extent_disjoint_other(
 
 machine may_overlap_step(
     overlaps: @[FieldOverlapPair],
-    overlaps_len: u64,
+    overlaps_length: u64,
     left: @[DescriptorPathSegment],
-    left_len: u64,
+    left_length: u64,
     right: @[DescriptorPathSegment],
-    right_len: u64,
+    right_length: u64,
     segment_index: u64
 ) -> bool8
-    requires overlaps_len <= overlaps.length
-    requires left_len <= left.length
-    requires right_len <= right.length
-    requires segment_index <= left_len
-    requires segment_index <= right_len
-    terminates by left_len - segment_index
+    requires overlaps_length <= overlaps.length
+    requires left_length <= left.length
+    requires right_length <= right.length
+    requires segment_index <= left_length
+    requires segment_index <= right_length
+    terminates by left_length - segment_index
 {
-    let outcome: bool8 = match segment_index == left_len || segment_index == right_len {
+    let outcome: bool8 = match segment_index == left_length || segment_index == right_length {
         true -> true,
         false -> {
             let first: DescriptorPathSegment = left[segment_index];
             let second: DescriptorPathSegment = right[segment_index];
             match {
                 segment_eq(first, second) || (is_dynamic_elem(first.kind) && is_any_elem_index(second.kind)) || (is_dynamic_elem(second.kind) && is_any_elem_index(first.kind)) ->
-                    may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
-                first.kind == SEG_FIELD && second.kind == SEG_FIELD -> fields_intersect_step(overlaps, 0u64, overlaps_len, first.a, second.a),
+                    may_overlap_step(overlaps, overlaps_length, left, left_length, right, right_length, segment_index + 1u64),
+                first.kind == SEG_FIELD && second.kind == SEG_FIELD -> fields_intersect_step(overlaps, 0u64, overlaps_length, first.a, second.a),
                 first.kind == SEG_FIXED_RANGE && second.kind == SEG_FIXED_RANGE ->
                     first.a >= first.b || second.a >= second.b || (first.a < second.b && second.a < first.b),
                 first.kind == SEG_FIXED_RANGE && second.kind == SEG_FIXED_INDEX -> range_at(first, second.a),
@@ -422,15 +422,15 @@ machine range_at(
 
 public machine may_overlap(
     overlaps: @[FieldOverlapPair],
-    overlaps_len: u64,
+    overlaps_length: u64,
     left: @[DescriptorPathSegment],
-    left_len: u64,
+    left_length: u64,
     right: @[DescriptorPathSegment],
-    right_len: u64
+    right_length: u64
 ) -> bool8
-    requires overlaps_len <= overlaps.length
-    requires left_len <= left.length
-    requires right_len <= right.length
+    requires overlaps_length <= overlaps.length
+    requires left_length <= left.length
+    requires right_length <= right.length
 {
-    may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, 0u64)
+    may_overlap_step(overlaps, overlaps_length, left, left_length, right, right_length, 0u64)
 }

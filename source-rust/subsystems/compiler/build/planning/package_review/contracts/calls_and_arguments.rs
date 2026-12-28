@@ -181,7 +181,7 @@ impl<'a> Scope<'a> {
                     && cast.semantic_domain_arguments.is_empty()
                     && cast.target_type.is_valid()
                 {
-                    let value_expr =
+                    let value_expression =
                         self.contract_argument(declarations, files, cast.value, depth + 1)?;
                     let canonical = super::super::callables::declared_type(
                         declarations,
@@ -190,7 +190,7 @@ impl<'a> Scope<'a> {
                         self.public_owner(),
                     )?;
                     return Ok(Expression::Cast {
-                        value: Box::new(value_expr),
+                        value: Box::new(value_expression),
                         target: PackageReviewTypeIdentity { canonical },
                         arithmetic_domain: PackageReviewArithmeticDomain::Exact,
                         semantic_domain: None,
@@ -216,7 +216,7 @@ impl<'a> Scope<'a> {
             ExpressionNode::Indexed(indexed) => {
                 let collection =
                     self.contract_argument(declarations, files, indexed.collection, depth + 1)?;
-                let (index_expr, index_carrier) =
+                let (index_expression, index_carrier) =
                     self.arithmetic_operand(declarations, indexed.index, depth + 1)?;
                 if !matches!(
                     index_carrier,
@@ -227,7 +227,7 @@ impl<'a> Scope<'a> {
                 Ok(Expression::Indexed {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
                     collection: Box::new(collection),
-                    index: Box::new(index_expr),
+                    index: Box::new(index_expression),
                 })
             }
             ExpressionNode::Float(spelling) => {
@@ -483,7 +483,7 @@ impl<'a> Scope<'a> {
         call: &syntax_trees::expression::TableCallExpression,
         depth: usize,
     ) -> Result<(Expression, OperandType), Vec<Diagnostic>> {
-        let (expr, carrier) = self.machine_call_inner(
+        let (expression, carrier) = self.machine_call_inner(
             declarations,
             files,
             handle,
@@ -495,7 +495,7 @@ impl<'a> Scope<'a> {
             depth,
         )?;
         Ok((
-            expr,
+            expression,
             carrier.ok_or_else(|| unavailable("the checked named target of a contract call"))?,
         ))
     }
@@ -724,12 +724,12 @@ impl<'a> Scope<'a> {
                 let syntax_trees::item::Item::Trait(trait_def) = ast.root_item(trait_handle) else {
                     return Err(incomplete());
                 };
-                let sig_handle = *ast
+                let signature_handle = *ast
                     .items
                     .state_signatures(trait_def.machines)
                     .get(ordinal as usize)
                     .ok_or_else(incomplete)?;
-                let sig = ast.items.state_signature(sig_handle);
+                let signature = ast.items.state_signature(signature_handle);
                 let file = files
                     .file_at(trait_def.name.source_span())
                     .filter(|file| {
@@ -740,15 +740,15 @@ impl<'a> Scope<'a> {
                 if public_contract && !trait_def.is_public && !file.origin.is_toolchain() {
                     return Err(incomplete());
                 }
-                if !sig.return_type.is_valid() {
+                if !signature.return_type.is_valid() {
                     return Err(incomplete());
                 }
                 let return_carrier = if allow_proof_result {
-                    comparison_scalar(declarations, sig.return_type).ok()
+                    comparison_scalar(declarations, signature.return_type).ok()
                 } else {
-                    Some(comparison_scalar(declarations, sig.return_type)?)
+                    Some(comparison_scalar(declarations, signature.return_type)?)
                 };
-                let parameters = ast.items.state_parameters(sig.parameters);
+                let parameters = ast.items.state_parameters(signature.parameters);
                 let actual = ast.expressions.expression_handles(call.arguments);
                 if actual.len() != parameters.len() {
                     return Err(incomplete());
@@ -779,7 +779,7 @@ impl<'a> Scope<'a> {
                     "{}::{}::{}",
                     file.logical_filename().map_err(unavailable)?,
                     trait_def.name.as_str(ast),
-                    sig.name.as_str(ast)
+                    signature.name.as_str(ast)
                 );
                 let identity = super::super::declarations::nominal_identity_from_parts(
                     file,
@@ -901,14 +901,14 @@ impl<'a> Scope<'a> {
             let [argument] = actual else {
                 return Err(incomplete());
             };
-            let arg_expr = self.byte_slice_borrow_argument(declarations, *argument)?;
+            let argument_expression = self.byte_slice_borrow_argument(declarations, *argument)?;
             return Ok((
                 Expression::Call {
                     receiver: None,
                     target: PackageReviewContractCallTarget::ByteSequencePredicate(predicate),
                     static_arguments: Vec::new(),
                     evidence_arguments: Vec::new(),
-                    arguments: vec![arg_expr],
+                    arguments: vec![argument_expression],
                 },
                 Some(OperandType::Boolean),
             ));
@@ -1043,7 +1043,7 @@ impl<'a> Scope<'a> {
         if borrow.access != ReferenceAccess::Shared {
             return Err(unavailable("a checked predicate operand"));
         }
-        let target_expr = match ast.expressions.expression(borrow.target) {
+        let target_expression = match ast.expressions.expression(borrow.target) {
             ExpressionNode::Indexed(indexed) => {
                 let ExpressionNode::Range(range) = ast.expressions.expression(indexed.index) else {
                     return Err(unavailable("a checked predicate operand"));
@@ -1051,7 +1051,7 @@ impl<'a> Scope<'a> {
                 if range.start.is_valid() || range.end.is_valid() || range.end_inclusive {
                     return Err(unavailable("a checked predicate operand"));
                 }
-                let (collection_expr, collection_ref) =
+                let (collection_expression, collection_ref) =
                     self.place_expression(declarations, indexed.collection)?;
                 let element_type = match ast.type_references.type_reference(collection_ref) {
                     TypeReferenceNode::Slice { element_type }
@@ -1076,7 +1076,7 @@ impl<'a> Scope<'a> {
                 }
                 Expression::Indexed {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
-                    collection: Box::new(collection_expr),
+                    collection: Box::new(collection_expression),
                     index: Box::new(Expression::Range {
                         start: None,
                         end: None,
@@ -1123,7 +1123,7 @@ impl<'a> Scope<'a> {
         };
         Ok(Expression::Reference {
             access: PackageReviewReferenceAccess::Shared,
-            target: Box::new(target_expr),
+            target: Box::new(target_expression),
         })
     }
 
@@ -1156,7 +1156,8 @@ impl<'a> Scope<'a> {
             else {
                 return Err(unavailable("a predicate whose clause operand types differ"));
             };
-            let (target_expr, target_ref) = self.place_expression(declarations, borrow.target)?;
+            let (target_expression, target_ref) =
+                self.place_expression(declarations, borrow.target)?;
             let actual_target = super::super::callables::declared_type(
                 declarations,
                 files,
@@ -1174,10 +1175,10 @@ impl<'a> Scope<'a> {
             }
             return Ok(Expression::Reference {
                 access: PackageReviewReferenceAccess::Shared,
-                target: Box::new(target_expr),
+                target: Box::new(target_expression),
             });
         }
-        let (expr, actual_ref) = self.place_expression(declarations, handle)?;
+        let (expression, actual_ref) = self.place_expression(declarations, handle)?;
         let actual_canonical = super::super::callables::declared_type(
             declarations,
             files,
@@ -1220,6 +1221,6 @@ impl<'a> Scope<'a> {
                 return Err(unavailable("a predicate whose clause operand types differ"));
             }
         }
-        Ok(expr)
+        Ok(expression)
     }
 }

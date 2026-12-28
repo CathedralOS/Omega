@@ -8,24 +8,24 @@
 // - `invocations.omg` — invocation record structures and queries
 // - `calls_test.omg` — package tests
 
-use call_contexts.omg as cc;
-use direct_calls.omg as dc;
-use invocations.omg as inv;
+use call_contexts.omg;
+use direct_calls.omg;
+use invocations.omg;
 
 public machine calls_invocation_owner_is_direct(
-    owner: |cc|::InvocationOwner
+    owner: |call_contexts|::InvocationOwner
 ) -> bool8 {
-    |cc|::invocation_owner_is_direct(owner)
+    |call_contexts|::invocation_owner_is_direct(owner)
 }
 
 public machine calls_is_module_call(
     kind: u8
 ) -> bool8 {
-    |dc|::is_module_call(kind)
+    |direct_calls|::is_module_call(kind)
 }
 
 public machine calls_operation_external_reach(
-    operation: |dc|::CallOperationSummary
-) -> |inv|::ExternalReach {
-    |inv|::operation_external_reach(operation)
+    operation: |direct_calls|::CallOperationSummary
+) -> |invocations|::ExternalReach {
+    |invocations|::operation_external_reach(operation)
 }

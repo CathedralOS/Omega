@@ -734,18 +734,18 @@ pub(crate) fn format_domain_membership_statement(
     let width_param_name = domain_width_param_name(context, definition);
     let mut effective_arguments: Vec<String> = Vec::with_capacity(const_param_names.len());
     let mut explicit_cursor = 0usize;
-    for param_name in &const_param_names {
-        if width_param_name.as_deref() == Some(param_name.as_ref()) {
+    for parameter_name in &const_param_names {
+        if width_param_name.as_deref() == Some(parameter_name.as_ref()) {
             if let Some(width_label) = &carrier_width_label {
                 effective_arguments.push(width_label.to_owned());
             } else {
-                effective_arguments.push(param_name.as_ref().to_owned());
+                effective_arguments.push(parameter_name.as_ref().to_owned());
             }
         } else if let Some(arg) = const_arguments.get(explicit_cursor) {
             effective_arguments.push(arg.clone());
             explicit_cursor += 1;
         } else {
-            effective_arguments.push(param_name.as_ref().to_owned());
+            effective_arguments.push(parameter_name.as_ref().to_owned());
         }
     }
     let rendered_facts: Vec<String> = facts
@@ -760,8 +760,8 @@ pub(crate) fn format_domain_membership_statement(
                     crate::Piece::Formal(position) => {
                         if let Some(arg) = effective_arguments.get(*position) {
                             rendered.push_str(arg);
-                        } else if let Some(param_name) = const_param_names.get(*position) {
-                            rendered.push_str(param_name.as_ref());
+                        } else if let Some(parameter_name) = const_param_names.get(*position) {
+                            rendered.push_str(parameter_name.as_ref());
                         }
                     }
                 }
@@ -1136,8 +1136,8 @@ pub(super) fn write_clause_text_from_syntax(
                 out.push_text(call.target.as_str(syntax));
             }
             out.push_text("(");
-            let args = syntax.expressions.expression_handles(call.arguments);
-            for (index, &arg) in args.iter().enumerate() {
+            let arguments = syntax.expressions.expression_handles(call.arguments);
+            for (index, &arg) in arguments.iter().enumerate() {
                 if index != 0 {
                     out.push_text(", ");
                 }
@@ -1184,22 +1184,22 @@ pub(crate) fn lower_state_signature_contracts(
         spec_type_args,
         state_sig_handle,
     } = target;
-    let state_sig = context.syntax.items.state_signature(state_sig_handle);
+    let state_signature = context.syntax.items.state_signature(state_sig_handle);
     let contracts: Vec<CapabilityContract> = context
         .syntax
         .items
-        .capability_contracts(state_sig.contracts)
+        .capability_contracts(state_signature.contracts)
         .to_vec();
-    let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+    let parameter_handles: Vec<syntax_trees::item::StateParameterHandle> = context
         .syntax
         .items
-        .state_parameters(state_sig.parameters)
+        .state_parameters(state_signature.parameters)
         .to_vec();
-    let has_domain_predicates = param_handles.iter().any(|&handle| {
+    let has_domain_predicates = parameter_handles.iter().any(|&handle| {
         let param = context.syntax.items.state_parameter(handle);
         type_reference_has_non_policy_domain(context, param.type_reference)
-    }) || (state_sig.return_type.is_valid()
-        && type_reference_has_non_policy_domain(context, state_sig.return_type));
+    }) || (state_signature.return_type.is_valid()
+        && type_reference_has_non_policy_domain(context, state_signature.return_type));
     if contracts.is_empty() && !indexed_signature(context, signature) && !has_domain_predicates {
         return Ok(Vec::new());
     }
@@ -1207,7 +1207,7 @@ pub(crate) fn lower_state_signature_contracts(
         context,
         machine_id,
         spec_type_args,
-        state_sig,
+        state_signature,
         signature,
         false,
     );
@@ -1215,7 +1215,7 @@ pub(crate) fn lower_state_signature_contracts(
         context,
         machine_id,
         spec_type_args,
-        state_sig,
+        state_signature,
         signature,
         true,
     );
@@ -1227,10 +1227,10 @@ pub(crate) fn lower_state_signature_contracts(
             context
                 .syntax
                 .items
-                .state_parameters(state_sig.parameters)
+                .state_parameters(state_signature.parameters)
                 .iter()
                 .map(|&handle| context.syntax.items.state_parameter(handle).type_reference),
-            state_sig.return_type,
+            state_signature.return_type,
             &requires_scope,
             &ensures_scope,
             &mut requires_clauses,
@@ -1238,7 +1238,7 @@ pub(crate) fn lower_state_signature_contracts(
         )?;
     }
     let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
-    for (position, &param_handle) in param_handles.iter().enumerate() {
+    for (position, &param_handle) in parameter_handles.iter().enumerate() {
         let param = context.syntax.items.state_parameter(param_handle);
         expand_formal_domain_predicates(
             context,
@@ -1250,11 +1250,11 @@ pub(crate) fn lower_state_signature_contracts(
             &mut ensures_clauses,
         )?;
     }
-    if state_sig.return_type.is_valid() {
+    if state_signature.return_type.is_valid() {
         expand_result_domain_predicates(
             context,
             &ensures_scope,
-            state_sig.return_type,
+            state_signature.return_type,
             signature.result,
             &mut ensures_clauses,
         )?;

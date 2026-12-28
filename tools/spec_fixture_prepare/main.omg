@@ -2,21 +2,21 @@
 // verifier, and JSON receipt emitter for `samples/spec/` foreign boundary tests.
 // Replaces all six `samples/spec/**/fixture/prepare.py` Python scripts.
 
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/process/process_exit.omg as proc_exit;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
-use {system}/arguments/arguments.omg as args_svc;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg;
+use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
-use {system}/console_process/console_process.omg as cp;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/console_process/console_process.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/pages.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const FILE_CAP: u64 = 1048576;
 const RECEIPT_CAP: u64 = 32768;
@@ -82,21 +82,27 @@ machine slice_eq(
         index: u64
     ) -> bool8
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition index < left.length {
             true -> cmp_advance(left, right, index),
             false -> true
         }
 
-        machine cmp_advance(left: @[u8], right: @[u8], index: u64) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-            requires index < left.length {
-                transition left[index] == right[index] {
-                    true -> cmp(left, right, index + 1),
-                    false -> false
-                }
+        machine cmp_advance(
+            left: @[u8],
+            right: @[u8],
+            index: u64
+        ) -> bool8
+            requires left.length == right.length && index <= left.length
+            terminates by left.length - index
+            requires index < left.length
+        {
+            transition left[index] == right[index] {
+                true -> cmp(left, right, index + 1),
+                false -> false
             }
+        }
     }
 }
 
@@ -104,7 +110,8 @@ machine copy_to_512(
     source: @[u8],
     destination: @mutable [u8; 512]
 ) -> u64
-    ensures result <= 512 {
+    ensures result <= 512
+{
     let limit: u64 = match source.length <= 512 {
         true -> source.length,
         false -> 512
@@ -119,19 +126,26 @@ machine copy_to_512(
         limit: u64
     )
         requires limit <= 512 && limit <= source.length && index <= limit
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index < limit {
             true -> loop_c_advance(source, destination, index, limit),
             false -> {}
         }
 
-        machine loop_c_advance(source: @[u8], destination: @mutable [u8; 512], index: u64, limit: u64)
-        requires limit <= 512 && limit <= source.length && index <= limit
-        terminates by limit - index
-            requires index < limit {
-                destination[index] = source[index];
-                loop_c(source, destination, index + 1, limit)
-            }
+        machine loop_c_advance(
+            source: @[u8],
+            destination: @mutable [u8; 512],
+            index: u64,
+            limit: u64
+        )
+            requires limit <= 512 && limit <= source.length && index <= limit
+            terminates by limit - index
+            requires index < limit
+        {
+            destination[index] = source[index];
+            loop_c(source, destination, index + 1, limit)
+        }
     }
 }
 
@@ -139,7 +153,8 @@ machine copy_to_128(
     source: @[u8],
     destination: @mutable [u8; 128]
 ) -> u64
-    ensures result <= 128 {
+    ensures result <= 128
+{
     let limit: u64 = match source.length <= 128 {
         true -> source.length,
         false -> 128
@@ -154,19 +169,26 @@ machine copy_to_128(
         limit: u64
     )
         requires limit <= 128 && limit <= source.length && index <= limit
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition index < limit {
             true -> loop_c_advance(source, destination, index, limit),
             false -> {}
         }
 
-        machine loop_c_advance(source: @[u8], destination: @mutable [u8; 128], index: u64, limit: u64)
-        requires limit <= 128 && limit <= source.length && index <= limit
-        terminates by limit - index
-            requires index < limit {
-                destination[index] = source[index];
-                loop_c(source, destination, index + 1, limit)
-            }
+        machine loop_c_advance(
+            source: @[u8],
+            destination: @mutable [u8; 128],
+            index: u64,
+            limit: u64
+        )
+            requires limit <= 128 && limit <= source.length && index <= limit
+            terminates by limit - index
+            requires index < limit
+        {
+            destination[index] = source[index];
+            loop_c(source, destination, index + 1, limit)
+        }
     }
 }
 
@@ -176,7 +198,8 @@ machine path_append(
     part: @[u8]
 ) -> u64
     requires cur_len <= 512
-    ensures result <= 512 {
+    ensures result <= 512
+{
     let avail: u64 = 512 - cur_len;
     let count: u64 = match part.length <= avail {
         true -> part.length,
@@ -193,19 +216,27 @@ machine path_append(
         count: u64
     )
         requires base <= 512 && count <= 512 - base && count <= part.length && index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             true -> loop_p_advance(destination, base, part, index, count),
             false -> {}
         }
 
-        machine loop_p_advance(destination: @mutable [u8; 512], base: u64, part: @[u8], index: u64, count: u64)
-        requires base <= 512 && count <= 512 - base && count <= part.length && index <= count
-        terminates by count - index
-            requires index < count {
-                destination[base + index] = part[index];
-                loop_p(destination, base, part, index + 1, count)
-            }
+        machine loop_p_advance(
+            destination: @mutable [u8; 512],
+            base: u64,
+            part: @[u8],
+            index: u64,
+            count: u64
+        )
+            requires base <= 512 && count <= 512 - base && count <= part.length && index <= count
+            terminates by count - index
+            requires index < count
+        {
+            destination[base + index] = part[index];
+            loop_p(destination, base, part, index + 1, count)
+        }
     }
 }
 
@@ -235,19 +266,25 @@ machine receipt_push_slice(
         index: u64
     )
         requires index <= text.length
-        terminates by text.length - index {
+        terminates by text.length - index
+    {
         transition index < text.length {
             true -> loop_p_advance(ws, text, index),
             false -> {}
         }
 
-        machine loop_p_advance(ws: @mutable PrepWorkspace, text: @[u8], index: u64)
-        requires index <= text.length
-        terminates by text.length - index
-            requires index < text.length {
-                receipt_push_byte(ws, text[index]);
-                loop_p(ws, text, index + 1)
-            }
+        machine loop_p_advance(
+            ws: @mutable PrepWorkspace,
+            text: @[u8],
+            index: u64
+        )
+            requires index <= text.length
+            terminates by text.length - index
+            requires index < text.length
+        {
+            receipt_push_byte(ws, text[index]);
+            loop_p(ws, text, index + 1)
+        }
     }
 }
 
@@ -265,27 +302,33 @@ machine receipt_push_json_escaped(
         index: u64
     )
         requires index <= text.length
-        terminates by text.length - index {
+        terminates by text.length - index
+    {
         transition index < text.length {
             true -> loop_e_advance(ws, text, index),
             false -> {}
         }
 
-        machine loop_e_advance(ws: @mutable PrepWorkspace, text: @[u8], index: u64)
-        requires index <= text.length
-        terminates by text.length - index
-            requires index < text.length {
-                let ch: u8 = text[index];
-                match ch {
-                    34u8 -> receipt_push_slice(ws, "\\\""),
-                    92u8 -> receipt_push_slice(ws, "\\\\"),
-                    10u8 -> receipt_push_slice(ws, "\\n"),
-                    13u8 -> receipt_push_slice(ws, "\\r"),
-                    9u8 -> receipt_push_slice(ws, "\\t"),
-                    _ -> receipt_push_byte(ws, ch)
-                };
-                loop_e(ws, text, index + 1)
-            }
+        machine loop_e_advance(
+            ws: @mutable PrepWorkspace,
+            text: @[u8],
+            index: u64
+        )
+            requires index <= text.length
+            terminates by text.length - index
+            requires index < text.length
+        {
+            let ch: u8 = text[index];
+            match ch {
+                34u8 -> receipt_push_slice(ws, "\\\""),
+                92u8 -> receipt_push_slice(ws, "\\\\"),
+                10u8 -> receipt_push_slice(ws, "\\n"),
+                13u8 -> receipt_push_slice(ws, "\\r"),
+                9u8 -> receipt_push_slice(ws, "\\t"),
+                _ -> receipt_push_byte(ws, ch)
+            };
+            loop_e(ws, text, index + 1)
+        }
     }
 }
 
@@ -305,21 +348,28 @@ machine receipt_push_hex32(
         index: u64
     )
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition index < 32 {
             true -> loop_h_advance(ws, digest, hex, index),
             false -> {}
         }
 
-        machine loop_h_advance(ws: @mutable PrepWorkspace, digest: @[u8; 32], hex: @[u8; 16], index: u64)
-        requires index <= 32
-        terminates by 32 - index
-            requires index < 32 {
-                let right: u64 = digest[index] as u64;
-                receipt_push_byte(ws, hex[(right >> 4) & 15]);
-                receipt_push_byte(ws, hex[right & 15]);
-                loop_h(ws, digest, hex, index + 1)
-            }
+        machine loop_h_advance(
+            ws: @mutable PrepWorkspace,
+            digest: @[u8; 32],
+            hex: @[u8; 16],
+            index: u64
+        )
+            requires index <= 32
+            terminates by 32 - index
+            requires index < 32
+        {
+            let right: u64 = digest[index] as u64;
+            receipt_push_byte(ws, hex[(right >> 4) & 15]);
+            receipt_push_byte(ws, hex[right & 15]);
+            loop_h(ws, digest, hex, index + 1)
+        }
     }
 }
 
@@ -332,46 +382,48 @@ machine spawn_run(
 ) -> CaptureOutcome
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-        stdin: |cp|::StreamMode::Null,
-        stdout: |cp|::StreamMode::Pipe,
-        stderr: |cp|::StreamMode::Pipe
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
+        stdin: |console_process|::StreamMode::Null,
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
     };
-    let outcome: CaptureOutcome = match blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, "", environment, stdio) {
-        |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
-        |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdout_buf, stderr_buf)
+    let outcome: CaptureOutcome = match blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, "", environment, stdio) {
+        |console_process|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdout_buf, stderr_buf)
     };
     outcome
 
     machine drive(
-        child: |cp|::SpawnedChild,
+        child: |console_process|::SpawnedChild,
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8]
     ) -> CaptureOutcome
         blocks?
         terminates?
-        reaches |time_host|::TimeHost {
-        let |cp|::SpawnedChild {
+        reaches |time_host|::TimeHost
+    {
+        let |console_process|::SpawnedChild {
             process as running,
             stdin as input_pipe,
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
+        _ = |console_process|::ConsoleProcessService::close_writer(move input_pipe);
         let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
         let start: u64 = |time_host|::TimeHost::monotonic_ticks();
         let max_ticks: u64 = freq *| TIMEOUT_SECS;
         let outcome: CaptureOutcome = blocks? poll(move running, @out_pipe, @err_pipe, stdout_buf, stderr_buf, 0, 0, start, max_ticks);
-        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
         outcome
     }
 
     machine poll(
-        child: |cp|::ChildProcess,
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
+        child: |console_process|::ChildProcess,
+        out_pipe: @|console_process|::PipeReader,
+        err_pipe: @|console_process|::PipeReader,
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8],
         out_len: u64,
@@ -382,96 +434,165 @@ machine spawn_run(
         blocks?
         terminates?
         reaches |time_host|::TimeHost
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
-        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+    {
+        let state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
         let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
-            |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
-            |cp|::WaitPollOutcome::Exited { status } ->
+            |console_process|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
+            |console_process|::WaitPollOutcome::Exited { status } ->
                 blocks? poll_finish(stdout_buf, stderr_buf, out_len, err_len, status, both_ok, err_prog, out_prog),
-            |cp|::WaitPollOutcome::Running { child as live } -> blocks? poll_advance(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, both_ok, err_prog, out_prog)
+            |console_process|::WaitPollOutcome::Running { child as live } ->
+                blocks? poll_advance(
+                    out_pipe,
+                    err_pipe,
+                    stdout_buf,
+                    stderr_buf,
+                    out_len,
+                    err_len,
+                    start_ticks,
+                    max_ticks,
+                    move live,
+                    both_ok,
+                    err_prog,
+                    out_prog
+                )
         }
 
-        machine poll_finish(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, status: |cp|::ExitStatus, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length { let outcome: CaptureOutcome = match both_ok {
-                    true ->
-                        match status {
-                            |cp|::ExitStatus::Exited { code } ->
-                                CaptureOutcome {
-                                    ok: true,
-                                    exited: true,
-                                    exit_code: code,
-                                    signaled: false,
-                                    signal_num: 0,
-                                    stdout_len: out_prog.length,
-                                    stderr_len: err_prog.length
-                                },
-                            |cp|::ExitStatus::Signaled { signal } ->
-                                CaptureOutcome {
-                                    ok: true,
-                                    exited: false,
-                                    exit_code: 0,
-                                    signaled: true,
-                                    signal_num: signal,
-                                    stdout_len: out_prog.length,
-                                    stderr_len: err_prog.length
-                                },
-                            _ -> CaptureOutcome { .. }
-                        },
-                    false -> CaptureOutcome { .. }
-                };
-        outcome }
+        machine poll_finish(
+            stdout_buf: @mutable [u8],
+            stderr_buf: @mutable [u8],
+            out_len: u64,
+            err_len: u64,
+            status: |console_process|::ExitStatus,
+            both_ok: bool8,
+            err_prog: DrainProgress,
+            out_prog: DrainProgress
+        ) -> CaptureOutcome
+            blocks?
+            terminates?
+            reaches |time_host|::TimeHost
+            requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        {
+            let outcome: CaptureOutcome = match both_ok {
+                true ->
+                    match status {
+                        |console_process|::ExitStatus::Exited { code } ->
+                            CaptureOutcome {
+                                ok: true,
+                                exited: true,
+                                exit_code: code,
+                                signaled: false,
+                                signal_num: 0,
+                                stdout_len: out_prog.length,
+                                stderr_len: err_prog.length
+                            },
+                        |console_process|::ExitStatus::Signaled { signal } ->
+                            CaptureOutcome {
+                                ok: true,
+                                exited: false,
+                                exit_code: 0,
+                                signaled: true,
+                                signal_num: signal,
+                                stdout_len: out_prog.length,
+                                stderr_len: err_prog.length
+                            },
+                        _ -> CaptureOutcome { .. }
+                    },
+                false -> CaptureOutcome { .. }
+            };
+            outcome
+        }
 
-        machine poll_advance(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length && out_prog.length <= stdout_buf.length && err_prog.length <= stderr_buf.length {
-                let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
-                    true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
-                    false -> blocks? poll_step_3(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, err_prog, out_prog)
-                }
-
-                machine poll_step_2(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, live: |cp|::ChildProcess) -> CaptureOutcome
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
-                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
-                        CaptureOutcome { .. }
-                    }
-
-                machine poll_step_3(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost
-        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length && out_prog.length <= stdout_buf.length && err_prog.length <= stderr_buf.length {
-                        match out_prog.length == out_len && err_prog.length == err_len {
-                            true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
-                            false -> {}
-                        };
-                        blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
-                    }
+        machine poll_advance(
+            out_pipe: @|console_process|::PipeReader,
+            err_pipe: @|console_process|::PipeReader,
+            stdout_buf: @mutable [u8],
+            stderr_buf: @mutable [u8],
+            out_len: u64,
+            err_len: u64,
+            start_ticks: u64,
+            max_ticks: u64,
+            live: |console_process|::ChildProcess,
+            both_ok: bool8,
+            err_prog: DrainProgress,
+            out_prog: DrainProgress
+        ) -> CaptureOutcome
+            blocks?
+            terminates?
+            reaches |time_host|::TimeHost
+            requires out_len <= stdout_buf.length
+                && err_len <= stderr_buf.length
+                && out_prog.length <= stdout_buf.length
+                && err_prog.length <= stderr_buf.length
+        {
+            let now: u64 = |time_host|::TimeHost::monotonic_ticks();
+            transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
+                true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
+                false ->
+                    blocks? poll_step_3(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, err_prog, out_prog)
             }
+
+            machine poll_step_2(
+                stdout_buf: @mutable [u8],
+                stderr_buf: @mutable [u8],
+                out_len: u64,
+                err_len: u64,
+                live: |console_process|::ChildProcess
+            ) -> CaptureOutcome
+                blocks?
+                terminates?
+                reaches |time_host|::TimeHost
+                requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+            {
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move live);
+                CaptureOutcome { .. }
+            }
+
+            machine poll_step_3(
+                out_pipe: @|console_process|::PipeReader,
+                err_pipe: @|console_process|::PipeReader,
+                stdout_buf: @mutable [u8],
+                stderr_buf: @mutable [u8],
+                out_len: u64,
+                err_len: u64,
+                start_ticks: u64,
+                max_ticks: u64,
+                live: |console_process|::ChildProcess,
+                err_prog: DrainProgress,
+                out_prog: DrainProgress
+            ) -> CaptureOutcome
+                blocks?
+                terminates?
+                reaches |time_host|::TimeHost
+                requires out_len <= stdout_buf.length
+                    && err_len <= stderr_buf.length
+                    && out_prog.length <= stdout_buf.length
+                    && err_prog.length <= stderr_buf.length
+            {
+                match out_prog.length == out_len && err_prog.length == err_len {
+                    true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
+                    false -> {}
+                };
+                blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
+            }
+        }
     }
 
     machine drain_pipe(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         offset: u64
     ) -> DrainProgress
         blocks?
         requires offset <= buffer.length
-        ensures result.length <= buffer.length {
-        let outcome: DrainProgress = match blocks? |cp|::PipeProbe::available(pipe) {
-            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-            |cp|::PipeTransferOutcome::Ok { count } -> {
+        ensures result.length <= buffer.length
+    {
+        let outcome: DrainProgress = match blocks? |console_process|::PipeProbe::available(pipe) {
+            |console_process|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+            |console_process|::PipeTransferOutcome::Ok { count } -> {
                 match count <= buffer.length - offset {
                     false -> DrainProgress { .. },
                     true -> blocks? read_exact(pipe, buffer, offset + count, count)
@@ -482,7 +603,7 @@ machine spawn_run(
     }
 
     machine read_exact(
-        pipe: @|cp|::PipeReader,
+        pipe: @|console_process|::PipeReader,
         buffer: @mutable [u8],
         end: u64,
         remaining: u64
@@ -490,48 +611,67 @@ machine spawn_run(
         blocks?
         requires remaining <= end && end <= buffer.length
         ensures result.length <= buffer.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> DrainProgress { ok: true, length: end },
             false -> blocks? read_exact_advance(pipe, buffer, end, remaining)
         }
 
-        machine read_exact_advance(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64) -> DrainProgress
-        blocks?
-        requires remaining <= end && end <= buffer.length
-        ensures result.length <= buffer.length
-        terminates by remaining
-            requires remaining != 0 {
-                let offset: u64 = end - remaining;
-                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining);
-                transition selected_branch {
-                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-                    |cp|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
-                }
-
-                machine read_exact_step_2(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64, count: u64) -> DrainProgress
-        blocks?
-        requires remaining <= end && end <= buffer.length
-        ensures result.length <= buffer.length
-        terminates by remaining
-            requires remaining != 0 {
-                        transition count > 0 && count <= remaining {
-                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
-                            false -> DrainProgress { .. }
-                        }
-                    }
+        machine read_exact_advance(
+            pipe: @|console_process|::PipeReader,
+            buffer: @mutable [u8],
+            end: u64,
+            remaining: u64
+        ) -> DrainProgress
+            blocks?
+            requires remaining <= end && end <= buffer.length
+            ensures result.length <= buffer.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let offset: u64 = end - remaining;
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(
+                pipe,
+                @mutable buffer[offset..end],
+                remaining
+            );
+            transition selected_branch {
+                |console_process|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
+                |console_process|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
             }
+
+            machine read_exact_step_2(
+                pipe: @|console_process|::PipeReader,
+                buffer: @mutable [u8],
+                end: u64,
+                remaining: u64,
+                count: u64
+            ) -> DrainProgress
+                blocks?
+                requires remaining <= end && end <= buffer.length
+                ensures result.length <= buffer.length
+                terminates by remaining
+                requires remaining != 0
+            {
+                transition count > 0 && count <= remaining {
+                    true -> blocks? read_exact(pipe, buffer, end, remaining - count),
+                    false -> DrainProgress { .. }
+                }
+            }
+        }
     }
 }
 
 machine fs_read_file(
     path: @[u8],
     buffer: @mutable [u8]
-) -> |fs|::IoResult
+) -> |filesystem|::IoResult
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let outcome: |fs|::IoResult = match |byte_obs|::no_nul(path) {
-        false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: |filesystem|::IoResult = match |byte_observation|::no_nul(path) {
+        false -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? do_read(path, buffer)
     };
     outcome
@@ -539,11 +679,12 @@ machine fs_read_file(
     machine do_read(
         path: @[u8],
         buffer: @mutable [u8]
-    ) -> |fs|::IoResult
-        requires |byte_obs|::no_nul(path)
+    ) -> |filesystem|::IoResult
+        requires |byte_observation|::no_nul(path)
         blocks?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, buffer, buffer.length)
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        blocks? |filesystem|::Filesystem::read_all(path as + |paths|::Path, buffer, buffer.length)
     }
 }
 
@@ -551,8 +692,9 @@ machine fs_ensure_dir(
     path: @[u8]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let outcome: bool8 = match |byte_obs|::no_nul(path) {
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? do_mkdir(path)
     };
@@ -561,14 +703,15 @@ machine fs_ensure_dir(
     machine do_mkdir(
         path: @[u8]
     ) -> bool8
-        requires |byte_obs|::no_nul(path)
+        requires |byte_observation|::no_nul(path)
         blocks?
-        reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let outcome: bool8 = match blocks? |fs|::Filesystem::create_dir(path as + |paths|::Path) {
-            |fs|::UnitResult::Ok -> true,
-            |fs|::UnitResult::Error { kind } ->
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::create_dir(path as + |paths|::Path) {
+            |filesystem|::UnitResult::Ok -> true,
+            |filesystem|::UnitResult::Error { kind } ->
                 match kind {
-                    |fs|::ErrorKind::AlreadyExists -> true,
+                    |filesystem|::ErrorKind::AlreadyExists -> true,
                     _ -> false
                 }
         };
@@ -582,9 +725,10 @@ machine digest_file(
     out_digest: @mutable [u8; 32]
 ) -> bool8
     blocks?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let outcome: bool8 = match blocks? fs_read_file(path, @mutable ws.file_buf[..]) {
-        |fs|::IoResult::Ok { count } -> {
+        |filesystem|::IoResult::Ok { count } -> {
             match count <= FILE_CAP {
                 false -> false,
                 true -> {
@@ -607,7 +751,8 @@ machine check_control_trap(
 ) -> bool8
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
     let argv: [@[u8]; 1] = [case_name];
     let no_env: [@[u8]; 0] = [];
     let capacity: CaptureOutcome = blocks? spawn_run(exe_path, @argv[..], @no_env[..], @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..]);
@@ -633,7 +778,8 @@ machine run_all_controls(
 ) -> bool8
     blocks?
     terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |program_launch|::ProgramLaunch + |time_host|::TimeHost
+{
     blocks? check_control_trap(ws, exe_path, "exhausted") && blocks? check_control_trap(ws, exe_path, "null_root") && blocks? check_control_trap(
         ws,
         exe_path,
@@ -654,7 +800,8 @@ machine execute_prepare(
 ) -> i32
     blocks?
     terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     let flen: u64 = match ws.fixture_len <= 512 {
         true -> ws.fixture_len,
         false -> 512
@@ -706,8 +853,8 @@ machine execute_prepare(
             let ln_len: u64 = match ws.host_os {
                 1u8 -> {
                     let l0: u64 = path_append(@mutable lib_name, 0, "lib");
-                    let l1: u64 = path_append(@mutable lib_name, l0, @ws.stem_buf[0..slen]);
-                    path_append(@mutable lib_name, l1, ".dylib")
+                    let after_library_stem: u64 = path_append(@mutable lib_name, l0, @ws.stem_buf[0..slen]);
+                    path_append(@mutable lib_name, after_library_stem, ".dylib")
                 },
                 2u8 -> {
                     let l0: u64 = path_append(@mutable lib_name, 0, @ws.stem_buf[0..slen]);
@@ -715,8 +862,8 @@ machine execute_prepare(
                 },
                 _ -> {
                     let l0: u64 = path_append(@mutable lib_name, 0, "lib");
-                    let l1: u64 = path_append(@mutable lib_name, l0, @ws.stem_buf[0..slen]);
-                    path_append(@mutable lib_name, l1, ".so")
+                    let after_library_stem: u64 = path_append(@mutable lib_name, l0, @ws.stem_buf[0..slen]);
+                    path_append(@mutable lib_name, after_library_stem, ".so")
                 }
             };
 
@@ -746,24 +893,24 @@ machine execute_prepare(
                 true -> @linux_env[..],
                 false -> @no_env[..]
             };
-            let c1: CaptureOutcome = blocks? spawn_run(
+            let test_compilation: CaptureOutcome = blocks? spawn_run(
                 @ws.cc_path[0..clen],
                 @test_argv[..],
                 compiler_env,
                 @mutable ws.stdout_buf[..],
                 @mutable ws.stderr_buf[..]
             );
-            match !c1.ok || !c1.exited || c1.exit_code != 0 {
+            match !test_compilation.ok || !test_compilation.exited || test_compilation.exit_code != 0 {
                 true -> {
                     |stderr|::ErrorConsole::write_line("C fixture test binary compilation failed");
-                    match c1.stderr_len <= 65536 {
-                        true -> |stderr|::ErrorConsole::write(@ws.stderr_buf[0..c1.stderr_len]),
+                    match test_compilation.stderr_len <= 65536 {
+                        true -> |stderr|::ErrorConsole::write(@ws.stderr_buf[0..test_compilation.stderr_len]),
                         false -> {}
                     };
                     1
                 },
                 false -> {
-                    let c2: CaptureOutcome = match ws.host_os {
+                    let library_compilation: CaptureOutcome = match ws.host_os {
                         1u8 -> {
                             mutable inst_flag: [u8; 512];
                             let if0: u64 = path_append(@mutable inst_flag, 0, "-Wl,-install_name,");
@@ -816,25 +963,25 @@ machine execute_prepare(
                             blocks? spawn_run(@ws.cc_path[0..clen], @linux_argv[..], compiler_env, @mutable ws.stdout_buf[..], @mutable ws.stderr_buf[..])
                         }
                     };
-                    match !c2.ok || !c2.exited || c2.exit_code != 0 {
+                    match !library_compilation.ok || !library_compilation.exited || library_compilation.exit_code != 0 {
                         true -> {
                             |stderr|::ErrorConsole::write_line("C fixture shared library compilation failed");
-                            match c2.stderr_len <= 65536 {
-                                true -> |stderr|::ErrorConsole::write(@ws.stderr_buf[0..c2.stderr_len]),
+                            match library_compilation.stderr_len <= 65536 {
+                                true -> |stderr|::ErrorConsole::write(@ws.stderr_buf[0..library_compilation.stderr_len]),
                                 false -> {}
                             };
                             1
                         },
                         false -> {
                             let no_args: [@[u8]; 0] = [];
-                            let c3: CaptureOutcome = blocks? spawn_run(
+                            let test_execution: CaptureOutcome = blocks? spawn_run(
                                 @test_exe[0..te_len],
                                 @no_args[..],
                                 @no_env[..],
                                 @mutable ws.stdout_buf[..],
                                 @mutable ws.stderr_buf[..]
                             );
-                            match !c3.ok || !c3.exited || c3.exit_code != 0 {
+                            match !test_execution.ok || !test_execution.exited || test_execution.exit_code != 0 {
                                 true -> {
                                     |stderr|::ErrorConsole::write_line("C fixture self-test failed");
                                     1
@@ -906,12 +1053,13 @@ machine parse_cli(
     ws: @mutable PrepWorkspace
 ) -> bool8
     terminates?
-    reaches |proc_auth|::ProcessArguments {
+    reaches |process_authority|::ProcessArguments
+{
     ws.host_os = OS_LINUX;
     ws.is_arm64 = false;
     mutable env_buf: [u8; 512];
-    match |args_svc|::ProcessEnvironmentReader::read_variable("CC", @mutable env_buf[..]) {
-        |args_svc|::EnvironmentRead::Ok { length } -> {
+    match |arguments|::ProcessEnvironmentReader::read_variable("CC", @mutable env_buf[..]) {
+        |arguments|::EnvironmentRead::Ok { length } -> {
             match length > 0 && length <= 512 {
                 true -> {
                     ws.cc_len = copy_to_512(@env_buf[0..length], @mutable ws.cc_path);
@@ -949,7 +1097,8 @@ machine parse_cli(
         source: @[u8],
         destination: @mutable [u8; 64]
     ) -> u64
-        ensures result <= 64 {
+        ensures result <= 64
+    {
         let limit: u64 = match source.length <= 64 {
             true -> source.length,
             false -> 64
@@ -964,19 +1113,26 @@ machine parse_cli(
             limit: u64
         )
             requires limit <= 64 && limit <= source.length && index <= limit
-            terminates by limit - index {
+            terminates by limit - index
+        {
             transition index < limit {
                 true -> loop_t_advance(source, destination, index, limit),
                 false -> {}
             }
 
-            machine loop_t_advance(source: @[u8], destination: @mutable [u8; 64], index: u64, limit: u64)
-            requires limit <= 64 && limit <= source.length && index <= limit
-            terminates by limit - index
-                requires index < limit {
-                    destination[index] = source[index];
-                    loop_t(source, destination, index + 1, limit)
-                }
+            machine loop_t_advance(
+                source: @[u8],
+                destination: @mutable [u8; 64],
+                index: u64,
+                limit: u64
+            )
+                requires limit <= 64 && limit <= source.length && index <= limit
+                terminates by limit - index
+                requires index < limit
+            {
+                destination[index] = source[index];
+                loop_t(source, destination, index + 1, limit)
+            }
         }
     }
 
@@ -986,234 +1142,297 @@ machine parse_cli(
     )
         requires index <= 24
         terminates?
-        reaches |proc_auth|::ProcessArguments {
+        reaches |process_authority|::ProcessArguments
+    {
         transition index < 24 {
             false -> {},
             true -> walk_advance(ws, index)
         }
 
-        machine walk_advance(ws: @mutable PrepWorkspace, index: u64)
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24 {
-                mutable buffer: [u8; 512];
-                let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]);
-                transition selected_branch {
-                    |args_svc|::ArgumentRead::Ok { length } -> walk_step_2(ws, index, length, buffer),
-                    _ -> {}
+        machine walk_advance(
+            ws: @mutable PrepWorkspace,
+            index: u64
+        )
+            requires index <= 24
+            terminates?
+            reaches |process_authority|::ProcessArguments
+            requires index < 24
+        {
+            mutable buffer: [u8; 512];
+            let selected_branch: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]);
+            transition selected_branch {
+                |arguments|::ArgumentRead::Ok { length } -> walk_step_2(ws, index, length, buffer),
+                _ -> {}
+            }
+
+            machine walk_step_2(
+                ws: @mutable PrepWorkspace,
+                index: u64,
+                length: u64,
+                initial_buffer: [u8; 512]
+            )
+                requires index <= 24
+                terminates?
+                reaches |process_authority|::ProcessArguments
+                requires index < 24
+            {
+                mutable buffer: [u8; 512] = initial_buffer;
+
+                transition length <= 512 {
+                    false -> {},
+                    true -> walk_step_3(ws, index, length, buffer)
                 }
 
-                machine walk_step_2(ws: @mutable PrepWorkspace, index: u64, length: u64, initial_buffer: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24 {
+                machine walk_step_3(
+                    ws: @mutable PrepWorkspace,
+                    index: u64,
+                    length: u64,
+                    initial_buffer: [u8; 512]
+                )
+                    requires index <= 24
+                    terminates?
+                    reaches |process_authority|::ProcessArguments
+                    requires index < 24
+                    requires length <= 512
+                {
                     mutable buffer: [u8; 512] = initial_buffer;
 
-                        transition length <= 512 {
-                            false -> {},
-                            true -> walk_step_3(ws, index, length, buffer)
+                    let selected_branch: bool8 = slice_eq(@buffer[0..length], "--controls");
+                    transition selected_branch {
+                        true -> walk_step_4(ws, index, length, selected_branch),
+                        false -> walk_step_5(ws, index, length, selected_branch, buffer)
+                    }
+
+                    machine walk_step_4(
+                        ws: @mutable PrepWorkspace,
+                        index: u64,
+                        length: u64,
+                        selected_branch: bool8
+                    )
+                        requires index <= 24
+                        terminates?
+                        reaches |process_authority|::ProcessArguments
+                        requires index < 24
+                        requires length <= 512
+                        requires selected_branch
+                    {
+                        ws.has_controls = true;
+                        walk(ws, index + 1)
+                    }
+
+                    machine walk_step_5(
+                        ws: @mutable PrepWorkspace,
+                        index: u64,
+                        length: u64,
+                        selected_branch: bool8,
+                        initial_buffer: [u8; 512]
+                    )
+                        requires index <= 24
+                        terminates?
+                        reaches |process_authority|::ProcessArguments
+                        requires index < 24
+                        requires length <= 512
+                        requires !(selected_branch)
+                    {
+                        mutable buffer: [u8; 512] = initial_buffer;
+                        let selected_branch_next: bool8 = slice_eq(@buffer[0..length], "--darwin-stat");
+                        transition selected_branch_next {
+                            true -> walk_step_6(ws, index, length, selected_branch, selected_branch_next),
+                            false -> walk_step_7(ws, index, length, selected_branch, selected_branch_next, buffer)
                         }
 
-                        machine walk_step_3(ws: @mutable PrepWorkspace, index: u64, length: u64, initial_buffer: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512 {
-                            mutable buffer: [u8; 512] = initial_buffer;
+                        machine walk_step_6(
+                            ws: @mutable PrepWorkspace,
+                            index: u64,
+                            length: u64,
+                            selected_branch: bool8,
+                            selected_branch_next: bool8
+                        )
+                            requires index <= 24
+                            terminates?
+                            reaches |process_authority|::ProcessArguments
+                            requires index < 24
+                            requires length <= 512
+                            requires !(selected_branch)
+                            requires selected_branch_next
+                        {
+                            ws.is_darwin_stat = true;
+                            walk(ws, index + 1)
+                        }
 
-                                let selected_branch: bool8 = slice_eq(@buffer[0..length], "--controls");
-                                transition selected_branch {
-                                    true -> walk_step_4(ws, index, length, selected_branch),
-                                    false ->
-                                        walk_step_5(ws, index, length, selected_branch, buffer)
+                        machine walk_step_7(
+                            ws: @mutable PrepWorkspace,
+                            index: u64,
+                            length: u64,
+                            selected_branch: bool8,
+                            selected_branch_next: bool8,
+                            initial_buffer: [u8; 512]
+                        )
+                            requires index <= 24
+                            terminates?
+                            reaches |process_authority|::ProcessArguments
+                            requires index < 24
+                            requires length <= 512
+                            requires !(selected_branch)
+                            requires !(selected_branch_next)
+                        {
+                            mutable buffer: [u8; 512] = initial_buffer;
+                            transition index + 1 < 24 {
+                                false -> {},
+                                true -> walk_step_8(ws, index, length, selected_branch, selected_branch_next, buffer)
+                            }
+
+                            machine walk_step_8(
+                                ws: @mutable PrepWorkspace,
+                                index: u64,
+                                length: u64,
+                                selected_branch: bool8,
+                                selected_branch_next: bool8,
+                                initial_buffer: [u8; 512]
+                            )
+                                requires index <= 24
+                                terminates?
+                                reaches |process_authority|::ProcessArguments
+                                requires index < 24
+                                requires length <= 512
+                                requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                requires index + 1 < 24
+                            {
+                                mutable buffer: [u8; 512] = initial_buffer;
+
+                                mutable vbuf: [u8; 512];
+                                let selected_branch_next_next: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(
+                                    index + 1,
+                                    @mutable vbuf[..]
+                                );
+                                transition selected_branch_next_next {
+                                    |arguments|::ArgumentRead::Ok { length as vlen } ->
+                                        walk_step_9(ws, index, length, selected_branch, selected_branch_next, vlen, vbuf, buffer),
+                                    _ -> {}
                                 }
 
-                                machine walk_step_4(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8)
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires selected_branch {
-                                        ws.has_controls = true;
-                                        walk(ws, index + 1)
+                                machine walk_step_9(
+                                    ws: @mutable PrepWorkspace,
+                                    index: u64,
+                                    length: u64,
+                                    selected_branch: bool8,
+                                    selected_branch_next: bool8,
+                                    vlen: u64,
+                                    initial_vbuf: [u8; 512],
+                                    initial_buffer: [u8; 512]
+                                )
+                                    requires index <= 24
+                                    terminates?
+                                    reaches |process_authority|::ProcessArguments
+                                    requires index < 24
+                                    requires length <= 512
+                                    requires !(selected_branch)
+                                    requires !(selected_branch_next)
+                                    requires index + 1 < 24
+                                {
+                                    mutable vbuf: [u8; 512] = initial_vbuf;
+                                    mutable buffer: [u8; 512] = initial_buffer;
+
+                                    transition vlen <= 512 {
+                                        false -> {},
+                                        true -> walk_step_10(ws, index, length, selected_branch, selected_branch_next, vlen, buffer, vbuf)
                                     }
 
-                                machine walk_step_5(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8, initial_buffer: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires !(selected_branch) {
-                                    mutable buffer: [u8; 512] = initial_buffer;
-                                 let selected_branch_next: bool8 = slice_eq(@buffer[0..length], "--darwin-stat");
-                                 transition selected_branch_next {
-                                            true -> walk_step_6(ws, index, length, selected_branch, selected_branch_next),
+                                    machine walk_step_10(
+                                        ws: @mutable PrepWorkspace,
+                                        index: u64,
+                                        length: u64,
+                                        selected_branch: bool8,
+                                        selected_branch_next: bool8,
+                                        vlen: u64,
+                                        initial_buffer: [u8; 512],
+                                        initial_vbuf: [u8; 512]
+                                    )
+                                        requires index <= 24
+                                        terminates?
+                                        reaches |process_authority|::ProcessArguments
+                                        requires index < 24
+                                        requires length <= 512
+                                        requires !(selected_branch)
+                                        requires !(selected_branch_next)
+                                        requires index + 1 < 24
+                                        requires vlen <= 512
+                                    {
+                                        mutable buffer: [u8; 512] = initial_buffer;
+                                        mutable vbuf: [u8; 512] = initial_vbuf;
+
+                                        let key: @[u8] = @buffer[0..length];
+                                        let value: @[u8] = @vbuf[0..vlen];
+                                        match slice_eq(key, "--output") {
+                                            true -> {
+                                                ws.output_len = copy_to_512(value, @mutable ws.output_dir);
+                                            },
                                             false ->
-                                                walk_step_7(ws, index, length, selected_branch, selected_branch_next, buffer)
-                                        }
-
-                                 machine walk_step_6(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8)
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires !(selected_branch)
-                                     requires selected_branch_next {
-                                                ws.is_darwin_stat = true;
-                                                walk(ws, index + 1)
-                                            }
-
-                                 machine walk_step_7(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8, initial_buffer: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires !(selected_branch)
-                                     requires !(selected_branch_next) {
-                                     mutable buffer: [u8; 512] = initial_buffer;
-                                  transition index + 1 < 24 {
-                                                    false -> {},
-                                                    true -> walk_step_8(ws, index, length, selected_branch, selected_branch_next, buffer)
-                                                }
-
-                                  machine walk_step_8(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8, initial_buffer: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires !(selected_branch)
-                                     requires !(selected_branch_next)
-                                      requires index + 1 < 24 {
-                                      mutable buffer: [u8; 512] = initial_buffer;
-
-                                                        mutable vbuf: [u8; 512];
-                                                        let selected_branch_next_next: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index + 1, @mutable vbuf[..]);
-                                                        transition selected_branch_next_next {
-                                                            |args_svc|::ArgumentRead::Ok { length as vlen } -> walk_step_9(ws, index, length, selected_branch, selected_branch_next, vlen, vbuf, buffer),
-                                                            _ -> {}
-                                                        }
-
-                                                        machine walk_step_9(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8, vlen: u64, initial_vbuf: [u8; 512], initial_buffer: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires !(selected_branch)
-                                     requires !(selected_branch_next)
-                                      requires index + 1 < 24 {
-                                                            mutable vbuf: [u8; 512] = initial_vbuf;
-                                                            mutable buffer: [u8; 512] = initial_buffer;
-
-                                                                transition vlen <= 512 {
-                                                                    false -> {},
-                                                                    true -> walk_step_10(ws, index, length, selected_branch, selected_branch_next, vlen, buffer, vbuf)
-                                                                }
-
-                                                                machine walk_step_10(ws: @mutable PrepWorkspace, index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8, vlen: u64, initial_buffer: [u8; 512], initial_vbuf: [u8; 512])
-        requires index <= 24
-        terminates?
-        reaches |proc_auth|::ProcessArguments
-            requires index < 24
-                            requires length <= 512
-                                    requires !(selected_branch)
-                                     requires !(selected_branch_next)
-                                      requires index + 1 < 24
-                                                                    requires vlen <= 512 {
-                                                                    mutable buffer: [u8; 512] = initial_buffer;
-                                                                    mutable vbuf: [u8; 512] = initial_vbuf;
-
-                                                                        let key: @[u8] = @buffer[0..length];
-                                                                        let value: @[u8] = @vbuf[0..vlen];
-                                                                        match slice_eq(key, "--output") {
+                                                match slice_eq(key, "--fixture") {
+                                                    true -> {
+                                                        ws.fixture_len = copy_to_512(value, @mutable ws.fixture_dir);
+                                                    },
+                                                    false ->
+                                                        match slice_eq(key, "--stem") {
+                                                            true -> {
+                                                                ws.stem_len = copy_to_128(value, @mutable ws.stem_buf);
+                                                            },
+                                                            false ->
+                                                                match slice_eq(key, "--define") {
+                                                                    true -> {
+                                                                        ws.define_len = copy_to_128(value, @mutable ws.define_buf);
+                                                                    },
+                                                                    false ->
+                                                                        match slice_eq(key, "--cc") {
                                                                             true -> {
-                                                                                ws.output_len = copy_to_512(value, @mutable ws.output_dir);
+                                                                                ws.cc_len = copy_to_512(value, @mutable ws.cc_path);
                                                                             },
                                                                             false ->
-                                                                                match slice_eq(key, "--fixture") {
+                                                                                match slice_eq(key, "--target") {
                                                                                     true -> {
-                                                                                        ws.fixture_len = copy_to_512(value, @mutable ws.fixture_dir);
-                                                                                    },
-                                                                                    false ->
-                                                                                        match slice_eq(key, "--stem") {
+                                                                                        ws.target_len = copy_target(value, @mutable ws.target_name);
+                                                                                        match slice_eq(value, "windows_x86_64") || slice_eq(
+                                                                                                value,
+                                                                                                "windows_arm64"
+                                                                                            ) {
                                                                                             true -> {
-                                                                                                ws.stem_len = copy_to_128(value, @mutable ws.stem_buf);
+                                                                                                ws.host_os = OS_WINDOWS;
                                                                                             },
                                                                                             false ->
-                                                                                                match slice_eq(key, "--define") {
+                                                                                                match slice_eq(value, "macos_arm64") || slice_eq(
+                                                                                                        value,
+                                                                                                        "macos_x86_64"
+                                                                                                    ) {
                                                                                                     true -> {
-                                                                                                        ws.define_len = copy_to_128(
-                                                                                                            value,
-                                                                                                            @mutable ws.define_buf
-                                                                                                        );
+                                                                                                        ws.host_os = OS_DARWIN;
                                                                                                     },
-                                                                                                    false ->
-                                                                                                        match slice_eq(key, "--cc") {
-                                                                                                            true -> {
-                                                                                                                ws.cc_len = copy_to_512(
-                                                                                                                    value,
-                                                                                                                    @mutable ws.cc_path
-                                                                                                                );
-                                                                                                            },
-                                                                                                            false ->
-                                                                                                                match slice_eq(key, "--target") {
-                                                                                                                    true -> {
-                                                                                                                        ws.target_len = copy_target(
-                                                                                                                            value,
-                                                                                                                            @mutable ws.target_name
-                                                                                                                        );
-                                                                                                                        match slice_eq(value, "windows_x86_64")
-                                                                                                                                || slice_eq(
-                                                                                                                                value,
-                                                                                                                                "windows_arm64"
-                                                                                                                            ) {
-                                                                                                                            true -> {
-                                                                                                                                ws.host_os = OS_WINDOWS;
-                                                                                                                            },
-                                                                                                                            false ->
-                                                                                                                                match slice_eq(
-                                                                                                                                        value,
-                                                                                                                                        "macos_arm64"
-                                                                                                                                    ) || slice_eq(
-                                                                                                                                        value,
-                                                                                                                                        "macos_x86_64"
-                                                                                                                                    ) {
-                                                                                                                                    true -> {
-                                                                                                                                        ws.host_os = OS_DARWIN;
-                                                                                                                                    },
-                                                                                                                                    false -> {
-                                                                                                                                        ws.host_os = OS_LINUX;
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                        };
-                                                                                                                        ws.is_arm64 = slice_eq(
-                                                                                                                            value,
-                                                                                                                            "macos_arm64"
-                                                                                                                        ) || slice_eq(value, "linux_arm64")
-                                                                                                                            || slice_eq(value, "windows_arm64");
-                                                                                                                    },
-                                                                                                                    false -> {}
-                                                                                                                }
-                                                                                                        }
+                                                                                                    false -> {
+                                                                                                        ws.host_os = OS_LINUX;
+                                                                                                    }
                                                                                                 }
-                                                                                        }
+                                                                                        };
+                                                                                        ws.is_arm64 = slice_eq(value, "macos_arm64") || slice_eq(
+                                                                                            value,
+                                                                                            "linux_arm64"
+                                                                                        ) || slice_eq(value, "windows_arm64");
+                                                                                    },
+                                                                                    false -> {}
                                                                                 }
-                                                                        };
-                                                                        walk(ws, index + 2)
-                                                                    }
-                                                            }
-                                                    } } }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        };
+                                        walk(ws, index + 2)
+                                    }
+                                }
                             }
+                        }
                     }
+                }
             }
+        }
     }
 }
 
@@ -1222,9 +1441,10 @@ public machine main()
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     match |pages|::allocate_zeroed::<PrepWorkspace>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1),
+        |pages|::ZeroedAllocation::Failed -> |process_exit|::ProcessExit::exit_process(1),
         |pages|::ZeroedAllocation::Ready { storage } -> {
             mutable workspace_buffer: |pages|::PageBuffer<PrepWorkspace> = move storage;
             let slots: @mutable [PrepWorkspace] = |pages|::as_mut_slice::<PrepWorkspace>(@mutable workspace_buffer);
@@ -1241,7 +1461,7 @@ public machine main()
                 false -> 1
             };
             |pages|::release_plain::<PrepWorkspace>(move workspace_buffer);
-            |proc_exit|::ProcessExit::exit_process(exit_code);
+            |process_exit|::ProcessExit::exit_process(exit_code);
         }
     };
 }

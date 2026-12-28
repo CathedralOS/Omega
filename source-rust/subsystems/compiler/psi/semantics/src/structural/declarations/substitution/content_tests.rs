@@ -47,7 +47,7 @@ fn projected_content_keeps_its_sibling_field_prefix_revision_and_suffix() {
     let root = StructuralTypeId::new(1).unwrap();
     let leaf = StructuralTypeId::new(2).unwrap();
     let mut identities = TerminalIdentityTableBuilder::default();
-    let field_id = |i| StructuralFieldId::new(i).unwrap();
+    let field_id = |field_index| StructuralFieldId::new(field_index).unwrap();
     let mut field = |id, name, carrier| StructuralFieldDeclaration {
         declaration_identity: Default::default(),
         inline_carrier: None,

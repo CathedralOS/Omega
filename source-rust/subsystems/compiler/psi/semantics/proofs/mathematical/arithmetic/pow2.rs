@@ -178,7 +178,7 @@ pub(super) fn emit_pow2_laws(
             let n_sum_k = (call core.int_nonneg, (call core.nat_add, ka, ky));
             let pky = (call int_pow2, nky);
             let pa = (call int_pow2, (var a));
-            let f4 = (lam [_w: int_type]
+            let lambda_term_4 = (lam [_w: int_type]
                 (call core.int_mul, (call int_pow2, (var _w)), (call int_pow2, (call core.int_nonneg, (fst (var hy))))));
             let e1 = (cong int_type, int_type, (lam [_w: int_type] (call int_pow2, (call core.int_add, (var _w), (var y)))), (var a),
                 nka, (sym int_type, nka, (var a), nka_eq_a));
@@ -186,15 +186,15 @@ pub(super) fn emit_pow2_laws(
                 (lam [_w: int_type]
                     (call int_pow2, (call core.int_add, (call core.int_nonneg, (fst (var ha))), (var _w)))),
                 (var y), nky, (sym int_type, nky, (var y), nky_eq_y));
-            let e6 = (cong int_type, int_type,
+            let congruence_proof_6 = (cong int_type, int_type,
                 (lam [_w: int_type] (call core.int_mul, (call int_pow2, (var a)), (call int_pow2, (var _w)))),
                 nky, (var y), nky_eq_y);
             (trans_chain int_type, (call int_pow2, (call core.int_add, (var a), (var y))),
                 [(call int_pow2, (call core.int_add, nka, (var y))), e1], [(call int_pow2, nka_nky), e2],
                 [(call int_pow2, n_sum_k), (cong int_type, int_type, (decl int_pow2), nka_nky, n_sum_k, (call order_laws.int_add_nonneg_add, ka, ky))],
                 [(call core.int_mul, (call int_pow2, nka), pky), (call nat_pow2_add, ka, ky)],
-                [(call core.int_mul, pa, pky), (cong int_type, int_type, f4, nka, (var a), nka_eq_a)],
-                [(call core.int_mul, pa, (call int_pow2, (var y))), e6])
+                [(call core.int_mul, pa, pky), (cong int_type, int_type, lambda_term_4, nka, (var a), nka_eq_a)],
+                [(call core.int_mul, pa, (call int_pow2, (var y))), congruence_proof_6])
         })
     }?;
 
@@ -315,9 +315,9 @@ pub(super) fn emit_pow2_laws(
         let int_type = (decl core.int);
         [a: int_type, pa: int_type, sq: int_type]
         => {
-            let r1 = (arrow (id int_type, (call core.int_mul, (var pa), (var pa)), (var sq)),
+            let function_type_1 = (arrow (id int_type, (call core.int_mul, (var pa), (var pa)), (var sq)),
                 (id int_type, (call int_pow2, (call core.int_double, (var a))), (var sq)));
-            (arrow (call core.int_le, (decl core.int_zero), (var a)), (id int_type, (call int_pow2, (var a)), (var pa)), r1)
+            (arrow (call core.int_le, (decl core.int_zero), (var a)), (id int_type, (call int_pow2, (var a)), (var pa)), function_type_1)
         }
         := (lam [
             ha: (call core.int_le, (decl core.int_zero), (var a)),
@@ -340,9 +340,9 @@ pub(super) fn emit_pow2_laws(
         let int_type = (decl core.int);
         [a: int_type, pa: int_type, sq: int_type]
         => {
-            let r1 = (arrow (id int_type, (call core.int_mul, (var pa), (var pa)), (var sq)),
+            let function_type_1 = (arrow (id int_type, (call core.int_mul, (var pa), (var pa)), (var sq)),
                 (id int_type, (call int_pow2, (call core.int_odd, (var a))), (call core.int_double, (var sq))));
-            (arrow (call core.int_le, (decl core.int_zero), (var a)), (id int_type, (call int_pow2, (var a)), (var pa)), r1)
+            (arrow (call core.int_le, (decl core.int_zero), (var a)), (id int_type, (call int_pow2, (var a)), (var pa)), function_type_1)
         }
         := (lam [
             ha: (call core.int_le, (decl core.int_zero), (var a)),

@@ -1,7 +1,7 @@
 // Executable image emission request kinds and application metadata settlement.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/image/image_request.rs` 1:1.
 
-use target_profile.omg as tp;
+use target_profile.omg;
 
 // ExecutableImageEmissionRequest kinds.
 public const IMAGE_REQ_DIRECT: u8 = 1u8;
@@ -37,7 +37,7 @@ public machine settle_application_metadata_for_profile(
     has_authored_id: bool8,
     authored_id: @[u8]
 ) -> ImageMetadataSettlement {
-    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    let target: |target_profile|::NativeTarget = |target_profile|::profile_native_target(profile, |target_profile|::target_linux_x64());
     let settled: ImageMetadataSettlement = settle_application_metadata(
         request_kind,
         requested_subsystem,
@@ -49,7 +49,7 @@ public machine settle_application_metadata_for_profile(
         has_authored_id,
         authored_id
     );
-    let outcome: ImageMetadataSettlement = match settled.error == IMAGE_META_OK && |tp|::macho_platform_is_ios(|tp|::profile_macho_platform(profile))
+    let outcome: ImageMetadataSettlement = match settled.error == IMAGE_META_OK && |target_profile|::macho_platform_is_ios(|target_profile|::profile_macho_platform(profile))
             && !(has_requested_code_sig || settled.adopted_authored_identifier) {
         true -> ImageMetadataSettlement {
                 error: IMAGE_META_ERR_MISSING_IOS_IDENTIFIER,
@@ -68,13 +68,13 @@ public machine settle_application_metadata(
     requested_subsystem: u16,
     has_requested_code_sig: bool8,
     requested_code_sig: @[u8],
-    target: |tp|::NativeTarget,
+    target: |target_profile|::NativeTarget,
     intent: u8,
     subsystem: u16,
     has_authored_id: bool8,
     authored_id: @[u8]
 ) -> ImageMetadataSettlement {
-    let outcome: ImageMetadataSettlement = match request_kind < IMAGE_REQ_DIRECT || request_kind > IMAGE_REQ_WASM_COMPONENT || intent > |tp|::INTENT_GUI {
+    let outcome: ImageMetadataSettlement = match request_kind < IMAGE_REQ_DIRECT || request_kind > IMAGE_REQ_WASM_COMPONENT || intent > |target_profile|::INTENT_GUI {
         true -> ImageMetadataSettlement {
                 error: IMAGE_META_ERR_INVALID_REQUEST,
                 adopted_authored_identifier: false
@@ -88,7 +88,7 @@ public machine settle_application_metadata(
                                 adopted_authored_identifier: false
                             },
                         _ -> {
-                            match has_authored_id && has_requested_code_sig && !|tp|::bytes_eq(requested_code_sig, authored_id) {
+                            match has_authored_id && has_requested_code_sig && !|target_profile|::bytes_eq(requested_code_sig, authored_id) {
                                 true -> ImageMetadataSettlement {
                                         error: IMAGE_META_ERR_IDENTIFIER_MISMATCH,
                                         adopted_authored_identifier: false
@@ -109,12 +109,12 @@ public machine settle_application_metadata(
     outcome
 
     machine check_macos_gui(
-        target: |tp|::NativeTarget,
+        target: |target_profile|::NativeTarget,
         intent: u8,
         has_sig: bool8,
         adopted: bool8
     ) -> ImageMetadataSettlement {
-        transition target.object_format == |tp|::FMT_MACHO && intent == |tp|::INTENT_GUI && !has_sig {
+        transition target.object_format == |target_profile|::FMT_MACHO && intent == |target_profile|::INTENT_GUI && !has_sig {
             true -> ImageMetadataSettlement {
                     error: IMAGE_META_ERR_MISSING_GUI_IDENTIFIER,
                     adopted_authored_identifier: false

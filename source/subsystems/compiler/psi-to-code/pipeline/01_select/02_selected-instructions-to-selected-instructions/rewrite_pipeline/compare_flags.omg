@@ -1,14 +1,14 @@
 // Selected instructions publish a single condition-code unit. A flag read
 // before the first writer makes that unit live on entry. Only blocks with
 // no writer can carry another block's demand back to their predecessors.
-use {native_selected_instructions}/selected_instruction_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
-const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
+const BLOCKS: u64 = |selected_instruction_program|::MAX_SELECTED_BLOCKS;
 const EDGES: u64 = 2 * BLOCKS;
-const FLAG_READERS: u64 = (1u64 << (|ir|::SEL_OP_MAT_BOOL as u64)) | (1u64 << (|ir|::SEL_OP_CSEL as u64));
-const SCALAR_COMPARES: u64 = (1u64 << (|ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|ir|::SEL_OP_CMP_ZERO as u64));
-const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|ir|::SEL_OP_TEST_RI as u64)) | (1u64 << (|ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|ir|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|ir|::SEL_OP_SCAN_BYTE_SEQUENCE as u64)) | (1u64 << (|ir|::SEL_OP_BYTE_SEQUENCE_EQUAL as u64)) | (1u64 << (|ir|::SEL_OP_DIV_RR as u64)) | (1u64 << (|ir|::SEL_OP_REM_RR as u64)) | (1u64 << (|ir|::SEL_OP_TRAPPING_INTEGER as u64)) | (1u64 << (|ir|::SEL_OP_SATURATING_INTEGER as u64)) | (1u64 << (|ir|::SEL_OP_COPY_BYTES as u64)) | (1u64 << (|ir|::SEL_OP_ZERO_BYTES as u64));
+const FLAG_READERS: u64 = (1u64 << (|selected_instruction_program|::SEL_OP_MAT_BOOL as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CSEL as u64));
+const SCALAR_COMPARES: u64 = (1u64 << (|selected_instruction_program|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CMP_RI as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CMP_ZERO as u64));
+const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|selected_instruction_program|::SEL_OP_TEST_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_TEST_RI as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_SCAN_BYTE_SEQUENCE as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_BYTE_SEQUENCE_EQUAL as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_DIV_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_REM_RR as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_TRAPPING_INTEGER as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_SATURATING_INTEGER as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_COPY_BYTES as u64)) | (1u64 << (|selected_instruction_program|::SEL_OP_ZERO_BYTES as u64));
 
 public data Block [copy] {
     first_predecessor: u64;
@@ -22,43 +22,43 @@ public data Flow {
 }
 
 public machine reads(
-    inst: |ir|::SelectedInstructionEntry
+    inst: |selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
     row_reads(@inst)
 }
 
 machine row_reads(
-    inst: @|ir|::SelectedInstructionEntry
+    instruction: @|selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
-    inst.reads_flags || (inst.opcode < 64u8 && ((FLAG_READERS >>(inst.opcode as u64)) & 1u64) != 0u64)
+    instruction.reads_flags || (instruction.opcode < 64u8 && ((FLAG_READERS >>(instruction.opcode as u64)) & 1u64) != 0u64)
 }
 
 // A call destroys the condition-code unit even when its implicit
 // clobber was not materialized as an explicit flag destination.
 public machine clobbers(
-    inst: |ir|::SelectedInstructionEntry
+    inst: |selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
     row_clobbers(@inst)
 }
 
 machine row_clobbers(
-    inst: @|ir|::SelectedInstructionEntry
+    instruction: @|selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
-    inst.writes_flags || (inst.opcode < 64u8 && ((FLAG_CLOBBERS >>(inst.opcode as u64)) & 1u64) != 0u64)
+    instruction.writes_flags || (instruction.opcode < 64u8 && ((FLAG_CLOBBERS >>(instruction.opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine scalar_compare(
-    inst: |ir|::SelectedInstructionEntry
+    inst: |selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
     row_is_scalar_compare(@inst)
 }
 
 machine row_is_scalar_compare(
-    inst: @|ir|::SelectedInstructionEntry
+    instruction: @|selected_instruction_program|::SelectedInstructionEntry
 ) -> bool8 {
-    (inst.opcode < 64u8 && ((SCALAR_COMPARES >>(inst.opcode as u64)) & 1u64) != 0u64) && inst.writes_flags && !row_reads(inst) && (inst.destination_vreg as u64) == 0
-        && (inst.high_result_vreg as u64) == 0 && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0
-        && inst.local_storage_bytes == 0 && inst.trapping_index == 0u16
+    (instruction.opcode < 64u8 && ((SCALAR_COMPARES >>(instruction.opcode as u64)) & 1u64) != 0u64) && instruction.writes_flags && !row_reads(instruction)
+        && (instruction.destination_vreg as u64) == 0 && (instruction.high_result_vreg as u64) == 0 && instruction.memory_width_bytes == 0 && instruction.call_target_id == 0
+        && instruction.arguments.count == 0 && instruction.result_storage_bytes == 0 && instruction.local_storage_bytes == 0 && instruction.trapping_index == 0u16
 }
 
 data Input [copy] {
@@ -68,7 +68,7 @@ data Input [copy] {
 }
 
 machine first_effect(
-    rows: @[|ir|::SelectedInstructionEntry],
+    rows: @[|selected_instruction_program|::SelectedInstructionEntry],
     index: u64
 ) -> Input
     requires index <= rows.length
@@ -103,14 +103,14 @@ machine demand(
 }
 
 machine seed(
-    program: @|ir|::SelectedInstructionProgram,
-    si_functions: @[|ir|::SelectedFunctionEntry],
-    si_blocks: @[|ir|::SelectedBlockEntry],
-    si_instructions: @[|ir|::SelectedInstructionEntry],
-    si_terminators: @[|ir|::SelectedTerminatorEntry],
-    si_trapping: @[|ir|::TrappingInteger],
-    si_arg_vregs: @[u64],
-    si_arg_param_bits: @[u16],
+    program: @|selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @[|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @[|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @[|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @[|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @[|selected_instruction_program|::TrappingInteger],
+    selected_argument_virtual_registers: @[u64],
+    selected_argument_parameter_bits: @[u16],
     start: u64,
     count: u64,
     local: u64,
@@ -119,26 +119,26 @@ machine seed(
     f_queue: @mutable [u32]
 ) -> bool8
     requires f_blocks.length == BLOCKS && f_queue.length == BLOCKS && start <= BLOCKS && count <= BLOCKS - start && local <= count
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - local
 {
     let outcome: bool8 = match local < count && local < BLOCKS && start + local < BLOCKS {
         false -> true,
         true -> {
-            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
+            let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + local];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            match first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    let input: Input = first_effect(@si_instructions[first..first + byte_length], 0);
-                    let fused: bool8 = si_terminators[start + local].terminator_kind == |ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                    let input: Input = first_effect(@selected_instructions[first..first + byte_length], 0);
+                    let fused: bool8 = selected_terminators[start + local].terminator_kind == |selected_instruction_program|::SEL_TERM_FUSED_CMP_BRANCH;
                     let forwarded: bool8 = input in Input::Forwarded;
                     f_blocks[local] = Block {
                         first_predecessor: 0,
@@ -150,13 +150,13 @@ machine seed(
                         _ ->
                             seed(
                                 program,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
                                 si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
                                 start,
                                 count,
                                 local + 1,
@@ -286,7 +286,7 @@ machine solve(
 }
 
 machine sweep(
-    rows: @mutable [|ir|::SelectedInstructionEntry],
+    rows: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
     end: u64,
     live: bool8
 )
@@ -296,11 +296,11 @@ machine sweep(
     match end > 0 {
         false -> {},
         true -> {
-            let inst: @|ir|::SelectedInstructionEntry = @rows[end - 1];
-            let live_before: bool8 = row_reads(inst) || (live && !row_clobbers(inst));
-            match !live && row_is_scalar_compare(inst) {
+            let instruction: @|selected_instruction_program|::SelectedInstructionEntry = @rows[end - 1];
+            let live_before: bool8 = row_reads(instruction) || (live && !row_clobbers(instruction));
+            match !live && row_is_scalar_compare(instruction) {
                 true -> {
-                    rows[end - 1].opcode = |ir|::SEL_OP_NOP;
+                    rows[end - 1].opcode = |selected_instruction_program|::SEL_OP_NOP;
                 },
                 false -> {}
             };
@@ -310,14 +310,14 @@ machine sweep(
 }
 
 machine sweep_blocks(
-    program: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    program: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_instruction_program|::TrappingInteger],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     start: u64,
     blocks: @[Block],
     index: u64
@@ -325,35 +325,35 @@ machine sweep_blocks(
     requires start <= BLOCKS &&
     blocks.length <= BLOCKS - start && index <=
     blocks.length
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires selected_argument_virtual_registers.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
     terminates by
     blocks.length - index
 {
     let outcome: bool8 = match index < blocks.length && start + index < BLOCKS {
         false -> true,
         true -> {
-            let block: @|ir|::SelectedBlockEntry = @si_blocks[start + index];
+            let block: @|selected_instruction_program|::SelectedBlockEntry = @selected_blocks[start + index];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            match first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    sweep(@mutable si_instructions[first..first + byte_length], byte_length, blocks[index].live_out);
+                    sweep(@mutable selected_instructions[first..first + byte_length], byte_length, blocks[index].live_out);
                     sweep_blocks(
                         program,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
                         si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
                         start,
                         blocks,
                         index + 1
@@ -366,12 +366,12 @@ machine sweep_blocks(
 }
 
 public machine remove_dead(
-    program: @mutable |ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|ir|::TrappingInteger],
+    program: @mutable |selected_instruction_program|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_instruction_program|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_instruction_program|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_instruction_program|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_instruction_program|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_instruction_program|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
     start: u64,
@@ -388,13 +388,13 @@ public machine remove_dead(
         && start <= BLOCKS
         && spans.length <= BLOCKS - start
         && spans.length <= BLOCKS
-    requires si_functions.length == |ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_functions.length == |selected_instruction_program|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_instruction_program|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_instruction_program|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_instruction_program|::MAX_SELECTED_INSTRUCTIONS
 {
     flow.tail = 0;
     let outcome: bool8 = match {

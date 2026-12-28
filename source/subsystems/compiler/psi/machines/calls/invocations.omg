@@ -1,7 +1,7 @@
 // Block boundary/module invocations and external reach from
 // source-rust/subsystems/compiler/psi/machines/calls/invocations.rs.
-use call_contexts.omg as cc;
-use direct_calls.omg as dc;
+use call_contexts.omg;
+use direct_calls.omg;
 
 public const REACH_NONE: u8 = 0u8;
 public const REACH_MACHINE: u8 = 1u8;
@@ -33,7 +33,7 @@ public data ExternalReach [copy] {
 }
 
 public data TerminatorExternalReach [copy] {
-    site: |cc|::InvocationSite;
+    site: |call_contexts|::InvocationSite;
     reach: ExternalReach;
 }
 
@@ -67,7 +67,7 @@ public data TerminatorSummary [copy] {
 
 public data BoundaryInvocationRecord [copy] {
     block: u64;
-    site: |cc|::InvocationSite;
+    site: |call_contexts|::InvocationSite;
     boundary: u64;
     scalar_arg_start: u64;
     scalar_arg_len: u64;
@@ -79,7 +79,7 @@ public data BoundaryInvocationRecord [copy] {
 }
 
 public data ModuleInvocationRecord [copy] {
-    site: |cc|::InvocationSite;
+    site: |call_contexts|::InvocationSite;
     callee: u64;
     scalar_arg_start: u64;
     scalar_arg_len: u64;
@@ -99,13 +99,13 @@ public data InvocationCollection [copy] {
 }
 
 public machine operation_external_reach(
-    operation: |dc|::CallOperationSummary
+    operation: |direct_calls|::CallOperationSummary
 ) -> ExternalReach {
     let outcome: ExternalReach = match {
-        |dc|::is_module_call(operation.kind) -> ExternalReach { kind: REACH_MACHINE, target_id: operation.callee, .. },
-        operation.kind == |dc|::OP_BOUNDARY_CALL -> ExternalReach { kind: REACH_BOUNDARY, target_id: operation.callee, .. },
-        operation.kind == |dc|::OP_CALL_MACHINE -> ExternalReach { kind: REACH_COMPUTED_CALL, .. },
-        operation.kind == |dc|::OP_INSTR_SERVICE || operation.kind == |dc|::OP_REGISTER_ACCESS ->
+        |direct_calls|::is_module_call(operation.kind) -> ExternalReach { kind: REACH_MACHINE, target_id: operation.callee, .. },
+        operation.kind == |direct_calls|::OP_BOUNDARY_CALL -> ExternalReach { kind: REACH_BOUNDARY, target_id: operation.callee, .. },
+        operation.kind == |direct_calls|::OP_CALL_MACHINE -> ExternalReach { kind: REACH_COMPUTED_CALL, .. },
+        operation.kind == |direct_calls|::OP_INSTR_SERVICE || operation.kind == |direct_calls|::OP_REGISTER_ACCESS ->
             ExternalReach {
                 kind: REACH_INSTRUCTION_SERVICE,
                 target_id: operation.service_id
@@ -122,8 +122,8 @@ public machine terminator_external_reach(
         terminator.edge == 0 || terminator.target == 0 -> TerminatorExternalReach { .. },
         terminator.kind == TERM_INVOKE_NO_NORMAL ->
             TerminatorExternalReach {
-                site: |cc|::InvocationSite {
-                    kind: |cc|::INV_SITE_INVOKE_NO_NORMAL,
+                site: |call_contexts|::InvocationSite {
+                    kind: |call_contexts|::INV_SITE_INVOKE_NO_NORMAL,
                     id: terminator.edge,
                     ..
                 },
@@ -131,8 +131,8 @@ public machine terminator_external_reach(
             },
         terminator.kind == TERM_EXTERNAL_COMPLETION ->
             TerminatorExternalReach {
-                site: |cc|::InvocationSite {
-                    kind: |cc|::INV_SITE_EXTERNAL_COMPLETION,
+                site: |call_contexts|::InvocationSite {
+                    kind: |call_contexts|::INV_SITE_EXTERNAL_COMPLETION,
                     id: terminator.edge,
                     ..
                 },
@@ -154,7 +154,7 @@ machine valid_terminator(
 
 public machine collect_block_boundary_invocations(
     block: u64,
-    operations: @[|dc|::CallOperationSummary],
+    operations: @[|direct_calls|::CallOperationSummary],
     terminator: TerminatorSummary,
     output: @mutable [BoundaryInvocationRecord]
 ) -> InvocationCollection
@@ -168,7 +168,7 @@ public machine collect_block_boundary_invocations(
 
     machine collect(
         block: u64,
-        operations: @[|dc|::CallOperationSummary],
+        operations: @[|direct_calls|::CallOperationSummary],
         terminator: TerminatorSummary,
         output: @mutable [BoundaryInvocationRecord],
         index: u64,
@@ -180,13 +180,17 @@ public machine collect_block_boundary_invocations(
     {
         let outcome: InvocationCollection = match {
             index < operations.length -> {
-                let operation: |dc|::CallOperationSummary = operations[index];
+                let operation: |direct_calls|::CallOperationSummary = operations[index];
                 match {
-                    operation.kind != |dc|::OP_BOUNDARY_CALL -> collect(block, operations, terminator, output, index + 1, count),
+                    operation.kind != |direct_calls|::OP_BOUNDARY_CALL -> collect(block, operations, terminator, output, index + 1, count),
                     count < output.length && operation.op_id != 0 && operation.callee != 0 -> {
                         output[count] = BoundaryInvocationRecord {
                             block: block,
-                            site: |cc|::InvocationSite { kind: |cc|::INV_SITE_OPERATION, id: operation.op_id, .. },
+                            site: |call_contexts|::InvocationSite {
+                                kind: |call_contexts|::INV_SITE_OPERATION,
+                                id: operation.op_id,
+                                ..
+                            },
                             boundary: operation.callee,
                             scalar_arg_start: operation.scalar_arg_start,
                             scalar_arg_len: operation.scalar_arg_len,
@@ -226,7 +230,7 @@ public machine collect_block_boundary_invocations(
 // Single-edge returns and jumps own the entire action span. Conditional
 // and case edges use rosters. Call terminators carry no cleanup actions.
 public machine collect_block_module_invocations(
-    operations: @[|dc|::CallOperationSummary],
+    operations: @[|direct_calls|::CallOperationSummary],
     terminator: TerminatorSummary,
     rosters: @[CleanupRoster],
     actions: @[CleanupActionSummary],
@@ -265,7 +269,7 @@ public machine collect_block_module_invocations(
     outcome
 
     machine collect_operations(
-        operations: @[|dc|::CallOperationSummary],
+        operations: @[|direct_calls|::CallOperationSummary],
         output: @mutable [ModuleInvocationRecord],
         index: u64,
         count: u64
@@ -277,13 +281,17 @@ public machine collect_block_module_invocations(
         let outcome: InvocationCollection = match index < operations.length {
             false -> InvocationCollection { ok: true, count: count },
             true -> {
-                let operation: |dc|::CallOperationSummary = operations[index];
+                let operation: |direct_calls|::CallOperationSummary = operations[index];
                 match {
-                    !|dc|::is_module_call(operation.kind) -> collect_operations(operations, output, index + 1, count),
+                    !|direct_calls|::is_module_call(operation.kind) -> collect_operations(operations, output, index + 1, count),
                     count < output.length && operation.op_id != 0 && operation.callee != 0 -> {
-                        let parts: |dc|::DirectCallParts = |dc|::direct_call_parts(operation);
+                        let parts: |direct_calls|::DirectCallParts = |direct_calls|::direct_call_parts(operation);
                         output[count] = ModuleInvocationRecord {
-                            site: |cc|::InvocationSite { kind: |cc|::INV_SITE_OPERATION, id: operation.op_id, .. },
+                            site: |call_contexts|::InvocationSite {
+                                kind: |call_contexts|::INV_SITE_OPERATION,
+                                id: operation.op_id,
+                                ..
+                            },
                             callee: parts.callee,
                             required_contract: operation.required_contract,
                             has_static_reach_binding: operation.has_static_reach_binding,
@@ -352,8 +360,8 @@ public machine collect_block_module_invocations(
             actions[ordinal].kind == CLEANUP_RETIRE_HOME -> collect_actions(edge, actions, output, ordinal + 1, count),
             actions[ordinal].kind == CLEANUP_INVOKE_OWNED && actions[ordinal].cleanup_machine != 0 && edge != 0 && ordinal <= 4294967295u64 && count < output.length -> {
                 output[count] = ModuleInvocationRecord {
-                    site: |cc|::InvocationSite {
-                        kind: |cc|::INV_SITE_CLEANUP,
+                    site: |call_contexts|::InvocationSite {
+                        kind: |call_contexts|::INV_SITE_CLEANUP,
                         id: edge,
                         action_ordinal: ordinal as u32
                     },

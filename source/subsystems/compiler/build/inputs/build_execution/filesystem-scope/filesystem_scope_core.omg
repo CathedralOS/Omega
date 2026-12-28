@@ -83,11 +83,11 @@ public data RequiredOutputsOutcome [copy] {
 
 public machine span_valid(
     span: TextSpan,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match span.offset <= pool_len {
+    let outcome: bool8 = match span.offset <= pool_length {
         true -> {
-            span.len <= pool_len - span.offset
+            span.len <= pool_length - span.offset
         },
         false -> false
     };
@@ -172,24 +172,24 @@ machine compare_spans_loop(
     pool: @[u8],
     a_off: u64,
     b_off: u64,
-    a_len: u64,
-    b_len: u64,
-    min_len: u64,
+    left_length: u64,
+    right_length: u64,
+    minimum_length: u64,
     index: u64
 ) -> u8
     requires a_off <= pool.length
-    requires min_len <= pool.length - a_off
+    requires minimum_length <= pool.length - a_off
     requires b_off <= pool.length
-    requires min_len <= pool.length - b_off
-    requires index <= min_len
-    terminates by min_len - index
+    requires minimum_length <= pool.length - b_off
+    requires index <= minimum_length
+    terminates by minimum_length - index
 {
-    let outcome: u8 = match index == min_len {
+    let outcome: u8 = match index == minimum_length {
         true -> {
-            match a_len < b_len {
+            match left_length < right_length {
                 true -> 1u8,
                 false -> {
-                    match a_len > b_len {
+                    match left_length > right_length {
                         true -> 2u8,
                         false -> 0u8
                     }
@@ -204,7 +204,7 @@ machine compare_spans_loop(
                 false -> {
                     match ab > bb {
                         true -> 2u8,
-                        false -> compare_spans_loop(pool, a_off, b_off, a_len, b_len, min_len, index + 1u64)
+                        false -> compare_spans_loop(pool, a_off, b_off, left_length, right_length, minimum_length, index + 1u64)
                     }
                 }
             }
@@ -259,11 +259,11 @@ public machine span_covers_or_equals_dir(
                                                 true -> true,
                                                 false -> {
                                                     let prefix_end: u64 = prefix.offset + prefix.len;
-                                                    let last_idx: u64 = prefix_end - 1u64;
-                                                    match last_idx < pool.length {
+                                                    let last_index: u64 = prefix_end - 1u64;
+                                                    match last_index < pool.length {
                                                         false -> false,
                                                         true -> {
-                                                            let last_prefix: u8 = pool[last_idx];
+                                                            let last_prefix: u8 = pool[last_index];
                                                             match last_prefix == 47u8 {
                                                                 true -> true,
                                                                 false -> {
@@ -308,8 +308,8 @@ public machine relative_name_is_canonical(
                     match span.len == 0u64 {
                         true -> allow_empty,
                         false -> {
-                            let end_pos: u64 = span.offset + span.len;
-                            check_segments(pool, span.offset, end_pos, span.offset)
+                            let end_position: u64 = span.offset + span.len;
+                            check_segments(pool, span.offset, end_position, span.offset)
                         }
                     }
                 }
@@ -322,16 +322,16 @@ public machine relative_name_is_canonical(
 machine check_segments(
     pool: @[u8],
     seg_start: u64,
-    end_pos: u64,
+    end_position: u64,
     cursor: u64
 ) -> bool8
-    requires end_pos <= pool.length
+    requires end_position <= pool.length
     requires seg_start <= cursor
-    requires cursor <= end_pos
-    terminates by end_pos - cursor
+    requires cursor <= end_position
+    terminates by end_position - cursor
 {
-    let outcome: bool8 = match cursor == end_pos {
-        true -> segment_valid(pool, seg_start, end_pos),
+    let outcome: bool8 = match cursor == end_position {
+        true -> segment_valid(pool, seg_start, end_position),
         false -> {
             let byte: u8 = pool[cursor];
             match byte == 0u8 || byte == 92u8 {
@@ -343,14 +343,14 @@ machine check_segments(
                                 false -> false,
                                 true -> {
                                     let next: u64 = cursor + 1u64;
-                                    match next == end_pos {
+                                    match next == end_position {
                                         true -> false,
-                                        false -> check_segments(pool, next, end_pos, next)
+                                        false -> check_segments(pool, next, end_position, next)
                                     }
                                 }
                             }
                         },
-                        false -> check_segments(pool, seg_start, end_pos, cursor + 1u64)
+                        false -> check_segments(pool, seg_start, end_position, cursor + 1u64)
                     }
                 }
             }
@@ -362,25 +362,25 @@ machine check_segments(
 machine segment_valid(
     pool: @[u8],
     start: u64,
-    end_pos: u64
+    end_position: u64
 ) -> bool8
-    requires start <= end_pos
-    requires end_pos <= pool.length
+    requires start <= end_position
+    requires end_position <= pool.length
 {
-    let byte_length: u64 = end_pos - start;
+    let byte_length: u64 = end_position - start;
     let outcome: bool8 = match byte_length == 0u64 {
         true -> false,
         false -> {
             match byte_length == 1u64 {
                 true -> {
-                    pool[end_pos - 1u64] != 46u8
+                    pool[end_position - 1u64] != 46u8
                 },
                 false -> {
                     match byte_length == 2u64 {
                         true -> {
-                            let b0: u8 = pool[end_pos - 2u64];
-                            let b1: u8 = pool[end_pos - 1u64];
-                            !(b0 == 46u8 && b1 == 46u8)
+                            let pool_byte_0: u8 = pool[end_position - 2u64];
+                            let pool_byte_1: u8 = pool[end_position - 1u64];
+                            !(pool_byte_0 == 46u8 && pool_byte_1 == 46u8)
                         },
                         false -> true
                     }
@@ -528,16 +528,15 @@ public machine scope_bind_captured_source(
 public machine scope_filesystem_access(
     state: ScopeCustodyState
 ) -> ScopeAccessSummary {
-    let outcome: ScopeAccessSummary = match state.has_captured_source {
-        true ->
-            ScopeAccessSummary {
-                access_kind: ACCESS_CAPTURED_SCOPED,
-                read_root_count: 0u64,
-                write_root_count: 1u64,
-                has_sponsor: state.has_sponsor,
-                sponsor_owns_private_staging: state.sponsor_owns_private_staging
-            },
-        false -> {
+    let outcome: ScopeAccessSummary = match
+    state.has_captured_source {
+        true -> ScopeAccessSummary {
+            access_kind: ACCESS_CAPTURED_SCOPED,
+            read_root_count: 0u64,
+            write_root_count: 1u64,
+            has_sponsor: state.has_sponsor,
+            sponsor_owns_private_staging: state.sponsor_owns_private_staging
+        }, false -> {
             match state.has_sponsor {
                 true ->
                     ScopeAccessSummary {
@@ -557,7 +556,8 @@ public machine scope_filesystem_access(
                     }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -565,15 +565,17 @@ public machine scope_is_private_snapshot_execution(
     state: ScopeCustodyState,
     access: ScopeAccessSummary
 ) -> bool8 {
-    let outcome: bool8 = match access.access_kind == ACCESS_CAPTURED_SCOPED && access.has_sponsor && access.sponsor_owns_private_staging && state.has_captured_source
-            && access.read_root_count == 0u64 {
-        false -> false,
-        true -> {
+    let outcome: bool8 = match access.access_kind == ACCESS_CAPTURED_SCOPED && access.has_sponsor && access.sponsor_owns_private_staging &&
+    state.has_captured_source &&
+        access.read_root_count == 0u64
+    {
+        false -> false, true -> {
             let expected: ScopeAccessSummary = scope_filesystem_access(state);
             access.access_kind == expected.access_kind && access.read_root_count == expected.read_root_count && access.write_root_count == expected.write_root_count
                 && access.has_sponsor == expected.has_sponsor && access.sponsor_owns_private_staging == expected.sponsor_owns_private_staging
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -658,45 +660,45 @@ public machine admit_write_root_keys(
 public machine canonicalize_required_outputs(
     pool: @[u8],
     inputs: @[TextSpan],
-    input_len: u64,
+    input_length: u64,
     out_roster: @mutable [TextSpan],
     ancestors_scratch: @mutable [TextSpan]
 ) -> RequiredOutputsOutcome
-    requires input_len <= inputs.length
+    requires input_length <= inputs.length
 {
-    let outcome: RequiredOutputsOutcome = match input_len <= out_roster.length && input_len <= ancestors_scratch.length {
+    let outcome: RequiredOutputsOutcome = match input_length <= out_roster.length && input_length <= ancestors_scratch.length {
         false -> RequiredOutputsOutcome {
                 status: SCOPE_ERR_CAPACITY,
                 count: 0u64,
                 conflict_index: 0u64
             },
         true -> {
-            let bad_idx: u64 = validate_outputs_canonical(pool, inputs, input_len, 0u64);
-            match bad_idx < input_len {
+            let bad_index: u64 = validate_outputs_canonical(pool, inputs, input_length, 0u64);
+            match bad_index < input_length {
                 true -> RequiredOutputsOutcome {
                         status: SCOPE_ERR_NON_CANONICAL_NAME,
                         count: 0u64,
-                        conflict_index: bad_idx
+                        conflict_index: bad_index
                     },
                 false -> {
-                    copy_spans(inputs, ancestors_scratch, input_len, 0u64);
-                    sort_spans_if_needed(pool, ancestors_scratch, input_len);
-                    let collision_idx: u64 = match input_len <= 1u64 {
-                        true -> input_len,
-                        false -> find_sorted_collision_loop(pool, @ancestors_scratch[..], input_len, 1u64)
+                    copy_spans(inputs, ancestors_scratch, input_length, 0u64);
+                    sort_spans_if_needed(pool, ancestors_scratch, input_length);
+                    let collision_index: u64 = match input_length <= 1u64 {
+                        true -> input_length,
+                        false -> find_sorted_collision_loop(pool, @ancestors_scratch[..], input_length, 1u64)
                     };
-                    match collision_idx < input_len {
+                    match collision_index < input_length {
                         true -> RequiredOutputsOutcome {
                                 status: SCOPE_ERR_DUPLICATE_OR_COLLISION,
                                 count: 0u64,
-                                conflict_index: collision_idx
+                                conflict_index: collision_index
                             },
                         false -> {
-                            copy_spans(@ancestors_scratch[..], out_roster, input_len, 0u64);
+                            copy_spans(@ancestors_scratch[..], out_roster, input_length, 0u64);
                             RequiredOutputsOutcome {
                                 status: SCOPE_OK,
-                                count: input_len,
-                                conflict_index: input_len
+                                count: input_length,
+                                conflict_index: input_length
                             }
                         }
                     }
@@ -710,19 +712,19 @@ public machine canonicalize_required_outputs(
 machine validate_outputs_canonical(
     pool: @[u8],
     inputs: @[TextSpan],
-    input_len: u64,
+    input_length: u64,
     index: u64
 ) -> u64
-    requires input_len <= inputs.length
-    requires index <= input_len
-    terminates by input_len - index
+    requires input_length <= inputs.length
+    requires index <= input_length
+    terminates by input_length - index
 {
-    let outcome: u64 = match index == input_len {
-        true -> input_len,
+    let outcome: u64 = match index == input_length {
+        true -> input_length,
         false -> {
             match relative_name_is_canonical(pool, inputs[index], false) {
                 false -> index,
-                true -> validate_outputs_canonical(pool, inputs, input_len, index + 1u64)
+                true -> validate_outputs_canonical(pool, inputs, input_length, index + 1u64)
             }
         }
     };
@@ -891,14 +893,14 @@ machine has_covering_earlier_span(
     pool: @[u8],
     roster: @[TextSpan],
     current: TextSpan,
-    prev_idx: u64
+    previous_index: u64
 ) -> bool8
-    requires prev_idx <= roster.length
+    requires previous_index <= roster.length
 {
-    let outcome: bool8 = match prev_idx == 0u64 {
+    let outcome: bool8 = match previous_index == 0u64 {
         true -> false,
         false -> {
-            match spans_equal(pool, roster[prev_idx - 1u64], current) {
+            match spans_equal(pool, roster[previous_index - 1u64], current) {
                 true -> true,
                 false -> {
                     match current.offset <= pool.length {
@@ -906,7 +908,7 @@ machine has_covering_earlier_span(
                         true -> {
                             match current.len <= pool.length - current.offset {
                                 false -> false,
-                                true -> has_covering_prefix_in_sorted_roster(pool, roster, prev_idx, current, 0u64)
+                                true -> has_covering_prefix_in_sorted_roster(pool, roster, previous_index, current, 0u64)
                             }
                         }
                     }
@@ -989,16 +991,16 @@ machine spans_strictly_sorted(
 public machine verify_required_outputs_sorted(
     pool: @[u8],
     required: @[TextSpan],
-    required_len: u64,
+    required_length: u64,
     completed_sorted: @[TextSpan],
-    completed_len: u64
+    completed_length: u64
 ) -> u8
-    requires required_len <= required.length
-    requires completed_len <= completed_sorted.length
+    requires required_length <= required.length
+    requires completed_length <= completed_sorted.length
 {
-    let outcome: u8 = match !spans_strictly_sorted(pool, required, required_len) || !spans_strictly_sorted(pool, completed_sorted, completed_len) {
+    let outcome: u8 = match !spans_strictly_sorted(pool, required, required_length) || !spans_strictly_sorted(pool, completed_sorted, completed_length) {
         true -> SCOPE_ERR_MISSING_REQUIRED_OUTPUT,
-        false -> verify_required_loop(pool, required, required_len, 0u64, completed_sorted, completed_len, 0u64)
+        false -> verify_required_loop(pool, required, required_length, 0u64, completed_sorted, completed_length, 0u64)
     };
     outcome
 }
@@ -1006,26 +1008,26 @@ public machine verify_required_outputs_sorted(
 machine verify_required_loop(
     pool: @[u8],
     required: @[TextSpan],
-    required_len: u64,
-    req_idx: u64,
+    required_length: u64,
+    required_path_index: u64,
     completed: @[TextSpan],
-    completed_len: u64,
+    completed_length: u64,
     comp_lo: u64
 ) -> u8
-    requires required_len <= required.length
-    requires completed_len <= completed.length
-    requires req_idx <= required_len
-    requires comp_lo <= completed_len
-    terminates by required_len - req_idx
+    requires required_length <= required.length
+    requires completed_length <= completed.length
+    requires required_path_index <= required_length
+    requires comp_lo <= completed_length
+    terminates by required_length - required_path_index
 {
-    let outcome: u8 = match req_idx == required_len {
+    let outcome: u8 = match required_path_index == required_length {
         true -> SCOPE_OK,
         false -> {
-            let target: TextSpan = required[req_idx];
-            let found: u64 = binary_search_span(pool, completed, comp_lo, completed_len, target);
-            match found == completed_len {
+            let target: TextSpan = required[required_path_index];
+            let found: u64 = binary_search_span(pool, completed, comp_lo, completed_length, target);
+            match found == completed_length {
                 true -> SCOPE_ERR_MISSING_REQUIRED_OUTPUT,
-                false -> verify_required_loop(pool, required, required_len, req_idx + 1u64, completed, completed_len, found + 1u64)
+                false -> verify_required_loop(pool, required, required_length, required_path_index + 1u64, completed, completed_length, found + 1u64)
             }
         }
     };

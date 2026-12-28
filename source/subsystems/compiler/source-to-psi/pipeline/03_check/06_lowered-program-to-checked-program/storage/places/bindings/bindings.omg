@@ -2,7 +2,7 @@
 // and call/join/returned access checks.
 
 use bindings_and_entry.omg as base;
-use call_join_and_returned.omg as cjr;
+use call_join_and_returned.omg;
 
 public machine bindings_is_canonical_segment_kind(
     kind: u64
@@ -14,5 +14,5 @@ public machine bindings_structural_access_covers(
     have: u64,
     need: u64
 ) -> bool8 {
-    |cjr|::structural_access_covers(have, need)
+    |call_join_and_returned|::structural_access_covers(have, need)
 }

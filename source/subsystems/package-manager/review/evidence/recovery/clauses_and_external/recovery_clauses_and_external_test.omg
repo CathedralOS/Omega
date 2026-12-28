@@ -1,4 +1,4 @@
-use recovery_clauses_and_external.omg as rce;
+use recovery_clauses_and_external.omg;
 
 public trait RecoveryClausesAndExternalTests {
     machine run()
@@ -29,42 +29,63 @@ public machine test_primitive_and_operator_recovery_tags()
     buffer[2u64] = 1u8;
     buffer[3u64] = 1u8;
     mutable position: u64 = 0u64;
-    let p_ok: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(@buffer[..], @mutable position);
-    assert_true(p_ok.status == |rce|::REC_OK && p_ok.tag == |rce|::PRIM_INTEGER && !p_ok.is_signed && p_ok.bit_width == 257u64);
-    assert_true(|rce|::slice_cursor_finish(@buffer[..], position) == |rce|::REC_OK);
+    let p_ok: |recovery_clauses_and_external|::PrimitiveDecodeResult = |recovery_clauses_and_external|::decode_primitive_type_slice(
+        @buffer[..],
+        @mutable position
+    );
+    assert_true(p_ok.status == |recovery_clauses_and_external|::REC_OK && p_ok.tag == |recovery_clauses_and_external|::PRIM_INTEGER && !p_ok.is_signed
+        && p_ok.bit_width == 257u64);
+    assert_true(|recovery_clauses_and_external|::slice_cursor_finish(@buffer[..], position) == |recovery_clauses_and_external|::REC_OK);
 
     // Zero-width fixed integer fails closed with REC_INVALID_VALUE.
     buffer[2u64] = 0u8;
     buffer[3u64] = 0u8;
-    mutable zero_pos: u64 = 0u64;
-    let p_zero: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(@buffer[..], @mutable zero_pos);
-    assert_true(p_zero.status == |rce|::REC_INVALID_VALUE);
+    mutable zero_position: u64 = 0u64;
+    let p_zero: |recovery_clauses_and_external|::PrimitiveDecodeResult = |recovery_clauses_and_external|::decode_primitive_type_slice(
+        @buffer[..],
+        @mutable zero_position
+    );
+    assert_true(p_zero.status == |recovery_clauses_and_external|::REC_INVALID_VALUE);
 
     // Truncated carrier fails closed with REC_UNEXPECTED_END.
-    mutable trunc_pos: u64 = 0u64;
-    let p_trunc: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(@buffer[0u64..9u64], @mutable trunc_pos);
-    assert_true(p_trunc.status == |rce|::REC_UNEXPECTED_END);
+    mutable trunc_position: u64 = 0u64;
+    let p_trunc: |recovery_clauses_and_external|::PrimitiveDecodeResult = |recovery_clauses_and_external|::decode_primitive_type_slice(
+        @buffer[0u64..9u64],
+        @mutable trunc_position
+    );
+    assert_true(p_trunc.status == |recovery_clauses_and_external|::REC_UNEXPECTED_END);
 
     // Unbounded signed integer (tag=13, signed=1) + trailing byte refusal.
     buffer[0u64] = 13u8;
     buffer[1u64] = 1u8;
     buffer[2u64] = 0u8;
-    mutable unb_pos: u64 = 0u64;
-    let p_unb: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(@buffer[0u64..3u64], @mutable unb_pos);
-    assert_true(p_unb.status == |rce|::REC_OK && p_unb.tag == |rce|::PRIM_UNBOUNDED_INTEGER && p_unb.is_signed);
-    assert_true(|rce|::slice_cursor_finish(@buffer[0u64..3u64], unb_pos) == |rce|::REC_TRAILING_BYTES);
+    mutable unb_position: u64 = 0u64;
+    let p_unb: |recovery_clauses_and_external|::PrimitiveDecodeResult = |recovery_clauses_and_external|::decode_primitive_type_slice(
+        @buffer[0u64..3u64],
+        @mutable unb_position
+    );
+    assert_true(p_unb.status == |recovery_clauses_and_external|::REC_OK && p_unb.tag == |recovery_clauses_and_external|::PRIM_UNBOUNDED_INTEGER
+        && p_unb.is_signed);
+    assert_true(|recovery_clauses_and_external|::slice_cursor_finish(@buffer[0u64..3u64], unb_position) == |recovery_clauses_and_external|::REC_TRAILING_BYTES);
 
     // Invalid primitive tag (4) rejected; integer binary tags 0..30 accepted, 31 rejected.
     buffer[0u64] = 4u8;
-    mutable bad_pos: u64 = 0u64;
-    assert_true(|rce|::decode_primitive_type_slice(@buffer[0u64..1u64], @mutable bad_pos).status == |rce|::REC_INVALID_TAG);
+    mutable bad_position: u64 = 0u64;
+    assert_true(|recovery_clauses_and_external|::decode_primitive_type_slice(@buffer[0u64..1u64], @mutable bad_position).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
 
     buffer[0u64] = 30u8;
     buffer[1u64] = 31u8;
-    mutable bin_pos: u64 = 0u64;
-    let b30: |rce|::TagDecodeResult = |rce|::decode_integer_binary_tag_slice(@buffer[0u64..2u64], @mutable bin_pos);
-    let b31: |rce|::TagDecodeResult = |rce|::decode_integer_binary_tag_slice(@buffer[0u64..2u64], @mutable bin_pos);
-    assert_true(b30.status == |rce|::REC_OK && b30.tag == 30u8 && b31.status == |rce|::REC_INVALID_TAG);
+    mutable bin_position: u64 = 0u64;
+    let integer_binary_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_integer_binary_tag_slice(
+        @buffer[0u64..2u64],
+        @mutable bin_position
+    );
+    let integer_binary_tag_slice_decoding_2: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_integer_binary_tag_slice(
+        @buffer[0u64..2u64],
+        @mutable bin_position
+    );
+    assert_true(integer_binary_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK && integer_binary_tag_slice_decoding.tag == 30u8
+        && integer_binary_tag_slice_decoding_2.status == |recovery_clauses_and_external|::REC_INVALID_TAG);
 }
 
 public machine test_retired_vocabulary_external_and_contract_recovery()
@@ -72,40 +93,66 @@ public machine test_retired_vocabulary_external_and_contract_recovery()
     crashes? Trap
 {
     // 1. External binding v80 tags 0, 1, 5, 6 succeed; retired tags 2, 3, 4 and unknown 7 reject; locator 4 succeeds and 5 rejects.
-    let ext_buf: [u8; 10] = [0u8, 1u8, 5u8, 6u8, 2u8, 3u8, 4u8, 7u8, 4u8, 5u8];
-    mutable ext_pos: u64 = 0u64;
-    let b0: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos);
-    assert_true(b0.status == |rce|::REC_OK && b0.tag == |rce|::BIND_SYSCALL);
-    let b1: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos);
-    assert_true(b1.status == |rce|::REC_OK && b1.tag == |rce|::BIND_COMPILER_INTRINSIC);
-    let b5: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos);
-    assert_true(b5.status == |rce|::REC_OK && b5.tag == |rce|::BIND_NORMALIZED_IMPORT);
-    let b6: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos);
-    assert_true(b6.status == |rce|::REC_OK && b6.tag == |rce|::BIND_NORMALIZED_SYSCALL);
-    assert_true(|rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos).status == |rce|::REC_INVALID_TAG);
-    assert_true(|rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos).status == |rce|::REC_INVALID_TAG);
-    assert_true(|rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos).status == |rce|::REC_INVALID_TAG);
-    assert_true(|rce|::decode_external_binding_tag_slice(@ext_buf[..], @mutable ext_pos).status == |rce|::REC_INVALID_TAG);
-    let l4: |rce|::TagDecodeResult = |rce|::decode_foreign_locator_tag_slice(@ext_buf[..], @mutable ext_pos);
-    assert_true(l4.status == |rce|::REC_OK && l4.tag == |rce|::LOC_WASM_IMPORT);
-    assert_true(|rce|::decode_foreign_locator_tag_slice(@ext_buf[..], @mutable ext_pos).status == |rce|::REC_INVALID_TAG);
+    let ext_buffer: [u8; 10] = [0u8, 1u8, 5u8, 6u8, 2u8, 3u8, 4u8, 7u8, 4u8, 5u8];
+    mutable ext_position: u64 = 0u64;
+    let external_binding_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_external_binding_tag_slice(
+        @ext_buffer[..],
+        @mutable ext_position
+    );
+    assert_true(external_binding_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK && external_binding_tag_slice_decoding.tag == |recovery_clauses_and_external|::BIND_SYSCALL);
+    let external_binding_tag_slice_decoding_2: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_external_binding_tag_slice(
+        @ext_buffer[..],
+        @mutable ext_position
+    );
+    assert_true(external_binding_tag_slice_decoding_2.status == |recovery_clauses_and_external|::REC_OK && external_binding_tag_slice_decoding_2.tag == |recovery_clauses_and_external|::BIND_COMPILER_INTRINSIC);
+    let external_binding_tag_slice_decoding_3: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_external_binding_tag_slice(
+        @ext_buffer[..],
+        @mutable ext_position
+    );
+    assert_true(external_binding_tag_slice_decoding_3.status == |recovery_clauses_and_external|::REC_OK && external_binding_tag_slice_decoding_3.tag == |recovery_clauses_and_external|::BIND_NORMALIZED_IMPORT);
+    let external_binding_tag_slice_decoding_4: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_external_binding_tag_slice(
+        @ext_buffer[..],
+        @mutable ext_position
+    );
+    assert_true(external_binding_tag_slice_decoding_4.status == |recovery_clauses_and_external|::REC_OK && external_binding_tag_slice_decoding_4.tag == |recovery_clauses_and_external|::BIND_NORMALIZED_SYSCALL);
+    assert_true(|recovery_clauses_and_external|::decode_external_binding_tag_slice(@ext_buffer[..], @mutable ext_position).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
+    assert_true(|recovery_clauses_and_external|::decode_external_binding_tag_slice(@ext_buffer[..], @mutable ext_position).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
+    assert_true(|recovery_clauses_and_external|::decode_external_binding_tag_slice(@ext_buffer[..], @mutable ext_position).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
+    assert_true(|recovery_clauses_and_external|::decode_external_binding_tag_slice(@ext_buffer[..], @mutable ext_position).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
+    let foreign_locator_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_foreign_locator_tag_slice(
+        @ext_buffer[..],
+        @mutable ext_position
+    );
+    assert_true(foreign_locator_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK && foreign_locator_tag_slice_decoding.tag == |recovery_clauses_and_external|::LOC_WASM_IMPORT);
+    assert_true(|recovery_clauses_and_external|::decode_foreign_locator_tag_slice(@ext_buffer[..], @mutable ext_position).status == |recovery_clauses_and_external|::REC_INVALID_TAG);
 
     // 2. Callable contract header: witness lane or Requires+binding is retired; Ensures+case+binding succeeds.
-    assert_true(|rce|::decode_callable_contract_header(|rce|::CONTRACT_REQUIRES, false, true).status == |rce|::REC_RETIRED_VOCABULARY);
-    assert_true(|rce|::decode_callable_contract_header(|rce|::CONTRACT_REQUIRES, true, false).status == |rce|::REC_RETIRED_VOCABULARY);
-    let ens: |rce|::ContractHeaderResult = |rce|::decode_callable_contract_header(|rce|::CONTRACT_ENSURES_CASE, true, false);
-    assert_true(ens.status == |rce|::REC_OK && ens.has_result_case && ens.has_binding);
+    assert_true(|recovery_clauses_and_external|::decode_callable_contract_header(|recovery_clauses_and_external|::CONTRACT_REQUIRES, false, true).status == |recovery_clauses_and_external|::REC_RETIRED_VOCABULARY);
+    assert_true(|recovery_clauses_and_external|::decode_callable_contract_header(|recovery_clauses_and_external|::CONTRACT_REQUIRES, true, false).status == |recovery_clauses_and_external|::REC_RETIRED_VOCABULARY);
+    let ens: |recovery_clauses_and_external|::ContractHeaderResult = |recovery_clauses_and_external|::decode_callable_contract_header(
+        |recovery_clauses_and_external|::CONTRACT_ENSURES_CASE,
+        true,
+        false
+    );
+    assert_true(ens.status == |recovery_clauses_and_external|::REC_OK && ens.has_result_case && ens.has_binding);
 
     // 3. Contract fact tag 4 (retired carry), binder argument (2, 3) (retired projection), proposition body (0 vs 1/2), operator spellings (18 vs 19).
     let c_buf: [u8; 7] = [4u8, 2u8, 3u8, 0u8, 2u8, 18u8, 19u8];
     mutable c_pos: u64 = 0u64;
-    assert_true(|rce|::decode_contract_fact_tag_slice(@c_buf[..], @mutable c_pos).status == |rce|::REC_RETIRED_VOCABULARY);
-    assert_true(|rce|::decode_binder_argument_tags_slice(@c_buf[..], @mutable c_pos).status == |rce|::REC_RETIRED_VOCABULARY);
-    assert_true(|rce|::decode_proposition_body_tag_slice(@c_buf[..], @mutable c_pos).status == |rce|::REC_OK);
-    assert_true(|rce|::decode_proposition_body_tag_slice(@c_buf[..], @mutable c_pos).status == |rce|::REC_RETIRED_VOCABULARY);
-    let op18: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag_slice(@c_buf[..], @mutable c_pos);
-    let op19: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag_slice(@c_buf[..], @mutable c_pos);
-    assert_true(op18.status == |rce|::REC_OK && op18.tag == 18u8 && op19.status == |rce|::REC_INVALID_TAG);
+    assert_true(|recovery_clauses_and_external|::decode_contract_fact_tag_slice(@c_buf[..], @mutable c_pos).status == |recovery_clauses_and_external|::REC_RETIRED_VOCABULARY);
+    assert_true(|recovery_clauses_and_external|::decode_binder_argument_tags_slice(@c_buf[..], @mutable c_pos).status == |recovery_clauses_and_external|::REC_RETIRED_VOCABULARY);
+    assert_true(|recovery_clauses_and_external|::decode_proposition_body_tag_slice(@c_buf[..], @mutable c_pos).status == |recovery_clauses_and_external|::REC_OK);
+    assert_true(|recovery_clauses_and_external|::decode_proposition_body_tag_slice(@c_buf[..], @mutable c_pos).status == |recovery_clauses_and_external|::REC_RETIRED_VOCABULARY);
+    let operator_spelling_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_operator_spelling_tag_slice(
+        @c_buf[..],
+        @mutable c_pos
+    );
+    let operator_spelling_tag_slice_decoding_2: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_operator_spelling_tag_slice(
+        @c_buf[..],
+        @mutable c_pos
+    );
+    assert_true(operator_spelling_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK && operator_spelling_tag_slice_decoding.tag == 18u8
+        && operator_spelling_tag_slice_decoding_2.status == |recovery_clauses_and_external|::REC_INVALID_TAG);
 }
 
 machine fill_clause_records_200(
@@ -140,8 +187,8 @@ machine fill_clause_records_200(
             buffer[base + 8u64] = 0u8;
             buffer[base + 9u64] = 0u8;
             buffer[base + 10u64] = index as u8;
-            buffer[base + 11u64] = |rce|::BIND_NORMALIZED_SYSCALL;
-            buffer[base + 12u64] = |rce|::LOC_WASM_IMPORT;
+            buffer[base + 11u64] = |recovery_clauses_and_external|::BIND_NORMALIZED_SYSCALL;
+            buffer[base + 12u64] = |recovery_clauses_and_external|::LOC_WASM_IMPORT;
             buffer[base + 13u64] = 0u8;
             buffer[base + 14u64] = 1u8;
             buffer[base + 15u64] = 2u8;
@@ -166,21 +213,48 @@ machine verify_clause_records_200(
     let outcome: bool8 = match index < 10u64 {
         false -> true,
         true -> {
-            let first_param: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(buffer, position);
-            let b0: |rce|::TagDecodeResult = |rce|::decode_integer_binary_tag_slice(buffer, position);
-            let e0: |rce|::TagDecodeResult = |rce|::decode_external_binding_tag_slice(buffer, position);
-            let l0: |rce|::TagDecodeResult = |rce|::decode_foreign_locator_tag_slice(buffer, position);
-            let f0: |rce|::TagDecodeResult = |rce|::decode_contract_fact_tag_slice(buffer, position);
-            let first_arg: |rce|::BinderArgResult = |rce|::decode_binder_argument_tags_slice(buffer, position);
-            let pb: |rce|::TagDecodeResult = |rce|::decode_proposition_body_tag_slice(buffer, position);
-            let operation: |rce|::TagDecodeResult = |rce|::decode_operator_spelling_tag_slice(buffer, position);
-            let second_param: |rce|::PrimitiveDecodeResult = |rce|::decode_primitive_type_slice(buffer, position);
-            let ok: bool8 = first_param.status == |rce|::REC_OK && first_param.tag == |rce|::PRIM_INTEGER && first_param.is_signed && first_param.bit_width == 64u64 + index
-                && b0.status == |rce|::REC_OK && b0.tag == (index as u8) && e0.status == |rce|::REC_OK && e0.tag == |rce|::BIND_NORMALIZED_SYSCALL
-                && l0.status == |rce|::REC_OK && l0.tag == |rce|::LOC_WASM_IMPORT && f0.status == |rce|::REC_OK && f0.tag == 0u8 && first_arg.status == |rce|::REC_OK
-                && first_arg.kind == 1u8 && first_arg.value_tag == 2u8 && pb.status == |rce|::REC_OK && pb.tag == 0u8 && operation.status == |rce|::REC_OK
-                && operation.tag == (index as u8) && second_param.status == |rce|::REC_OK && second_param.tag == |rce|::PRIM_UNBOUNDED_INTEGER
-                && !second_param.is_signed;
+            let primitive_type_slice_decoding: |recovery_clauses_and_external|::PrimitiveDecodeResult = |recovery_clauses_and_external|::decode_primitive_type_slice(
+                buffer,
+                position
+            );
+            let integer_binary_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_integer_binary_tag_slice(
+                buffer,
+                position
+            );
+            let external_binding_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_external_binding_tag_slice(
+                buffer,
+                position
+            );
+            let foreign_locator_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_foreign_locator_tag_slice(
+                buffer,
+                position
+            );
+            let contract_fact_tag_slice_decoding: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_contract_fact_tag_slice(
+                buffer,
+                position
+            );
+            let decode_binder_argument_tags_slice_result: |recovery_clauses_and_external|::BinderArgResult = |recovery_clauses_and_external|::decode_binder_argument_tags_slice(
+                buffer,
+                position
+            );
+            let pb: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_proposition_body_tag_slice(buffer, position);
+            let operation: |recovery_clauses_and_external|::TagDecodeResult = |recovery_clauses_and_external|::decode_operator_spelling_tag_slice(
+                buffer,
+                position
+            );
+            let primitive_type_slice_decoding_2: |recovery_clauses_and_external|::PrimitiveDecodeResult = |recovery_clauses_and_external|::decode_primitive_type_slice(
+                buffer,
+                position
+            );
+            let ok: bool8 = primitive_type_slice_decoding.status == |recovery_clauses_and_external|::REC_OK && primitive_type_slice_decoding.tag == |recovery_clauses_and_external|::PRIM_INTEGER
+                && primitive_type_slice_decoding.is_signed && primitive_type_slice_decoding.bit_width == 64u64 + index && integer_binary_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK
+                && integer_binary_tag_slice_decoding.tag == (index as u8) && external_binding_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK
+                && external_binding_tag_slice_decoding.tag == |recovery_clauses_and_external|::BIND_NORMALIZED_SYSCALL && foreign_locator_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK
+                && foreign_locator_tag_slice_decoding.tag == |recovery_clauses_and_external|::LOC_WASM_IMPORT && contract_fact_tag_slice_decoding.status == |recovery_clauses_and_external|::REC_OK
+                && contract_fact_tag_slice_decoding.tag == 0u8 && decode_binder_argument_tags_slice_result.status == |recovery_clauses_and_external|::REC_OK
+                && decode_binder_argument_tags_slice_result.kind == 1u8 && decode_binder_argument_tags_slice_result.value_tag == 2u8 && pb.status == |recovery_clauses_and_external|::REC_OK
+                && pb.tag == 0u8 && operation.status == |recovery_clauses_and_external|::REC_OK && operation.tag == (index as u8) && primitive_type_slice_decoding_2.status == |recovery_clauses_and_external|::REC_OK
+                && primitive_type_slice_decoding_2.tag == |recovery_clauses_and_external|::PRIM_UNBOUNDED_INTEGER && !primitive_type_slice_decoding_2.is_signed;
             match ok {
                 true -> verify_clause_records_200(buffer, position, index + 1u64),
                 false -> false
@@ -199,17 +273,17 @@ public machine test_unbounded_clauses_and_external_slice_cursor()
     fill_clause_records_200(@mutable buf200[..], 0u64);
     mutable position: u64 = 0u64;
     assert_true(verify_clause_records_200(@buf200[..], @mutable position, 0u64));
-    assert_true(position == 200u64 && |rce|::slice_cursor_finish(@buf200[..], position) == |rce|::REC_OK);
+    assert_true(position == 200u64 && |recovery_clauses_and_external|::slice_cursor_finish(@buf200[..], position) == |recovery_clauses_and_external|::REC_OK);
 
     // Negative twin 1: retired contract fact tag (4) at byte 193 (past 64-byte cap).
-    mutable pos_fact: u64 = 193u64;
+    mutable position_fact: u64 = 193u64;
     buf200[193u64] = 4u8;
-    assert_true(|rce|::decode_contract_fact_tag_slice(@buf200[..], @mutable pos_fact).status == |rce|::REC_RETIRED_VOCABULARY);
+    assert_true(|recovery_clauses_and_external|::decode_contract_fact_tag_slice(@buf200[..], @mutable position_fact).status == |recovery_clauses_and_external|::REC_RETIRED_VOCABULARY);
 
     // Negative twin 2: trailing bytes check when slice is not fully consumed.
-    assert_true(|rce|::slice_cursor_finish(@buf200[..], 199u64) == |rce|::REC_TRAILING_BYTES);
+    assert_true(|recovery_clauses_and_external|::slice_cursor_finish(@buf200[..], 199u64) == |recovery_clauses_and_external|::REC_TRAILING_BYTES);
 
     // Negative twin 3: truncated integer past byte 180 fails closed with REC_UNEXPECTED_END.
-    mutable pos_trunc: u64 = 180u64;
-    assert_true(|rce|::decode_primitive_type_slice(@buf200[0u64..189u64], @mutable pos_trunc).status == |rce|::REC_UNEXPECTED_END);
+    mutable position_trunc: u64 = 180u64;
+    assert_true(|recovery_clauses_and_external|::decode_primitive_type_slice(@buf200[0u64..189u64], @mutable position_trunc).status == |recovery_clauses_and_external|::REC_UNEXPECTED_END);
 }

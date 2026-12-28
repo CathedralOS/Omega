@@ -1,4 +1,4 @@
-use filesystem/platforms/windows/raw/native.omg as win_io;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
@@ -42,7 +42,7 @@ boundary trait WindowsFilesystemDirectoryIo {
         event: u64,
         callback: u64,
         context: u64,
-        status: @mutable |win_io|::WindowsFilesystemIoStatus,
+        status: @mutable |windows_native_io|::WindowsFilesystemIoStatus,
         output: @mutable WindowsNativeDirectoryEntryInfo,
         capacity: u32,
         information_class: u32,
@@ -67,7 +67,7 @@ boundary trait WindowsFilesystemDirectoryIo {
         event: u64,
         callback: u64,
         context: u64,
-        status: @mutable |win_io|::WindowsFilesystemIoStatus,
+        status: @mutable |windows_native_io|::WindowsFilesystemIoStatus,
         output: @mutable WindowsNativeDirectoryNameInfo,
         capacity: u32,
         information_class: u32,

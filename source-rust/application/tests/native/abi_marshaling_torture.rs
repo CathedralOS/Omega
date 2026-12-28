@@ -159,11 +159,11 @@ fn run_torture_program(name: &str, main_source: &str) {
         ("disable-all", "build_disabled.omg"),
         ("full-opt", "build.omg"),
     ] {
-        let args = ["--every-validator", "--target", host, manifest];
+        let arguments = ["--every-validator", "--target", host, manifest];
         let built = project::build_and_run_command(
             std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
                 .arg("build")
-                .args(args)
+                .args(arguments)
                 .current_dir(scratch.path())
                 .stdin(std::process::Stdio::null()),
         );
@@ -201,20 +201,20 @@ fn run_torture_program(name: &str, main_source: &str) {
             ("disable-all", "build_disabled.omg"),
             ("full-opt", "build.omg"),
         ] {
-            let out_dir = format!("out-{target}-{mode_label}");
-            let args = [
+            let output_directory = format!("out-{target}-{mode_label}");
+            let arguments = [
                 "build",
                 "--every-validator",
                 "--target",
                 target,
                 "--build-dir",
-                &out_dir,
+                &output_directory,
                 manifest,
             ];
-            let output = project::omega(scratch.path(), &args);
-            let (ok, stderr) = project::status(&output);
+            let output = project::omega(scratch.path(), &arguments);
+            let (command_succeeded, stderr) = project::status(&output);
             assert!(
-                ok,
+                command_succeeded,
                 "{name} ({target} {mode_label}): cross-target build failed:\n{stderr}"
             );
         }
@@ -394,9 +394,9 @@ terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardO
 "#,
     );
 
-    for (idx, &size) in sizes.iter().enumerate() {
+    for (size_index, &size) in sizes.iter().enumerate() {
         let seed_a = 0x1234_5678_9ABC_DEF0u64.wrapping_add((size as u64) * 0x9E37_79B9);
-        let seed_b = 0xFEDC_BA98_7654_3210u64.wrapping_add((idx as u64) * 0xBF58_476D);
+        let seed_b = 0xFEDC_BA98_7654_3210u64.wrapping_add((size_index as u64) * 0xBF58_476D);
         let tag = ((size * 7 + 3) & 0xFF) as u8;
         source.push_str(&format!(
             r#"    let a_{size}: Size{size} = make_s{size}({seed_a}u64);
@@ -423,7 +423,7 @@ terminates? reaches |process_exit|::ProcessExit + |process_authority|::StandardO
     source
 }
 
-fn mixed_int_float_structs_source() -> String {
+fn mixed_integer_float_structs_source() -> String {
     let mut source = String::from(
         r#"use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/float/float.omg as flt;
@@ -1089,7 +1089,7 @@ fn boundary_size_structs_by_value_and_nested_chains() {
 
 #[test]
 fn mixed_int_float_structs_register_pair_sret_and_stack() {
-    let source = mixed_int_float_structs_source();
+    let source = mixed_integer_float_structs_source();
     run_torture_program("abi_torture_mixed_structs", &source);
 }
 

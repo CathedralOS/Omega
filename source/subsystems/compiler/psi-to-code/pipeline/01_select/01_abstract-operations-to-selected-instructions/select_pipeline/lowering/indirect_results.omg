@@ -3,7 +3,7 @@
 // Keep each field as one exact-width transfer through allocation.
 // The target encoder handles packed bytes without accessing padding.
 use lowering/record_results.omg as record;
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 
@@ -96,14 +96,14 @@ public machine returned(
 machine transfer(
     rows: @[|record|::Field],
     plan: @|record|::Layout,
-    out: @mutable |selected|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    output: @mutable |selected|::SelectedInstructionProgram,
+    selected_functions: @mutable [|selected|::SelectedFunctionEntry],
+    selected_blocks: @mutable [|selected|::SelectedBlockEntry],
+    selected_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    selected_terminators: @mutable [|selected|::SelectedTerminatorEntry],
     si_trapping: @mutable [|selected|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
+    selected_argument_virtual_registers: @mutable [u64],
+    selected_argument_parameter_bits: @mutable [u16],
     pointer: u64,
     sources: @[u32],
     destination: u64,
@@ -111,13 +111,13 @@ machine transfer(
     index: u64,
     remaining: u64
 ) -> bool8
-    requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
+    requires selected_blocks.length == |selected|::MAX_SELECTED_BLOCKS
+    requires selected_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_virtual_registers.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    requires selected_argument_parameter_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     terminates by remaining
 {
     let outcome: bool8 = match {
@@ -125,8 +125,8 @@ machine transfer(
         remaining == 0 -> true,
         index >= rows.length -> false,
         _ -> {
-            let ty: u8 = rows[index].scalar_type;
-            let bits: u16 = |ir|::integer_bits(ty);
+            let type_tag: u8 = rows[index].scalar_type;
+            let bits: u16 = |abstract_operation_program|::integer_bits(type_tag);
             let bytes: u64 = ((bits as u64) + 7) >> 3;
             let offset: u64 = rows[index].offset as u64;
             let loading: bool8 = destination != 0;
@@ -136,23 +136,23 @@ machine transfer(
                 index >= sources.length -> |selected|::MAX_SELECTED_VREGS,
                 _ ->
                     |word|::normalize(
-                        out,
-                        si_functions,
-                        si_blocks,
-                        si_instructions,
-                        si_terminators,
+                        output,
+                        selected_functions,
+                        selected_blocks,
+                        selected_instructions,
+                        selected_terminators,
                         si_trapping,
-                        si_arg_vregs,
-                        si_arg_param_bits,
+                        selected_argument_virtual_registers,
+                        selected_argument_parameter_bits,
                         (sources[index] as u64),
-                        |ir|::integer_type(bits, false),
+                        |abstract_operation_program|::integer_type(bits, false),
                         @mutable next
                     )
             };
             match bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS {
                 true -> false,
                 false -> {
-                    let mem_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+                    let memory_instruction: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
                         opcode: match loading {
                             true -> |selected|::SEL_OP_LOAD_MEM,
                             false -> |selected|::SEL_OP_STORE_MEM
@@ -176,22 +176,22 @@ machine transfer(
                         ..
                     };
                     match {
-                        !|word|::append(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mem_inst) ->
+                        !|word|::append(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, @memory_instruction) ->
                             false,
-                        loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append_transfer(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) ->
+                        loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append_transfer(output, selected_functions, selected_blocks, selected_instructions, selected_terminators, si_trapping, selected_argument_virtual_registers, selected_argument_parameter_bits, value, destination +| index, type_tag, |selected|::SEL_REG_CLASS_GPR64)) ->
                             false,
                         _ ->
                             transfer(
                                 rows,
                                 plan,
-                                out,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
+                                output,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
                                 si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
                                 pointer,
                                 sources,
                                 destination,

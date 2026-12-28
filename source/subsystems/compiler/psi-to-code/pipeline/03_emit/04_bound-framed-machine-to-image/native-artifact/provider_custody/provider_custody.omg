@@ -140,7 +140,7 @@ public machine rejoin_admitted_provider_execution(
 
 machine find_sole_port_effect_loop(
     machine_id: u64,
-    effect_op: u64,
+    effect_operation: u64,
     service: u64,
     port: u16,
     value: u8,
@@ -158,14 +158,14 @@ machine find_sole_port_effect_loop(
         true -> PortEffectMatch { ok: found_count == 1u64, index: found_index },
         false -> {
             let row: ObjectPortEffectRow = effects[index];
-            let off_ok: bool8 = settlement_code_offset >= row.code_offset && settlement_code_offset - row.code_offset == row.byte_count;
-            let hit: bool8 = row.machine_id == machine_id && row.psi_operation == effect_op && row.service == service && row.port == port && row.value == value
-                && row.operation_ordinal == expected_ordinal && off_ok;
+            let offset_ok: bool8 = settlement_code_offset >= row.code_offset && settlement_code_offset - row.code_offset == row.byte_count;
+            let hit: bool8 = row.machine_id == machine_id && row.psi_operation == effect_operation && row.service == service && row.port == port
+                && row.value == value && row.operation_ordinal == expected_ordinal && offset_ok;
             match hit {
                 true ->
                     find_sole_port_effect_loop(
                         machine_id,
-                        effect_op,
+                        effect_operation,
                         service,
                         port,
                         value,
@@ -179,7 +179,7 @@ machine find_sole_port_effect_loop(
                 false ->
                     find_sole_port_effect_loop(
                         machine_id,
-                        effect_op,
+                        effect_operation,
                         service,
                         port,
                         value,
@@ -199,23 +199,23 @@ machine find_sole_port_effect_loop(
 machine any_text_reloc_intersects_loop(
     start: u64,
     end: u64,
-    relocs: @[TextRelocationSpan],
+    relocations: @[TextRelocationSpan],
     index: u64
 ) -> bool8
-    requires index <= relocs.length
-    terminates by relocs.length - index
+    requires index <= relocations.length
+    terminates by relocations.length - index
 {
-    let outcome: bool8 = match index >= relocs.length {
+    let outcome: bool8 = match index >= relocations.length {
         true -> false,
         false -> {
-            let rel: TextRelocationSpan = relocs[index];
+            let rel: TextRelocationSpan = relocations[index];
             let rel_end: u64 = match rel.offset <= MAX_U64 - rel.width {
                 true -> rel.offset + rel.width,
                 false -> MAX_U64
             };
             match rel.is_text && spans_intersect(start, end, rel.offset, rel_end) {
                 true -> true,
-                false -> any_text_reloc_intersects_loop(start, end, relocs, index + 1u64)
+                false -> any_text_reloc_intersects_loop(start, end, relocations, index + 1u64)
             }
         }
     };
@@ -302,8 +302,13 @@ public machine validate_metadata_port_effect_custody(
                             let bytes_ok: bool8 = machine_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && object_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH
                                 && final_image_bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && decode_immediate_port_write_4(machine_bytes, port, value)
                                 && bytes_equal_4(machine_bytes, object_bytes) && bytes_equal_4(object_bytes, final_image_bytes);
-                            let reloc_free: bool8 = !any_text_reloc_intersects_loop(row.text_offset, row.text_offset + IMMEDIATE_PORT_WRITE_WIDTH, relocs, 0u64);
-                            PortEffectMatch { ok: bytes_ok && reloc_free, index: found.index }
+                            let relocation_free: bool8 = !any_text_reloc_intersects_loop(
+                                row.text_offset,
+                                row.text_offset + IMMEDIATE_PORT_WRITE_WIDTH,
+                                relocs,
+                                0u64
+                            );
+                            PortEffectMatch { ok: bytes_ok && relocation_free, index: found.index }
                         }
                     }
                 }

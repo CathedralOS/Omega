@@ -2,9 +2,9 @@
 // Help wins over selection errors. Validate paths before reporting duplicates,
 // then check ancestor conflicts in the complete request, as in SourceCaptureRequest.
 use {source_acquisition_selection}/selection.omg;
-use {omega_source}/source_encoding.omg as src;
+use {omega_source}/source_encoding.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 use {cli_options}/build_section.omg as section;
 use {cli_options}/test_selection.omg as filters;
 use {cli_options}/build_profile.omg;
@@ -61,7 +61,7 @@ public machine add(
             inventory.issue = Issue::Capacity;
         },
         _ -> {
-            let end: u64 = |src|::append_bytes(@mutable inventory.paths[..], start, name);
+            let end: u64 = |source_encoding|::append_bytes(@mutable inventory.paths[..], start, name);
             let path: |selection|::PathSpan = |selection|::PathSpan { start: start, len: name.length };
             match path.start <= inventory.paths.length && path.len <= inventory.paths.length - path.start && end == start + name.length {
                 false -> {
@@ -157,31 +157,31 @@ public machine report(
 {
     match issue {
         Issue::Missing { optional } -> {
-            |err|::ErrorConsole::write(
+            |stderr|::ErrorConsole::write(
                 match optional {
                     true -> "--optional-build-input",
                     false -> "--build-input"
                 }
             );
-            |err|::ErrorConsole::write(" requires a normalized relative path");
+            |stderr|::ErrorConsole::write(" requires a normalized relative path");
         },
         Issue::Noncanonical { path } -> {
-            |err|::ErrorConsole::write("source capture entry must be a normalized relative path: ");
+            |stderr|::ErrorConsole::write("source capture entry must be a normalized relative path: ");
             write_path(@inventory.paths[..], path);
         },
         Issue::Duplicate { path } -> {
-            |err|::ErrorConsole::write("duplicate source entry: ");
+            |stderr|::ErrorConsole::write("duplicate source entry: ");
             write_path(@inventory.paths[..], path);
         },
         Issue::Nested { path, ancestor } -> {
-            |err|::ErrorConsole::write("source entry ");
+            |stderr|::ErrorConsole::write("source entry ");
             write_path(@inventory.paths[..], path);
-            |err|::ErrorConsole::write(" is nested inside declared entry ");
+            |stderr|::ErrorConsole::write(" is nested inside declared entry ");
             write_path(@inventory.paths[..], ancestor);
         },
-        _ -> |err|::ErrorConsole::write("source capture request exceeds hosted storage")
+        _ -> |stderr|::ErrorConsole::write("source capture request exceeds hosted storage")
     };
-    |err|::ErrorConsole::write_line("");
+    |stderr|::ErrorConsole::write_line("");
 }
 
 machine write_path(
@@ -190,12 +190,12 @@ machine write_path(
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("[");
+    |stderr|::ErrorConsole::write("[");
     match span.start <= pool.length && span.len <= pool.length - span.start {
         true -> write_bytes(@pool[span.start..span.start + span.len], 0),
         false -> {}
     };
-    |err|::ErrorConsole::write("]");
+    |stderr|::ErrorConsole::write("]");
 
     machine write_bytes(
         path: @[u8],
@@ -209,12 +209,12 @@ machine write_path(
             false -> {},
             true -> {
                 mutable digits: [u8; 3];
-                let length: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, path[index] as u64);
+                let length: u64 = |source_encoding|::append_u64_decimal(@mutable digits[..], 0, path[index] as u64);
                 match index > 0 {
-                    true -> |err|::ErrorConsole::write(", "),
+                    true -> |stderr|::ErrorConsole::write(", "),
                     false -> {}
                 };
-                |err|::ErrorConsole::write(@digits[..length]);
+                |stderr|::ErrorConsole::write(@digits[..length]);
                 write_bytes(path, index + 1)
             }
         };

@@ -24,39 +24,39 @@ public machine test_forwarded_inputs_and_reborrowed()
 {
     mutable arena: [|rank|::RankExpr; 32];
     mutable count: u64 = 0u64;
-    let ty_bool: |rank|::RankType = |rank|::RankType { kind: |rank|::SCALAR, carrier_id: 1u64, .. };
-    let ty_u32: |rank|::RankType = |rank|::RankType {
+    let type_bool: |rank|::RankType = |rank|::RankType { kind: |rank|::SCALAR, carrier_id: 1u64, .. };
+    let type_u32: |rank|::RankType = |rank|::RankType {
         kind: |rank|::SCALAR,
         carrier_id: 32u64,
         integer_bits: 32u64,
         ..
     };
-    let ty_u64: |rank|::RankType = |rank|::RankType {
+    let type_u64: |rank|::RankType = |rank|::RankType {
         kind: |rank|::SCALAR,
         carrier_id: 64u64,
         integer_bits: 64u64,
         ..
     };
-    let slot0: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: ty_bool });
-    let slot1: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 1u64, b: 0u64, result: ty_bool });
+    let slot0: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: type_bool });
+    let slot1: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 1u64, b: 0u64, result: type_bool });
 
-    mutable params: [|rank|::RankParam; 3];
-    params[0u64] = |rank|::RankParam { value_type: ty_bool, .. };
-    params[1u64] = params[0u64];
-    params[2u64] = |rank|::RankParam { value_type: ty_u32, .. };
-    let sig_one_bool: |rank|::RankSignature = |rank|::empty_signature(0u64, 1u64);
-    let sig_two_bool: |rank|::RankSignature = |rank|::empty_signature(0u64, 2u64);
-    let sig_one_u32: |rank|::RankSignature = |rank|::empty_signature(2u64, 1u64);
+    mutable parameters: [|rank|::RankParam; 3];
+    parameters[0u64] = |rank|::RankParam { value_type: type_bool, .. };
+    parameters[1u64] = parameters[0u64];
+    parameters[2u64] = |rank|::RankParam { value_type: type_u32, .. };
+    let signature_one_bool: |rank|::RankSignature = |rank|::empty_signature(0u64, 1u64);
+    let signature_two_bool: |rank|::RankSignature = |rank|::empty_signature(0u64, 2u64);
+    let signature_one_u32: |rank|::RankSignature = |rank|::empty_signature(2u64, 1u64);
     mutable entries: [|rank|::ForwardedEntry; 2];
     // Ambiguous duplicate formal: (slot(0), slot(0)) -> no selected binding.
-    mutable dup_args: [u64; 4];
-    dup_args[0u64] = slot0;
-    dup_args[1u64] = slot0;
+    mutable duplicate_arguments: [u64; 4];
+    duplicate_arguments[0u64] = slot0;
+    duplicate_arguments[1u64] = slot0;
     let amb: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @sig_one_bool,
-        @sig_two_bool,
-        @dup_args[..],
+        @parameters[..],
+        @signature_one_bool,
+        @signature_two_bool,
+        @duplicate_arguments[..],
         2u64,
         @mutable arena[..],
         @mutable count,
@@ -65,32 +65,32 @@ public machine test_forwarded_inputs_and_reborrowed()
     assert_true(amb.ok && (amb.count == 1u64) && (|rank|::forwarded_lookup(@entries[..], amb.count, 0u64) == 0u64));
 
     // Permuted formals: (slot(1), slot(0)) -> source 0 maps to target 1, source 1 to target 0.
-    mutable perm_args: [u64; 4];
-    perm_args[0u64] = slot1;
-    perm_args[1u64] = slot0;
+    mutable perm_arguments: [u64; 4];
+    perm_arguments[0u64] = slot1;
+    perm_arguments[1u64] = slot0;
     let perm: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @sig_two_bool,
-        @sig_two_bool,
-        @perm_args[..],
+        @parameters[..],
+        @signature_two_bool,
+        @signature_two_bool,
+        @perm_arguments[..],
         2u64,
         @mutable arena[..],
         @mutable count,
         @mutable entries[..]
     );
     assert_true(perm.ok && perm.count == 2u64);
-    let m0: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, |rank|::forwarded_lookup(@entries[..], perm.count, 0u64));
-    let m1: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, |rank|::forwarded_lookup(@entries[..], perm.count, 1u64));
-    assert_true((m0.kind == 1u64) && (m0.a == 1u64) && (m1.kind == 1u64) && (m1.a == 0u64));
+    let first_rank_expression: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, |rank|::forwarded_lookup(@entries[..], perm.count, 0u64));
+    let second_rank_expression: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, |rank|::forwarded_lookup(@entries[..], perm.count, 1u64));
+    assert_true((first_rank_expression.kind == 1u64) && (first_rank_expression.a == 1u64) && (second_rank_expression.kind == 1u64) && (second_rank_expression.a == 0u64));
 
     // Type mismatch rejects forwarding.
-    mutable one_arg: [u64; 4];
-    one_arg[0u64] = slot0;
+    mutable one_argument: [u64; 4];
+    one_argument[0u64] = slot0;
     let mismatch: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @sig_one_bool,
-        @sig_one_u32,
-        @one_arg[..],
+        @parameters[..],
+        @signature_one_bool,
+        @signature_one_u32,
+        @one_argument[..],
         1u64,
         @mutable arena[..],
         @mutable count,
@@ -122,19 +122,19 @@ public machine test_forwarded_inputs_and_reborrowed()
     };
     let formal_view: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: view_r1 });
     let lent_view: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 10u64, a: formal_view, b: 0u64, result: view_r1 });
-    params[0u64] = |rank|::RankParam { value_type: view_r1, .. };
-    params[1u64] = |rank|::RankParam { value_type: view_r2, .. };
-    params[2u64] = |rank|::RankParam { value_type: other_r2, .. };
-    let owner_sig: |rank|::RankSignature = |rank|::empty_signature(0u64, 1u64);
-    let helper_sig: |rank|::RankSignature = |rank|::empty_signature(1u64, 1u64);
-    let other_sig: |rank|::RankSignature = |rank|::empty_signature(2u64, 1u64);
-    mutable lent_args: [u64; 4];
-    lent_args[0u64] = lent_view;
+    parameters[0u64] = |rank|::RankParam { value_type: view_r1, .. };
+    parameters[1u64] = |rank|::RankParam { value_type: view_r2, .. };
+    parameters[2u64] = |rank|::RankParam { value_type: other_r2, .. };
+    let owner_signature: |rank|::RankSignature = |rank|::empty_signature(0u64, 1u64);
+    let helper_signature: |rank|::RankSignature = |rank|::empty_signature(1u64, 1u64);
+    let other_signature: |rank|::RankSignature = |rank|::empty_signature(2u64, 1u64);
+    mutable lent_arguments: [u64; 4];
+    lent_arguments[0u64] = lent_view;
     let lent_table: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @owner_sig,
-        @helper_sig,
-        @lent_args[..],
+        @parameters[..],
+        @owner_signature,
+        @helper_signature,
+        @lent_arguments[..],
         1u64,
         @mutable arena[..],
         @mutable count,
@@ -144,60 +144,64 @@ public machine test_forwarded_inputs_and_reborrowed()
     let carried: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, |rank|::forwarded_lookup(@entries[..], lent_table.count, 0u64));
     assert_true((carried.kind == 1u64) && (carried.a == 0u64) && (|rank|::exact_type(carried.result, view_r2)));
 
-    let len_expr: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 9u64, a: formal_view, b: 0u64, result: ty_u64 });
+    let length_expression: u64 = |rank|::arena_push(
+        @mutable arena[..],
+        @mutable count,
+        |rank|::RankExpr { kind: 9u64, a: formal_view, b: 0u64, result: type_u64 }
+    );
     mutable work_node: [u64; 8];
     mutable work_phase: [u64; 8];
-    mutable val_stack: [u64; 8];
+    mutable value_stack: [u64; 8];
     mutable field_ids: [u64; 4];
     mutable field_types: [|rank|::RankType; 4];
     mutable int_stack: [u64; 8];
-    let sub_len_id: u64 = |rank|::substitute(
+    let subtraction_length_id: u64 = |rank|::substitute(
         @mutable arena[..],
         @mutable count,
-        len_expr,
-        @params[..],
-        @owner_sig,
-        @helper_sig,
+        length_expression,
+        @parameters[..],
+        @owner_signature,
+        @helper_signature,
         true,
         @entries[..],
         lent_table.count,
-        @lent_args[..],
+        @lent_arguments[..],
         0u64,
         @mutable work_node[..],
         @mutable work_phase[..],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
         32u64
     );
-    let sub_len: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, sub_len_id);
-    let sub_base: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, sub_len.a);
-    assert_true((sub_len.kind == 9u64) && (|rank|::exact_type(sub_base.result, view_r2)));
+    let subtraction_length: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, subtraction_length_id);
+    let sub_base: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, subtraction_length.a);
+    assert_true((subtraction_length.kind == 9u64) && (|rank|::exact_type(sub_base.result, view_r2)));
 
     // Different record type is rejected.
     let rejected: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @owner_sig,
-        @other_sig,
-        @lent_args[..],
+        @parameters[..],
+        @owner_signature,
+        @other_signature,
+        @lent_arguments[..],
         1u64,
         @mutable arena[..],
         @mutable count,
         @mutable entries[..]
     );
     assert_true(rejected.ok && rejected.count == 0u64);
-    params[0u64].is_borrowed_slice = true;
-    assert_true(!|rank|::same_rank_input(@params[..], @owner_sig, 0u64, @other_sig, 0u64));
-    params[2u64].is_borrowed_slice = true;
-    assert_true(|rank|::same_rank_input(@params[..], @owner_sig, 0u64, @other_sig, 0u64));
+    parameters[0u64].is_borrowed_slice = true;
+    assert_true(!|rank|::same_rank_input(@parameters[..], @owner_signature, 0u64, @other_signature, 0u64));
+    parameters[2u64].is_borrowed_slice = true;
+    assert_true(|rank|::same_rank_input(@parameters[..], @owner_signature, 0u64, @other_signature, 0u64));
     assert_true(!|rank|::same_shape(view_r1, |rank|::RankType { kind: |rank|::RECORD, carrier_id: 1024u64, qualification: 258u64,.. }));
     assert_true(!|rank|::exact_type(view_r1, view_r2));
     let truncated: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..1],
-        @owner_sig,
-        @helper_sig,
-        @lent_args[..],
+        @parameters[..1],
+        @owner_signature,
+        @helper_signature,
+        @lent_arguments[..],
         1u64,
         @mutable arena[..],
         @mutable count,
@@ -212,7 +216,7 @@ public machine test_rank_substitution_and_carry_worklist()
 {
     mutable arena: [|rank|::RankExpr; 32];
     mutable count: u64 = 0u64;
-    let ty_u64: |rank|::RankType = |rank|::RankType {
+    let type_u64: |rank|::RankType = |rank|::RankType {
         kind: |rank|::SCALAR,
         carrier_id: 64u64,
         integer_bits: 64u64,
@@ -220,13 +224,13 @@ public machine test_rank_substitution_and_carry_worklist()
     };
 
     // Measure on M0: (slot(0) + 1), fixed bound: slot(1).
-    let m0_s0: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: ty_u64 });
-    let m0_s1: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 1u64, b: 0u64, result: ty_u64 });
-    let lit_one: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 2u64, a: 1u64, b: 0u64, result: ty_u64 });
-    let m0_measure: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 3u64, a: m0_s0, b: lit_one, result: ty_u64 });
+    let m0_s0: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: type_u64 });
+    let m0_s1: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 1u64, a: 1u64, b: 0u64, result: type_u64 });
+    let literal_one: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 2u64, a: 1u64, b: 0u64, result: type_u64 });
+    let m0_measure: u64 = |rank|::arena_push(@mutable arena[..], @mutable count, |rank|::RankExpr { kind: 3u64, a: m0_s0, b: literal_one, result: type_u64 });
 
-    mutable params: [|rank|::RankParam; 8];
-    fill_u64_rank_params(@mutable params[..], ty_u64, 0u64);
+    mutable parameters: [|rank|::RankParam; 8];
+    fill_u64_rank_params(@mutable parameters[..], type_u64, 0u64);
     mutable sigs: [|rank|::RankSignature; 4];
     sigs[0u64] = |rank|::empty_signature(0u64, 2u64);
     sigs[0u64].has_ranking = true;
@@ -252,7 +256,7 @@ public machine test_rank_substitution_and_carry_worklist()
     in_cycle[3u64] = true;
 
     mutable sites: [|rank|::RankCallSite; 5];
-    let args: [u64; 4] = [m0_s1, m0_s0, m0_s0, m0_s1];
+    let arguments: [u64; 4] = [m0_s1, m0_s0, m0_s0, m0_s1];
     sites[2u64] = |rank|::RankCallSite {
         caller: 0u64,
         callee: 1u64,
@@ -288,7 +292,7 @@ public machine test_rank_substitution_and_carry_worklist()
 
     mutable work_node: [u64; 8];
     mutable work_phase: [u64; 8];
-    mutable val_stack: [u64; 8];
+    mutable value_stack: [u64; 8];
     mutable field_ids: [u64; 4];
     mutable field_types: [|rank|::RankType; 4];
     mutable int_stack: [u64; 8];
@@ -300,8 +304,8 @@ public machine test_rank_substitution_and_carry_worklist()
         @in_cycle[..],
         @sites[..],
         sites.length,
-        @args[..],
-        @params[..],
+        @arguments[..],
+        @parameters[..],
         @mutable sigs[..],
         @mutable arena[..],
         @mutable count,
@@ -309,7 +313,7 @@ public machine test_rank_substitution_and_carry_worklist()
         @mutable entries[..],
         @mutable work_node[..],
         @mutable work_phase[..],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
@@ -321,15 +325,15 @@ public machine test_rank_substitution_and_carry_worklist()
     assert_true(sigs[2u64].has_ranking && sigs[2u64].has_fixed_bound);
     assert_true(!sigs[3u64].has_ranking);
 
-    let m1_m: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, sigs[1u64].measure_root);
-    let m1_left: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, m1_m.a);
-    let m1_bound: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, sigs[1u64].fixed_bound_root);
-    assert_true((m1_m.kind == 3u64) && (m1_left.kind == 1u64) && (m1_left.a == 1u64));
-    assert_true((m1_bound.kind == 1u64) && (m1_bound.a == 0u64));
+    let first_rank_expression: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, sigs[1u64].measure_root);
+    let second_rank_expression: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, first_rank_expression.a);
+    let third_rank_expression: |rank|::RankExpr = |rank|::arena_get(@arena[..], count, sigs[1u64].fixed_bound_root);
+    assert_true((first_rank_expression.kind == 3u64) && (second_rank_expression.kind == 1u64) && (second_rank_expression.a == 1u64));
+    assert_true((third_rank_expression.kind == 1u64) && (third_rank_expression.a == 0u64));
 
     // Borrowed integer formal must be rejected by integer_input.
-    params[4u64].is_borrowed = true;
-    assert_true(!|rank|::integer_input(@arena[..], count, m0_s0, @params[..], @sigs[2u64], @mutable int_stack[..], 32u64));
+    parameters[4u64].is_borrowed = true;
+    assert_true(!|rank|::integer_input(@arena[..], count, m0_s0, @parameters[..], @sigs[2u64], @mutable int_stack[..], 32u64));
 }
 
 machine fill_u64_rank_params(
@@ -369,12 +373,12 @@ machine push_slot_nodes_and_reversed_args(
     let outcome: bool8 = match index == 8u64 {
         true -> true,
         false -> {
-            let id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 1u64, a: index, b: 0u64, result: ty_u64 });
-            match id == 0u64 {
+            let arena_entry_id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 1u64, a: index, b: 0u64, result: ty_u64 });
+            match arena_entry_id == 0u64 {
                 true -> false,
                 false -> {
-                    slots[index] = id;
-                    rev_args[7u64 - index] = id;
+                    slots[index] = arena_entry_id;
+                    rev_args[7u64 - index] = arena_entry_id;
                     push_slot_nodes_and_reversed_args(arena_nodes, arena_count, slots, rev_args, ty_u64, index + 1u64)
                 }
             }
@@ -469,13 +473,13 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
     satisfies ComponentRankingTests::run
     crashes? Trap
 {
-    let ty_u64: |rank|::RankType = |rank|::RankType {
+    let type_u64: |rank|::RankType = |rank|::RankType {
         kind: |rank|::SCALAR,
         carrier_id: 64u64,
         integer_bits: 64u64,
         ..
     };
-    let ty_rec: |rank|::RankType = |rank|::RankType {
+    let type_record: |rank|::RankType = |rank|::RankType {
         kind: |rank|::RECORD,
         carrier_id: 7u64,
         qualification: 0u64,
@@ -486,85 +490,104 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
     mutable arena_count: u64 = 0u64;
 
     // Reverse eight formal arguments.
-    mutable params: [|rank|::RankParam; 64];
-    fill_u64_rank_params(@mutable params[..], ty_u64, 0u64);
+    mutable parameters: [|rank|::RankParam; 64];
+    fill_u64_rank_params(@mutable parameters[..], type_u64, 0u64);
     mutable slots: [u64; 8];
-    mutable rev_args: [u64; 8];
-    assert_true(push_slot_nodes_and_reversed_args(@mutable arena_nodes[..], @mutable arena_count, @mutable slots[..], @mutable rev_args[..], ty_u64, 0u64));
+    mutable reverse_arguments: [u64; 8];
+    assert_true(push_slot_nodes_and_reversed_args(
+        @mutable arena_nodes[..],
+        @mutable arena_count,
+        @mutable slots[..],
+        @mutable reverse_arguments[..],
+        type_u64,
+        0u64
+    ));
 
-    let src_sig: |rank|::RankSignature = |rank|::empty_signature(0u64, 8u64);
-    let dst_sig: |rank|::RankSignature = |rank|::empty_signature(8u64, 8u64);
-    assert_true(|rank|::sig_param(@params[..], @src_sig, 0u64).integer_bits == 64u64);
-    assert_true(!|rank|::sig_is_borrowed_slice(@params[..], @src_sig, 0u64));
-    assert_true(|rank|::same_rank_input(@params[..], @src_sig, 0u64, @dst_sig, 7u64));
-    assert_true(!|rank|::sig_is_borrowed_slice(@params[..], @src_sig, 8u64));
+    let source_signature: |rank|::RankSignature = |rank|::empty_signature(0u64, 8u64);
+    let destination_signature: |rank|::RankSignature = |rank|::empty_signature(8u64, 8u64);
+    assert_true(|rank|::sig_param(@parameters[..], @source_signature, 0u64).integer_bits == 64u64);
+    assert_true(!|rank|::sig_is_borrowed_slice(@parameters[..], @source_signature, 0u64));
+    assert_true(|rank|::same_rank_input(@parameters[..], @source_signature, 0u64, @destination_signature, 7u64));
+    assert_true(!|rank|::sig_is_borrowed_slice(@parameters[..], @source_signature, 8u64));
     mutable fwd_entries: [|rank|::ForwardedEntry; 8];
 
     // Negative twin: 4-slot forwarded table fails closed on 8 forwarded args.
-    mutable tmp_count: u64 = arena_count;
+    mutable temporary_count: u64 = arena_count;
     let bad_fwd: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @src_sig,
-        @dst_sig,
-        @rev_args[..],
+        @parameters[..],
+        @source_signature,
+        @destination_signature,
+        @reverse_arguments[..],
         8u64,
         @mutable arena_nodes[..],
-        @mutable tmp_count,
+        @mutable temporary_count,
         @mutable fwd_entries[0u64..4u64]
     );
     assert_true(!bad_fwd.ok);
 
     // Positive twin: 8-slot forwarded table succeeds and maps slot 7 -> formal 0 and slot 0 -> formal 7.
     let ok_fwd: |rank|::ForwardedInputsResult = |rank|::forwarded_inputs(
-        @params[..],
-        @src_sig,
-        @dst_sig,
-        @rev_args[..],
+        @parameters[..],
+        @source_signature,
+        @destination_signature,
+        @reverse_arguments[..],
         8u64,
         @mutable arena_nodes[..],
         @mutable arena_count,
         @mutable fwd_entries[..]
     );
     assert_true(ok_fwd.ok && ok_fwd.count == 8u64);
-    let m0: |rank|::RankExpr = |rank|::arena_get(@arena_nodes[..], arena_count, |rank|::forwarded_lookup(@fwd_entries[..], ok_fwd.count, 0u64));
-    let m7: |rank|::RankExpr = |rank|::arena_get(@arena_nodes[..], arena_count, |rank|::forwarded_lookup(@fwd_entries[..], ok_fwd.count, 7u64));
-    assert_true(m0.kind == 1u64 && m0.a == 7u64 && m7.kind == 1u64 && m7.a == 0u64);
+    let first_rank_expression: |rank|::RankExpr = |rank|::arena_get(
+        @arena_nodes[..],
+        arena_count,
+        |rank|::forwarded_lookup(@fwd_entries[..], ok_fwd.count, 0u64)
+    );
+    let second_rank_expression: |rank|::RankExpr = |rank|::arena_get(
+        @arena_nodes[..],
+        arena_count,
+        |rank|::forwarded_lookup(@fwd_entries[..], ok_fwd.count, 7u64)
+    );
+    assert_true(first_rank_expression.kind == 1u64 && first_rank_expression.a == 7u64 && second_rank_expression.kind == 1u64 && second_rank_expression.a == 0u64);
 
     // Rebuild a chain of ten field selections.
-    mutable rec_params: [|rank|::RankParam; 2];
-    rec_params[0u64] = |rank|::RankParam {
-        value_type: ty_rec,
+    mutable record_parameters: [|rank|::RankParam; 2];
+    record_parameters[0u64] = |rank|::RankParam {
+        value_type: type_record,
         is_borrowed: false,
         is_borrowed_slice: false
     };
-    rec_params[1u64] = |rank|::RankParam {
-        value_type: ty_rec,
+    record_parameters[1u64] = |rank|::RankParam {
+        value_type: type_record,
         is_borrowed: false,
         is_borrowed_slice: false
     };
     let rec_owner: |rank|::RankSignature = |rank|::empty_signature(0u64, 1u64);
     let rec_caller: |rank|::RankSignature = |rank|::empty_signature(1u64, 1u64);
-    let rec_slot0: u64 = |rank|::arena_push(@mutable arena_nodes[..], @mutable arena_count, |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: ty_rec });
-    let deep_place: u64 = build_field_chain_node(@mutable arena_nodes[..], @mutable arena_count, rec_slot0, ty_rec, 10u64);
+    let rec_slot0: u64 = |rank|::arena_push(
+        @mutable arena_nodes[..],
+        @mutable arena_count,
+        |rank|::RankExpr { kind: 1u64, a: 0u64, b: 0u64, result: type_record }
+    );
+    let deep_place: u64 = build_field_chain_node(@mutable arena_nodes[..], @mutable arena_count, rec_slot0, type_record, 10u64);
     assert_true(deep_place != 0u64);
-    assert_true(!|rank|::formal_place(@arena_nodes[..], arena_count, deep_place, @rec_params[..], @rec_owner, 8u64));
-    assert_true(|rank|::formal_place(@arena_nodes[..], arena_count, deep_place, @rec_params[..], @rec_owner, 12u64));
+    assert_true(!|rank|::formal_place(@arena_nodes[..], arena_count, deep_place, @record_parameters[..], @rec_owner, 8u64));
+    assert_true(|rank|::formal_place(@arena_nodes[..], arena_count, deep_place, @record_parameters[..], @rec_owner, 12u64));
 
     mutable field_ids: [u64; 12];
     mutable field_types: [|rank|::RankType; 12];
-    let direct_rec_arg: [u64; 1] = [rec_slot0];
+    let direct_record_argument: [u64; 1] = [rec_slot0];
     // Negative twin: 4-slot field scratch fails closed on 10-deep chain.
     assert_true(|rank|::substitute_place(
         @mutable arena_nodes[..],
         @mutable arena_count,
         deep_place,
-        @rec_params[..],
+        @record_parameters[..],
         @rec_owner,
         @rec_caller,
         false,
         @fwd_entries[0u64..0u64],
         0u64,
-        @direct_rec_arg[..],
+        @direct_record_argument[..],
         1u64,
         @mutable field_ids[0u64..4u64],
         @mutable field_types[0u64..4u64]
@@ -574,13 +597,13 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @mutable arena_nodes[..],
         @mutable arena_count,
         deep_place,
-        @rec_params[..],
+        @record_parameters[..],
         @rec_owner,
         @rec_caller,
         false,
         @fwd_entries[0u64..0u64],
         0u64,
-        @direct_rec_arg[..],
+        @direct_record_argument[..],
         1u64,
         @mutable field_ids[..],
         @mutable field_types[..]
@@ -588,32 +611,36 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
     assert_true(sub_deep_place != 0u64);
 
     // Substitute ten nested additions.
-    let lit_one: u64 = |rank|::arena_push(@mutable arena_nodes[..], @mutable arena_count, |rank|::RankExpr { kind: 2u64, a: 1u64, b: 0u64, result: ty_u64 });
-    let deep_add: u64 = build_nested_add_chain(@mutable arena_nodes[..], @mutable arena_count, slots[0u64], lit_one, ty_u64, 10u64);
+    let literal_one: u64 = |rank|::arena_push(
+        @mutable arena_nodes[..],
+        @mutable arena_count,
+        |rank|::RankExpr { kind: 2u64, a: 1u64, b: 0u64, result: type_u64 }
+    );
+    let deep_add: u64 = build_nested_add_chain(@mutable arena_nodes[..], @mutable arena_count, slots[0u64], literal_one, type_u64, 10u64);
     assert_true(deep_add != 0u64 && arena_count > 24u64);
     mutable int_stack: [u64; 24];
-    assert_true(!|rank|::integer_input(@arena_nodes[..], arena_count, deep_add, @params[..], @src_sig, @mutable int_stack[0u64..4u64], 64u64));
-    assert_true(|rank|::integer_input(@arena_nodes[..], arena_count, deep_add, @params[..], @src_sig, @mutable int_stack[..], 64u64));
+    assert_true(!|rank|::integer_input(@arena_nodes[..], arena_count, deep_add, @parameters[..], @source_signature, @mutable int_stack[0u64..4u64], 64u64));
+    assert_true(|rank|::integer_input(@arena_nodes[..], arena_count, deep_add, @parameters[..], @source_signature, @mutable int_stack[..], 64u64));
 
     mutable work_node: [u64; 32];
     mutable work_phase: [u64; 32];
-    mutable val_stack: [u64; 32];
+    mutable value_stack: [u64; 32];
     // Negative twin: 4-slot work stack fails closed on 10-deep expression.
     assert_true(|rank|::substitute(
         @mutable arena_nodes[..],
         @mutable arena_count,
         deep_add,
-        @params[..],
-        @src_sig,
-        @dst_sig,
+        @parameters[..],
+        @source_signature,
+        @destination_signature,
         true,
         @fwd_entries[..],
         ok_fwd.count,
-        @rev_args[0u64..0u64],
+        @reverse_arguments[0u64..0u64],
         0u64,
         @mutable work_node[0u64..4u64],
         @mutable work_phase[0u64..4u64],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
@@ -624,17 +651,17 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @mutable arena_nodes[..],
         @mutable arena_count,
         deep_add,
-        @params[..],
-        @src_sig,
-        @dst_sig,
+        @parameters[..],
+        @source_signature,
+        @destination_signature,
         true,
         @fwd_entries[..],
         ok_fwd.count,
-        @rev_args[0u64..0u64],
+        @reverse_arguments[0u64..0u64],
         0u64,
         @mutable work_node[..],
         @mutable work_phase[..],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
@@ -651,7 +678,7 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
     let m0_measure: u64 = |rank|::arena_push(
         @mutable arena_nodes[..],
         @mutable arena_count,
-        |rank|::RankExpr { kind: 3u64, a: slots[0u64], b: slots[7u64], result: ty_u64 }
+        |rank|::RankExpr { kind: 3u64, a: slots[0u64], b: slots[7u64], result: type_u64 }
     );
     sigs[0u64].has_ranking = true;
     sigs[0u64].measure_root = m0_measure;
@@ -668,8 +695,8 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @in_cycle[..],
         @sites[..],
         8u64,
-        @rev_args[..],
-        @params[..],
+        @reverse_arguments[..],
+        @parameters[..],
         @mutable sigs_bad[..],
         @mutable arena_nodes[..],
         @mutable bad_arena_count,
@@ -677,7 +704,7 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @mutable fwd_entries[..],
         @mutable work_node[..],
         @mutable work_phase[..],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
@@ -696,8 +723,8 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @in_cycle[..],
         @sites[..],
         8u64,
-        @rev_args[..],
-        @params[..],
+        @reverse_arguments[..],
+        @parameters[..],
         @mutable sigs_steps[..],
         @mutable arena_nodes[..],
         @mutable step_arena_count,
@@ -705,7 +732,7 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @mutable fwd_entries[..],
         @mutable work_node[..],
         @mutable work_phase[..],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
@@ -721,8 +748,8 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @in_cycle[..],
         @sites[..],
         8u64,
-        @rev_args[..],
-        @params[..],
+        @reverse_arguments[..],
+        @parameters[..],
         @mutable sigs[..],
         @mutable arena_nodes[..],
         @mutable arena_count,
@@ -730,7 +757,7 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
         @mutable fwd_entries[..],
         @mutable work_node[..],
         @mutable work_phase[..],
-        @mutable val_stack[..],
+        @mutable value_stack[..],
         @mutable field_ids[..],
         @mutable field_types[..],
         @mutable int_stack[..],
@@ -739,7 +766,7 @@ public machine test_unbounded_rankings_arena_signatures_and_carry()
     );
     assert_true(carried.ok && carried.carried_count == 7u64);
     assert_true(sigs[7u64].has_ranking && sigs[7u64].has_fixed_bound);
-    let m7_bound: |rank|::RankExpr = |rank|::arena_get(@arena_nodes[..], arena_count, sigs[7u64].fixed_bound_root);
+    let third_rank_expression: |rank|::RankExpr = |rank|::arena_get(@arena_nodes[..], arena_count, sigs[7u64].fixed_bound_root);
     // 7 reversals (odd) map slot 6 -> slot 1!
-    assert_true(m7_bound.kind == 1u64 && m7_bound.a == 1u64);
+    assert_true(third_rank_expression.kind == 1u64 && third_rank_expression.a == 1u64);
 }

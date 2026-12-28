@@ -141,23 +141,23 @@ public machine hash_bool(
 
 public machine hash_field(
     state: @mutable HashState,
-    tag_len: u64,
+    tag_length: u64,
     payload: u64
 ) {
-    hash_u64(state, tag_len);
+    hash_u64(state, tag_length);
     hash_u64(state, payload);
 }
 
 machine hash_optional_field(
     state: @mutable HashState,
     present: bool8,
-    tag_len: u64,
+    tag_length: u64,
     payload: u64
 ) {
     hash_bool(state, present);
     match (present) {
         true -> {
-            hash_field(state, tag_len, payload);
+            hash_field(state, tag_length, payload);
         },
         false -> {}
     };
@@ -326,7 +326,7 @@ machine finish_candidate_provenance(
 public machine package_context_slice(
     state: @mutable HashState,
     key_id: u64,
-    baseline_ctx: CheckedContextInput,
+    baseline_context: CheckedContextInput,
     baseline_rows: @[AcceptanceRowInput],
     baseline_count: u64,
     candidate: CandidateReviewInput,
@@ -347,7 +347,7 @@ public machine package_context_slice(
         },
         true -> {
             hash_field(state, 32u64, key_id);
-            hash_checked_context(state, baseline_ctx);
+            hash_checked_context(state, baseline_context);
             hash_row_set_slice(state, baseline_rows, baseline_count);
             hash_candidate_checked_context(state, candidate);
             hash_row_set_slice(state, candidate_rows, candidate_count);
@@ -448,8 +448,8 @@ public machine finish_package_with_scratch(
     base_path_fp: u64,
     has_cand_path: bool8,
     cand_path_fp: u64,
-    base_ctx_digest: u64,
-    cand_ctx_digest: u64,
+    base_context_digest: u64,
+    cand_context_digest: u64,
     source_changed: bool8,
     assoc_changed: bool8,
     audit_recommended: bool8,
@@ -481,16 +481,16 @@ public machine finish_package_with_scratch(
                     hash_field(@mutable state, 32u64, key_id);
                     hash_optional_field(@mutable state, has_base_path, 32u64, base_path_fp);
                     hash_optional_field(@mutable state, has_cand_path, 32u64, cand_path_fp);
-                    hash_field(@mutable state, 32u64, base_ctx_digest);
-                    hash_field(@mutable state, 32u64, cand_ctx_digest);
+                    hash_field(@mutable state, 32u64, base_context_digest);
+                    hash_field(@mutable state, 32u64, cand_context_digest);
                     hash_bool(@mutable state, source_changed);
                     hash_bool(@mutable state, assoc_changed);
                     hash_bool(@mutable state, audit_recommended);
 
-                    let pkg_fp: u64 = state.acc;
+                    let package_fp: u64 = state.acc;
                     match (row_count == 0u64) {
                         true -> FinishPackageSummary {
-                                package_fingerprint: pkg_fp,
+                                package_fingerprint: package_fp,
                                 row_count: 0u64,
                                 prefix_hashes: 0u64,
                                 ok: true
@@ -499,10 +499,10 @@ public machine finish_package_with_scratch(
                             mutable row_prefix: HashState = hash_new();
                             hash_field(@mutable row_prefix, 32u64, TAG_ROW_CHANGE);
                             hash_u64(@mutable row_prefix, VERSION_ROW_CHANGE);
-                            hash_field(@mutable row_prefix, 32u64, pkg_fp);
+                            hash_field(@mutable row_prefix, 32u64, package_fp);
                             finish_rows_loop(row_prefix, rows, row_fingerprints_out, 0u64, row_count);
                             FinishPackageSummary {
-                                package_fingerprint: pkg_fp,
+                                package_fingerprint: package_fp,
                                 row_count: row_count,
                                 prefix_hashes: 1u64,
                                 ok: true

@@ -127,12 +127,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
         removed.resize(len, false);
         let mut block_removed = false;
 
-        for load_idx in 0..len {
-            if removed[load_idx] {
+        for load_index in 0..len {
+            if removed[load_index] {
                 continue;
             }
             let (width, byte_offset, base, loaded, is_protected, load_has_work, load_has_obl) = {
-                let load = &block.instructions[load_idx];
+                let load = &block.instructions[load_index];
                 if load.operands.len() != 2
                     || !load.implicit_uses.is_empty()
                     || !load.implicit_defs.is_empty()
@@ -188,8 +188,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
             // memory effect, trap, call, barrier, or redefinition of `base`.
             let mut target_use: Option<usize> = None;
             let mut safe = true;
-            for (mid_idx, mid) in block.instructions.iter().enumerate().skip(load_idx + 1) {
-                if removed[mid_idx] {
+            for (mid_index, mid) in block.instructions.iter().enumerate().skip(load_index + 1) {
+                if removed[mid_index] {
                     continue;
                 }
                 let uses_loaded_count = mid
@@ -215,7 +215,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                                 protected_foreign_ops.binary_search(operation).is_ok()
                             }))
                     {
-                        target_use = Some(mid_idx);
+                        target_use = Some(mid_index);
                     }
                     break;
                 }
@@ -436,12 +436,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                 let mut merged_prov = block.instructions[use_idx].provenance.clone();
                 cleanup::merge_provenance_into(
                     &mut merged_prov,
-                    block.instructions[load_idx].provenance.clone(),
+                    block.instructions[load_index].provenance.clone(),
                 );
                 if merged_prov.work_settles_only_claimed_sites() {
-                    let load_id = block.instructions[load_idx].id;
-                    let _ = std::mem::take(&mut block.instructions[load_idx].provenance);
-                    removed[load_idx] = true;
+                    let load_id = block.instructions[load_index].id;
+                    let _ = std::mem::take(&mut block.instructions[load_index].provenance);
+                    removed[load_index] = true;
                     block_removed = true;
                     let consumer = &mut block.instructions[use_idx];
                     consumer.kind = new_kind;

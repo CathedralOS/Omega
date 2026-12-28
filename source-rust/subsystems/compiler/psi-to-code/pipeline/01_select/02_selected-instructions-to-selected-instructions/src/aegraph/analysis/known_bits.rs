@@ -43,18 +43,18 @@ impl KnownBits {
         }
     }
 
-    fn add(self, rhs: Self) -> Self {
-        if !self.is_consistent() || !rhs.is_consistent() {
+    fn add(self, right_operand: Self) -> Self {
+        if !self.is_consistent() || !right_operand.is_consistent() {
             return Self::default();
         }
         // Carry-in at every position is monotone in all lower operand bits.
         // Setting unknown bits to zero/one bounds the incoming carry bitwise.
-        let (low_left, low_right) = (self.known_ones, rhs.known_ones);
-        let (high_left, high_right) = (!self.known_zeros, !rhs.known_zeros);
+        let (low_left, low_right) = (self.known_ones, right_operand.known_ones);
+        let (high_left, high_right) = (!self.known_zeros, !right_operand.known_zeros);
         let carry_low = low_left.wrapping_add(low_right) ^ low_left ^ low_right;
         let carry_high = high_left.wrapping_add(high_right) ^ high_left ^ high_right;
         let fixed = (self.known_zeros | low_left)
-            & (rhs.known_zeros | low_right)
+            & (right_operand.known_zeros | low_right)
             & !(carry_high ^ carry_low);
         let sum = low_left.wrapping_add(low_right);
         Self {
@@ -63,23 +63,23 @@ impl KnownBits {
         }
     }
 
-    fn binary(self, operation: ShiftedAluOp, rhs: Self) -> Self {
+    fn binary(self, operation: ShiftedAluOp, right_operand: Self) -> Self {
         match operation {
-            ShiftedAluOp::Add => self.add(rhs),
+            ShiftedAluOp::Add => self.add(right_operand),
             ShiftedAluOp::Subtract => Self::default(),
             ShiftedAluOp::BitwiseAnd => Self {
-                known_zeros: self.known_zeros | rhs.known_zeros,
-                known_ones: self.known_ones & rhs.known_ones,
+                known_zeros: self.known_zeros | right_operand.known_zeros,
+                known_ones: self.known_ones & right_operand.known_ones,
             },
             ShiftedAluOp::BitwiseOr => Self {
-                known_zeros: self.known_zeros & rhs.known_zeros,
-                known_ones: self.known_ones | rhs.known_ones,
+                known_zeros: self.known_zeros & right_operand.known_zeros,
+                known_ones: self.known_ones | right_operand.known_ones,
             },
             ShiftedAluOp::BitwiseXor => Self {
-                known_zeros: (self.known_zeros & rhs.known_zeros)
-                    | (self.known_ones & rhs.known_ones),
-                known_ones: (self.known_ones & rhs.known_zeros)
-                    | (self.known_zeros & rhs.known_ones),
+                known_zeros: (self.known_zeros & right_operand.known_zeros)
+                    | (self.known_ones & right_operand.known_ones),
+                known_ones: (self.known_ones & right_operand.known_zeros)
+                    | (self.known_zeros & right_operand.known_ones),
             },
         }
     }

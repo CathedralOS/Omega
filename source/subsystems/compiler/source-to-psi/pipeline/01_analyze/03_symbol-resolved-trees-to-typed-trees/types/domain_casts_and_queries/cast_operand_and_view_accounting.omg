@@ -116,8 +116,8 @@ public machine unwrap_domain_cast_view(
         true -> peel_constrained_base_type(nodes, operand_type),
         false -> operand_type
     };
-    let outer_idx: u64 = outer as u64;
-    let outcome: ViewUnwrapOutcome = match outer_idx < nodes.length {
+    let outer_index: u64 = outer as u64;
+    let outcome: ViewUnwrapOutcome = match outer_index < nodes.length {
         false ->
             match slice_element {
                 true -> ViewUnwrapOutcome {
@@ -127,18 +127,18 @@ public machine unwrap_domain_cast_view(
                 false -> ViewUnwrapOutcome { status: VIEW_ACCOUNT_DIRECT, accounted_type: operand_type }
             },
         true ->
-            match nodes[outer_idx].kind == TNODE_REFERENCE {
+            match nodes[outer_index].kind == TNODE_REFERENCE {
                 true -> {
-                    let referee: u32 = nodes[outer_idx].inner;
+                    let referee: u32 = nodes[outer_index].inner;
                     match slice_element {
                         false -> ViewUnwrapOutcome { status: VIEW_ACCOUNT_REFEREE, accounted_type: referee },
                         true -> {
                             let slice_base: u32 = peel_constrained_base_type(nodes, referee);
-                            let slice_idx: u64 = slice_base as u64;
-                            match slice_idx < nodes.length && nodes[slice_idx].kind == TNODE_SLICE {
+                            let slice_index: u64 = slice_base as u64;
+                            match slice_index < nodes.length && nodes[slice_index].kind == TNODE_SLICE {
                                 true -> ViewUnwrapOutcome {
                                         status: VIEW_ACCOUNT_SLICE_ELEMENT,
-                                        accounted_type: nodes[slice_idx].inner
+                                        accounted_type: nodes[slice_index].inner
                                     },
                                 false -> ViewUnwrapOutcome {
                                         status: VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE,

@@ -1,6 +1,6 @@
 use conditions.omg as cond;
-use content_equations.omg as eq;
-use join_reads.omg as jr;
+use content_equations.omg;
+use join_reads.omg;
 use conditions_content_joins.omg as entry;
 
 public trait Stage05LowerConditionsContentJoinsTests {
@@ -11,7 +11,8 @@ public trait Stage05LowerConditionsContentJoinsTests {
 machine assert_true(
     cond_val: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond_val {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_decision_arms_and_short_circuit_chain()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let positive: |cond|::DecisionArms = |cond|::decision_arms(true, 10, 20);
     let negative: |cond|::DecisionArms = |cond|::decision_arms(false, 10, 20);
     assert_true(positive.on_true == 10 && positive.on_false == 20);
@@ -39,7 +41,8 @@ public machine test_decision_arms_and_short_circuit_chain()
 
 public machine test_short_circuit_edges_bypass_a_diverging_right_operand()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Even when block 3 has no successor, the other edge reaches the
     // selected arm for disjunction or the remaining arm for conjunction.
     let either: |cond|::DecisionArms = |cond|::left_edges(false, 3, 1, 2);
@@ -50,17 +53,18 @@ public machine test_short_circuit_edges_bypass_a_diverging_right_operand()
 
 public machine test_qualify_content_equations_fast_paths_and_refusals()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
-    mutable rows: [|eq|::StructuralProjectionRow; 8];
-    rows[0u64] = |eq|::StructuralProjectionRow {
+    crashes? Trap
+{
+    mutable rows: [|content_equations|::StructuralProjectionRow; 8];
+    rows[0u64] = |content_equations|::StructuralProjectionRow {
         domain_id: 1u64,
         carrier_id: 10u64,
         algebra_id: 5u64,
         expression_id: 100u64,
         projection_identity: 7u64
     };
-    mutable ensures: [|eq|::QualifiedEnsureClause; 8];
-    ensures [0u64] = |eq|::QualifiedEnsureClause {
+    mutable ensures: [|content_equations|::QualifiedEnsureClause; 8];
+    ensures [0u64] = |content_equations|::QualifiedEnsureClause {
         obligation_id: 3u64,
         is_content_conservation: false,
         algebra_id: 0u64,
@@ -69,10 +73,10 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
     };
     mutable ensures_count: u64 = 1u64;
     mutable published: [u64; 8];
-    mutable eqs: [|eq|::ContentEquationSpec; 4];
+    mutable eqs: [|content_equations|::ContentEquationSpec; 4];
 
     // Fast path: 0 content equations scans nothing and returns ok.
-    let empty_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
+    let empty_result: |content_equations|::QualifyContentResult = |content_equations|::qualify_content_equations(
         @eqs[..],
         0u64,
         @rows[..],
@@ -82,37 +86,37 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
         @mutable ensures [..],
         @mutable ensures_count
     );
-    assert_true((empty_res.error_code == 0u64) && (!empty_res.scanned_existing_ensures) && (!empty_res.computed_max_obligation));
+    assert_true((empty_result.error_code == 0u64) && (!empty_result.scanned_existing_ensures) && (!empty_result.computed_max_obligation));
 
     // Valid conservation: proj(subject=1) == separate(proj(subject=2), proj(subject=3)) allocates obligation 4.
-    let op1: |eq|::ContentOperand = |eq|::ContentOperand {
+    let first_content_operand: |content_equations|::ContentOperand = |content_equations|::ContentOperand {
         domain_id: 1u64,
         carrier_id: 10u64,
         expression_id: 100u64,
         subject_id: 1u64
     };
-    let op2: |eq|::ContentOperand = |eq|::ContentOperand {
+    let second_content_operand: |content_equations|::ContentOperand = |content_equations|::ContentOperand {
         domain_id: 1u64,
         carrier_id: 10u64,
         expression_id: 100u64,
         subject_id: 2u64
     };
-    let op3: |eq|::ContentOperand = |eq|::ContentOperand {
+    let third_content_operand: |content_equations|::ContentOperand = |content_equations|::ContentOperand {
         domain_id: 1u64,
         carrier_id: 10u64,
         expression_id: 100u64,
         subject_id: 3u64
     };
-    eqs[0u64] = |eq|::ContentEquationSpec {
+    eqs[0u64] = |content_equations|::ContentEquationSpec {
         algebra_id: 5u64,
         left_is_separate: false,
-        left_a: op1,
-        left_b: op1,
+        left_a: first_content_operand,
+        left_b: first_content_operand,
         right_is_separate: true,
-        right_a: op2,
-        right_b: op3
+        right_a: second_content_operand,
+        right_b: third_content_operand
     };
-    let ok_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
+    let valid_result: |content_equations|::QualifyContentResult = |content_equations|::qualify_content_equations(
         @eqs[..],
         1u64,
         @rows[..],
@@ -122,10 +126,10 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
         @mutable ensures [..],
         @mutable ensures_count
     );
-    assert_true((ok_res.error_code == 0u64) && (ok_res.ensures_count == 2u64) && (ensures [1u64].obligation_id == 4u64));
+    assert_true((valid_result.error_code == 0u64) && (valid_result.ensures_count == 2u64) && (ensures [1u64].obligation_id == 4u64));
 
     // Existing ContentConservation in ensures -> ForeignIdentity (err=2).
-    let existing_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
+    let existing_result: |content_equations|::QualifyContentResult = |content_equations|::qualify_content_equations(
         @eqs[..],
         1u64,
         @rows[..],
@@ -135,14 +139,14 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
         @mutable ensures [..],
         @mutable ensures_count
     );
-    assert_true(existing_res.error_code == 2u64);
+    assert_true(existing_result.error_code == 2u64);
 
     // Non-distinct separation operands -> Violation (err=1), using published obligations skips max scan.
     ensures_count = 1u64;
     published[0u64] = 10u64;
     published[1u64] = 11u64;
-    eqs[0u64].right_b = op2;
-    let sep_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
+    eqs[0u64].right_b = second_content_operand;
+    let separation_result: |content_equations|::QualifyContentResult = |content_equations|::qualify_content_equations(
         @eqs[..],
         1u64,
         @rows[..],
@@ -152,12 +156,12 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
         @mutable ensures [..],
         @mutable ensures_count
     );
-    assert_true((sep_res.error_code == 1u64) && (!sep_res.computed_max_obligation));
+    assert_true((separation_result.error_code == 1u64) && (!separation_result.computed_max_obligation));
 
     // Duplicate guarantee in same batch -> Violation (err=1).
-    eqs[0u64].right_b = op3;
+    eqs[0u64].right_b = third_content_operand;
     eqs[1u64] = eqs[0u64];
-    let dup_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
+    let duplicate_result: |content_equations|::QualifyContentResult = |content_equations|::qualify_content_equations(
         @eqs[..],
         2u64,
         @rows[..],
@@ -167,38 +171,39 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
         @mutable ensures [..],
         @mutable ensures_count
     );
-    assert_true(dup_res.error_code == 1u64);
+    assert_true(duplicate_result.error_code == 1u64);
 }
 
 public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
-    let before: |jr|::BeforeArms = |jr|::BeforeArms { roots: 2u64, values: 10u64, writes: 1u64 };
+    crashes? Trap
+{
+    let before: |join_reads|::BeforeArms = |join_reads|::BeforeArms { roots: 2u64, values: 10u64, writes: 1u64 };
     mutable arrivals: [u64; 4];
     arrivals[0u64] = 3u64;
     arrivals[1u64] = 4u64;
-    mutable join: |jr|::JoinReadsState = |jr|::join_reads_new(5u64, before, 3u64, arrivals, 2u64, 20u64, 50u64);
+    mutable join: |join_reads|::JoinReadsState = |join_reads|::join_reads_new(5u64, before, 3u64, arrivals, 2u64, 20u64, 50u64);
     assert_true(join.active);
 
     // Place 1 = Root, Place 2 = Projection(parent=1), Place 3 = Root (unwritten).
-    mutable places: [|jr|::PlaceRow; 8];
-    places[0u64] = |jr|::PlaceRow { is_root: true, parent_place: 0u64 };
-    places[1u64] = |jr|::PlaceRow { is_root: false, parent_place: 1u64 };
-    places[2u64] = |jr|::PlaceRow { is_root: true, parent_place: 0u64 };
+    mutable places: [|join_reads|::PlaceRow; 8];
+    places[0u64] = |join_reads|::PlaceRow { is_root: true, parent_place: 0u64 };
+    places[1u64] = |join_reads|::PlaceRow { is_root: false, parent_place: 1u64 };
+    places[2u64] = |join_reads|::PlaceRow { is_root: true, parent_place: 0u64 };
     mutable writes: [u64; 8];
     writes[0u64] = 3u64;
     writes[1u64] = 1u64;
     writes[2u64] = 99u64;
 
-    mutable steps: [|jr|::ReadStep; 4];
-    mutable const_block: |jr|::JoinBlockInfo = |jr|::JoinBlockInfo {
+    mutable steps: [|join_reads|::ReadStep; 4];
+    mutable const_block: |join_reads|::JoinBlockInfo = |join_reads|::JoinBlockInfo {
         structural_param_count: 0u64,
         op_count: 1u64,
         op_kinds: [1u64, 0u64, 0u64, 0u64]
     };
 
     // Reading Place 2 (child of Place 1, which was written in branch writes[1..3]) succeeds and splits both arrivals!
-    let second_value: |jr|::IncomingReadResult = |jr|::incoming_read(
+    let second_value: |join_reads|::IncomingReadResult = |join_reads|::incoming_read(
         @mutable join,
         5u64,
         true,
@@ -216,7 +221,7 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
     assert_true((join.arrival_blocks[0u64] == 20u64) && (join.arrival_blocks[1u64] == 21u64));
 
     // Second read at same join reuses already-split arrival blocks (0 new splits, 2 jump args per arrival).
-    let r2: |jr|::IncomingReadResult = |jr|::incoming_read(
+    let r2: |join_reads|::IncomingReadResult = |join_reads|::incoming_read(
         @mutable join,
         5u64,
         true,
@@ -234,8 +239,8 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
     assert_true((join.arrival_jump_arg_counts[0u64] == 2u64) && (join.join_param_count == 2u64));
 
     // Post-split dynamic selector (> before.values) is skipped without disabling join_reads.
-    steps[0u64] = |jr|::ReadStep { is_dynamic_index: true, selector_value_id: 11u64 };
-    let r_sel: |jr|::IncomingReadResult = |jr|::incoming_read(
+    steps[0u64] = |join_reads|::ReadStep { is_dynamic_index: true, selector_value_id: 11u64 };
+    let r_sel: |join_reads|::IncomingReadResult = |join_reads|::incoming_read(
         @mutable join,
         5u64,
         true,
@@ -252,12 +257,12 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
     assert_true((!r_sel.emitted) && (!r_sel.cleared_join_reads) && join.active);
 
     // Effectful op in join block disables join_reads cleanly.
-    let eff_block: |jr|::JoinBlockInfo = |jr|::JoinBlockInfo {
+    let eff_block: |join_reads|::JoinBlockInfo = |join_reads|::JoinBlockInfo {
         structural_param_count: 0u64,
         op_count: 1u64,
         op_kinds: [4u64, 0u64, 0u64, 0u64]
     };
-    let r_eff: |jr|::IncomingReadResult = |jr|::incoming_read(
+    let r_eff: |join_reads|::IncomingReadResult = |join_reads|::incoming_read(
         @mutable join,
         5u64,
         true,
@@ -276,25 +281,27 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
 
 public machine test_content_contract_side_canonicalization_and_covered_probe()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: [u64; 2] = [3u64, 9u64];
     let right: [u64; 1] = [1u64];
-    let swapped: |eq|::CanonicalSidesResult = |eq|::canonicalize_content_contract_sides(@left[..], 2u64, @right[..], 1u64);
-    let ordered: |eq|::CanonicalSidesResult = |eq|::canonicalize_content_contract_sides(@right[..], 1u64, @left[..], 2u64);
+    let swapped: |content_equations|::CanonicalSidesResult = |content_equations|::canonicalize_content_contract_sides(@left[..], 2u64, @right[..], 1u64);
+    let ordered: |content_equations|::CanonicalSidesResult = |content_equations|::canonicalize_content_contract_sides(@right[..], 1u64, @left[..], 2u64);
     assert_true(swapped.swapped && !ordered.swapped);
     assert_true(swapped.first_digest == ordered.first_digest && swapped.second_digest == ordered.second_digest);
 
     let covered: [u64; 4] = [2u64, 7u64, 15u64, 42u64];
-    assert_true(!|eq|::is_machine_covered_sorted(@covered[..], 0u64, 7u64));
-    assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 2u64));
-    assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 15u64));
-    assert_true(|eq|::is_machine_covered_sorted(@covered[..], 4u64, 42u64));
-    assert_true(!|eq|::is_machine_covered_sorted(@covered[..], 4u64, 16u64));
+    assert_true(!|content_equations|::is_machine_covered_sorted(@covered[..], 0u64, 7u64));
+    assert_true(|content_equations|::is_machine_covered_sorted(@covered[..], 4u64, 2u64));
+    assert_true(|content_equations|::is_machine_covered_sorted(@covered[..], 4u64, 15u64));
+    assert_true(|content_equations|::is_machine_covered_sorted(@covered[..], 4u64, 42u64));
+    assert_true(!|content_equations|::is_machine_covered_sorted(@covered[..], 4u64, 16u64));
 }
 
 public machine test_conditions_content_joins_entrypoints_wiring()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let arms: |cond|::DecisionArms = |entry|::decision_arms(true, 1u32, 2u32);
     assert_true((arms.on_true == 1u32) && (arms.on_false == 2u32));
 
@@ -303,53 +310,54 @@ public machine test_conditions_content_joins_entrypoints_wiring()
     assert_true(!|entry|::is_machine_covered_sorted(@covered[..], 2u64, 5u64));
 
     let arrivals: [u64; 4] = [10u64, 11u64, 0u64, 0u64];
-    let st: |jr|::JoinReadsState = |entry|::join_reads_new(
+    let join_reads_state: |join_reads|::JoinReadsState = |entry|::join_reads_new(
         1u64,
-        |jr|::BeforeArms { roots: 1u64, values: 1u64, writes: 0u64 },
+        |join_reads|::BeforeArms { roots: 1u64, values: 1u64, writes: 0u64 },
         2u64,
         arrivals,
         2u64,
         20u64,
         30u64
     );
-    assert_true(st.active && (st.block_id == 1u64));
+    assert_true(join_reads_state.active && (join_reads_state.block_id == 1u64));
 }
 
 public machine test_sibling_erased_value_index_and_check_block_invariant()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
-    let siblings: [|eq|::SiblingFieldRow; 3] = [
-        |eq|::SiblingFieldRow {
+    crashes? Trap
+{
+    let siblings: [|content_equations|::SiblingFieldRow; 3] = [
+        |content_equations|::SiblingFieldRow {
             field_id: 10u64,
             name_hash: 101u64,
-            scalar_kind: |eq|::SCALAR_KIND_ADDRESS,
+            scalar_kind: |content_equations|::SCALAR_KIND_ADDRESS,
             is_erased: false,
             has_case: false,
             case_ordinal: 0u64,
             is_value_parameter: false
         },
-        |eq|::SiblingFieldRow {
+        |content_equations|::SiblingFieldRow {
             field_id: 11u64,
             name_hash: 202u64,
-            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            scalar_kind: |content_equations|::SCALAR_KIND_INTEGER,
             is_erased: true,
             has_case: true,
             case_ordinal: 2u64,
             is_value_parameter: false
         },
-        |eq|::SiblingFieldRow {
+        |content_equations|::SiblingFieldRow {
             field_id: 12u64,
             name_hash: 303u64,
-            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            scalar_kind: |content_equations|::SCALAR_KIND_INTEGER,
             is_erased: true,
             has_case: true,
             case_ordinal: 2u64,
             is_value_parameter: true
         }
     ];
-    let consts: [|eq|::ConstBindingRow; 1] = [|eq|::ConstBindingRow { name_hash: 404u64, term_id: 77u64, scalar_kind: |eq|::SCALAR_KIND_INTEGER }];
+    let consts: [|content_equations|::ConstBindingRow; 1] = [|content_equations|::ConstBindingRow { name_hash: 404u64, term_id: 77u64, scalar_kind: |content_equations|::SCALAR_KIND_INTEGER }];
     // Positive twin: runtime sibling, erased sibling in matching case, and const fallback resolve.
-    let runtime_hit: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+    let runtime_hit: |content_equations|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
         @siblings[..],
         3u64,
         @consts[..],
@@ -358,10 +366,10 @@ public machine test_sibling_erased_value_index_and_check_block_invariant()
         0u64,
         0u64,
         101u64,
-        |eq|::SCALAR_KIND_ADDRESS
+        |content_equations|::SCALAR_KIND_ADDRESS
     );
     assert_true(runtime_hit.found && runtime_hit.from_sibling && !runtime_hit.from_erased_sibling && runtime_hit.field_id == 10u64);
-    let erased_hit: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+    let erased_hit: |content_equations|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
         @siblings[..],
         3u64,
         @consts[..],
@@ -370,10 +378,10 @@ public machine test_sibling_erased_value_index_and_check_block_invariant()
         2u64,
         55u64,
         202u64,
-        |eq|::SCALAR_KIND_INTEGER
+        |content_equations|::SCALAR_KIND_INTEGER
     );
     assert_true(erased_hit.found && erased_hit.from_erased_sibling && erased_hit.field_id == 11u64 && erased_hit.uses_case_segment && erased_hit.case_id == 55u64);
-    let const_hit: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+    let const_hit: |content_equations|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
         @siblings[..],
         3u64,
         @consts[..],
@@ -382,12 +390,12 @@ public machine test_sibling_erased_value_index_and_check_block_invariant()
         0u64,
         0u64,
         404u64,
-        |eq|::SCALAR_KIND_INTEGER
+        |content_equations|::SCALAR_KIND_INTEGER
     );
     assert_true(const_hit.found && !const_hit.from_sibling && const_hit.term_id == 77u64);
 
     // Negative twin: wrong case, value-parameter erased field, or scalar mismatch fail closed.
-    let wrong_case: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+    let wrong_case: |content_equations|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
         @siblings[..],
         3u64,
         @consts[..],
@@ -396,9 +404,9 @@ public machine test_sibling_erased_value_index_and_check_block_invariant()
         1u64,
         54u64,
         202u64,
-        |eq|::SCALAR_KIND_INTEGER
+        |content_equations|::SCALAR_KIND_INTEGER
     );
-    let value_param_excluded: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+    let value_parameter_excluded: |content_equations|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
         @siblings[..],
         3u64,
         @consts[..],
@@ -407,9 +415,9 @@ public machine test_sibling_erased_value_index_and_check_block_invariant()
         2u64,
         55u64,
         303u64,
-        |eq|::SCALAR_KIND_INTEGER
+        |content_equations|::SCALAR_KIND_INTEGER
     );
-    let wrong_scalar: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+    let wrong_scalar: |content_equations|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
         @siblings[..],
         3u64,
         @consts[..],
@@ -418,85 +426,86 @@ public machine test_sibling_erased_value_index_and_check_block_invariant()
         0u64,
         0u64,
         101u64,
-        |eq|::SCALAR_KIND_BOOLEAN
+        |content_equations|::SCALAR_KIND_BOOLEAN
     );
-    assert_true(!wrong_case.found && !value_param_excluded.found && !wrong_scalar.found);
+    assert_true(!wrong_case.found && !value_parameter_excluded.found && !wrong_scalar.found);
 
     // establish_value_index_invariant deduplicates shared scalar ValueIds and skips non-value-param erased fields.
-    let captured: [|eq|::ValueIndexTerm; 4] = [
-        |eq|::ValueIndexTerm {
+    let captured: [|content_equations|::ValueIndexTerm; 4] = [
+        |content_equations|::ValueIndexTerm {
             field_id: 1u64,
-            scalar_kind: |eq|::SCALAR_KIND_ADDRESS,
+            scalar_kind: |content_equations|::SCALAR_KIND_ADDRESS,
             is_value_parameter: true,
             term_value_id: 90u64,
             is_const: false
         },
-        |eq|::ValueIndexTerm {
+        |content_equations|::ValueIndexTerm {
             field_id: 2u64,
-            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            scalar_kind: |content_equations|::SCALAR_KIND_INTEGER,
             is_value_parameter: true,
             term_value_id: 90u64,
             is_const: false
         },
-        |eq|::ValueIndexTerm {
+        |content_equations|::ValueIndexTerm {
             field_id: 3u64,
-            scalar_kind: |eq|::SCALAR_KIND_BOOLEAN,
+            scalar_kind: |content_equations|::SCALAR_KIND_BOOLEAN,
             is_value_parameter: true,
             term_value_id: 91u64,
             is_const: true
         },
-        |eq|::ValueIndexTerm {
+        |content_equations|::ValueIndexTerm {
             field_id: 4u64,
-            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            scalar_kind: |content_equations|::SCALAR_KIND_INTEGER,
             is_value_parameter: false,
             term_value_id: 92u64,
             is_const: false
         }
     ];
-    mutable scalar_params: [u64; 4];
+    mutable scalar_parameters: [u64; 4];
     mutable pred_fields: [u64; 4];
-    let plan: |eq|::ValueIndexCheckPlan = |entry|::establish_value_index_invariant(
+    let plan: |content_equations|::ValueIndexCheckPlan = |entry|::establish_value_index_invariant(
         @captured[..],
         4u64,
         500u64,
         600u64,
-        @mutable scalar_params[..],
+        @mutable scalar_parameters[..],
         @mutable pred_fields[..]
     );
-    assert_true(plan.error_code == |eq|::VALUE_INDEX_OK && plan.emitted && plan.check_block_id == 500u64 && plan.checked_place_id == 600u64);
-    assert_true(plan.scalar_param_count == 1u64 && scalar_params[0u64] == 90u64 && plan.predicate_clause_count == 3u64);
+    assert_true(plan.error_code == |content_equations|::VALUE_INDEX_OK && plan.emitted && plan.check_block_id == 500u64 && plan.checked_place_id == 600u64);
+    assert_true(plan.scalar_param_count == 1u64 && scalar_parameters[0u64] == 90u64 && plan.predicate_clause_count == 3u64);
 
     // Negative twin: non-scalar value-index term refuses with VALUE_INDEX_ERR_NON_SCALAR.
-    let bad_captured: [|eq|::ValueIndexTerm; 1] = [|eq|::ValueIndexTerm { field_id: 9u64, scalar_kind: |eq|::SCALAR_KIND_OTHER, is_value_parameter: true, term_value_id: 99u64, is_const: false }];
-    let bad_plan: |eq|::ValueIndexCheckPlan = |entry|::establish_value_index_invariant(
+    let bad_captured: [|content_equations|::ValueIndexTerm; 1] = [|content_equations|::ValueIndexTerm { field_id: 9u64, scalar_kind: |content_equations|::SCALAR_KIND_OTHER, is_value_parameter: true, term_value_id: 99u64, is_const: false }];
+    let bad_plan: |content_equations|::ValueIndexCheckPlan = |entry|::establish_value_index_invariant(
         @bad_captured[..],
         1u64,
         501u64,
         601u64,
-        @mutable scalar_params[..],
+        @mutable scalar_parameters[..],
         @mutable pred_fields[..]
     );
-    assert_true(bad_plan.error_code == |eq|::VALUE_INDEX_ERR_NON_SCALAR && !bad_plan.emitted);
+    assert_true(bad_plan.error_code == |content_equations|::VALUE_INDEX_ERR_NON_SCALAR && !bad_plan.emitted);
 }
 
 public machine test_generic_measure_project_carrier_and_algebra_params()
     satisfies Stage05LowerConditionsContentJoinsTests::run
-    crashes? Trap {
-    let region_subject: |eq|::CarrierTypeDesc = |eq|::CarrierTypeDesc {
+    crashes? Trap
+{
+    let region_subject: |content_equations|::CarrierTypeDesc = |content_equations|::CarrierTypeDesc {
         name_hash: 700u64,
-        carrier_kind: |eq|::CARRIER_KIND_GENERIC_INSTANCE,
+        carrier_kind: |content_equations|::CARRIER_KIND_GENERIC_INSTANCE,
         owner_symbol: 12u64,
         generic_arg_count: 5u64
     };
-    let region_domain_target: |eq|::CarrierTypeDesc = |eq|::CarrierTypeDesc {
+    let region_domain_target: |content_equations|::CarrierTypeDesc = |content_equations|::CarrierTypeDesc {
         name_hash: 700u64,
-        carrier_kind: |eq|::CARRIER_KIND_GENERIC_INSTANCE,
+        carrier_kind: |content_equations|::CARRIER_KIND_GENERIC_INSTANCE,
         owner_symbol: 12u64,
         generic_arg_count: 5u64
     };
-    let foreign_target: |eq|::CarrierTypeDesc = |eq|::CarrierTypeDesc {
+    let foreign_target: |content_equations|::CarrierTypeDesc = |content_equations|::CarrierTypeDesc {
         name_hash: 701u64,
-        carrier_kind: |eq|::CARRIER_KIND_DATA,
+        carrier_kind: |content_equations|::CARRIER_KIND_DATA,
         owner_symbol: 13u64,
         generic_arg_count: 0u64
     };
@@ -504,11 +513,11 @@ public machine test_generic_measure_project_carrier_and_algebra_params()
     assert_true(!|entry|::generic_carrier_base_matches(region_subject, foreign_target));
 
     // Concrete algebra parameter substitution distinguishes PhysicalSpace vs VirtualSpace.
-    let machine_params: [u64; 2] = [1001u64, 1002u64];
-    let physical_args: [u64; 2] = [5001u64, 6001u64];
-    let virtual_args: [u64; 2] = [5002u64, 6001u64];
-    let phys_space: u64 = |eq|::resolve_generic_algebra_parameter(1001u64, @machine_params[..], @physical_args[..], 2u64);
-    let virt_space: u64 = |eq|::resolve_generic_algebra_parameter(1001u64, @machine_params[..], @virtual_args[..], 2u64);
-    let literal_space: u64 = |eq|::resolve_generic_algebra_parameter(9999u64, @machine_params[..], @physical_args[..], 2u64);
+    let machine_parameters: [u64; 2] = [1001u64, 1002u64];
+    let physical_arguments: [u64; 2] = [5001u64, 6001u64];
+    let virtual_arguments: [u64; 2] = [5002u64, 6001u64];
+    let phys_space: u64 = |content_equations|::resolve_generic_algebra_parameter(1001u64, @machine_parameters[..], @physical_arguments[..], 2u64);
+    let virt_space: u64 = |content_equations|::resolve_generic_algebra_parameter(1001u64, @machine_parameters[..], @virtual_arguments[..], 2u64);
+    let literal_space: u64 = |content_equations|::resolve_generic_algebra_parameter(9999u64, @machine_parameters[..], @physical_arguments[..], 2u64);
     assert_true(phys_space == 5001u64 && virt_space == 5002u64 && phys_space != virt_space && literal_space == 9999u64);
 }

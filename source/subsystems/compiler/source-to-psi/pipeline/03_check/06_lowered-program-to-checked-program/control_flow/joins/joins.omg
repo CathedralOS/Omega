@@ -1,11 +1,11 @@
-use inference.omg as inf;
-use scope.omg as sc;
+use inference.omg;
+use scope.omg;
 
 public machine joins_propagate_edge_view_root(
-    source_root: |inf|::ViewRootState,
+    source_root: |inference|::ViewRootState,
     edge_exact: bool8
-) -> |inf|::ViewRootState {
-    |inf|::propagate_edge_view_root(source_root, edge_exact)
+) -> |inference|::ViewRootState {
+    |inference|::propagate_edge_view_root(source_root, edge_exact)
 }
 
 public machine joins_solve_forwarded_view_roots_worklist(
@@ -13,7 +13,7 @@ public machine joins_solve_forwarded_view_roots_worklist(
     edge_offsets: @[u32],
     edge_targets: @[u32],
     edge_exacts: @[bool8],
-    roots: @mutable [|inf|::ViewRootState],
+    roots: @mutable [|inference|::ViewRootState],
     in_worklist: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
@@ -21,8 +21,9 @@ public machine joins_solve_forwarded_view_roots_worklist(
     requires place_count + 1u64 <= edge_offsets.length
     requires place_count <= roots.length
     requires place_count <= in_worklist.length
-    requires place_count <= worklist.length {
-    |inf|::solve_forwarded_view_roots_worklist(place_count, edge_offsets, edge_targets, edge_exacts, roots, in_worklist, worklist)
+    requires place_count <= worklist.length
+{
+    |inference|::solve_forwarded_view_roots_worklist(place_count, edge_offsets, edge_targets, edge_exacts, roots, in_worklist, worklist)
 }
 
 public machine joins_solve_monotone_bound_drops_worklist(
@@ -38,8 +39,9 @@ public machine joins_solve_monotone_bound_drops_worklist(
     requires value_count + 1u64 <= dep_offsets.length
     requires value_count <= bound_masks.length
     requires value_count <= in_worklist.length
-    requires value_count <= worklist.length {
-    |inf|::solve_monotone_bound_drops_worklist(value_count, dep_offsets, dep_targets, dep_preserve_masks, bound_masks, in_worklist, worklist)
+    requires value_count <= worklist.length
+{
+    |inference|::solve_monotone_bound_drops_worklist(value_count, dep_offsets, dep_targets, dep_preserve_masks, bound_masks, in_worklist, worklist)
 }
 
 public machine joins_collect_dominating_rows_intrusive_csr(
@@ -48,16 +50,17 @@ public machine joins_collect_dominating_rows_intrusive_csr(
     block_count: u64,
     idom: @[u32],
     block_entry_head: @[u32],
-    block_entry_nodes: @[|inf|::BlockEntryRowNode],
+    block_entry_nodes: @[|inference|::BlockEntryRowNode],
     node_count: u64,
     block_row_offsets: @[u32],
-    block_row_entries: @[|inf|::BlockOpRowU32],
+    block_row_entries: @[|inference|::BlockOpRowU32],
     edge_target_row_offsets: @[u32],
     edge_target_row_entries: @[u32],
     out_rows: @mutable [u32]
-) -> |inf|::DominanceCollectResult
-    ensures result.count <= out_rows.length {
-    |inf|::collect_dominating_rows_intrusive_csr(
+) -> |inference|::DominanceCollectResult
+    ensures result.count <= out_rows.length
+{
+    |inference|::collect_dominating_rows_intrusive_csr(
         used_block,
         used_position,
         block_count,
@@ -74,49 +77,51 @@ public machine joins_collect_dominating_rows_intrusive_csr(
 }
 
 public machine joins_dom_dominates(
-    left: |sc|::DomInterval,
-    right: |sc|::DomInterval
+    left: |scope|::DomInterval,
+    right: |scope|::DomInterval
 ) -> bool8 {
-    |sc|::dom_dominates(left, right)
+    |scope|::dom_dominates(left, right)
 }
 
 public machine joins_in_scope_into(
-    places: @[|sc|::PlaceRootInfo],
-    values: @[|sc|::ValueRowInfo],
-    doms: @[|sc|::DomInterval],
+    places: @[|scope|::PlaceRootInfo],
+    values: @[|scope|::ValueRowInfo],
+    doms: @[|scope|::DomInterval],
     has_doms: bool8,
     block: u64,
     entry_reads: @[u64],
-    nodes: @[|sc|::PropNode],
+    nodes: @[|scope|::PropNode],
     children: @[u64],
     root_node: u64,
     stack: @mutable [u64]
 ) -> bool8 {
-    |sc|::in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, stack)
+    |scope|::in_scope_into(places, values, doms, has_doms, block, entry_reads, nodes, children, root_node, stack)
 }
 
 public machine joins_normalize_connective_into(
-    nodes: @[|sc|::PropNode],
+    nodes: @[|scope|::PropNode],
     children: @[u64],
     parts: @[u64],
     conjunction: bool8,
     flat_out: @mutable [u64],
     stack: @mutable [u64]
-) -> |sc|::ConnectiveResult
-    ensures result.child_count <= flat_out.length {
-    |sc|::normalize_connective_into(nodes, children, parts, conjunction, flat_out, stack)
+) -> |scope|::ConnectiveResult
+    ensures result.child_count <= flat_out.length
+{
+    |scope|::normalize_connective_into(nodes, children, parts, conjunction, flat_out, stack)
 }
 
 public machine joins_factor_joined_predicate_into(
-    nodes: @[|sc|::PropNode],
+    nodes: @[|scope|::PropNode],
     children: @[u64],
     arrivals: @[u64],
     arms_out: @mutable [u64],
     common_out: @mutable [u64],
     stack: @mutable [u64],
     leaves: @mutable [u64]
-) -> |sc|::JoinedPredicateResult
+) -> |scope|::JoinedPredicateResult
     ensures result.arm_count <= arms_out.length
-    ensures result.common_count <= common_out.length {
-    |sc|::factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, stack, leaves)
+    ensures result.common_count <= common_out.length
+{
+    |scope|::factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, stack, leaves)
 }

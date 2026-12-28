@@ -6,58 +6,71 @@
 //   and aggregate ABI lowering (`aggregate_abi_lowering.omg`).
 // - `call_marshaling_and_dispatch.omg`: unified package entrypoints.
 
-use lowering/aggregate_abi_lowering.omg as aal;
-use lowering/call_arguments.omg as args;
-use lowering/call_lowering.omg as cl;
-use model/call_dispatch_model.omg as cmd;
+use lowering/aggregate_abi_lowering.omg;
+use lowering/call_arguments.omg;
+use lowering/call_lowering.omg;
+use model/call_dispatch_model.omg;
 
 // 1. call_marshaling_and_dispatch.omg
 public machine cmd_classify_invocation_argument_slot(
     site_kind: u64
 ) -> u64 {
-    |cmd|::classify_invocation_argument_slot(site_kind)
+    |call_dispatch_model|::classify_invocation_argument_slot(site_kind)
 }
 
 // 2. call_arguments.omg
 public machine cmd_classify_invocation_provenance(
     site_kind: u64
 ) -> u64 {
-    |args|::classify_invocation_provenance(site_kind)
+    |call_arguments|::classify_invocation_provenance(site_kind)
 }
 
 // 3. call_lowering.omg
 public machine cmd_call_status_is_ok(
-    state: |cl|::CallStatus
+    state: |call_lowering|::CallStatus
 ) -> bool8 {
-    |cl|::call_status_is_ok(state)
+    |call_lowering|::call_status_is_ok(state)
 }
 
 public machine cmd_call_target_kind_is_machine(
-    key: |cl|::CallTargetKind
+    key: |call_lowering|::CallTargetKind
 ) -> bool8 {
-    |cl|::call_target_kind_is_machine(key)
+    |call_lowering|::call_target_kind_is_machine(key)
 }
 
 // 4. aggregate_abi_lowering.omg
 public machine cmd_init_agg_state(
-    caps: |aal|::AggCapabilities
-) -> |aal|::AggState {
-    |aal|::init_agg_state(caps)
+    caps: |aggregate_abi_lowering|::AggCapabilities
+) -> |aggregate_abi_lowering|::AggState {
+    |aggregate_abi_lowering|::init_agg_state(caps)
 }
 
 public machine cmd_emit_aggregate_argument_into(
-    st: @mutable |aal|::AggState,
-    insts: @mutable [|aal|::AggInst],
-    registers: @mutable [|aal|::AggRegRecord],
-    mems: @mutable [|aal|::AggMemAccess],
-    out_slots: @mutable [|aal|::AggOutgoingSlot],
-    local_slots: @[|aal|::AggLocalSlot],
-    pointers: @[|aal|::AggPlacePointer],
-    fragments: @[|aal|::AggFragment],
-    spec: |aal|::AggregateArgSpec,
-    locations: @[|aal|::AggLocationSpec],
+    st: @mutable |aggregate_abi_lowering|::AggState,
+    insts: @mutable [|aggregate_abi_lowering|::AggInst],
+    registers: @mutable [|aggregate_abi_lowering|::AggRegRecord],
+    mems: @mutable [|aggregate_abi_lowering|::AggMemAccess],
+    out_slots: @mutable [|aggregate_abi_lowering|::AggOutgoingSlot],
+    local_slots: @[|aggregate_abi_lowering|::AggLocalSlot],
+    pointers: @[|aggregate_abi_lowering|::AggPlacePointer],
+    fragments: @[|aggregate_abi_lowering|::AggFragment],
+    spec: |aggregate_abi_lowering|::AggregateArgSpec,
+    locations: @[|aggregate_abi_lowering|::AggLocationSpec],
     out_regs: @mutable [u64],
-    planned_scratch: @mutable [|aal|::PlannedArgFragment]
-) -> |aal|::AggregateArgResult {
-    |aal|::emit_aggregate_argument_into(st, insts, registers, mems, out_slots, local_slots, pointers, fragments, spec, locations, out_regs, planned_scratch)
+    planned_scratch: @mutable [|aggregate_abi_lowering|::PlannedArgFragment]
+) -> |aggregate_abi_lowering|::AggregateArgResult {
+    |aggregate_abi_lowering|::emit_aggregate_argument_into(
+        st,
+        insts,
+        registers,
+        mems,
+        out_slots,
+        local_slots,
+        pointers,
+        fragments,
+        spec,
+        locations,
+        out_regs,
+        planned_scratch
+    )
 }

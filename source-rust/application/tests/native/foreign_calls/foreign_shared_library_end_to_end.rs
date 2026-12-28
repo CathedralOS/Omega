@@ -14,22 +14,26 @@ fn configure_library() {
     });
 }
 
-fn write_shared_library_project(dir: &std::path::Path, main_source: &str, build_source: &str) {
-    std::fs::write(dir.join("main.omg"), main_source).expect("write main.omg");
-    std::fs::write(dir.join("build.omg"), build_source).expect("write build.omg");
+fn write_shared_library_project(
+    directory: &std::path::Path,
+    main_source: &str,
+    build_source: &str,
+) {
+    std::fs::write(directory.join("main.omg"), main_source).expect("write main.omg");
+    std::fs::write(directory.join("build.omg"), build_source).expect("write build.omg");
 }
 
 fn compile_shared_library(
-    project_dir: &std::path::Path,
+    project_directory: &std::path::Path,
     profile: TargetProfile,
-    output_dir: &std::path::Path,
+    output_directory: &std::path::Path,
 ) -> Result<std::path::PathBuf, Vec<diagnostics::Diagnostic>> {
     configure_library();
     let planned = package_manager::project::open_product(
-        &project_dir.join("build.omg"),
+        &project_directory.join("build.omg"),
         profile,
         false,
-        output_dir,
+        output_directory,
         None,
     )?;
     let stage = planned.product_stage(&[profile])?;
@@ -48,7 +52,7 @@ fn compile_shared_library(
         _ => panic!("expected native artifact for shared library"),
     };
     let published = report
-        .publish(&project_dir.join("build.omg"), output_dir)
+        .publish(&project_directory.join("build.omg"), output_directory)
         .expect("publish shared library");
     let path = published
         .checked_native_executable_path()
@@ -140,7 +144,7 @@ fn assert_qualified_pe_export(build_source: &str) {
 
 #[test]
 fn shared_library_emits_pe_elf_and_macho_and_loads_on_windows() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-src",
         false,
     )
@@ -223,18 +227,18 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
+    write_shared_library_project(project_directory.path(), main_source, build_source);
 
     // 1. Windows x86-64 PE DLL
-    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let windows_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-win",
         false,
     )
     .expect("create windows out dir");
     let dll_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        win_out.path(),
+        windows_output.path(),
     )
     .expect("compile windows_x86_64 shared library");
     assert_eq!(
@@ -245,15 +249,15 @@ machine build(builder: @mutable BuildPlan) {
     assert_eq!(&dll_bytes[0..2], b"MZ");
 
     // 2. Linux x86-64 ELF .so
-    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let linux_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-linux",
         false,
     )
     .expect("create linux out dir");
     let so_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::LinuxX64,
-        linux_out.path(),
+        linux_output.path(),
     )
     .expect("compile linux_x86_64 shared library");
     assert_eq!(
@@ -281,32 +285,32 @@ machine build(builder: @mutable BuildPlan) {
         unsafe {
             let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
             if handle.is_null() {
-                let err = dlerror();
-                let msg = if err.is_null() {
+                let loader_error = dlerror();
+                let loader_message = if loader_error.is_null() {
                     "unknown dlopen error".to_string()
                 } else {
-                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                    CStr::from_ptr(loader_error).to_string_lossy().into_owned()
                 };
-                panic!("dlopen failed for {}: {msg}", so_path.display());
+                panic!("dlopen failed for {}: {loader_message}", so_path.display());
             }
-            let get_magic_ptr = dlsym(handle, get_magic_c.as_ptr());
-            assert!(!get_magic_ptr.is_null(), "dlsym(get_magic) failed");
-            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_ptr);
+            let get_magic_pointer = dlsym(handle, get_magic_c.as_ptr());
+            assert!(!get_magic_pointer.is_null(), "dlsym(get_magic) failed");
+            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_pointer);
             assert_eq!(get_magic(), 42);
             assert_eq!(dlclose(handle), 0, "dlclose failed");
         }
     }
 
     // 3. macOS ARM64 Mach-O .dylib
-    let mac_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let macos_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-mac",
         false,
     )
     .expect("create mac out dir");
     let dylib_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::MacosArm64,
-        mac_out.path(),
+        macos_output.path(),
     )
     .expect("compile macos_arm64 shared library");
     assert_eq!(
@@ -334,15 +338,15 @@ machine build(builder: @mutable BuildPlan) {
     ); // MH_DYLIB
 
     // 3b. macOS x86-64 Mach-O .dylib
-    let mac_x64_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let macos_x64_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-mac-x64",
         false,
     )
     .expect("create mac x64 out dir");
     let x64_dylib_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::MacosX64,
-        mac_x64_out.path(),
+        macos_x64_output.path(),
     )
     .expect("compile macos_x86_64 shared library");
     assert_eq!(
@@ -399,23 +403,26 @@ machine build(builder: @mutable BuildPlan) {
         unsafe {
             let handle = dlopen(dylib_c.as_ptr(), RTLD_NOW);
             if handle.is_null() {
-                let err = dlerror();
-                let msg = if err.is_null() {
+                let loader_error = dlerror();
+                let loader_message = if loader_error.is_null() {
                     "unknown dlopen error".to_string()
                 } else {
-                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                    CStr::from_ptr(loader_error).to_string_lossy().into_owned()
                 };
-                panic!("dlopen failed for {}: {msg}", x64_dylib_path.display());
+                panic!(
+                    "dlopen failed for {}: {loader_message}",
+                    x64_dylib_path.display()
+                );
             }
 
-            let get_magic_ptr = dlsym(handle, get_magic_c.as_ptr());
-            assert!(!get_magic_ptr.is_null(), "dlsym(get_magic) failed");
-            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_ptr);
+            let get_magic_pointer = dlsym(handle, get_magic_c.as_ptr());
+            assert!(!get_magic_pointer.is_null(), "dlsym(get_magic) failed");
+            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_pointer);
             assert_eq!(get_magic(), 42);
 
-            let add_pair_ptr = dlsym(handle, add_pair_c.as_ptr());
-            assert!(!add_pair_ptr.is_null(), "dlsym(add_pair) failed");
-            let add_pair: extern "C" fn(i32, i32) -> i32 = std::mem::transmute(add_pair_ptr);
+            let add_pair_pointer = dlsym(handle, add_pair_c.as_ptr());
+            assert!(!add_pair_pointer.is_null(), "dlsym(add_pair) failed");
+            let add_pair: extern "C" fn(i32, i32) -> i32 = std::mem::transmute(add_pair_pointer);
             assert_eq!(add_pair(19, 23), 42);
 
             assert_eq!(dlclose(handle), 0, "dlclose failed");
@@ -445,9 +452,12 @@ machine build(builder: @mutable BuildPlan) {
                 dll_path.display()
             );
 
-            let get_magic_ptr = GetProcAddress(module, get_magic_c.as_ptr());
-            assert!(!get_magic_ptr.is_null(), "GetProcAddress(get_magic) failed");
-            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_ptr);
+            let get_magic_pointer = GetProcAddress(module, get_magic_c.as_ptr());
+            assert!(
+                !get_magic_pointer.is_null(),
+                "GetProcAddress(get_magic) failed"
+            );
+            let get_magic: extern "C" fn() -> i32 = std::mem::transmute(get_magic_pointer);
             assert_eq!(get_magic(), 42);
 
             let add_pair_by_name = GetProcAddress(module, add_pair_c.as_ptr());
@@ -470,7 +480,7 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn shared_library_refuses_unknown_export_declaration() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-neg",
         false,
     )
@@ -495,28 +505,29 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
-    let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    write_shared_library_project(project_directory.path(), main_source, build_source);
+    let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-e2e-neg-out",
         false,
     )
     .expect("create out dir");
-    let err = compile_shared_library(
-        project_dir.path(),
+    let compilation_error = compile_shared_library(
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        out_dir.path(),
+        output_directory.path(),
     )
     .expect_err("unknown export declaration must be refused");
     assert!(
-        err.iter()
+        compilation_error
+            .iter()
             .any(|diagnostic| diagnostic.message.contains("missing_fn")),
-        "expected diagnostic naming `missing_fn`, got: {err:?}"
+        "expected diagnostic naming `missing_fn`, got: {compilation_error:?}"
     );
 }
 
 #[test]
 fn shared_library_exports_clayout_data_and_private_callback_slot_across_pe_elf_macho() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-data-e2e-src",
         false,
     )
@@ -646,18 +657,18 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
+    write_shared_library_project(project_directory.path(), main_source, build_source);
 
     // 1. Windows x86-64 PE DLL
-    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let windows_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-data-e2e-win",
         false,
     )
     .expect("create windows out dir");
     let dll_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        win_out.path(),
+        windows_output.path(),
     )
     .expect("compile windows_x86_64 data + callback shared library");
     assert_eq!(
@@ -668,15 +679,15 @@ machine build(builder: @mutable BuildPlan) {
     assert_eq!(&dll_bytes[0..2], b"MZ");
 
     // 2. Linux x86-64 ELF .so
-    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let linux_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-data-e2e-linux",
         false,
     )
     .expect("create linux out dir");
     let so_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::LinuxX64,
-        linux_out.path(),
+        linux_output.path(),
     )
     .expect("compile linux_x86_64 data + callback shared library");
     assert_eq!(
@@ -721,40 +732,40 @@ machine build(builder: @mutable BuildPlan) {
         unsafe {
             let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
             if handle.is_null() {
-                let err = dlerror();
-                let msg = if err.is_null() {
+                let loader_error = dlerror();
+                let loader_message = if loader_error.is_null() {
                     "unknown dlopen error".to_string()
                 } else {
-                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                    CStr::from_ptr(loader_error).to_string_lossy().into_owned()
                 };
-                panic!("dlopen failed for {}: {msg}", so_path.display());
+                panic!("dlopen failed for {}: {loader_message}", so_path.display());
             }
-            let info_ptr = dlsym(handle, info_c.as_ptr()) as *const PluginInfoRepr;
-            assert!(!info_ptr.is_null(), "dlsym(plugin_info) failed");
-            assert_eq!((*info_ptr).version_major, 1);
-            assert_eq!((*info_ptr).version_minor, 2);
-            assert_eq!((*info_ptr).magic, 0x1122_3344_5566_7788);
+            let info_pointer = dlsym(handle, info_c.as_ptr()) as *const PluginInfoRepr;
+            assert!(!info_pointer.is_null(), "dlsym(plugin_info) failed");
+            assert_eq!((*info_pointer).version_major, 1);
+            assert_eq!((*info_pointer).version_minor, 2);
+            assert_eq!((*info_pointer).magic, 0x1122_3344_5566_7788);
 
-            let entry_ptr = dlsym(handle, entry_c.as_ptr()) as *const ClapEntryRepr;
-            assert!(!entry_ptr.is_null(), "dlsym(clap_entry) failed");
-            assert_eq!((*entry_ptr).major, 1);
-            assert_eq!((*entry_ptr).minor, 2);
-            assert_eq!(((*entry_ptr).init)(23), 123);
+            let entry_pointer = dlsym(handle, entry_c.as_ptr()) as *const ClapEntryRepr;
+            assert!(!entry_pointer.is_null(), "dlsym(clap_entry) failed");
+            assert_eq!((*entry_pointer).major, 1);
+            assert_eq!((*entry_pointer).minor, 2);
+            assert_eq!(((*entry_pointer).init)(23), 123);
 
             assert_eq!(dlclose(handle), 0, "dlclose failed");
         }
     }
 
     // 3. macOS ARM64 Mach-O .dylib
-    let mac_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let macos_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-data-e2e-mac",
         false,
     )
     .expect("create mac out dir");
     let dylib_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::MacosArm64,
-        mac_out.path(),
+        macos_output.path(),
     )
     .expect("compile macos_arm64 data + callback shared library");
     assert_eq!(
@@ -811,17 +822,23 @@ machine build(builder: @mutable BuildPlan) {
                 dll_path.display()
             );
 
-            let info_ptr = GetProcAddress(module, info_c.as_ptr()) as *const PluginInfoRepr;
-            assert!(!info_ptr.is_null(), "GetProcAddress(plugin_info) failed");
-            assert_eq!((*info_ptr).version_major, 1);
-            assert_eq!((*info_ptr).version_minor, 2);
-            assert_eq!((*info_ptr).magic, 0x1122_3344_5566_7788);
+            let info_pointer = GetProcAddress(module, info_c.as_ptr()) as *const PluginInfoRepr;
+            assert!(
+                !info_pointer.is_null(),
+                "GetProcAddress(plugin_info) failed"
+            );
+            assert_eq!((*info_pointer).version_major, 1);
+            assert_eq!((*info_pointer).version_minor, 2);
+            assert_eq!((*info_pointer).magic, 0x1122_3344_5566_7788);
 
-            let entry_ptr = GetProcAddress(module, entry_c.as_ptr()) as *const ClapEntryRepr;
-            assert!(!entry_ptr.is_null(), "GetProcAddress(clap_entry) failed");
-            assert_eq!((*entry_ptr).major, 1);
-            assert_eq!((*entry_ptr).minor, 2);
-            assert_eq!(((*entry_ptr).init)(23), 123);
+            let entry_pointer = GetProcAddress(module, entry_c.as_ptr()) as *const ClapEntryRepr;
+            assert!(
+                !entry_pointer.is_null(),
+                "GetProcAddress(clap_entry) failed"
+            );
+            assert_eq!((*entry_pointer).major, 1);
+            assert_eq!((*entry_pointer).minor, 2);
+            assert_eq!(((*entry_pointer).init)(23), 123);
 
             assert_ne!(FreeLibrary(module), 0, "FreeLibrary failed");
         }
@@ -830,7 +847,7 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn shared_library_refuses_non_layout_storage_const_export() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-plain-const-neg",
         false,
     )
@@ -853,28 +870,29 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
-    let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    write_shared_library_project(project_directory.path(), main_source, build_source);
+    let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-plain-const-neg-out",
         false,
     )
     .expect("create out dir");
-    let err = compile_shared_library(
-        project_dir.path(),
+    let compilation_error = compile_shared_library(
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        out_dir.path(),
+        output_directory.path(),
     )
     .expect_err("non-LayoutStorage const export must be refused");
     assert!(
-        err.iter()
+        compilation_error
+            .iter()
             .any(|diagnostic| diagnostic.message.contains("CLayout`/`LayoutStorage")),
-        "expected LayoutStorage refusal, got: {err:?}"
+        "expected LayoutStorage refusal, got: {compilation_error:?}"
     );
 }
 
 #[test]
 fn shared_library_refuses_unbound_private_callback_slot_in_exported_data() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-unbound-slot-neg",
         false,
     )
@@ -928,28 +946,29 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
-    let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    write_shared_library_project(project_directory.path(), main_source, build_source);
+    let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-unbound-slot-neg-out",
         false,
     )
     .expect("create out dir");
-    let err = compile_shared_library(
-        project_dir.path(),
+    let compilation_error = compile_shared_library(
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        out_dir.path(),
+        output_directory.path(),
     )
     .expect_err("unbound PrivateCallbackSlot must be refused");
     assert!(
-        err.iter()
+        compilation_error
+            .iter()
             .any(|diagnostic| diagnostic.message.contains("PrivateCallbackSlot")),
-        "expected PrivateCallbackSlot refusal, got: {err:?}"
+        "expected PrivateCallbackSlot refusal, got: {compilation_error:?}"
     );
 }
 
 #[test]
 fn shared_library_exported_machine_closes_clayout_target_layout() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-exported-machine-clayout-src",
         false,
     )
@@ -1006,27 +1025,30 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
+    write_shared_library_project(project_directory.path(), main_source, build_source);
 
     for (label, profile) in [
         ("win", TargetProfile::WindowsX64),
         ("linux", TargetProfile::LinuxX64),
         ("macos", TargetProfile::MacosArm64),
     ] {
-        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             &format!("foreign-shared-library-exported-machine-clayout-{label}-out"),
             false,
         )
         .expect("create out dir");
-        let path = compile_shared_library(project_dir.path(), profile, out_dir.path())
-            .unwrap_or_else(|err| panic!("compile {label} shared library with CLayout: {err:?}"));
+        let path =
+            compile_shared_library(project_directory.path(), profile, output_directory.path())
+                .unwrap_or_else(|compilation_error| {
+                    panic!("compile {label} shared library with CLayout: {compilation_error:?}")
+                });
         assert!(path.is_file(), "expected emitted library at {path:?}");
     }
 }
 
 #[test]
 fn shared_library_binds_private_callback_slots_with_nested_clayout_and_saved_psi_roundtrip() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-bind-slots-e2e-src",
         false,
     )
@@ -1179,21 +1201,21 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
+    write_shared_library_project(project_directory.path(), main_source, build_source);
 
     // 1. Saved-Psi roundtrip: exported_data and callback relocations survive wire encoding!
     configure_library();
-    let psi_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let psi_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-bind-slots-psi",
         false,
     )
     .expect("create psi out dir");
     {
         let planned = package_manager::project::open_product(
-            &project_dir.path().join("build.omg"),
+            &project_directory.path().join("build.omg"),
             TargetProfile::LinuxX64,
             false,
-            psi_out.path(),
+            psi_output.path(),
             None,
         )
         .expect("open clap_bound_plugin for psi");
@@ -1240,45 +1262,51 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     // 2. Windows x86-64 PE DLL with IMAGE_EXPORT_DIRECTORY and non-empty .reloc base relocations
-    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let windows_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-bind-slots-win",
         false,
     )
     .expect("create win out dir");
     let dll_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        win_out.path(),
+        windows_output.path(),
     )
     .expect("compile windows_x86_64 Build::bind shared library");
     let dll_bytes = std::fs::read(&dll_path).expect("read clap_bound_plugin.dll");
     assert_eq!(&dll_bytes[0..2], b"MZ");
     let pe_offset = u32::from_le_bytes(dll_bytes[0x3c..0x40].try_into().unwrap()) as usize;
     assert_eq!(&dll_bytes[pe_offset..pe_offset + 4], b"PE\0\0");
-    let data_dirs = pe_offset + 24 + 112;
-    let export_dir_size =
-        u32::from_le_bytes(dll_bytes[data_dirs + 4..data_dirs + 8].try_into().unwrap());
-    let basereloc_dir_size = u32::from_le_bytes(
-        dll_bytes[data_dirs + 5 * 8 + 4..data_dirs + 5 * 8 + 8]
+    let data_directories = pe_offset + 24 + 112;
+    let export_directory_size = u32::from_le_bytes(
+        dll_bytes[data_directories + 4..data_directories + 8]
             .try_into()
             .unwrap(),
     );
-    assert!(export_dir_size > 0, "PE DLL must have export directory");
+    let basereloc_directory_size = u32::from_le_bytes(
+        dll_bytes[data_directories + 5 * 8 + 4..data_directories + 5 * 8 + 8]
+            .try_into()
+            .unwrap(),
+    );
     assert!(
-        basereloc_dir_size > 0,
+        export_directory_size > 0,
+        "PE DLL must have export directory"
+    );
+    assert!(
+        basereloc_directory_size > 0,
         "PE DLL with PrivateCallbackSlot relocations must have non-empty .reloc directory"
     );
 
     // 3. Linux x86-64 ELF .so + live dlopen/dlsym verification of fields AND both callbacks!
-    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let linux_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-bind-slots-linux",
         false,
     )
     .expect("create linux out dir");
     let so_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::LinuxX64,
-        linux_out.path(),
+        linux_output.path(),
     )
     .expect("compile linux_x86_64 Build::bind shared library");
     let so_bytes = std::fs::read(&so_path).expect("read libclap_bound_plugin.so");
@@ -1319,24 +1347,26 @@ machine build(builder: @mutable BuildPlan) {
         unsafe {
             let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
             if handle.is_null() {
-                let err = dlerror();
-                let msg = if err.is_null() {
+                let compilation_error = dlerror();
+                let loader_message = if compilation_error.is_null() {
                     "unknown dlopen error".to_string()
                 } else {
-                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                    CStr::from_ptr(compilation_error)
+                        .to_string_lossy()
+                        .into_owned()
                 };
-                panic!("dlopen failed for {}: {msg}", so_path.display());
+                panic!("dlopen failed for {}: {loader_message}", so_path.display());
             }
-            let entry_ptr = dlsym(handle, entry_c.as_ptr()) as *const ClapEntryRepr;
-            assert!(!entry_ptr.is_null(), "dlsym(clap_entry) failed");
-            assert_eq!((*entry_ptr).kind, 0x5a);
-            assert_eq!((*entry_ptr).flags, 0xa5);
-            assert_eq!((*entry_ptr).abi_minor_u32, 0x0000_0402);
-            assert_eq!((*entry_ptr).header.tag_a, 0x1234);
-            assert_eq!((*entry_ptr).header.tag_b, 0x5678);
-            assert_eq!(&(*entry_ptr).magic, b"CLAP");
-            assert_eq!(((*entry_ptr).init)(32), 42);
-            assert_eq!(((*entry_ptr).combine)(19, 23), 42);
+            let entry_pointer = dlsym(handle, entry_c.as_ptr()) as *const ClapEntryRepr;
+            assert!(!entry_pointer.is_null(), "dlsym(clap_entry) failed");
+            assert_eq!((*entry_pointer).kind, 0x5a);
+            assert_eq!((*entry_pointer).flags, 0xa5);
+            assert_eq!((*entry_pointer).abi_minor_u32, 0x0000_0402);
+            assert_eq!((*entry_pointer).header.tag_a, 0x1234);
+            assert_eq!((*entry_pointer).header.tag_b, 0x5678);
+            assert_eq!(&(*entry_pointer).magic, b"CLAP");
+            assert_eq!(((*entry_pointer).init)(32), 42);
+            assert_eq!(((*entry_pointer).combine)(19, 23), 42);
             assert_eq!(dlclose(handle), 0, "dlclose failed");
         }
     }
@@ -1346,20 +1376,23 @@ machine build(builder: @mutable BuildPlan) {
         ("linux-arm64", TargetProfile::LinuxArm64),
         ("macos-arm64", TargetProfile::MacosArm64),
     ] {
-        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             &format!("foreign-shared-library-bind-slots-{label}"),
             false,
         )
         .expect("create out dir");
-        let path = compile_shared_library(project_dir.path(), profile, out_dir.path())
-            .unwrap_or_else(|err| panic!("compile {label} Build::bind shared library: {err:?}"));
+        let path =
+            compile_shared_library(project_directory.path(), profile, output_directory.path())
+                .unwrap_or_else(|compilation_error| {
+                    panic!("compile {label} Build::bind shared library: {compilation_error:?}")
+                });
         assert!(path.is_file(), "expected emitted library at {path:?}");
     }
 }
 
 #[test]
 fn shared_library_exports_pure_data_without_functions_or_callbacks() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-pure-data-src",
         false,
     )
@@ -1415,31 +1448,34 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
+    write_shared_library_project(project_directory.path(), main_source, build_source);
 
     for (label, profile) in [
         ("win", TargetProfile::WindowsX64),
         ("macos", TargetProfile::MacosArm64),
     ] {
-        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             &format!("foreign-shared-library-pure-data-{label}"),
             false,
         )
         .expect("create out dir");
-        let path = compile_shared_library(project_dir.path(), profile, out_dir.path())
-            .unwrap_or_else(|err| panic!("compile pure-data {label} shared library: {err:?}"));
+        let path =
+            compile_shared_library(project_directory.path(), profile, output_directory.path())
+                .unwrap_or_else(|loader_error| {
+                    panic!("compile pure-data {label} shared library: {loader_error:?}")
+                });
         assert!(path.is_file(), "expected emitted library at {path:?}");
     }
 
-    let linux_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let linux_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-pure-data-linux",
         false,
     )
     .expect("create linux out dir");
     let so_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::LinuxX64,
-        linux_out.path(),
+        linux_output.path(),
     )
     .expect("compile pure-data linux_x86_64 shared library");
     assert!(
@@ -1467,24 +1503,27 @@ machine build(builder: @mutable BuildPlan) {
 
         const RTLD_NOW: c_int = 2;
         let so_c = CString::new(so_path.to_str().expect("utf-8 so path")).expect("cstr");
-        let sym_c = CString::new("plugin_constants").expect("cstr");
+        let symbol_name = CString::new("plugin_constants").expect("cstr");
         let anchor_c = CString::new("@foreign-shared-library-data-anchor").expect("cstr");
         unsafe {
             let handle = dlopen(so_c.as_ptr(), RTLD_NOW);
             if handle.is_null() {
-                let err = dlerror();
-                let msg = if err.is_null() {
+                let loader_error = dlerror();
+                let loader_message = if loader_error.is_null() {
                     "unknown dlopen error".to_string()
                 } else {
-                    CStr::from_ptr(err).to_string_lossy().into_owned()
+                    CStr::from_ptr(loader_error).to_string_lossy().into_owned()
                 };
-                panic!("dlopen failed for {}: {msg}", so_path.display());
+                panic!("dlopen failed for {}: {loader_message}", so_path.display());
             }
-            let ptr = dlsym(handle, sym_c.as_ptr()) as *const ConstantsRepr;
-            assert!(!ptr.is_null(), "dlsym(plugin_constants) failed");
-            assert_eq!((*ptr).version, 3);
-            assert_eq!((*ptr).checksum, 0xfeed_face);
-            assert_eq!((*ptr).magic, 0x0102_0304_0506_0708);
+            let constants_pointer = dlsym(handle, symbol_name.as_ptr()) as *const ConstantsRepr;
+            assert!(
+                !constants_pointer.is_null(),
+                "dlsym(plugin_constants) failed"
+            );
+            assert_eq!((*constants_pointer).version, 3);
+            assert_eq!((*constants_pointer).checksum, 0xfeed_face);
+            assert_eq!((*constants_pointer).magic, 0x0102_0304_0506_0708);
             assert!(
                 dlsym(handle, anchor_c.as_ptr()).is_null(),
                 "internal pure-data anchor machine must never be exported"
@@ -1497,29 +1536,30 @@ machine build(builder: @mutable BuildPlan) {
 #[test]
 fn shared_library_refuses_invalid_callback_bindings_trap_routes_and_bad_sections() {
     let assert_refused = |label: &str, main_source: &str, build_source: &str, needle: &str| {
-        let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             &format!("foreign-shared-library-neg-{label}-src"),
             false,
         )
         .expect("create source temp dir");
-        let out_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        let output_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             &format!("foreign-shared-library-neg-{label}-out"),
             false,
         )
         .expect("create out dir");
-        write_shared_library_project(project_dir.path(), main_source, build_source);
-        let err = match compile_shared_library(
-            project_dir.path(),
+        write_shared_library_project(project_directory.path(), main_source, build_source);
+        let compilation_error = match compile_shared_library(
+            project_directory.path(),
             TargetProfile::LinuxX64,
-            out_dir.path(),
+            output_directory.path(),
         ) {
             Ok(path) => panic!("case `{label}` must be refused, but emitted {path:?}"),
-            Err(err) => err,
+            Err(compilation_error) => compilation_error,
         };
         assert!(
-            err.iter()
+            compilation_error
+                .iter()
                 .any(|diagnostic| diagnostic.message.contains(needle)),
-            "case `{label}` expected diagnostic containing `{needle}`, got: {err:?}"
+            "case `{label}` expected diagnostic containing `{needle}`, got: {compilation_error:?}"
         );
     };
 
@@ -1827,7 +1867,7 @@ machine build(builder: @mutable BuildPlan) {
 
 #[test]
 fn shared_library_exported_machine_settles_default_providers() {
-    let project_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let project_directory = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-default-providers-src",
         false,
     )
@@ -1888,29 +1928,32 @@ machine build(builder: @mutable BuildPlan) {
     );
 }
 "#;
-    write_shared_library_project(project_dir.path(), main_source, build_source);
+    write_shared_library_project(project_directory.path(), main_source, build_source);
 
-    let win_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let windows_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-default-providers-win-out",
         false,
     )
     .expect("create win out dir");
     let dll_path = compile_shared_library(
-        project_dir.path(),
+        project_directory.path(),
         TargetProfile::WindowsX64,
-        win_out.path(),
+        windows_output.path(),
     )
     .expect("compile windows_x86_64 shared library settling default float providers");
     assert!(dll_path.is_file());
 
-    let lin_out = platform_custody::temporary_directory::TemporaryDirectory::create(
+    let linux_output = platform_custody::temporary_directory::TemporaryDirectory::create(
         "foreign-shared-library-default-providers-linux-out",
         false,
     )
     .expect("create linux out dir");
-    let so_path =
-        compile_shared_library(project_dir.path(), TargetProfile::LinuxX64, lin_out.path())
-            .expect("compile linux_x86_64 shared library settling default float providers");
+    let so_path = compile_shared_library(
+        project_directory.path(),
+        TargetProfile::LinuxX64,
+        linux_output.path(),
+    )
+    .expect("compile linux_x86_64 shared library settling default float providers");
     assert!(so_path.is_file());
 
     #[cfg(all(windows, target_arch = "x86_64"))]
@@ -1925,7 +1968,7 @@ machine build(builder: @mutable BuildPlan) {
         }
 
         let dll_c = CString::new(dll_path.to_str().expect("utf-8 dll path")).expect("cstr");
-        let init_c = CString::new("init_dll").expect("cstr");
+        let initializer_name = CString::new("init_dll").expect("cstr");
         let add_c = CString::new("add_f32").expect("cstr");
         unsafe {
             let module = LoadLibraryA(dll_c.as_ptr());
@@ -1935,14 +1978,18 @@ machine build(builder: @mutable BuildPlan) {
                 dll_path.display()
             );
 
-            let init_ptr = GetProcAddress(module, init_c.as_ptr());
-            assert!(!init_ptr.is_null(), "GetProcAddress(init_dll) failed");
-            let init_dll: extern "C" fn() -> u8 = std::mem::transmute(init_ptr);
-            assert_eq!(init_dll(), 1);
+            let initializer_pointer = GetProcAddress(module, initializer_name.as_ptr());
+            assert!(
+                !initializer_pointer.is_null(),
+                "GetProcAddress(init_dll) failed"
+            );
+            let initialize_library: extern "C" fn() -> u8 =
+                std::mem::transmute(initializer_pointer);
+            assert_eq!(initialize_library(), 1);
 
-            let add_ptr = GetProcAddress(module, add_c.as_ptr());
-            assert!(!add_ptr.is_null(), "GetProcAddress(add_f32) failed");
-            let add_f32: extern "C" fn(f32, f32) -> f32 = std::mem::transmute(add_ptr);
+            let add_pointer = GetProcAddress(module, add_c.as_ptr());
+            assert!(!add_pointer.is_null(), "GetProcAddress(add_f32) failed");
+            let add_f32: extern "C" fn(f32, f32) -> f32 = std::mem::transmute(add_pointer);
             assert_eq!(add_f32(1.5, 2.25), 3.75);
 
             assert_ne!(FreeLibrary(module), 0, "FreeLibrary failed");

@@ -1,5 +1,5 @@
 // Expected conclusions for arithmetic declarations at publication.
-use reduction/terms_and_whnf.omg as tw;
+use reduction/terms_and_whnf.omg as term_reduction;
 
 public data Conclusion [copy] {
     case Value;
@@ -14,19 +14,19 @@ public data Conclusion [copy] {
 }
 
 machine constant(
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     handle: u32,
     declaration: u32
 ) -> bool8 {
     let index: u64 = handle as u64;
     transition index < terms.length {
         false -> false,
-        true -> terms[index].tag == |tw|::TERM_CONSTANT && terms[index].payload == declaration
+        true -> terms[index].tag == |term_reduction|::TERM_CONSTANT && terms[index].payload == declaration
     }
 }
 
 machine application_of(
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     handle: u32,
     declaration: u32,
     arguments: u32
@@ -38,8 +38,8 @@ machine application_of(
         arguments == 0 -> constant(terms, handle, declaration),
         index >= terms.length -> false,
         _ -> {
-            let node: |tw|::TermNode = terms[index];
-            match node.tag == |tw|::TERM_APPLY {
+            let node: |term_reduction|::TermNode = terms[index];
+            match node.tag == |term_reduction|::TERM_APPLY {
                 true -> application_of(terms, node.c0, declaration, arguments - 1),
                 false -> false
             }
@@ -49,7 +49,7 @@ machine application_of(
 }
 
 public machine matches_conclusion(
-    terms: @[|tw|::TermNode],
+    terms: @[|term_reduction|::TermNode],
     handle: u32,
     expected: Conclusion
 ) -> bool8 {
@@ -57,29 +57,30 @@ public machine matches_conclusion(
     let outcome: bool8 = match index < terms.length {
         false -> false,
         true -> {
-            let node: |tw|::TermNode = terms[index];
+            let node: |term_reduction|::TermNode = terms[index];
             let first: u64 = node.c0 as u64;
             match expected {
-                Conclusion::Value -> node.tag == |tw|::TERM_SORT || node.tag == |tw|::TERM_TWO || node.tag == |tw|::TERM_CONSTANT,
-                Conclusion::Empty -> node.tag == |tw|::TERM_EMPTY,
-                Conclusion::Sigma -> node.tag == |tw|::TERM_SIGMA,
+                Conclusion::Value ->
+                    node.tag == |term_reduction|::TERM_SORT || node.tag == |term_reduction|::TERM_TWO || node.tag == |term_reduction|::TERM_CONSTANT,
+                Conclusion::Empty -> node.tag == |term_reduction|::TERM_EMPTY,
+                Conclusion::Sigma -> node.tag == |term_reduction|::TERM_SIGMA,
                 Conclusion::TaggedSum ->
                     match first < terms.length {
-                        true -> node.tag == |tw|::TERM_SIGMA && terms[first].tag == |tw|::TERM_TWO,
+                        true -> node.tag == |term_reduction|::TERM_SIGMA && terms[first].tag == |term_reduction|::TERM_TWO,
                         false -> false
                     },
-                Conclusion::Variable { index as expected_index } -> node.tag == |tw|::TERM_VARIABLE && node.payload == expected_index,
+                Conclusion::Variable { index as expected_index } -> node.tag == |term_reduction|::TERM_VARIABLE && node.payload == expected_index,
                 Conclusion::Motive ->
                     match first < terms.length {
-                        true -> node.tag == |tw|::TERM_APPLY && terms[first].tag == |tw|::TERM_VARIABLE,
+                        true -> node.tag == |term_reduction|::TERM_APPLY && terms[first].tag == |term_reduction|::TERM_VARIABLE,
                         false -> false
                     },
                 Conclusion::TwoIdentity ->
                     match first < terms.length {
-                        true -> node.tag == |tw|::TERM_ID && terms[first].tag == |tw|::TERM_TWO,
+                        true -> node.tag == |term_reduction|::TERM_ID && terms[first].tag == |term_reduction|::TERM_TWO,
                         false -> false
                     },
-                Conclusion::Identity { declaration } -> node.tag == |tw|::TERM_ID && constant(terms, node.c0, declaration),
+                Conclusion::Identity { declaration } -> node.tag == |term_reduction|::TERM_ID && constant(terms, node.c0, declaration),
                 Conclusion::Application { declaration, arguments } -> application_of(terms, handle, declaration, arguments)
             }
         }

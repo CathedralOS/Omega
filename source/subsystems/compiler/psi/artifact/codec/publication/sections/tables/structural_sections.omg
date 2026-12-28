@@ -54,7 +54,7 @@ machine write_structural_types(
                     |sfield|::FieldType::ErasedScalar { value,.. } -> |sfield|::FieldType::ErasedScalar { identity: erased_tid, value: value },
                     _ -> field.field_type
                 };
-                let decl: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
+                let field_declaration: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
                     header: |sfield|::StructuralFieldHeader {
                         field_id: field.id,
                         identity: fid,
@@ -66,10 +66,10 @@ machine write_structural_types(
                     field_type: resolved_type,
                     end: 0u64
                 };
-                let st: u8 = |sfield|::encode_field(writer, semantic_out, @decl);
-                match st == |decl_err|::CODEC_OK {
+                let field_declaration_write_status: u8 = |sfield|::encode_field(writer, semantic_out, @field_declaration);
+                match field_declaration_write_status == |decl_err|::CODEC_OK {
                     true -> write_fields(input, scratch, semantic_out, writer, first, count, offset + 1u64),
-                    false -> st
+                    false -> field_declaration_write_status
                 }
             }
         };
@@ -230,14 +230,14 @@ machine write_structural_types(
                                             true -> |stype|::TAG_SUM_WITH_REQUIRES,
                                             false -> |stype|::TAG_SUM
                                         };
-                                        let first_value: u8 = |decl_wire|::write_u8(writer, semantic_out, tag);
-                                        let second_value: u8 = match first_value == |decl_err|::CODEC_OK {
+                                        let tag_write_status: u8 = |decl_wire|::write_u8(writer, semantic_out, tag);
+                                        let case_count_write_status: u8 = match tag_write_status == |decl_err|::CODEC_OK {
                                             true -> |decl_wire|::write_len(writer, semantic_out, spec.case_count),
-                                            false -> first_value
+                                            false -> tag_write_status
                                         };
-                                        match second_value == |decl_err|::CODEC_OK {
+                                        match case_count_write_status == |decl_err|::CODEC_OK {
                                             true -> write_cases(input, scratch, semantic_out, writer, spec.first_case, spec.case_count, 0u64),
-                                            false -> second_value
+                                            false -> case_count_write_status
                                         }
                                     }
                                 },
@@ -277,12 +277,12 @@ machine write_structural_referents(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.structural_referent_count);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+            let structural_referent_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.structural_referent_count);
+            let walk_referents_status: u8 = match structural_referent_count_write_status == |decl_err|::CODEC_OK {
                 true -> walk_referents(input, scratch, semantic_out, @mutable writer, 0u64),
-                false -> s0
+                false -> structural_referent_count_write_status
             };
-            match s1 == |decl_err|::CODEC_OK {
+            match walk_referents_status == |decl_err|::CODEC_OK {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
@@ -328,12 +328,12 @@ machine write_structural_domains(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.structural_domain_count);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+            let structural_domain_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, input.structural_domain_count);
+            let walk_domains_status: u8 = match structural_domain_count_write_status == |decl_err|::CODEC_OK {
                 true -> walk_domains(input, scratch, semantic_out, @mutable writer, 0u64),
-                false -> s0
+                false -> structural_domain_count_write_status
             };
-            match s1 == |decl_err|::CODEC_OK {
+            match walk_domains_status == |decl_err|::CODEC_OK {
                 true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
@@ -402,7 +402,7 @@ machine write_structural_domains(
                     _ -> {
                         mutable wire_routes: [|sdomain|::EstablishmentRouteWire; 64];
                         collect_domain_routes(input, scratch, r_start, r_count, 0u64, @mutable wire_routes[..]);
-                        let st: u8 = |sdomain|::encode_structural_domain_minimal(
+                        let wire_routes_write_status: u8 = |sdomain|::encode_structural_domain_minimal(
                             writer,
                             semantic_out,
                             spec.id,
@@ -416,9 +416,9 @@ machine write_structural_domains(
                             spec.has_establishment_routes,
                             @wire_routes[0u64..r_count]
                         );
-                        match st == |decl_err|::CODEC_OK {
+                        match wire_routes_write_status == |decl_err|::CODEC_OK {
                             true -> walk_domains(input, scratch, semantic_out, writer, domain_index + 1u64),
-                            false -> st
+                            false -> wire_routes_write_status
                         }
                     }
                 }
@@ -439,12 +439,15 @@ machine write_native_layouts(
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
             writer.offset = offset;
-            let s0: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, scratch.structural_record_count);
-            let s1: u8 = match s0 == |decl_err|::CODEC_OK {
+            let structural_record_count_write_status: u8 = |decl_wire|::write_len(@mutable writer, semantic_out, scratch.structural_record_count);
+            let walk_records_status: u8 = match structural_record_count_write_status == |decl_err|::CODEC_OK {
                 true -> walk_records(input, scratch, semantic_out, @mutable writer, 0u64),
-                false -> s0
+                false -> structural_record_count_write_status
             };
-            |codec_bytes|::WriteResult { ok: s1 == |decl_err|::CODEC_OK, next_pos: writer.offset }
+            |codec_bytes|::WriteResult {
+                ok: walk_records_status == |decl_err|::CODEC_OK,
+                next_pos: writer.offset
+            }
         }
     };
     outcome
@@ -498,16 +501,16 @@ machine write_native_layouts(
                             _ -> {
                                 mutable nominal_fields: [|layout|::NativeNominalField; |canon|::CANONICAL_MAX_RECORD_FIELDS];
                                 collect_record_fields(input, scratch, spec.first_field, spec.field_count, 0u64, @mutable nominal_fields[..]);
-                                let st: u8 = |layout|::encode_natural_native_layout_record(
+                                let nominal_fields_write_status: u8 = |layout|::encode_natural_native_layout_record(
                                     writer,
                                     semantic_out,
                                     spec.id,
                                     scratch.structural_type_id_idx[type_index],
                                     @nominal_fields[0u64..spec.field_count]
                                 );
-                                match st == |decl_err|::CODEC_OK {
+                                match nominal_fields_write_status == |decl_err|::CODEC_OK {
                                     true -> walk_records(input, scratch, semantic_out, writer, type_index + 1u64),
-                                    false -> st
+                                    false -> nominal_fields_write_status
                                 }
                             }
                         }

@@ -5,7 +5,7 @@
 //   - `selection/structural/references/descriptor_operands.rs`
 // Wires `structural_references_and_descriptors.omg`.
 
-use structural_references_and_descriptors.omg as rd;
+use structural_references_and_descriptors.omg;
 
 // Status codes.
 public const RD_OK: u8 = 0u8;
@@ -88,7 +88,7 @@ public data RdEmittedInst [copy] {
 }
 
 public data RdEmittedFootprint [copy] {
-    role: |rd|::MemoryAccessRoleKind;
+    role: |structural_references_and_descriptors|::MemoryAccessRoleKind;
     place: u64;
     byte_offset: u32;
     byte_count: u32;
@@ -182,13 +182,13 @@ public data RdDisplacedResult [copy] {
 
 // Low-level helpers.
 machine alloc_vreg(
-    st: @mutable RdEmitState
+    emission_state: @mutable RdEmitState
 ) -> RdVregResult {
-    let outcome: RdVregResult = match st.next_vreg == 4294967295u32 {
+    let outcome: RdVregResult = match emission_state.next_vreg == 4294967295u32 {
         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
         false -> {
-            let id: u32 = st.next_vreg;
-            st.next_vreg = id + 1u32;
+            let id: u32 = emission_state.next_vreg;
+            emission_state.next_vreg = id + 1u32;
             RdVregResult { status: RD_OK, vreg: id }
         }
     };
@@ -196,16 +196,16 @@ machine alloc_vreg(
 }
 
 machine push_inst(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
-    inst: RdEmittedInst
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
+    instruction: RdEmittedInst
 ) -> u8 {
-    let index: u64 = st.inst_len;
-    let outcome: u8 = match index >= insts.length {
+    let index: u64 = emission_state.inst_len;
+    let outcome: u8 = match index >= instructions.length {
         true -> RD_ERR_CAPACITY,
         false -> {
-            insts[index] = inst;
-            st.inst_len = index + 1u64;
+            instructions[index] = instruction;
+            emission_state.inst_len = index + 1u64;
             RD_OK
         }
     };
@@ -213,16 +213,16 @@ machine push_inst(
 }
 
 machine push_fp(
-    st: @mutable RdEmitState,
+    emission_state: @mutable RdEmitState,
     fps: @mutable [RdEmittedFootprint],
     fp: RdEmittedFootprint
 ) -> u8 {
-    let index: u64 = st.fp_len;
+    let index: u64 = emission_state.fp_len;
     let outcome: u8 = match index >= fps.length {
         true -> RD_ERR_CAPACITY,
         false -> {
             fps[index] = fp;
-            st.fp_len = index + 1u64;
+            emission_state.fp_len = index + 1u64;
             RD_OK
         }
     };
@@ -232,10 +232,10 @@ machine push_fp(
 machine mk_inst(
     kind: u8,
     key: u32,
-    imm_u64: u64,
-    imm_u32: u32,
-    imm_u8: u8,
-    op_count: u8,
+    immediate_u64: u64,
+    immediate_u32: u32,
+    immediate_u8: u8,
+    operand_count: u8,
     op0: u32,
     op1: u32,
     op2: u32
@@ -243,10 +243,10 @@ machine mk_inst(
     RdEmittedInst {
         kind: kind,
         constraint_key: key,
-        imm_u64: imm_u64,
-        imm_u32: imm_u32,
-        imm_u8: imm_u8,
-        op_count: op_count,
+        imm_u64: immediate_u64,
+        imm_u32: immediate_u32,
+        imm_u8: immediate_u8,
+        op_count: operand_count,
         op0: op0,
         op1: op1,
         op2: op2,
@@ -257,21 +257,21 @@ machine mk_inst(
 }
 
 machine find_ptr_loop(
-    ptrs: @[RdPlacePointer],
+    pointers: @[RdPlacePointer],
     byte_length: u64,
     index: u64,
     place: u64
 ) -> RdVregResult
-    requires byte_length <= ptrs.length && index <= byte_length
+    requires byte_length <= pointers.length && index <= byte_length
     terminates by byte_length - index
 {
     let outcome: RdVregResult = match index >= byte_length {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
-            let place_id: RdPlacePointer = ptrs[index];
+            let place_id: RdPlacePointer = pointers[index];
             match place_id.place == place {
                 true -> RdVregResult { status: RD_OK, vreg: place_id.vreg },
-                false -> find_ptr_loop(ptrs, byte_length, index + 1u64, place)
+                false -> find_ptr_loop(pointers, byte_length, index + 1u64, place)
             }
         }
     };
@@ -348,19 +348,23 @@ machine find_scaled_cache_loop(
 }
 
 machine emit_mat(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     value: u64
 ) -> RdVregResult {
-    let vr: RdVregResult = alloc_vreg(st);
-    let keys: RdConstraintKeys = st.keys;
-    let outcome: RdVregResult = match vr.status != RD_OK {
-        true -> vr,
+    let virtual_register: RdVregResult = alloc_vreg(emission_state);
+    let keys: RdConstraintKeys = emission_state.keys;
+    let outcome: RdVregResult = match virtual_register.status != RD_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst(RDIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, vr.vreg, 0u32, 0u32));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst(RDIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, virtual_register.vreg, 0u32, 0u32)
+            );
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -368,20 +372,24 @@ machine emit_mat(
 }
 
 machine emit_load64(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     base: u32,
-    disp: u32
+    displacement: u32
 ) -> RdVregResult {
-    let vr: RdVregResult = alloc_vreg(st);
-    let keys: RdConstraintKeys = st.keys;
-    let outcome: RdVregResult = match vr.status != RD_OK {
-        true -> vr,
+    let virtual_register: RdVregResult = alloc_vreg(emission_state);
+    let keys: RdConstraintKeys = emission_state.keys;
+    let outcome: RdVregResult = match virtual_register.status != RD_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst(RDIK_LOAD64, keys.load64, 0u64, disp, 8u8, 2u8, base, vr.vreg, 0u32));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst(RDIK_LOAD64, keys.load64, 0u64, displacement, 8u8, 2u8, base, virtual_register.vreg, 0u32)
+            );
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -389,31 +397,35 @@ machine emit_load64(
 }
 
 machine emit_store8(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     base: u32,
     value: u32,
-    disp: u32
+    displacement: u32
 ) -> u8 {
-    let keys: RdConstraintKeys = st.keys;
-    push_inst(st, insts, mk_inst(RDIK_STORE, keys.store, 0u64, disp, 8u8, 2u8, base, value, 0u32))
+    let keys: RdConstraintKeys = emission_state.keys;
+    push_inst(emission_state, instructions, mk_inst(RDIK_STORE, keys.store, 0u64, displacement, 8u8, 2u8, base, value, 0u32))
 }
 
 machine emit_addr_off(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     base: u32,
     offset: u32
 ) -> RdVregResult {
-    let vr: RdVregResult = alloc_vreg(st);
-    let keys: RdConstraintKeys = st.keys;
-    let outcome: RdVregResult = match vr.status != RD_OK {
-        true -> vr,
+    let virtual_register: RdVregResult = alloc_vreg(emission_state);
+    let keys: RdConstraintKeys = emission_state.keys;
+    let outcome: RdVregResult = match virtual_register.status != RD_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst(RDIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, vr.vreg, 0u32));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst(RDIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, virtual_register.vreg, 0u32)
+            );
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -421,20 +433,24 @@ machine emit_addr_off(
 }
 
 machine emit_bva(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     base: u32,
     offset: u32
 ) -> RdVregResult {
-    let vr: RdVregResult = alloc_vreg(st);
-    let keys: RdConstraintKeys = st.keys;
-    let outcome: RdVregResult = match vr.status != RD_OK {
-        true -> vr,
+    let virtual_register: RdVregResult = alloc_vreg(emission_state);
+    let keys: RdConstraintKeys = emission_state.keys;
+    let outcome: RdVregResult = match virtual_register.status != RD_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst(RDIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, vr.vreg));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst(RDIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, virtual_register.vreg)
+            );
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -442,21 +458,25 @@ machine emit_bva(
 }
 
 machine emit_word_bin(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     kind: u8,
     left: u32,
     right: u32
 ) -> RdVregResult {
-    let vr: RdVregResult = alloc_vreg(st);
-    let keys: RdConstraintKeys = st.keys;
-    let outcome: RdVregResult = match vr.status != RD_OK {
-        true -> vr,
+    let virtual_register: RdVregResult = alloc_vreg(emission_state);
+    let keys: RdConstraintKeys = emission_state.keys;
+    let outcome: RdVregResult = match virtual_register.status != RD_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst(kind, keys.word_binary, 0u64, 0u32, 0u8, 3u8, left, right, vr.vreg));
+            let position: u8 = push_inst(
+                emission_state,
+                instructions,
+                mk_inst(kind, keys.word_binary, 0u64, 0u32, 0u8, 3u8, left, right, virtual_register.vreg)
+            );
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -507,15 +527,21 @@ public machine emit_displaced_pointer(
         false -> {
             let direct: bool8 = admits_disp(st.arch, byte_offset, byte_size);
             let hit: RdVregResult = find_off_cache_loop(off_cache, clen, 0u64, pointer_vreg, byte_offset);
-            let act: |rd|::DisplacedPointerAction = |rd|::classify_displaced_pointer_action(direct, work_is_empty, hit.status == RD_OK);
+            let act: |structural_references_and_descriptors|::DisplacedPointerAction = |structural_references_and_descriptors|::classify_displaced_pointer_action(
+                direct,
+                work_is_empty,
+                hit.status == RD_OK
+            );
             match act {
-                |rd|::DisplacedPointerAction::AdmitDirect -> RdDisplacedResult {
+                |structural_references_and_descriptors|::DisplacedPointerAction::AdmitDirect ->
+                    RdDisplacedResult {
                         status: RD_OK,
                         pointer_vreg: pointer_vreg,
                         displacement: byte_offset
                     },
-                |rd|::DisplacedPointerAction::ReuseBlockOffsetAddress -> RdDisplacedResult { status: RD_OK, pointer_vreg: hit.vreg, displacement: 0u32 },
-                |rd|::DisplacedPointerAction::EmitAddressOffset -> {
+                |structural_references_and_descriptors|::DisplacedPointerAction::ReuseBlockOffsetAddress ->
+                    RdDisplacedResult { status: RD_OK, pointer_vreg: hit.vreg, displacement: 0u32 },
+                |structural_references_and_descriptors|::DisplacedPointerAction::EmitAddressOffset -> {
                     let left: RdVregResult = emit_addr_off(st, insts, pointer_vreg, byte_offset);
                     match left.status != RD_OK {
                         true -> RdDisplacedResult { status: left.status, pointer_vreg: 0u32, displacement: 0u32 },
@@ -545,7 +571,7 @@ public machine emit_displaced_pointer(
 // 1. Descriptor tables (`descriptor_tables.rs::emit`)
 // ============================================================================
 public data DescriptorTableOpSpec [copy] {
-    op_kind: |rd|::DescriptorTableOpKind;
+    op_kind: |structural_references_and_descriptors|::DescriptorTableOpKind;
     entries: u16;
     has_result: bool8;
     gdt_place: u64;
@@ -569,11 +595,11 @@ public machine emit_descriptor_table_op(
 ) -> RdVregResult {
     let keys: RdConstraintKeys = st.keys;
     let has_key: bool8 = match spec.op_kind {
-        |rd|::DescriptorTableOpKind::ActivateTaskRegister -> keys.has_task_register_activate,
-        |rd|::DescriptorTableOpKind::ReloadCodeSegment -> keys.has_code_segment_reload,
-        |rd|::DescriptorTableOpKind::ReloadDataSegment -> keys.has_data_segment_reload,
-        |rd|::DescriptorTableOpKind::ReadSegmentSelector -> keys.has_segment_selector_read,
-        |rd|::DescriptorTableOpKind::ReadTaskRegister -> keys.has_task_register_read
+        |structural_references_and_descriptors|::DescriptorTableOpKind::ActivateTaskRegister -> keys.has_task_register_activate,
+        |structural_references_and_descriptors|::DescriptorTableOpKind::ReloadCodeSegment -> keys.has_code_segment_reload,
+        |structural_references_and_descriptors|::DescriptorTableOpKind::ReloadDataSegment -> keys.has_data_segment_reload,
+        |structural_references_and_descriptors|::DescriptorTableOpKind::ReadSegmentSelector -> keys.has_segment_selector_read,
+        |structural_references_and_descriptors|::DescriptorTableOpKind::ReadTaskRegister -> keys.has_task_register_read
     };
     let outcome: RdVregResult = match !has_key {
         true -> RdVregResult { status: RD_ERR_CUSTODY, vreg: 0u32 },
@@ -582,20 +608,24 @@ public machine emit_descriptor_table_op(
             match !spec.has_result || entries_u64 > 8192u64 {
                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                 false -> {
-                    let plan: |rd|::DescriptorTablePlan = |rd|::plan_descriptor_table_op(spec.op_kind, entries_u64, true);
+                    let plan: |structural_references_and_descriptors|::DescriptorTablePlan = |structural_references_and_descriptors|::plan_descriptor_table_op(
+                        spec.op_kind,
+                        entries_u64,
+                        true
+                    );
                     match !plan.valid {
                         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                         false -> {
                             match spec.op_kind {
-                                |rd|::DescriptorTableOpKind::ActivateTaskRegister -> {
+                                |structural_references_and_descriptors|::DescriptorTableOpKind::ActivateTaskRegister -> {
                                     let byte_count: u32 = (spec.entries as u32) * 8u32;
                                     let ext: RdVregResult = emit_mat(st, insts, byte_count as u64);
-                                    let out: RdVregResult = alloc_vreg(st);
+                                    let output: RdVregResult = alloc_vreg(st);
                                     let f0: u8 = push_fp(
                                         st,
                                         fps,
                                         RdEmittedFootprint {
-                                            role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                             place: spec.gdt_place,
                                             byte_offset: spec.gdt_offset,
                                             byte_count: byte_count,
@@ -611,7 +641,7 @@ public machine emit_descriptor_table_op(
                                         st,
                                         fps,
                                         RdEmittedFootprint {
-                                            role: |rd|::MemoryAccessRoleKind::WriteStorage,
+                                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::WriteStorage,
                                             place: spec.gdt_place,
                                             byte_offset: spec.gdt_offset,
                                             byte_count: byte_count,
@@ -627,7 +657,7 @@ public machine emit_descriptor_table_op(
                                         st,
                                         fps,
                                         RdEmittedFootprint {
-                                            role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                             place: spec.tss_place,
                                             byte_offset: spec.tss_offset,
                                             byte_count: 104u32,
@@ -643,7 +673,7 @@ public machine emit_descriptor_table_op(
                                         st,
                                         fps,
                                         RdEmittedFootprint {
-                                            role: |rd|::MemoryAccessRoleKind::WriteStorage,
+                                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::WriteStorage,
                                             place: spec.scratch_place,
                                             byte_offset: spec.scratch_offset,
                                             byte_count: 10u32,
@@ -655,7 +685,7 @@ public machine emit_descriptor_table_op(
                                             accepted_fact: 0u64
                                         }
                                     );
-                                    match ext.status != RD_OK || out.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK || f3 != RD_OK {
+                                    match ext.status != RD_OK || output.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK || f3 != RD_OK {
                                         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                                         false -> {
                                             let position: u8 = push_inst(
@@ -673,24 +703,24 @@ public machine emit_descriptor_table_op(
                                                     op2: spec.selector_vreg,
                                                     op3: spec.scratch_vreg,
                                                     op4: ext.vreg,
-                                                    op5: out.vreg
+                                                    op5: output.vreg
                                                 }
                                             );
                                             match position != RD_OK {
                                                 true -> RdVregResult { status: position, vreg: 0u32 },
-                                                false -> out
+                                                false -> output
                                             }
                                         }
                                     }
                                 },
-                                |rd|::DescriptorTableOpKind::ReloadCodeSegment ->
+                                |structural_references_and_descriptors|::DescriptorTableOpKind::ReloadCodeSegment ->
                                     emit_segment_reload_op(st, insts, fps, spec, RDIK_REGISTER_ACCESS_SEG_RELOAD_CODE, keys.code_segment_reload),
-                                |rd|::DescriptorTableOpKind::ReloadDataSegment ->
+                                |structural_references_and_descriptors|::DescriptorTableOpKind::ReloadDataSegment ->
                                     emit_segment_reload_op(st, insts, fps, spec, RDIK_REGISTER_ACCESS_SEG_RELOAD_DATA, keys.data_segment_reload),
-                                |rd|::DescriptorTableOpKind::ReadSegmentSelector -> {
-                                    let out: RdVregResult = alloc_vreg(st);
-                                    match out.status != RD_OK {
-                                        true -> out,
+                                |structural_references_and_descriptors|::DescriptorTableOpKind::ReadSegmentSelector -> {
+                                    let output: RdVregResult = alloc_vreg(st);
+                                    match output.status != RD_OK {
+                                        true -> output,
                                         false -> {
                                             let pointer: u8 = push_inst(
                                                 st,
@@ -702,31 +732,31 @@ public machine emit_descriptor_table_op(
                                                     0u32,
                                                     spec.segment_register_tag,
                                                     1u8,
-                                                    out.vreg,
+                                                    output.vreg,
                                                     0u32,
                                                     0u32
                                                 )
                                             );
                                             match pointer != RD_OK {
                                                 true -> RdVregResult { status: pointer, vreg: 0u32 },
-                                                false -> out
+                                                false -> output
                                             }
                                         }
                                     }
                                 },
-                                |rd|::DescriptorTableOpKind::ReadTaskRegister -> {
-                                    let out: RdVregResult = alloc_vreg(st);
-                                    match out.status != RD_OK {
-                                        true -> out,
+                                |structural_references_and_descriptors|::DescriptorTableOpKind::ReadTaskRegister -> {
+                                    let output: RdVregResult = alloc_vreg(st);
+                                    match output.status != RD_OK {
+                                        true -> output,
                                         false -> {
                                             let prefix: u8 = push_inst(
                                                 st,
                                                 insts,
-                                                mk_inst(RDIK_REGISTER_ACCESS_TR_READ, keys.task_register_read, 0u64, 0u32, 0u8, 1u8, out.vreg, 0u32, 0u32)
+                                                mk_inst(RDIK_REGISTER_ACCESS_TR_READ, keys.task_register_read, 0u64, 0u32, 0u8, 1u8, output.vreg, 0u32, 0u32)
                                             );
                                             match prefix != RD_OK {
                                                 true -> RdVregResult { status: prefix, vreg: 0u32 },
-                                                false -> out
+                                                false -> output
                                             }
                                         }
                                     }
@@ -742,21 +772,21 @@ public machine emit_descriptor_table_op(
 }
 
 machine emit_segment_reload_op(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     fps: @mutable [RdEmittedFootprint],
     spec: DescriptorTableOpSpec,
     kind: u8,
     key: u32
 ) -> RdVregResult {
     let byte_count: u32 = (spec.entries as u32) * 8u32;
-    let ext: RdVregResult = emit_mat(st, insts, byte_count as u64);
-    let out: RdVregResult = alloc_vreg(st);
+    let ext: RdVregResult = emit_mat(emission_state, instructions, byte_count as u64);
+    let output: RdVregResult = alloc_vreg(emission_state);
     let f0: u8 = push_fp(
-        st,
+        emission_state,
         fps,
         RdEmittedFootprint {
-            role: |rd|::MemoryAccessRoleKind::ReadStorage,
+            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
             place: spec.gdt_place,
             byte_offset: spec.gdt_offset,
             byte_count: byte_count,
@@ -769,10 +799,10 @@ machine emit_segment_reload_op(
         }
     );
     let f1: u8 = push_fp(
-        st,
+        emission_state,
         fps,
         RdEmittedFootprint {
-            role: |rd|::MemoryAccessRoleKind::WriteStorage,
+            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::WriteStorage,
             place: spec.gdt_place,
             byte_offset: spec.gdt_offset,
             byte_count: byte_count,
@@ -785,10 +815,10 @@ machine emit_segment_reload_op(
         }
     );
     let f2: u8 = push_fp(
-        st,
+        emission_state,
         fps,
         RdEmittedFootprint {
-            role: |rd|::MemoryAccessRoleKind::WriteStorage,
+            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::WriteStorage,
             place: spec.scratch_place,
             byte_offset: spec.scratch_offset,
             byte_count: 10u32,
@@ -800,12 +830,12 @@ machine emit_segment_reload_op(
             accepted_fact: 0u64
         }
     );
-    let outcome: RdVregResult = match ext.status != RD_OK || out.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK {
+    let outcome: RdVregResult = match ext.status != RD_OK || output.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK {
         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let position: u8 = push_inst(
-                st,
-                insts,
+                emission_state,
+                instructions,
                 RdEmittedInst {
                     kind: kind,
                     constraint_key: key,
@@ -817,13 +847,13 @@ machine emit_segment_reload_op(
                     op1: spec.selector_vreg,
                     op2: spec.scratch_vreg,
                     op3: ext.vreg,
-                    op4: out.vreg,
+                    op4: output.vreg,
                     op5: 0u32
                 }
             );
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> out
+                false -> output
             }
         }
     };
@@ -841,34 +871,44 @@ public machine emit_index_register(
     row: RdRuntimeIndex
 ) -> RdVregResult {
     let keys: RdConstraintKeys = st.keys;
-    let ext: |rd|::IndexExtensionKind = |rd|::classify_index_extension(row.is_signed, row.bits, row.type_matches_operand);
+    let ext: |structural_references_and_descriptors|::IndexExtensionKind = |structural_references_and_descriptors|::classify_index_extension(
+        row.is_signed,
+        row.bits,
+        row.type_matches_operand
+    );
     transition ext {
-        |rd|::IndexExtensionKind::Invalid -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
-        |rd|::IndexExtensionKind::Identity64 -> RdVregResult { status: RD_OK, vreg: row.index_vreg },
-        |rd|::IndexExtensionKind::ZeroExtendU8 -> emit_ext_unary(st, insts, RDIK_ZERO_EXTEND_U8, keys.copy_i64, row.index_vreg),
-        |rd|::IndexExtensionKind::ZeroExtendU16 -> emit_ext_unary(st, insts, RDIK_ZERO_EXTEND_U16, keys.copy_i64, row.index_vreg),
-        |rd|::IndexExtensionKind::ZeroExtendU32 -> emit_ext_unary(st, insts, RDIK_ZERO_EXTEND_U32, keys.copy_i64, row.index_vreg),
-        |rd|::IndexExtensionKind::SignExtendI8 -> emit_ext_unary(st, insts, RDIK_SIGN_EXTEND_I8, keys.copy_i64, row.index_vreg),
-        |rd|::IndexExtensionKind::SignExtendI16 -> emit_ext_unary(st, insts, RDIK_SIGN_EXTEND_I16, keys.copy_i64, row.index_vreg),
-        |rd|::IndexExtensionKind::SignExtendI32 -> emit_ext_unary(st, insts, RDIK_SIGN_EXTEND_I32, keys.copy_i64, row.index_vreg)
+        |structural_references_and_descriptors|::IndexExtensionKind::Invalid -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
+        |structural_references_and_descriptors|::IndexExtensionKind::Identity64 -> RdVregResult { status: RD_OK, vreg: row.index_vreg },
+        |structural_references_and_descriptors|::IndexExtensionKind::ZeroExtendU8 ->
+            emit_ext_unary(st, insts, RDIK_ZERO_EXTEND_U8, keys.copy_i64, row.index_vreg),
+        |structural_references_and_descriptors|::IndexExtensionKind::ZeroExtendU16 ->
+            emit_ext_unary(st, insts, RDIK_ZERO_EXTEND_U16, keys.copy_i64, row.index_vreg),
+        |structural_references_and_descriptors|::IndexExtensionKind::ZeroExtendU32 ->
+            emit_ext_unary(st, insts, RDIK_ZERO_EXTEND_U32, keys.copy_i64, row.index_vreg),
+        |structural_references_and_descriptors|::IndexExtensionKind::SignExtendI8 ->
+            emit_ext_unary(st, insts, RDIK_SIGN_EXTEND_I8, keys.copy_i64, row.index_vreg),
+        |structural_references_and_descriptors|::IndexExtensionKind::SignExtendI16 ->
+            emit_ext_unary(st, insts, RDIK_SIGN_EXTEND_I16, keys.copy_i64, row.index_vreg),
+        |structural_references_and_descriptors|::IndexExtensionKind::SignExtendI32 ->
+            emit_ext_unary(st, insts, RDIK_SIGN_EXTEND_I32, keys.copy_i64, row.index_vreg)
     }
 }
 
 machine emit_ext_unary(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     kind: u8,
     key: u32,
     input: u32
 ) -> RdVregResult {
-    let vr: RdVregResult = alloc_vreg(st);
-    let outcome: RdVregResult = match vr.status != RD_OK {
-        true -> vr,
+    let virtual_register: RdVregResult = alloc_vreg(emission_state);
+    let outcome: RdVregResult = match virtual_register.status != RD_OK {
+        true -> virtual_register,
         false -> {
-            let position: u8 = push_inst(st, insts, mk_inst(kind, key, 0u64, 0u32, 0u8, 2u8, input, vr.vreg, 0u32));
+            let position: u8 = push_inst(emission_state, instructions, mk_inst(kind, key, 0u64, 0u32, 0u8, 2u8, input, virtual_register.vreg, 0u32));
             match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
-                false -> vr
+                false -> virtual_register
             }
         }
     };
@@ -877,35 +917,41 @@ machine emit_ext_unary(
 
 // Mirrors `structural.rs::add_scaled_stride_lazy`, wired to `|rd|::plan_scaled_stride_action`.
 machine emit_add_scaled_stride_cached(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     scaled_cache: @mutable [RdScaledCacheEntry],
-    base_vreg: u32,
-    index_vreg: u32,
+    base_virtual_register: u32,
+    index_virtual_register: u32,
     stride: u64,
     work_is_empty: bool8
 ) -> RdVregResult {
-    let keys: RdConstraintKeys = st.keys;
-    let sclen: u64 = st.scaled_cache_len;
+    let keys: RdConstraintKeys = emission_state.keys;
+    let sclen: u64 = emission_state.scaled_cache_len;
     let selected_outcome: RdVregResult = match sclen > scaled_cache.length {
         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
         false -> {
-            let hit: RdVregResult = find_scaled_cache_loop(scaled_cache, sclen, 0u64, base_vreg, index_vreg, stride);
-            let plan: |rd|::ScaledStridePlan = |rd|::plan_scaled_stride_action(stride, st.max_add_shifted_left, work_is_empty, hit.status == RD_OK);
+            let hit: RdVregResult = find_scaled_cache_loop(scaled_cache, sclen, 0u64, base_virtual_register, index_virtual_register, stride);
+            let plan: |structural_references_and_descriptors|::ScaledStridePlan = |structural_references_and_descriptors|::plan_scaled_stride_action(
+                stride,
+                emission_state.max_add_shifted_left,
+                work_is_empty,
+                hit.status == RD_OK
+            );
             let outcome: RdVregResult = match plan.action {
-                |rd|::ScaledStrideAction::ReuseScaledAddress -> hit,
-                |rd|::ScaledStrideAction::UnitStrideAdd -> emit_bva(st, insts, base_vreg, index_vreg),
-                |rd|::ScaledStrideAction::AddShiftedLeft -> {
+                |structural_references_and_descriptors|::ScaledStrideAction::ReuseScaledAddress -> hit,
+                |structural_references_and_descriptors|::ScaledStrideAction::UnitStrideAdd ->
+                    emit_bva(emission_state, instructions, base_virtual_register, index_virtual_register),
+                |structural_references_and_descriptors|::ScaledStrideAction::AddShiftedLeft -> {
                     match plan.shift_amount > 63u64 {
                         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                         false -> {
-                            let vr: RdVregResult = alloc_vreg(st);
-                            match vr.status != RD_OK {
-                                true -> vr,
+                            let virtual_register: RdVregResult = alloc_vreg(emission_state);
+                            match virtual_register.status != RD_OK {
+                                true -> virtual_register,
                                 false -> {
                                     let position: u8 = push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         mk_inst(
                                             RDIK_ADD_SHIFTED_LEFT,
                                             keys.add_shifted_left,
@@ -913,31 +959,31 @@ machine emit_add_scaled_stride_cached(
                                             0u32,
                                             plan.shift_amount as u8,
                                             3u8,
-                                            base_vreg,
-                                            index_vreg,
-                                            vr.vreg
+                                            base_virtual_register,
+                                            index_virtual_register,
+                                            virtual_register.vreg
                                         )
                                     );
                                     match position != RD_OK {
                                         true -> RdVregResult { status: position, vreg: 0u32 },
-                                        false -> vr
+                                        false -> virtual_register
                                     }
                                 }
                             }
                         }
                     }
                 },
-                |rd|::ScaledStrideAction::ShiftThenAdd -> {
+                |structural_references_and_descriptors|::ScaledStrideAction::ShiftThenAdd -> {
                     match plan.shift_amount > 63u64 {
                         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                         false -> {
-                            let sh: RdVregResult = alloc_vreg(st);
+                            let sh: RdVregResult = alloc_vreg(emission_state);
                             match sh.status != RD_OK {
                                 true -> sh,
                                 false -> {
                                     let sp: u8 = push_inst(
-                                        st,
-                                        insts,
+                                        emission_state,
+                                        instructions,
                                         mk_inst(
                                             RDIK_SHIFT_LEFT_I64_IMM,
                                             keys.extend_integer_word,
@@ -945,29 +991,29 @@ machine emit_add_scaled_stride_cached(
                                             0u32,
                                             plan.shift_amount as u8,
                                             2u8,
-                                            index_vreg,
+                                            index_virtual_register,
                                             sh.vreg,
                                             0u32
                                         )
                                     );
                                     match sp != RD_OK {
                                         true -> RdVregResult { status: sp, vreg: 0u32 },
-                                        false -> emit_bva(st, insts, base_vreg, sh.vreg)
+                                        false -> emit_bva(emission_state, instructions, base_virtual_register, sh.vreg)
                                     }
                                 }
                             }
                         }
                     }
                 },
-                |rd|::ScaledStrideAction::MultiplyThenAdd -> {
-                    let sc: RdVregResult = emit_mat(st, insts, stride);
+                |structural_references_and_descriptors|::ScaledStrideAction::MultiplyThenAdd -> {
+                    let sc: RdVregResult = emit_mat(emission_state, instructions, stride);
                     match sc.status != RD_OK {
                         true -> sc,
                         false -> {
-                            let pr: RdVregResult = emit_word_bin(st, insts, RDIK_MUL_I64, index_vreg, sc.vreg);
+                            let pr: RdVregResult = emit_word_bin(emission_state, instructions, RDIK_MUL_I64, index_virtual_register, sc.vreg);
                             match pr.status != RD_OK {
                                 true -> pr,
-                                false -> emit_bva(st, insts, base_vreg, pr.vreg)
+                                false -> emit_bva(emission_state, instructions, base_virtual_register, pr.vreg)
                             }
                         }
                     }
@@ -976,16 +1022,16 @@ machine emit_add_scaled_stride_cached(
             match outcome.status != RD_OK || !work_is_empty || hit.status == RD_OK {
                 true -> outcome,
                 false -> {
-                    let nlen: u64 = st.scaled_cache_len;
+                    let nlen: u64 = emission_state.scaled_cache_len;
                     match nlen < scaled_cache.length {
                         true -> {
                             scaled_cache[nlen] = RdScaledCacheEntry {
-                                base_vreg: base_vreg,
-                                index_vreg: index_vreg,
+                                base_vreg: base_virtual_register,
+                                index_vreg: index_virtual_register,
                                 stride: stride,
                                 address_vreg: outcome.vreg
                             };
-                            st.scaled_cache_len = nlen + 1u64;
+                            emission_state.scaled_cache_len = nlen + 1u64;
                             outcome
                         },
                         false -> outcome
@@ -998,8 +1044,8 @@ machine emit_add_scaled_stride_cached(
 }
 
 machine scale_range_loop(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     scaled_cache: @mutable [RdScaledCacheEntry],
     indices: @[RdRuntimeIndex],
     start: u64,
@@ -1014,14 +1060,22 @@ machine scale_range_loop(
         true -> RdVregResult { status: RD_OK, vreg: address },
         false -> {
             let row: RdRuntimeIndex = indices[start];
-            let idx_r: RdVregResult = emit_index_register(st, insts, row);
-            match idx_r.status != RD_OK {
-                true -> idx_r,
+            let index_r: RdVregResult = emit_index_register(emission_state, instructions, row);
+            match index_r.status != RD_OK {
+                true -> index_r,
                 false -> {
-                    let next: RdVregResult = emit_add_scaled_stride_cached(st, insts, scaled_cache, address, idx_r.vreg, row.stride as u64, work_is_empty);
+                    let next: RdVregResult = emit_add_scaled_stride_cached(
+                        emission_state,
+                        instructions,
+                        scaled_cache,
+                        address,
+                        index_r.vreg,
+                        row.stride as u64,
+                        work_is_empty
+                    );
                     match next.status != RD_OK {
                         true -> next,
-                        false -> scale_range_loop(st, insts, scaled_cache, indices, start + 1u64, end, next.vreg, work_is_empty)
+                        false -> scale_range_loop(emission_state, instructions, scaled_cache, indices, start + 1u64, end, next.vreg, work_is_empty)
                     }
                 }
             }
@@ -1049,7 +1103,7 @@ public machine emit_scale_indices(
 
 // Mirrors `runtime_address.rs::footprint_at_origin`, wired to `|rd|::classify_footprint_role`.
 machine emit_indexed_fps_loop(
-    st: @mutable RdEmitState,
+    emission_state: @mutable RdEmitState,
     fps: @mutable [RdEmittedFootprint],
     indices: @[RdRuntimeIndex],
     start: u64,
@@ -1057,7 +1111,7 @@ machine emit_indexed_fps_loop(
     place: u64,
     byte_offset: u32,
     byte_count: u32,
-    role: |rd|::MemoryAccessRoleKind,
+    role: |structural_references_and_descriptors|::MemoryAccessRoleKind,
     written_value: u64
 ) -> u8
     requires start <= end && end <= indices.length
@@ -1068,7 +1122,7 @@ machine emit_indexed_fps_loop(
         false -> {
             let row: RdRuntimeIndex = indices[start];
             let position: u8 = push_fp(
-                st,
+                emission_state,
                 fps,
                 RdEmittedFootprint {
                     role: role,
@@ -1085,7 +1139,7 @@ machine emit_indexed_fps_loop(
             );
             match position != RD_OK {
                 true -> position,
-                false -> emit_indexed_fps_loop(st, fps, indices, start + 1u64, end, place, byte_offset, byte_count, role, written_value)
+                false -> emit_indexed_fps_loop(emission_state, fps, indices, start + 1u64, end, place, byte_offset, byte_count, role, written_value)
             }
         }
     };
@@ -1101,14 +1155,17 @@ public machine emit_footprint(
     indices: @[RdRuntimeIndex],
     idx_start: u64,
     idx_end: u64,
-    written: |rd|::FootprintWriteKind,
+    written: |structural_references_and_descriptors|::FootprintWriteKind,
     written_value: u64
 ) -> u8 {
     let outcome: u8 = match idx_start > idx_end || idx_end > indices.length {
         true -> RD_ERR_INVALID,
         false -> {
             let count: u64 = idx_end - idx_start;
-            let role: |rd|::MemoryAccessRoleKind = |rd|::classify_footprint_role(count, written);
+            let role: |structural_references_and_descriptors|::MemoryAccessRoleKind = |structural_references_and_descriptors|::classify_footprint_role(
+                count,
+                written
+            );
             match count == 0u64 {
                 true ->
                     push_fp(
@@ -1150,7 +1207,7 @@ public machine emit_projection_origin(
     insts: @mutable [RdEmittedInst],
     ptrs: @[RdPlacePointer],
     spec: ProjectionOriginSpec,
-    slots: @[|rd|::PointerChaseSlot]
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot]
 ) -> RdOriginResult {
     let plen: u64 = st.ptr_len;
     let outcome: RdOriginResult = match plen > ptrs.length {
@@ -1176,22 +1233,32 @@ public machine emit_projection_origin(
                 true -> slots[0u64].scalar_descriptor,
                 false -> false
             };
-            let orig: |rd|::AddressOriginKind = |rd|::classify_address_origin(spec.is_byte_view, spec.is_element_view, slots.length, f_off, f_s, f_e, f_sd);
+            let orig: |structural_references_and_descriptors|::AddressOriginKind = |structural_references_and_descriptors|::classify_address_origin(
+                spec.is_byte_view,
+                spec.is_element_view,
+                slots.length,
+                f_off,
+                f_s,
+                f_e,
+                f_sd
+            );
             match orig {
-                |rd|::AddressOriginKind::InvalidFirstSlot -> RdOriginResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, slot_start: 0u64 },
-                |rd|::AddressOriginKind::StoragePointerWithSlots -> RdOriginResult {
+                |structural_references_and_descriptors|::AddressOriginKind::InvalidFirstSlot ->
+                    RdOriginResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, slot_start: 0u64 },
+                |structural_references_and_descriptors|::AddressOriginKind::StoragePointerWithSlots ->
+                    RdOriginResult {
                         status: RD_OK,
                         pointer_vreg: spec.storage_pointer_vreg,
                         slot_start: 0u64
                     },
-                |rd|::AddressOriginKind::BaseDirect -> {
+                |structural_references_and_descriptors|::AddressOriginKind::BaseDirect -> {
                     let position: RdVregResult = find_ptr_loop(ptrs, plen, 0u64, spec.place);
                     match position.status != RD_OK {
                         true -> RdOriginResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, slot_start: 0u64 },
                         false -> RdOriginResult { status: RD_OK, pointer_vreg: position.vreg, slot_start: 0u64 }
                     }
                 },
-                |rd|::AddressOriginKind::RootViewConsumeSlot -> {
+                |structural_references_and_descriptors|::AddressOriginKind::RootViewConsumeSlot -> {
                     let base: RdVregResult = match spec.has_active_view_offset {
                         true -> emit_bva(st, insts, spec.view_backing_vreg, spec.view_offset_vreg),
                         false -> RdVregResult { status: RD_OK, vreg: spec.view_backing_vreg }
@@ -1201,7 +1268,7 @@ public machine emit_projection_origin(
                         false -> RdOriginResult { status: RD_OK, pointer_vreg: base.vreg, slot_start: 1u64 }
                     }
                 },
-                |rd|::AddressOriginKind::RootViewNoSlot -> {
+                |structural_references_and_descriptors|::AddressOriginKind::RootViewNoSlot -> {
                     let base: RdVregResult = match spec.has_active_view_offset {
                         true -> emit_bva(st, insts, spec.view_backing_vreg, spec.view_offset_vreg),
                         false -> RdVregResult { status: RD_OK, vreg: spec.view_backing_vreg }
@@ -1219,44 +1286,60 @@ public machine emit_projection_origin(
 
 // Mirrors `runtime_address.rs::cross_references_at_site`.
 machine cross_refs_range_loop(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     fps: @mutable [RdEmittedFootprint],
-    off_cache: @mutable [RdOffsetCacheEntry],
+    offset_cache: @mutable [RdOffsetCacheEntry],
     scaled_cache: @mutable [RdScaledCacheEntry],
     place: u64,
     indices: @[RdRuntimeIndex],
-    slots: @[|rd|::PointerChaseSlot],
-    slot_idx: u64,
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot],
+    slot_index: u64,
     slot_end: u64,
     pointer: u32,
     leaf_index: u64,
     work_is_empty: bool8
 ) -> RdCrossResult
-    requires slot_idx <= slot_end && slot_end <= slots.length
-    terminates by slot_end - slot_idx
+    requires slot_index <= slot_end && slot_end <= slots.length
+    terminates by slot_end - slot_index
 {
-    let outcome: RdCrossResult = match slot_idx >= slot_end {
+    let outcome: RdCrossResult = match slot_index >= slot_end {
         true -> RdCrossResult { status: RD_OK, pointer_vreg: pointer, leaf_index: leaf_index },
         false -> {
-            let sl: |rd|::PointerChaseSlot = slots[slot_idx];
+            let sl: |structural_references_and_descriptors|::PointerChaseSlot = slots[slot_index];
             match sl.scalar_descriptor || sl.index_start > sl.index_end || sl.index_end > indices.length || sl.byte_offset > 4294967295u64 {
                 true -> RdCrossResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, leaf_index: 0u64 },
                 false -> {
                     let off32: u32 = sl.byte_offset as u32;
-                    let addr_r: RdVregResult = match sl.index_start == sl.index_end {
+                    let address_r: RdVregResult = match sl.index_start == sl.index_end {
                         true -> RdVregResult { status: RD_OK, vreg: pointer },
-                        false -> scale_range_loop(st, insts, scaled_cache, indices, sl.index_start, sl.index_end, pointer, work_is_empty)
+                        false -> scale_range_loop(emission_state, instructions, scaled_cache, indices, sl.index_start, sl.index_end, pointer, work_is_empty)
                     };
-                    match addr_r.status != RD_OK {
-                        true -> RdCrossResult { status: addr_r.status, pointer_vreg: 0u32, leaf_index: 0u64 },
+                    match address_r.status != RD_OK {
+                        true -> RdCrossResult {
+                                status: address_r.status,
+                                pointer_vreg: 0u32,
+                                leaf_index: 0u64
+                            },
                         false -> {
-                            let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, addr_r.vreg, off32, 8u32, work_is_empty);
-                            match disp_r.status != RD_OK {
-                                true -> RdCrossResult { status: disp_r.status, pointer_vreg: 0u32, leaf_index: 0u64 },
+                            let displacement_r: RdDisplacedResult = emit_displaced_pointer(
+                                emission_state,
+                                instructions,
+                                offset_cache,
+                                address_r.vreg,
+                                off32,
+                                8u32,
+                                work_is_empty
+                            );
+                            match displacement_r.status != RD_OK {
+                                true -> RdCrossResult {
+                                        status: displacement_r.status,
+                                        pointer_vreg: 0u32,
+                                        leaf_index: 0u64
+                                    },
                                 false -> {
                                     let fp_st: u8 = emit_footprint(
-                                        st,
+                                        emission_state,
                                         fps,
                                         place,
                                         off32,
@@ -1264,10 +1347,10 @@ machine cross_refs_range_loop(
                                         indices,
                                         sl.index_start,
                                         sl.index_end,
-                                        |rd|::FootprintWriteKind::None,
+                                        |structural_references_and_descriptors|::FootprintWriteKind::None,
                                         0u64
                                     );
-                                    let ld: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement);
+                                    let ld: RdVregResult = emit_load64(emission_state, instructions, displacement_r.pointer_vreg, displacement_r.displacement);
                                     match fp_st != RD_OK || ld.status != RD_OK {
                                         true -> RdCrossResult {
                                                 status: RD_ERR_CAPACITY,
@@ -1276,15 +1359,15 @@ machine cross_refs_range_loop(
                                             },
                                         false ->
                                             cross_refs_range_loop(
-                                                st,
-                                                insts,
+                                                emission_state,
+                                                instructions,
                                                 fps,
-                                                off_cache,
+                                                offset_cache,
                                                 scaled_cache,
                                                 place,
                                                 indices,
                                                 slots,
-                                                slot_idx + 1u64,
+                                                slot_index + 1u64,
                                                 slot_end,
                                                 ld.vreg,
                                                 sl.index_end,
@@ -1311,7 +1394,7 @@ public machine emit_cross_references(
     place: u64,
     pointer: u32,
     indices: @[RdRuntimeIndex],
-    slots: @[|rd|::PointerChaseSlot],
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot],
     slot_start: u64,
     slot_end: u64,
     work_is_empty: bool8
@@ -1333,7 +1416,7 @@ public machine emit_scalar_reference(
     pointer: u32,
     is_borrowed_scalar_source: bool8,
     indices: @[RdRuntimeIndex],
-    slots: @[|rd|::PointerChaseSlot],
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot],
     work_is_empty: bool8
 ) -> RdPairVregResult {
     let has_tail_scalar: bool8 = match slots.length > 0u64 {
@@ -1345,8 +1428,8 @@ public machine emit_scalar_reference(
         false -> {
             let home_r: RdVregResult = match has_tail_scalar {
                 true -> {
-                    let tail_idx: u64 = slots.length - 1u64;
-                    let tail: |rd|::PointerChaseSlot = slots[tail_idx];
+                    let tail_index: u64 = slots.length - 1u64;
+                    let tail: |structural_references_and_descriptors|::PointerChaseSlot = slots[tail_index];
                     let cr: RdCrossResult = cross_refs_range_loop(
                         st,
                         insts,
@@ -1357,7 +1440,7 @@ public machine emit_scalar_reference(
                         indices,
                         slots,
                         0u64,
-                        tail_idx,
+                        tail_index,
                         pointer,
                         0u64,
                         work_is_empty
@@ -1369,7 +1452,7 @@ public machine emit_scalar_reference(
                 },
                 false -> RdVregResult { status: RD_OK, vreg: pointer }
             };
-            let byte_off_u64: u64 = match has_tail_scalar {
+            let byte_offset_u64: u64 = match has_tail_scalar {
                 true -> slots[slots.length - 1u64].byte_offset,
                 false -> 0u64
             };
@@ -1381,7 +1464,7 @@ public machine emit_scalar_reference(
                 true -> slots[slots.length - 1u64].index_end,
                 false -> 0u64
             };
-            match home_r.status == RD_OK && byte_off_u64 <= 4294967287u64 {
+            match home_r.status == RD_OK && byte_offset_u64 <= 4294967287u64 {
                 false -> RdPairVregResult {
                         status: RD_ERR_INVALID,
                         has_value: false,
@@ -1389,9 +1472,9 @@ public machine emit_scalar_reference(
                         second: 0u32
                     },
                 true -> {
-                    let off32: u32 = byte_off_u64 as u32;
-                    let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, home_r.vreg, off32, 16u32, work_is_empty);
-                    match disp_r.status == RD_OK && disp_r.displacement <= 4294967287u32 {
+                    let off32: u32 = byte_offset_u64 as u32;
+                    let displacement_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, home_r.vreg, off32, 16u32, work_is_empty);
+                    match displacement_r.status == RD_OK && displacement_r.displacement <= 4294967287u32 {
                         false -> RdPairVregResult {
                                 status: RD_ERR_INVALID,
                                 has_value: false,
@@ -1399,11 +1482,33 @@ public machine emit_scalar_reference(
                                 second: 0u32
                             },
                         true -> {
-                            let f0: u8 = emit_footprint(st, fps, place, off32, 8u32, indices, tr_s, tr_e, |rd|::FootprintWriteKind::None, 0u64);
-                            let addr: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement);
-                            let f1: u8 = emit_footprint(st, fps, place, off32 + 8u32, 8u32, indices, tr_s, tr_e, |rd|::FootprintWriteKind::None, 0u64);
-                            let codec: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement + 8u32);
-                            match f0 != RD_OK || addr.status != RD_OK || f1 != RD_OK || codec.status != RD_OK {
+                            let f0: u8 = emit_footprint(
+                                st,
+                                fps,
+                                place,
+                                off32,
+                                8u32,
+                                indices,
+                                tr_s,
+                                tr_e,
+                                |structural_references_and_descriptors|::FootprintWriteKind::None,
+                                0u64
+                            );
+                            let address: RdVregResult = emit_load64(st, insts, displacement_r.pointer_vreg, displacement_r.displacement);
+                            let f1: u8 = emit_footprint(
+                                st,
+                                fps,
+                                place,
+                                off32 + 8u32,
+                                8u32,
+                                indices,
+                                tr_s,
+                                tr_e,
+                                |structural_references_and_descriptors|::FootprintWriteKind::None,
+                                0u64
+                            );
+                            let codec: RdVregResult = emit_load64(st, insts, displacement_r.pointer_vreg, displacement_r.displacement + 8u32);
+                            match f0 != RD_OK || address.status != RD_OK || f1 != RD_OK || codec.status != RD_OK {
                                 true -> RdPairVregResult {
                                         status: RD_ERR_CAPACITY,
                                         has_value: false,
@@ -1413,7 +1518,7 @@ public machine emit_scalar_reference(
                                 false -> RdPairVregResult {
                                         status: RD_OK,
                                         has_value: true,
-                                        first: addr.vreg,
+                                        first: address.vreg,
                                         second: codec.vreg
                                     }
                             }
@@ -1435,15 +1540,15 @@ public machine emit_scalar_reference_address(
     pointer: u32,
     work_is_empty: bool8
 ) -> RdVregResult {
-    let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, pointer, 0u32, 8u32, work_is_empty);
-    let outcome: RdVregResult = match disp_r.status != RD_OK {
-        true -> RdVregResult { status: disp_r.status, vreg: 0u32 },
+    let displacement_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, pointer, 0u32, 8u32, work_is_empty);
+    let outcome: RdVregResult = match displacement_r.status != RD_OK {
+        true -> RdVregResult { status: displacement_r.status, vreg: 0u32 },
         false -> {
             let f0: u8 = push_fp(
                 st,
                 fps,
                 RdEmittedFootprint {
-                    role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                    role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                     place: place,
                     byte_offset: 0u32,
                     byte_count: 8u32,
@@ -1457,7 +1562,7 @@ public machine emit_scalar_reference_address(
             );
             match f0 != RD_OK {
                 true -> RdVregResult { status: f0, vreg: 0u32 },
-                false -> emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement)
+                false -> emit_load64(st, insts, displacement_r.pointer_vreg, displacement_r.displacement)
             }
         }
     };
@@ -1480,7 +1585,7 @@ public machine emit_write_descriptor(
     second_word_vreg: u32
 ) -> u8 {
     let keys: RdConstraintKeys = st.keys;
-    let layout: |rd|::DescriptorWriteLayout = |rd|::plan_descriptor_write(has_second_word);
+    let layout: |structural_references_and_descriptors|::DescriptorWriteLayout = |structural_references_and_descriptors|::plan_descriptor_write(has_second_word);
     let slen: u64 = st.slot_len;
     let plen: u64 = st.ptr_len;
     let outcome: u8 = match slen >= slots.length || plen >= ptrs.length || layout.byte_size > 16u64 || layout.alignment > 16u64 {
@@ -1504,7 +1609,7 @@ public machine emit_write_descriptor(
                                 st,
                                 fps,
                                 RdEmittedFootprint {
-                                    role: |rd|::MemoryAccessRoleKind::WriteStorage,
+                                    role: |structural_references_and_descriptors|::MemoryAccessRoleKind::WriteStorage,
                                     place: result_place,
                                     byte_offset: 8u32,
                                     byte_count: 8u32,
@@ -1528,7 +1633,7 @@ public machine emit_write_descriptor(
                         st,
                         fps,
                         RdEmittedFootprint {
-                            role: |rd|::MemoryAccessRoleKind::WriteStorage,
+                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::WriteStorage,
                             place: result_place,
                             byte_offset: 0u32,
                             byte_count: 8u32,
@@ -1581,7 +1686,7 @@ public machine emit_reference_establish(
     scaled_cache: @mutable [RdScaledCacheEntry],
     spec: EstablishReferenceSpec,
     indices: @[RdRuntimeIndex],
-    pointer_slots: @[|rd|::PointerChaseSlot]
+    pointer_slots: @[|structural_references_and_descriptors|::PointerChaseSlot]
 ) -> u8 {
     let plen: u64 = st.ptr_len;
     let slen: u64 = st.slot_len;
@@ -1634,27 +1739,27 @@ public machine emit_reference_establish(
                                     match sc.status != RD_OK {
                                         true -> sc.status,
                                         false -> {
-                                            let off_r: RdVregResult = match spec.byte_offset != 0u32 {
+                                            let offset_r: RdVregResult = match spec.byte_offset != 0u32 {
                                                 true -> emit_addr_off(st, insts, sc.vreg, spec.byte_offset),
                                                 false -> sc
                                             };
-                                            match off_r.status != RD_OK {
-                                                true -> off_r.status,
+                                            match offset_r.status != RD_OK {
+                                                true -> offset_r.status,
                                                 false -> {
                                                     let dyn_r: RdVregResult = match spec.has_storage_offset {
-                                                        true -> emit_bva(st, insts, off_r.vreg, spec.storage_offset_vreg),
-                                                        false -> off_r
+                                                        true -> emit_bva(st, insts, offset_r.vreg, spec.storage_offset_vreg),
+                                                        false -> offset_r
                                                     };
                                                     match dyn_r.status != RD_OK {
                                                         true -> dyn_r.status,
                                                         false -> {
-                                                            let val_r: RdVregResult = match spec.load_pointer {
+                                                            let value_r: RdVregResult = match spec.load_pointer {
                                                                 true -> {
                                                                     let f_p: u8 = push_fp(
                                                                         st,
                                                                         fps,
                                                                         RdEmittedFootprint {
-                                                                            role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                                                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                                                             place: spec.origin.place,
                                                                             byte_offset: spec.byte_offset,
                                                                             byte_count: 8u32,
@@ -1673,8 +1778,8 @@ public machine emit_reference_establish(
                                                                 },
                                                                 false -> dyn_r
                                                             };
-                                                            match val_r.status != RD_OK {
-                                                                true -> val_r.status,
+                                                            match value_r.status != RD_OK {
+                                                                true -> value_r.status,
                                                                 false -> {
                                                                     let has_codec: bool8 = spec.load_codec || spec.has_encoded_codec;
                                                                     let codec_r: RdVregResult = match spec.load_codec {
@@ -1683,7 +1788,7 @@ public machine emit_reference_establish(
                                                                                 st,
                                                                                 fps,
                                                                                 RdEmittedFootprint {
-                                                                                    role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                                                                    role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                                                                     place: spec.origin.place,
                                                                                     byte_offset: spec.byte_offset + 8u32,
                                                                                     byte_count: 8u32,
@@ -1717,7 +1822,7 @@ public machine emit_reference_establish(
                                                                                 ptrs,
                                                                                 spec.operation,
                                                                                 spec.result_place,
-                                                                                val_r.vreg,
+                                                                                value_r.vreg,
                                                                                 has_codec,
                                                                                 codec_r.vreg
                                                                             )
@@ -1766,7 +1871,7 @@ public machine emit_borrow_at(
     ptrs: @mutable [RdPlacePointer],
     spec: BorrowAtSpec
 ) -> u8 {
-    let ok: bool8 = |rd|::validate_borrow_at_operands(
+    let ok: bool8 = |structural_references_and_descriptors|::validate_borrow_at_operands(
         spec.has_element_count,
         spec.addr_is_address,
         spec.addr_is_unsigned,
@@ -1838,13 +1943,13 @@ public machine emit_establish_view_window(
             match spec.has_scalar_result || dup_p || dup_s {
                 true -> RD_ERR_INVALID,
                 false -> {
-                    let addr_r: RdVregResult = match spec.source_path_is_empty && spec.has_active_parent_view {
+                    let address_r: RdVregResult = match spec.source_path_is_empty && spec.has_active_parent_view {
                         true -> emit_bva(st, insts, spec.parent_backing_vreg, spec.parent_byte_offset_vreg),
                         false -> RdVregResult { status: RD_OK, vreg: spec.fallback_backing_vreg }
                     };
-                    match addr_r.status != RD_OK {
-                        true -> addr_r.status,
-                        false -> emit_write_descriptor(st, insts, fps, slots, ptrs, spec.operation, spec.result_place, addr_r.vreg, false, 0u32)
+                    match address_r.status != RD_OK {
+                        true -> address_r.status,
+                        false -> emit_write_descriptor(st, insts, fps, slots, ptrs, spec.operation, spec.result_place, address_r.vreg, false, 0u32)
                     }
                 }
             }
@@ -1863,47 +1968,73 @@ public data BorrowedArgumentSpec [copy] {
 }
 
 machine emit_opened_argument(
-    st: @mutable RdEmitState,
-    insts: @mutable [RdEmittedInst],
+    emission_state: @mutable RdEmitState,
+    instructions: @mutable [RdEmittedInst],
     fps: @mutable [RdEmittedFootprint],
     place: u64,
     descriptor: u32,
     offset: u32,
     indices: @[RdRuntimeIndex],
-    idx_start: u64,
-    idx_end: u64
+    index_start: u64,
+    index_end: u64
 ) -> RdVregResult {
-    let keys: RdConstraintKeys = st.keys;
+    let keys: RdConstraintKeys = emission_state.keys;
     let outcome: RdVregResult = match offset > 4294967287u32 {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
-            let f0: u8 = emit_footprint(st, fps, place, offset, 8u32, indices, idx_start, idx_end, |rd|::FootprintWriteKind::None, 0u64);
-            let backing: RdVregResult = emit_load64(st, insts, descriptor, 0u32);
-            let f1: u8 = emit_footprint(st, fps, place, offset + 8u32, 8u32, indices, idx_start, idx_end, |rd|::FootprintWriteKind::None, 0u64);
-            let codec: RdVregResult = emit_load64(st, insts, descriptor, 8u32);
-            let zero: RdVregResult = emit_mat(st, insts, 0u64);
-            let direct: RdVregResult = alloc_vreg(st);
+            let f0: u8 = emit_footprint(
+                emission_state,
+                fps,
+                place,
+                offset,
+                8u32,
+                indices,
+                index_start,
+                index_end,
+                |structural_references_and_descriptors|::FootprintWriteKind::None,
+                0u64
+            );
+            let backing: RdVregResult = emit_load64(emission_state, instructions, descriptor, 0u32);
+            let f1: u8 = emit_footprint(
+                emission_state,
+                fps,
+                place,
+                offset + 8u32,
+                8u32,
+                indices,
+                index_start,
+                index_end,
+                |structural_references_and_descriptors|::FootprintWriteKind::None,
+                0u64
+            );
+            let codec: RdVregResult = emit_load64(emission_state, instructions, descriptor, 8u32);
+            let zero: RdVregResult = emit_mat(emission_state, instructions, 0u64);
+            let direct: RdVregResult = alloc_vreg(emission_state);
             match f0 != RD_OK || backing.status != RD_OK || f1 != RD_OK || codec.status != RD_OK || zero.status != RD_OK || direct.status != RD_OK {
                 true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                 false -> {
-                    let cmp_st: u8 = push_inst(st, insts, mk_inst(RDIK_COMPARE_I64_ZERO, keys.compare_i64_zero, 0u64, 0u32, 0u8, 1u8, codec.vreg, 0u32, 0u32));
+                    let cmp_st: u8 = push_inst(
+                        emission_state,
+                        instructions,
+                        mk_inst(RDIK_COMPARE_I64_ZERO, keys.compare_i64_zero, 0u64, 0u32, 0u8, 1u8, codec.vreg, 0u32, 0u32)
+                    );
                     let mat_st: u8 = push_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         mk_inst(RDIK_MATERIALIZE_BOOL_EQ, keys.materialize_boolean, 0u64, 0u32, 0u8, 1u8, direct.vreg, 0u32, 0u32)
                     );
-                    let mask_r: RdVregResult = emit_word_bin(st, insts, RDIK_WRAPPING_SUB_I64, zero.vreg, direct.vreg);
+                    let mask_r: RdVregResult = emit_word_bin(emission_state, instructions, RDIK_WRAPPING_SUB_I64, zero.vreg, direct.vreg);
                     match cmp_st != RD_OK || mat_st != RD_OK || mask_r.status != RD_OK {
                         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                         false -> {
-                            let x0: RdVregResult = emit_word_bin(st, insts, RDIK_BITWISE_XOR_I64, descriptor, backing.vreg);
+                            let x0: RdVregResult = emit_word_bin(emission_state, instructions, RDIK_BITWISE_XOR_I64, descriptor, backing.vreg);
                             match x0.status != RD_OK {
                                 true -> x0,
                                 false -> {
-                                    let first_arg: RdVregResult = emit_word_bin(st, insts, RDIK_BITWISE_AND_I64, x0.vreg, mask_r.vreg);
+                                    let first_arg: RdVregResult = emit_word_bin(emission_state, instructions, RDIK_BITWISE_AND_I64, x0.vreg, mask_r.vreg);
                                     match first_arg.status != RD_OK {
                                         true -> first_arg,
-                                        false -> emit_word_bin(st, insts, RDIK_BITWISE_XOR_I64, descriptor, first_arg.vreg)
+                                        false -> emit_word_bin(emission_state, instructions, RDIK_BITWISE_XOR_I64, descriptor, first_arg.vreg)
                                     }
                                 }
                             }
@@ -1924,14 +2055,14 @@ public machine emit_borrowed_argument(
     scaled_cache: @mutable [RdScaledCacheEntry],
     spec: BorrowedArgumentSpec,
     indices: @[RdRuntimeIndex],
-    slots: @[|rd|::PointerChaseSlot]
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot]
 ) -> RdVregResult {
     let keys: RdConstraintKeys = st.keys;
-    let has_desc_slot: bool8 = match slots.length > 0u64 {
+    let has_descriptor_slot: bool8 = match slots.length > 0u64 {
         true -> slots[slots.length - 1u64].scalar_descriptor || spec.opened_package,
         false -> false
     };
-    let cross_end: u64 = match has_desc_slot {
+    let cross_end: u64 = match has_descriptor_slot {
         true -> slots.length - 1u64,
         false -> slots.length
     };
@@ -1952,22 +2083,22 @@ public machine emit_borrowed_argument(
     let outcome: RdVregResult = match cr.status != RD_OK {
         true -> RdVregResult { status: cr.status, vreg: 0u32 },
         false -> {
-            let desc_bad: bool8 = match has_desc_slot {
+            let descriptor_bad: bool8 = match has_descriptor_slot {
                 true -> spec.referent_offset != 0u32 || slots[cross_end].index_end != indices.length || slots[cross_end].byte_offset > 4294967295u64,
                 false -> false
             };
-            match desc_bad {
+            match descriptor_bad {
                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                 false -> {
-                    let s_start: u64 = match has_desc_slot {
+                    let s_start: u64 = match has_descriptor_slot {
                         true -> slots[cross_end].index_start,
                         false -> cr.leaf_index
                     };
-                    let s_end: u64 = match has_desc_slot {
+                    let s_end: u64 = match has_descriptor_slot {
                         true -> slots[cross_end].index_end,
                         false -> indices.length
                     };
-                    let off32: u32 = match has_desc_slot {
+                    let off32: u32 = match has_descriptor_slot {
                         true -> slots[cross_end].byte_offset as u32,
                         false -> spec.referent_offset
                     };
@@ -1975,19 +2106,19 @@ public machine emit_borrowed_argument(
                     match sc.status != RD_OK {
                         true -> sc,
                         false -> {
-                            let out: RdVregResult = match off32 == 0u32 {
+                            let output: RdVregResult = match off32 == 0u32 {
                                 true -> emit_ext_unary(st, insts, RDIK_COPY_I64, keys.copy_i64, sc.vreg),
                                 false -> emit_addr_off(st, insts, sc.vreg, off32)
                             };
-                            match out.status != RD_OK {
-                                true -> out,
+                            match output.status != RD_OK {
+                                true -> output,
                                 false -> {
                                     match !spec.opened_package {
-                                        true -> out,
+                                        true -> output,
                                         false -> {
-                                            match !has_desc_slot {
+                                            match !has_descriptor_slot {
                                                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
-                                                false -> emit_opened_argument(st, insts, fps, spec.place, out.vreg, off32, indices, s_start, s_end)
+                                                false -> emit_opened_argument(st, insts, fps, spec.place, output.vreg, off32, indices, s_start, s_end)
                                             }
                                         }
                                     }
@@ -2032,7 +2163,7 @@ public machine emit_descriptor_backing(
     scaled_cache: @mutable [RdScaledCacheEntry],
     spec: DescriptorBackingSpec,
     indices: @[RdRuntimeIndex],
-    slots: @[|rd|::PointerChaseSlot]
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot]
 ) -> RdVregResult {
     let outcome: RdVregResult = match !spec.runtime_indices_match || (spec.owned_elements_offset as u64) > 65536u64 {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
@@ -2097,7 +2228,7 @@ public machine emit_descriptor_backing(
                                     match sc.status != RD_OK {
                                         true -> sc,
                                         false -> {
-                                            let addr_w: u32 = match !spec.is_element_descriptor && (spec.is_fixed_byte_array || spec.is_owned_element_view) {
+                                            let address_w: u32 = match !spec.is_element_descriptor && (spec.is_fixed_byte_array || spec.is_owned_element_view) {
                                                 true -> 0u32,
                                                 false -> 8u32
                                             };
@@ -2107,13 +2238,13 @@ public machine emit_descriptor_backing(
                                                 off_cache,
                                                 sc.vreg,
                                                 spec.byte_offset,
-                                                addr_w,
+                                                address_w,
                                                 spec.work_is_empty
                                             );
                                             match dp.status != RD_OK || (dp.displacement as u64) > 65536u64 {
                                                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                                                 false -> {
-                                                    let plan: |rd|::DescriptorBackingPlan = |rd|::plan_descriptor_backing(
+                                                    let plan: |structural_references_and_descriptors|::DescriptorBackingPlan = |structural_references_and_descriptors|::plan_descriptor_backing(
                                                         false,
                                                         false,
                                                         spec.is_element_descriptor,
@@ -2129,10 +2260,11 @@ public machine emit_descriptor_backing(
                                                         false -> {
                                                             let eff32: u32 = plan.effective_offset as u32;
                                                             match plan.kind {
-                                                                |rd|::DescriptorBackingKind::Invalid -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
-                                                                |rd|::DescriptorBackingKind::CompletedViewFastPath ->
+                                                                |structural_references_and_descriptors|::DescriptorBackingKind::Invalid ->
+                                                                    RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
+                                                                |structural_references_and_descriptors|::DescriptorBackingKind::CompletedViewFastPath ->
                                                                     RdVregResult { status: RD_OK, vreg: spec.completed_backing_vreg },
-                                                                |rd|::DescriptorBackingKind::LoadDescriptorPointer -> {
+                                                                |structural_references_and_descriptors|::DescriptorBackingKind::LoadDescriptorPointer -> {
                                                                     let f0: u8 = emit_footprint(
                                                                         st,
                                                                         fps,
@@ -2142,14 +2274,14 @@ public machine emit_descriptor_backing(
                                                                         indices,
                                                                         cr.leaf_index,
                                                                         indices.length,
-                                                                        |rd|::FootprintWriteKind::None,
+                                                                        |structural_references_and_descriptors|::FootprintWriteKind::None,
                                                                         0u64
                                                                     );
                                                                     let f1: u8 = push_fp(
                                                                         st,
                                                                         fps,
                                                                         RdEmittedFootprint {
-                                                                            role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                                                            role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                                                             place: spec.place,
                                                                             byte_offset: spec.byte_offset,
                                                                             byte_count: 8u32,
@@ -2166,11 +2298,11 @@ public machine emit_descriptor_backing(
                                                                         false -> emit_load64(st, insts, dp.pointer_vreg, eff32)
                                                                     }
                                                                 },
-                                                                |rd|::DescriptorBackingKind::OwnedSequenceOffset ->
+                                                                |structural_references_and_descriptors|::DescriptorBackingKind::OwnedSequenceOffset ->
                                                                     emit_addr_off(st, insts, dp.pointer_vreg, eff32),
-                                                                |rd|::DescriptorBackingKind::BoundedOwnedOffset8 ->
+                                                                |structural_references_and_descriptors|::DescriptorBackingKind::BoundedOwnedOffset8 ->
                                                                     emit_addr_off(st, insts, dp.pointer_vreg, eff32),
-                                                                |rd|::DescriptorBackingKind::FixedByteArrayOffset0 ->
+                                                                |structural_references_and_descriptors|::DescriptorBackingKind::FixedByteArrayOffset0 ->
                                                                     emit_addr_off(st, insts, dp.pointer_vreg, eff32)
                                                             }
                                                         }
@@ -2199,7 +2331,7 @@ public machine emit_descriptor_view_words(
     scaled_cache: @mutable [RdScaledCacheEntry],
     spec: DescriptorBackingSpec,
     indices: @[RdRuntimeIndex],
-    slots: @[|rd|::PointerChaseSlot]
+    slots: @[|structural_references_and_descriptors|::PointerChaseSlot]
 ) -> RdPairVregResult {
     let outcome: RdPairVregResult = match !spec.runtime_indices_match || spec.byte_offset > 4294967287u32 {
         true -> RdPairVregResult {
@@ -2323,14 +2455,14 @@ public machine emit_descriptor_view_words(
                                                                 indices,
                                                                 cr.leaf_index,
                                                                 indices.length,
-                                                                |rd|::FootprintWriteKind::None,
+                                                                |structural_references_and_descriptors|::FootprintWriteKind::None,
                                                                 0u64
                                                             );
                                                             let f0: u8 = push_fp(
                                                                 st,
                                                                 fps,
                                                                 RdEmittedFootprint {
-                                                                    role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                                                    role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                                                     place: spec.place,
                                                                     byte_offset: spec.byte_offset,
                                                                     byte_count: 8u32,
@@ -2347,7 +2479,7 @@ public machine emit_descriptor_view_words(
                                                                 st,
                                                                 fps,
                                                                 RdEmittedFootprint {
-                                                                    role: |rd|::MemoryAccessRoleKind::ReadStorage,
+                                                                    role: |structural_references_and_descriptors|::MemoryAccessRoleKind::ReadStorage,
                                                                     place: spec.place,
                                                                     byte_offset: spec.byte_offset + 8u32,
                                                                     byte_count: 8u32,
@@ -2414,7 +2546,7 @@ public machine emit_mutability_upgrade(
     scaled_cache: @mutable [RdScaledCacheEntry],
     spec: MutabilityUpgradeSpec,
     indices: @[RdRuntimeIndex],
-    pointer_slots: @[|rd|::PointerChaseSlot]
+    pointer_slots: @[|structural_references_and_descriptors|::PointerChaseSlot]
 ) -> u8 {
     let valid: bool8 = !spec.has_scalar_result && spec.source_is_shared_borrow && spec.result_is_affine && !spec.has_claims_or_quals && spec.shapes_match_upgrade;
     let outcome: u8 = match !valid {

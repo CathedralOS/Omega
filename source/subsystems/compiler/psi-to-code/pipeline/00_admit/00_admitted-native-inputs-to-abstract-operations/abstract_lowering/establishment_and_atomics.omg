@@ -119,25 +119,25 @@ machine check_aliases_against_prefix(
     entry_rows: @[AccessViewInputRow],
     ests: @[AccessViewEstRow],
     matched: @[u64],
-    cur_slot: u64,
-    cur_est: AccessViewEstRow,
+    current_slot: u64,
+    current_est: AccessViewEstRow,
     scan: u64
 ) -> bool8
-    requires cur_slot < entry_rows.length && scan <= cur_slot && entry_rows.length <= matched.length
-    terminates by cur_slot - scan
+    requires current_slot < entry_rows.length && scan <= current_slot && entry_rows.length <= matched.length
+    terminates by current_slot - scan
 {
-    let outcome: bool8 = match scan < cur_slot {
+    let outcome: bool8 = match scan < current_slot {
         true -> {
-            let prev_idx: u64 = matched[scan];
-            match prev_idx < ests.length {
+            let previous_index: u64 = matched[scan];
+            match previous_index < ests.length {
                 true -> {
-                    let either_excl: bool8 = entry_rows[cur_slot].is_exclusive || entry_rows[scan].is_exclusive;
-                    match either_excl && referents_overlap(cur_est, ests[prev_idx]) {
+                    let either_excl: bool8 = entry_rows[current_slot].is_exclusive || entry_rows[scan].is_exclusive;
+                    match either_excl && referents_overlap(current_est, ests[previous_index]) {
                         true -> true,
-                        false -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
+                        false -> check_aliases_against_prefix(entry_rows, ests, matched, current_slot, current_est, scan + 1u64)
                     }
                 },
-                false -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
+                false -> check_aliases_against_prefix(entry_rows, ests, matched, current_slot, current_est, scan + 1u64)
             }
         },
         false -> false
@@ -156,10 +156,10 @@ machine check_complete_and_aliasing_loop(
 {
     let outcome: u32 = match slot < entry_rows.length {
         true -> {
-            let est_idx: u64 = matched[slot];
-            match est_idx < ests.length {
+            let est_index: u64 = matched[slot];
+            match est_index < ests.length {
                 true -> {
-                    match check_aliases_against_prefix(entry_rows, ests, matched, slot, ests[est_idx], 0u64) {
+                    match check_aliases_against_prefix(entry_rows, ests, matched, slot, ests[est_index], 0u64) {
                         true -> EST_ALIASING,
                         false -> check_complete_and_aliasing_loop(entry_rows, ests, matched, slot + 1u64)
                     }
@@ -267,7 +267,7 @@ machine dedup_and_check_unknown_loop(
     index: u64,
     unique_count: u64,
     first_kind: u8,
-    first_op: u32
+    first_operation: u32
 ) -> ResidencyEdgeSummary
     requires index <= facts.length && unique_count <= index
     terminates by facts.length - index
@@ -283,11 +283,11 @@ machine dedup_and_check_unknown_loop(
                     },
                 false -> {
                     match fact_seen_earlier(facts, field_value, index, 0u64) {
-                        true -> dedup_and_check_unknown_loop(facts, index + 1u64, unique_count, first_kind, first_op),
+                        true -> dedup_and_check_unknown_loop(facts, index + 1u64, unique_count, first_kind, first_operation),
                         false -> {
                             match unique_count == 0u64 {
                                 true -> dedup_and_check_unknown_loop(facts, index + 1u64, 1u64, field_value.kind, field_value.op_id),
-                                false -> dedup_and_check_unknown_loop(facts, index + 1u64, unique_count + 1u64, first_kind, first_op)
+                                false -> dedup_and_check_unknown_loop(facts, index + 1u64, unique_count + 1u64, first_kind, first_operation)
                             }
                         }
                     }
@@ -324,7 +324,11 @@ machine dedup_and_check_unknown_loop(
                                         single_op_id: 0u32,
                                         source_count: 0u64
                                     },
-                                false -> ResidencyEdgeSummary { edge_kind: ek, single_op_id: first_op, source_count: 1u64 }
+                                false -> ResidencyEdgeSummary {
+                                        edge_kind: ek,
+                                        single_op_id: first_operation,
+                                        source_count: 1u64
+                                    }
                             }
                         },
                         false -> ResidencyEdgeSummary {

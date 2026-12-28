@@ -43,19 +43,19 @@ machine remap_span_loop(
             match (entry.old_start <= entry.old_end) {
                 false -> RemapResult { ok: false, span: span },
                 true -> {
-                    let old_len: u64 = entry.old_end - entry.old_start;
+                    let old_length: u64 = entry.old_end - entry.old_start;
                     match (entry.old_end <= span.start) {
                         true -> {
-                            match (entry.new_len >= old_len) {
+                            match (entry.new_len >= old_length) {
                                 true -> {
-                                    let add: u64 = entry.new_len - old_len;
+                                    let add: u64 = entry.new_len - old_length;
                                     match (cur_start <= 1000000000u64 && cur_end <= 1000000000u64 && add <= 1000000000u64) {
                                         false -> RemapResult { ok: false, span: span },
                                         true -> remap_span_loop(span, edits, index + 1u64, cur_start + add, cur_end + add)
                                     }
                                 },
                                 false -> {
-                                    let sub: u64 = old_len - entry.new_len;
+                                    let sub: u64 = old_length - entry.new_len;
                                     match (cur_start >= sub && cur_end >= sub) {
                                         false -> RemapResult { ok: false, span: span },
                                         true -> remap_span_loop(span, edits, index + 1u64, cur_start - sub, cur_end - sub)
@@ -158,13 +158,13 @@ machine sym_lower_bound_slice(
     let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
-            let span_m1: u64 = span - 1u64;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < end_bound - lo {
+            match half <= span_minus_one && half < end_bound - lo {
                 true -> {
-                    let mid: u64 = lo + half;
-                    match sym_lt(xs[mid], key) {
-                        true -> sym_lower_bound_slice(xs, end_bound, mid + 1u64, span_m1 - half, key),
+                    let midpoint: u64 = lo + half;
+                    match sym_lt(xs[midpoint], key) {
+                        true -> sym_lower_bound_slice(xs, end_bound, midpoint + 1u64, span_minus_one - half, key),
                         false -> sym_lower_bound_slice(xs, end_bound, lo, half, key)
                     }
                 },
@@ -187,9 +187,9 @@ machine sym_shift_right_slice(
     match current > position {
         false -> {},
         true -> {
-            let prev: u64 = current - 1u64;
-            items[current] = items[prev];
-            sym_shift_right_slice(items, position, prev)
+            let previous: u64 = current - 1u64;
+            items[current] = items[previous];
+            sym_shift_right_slice(items, position, previous)
         }
     };
 }
@@ -231,11 +231,11 @@ public machine symbol_key_set_insert_slice(
                         true -> SymbolKeySetInsertResult { ok: true, new_len: byte_length },
                         false -> {
                             let position: u64 = sym_lower_bound_slice(@items[..], byte_length, 0u64, byte_length, key);
-                            let dup: bool8 = match position < byte_length {
+                            let duplicate: bool8 = match position < byte_length {
                                 true -> sym_eq(items[position], key),
                                 false -> false
                             };
-                            match dup {
+                            match duplicate {
                                 true -> SymbolKeySetInsertResult { ok: true, new_len: byte_length },
                                 false ->
                                     match byte_length < items.length && position <= byte_length {
@@ -325,12 +325,12 @@ machine join_callee_into_caller(
             let source: MachineEffectNode = nodes[callee];
             let new_div: bool8 = destination.may_diverge || source.may_diverge;
             let new_sus: bool8 = destination.may_suspend || source.may_suspend;
-            let new_blk: bool8 = destination.may_block || source.may_block;
+            let new_block: bool8 = destination.may_block || source.may_block;
             let new_all_c: bool8 = destination.all_crashes || source.all_crashes;
             let new_cmask: u64 = destination.crash_mask | source.crash_mask;
             let new_all_i: bool8 = destination.all_invokes || source.all_invokes;
             let new_smask: u64 = destination.service_mask | source.service_mask;
-            let changed: bool8 = (new_div != destination.may_diverge) || (new_sus != destination.may_suspend) || (new_blk != destination.may_block)
+            let changed: bool8 = (new_div != destination.may_diverge) || (new_sus != destination.may_suspend) || (new_block != destination.may_block)
                 || (new_all_c != destination.all_crashes) || (new_cmask != destination.crash_mask) || (new_all_i != destination.all_invokes) || (new_smask != destination.service_mask);
             match changed {
                 false -> false,
@@ -339,7 +339,7 @@ machine join_callee_into_caller(
                         rewritable: true,
                         may_diverge: new_div,
                         may_suspend: new_sus,
-                        may_block: new_blk,
+                        may_block: new_block,
                         all_crashes: new_all_c,
                         crash_mask: new_cmask,
                         all_invokes: new_all_i,
@@ -586,7 +586,7 @@ machine rw_propagate_rev_bucket(
         false -> wl_len,
         true -> {
             let caller: u64 = rev_callers[cursor];
-            let next_wl_len: u64 = match caller < nodes.length {
+            let next_wl_length: u64 = match caller < nodes.length {
                 false -> wl_len,
                 true ->
                     match join_callee_into_caller(nodes, caller, callee) {
@@ -602,7 +602,7 @@ machine rw_propagate_rev_bucket(
                             }
                     }
             };
-            rw_propagate_rev_bucket(nodes, rev_callers, worklist, in_queue, callee, cursor + 1u64, end_pos, next_wl_len)
+            rw_propagate_rev_bucket(nodes, rev_callers, worklist, in_queue, callee, cursor + 1u64, end_pos, next_wl_length)
         }
     };
     outcome
@@ -628,19 +628,19 @@ machine rw_drain_worklist(
             match budget == 0u64 {
                 true -> EffectFixpointWorklistResult { ok: true, converged: false },
                 false -> {
-                    let top_idx: u64 = wl_len - 1u64;
-                    let callee: u64 = worklist[top_idx];
+                    let top_index: u64 = wl_len - 1u64;
+                    let callee: u64 = worklist[top_index];
                     match callee < nodes.length {
-                        false -> rw_drain_worklist(nodes, rev_offsets, rev_callers, worklist, in_queue, top_idx, budget - 1u64),
+                        false -> rw_drain_worklist(nodes, rev_offsets, rev_callers, worklist, in_queue, top_index, budget - 1u64),
                         true -> {
                             in_queue[callee] = false;
-                            let start_pos: u64 = rev_offsets[callee];
-                            let end_pos: u64 = rev_offsets[callee + 1u64];
-                            let next_wl_len: u64 = match start_pos <= end_pos && end_pos <= rev_callers.length {
-                                true -> rw_propagate_rev_bucket(nodes, rev_callers, worklist, in_queue, callee, start_pos, end_pos, top_idx),
-                                false -> top_idx
+                            let start_position: u64 = rev_offsets[callee];
+                            let end_position: u64 = rev_offsets[callee + 1u64];
+                            let next_wl_length: u64 = match start_position <= end_position && end_position <= rev_callers.length {
+                                true -> rw_propagate_rev_bucket(nodes, rev_callers, worklist, in_queue, callee, start_position, end_position, top_index),
+                                false -> top_index
                             };
-                            rw_drain_worklist(nodes, rev_offsets, rev_callers, worklist, in_queue, next_wl_len, budget - 1u64)
+                            rw_drain_worklist(nodes, rev_offsets, rev_callers, worklist, in_queue, next_wl_length, budget - 1u64)
                         }
                     }
                 }

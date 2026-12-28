@@ -381,17 +381,17 @@ public machine has_exclusive_structural_parameter(
 
     machine any_exclusive(
         params: @[StructuralParamDesc],
-        param_index: u64
+        parameter_index: u64
     ) -> bool8
-        requires param_index <= params.length
-        terminates by params.length - param_index
+        requires parameter_index <= params.length
+        terminates by params.length - parameter_index
     {
-        let outcome: bool8 = match param_index < params.length {
+        let outcome: bool8 = match parameter_index < params.length {
             false -> false,
             true ->
-                match structural_param_is_exclusive(params[param_index]) {
+                match structural_param_is_exclusive(params[parameter_index]) {
                     true -> true,
-                    false -> any_exclusive(params, param_index + 1u64)
+                    false -> any_exclusive(params, parameter_index + 1u64)
                 }
         };
         outcome
@@ -479,23 +479,23 @@ public machine proves_stage03_disjointness(
     machine dst_param_is_exclusive(
         params: @[StructuralParamDesc],
         target_place: u32,
-        param_index: u64,
+        parameter_index: u64,
         found_any: bool8,
         matched_exclusive: bool8
     ) -> bool8
-        requires param_index <= params.length
-        terminates by params.length - param_index
+        requires parameter_index <= params.length
+        terminates by params.length - parameter_index
     {
-        let outcome: bool8 = match param_index < params.length {
+        let outcome: bool8 = match parameter_index < params.length {
             false -> found_any && matched_exclusive,
             true -> {
-                let param: StructuralParamDesc = params[param_index];
-                match param.place_id == target_place {
-                    false -> dst_param_is_exclusive(params, target_place, param_index + 1u64, found_any, matched_exclusive),
+                let parameter: StructuralParamDesc = params[parameter_index];
+                match parameter.place_id == target_place {
+                    false -> dst_param_is_exclusive(params, target_place, parameter_index + 1u64, found_any, matched_exclusive),
                     true ->
                         match found_any {
                             true -> false,
-                            false -> dst_param_is_exclusive(params, target_place, param_index + 1u64, true, structural_param_is_exclusive(param))
+                            false -> dst_param_is_exclusive(params, target_place, parameter_index + 1u64, true, structural_param_is_exclusive(parameter))
                         }
                 }
             }
@@ -506,17 +506,17 @@ public machine proves_stage03_disjointness(
     machine is_declared_param(
         params: @[StructuralParamDesc],
         target_place: u32,
-        param_index: u64
+        parameter_index: u64
     ) -> bool8
-        requires param_index <= params.length
-        terminates by params.length - param_index
+        requires parameter_index <= params.length
+        terminates by params.length - parameter_index
     {
-        let outcome: bool8 = match param_index < params.length {
+        let outcome: bool8 = match parameter_index < params.length {
             false -> false,
             true ->
-                match params[param_index].place_id == target_place {
+                match params[parameter_index].place_id == target_place {
                     true -> true,
-                    false -> is_declared_param(params, target_place, param_index + 1u64)
+                    false -> is_declared_param(params, target_place, parameter_index + 1u64)
                 }
         };
         outcome
@@ -526,18 +526,18 @@ public machine proves_stage03_disjointness(
         params: @[StructuralParamDesc],
         locals: @[u32],
         sources: @[u32],
-        src_index: u64
+        source_index: u64
     ) -> bool8
-        requires src_index <= sources.length
-        terminates by sources.length - src_index
+        requires source_index <= sources.length
+        terminates by sources.length - source_index
     {
-        let outcome: bool8 = match src_index < sources.length {
+        let outcome: bool8 = match source_index < sources.length {
             false -> true,
             true -> {
-                let src_place: u32 = sources[src_index];
-                match is_declared_param(params, src_place, 0u64) || contains_u32(locals, src_place, 0u64) {
+                let source_place: u32 = sources[source_index];
+                match is_declared_param(params, source_place, 0u64) || contains_u32(locals, source_place, 0u64) {
                     false -> false,
-                    true -> all_sources_declared(params, locals, sources, src_index + 1u64)
+                    true -> all_sources_declared(params, locals, sources, source_index + 1u64)
                 }
             }
         };
@@ -666,29 +666,29 @@ public machine trace_linear_loop_chain_slice(
         blocks: @[CfgBlockSummary],
         preds: @[BlockPredEntry],
         header: u64,
-        cur_block: u64,
-        prev_block: u64,
+        current_block: u64,
+        previous_block: u64,
         chain: @mutable [u64],
         count: u64
     ) -> LoopChainResult
         requires count <= chain.length
         terminates by chain.length - count
     {
-        let outcome: LoopChainResult = match cur_block == header {
+        let outcome: LoopChainResult = match current_block == header {
             true -> LoopChainResult { ok: count > 0u64, block_count: count },
             false -> {
-                match count < chain.length && cur_block < blocks.length && cur_block < preds.length {
+                match count < chain.length && current_block < blocks.length && current_block < preds.length {
                     false -> LoopChainResult { ok: false, block_count: 0u64 },
                     true -> {
-                        let pred: BlockPredEntry = preds[cur_block];
-                        let block: CfgBlockSummary = blocks[cur_block];
-                        let valid_step: bool8 = !chain_contains(@chain[..], count, cur_block, 0u64) && pred.state == PRED_SINGLE && pred.pred_block == prev_block
+                        let predecessor: BlockPredEntry = preds[current_block];
+                        let block: CfgBlockSummary = blocks[current_block];
+                        let valid_step: bool8 = !chain_contains(@chain[..], count, current_block, 0u64) && predecessor.state == PRED_SINGLE && predecessor.pred_block == previous_block
                             && block.term_kind == TERM_JUMP;
                         match valid_step {
                             false -> LoopChainResult { ok: false, block_count: 0u64 },
                             true -> {
-                                chain[count] = cur_block;
-                                walk(blocks, preds, header, block.succ0, cur_block, chain, count + 1u64)
+                                chain[count] = current_block;
+                                walk(blocks, preds, header, block.succ0, current_block, chain, count + 1u64)
                             }
                         }
                     }
@@ -1248,37 +1248,37 @@ public machine small_open_map_insert_slices(
 ) -> bool8
     reaches none
 {
-    let cur_count: u64 = header.entry_count;
-    let cur_use_slots: bool8 = header.use_slots;
-    let outcome: bool8 = match cur_count > entries.length || (cur_use_slots && slots.length == 0u64) {
+    let current_count: u64 = header.entry_count;
+    let current_use_slots: bool8 = header.use_slots;
+    let outcome: bool8 = match current_count > entries.length || (current_use_slots && slots.length == 0u64) {
         true -> false,
         false -> {
             let existing_index: u64 = small_open_map_find_entry_slices(
-                SmallOpenMapHeader { entry_count: cur_count, use_slots: cur_use_slots },
+                SmallOpenMapHeader { entry_count: current_count, use_slots: current_use_slots },
                 @entries[..],
                 @slots[..],
                 key
             );
-            match existing_index != SMALL_OPEN_MAP_ABSENT && existing_index < cur_count {
+            match existing_index != SMALL_OPEN_MAP_ABSENT && existing_index < current_count {
                 true -> {
                     entries[existing_index].value = value;
                     true
                 },
                 false ->
-                    match cur_count >= entries.length || cur_count >= SMALL_OPEN_MAP_ABSENT {
+                    match current_count >= entries.length || current_count >= SMALL_OPEN_MAP_ABSENT {
                         true -> false,
                         false -> {
-                            let next_count: u64 = cur_count + 1u64;
-                            match cur_use_slots {
+                            let next_count: u64 = current_count + 1u64;
+                            match current_use_slots {
                                 true ->
                                     match slots.length < next_count {
                                         true -> false,
                                         false -> {
                                             let start_slot: u64 = small_open_map_hash(key) % slots.length;
-                                            match small_open_map_place_slot_slice(slots, cur_count, start_slot, slots.length) {
+                                            match small_open_map_place_slot_slice(slots, current_count, start_slot, slots.length) {
                                                 false -> false,
                                                 true -> {
-                                                    entries[cur_count] = SmallMapEntry { key: key, value: value };
+                                                    entries[current_count] = SmallMapEntry { key: key, value: value };
                                                     header.entry_count = next_count;
                                                     true
                                                 }
@@ -1288,7 +1288,7 @@ public machine small_open_map_insert_slices(
                                 false ->
                                     match next_count > SMALL_OPEN_MAP_INLINE_LIMIT {
                                         false -> {
-                                            entries[cur_count] = SmallMapEntry { key: key, value: value };
+                                            entries[current_count] = SmallMapEntry { key: key, value: value };
                                             header.entry_count = next_count;
                                             true
                                         },
@@ -1296,7 +1296,7 @@ public machine small_open_map_insert_slices(
                                             match slots.length < next_count {
                                                 true -> false,
                                                 false -> {
-                                                    entries[cur_count] = SmallMapEntry { key: key, value: value };
+                                                    entries[current_count] = SmallMapEntry { key: key, value: value };
                                                     small_open_map_clear_slots_slice(slots, 0u64);
                                                     match small_open_map_rehash_slice(@entries[..], slots, 0u64, next_count) {
                                                         false -> false,

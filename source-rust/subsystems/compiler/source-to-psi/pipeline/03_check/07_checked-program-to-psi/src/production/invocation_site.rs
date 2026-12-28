@@ -368,7 +368,7 @@ mod tests {
         let call_site = Some((caller_id, InvocationSite::Operation(op_id)));
 
         // Fail closed with SourceFreeInvocationSiteContext.
-        let err = check_invocation_with_context(
+        let error = check_invocation_with_context(
             &SourceFreeInvocationSiteContext,
             &module,
             true,
@@ -376,7 +376,7 @@ mod tests {
             call_site,
         )
         .unwrap_err();
-        assert!(err.contains("source-free"));
+        assert!(error.contains("source-free"));
 
         // Succeed with StaticInvocationSiteContext (zero FrozenTypedTrees).
         let summary = InvocationSiteSourceSummary {
@@ -448,22 +448,22 @@ mod tests {
             call_is_resolved: false,
             ..valid_context.clone()
         };
-        let err = unresolved_context
+        let error = unresolved_context
             .summarize_invocation(caller_symbol, true)
             .unwrap_err();
-        assert!(err.contains("resolved call target"));
+        assert!(error.contains("resolved call target"));
 
         // Negative twin 2: mismatched caller symbol fails closed.
-        let err = valid_context
+        let error = valid_context
             .summarize_invocation(test_handle(99), true)
             .unwrap_err();
-        assert!(err.contains("custody"));
+        assert!(error.contains("custody"));
 
         // Negative twin 3: emitted summary when no emitted invocation exists fails closed.
-        let err = valid_context
+        let error = valid_context
             .summarize_invocation(caller_symbol, false)
             .unwrap_err();
-        assert!(err.contains("emitted call association"));
+        assert!(error.contains("emitted call association"));
 
         // Negative twin 4: non-unique caller state or mismatched return call fails closed.
         let bad_state = SideTableInvocationSiteContext {

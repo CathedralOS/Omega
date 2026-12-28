@@ -500,9 +500,9 @@ pub(super) fn instances(
 ) -> Result<Option<Vec<TermHandle>>, SearchError> {
     let mut domains = Vec::new();
     for &proof in citations {
-        let ty = infer_type(arena, context, proof, conversion)?;
-        let ty = weak_head_normalize(arena, context.signature(), ty, conversion)?;
-        if let Term::Pi { domain, .. } = arena.get(ty) {
+        let value_type = infer_type(arena, context, proof, conversion)?;
+        let value_type = weak_head_normalize(arena, context.signature(), value_type, conversion)?;
+        if let Term::Pi { domain, .. } = arena.get(value_type) {
             domains.push((proof, domain));
         }
     }
@@ -529,20 +529,20 @@ pub(super) fn instances(
         {
             continue;
         }
-        let Ok(ty) = infer_type(arena, context, term, conversion) else {
+        let Ok(value_type) = infer_type(arena, context, term, conversion) else {
             continue;
         };
-        let ty = weak_head_normalize(arena, context.signature(), ty, conversion)?;
-        values.push((term, ty));
+        let value_type = weak_head_normalize(arena, context.signature(), value_type, conversion)?;
+        values.push((term, value_type));
     }
     let mut out = citations.to_vec();
     let mut applied = 0;
     while let Some((proof, domain)) = domains.pop() {
-        for &(value, ty) in &values {
+        for &(value, value_type) in &values {
             if applied >= INSTANCES {
                 break;
             }
-            if !arena.structurally_equal(ty, domain) {
+            if !arena.structurally_equal(value_type, domain) {
                 continue;
             }
             applied += 1;
@@ -550,9 +550,10 @@ pub(super) fn instances(
                 function: proof,
                 argument: value,
             });
-            let ty = infer_type(arena, context, instance, conversion)?;
-            let ty = weak_head_normalize(arena, context.signature(), ty, conversion)?;
-            if let Term::Pi { domain, .. } = arena.get(ty) {
+            let value_type = infer_type(arena, context, instance, conversion)?;
+            let value_type =
+                weak_head_normalize(arena, context.signature(), value_type, conversion)?;
+            if let Term::Pi { domain, .. } = arena.get(value_type) {
                 domains.push((instance, domain));
             } else {
                 out.push(instance);

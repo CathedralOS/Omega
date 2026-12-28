@@ -8,12 +8,12 @@ use {psi_tokens}/punctuation.omg as punct;
 use {psi_tokens}/token_stream.omg as text;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/requirements.omg;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_machines_and_math_bindings}/clauses/clauses.omg;
-use {syntax_trees_text}/names/machine_declarations.omg as decl;
+use {syntax_trees_text}/names/machine_declarations.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
@@ -23,7 +23,7 @@ const COLON: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
 const EQUAL: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
 
 public data Result [copy] {
-    case Parsed(declaration: |decl|::ConformanceItem, rest: |input|::ParserCursor);
+    case Parsed(declaration: |machine_declarations|::ConformanceItem, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
 }
@@ -63,7 +63,7 @@ machine close_uses(
 {
     let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
     let extent: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
-    |qualifiers|::close_declaration(pending, tables, first, extent, extent, |spans|::SyntaxSpan { .. }, |ids|::ident_missing())
+    |qualifiers|::close_declaration(pending, tables, first, extent, extent, |spans|::SyntaxSpan { .. }, |identifiers|::ident_missing())
 }
 
 public machine parse(
@@ -72,15 +72,15 @@ public machine parse(
     cursor: |input|::ParserCursor,
     visible: bool8,
     generation: u32,
-    names: @mutable [|ids|::Identifier],
+    names: @mutable [|identifiers|::Identifier],
     used: @mutable u32,
-    contracts: @mutable |decl|::ClausePage,
-    parameters: @mutable |decl|::ParameterPage,
+    contracts: @mutable |machine_declarations|::ClausePage,
+    parameters: @mutable |machine_declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
     seq_stack: @mutable |body|::SequenceStack,
     mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
-    page: @mutable |decl|::ConformancePage
+    page: @mutable |machine_declarations|::ConformancePage
 ) -> Result
     crashes? Trap
 {
@@ -119,7 +119,7 @@ machine header(
     visible: bool8,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    stack: @mutable |refs|::Stack,
+    stack: @mutable |references|::Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
     crashes? Trap
@@ -143,18 +143,18 @@ machine header(
                             },
                         _ -> {
                             let head: |input|::ParserCursor = |input|::cursor_advance(stream, after_header);
-                            match |refs|::parse_type_reference_handle_with_stack(
+                            match |references|::parse_type_reference_handle_with_stack(
                                     source,
                                     stream,
                                     head,
                                     generation,
-                                    |refs|::TypePosition::TraitApplication,
+                                    |references|::TypePosition::TraitApplication,
                                     tables,
                                     stack
                                 ) {
-                                |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
-                                |refs|::TypeResult::Incomplete -> Result::Incomplete,
-                                |refs|::TypeResult::Parsed { handle, rest as opening } -> {
+                                |references|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                                |references|::TypeResult::Incomplete -> Result::Incomplete,
+                                |references|::TypeResult::Parsed { handle, rest as opening } -> {
                                     match |requirements|::parse_machine_parameter_contracts(source, stream, opening, generation) {
                                         |requirements|::Result::Identifier { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
                                         |requirements|::Result::Refused { issue, site } ->
@@ -167,7 +167,7 @@ machine header(
                                                     },
                                                 !close_uses(stream, cursor, opening, first, tables, pending) -> Result::Incomplete,
                                                 _ -> {
-                                                    let item: |decl|::ConformanceItem = |decl|::ConformanceItem {
+                                                    let item: |machine_declarations|::ConformanceItem = |machine_declarations|::ConformanceItem {
                                                         alias: member,
                                                         is_public: visible,
                                                         generics: binders,
@@ -193,7 +193,7 @@ machine header(
 }
 
 data MemberResult [copy] {
-    case Parsed(member: |decl|::ConformanceMember, rest: |input|::ParserCursor);
+    case Parsed(member: |machine_declarations|::ConformanceMember, rest: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
 }
@@ -203,16 +203,16 @@ machine members(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    names: @mutable [|ids|::Identifier],
+    names: @mutable [|identifiers|::Identifier],
     used: @mutable u32,
-    contracts: @mutable |decl|::ClausePage,
-    parameters: @mutable |decl|::ParameterPage,
+    contracts: @mutable |machine_declarations|::ClausePage,
+    parameters: @mutable |machine_declarations|::ParameterPage,
     tables: @mutable |trees|::SyntaxTreeTables,
     seq_stack: @mutable |body|::SequenceStack,
     mitem_stack: @mutable |machine_items|::Stack,
     pending: @mutable |qualifiers|::Pending,
-    page: @mutable |decl|::ConformancePage,
-    item: |decl|::ConformanceItem,
+    page: @mutable |machine_declarations|::ConformancePage,
+    item: |machine_declarations|::ConformanceItem,
     base: u32,
     index: u32
 ) -> Result
@@ -222,7 +222,7 @@ machine members(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let outcome: Result = match {
         code == |input|::PUNCT_RIGHT_BRACE -> {
-            mutable complete: |decl|::ConformanceItem = item;
+            mutable complete: |machine_declarations|::ConformanceItem = item;
             match index > base {
                 true -> {
                     complete.members = |spans|::PageHandleSpan {
@@ -261,7 +261,7 @@ machine members(
                         visible,
                         boundary,
                         assembly_body,
-                        |ids|::ident_missing(),
+                        |identifiers|::ident_missing(),
                         generation,
                         names,
                         first,
@@ -280,7 +280,7 @@ machine members(
                 MemberResult::Incomplete -> Result::Incomplete,
                 MemberResult::Refused { error } -> Result::Refused { error: error },
                 MemberResult::Parsed { member, rest } -> {
-                    |decl|::conf_items_set(page, index as u64, member);
+                    |machine_declarations|::conf_items_set(page, index as u64, member);
                     members(
                         source,
                         stream,
@@ -312,7 +312,7 @@ machine inline_machine(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     parsed: |machine_items|::Result,
-    names: @[|ids|::Identifier],
+    names: @[|identifiers|::Identifier],
     used: @mutable u32
 ) -> MemberResult {
     let outcome: MemberResult = match parsed {
@@ -337,7 +337,7 @@ machine inline_machine(
                 _ -> {
                     $used = next_member;
                     MemberResult::Parsed {
-                        member: |decl|::ConformanceMember::Machine { declaration: declaration, entry: names[slot - 1] },
+                        member: |machine_declarations|::ConformanceMember::Machine { declaration: declaration, entry: names[slot - 1] },
                         rest: rest
                     }
                 }
@@ -395,8 +395,8 @@ machine selection_target(
     tables: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |qualifiers|::Pending,
     first: |qualifiers|::Start,
-    owner: |ids|::Identifier,
-    requirement: |ids|::Identifier,
+    owner: |identifiers|::Identifier,
+    requirement: |identifiers|::Identifier,
     equal: |input|::ParserCursor
 ) -> MemberResult
     crashes? Trap
@@ -417,7 +417,7 @@ machine selection_target(
                         !close_uses(stream, cursor, rest, first, tables, pending) -> MemberResult::Incomplete,
                         _ ->
                             MemberResult::Parsed {
-                                member: |decl|::ConformanceMember::Selection {
+                                member: |machine_declarations|::ConformanceMember::Selection {
                                     declaring_trait: owner,
                                     requirement: requirement,
                                     target: target

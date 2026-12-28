@@ -2,7 +2,7 @@
 // and register-bank residency.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/residency_verifier.rs` 1:1.
 
-use admission.omg as adm;
+use admission.omg;
 use vector_ssa.omg as vssa;
 
 public data LocalStorageSlotId [copy] {
@@ -161,14 +161,14 @@ public machine slot_reason_matches_id(
     }
 
     machine boundary_reason_matches(
-        id_op: u64,
+        id_operation: u64,
         reason: StackSlotReason
     ) -> bool8
         reaches none
     {
         transition reason {
-            StackSlotReason::BoundaryStaging { operation } -> id_op == operation,
-            StackSlotReason::NonInlinedAbiCall { operation } -> id_op == operation,
+            StackSlotReason::BoundaryStaging { operation } -> id_operation == operation,
+            StackSlotReason::NonInlinedAbiCall { operation } -> id_operation == operation,
             StackSlotReason::EscapedAddress { place as _ } -> false,
             StackSlotReason::NonRegisterAggregate { place as _ } -> false,
             StackSlotReason::StructuralParameterHome { place as _ } -> false,
@@ -221,13 +221,13 @@ public machine verify_stage01_register_residency(
     let outcome: ResidencyError = match !all_constraints_resolved {
         true -> ResidencyError::MissingInstructionConstraint,
         false -> {
-            let fact_err: ResidencyError = check_facts(place_facts, fact_count, decisions, decision_count, 0u64);
-            match err_is_ok(fact_err) {
-                false -> fact_err,
+            let fact_error: ResidencyError = check_facts(place_facts, fact_count, decisions, decision_count, 0u64);
+            match err_is_ok(fact_error) {
+                false -> fact_error,
                 true -> {
-                    let slot_err: ResidencyError = check_slots(slots, slot_count, place_facts, fact_count, decisions, decision_count, 0u64);
-                    match err_is_ok(slot_err) {
-                        false -> slot_err,
+                    let slot_error: ResidencyError = check_slots(slots, slot_count, place_facts, fact_count, decisions, decision_count, 0u64);
+                    match err_is_ok(slot_error) {
+                        false -> slot_error,
                         true -> check_operands(operands, operand_count, vregs, vreg_count, 0u64)
                     }
                 }
@@ -269,8 +269,8 @@ public machine verify_stage01_register_residency(
             false -> false,
             true ->
                 match decisions[idx].decision {
-                    |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> true,
-                    |adm|::VectorResidencyDecision::MemoryRequired { reason as _ } -> false
+                    |admission|::VectorResidencyDecision::RegisterSsa { spec as _ } -> true,
+                    |admission|::VectorResidencyDecision::MemoryRequired { reason as _ } -> false
                 }
         };
         outcome
@@ -289,8 +289,8 @@ public machine verify_stage01_register_residency(
             false -> false,
             true ->
                 match decisions[idx].decision {
-                    |adm|::VectorResidencyDecision::MemoryRequired { reason as _ } -> true,
-                    |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false
+                    |admission|::VectorResidencyDecision::MemoryRequired { reason as _ } -> true,
+                    |admission|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false
                 }
         };
         outcome
@@ -319,22 +319,22 @@ public machine verify_stage01_register_residency(
     }
 
     machine find_vreg(
-        vregs: @[VregClassRow],
-        vreg_count: u64,
+        virtual_registers: @[VregClassRow],
+        virtual_register_count: u64,
         register_id: u32,
         index: u64
     ) -> u64
-        requires vreg_count <= vregs.length && index <= vreg_count
-        ensures result <= vreg_count
+        requires virtual_register_count <= virtual_registers.length && index <= virtual_register_count
+        ensures result <= virtual_register_count
         reaches none
-        terminates by vreg_count - index
+        terminates by virtual_register_count - index
     {
-        let outcome: u64 = match index < vreg_count {
-            false -> vreg_count,
+        let outcome: u64 = match index < virtual_register_count {
+            false -> virtual_register_count,
             true ->
-                match vregs[index].register_id == register_id {
+                match virtual_registers[index].register_id == register_id {
                     true -> index,
-                    false -> find_vreg(vregs, vreg_count, register_id, index + 1u64)
+                    false -> find_vreg(virtual_registers, virtual_register_count, register_id, index + 1u64)
                 }
         };
         outcome
@@ -385,9 +385,9 @@ public machine verify_stage01_register_residency(
                 match slot_reason_matches_id(slot) {
                     false -> ResidencyError::SlotReasonMismatch,
                     true -> {
-                        let slot_err: ResidencyError = check_slot_reason(slot.reason, place_facts, fact_count, decisions, decision_count);
-                        match err_is_ok(slot_err) {
-                            false -> slot_err,
+                        let slot_error: ResidencyError = check_slot_reason(slot.reason, place_facts, fact_count, decisions, decision_count);
+                        match err_is_ok(slot_error) {
+                            false -> slot_error,
                             true -> check_slots(slots, slot_count, place_facts, fact_count, decisions, decision_count, index + 1u64)
                         }
                     }
@@ -412,11 +412,11 @@ public machine verify_stage01_register_residency(
                 match is_register_ssa(decisions, decision_count, place) {
                     true -> ResidencyError::RegisterSsaVectorStackSlot,
                     false -> {
-                        let fact_idx: u64 = find_fact(place_facts, fact_count, place, 0u64);
-                        match fact_idx < fact_count {
+                        let fact_index: u64 = find_fact(place_facts, fact_count, place, 0u64);
+                        match fact_index < fact_count {
                             false -> ResidencyError::Ok,
                             true -> {
-                                let fact: |vssa|::PlaceFactRow = place_facts[fact_idx];
+                                let fact: |vssa|::PlaceFactRow = place_facts[fact_index];
                                 match !fact.escapes_address && fact.is_float {
                                     true -> ResidencyError::NonEscapingFloatStackSlot,
                                     false ->
@@ -448,28 +448,28 @@ public machine verify_stage01_register_residency(
     machine check_operands(
         operands: @[OperandCheckRow],
         operand_count: u64,
-        vregs: @[VregClassRow],
-        vreg_count: u64,
+        virtual_registers: @[VregClassRow],
+        virtual_register_count: u64,
         index: u64
     ) -> ResidencyError
-        requires operand_count <= operands.length && vreg_count <= vregs.length && index <= operand_count
+        requires operand_count <= operands.length && virtual_register_count <= virtual_registers.length && index <= operand_count
         reaches none
         terminates by operand_count - index
     {
         let outcome: ResidencyError = match index < operand_count {
             false -> ResidencyError::Ok,
             true -> {
-                let op: OperandCheckRow = operands[index];
-                let vreg_idx: u64 = find_vreg(vregs, vreg_count, op.vreg_id, 0u64);
-                match vreg_idx < vreg_count {
+                let operand: OperandCheckRow = operands[index];
+                let virtual_register_index: u64 = find_vreg(virtual_registers, virtual_register_count, operand.vreg_id, 0u64);
+                match virtual_register_index < virtual_register_count {
                     false -> ResidencyError::MissingVirtualRegister,
                     true ->
-                        match vregs[vreg_idx].reg_class == op.operand_class {
+                        match virtual_registers[virtual_register_index].reg_class == operand.operand_class {
                             false -> ResidencyError::VirtualRegisterClassMismatch,
                             true ->
-                                match op.constraint_found && op.expected_class != op.operand_class {
+                                match operand.constraint_found && operand.expected_class != operand.operand_class {
                                     true -> ResidencyError::ConstraintOperandClassMismatch,
-                                    false -> check_operands(operands, operand_count, vregs, vreg_count, index + 1u64)
+                                    false -> check_operands(operands, operand_count, virtual_registers, virtual_register_count, index + 1u64)
                                 }
                         }
                 }

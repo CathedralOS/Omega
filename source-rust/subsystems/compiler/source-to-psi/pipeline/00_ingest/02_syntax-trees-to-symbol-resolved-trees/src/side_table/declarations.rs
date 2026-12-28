@@ -1467,12 +1467,12 @@ fn index_item(
                         .push((signature_handle, member_symbol));
                 }
                 for &param_handle in ast.items.state_parameters(signature.parameters) {
-                    let param = ast.items.state_parameter(param_handle);
-                    let param_name_id = symbols.intern_identifier(ast, &param.name);
+                    let parameter = ast.items.state_parameter(param_handle);
+                    let parameter_name_id = symbols.intern_identifier(ast, &parameter.name);
                     symbols.insert_symbol(
                         SideTableSymbolKind::Parameter,
                         Some(member_symbol),
-                        param_name_id,
+                        parameter_name_id,
                         source_id,
                         true,
                         None,
@@ -2424,13 +2424,13 @@ fn index_type_parameters(
             );
             continue;
         }
-        let param_kind = if parameter.kind.is_const_or_value() {
+        let parameter_kind = if parameter.kind.is_const_or_value() {
             SideTableSymbolKind::GenericConstParam
         } else {
             SideTableSymbolKind::GenericParam
         };
         let symbol =
-            symbols.insert_symbol(param_kind, Some(owner), name_id, source_id, false, None);
+            symbols.insert_symbol(parameter_kind, Some(owner), name_id, source_id, false, None);
         if matches!(parameter.kind, TypeParameterKind::Value { .. })
             && symbols
                 .record(owner)

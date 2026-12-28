@@ -1,8 +1,8 @@
 use {omega}/build/dependency.omg;
 use arena_test.omg as atest;
-use arena_slab_test.omg as slab_test;
-use fnv_table_test.omg as fnv_test;
-use flat_primitives_test.omg as fp_test;
+use arena_slab_test.omg;
+use fnv_table_test.omg;
+use flat_primitives_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -10,7 +10,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "omega_arena" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
     _ = builder.tests.group::<|atest|::ArenaTests::run, |atest|::with_arena_bufs>();
-    _ = builder.tests.group::<|slab_test|::ArenaSlabTests::run, |slab_test|::with_arena_slab_bufs>();
-    _ = builder.tests.group::<|fnv_test|::FnvTableTests::run, |fnv_test|::with_fnv_table_bufs>();
-    _ = builder.tests.group::<|fp_test|::FlatPrimitivesTests::run, |fp_test|::with_flat_primitives_bufs>();
+    _ = builder.tests.group::<|arena_slab_test|::ArenaSlabTests::run, |arena_slab_test|::with_arena_slab_bufs>();
+    _ = builder.tests.group::<|fnv_table_test|::FnvTableTests::run, |fnv_table_test|::with_fnv_table_bufs>();
+    _ = builder.tests.group::<|flat_primitives_test|::FlatPrimitivesTests::run, |flat_primitives_test|::with_flat_primitives_bufs>();
 }

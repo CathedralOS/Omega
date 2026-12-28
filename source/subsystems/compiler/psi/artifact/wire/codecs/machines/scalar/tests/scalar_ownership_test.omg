@@ -23,7 +23,8 @@ public trait ScalarOwnershipTests {
 
 public machine test_cleanup_and_arrivals_keep_distinct_place_words()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = |sets|::CAPACITY;
     locals.slots[0].order = 1;
@@ -58,7 +59,8 @@ public machine test_cleanup_and_arrivals_keep_distinct_place_words()
 
 public machine test_block_parameter_uses_its_declared_position_and_record_layout()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.wire_base = 7;
@@ -99,7 +101,8 @@ public machine test_block_parameter_uses_its_declared_position_and_record_layout
 
 public machine test_sum_parameter_owns_distinct_case_evidence()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.closed = true;
@@ -148,7 +151,8 @@ public machine test_sum_parameter_owns_distinct_case_evidence()
 
 public machine test_moves_and_array_rows_require_unborrowed_sources()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 4;
     locals.closed = true;
@@ -194,7 +198,8 @@ public machine test_moves_and_array_rows_require_unborrowed_sources()
 
 public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 4;
     locals.case_count = 2;
@@ -237,7 +242,8 @@ public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
 
 public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.copies = |sets|::single(1);
@@ -292,7 +298,8 @@ public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge(
 
 public machine test_field_copy_cannot_escape_the_selected_member()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -350,7 +357,8 @@ public machine test_field_copy_cannot_escape_the_selected_member()
 
 public machine test_structural_case_resolves_named_payloads_and_refines_each_edge()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Empty path and two arms. Edge 4 selects case 9 and forwards its
     // two leaves in reverse declaration order. Edge 5 selects case 7.
     mutable wire: [u8; 106];
@@ -420,7 +428,8 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
 
 public machine test_nested_case_keeps_the_discriminant_and_payload_in_the_same_place()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 103];
     bytes[0] = 16;
     bytes[1] = 1;
@@ -499,7 +508,8 @@ public machine test_nested_case_keeps_the_discriminant_and_payload_in_the_same_p
 
 public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.case_count = 6;
@@ -549,7 +559,8 @@ public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
 
 public machine test_record_availability_at_sibling_returns_and_joins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.ordered = true;
@@ -595,7 +606,8 @@ public machine test_record_availability_at_sibling_returns_and_joins()
 
 public machine test_block_arrivals_agree_on_the_live_affine_root()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -659,7 +671,8 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
 
 public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.closed = true;
@@ -719,7 +732,8 @@ public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
 
 public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 64;
     locals.slots[63] = |homes|::Place {
@@ -779,7 +793,8 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
 
 public machine test_projected_loan_keeps_the_owners_qualified_fields()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable layout: |body|::FieldLayout;
     layout.first[1] = 3;
     layout.field_count = 5;
@@ -799,7 +814,8 @@ public machine test_projected_loan_keeps_the_owners_qualified_fields()
 
 public machine test_reborrow_uses_the_live_array_behind_the_reference()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.open_reference = 2;
@@ -849,7 +865,8 @@ public machine test_reborrow_uses_the_live_array_behind_the_reference()
 
 public machine test_shared_scalar_storage_views_release_independently()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.slots[0] = |homes|::Place {
@@ -889,7 +906,8 @@ public machine test_shared_scalar_storage_views_release_independently()
 
 public machine test_reference_edge_moves_one_local_loan_without_exporting_its_origin()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.closed = true;
@@ -972,7 +990,8 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
 
 public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable locals: |homes|::Locals;
@@ -1062,15 +1081,16 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
 
 public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable records: |inputs|::Table;
     mutable records_rows: [|inputs|::Input; 128];
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
     ops[0].left = 1;
     ops[1].kind = |body|::SCALAR_CALL;
-    let arg: |inputs|::Input = |inputs|::Input { place: 2, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
-    |fixtures|::require_true(|inputs|::append(@mutable records, @mutable records_rows[..], @mutable ops[1].record_arguments, arg));
+    let input: |inputs|::Input = |inputs|::Input { place: 2, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    |fixtures|::require_true(|inputs|::append(@mutable records, @mutable records_rows[..], @mutable ops[1].record_arguments, input));
     |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, @records_rows[..], 0, 0, 2));
     records_rows[0].place = 1;
     |fixtures|::require_true(!|body|::fresh_case_test(@ops[..], @records, @records_rows[..], 0, 0, 2));
@@ -1080,7 +1100,8 @@ public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
 
 public machine test_case_requirement_selects_only_a_declared_by_value_parameter()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // One CaseMembership row. The machine's place numbering starts at 6.
     mutable wire: [u8; 25];
     wire[0] = 1;
@@ -1128,7 +1149,8 @@ public machine test_case_requirement_selects_only_a_declared_by_value_parameter(
 
 public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: |body|::ScalarBlocks;
     mutable table_rows: [|body|::ScalarBlock; 128];
     mutable table_params: [|body|::ScalarValue; 128];
@@ -1241,7 +1263,8 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
 
 public machine test_linear_place_moves_and_refuses_discard_root()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -1283,7 +1306,8 @@ public machine test_linear_place_moves_and_refuses_discard_root()
 
 public machine test_projected_move_transfer_member_and_plain_linear_retire_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Projected nested-record move (`transfer_member`) positive and fail-closed negative twins.
     mutable locals: |homes|::Locals;
     locals.count = 2;
@@ -1381,7 +1405,8 @@ public machine test_projected_move_transfer_member_and_plain_linear_retire_twins
 
 public machine test_pass_record_allows_shared_borrow_of_live_sum_and_refuses_write_only()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.case_count = 2;
@@ -1409,7 +1434,8 @@ public machine test_pass_record_allows_shared_borrow_of_live_sum_and_refuses_wri
 
 public machine test_plain_fixed_record_array_allows_branch_arrival_while_raw_buffer_refuses()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -1435,7 +1461,8 @@ public machine test_plain_fixed_record_array_allows_branch_arrival_while_raw_buf
 
 public machine test_copy_member_descends_sum_case_payload_using_width()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.case_count = 2;
@@ -1493,7 +1520,8 @@ public machine test_copy_member_descends_sum_case_payload_using_width()
 
 public machine test_record_inputs_shared_borrow_element_projection_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: |inputs|::Table;
     mutable table_rows: [|inputs|::Input; 128];
     // Actual at slot 0: shared borrow of a 2-slot element (e.g. [CopySum; 2][0]).
@@ -1529,7 +1557,8 @@ public machine test_record_inputs_shared_borrow_element_projection_twins()
 
 public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.case_count = 2;
@@ -1587,7 +1616,8 @@ public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()
 
 public machine test_nested_sum_field_position_and_refine_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.closed = true;
@@ -1658,7 +1688,8 @@ public machine test_nested_sum_field_position_and_refine_twins()
 
 public machine test_replace_record_field_affine_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.closed = true;
@@ -1700,15 +1731,15 @@ public machine test_replace_record_field_affine_twins()
     path.len = 1;
     path.segments[0].tag = |places|::SEG_FIELD;
     path.segments[0].field_index = 9;
-    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+    let structural_argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
 
     // Negative twin: mismatched source width fails closed even with matching storage id.
     locals.slots[1].count = 1;
-    |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @structural_argument));
     |fixtures|::require_true(locals.excluded.by_place[0] == 2);
     // Positive twin: affine source with matching width replaces the field and clears nested case narrowing.
     locals.slots[1].count = 2;
-    |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @structural_argument));
     |fixtures|::require_true(locals.excluded.by_place[0] == 0);
     // Positive twin: fixed scalar array source carries width in extent (count == 0).
     locals.slots[1] = |homes|::Place {
@@ -1729,17 +1760,18 @@ public machine test_replace_record_field_affine_twins()
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
     locals.copies = |sets|::set(|sets|::single(1), 2, true);
     locals.excluded.by_place[0] = 2;
-    |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @structural_argument));
     |fixtures|::require_true(locals.excluded.by_place[0] == 0);
     // Negative twin: fixed scalar array source with mismatched extent fails closed.
     locals.slots[1].extent = 3;
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
-    |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+    |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @structural_argument));
 }
 
 public machine test_nested_sum_field_layout_marks_cases_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.total = 3;
@@ -1769,7 +1801,8 @@ public machine test_nested_sum_field_layout_marks_cases_twins()
 
 public machine test_sum_array_element_cases_preserved_without_polluting_nested_mask()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.total = 4;
@@ -1837,7 +1870,8 @@ public machine test_sum_array_element_cases_preserved_without_polluting_nested_m
 
 public machine test_borrowed_block_parameter_and_zero_field_record_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.slots[0] = |homes|::Place {
@@ -1852,26 +1886,26 @@ public machine test_borrowed_block_parameter_and_zero_field_record_twins()
     locals.slots[2] = |homes|::Place { block: 2, position: 1, .. };
 
     // Positive twin: mutable borrow of a zero-field record as a block parameter succeeds and can be forwarded.
-    mutable mut_param: |inputs|::Input = |inputs|::Input {
+    mutable mut_parameter: |inputs|::Input = |inputs|::Input {
         place: 2,
         storage: 7,
         access: |tags|::ACCESS_MUTABLE_BORROW,
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         ..
     };
-    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 2, 0, @mutable mut_param));
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 2, 0, @mutable mut_parameter));
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_MUTABLE_BORROW));
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 2, |tags|::ACCESS_SHARED_BORROW));
 
     // Positive twin: shared borrow of a zero-field record as a block parameter succeeds for shared forwarding.
-    mutable shared_param: |inputs|::Input = |inputs|::Input {
+    mutable shared_parameter: |inputs|::Input = |inputs|::Input {
         place: 3,
         storage: 7,
         access: |tags|::ACCESS_SHARED_BORROW,
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         ..
     };
-    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 2, 1, @mutable shared_param));
+    |fixtures|::require_true(|homes|::block_parameter(@mutable locals, 2, 1, @mutable shared_parameter));
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 3, |tags|::ACCESS_SHARED_BORROW));
 
     // Negative twin 1: cannot upgrade a shared borrowed block parameter to mutable borrow.
@@ -1892,7 +1926,8 @@ public machine test_borrowed_block_parameter_and_zero_field_record_twins()
 
 public machine test_immutable_local_view_branch_and_sibling_release_twins()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.slots[0] = |homes|::Place {
@@ -1988,7 +2023,8 @@ public machine test_immutable_local_view_branch_and_sibling_release_twins()
 
 public machine test_cyclic_safe_locals_accepts_unrestricted_array_and_refuses_linear()
     satisfies ScalarOwnershipTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {

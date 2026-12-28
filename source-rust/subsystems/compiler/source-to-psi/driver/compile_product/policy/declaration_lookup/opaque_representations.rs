@@ -565,7 +565,7 @@ public data LocalCarrier { bits: u64 }",
 
         for path in ["LocalCarrier", "HiddenCarrier"] {
             let request = make_req("Token", path);
-            let err = collect_opaque_representations_from_side_tables(
+            let error = collect_opaque_representations_from_side_tables(
                 &resolved.ast,
                 &resolved.dense_index,
                 &resolved.side_table,
@@ -583,7 +583,7 @@ public data LocalCarrier { bits: u64 }",
             )
             .expect_err("a data declaration cannot stand in for a named conformance");
             assert!(
-                err[0]
+                error[0]
                     .message
                     .contains("must name one visible OpaqueRepresentation conformance")
             );

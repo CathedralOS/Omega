@@ -1,4 +1,4 @@
-use import_and_internet_entries.omg as ent;
+use import_and_internet_entries.omg;
 
 public trait ImportAndInternetEntriesTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_import_and_internet_entries_test<const Test: ImportAndInterne
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,19 +31,19 @@ public machine test_import_templates_match_rust_bytes_and_operands()
     crashes? Trap
 {
     // Empty recipe has no body and no resolver.
-    let empty: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_EMPTY);
-    assert_true(empty.status == |ent|::STATUS_OK && !empty.has_body && !empty.has_resolver);
+    let empty: |import_and_internet_entries|::EncodedImportTemplate = |import_and_internet_entries|::encode_import_template(|import_and_internet_entries|::RECIPE_EMPTY);
+    assert_true(empty.status == |import_and_internet_entries|::STATUS_OK && !empty.has_body && !empty.has_resolver);
 
     // X86Indirect: ff 25 00 00 00 00 with X86Relative32 @ offset 2.
-    let x86_ind: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_X86_INDIRECT);
-    assert_true(x86_ind.status == |ent|::STATUS_OK && x86_ind.has_body && !x86_ind.has_resolver);
+    let x86_ind: |import_and_internet_entries|::EncodedImportTemplate = |import_and_internet_entries|::encode_import_template(|import_and_internet_entries|::RECIPE_X86_INDIRECT);
+    assert_true(x86_ind.status == |import_and_internet_entries|::STATUS_OK && x86_ind.has_body && !x86_ind.has_resolver);
     assert_true(x86_ind.body.byte_len == 6u64 && x86_ind.body.operand_count == 1u64);
     assert_true(x86_ind.body.bytes[0u64] == 0xffu8 && x86_ind.body.bytes[1u64] == 0x25u8);
-    assert_true(x86_ind.body.operands[0u64].offset == 2u64 && x86_ind.body.operands[0u64].target == |ent|::OP_TARGET_BINDING_SLOT);
+    assert_true(x86_ind.body.operands[0u64].offset == 2u64 && x86_ind.body.operands[0u64].target == |import_and_internet_entries|::OP_TARGET_BINDING_SLOT);
 
     // Aarch64Elf: 16-byte entry (3 operands) + 32-byte resolver (3 operands).
-    let a64_elf: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_AARCH64_ELF);
-    assert_true(a64_elf.status == |ent|::STATUS_OK && a64_elf.has_body && a64_elf.has_resolver);
+    let a64_elf: |import_and_internet_entries|::EncodedImportTemplate = |import_and_internet_entries|::encode_import_template(|import_and_internet_entries|::RECIPE_AARCH64_ELF);
+    assert_true(a64_elf.status == |import_and_internet_entries|::STATUS_OK && a64_elf.has_body && a64_elf.has_resolver);
     assert_true(a64_elf.body.byte_len == 16u64 && a64_elf.body.operand_count == 3u64);
     assert_true(a64_elf.resolver.byte_len == 32u64 && a64_elf.resolver.operand_count == 3u64);
     // First word of AArch64 ELF resolver is stp x16, x30, [sp, #-16]! = 0xa9bf7bf0 LE.
@@ -53,8 +53,8 @@ public machine test_import_templates_match_rust_bytes_and_operands()
     assert_true(a64_elf.resolver.bytes[28u64] == 0x1fu8 && a64_elf.resolver.bytes[31u64] == 0xd5u8);
 
     // X86Elf: 16-byte entry + 16-byte resolver.
-    let x86_elf: |ent|::EncodedImportTemplate = |ent|::encode_import_template(|ent|::RECIPE_X86_ELF);
-    assert_true(x86_elf.status == |ent|::STATUS_OK && x86_elf.has_resolver);
+    let x86_elf: |import_and_internet_entries|::EncodedImportTemplate = |import_and_internet_entries|::encode_import_template(|import_and_internet_entries|::RECIPE_X86_ELF);
+    assert_true(x86_elf.status == |import_and_internet_entries|::STATUS_OK && x86_elf.has_resolver);
     assert_true(x86_elf.body.bytes[6u64] == 0x68u8 && x86_elf.body.bytes[11u64] == 0xe9u8);
     assert_true(x86_elf.resolver.bytes[0u64] == 0xffu8 && x86_elf.resolver.bytes[1u64] == 0x35u8);
 }
@@ -65,48 +65,48 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
 {
     // Forward JAE (0x73) +3 bytes over a 3-byte instruction, then backward JMP (0xeb) -7 bytes to label 0.
     let zero_raw: [u8; 8];
-    mutable steps: [|ent|::AuxStep; 16];
-    steps[0u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    mutable steps: [|import_and_internet_entries|::AuxStep; 16];
+    steps[0u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 0u64,
         condition: 0u8
     };
-    steps[1u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_BRANCH,
+    steps[1u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BRANCH,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 1u64,
-        condition: |ent|::COND_UNSIGNED_GE
+        condition: |import_and_internet_entries|::COND_UNSIGNED_GE
     };
-    steps[2u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_BYTES,
+    steps[2u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BYTES,
         raw_bytes: [0x90u8, 0x90u8, 0x90u8, 0u8, 0u8, 0u8, 0u8, 0u8],
         raw_len: 3u64,
         label_or_target: 0u64,
         condition: 0u8
     };
-    steps[3u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    steps[3u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 1u64,
         condition: 0u8
     };
-    steps[4u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_BRANCH,
+    steps[4u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BRANCH,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 0u64,
-        condition: |ent|::COND_UNCONDITIONAL
+        condition: |import_and_internet_entries|::COND_UNCONDITIONAL
     };
 
     mutable small_lset: [bool8; 4];
     mutable small_lpos: [u64; 4];
     mutable small_ffield: [u64; 8];
     mutable small_ftarget: [u64; 8];
-    let code: |ent|::AuxExportCode = |ent|::encode_windows_internet_steps_with_scratch(
+    let code: |import_and_internet_entries|::AuxExportCode = |import_and_internet_entries|::encode_windows_internet_steps_with_scratch(
         @steps[..],
         5u64,
         @mutable small_lset[..],
@@ -114,105 +114,105 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
         @mutable small_ffield[..],
         @mutable small_ftarget[..]
     );
-    assert_true(code.status == |ent|::STATUS_OK && code.len == 7u64);
+    assert_true(code.status == |import_and_internet_entries|::STATUS_OK && code.len == 7u64);
     assert_true(code.bytes[0u64] == 0x73u8 && code.bytes[1u64] == 3u8);
     assert_true(code.bytes[5u64] == 0xebu8 && code.bytes[6u64] == 0xf9u8);
 
     // Duplicate label is rejected.
-    mutable dup_steps: [|ent|::AuxStep; 16];
+    mutable dup_steps: [|import_and_internet_entries|::AuxStep; 16];
     dup_steps[0u64] = steps[0u64];
     dup_steps[1u64] = steps[0u64];
-    assert_true(|ent|::encode_windows_internet_steps_with_scratch(
+    assert_true(|import_and_internet_entries|::encode_windows_internet_steps_with_scratch(
         @dup_steps[..],
         2u64,
         @mutable small_lset[..],
         @mutable small_lpos[..],
         @mutable small_ffield[..],
         @mutable small_ftarget[..]
-    ).status == |ent|::STATUS_DUPLICATE_LABEL);
+    ).status == |import_and_internet_entries|::STATUS_DUPLICATE_LABEL);
 
     // Hosted failure branch patching: x86_64 forward rel32 (+12) and AArch64 forward imm26 (+16 => +4 words => 0x14000004).
-    mutable x86_buf: [u8; 256];
-    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_X86_64, @mutable x86_buf[..], 10u64, 26u64) == |ent|::STATUS_OK);
-    assert_true(x86_buf[10u64] == 12u8 && x86_buf[11u64] == 0u8);
+    mutable x86_buffer: [u8; 256];
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(|import_and_internet_entries|::ARCH_X86_64, @mutable x86_buffer[..], 10u64, 26u64) == |import_and_internet_entries|::STATUS_OK);
+    assert_true(x86_buffer[10u64] == 12u8 && x86_buffer[11u64] == 0u8);
 
-    mutable a64_buf: [u8; 256];
-    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf[..], 8u64, 24u64) == |ent|::STATUS_OK);
-    assert_true(a64_buf[8u64] == 0x04u8 && a64_buf[9u64] == 0x00u8 && a64_buf[10u64] == 0x00u8 && a64_buf[11u64] == 0x14u8);
+    mutable a64_buffer: [u8; 256];
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(|import_and_internet_entries|::ARCH_AARCH64, @mutable a64_buffer[..], 8u64, 24u64) == |import_and_internet_entries|::STATUS_OK);
+    assert_true(a64_buffer[8u64] == 0x04u8 && a64_buffer[9u64] == 0x00u8 && a64_buffer[10u64] == 0x00u8 && a64_buffer[11u64] == 0x14u8);
     // Unaligned AArch64 target and unaligned offset+target pair with 4-byte delta both fail closed.
-    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf[..], 8u64, 25u64) == |ent|::STATUS_UNALIGNED_BRANCH);
-    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_AARCH64, @mutable a64_buf[..], 1u64, 5u64) == |ent|::STATUS_UNALIGNED_BRANCH);
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(|import_and_internet_entries|::ARCH_AARCH64, @mutable a64_buffer[..], 8u64, 25u64) == |import_and_internet_entries|::STATUS_UNALIGNED_BRANCH);
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(|import_and_internet_entries|::ARCH_AARCH64, @mutable a64_buffer[..], 1u64, 5u64) == |import_and_internet_entries|::STATUS_UNALIGNED_BRANCH);
     // Unknown architecture fails closed instead of silently encoding AArch64.
-    assert_true(|ent|::patch_hosted_failure_branch(99u8, @mutable a64_buf[..], 8u64, 24u64) == |ent|::STATUS_INVALID_RECIPE);
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(99u8, @mutable a64_buffer[..], 8u64, 24u64) == |import_and_internet_entries|::STATUS_INVALID_RECIPE);
     // Buffer > 256 bytes works via slice length instead of hardcoded 256 cap.
     mutable big_x86: [u8; 300];
-    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_X86_64, @mutable big_x86[..], 260u64, 280u64) == |ent|::STATUS_OK);
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(|import_and_internet_entries|::ARCH_X86_64, @mutable big_x86[..], 260u64, 280u64) == |import_and_internet_entries|::STATUS_OK);
     assert_true(big_x86[260u64] == 16u8 && big_x86[261u64] == 0u8);
-    assert_true(|ent|::patch_hosted_failure_branch(|ent|::ARCH_X86_64, @mutable big_x86[..], 297u64, 300u64) == |ent|::STATUS_BRANCH_OUT_OF_RANGE);
+    assert_true(|import_and_internet_entries|::patch_hosted_failure_branch(|import_and_internet_entries|::ARCH_X86_64, @mutable big_x86[..], 297u64, 300u64) == |import_and_internet_entries|::STATUS_BRANCH_OUT_OF_RANGE);
 
     // Unknown branch condition fails closed with STATUS_INVALID_RECIPE.
-    mutable bad_cond_steps: [|ent|::AuxStep; 16];
-    bad_cond_steps[0u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_BRANCH,
+    mutable bad_condition_steps: [|import_and_internet_entries|::AuxStep; 16];
+    bad_condition_steps[0u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BRANCH,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 0u64,
         condition: 99u8
     };
-    bad_cond_steps[1u64] = steps[0u64];
-    assert_true(|ent|::encode_windows_internet_steps_with_scratch(
-        @bad_cond_steps[..],
+    bad_condition_steps[1u64] = steps[0u64];
+    assert_true(|import_and_internet_entries|::encode_windows_internet_steps_with_scratch(
+        @bad_condition_steps[..],
         2u64,
         @mutable small_lset[..],
         @mutable small_lpos[..],
         @mutable small_ffield[..],
         @mutable small_ftarget[..]
-    ).status == |ent|::STATUS_INVALID_RECIPE);
+    ).status == |import_and_internet_entries|::STATUS_INVALID_RECIPE);
 
     // Slice-backed `encode_windows_internet_steps_with_scratch` supports >16 steps, >4 labels, >8 fixups over dirty scratch.
-    mutable big_steps: [|ent|::AuxStep; 18];
+    mutable big_steps: [|import_and_internet_entries|::AuxStep; 18];
     // Layout: 5 labels (0..4), 10 branches to label 5, 1 raw byte, label 5, 1 branch to label 4 => 18 steps, 6 labels, 11 fixups.
-    big_steps[0u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    big_steps[0u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 0u64,
         condition: 0u8
     };
-    big_steps[1u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    big_steps[1u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 1u64,
         condition: 0u8
     };
-    big_steps[2u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    big_steps[2u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 2u64,
         condition: 0u8
     };
-    big_steps[3u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    big_steps[3u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 3u64,
         condition: 0u8
     };
-    big_steps[4u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    big_steps[4u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 4u64,
         condition: 0u8
     };
-    let br_to_5: |ent|::AuxStep = |ent|::AuxStep {
-        kind: |ent|::STEP_BRANCH,
+    let br_to_5: |import_and_internet_entries|::AuxStep = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BRANCH,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 5u64,
-        condition: |ent|::COND_NOT_EQUAL
+        condition: |import_and_internet_entries|::COND_NOT_EQUAL
     };
     big_steps[5u64] = br_to_5;
     big_steps[6u64] = br_to_5;
@@ -224,32 +224,32 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
     big_steps[12u64] = br_to_5;
     big_steps[13u64] = br_to_5;
     big_steps[14u64] = br_to_5;
-    big_steps[15u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_BYTES,
+    big_steps[15u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BYTES,
         raw_bytes: [0x90u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
         raw_len: 1u64,
         label_or_target: 0u64,
         condition: 0u8
     };
-    big_steps[16u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_LABEL,
+    big_steps[16u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_LABEL,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 5u64,
         condition: 0u8
     };
-    big_steps[17u64] = |ent|::AuxStep {
-        kind: |ent|::STEP_BRANCH,
+    big_steps[17u64] = |import_and_internet_entries|::AuxStep {
+        kind: |import_and_internet_entries|::STEP_BRANCH,
         raw_bytes: zero_raw,
         raw_len: 0u64,
         label_or_target: 4u64,
-        condition: |ent|::COND_UNCONDITIONAL
+        condition: |import_and_internet_entries|::COND_UNCONDITIONAL
     };
     mutable big_lset: [bool8; 6] = [true, true, true, true, true, true];
     mutable big_lpos: [u64; 6] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
     mutable big_ffield: [u64; 12];
     mutable big_ftarget: [u64; 12];
-    let big_code: |ent|::AuxExportCode = |ent|::encode_windows_internet_steps_with_scratch(
+    let big_code: |import_and_internet_entries|::AuxExportCode = |import_and_internet_entries|::encode_windows_internet_steps_with_scratch(
         @big_steps[..],
         18u64,
         @mutable big_lset[..],
@@ -257,7 +257,7 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
         @mutable big_ffield[..],
         @mutable big_ftarget[..]
     );
-    assert_true(big_code.status == |ent|::STATUS_OK && big_code.len == 23u64);
+    assert_true(big_code.status == |import_and_internet_entries|::STATUS_OK && big_code.len == 23u64);
     assert_true(big_code.bytes[0u64] == 0x75u8 && big_code.bytes[1u64] == 19u8);
     assert_true(big_code.bytes[21u64] == 0xebu8 && big_code.bytes[22u64] == 0xe9u8);
 }

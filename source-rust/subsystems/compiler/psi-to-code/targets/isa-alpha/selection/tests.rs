@@ -21,12 +21,12 @@ fn mid(id: u64) -> MachineId {
     MachineId::new(id).unwrap()
 }
 
-fn write_packed_bytes(sel: &mut Selector<'_>, place: PlaceId, data: &[u8]) {
+fn write_packed_bytes(selector: &mut Selector<'_>, place: PlaceId, data: &[u8]) {
     for (idx, chunk) in data.chunks(8).enumerate() {
         let mut bytes = [0u8; 8];
         bytes[..chunk.len()].copy_from_slice(chunk);
-        sel.local_address(place).unwrap();
-        sel.code.extend([
+        selector.local_address(place).unwrap();
+        selector.code.extend([
             Instruction::Imm(RIGHT_SCRATCH, (idx * 8) as u64),
             Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             Instruction::Imm(RIGHT_SCRATCH, u64::from_le_bytes(bytes)),
@@ -36,24 +36,24 @@ fn write_packed_bytes(sel: &mut Selector<'_>, place: PlaceId, data: &[u8]) {
 }
 
 fn read_packed_bytes(
-    sel: &Selector<'_>,
+    selector: &Selector<'_>,
     base_slot: usize,
     out_len: usize,
     frame_words: usize,
 ) -> Vec<u8> {
     let word_count = out_len.div_ceil(8);
-    let mut out = vec![0u8; word_count * 8];
+    let mut output_bytes = vec![0u8; word_count * 8];
     for word in 0..word_count {
-        let mut code = sel.code.clone();
+        let mut code = selector.code.clone();
         code.extend([
             Instruction::LocalAddress(base_slot + word),
             Instruction::Load(Value(vid(90)), SCRATCH),
         ]);
-        let val = eval_selected_with_locals(&code, &[], vid(90), frame_words).unwrap();
-        out[word * 8..(word + 1) * 8].copy_from_slice(&val.to_le_bytes());
+        let value = eval_selected_with_locals(&code, &[], vid(90), frame_words).unwrap();
+        output_bytes[word * 8..(word + 1) * 8].copy_from_slice(&value.to_le_bytes());
     }
-    out.truncate(out_len);
-    out
+    output_bytes.truncate(out_len);
+    output_bytes
 }
 
 fn selector<'a>() -> Selector<'a> {
@@ -194,8 +194,8 @@ impl Selector<'_> {
         for entry in &mut self.places {
             entry.structural_type = None;
         }
-        for (place, ty) in rows {
-            self.place_meta_mut(place).structural_type = Some(ty);
+        for (place, value_type) in rows {
+            self.place_meta_mut(place).structural_type = Some(value_type);
         }
     }
 
@@ -242,8 +242,8 @@ impl Selector<'_> {
         for entry in &mut self.values {
             entry.scalar_type = None;
         }
-        for (id, ty) in rows {
-            self.value_meta_mut(id).scalar_type = Some(ty);
+        for (id, value_type) in rows {
+            self.value_meta_mut(id).scalar_type = Some(value_type);
         }
     }
 
@@ -257,23 +257,28 @@ impl Selector<'_> {
     }
 }
 
-fn eval_selected(code: &[Instruction], inputs: &[(ValueId, u64)], out: ValueId) -> Result<u64, ()> {
-    eval_selected_with_locals(code, inputs, out, 0)
+fn eval_selected(
+    code: &[Instruction],
+    inputs: &[(ValueId, u64)],
+    output_value_id: ValueId,
+) -> Result<u64, ()> {
+    eval_selected_with_locals(code, inputs, output_value_id, 0)
 }
 
 fn eval_selected_with_locals(
     code: &[Instruction],
     inputs: &[(ValueId, u64)],
-    out: ValueId,
+    output_value_id: ValueId,
     local_words: usize,
 ) -> Result<u64, ()> {
-    eval_selected_with_locals_and_output(code, inputs, out, local_words).map(|(val, _)| val)
+    eval_selected_with_locals_and_output(code, inputs, output_value_id, local_words)
+        .map(|(val, _)| val)
 }
 
 fn eval_selected_with_locals_and_output(
     code: &[Instruction],
     inputs: &[(ValueId, u64)],
-    out: ValueId,
+    output_value_id: ValueId,
     local_words: usize,
 ) -> Result<(u64, Vec<u8>), ()> {
     let model = validated_alpha_physical_register_model().model();
@@ -286,9 +291,9 @@ fn eval_selected_with_locals_and_output(
             (id, ScalarHome::Register(model.views[reg].id))
         })
         .collect();
-    if !homes.iter().any(|(id, _)| *id == out) {
+    if !homes.iter().any(|(id, _)| *id == output_value_id) {
         let reg = 16 + homes.len();
-        homes.push((out, ScalarHome::Register(model.views[reg].id)));
+        homes.push((output_value_id, ScalarHome::Register(model.views[reg].id)));
     }
     homes.sort_by_key(|(id, _)| *id);
 
@@ -300,7 +305,7 @@ fn eval_selected_with_locals_and_output(
         full.push(Instruction::Imm(Value(id), value));
     }
     full.extend_from_slice(code);
-    full.push(Instruction::Mov(RESULT, Value(out)));
+    full.push(Instruction::Mov(RESULT, Value(output_value_id)));
     full.push(Instruction::Halt(RESULT));
     let used_helpers = super::super::collect_used_helpers(&full);
     if used_helpers != 0 {
@@ -366,131 +371,144 @@ fn returned_literal_survives_reuse_of_the_callee_frame() {
 const TEST_FRAME: usize = 65536;
 
 fn eval_alpha_tape(bytes: &[u8]) -> Result<(u64, Vec<u8>), ()> {
-    let mut mem = vec![0u8; TEST_FRAME + 4096];
-    mem[..bytes.len()].copy_from_slice(bytes);
-    let mut regs = [0u64; 256];
+    let mut memory = vec![0u8; TEST_FRAME + 4096];
+    memory[..bytes.len()].copy_from_slice(bytes);
+    let mut registers = [0u64; 256];
     let mut return_stack = Vec::new();
     let mut stdout = Vec::new();
-    regs[1] = TEST_FRAME as u64;
-    regs[2] = WORD_BYTES; // STRIDE constant register
+    registers[1] = TEST_FRAME as u64;
+    registers[2] = WORD_BYTES; // STRIDE constant register
     let mut pc = 0usize;
     let mut steps = 0usize;
     while pc < bytes.len() {
         steps += 1;
         assert!(steps < 100_000, "Alpha test tape exceeded step limit");
         match bytes[pc] {
-            0x00 => return Ok((regs[usize::from(bytes[pc + 1])], stdout)),
+            0x00 => return Ok((registers[usize::from(bytes[pc + 1])], stdout)),
             0x01 => {
-                let dst = usize::from(bytes[pc + 1]);
-                let val = u64::from_le_bytes(bytes[pc + 2..pc + 10].try_into().unwrap());
-                regs[dst] = val;
+                let destination = usize::from(bytes[pc + 1]);
+                let value = u64::from_le_bytes(bytes[pc + 2..pc + 10].try_into().unwrap());
+                registers[destination] = value;
                 pc += 10;
             }
             0x02 => {
-                regs[usize::from(bytes[pc + 1])] = regs[usize::from(bytes[pc + 2])];
+                registers[usize::from(bytes[pc + 1])] = registers[usize::from(bytes[pc + 2])];
                 pc += 3;
             }
             0x03 => {
-                let d = usize::from(bytes[pc + 1]);
-                let s = usize::from(bytes[pc + 2]);
-                regs[d] = regs[d].wrapping_add(regs[s]);
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let source_register_index = usize::from(bytes[pc + 2]);
+                registers[destination_register_index] = registers[destination_register_index]
+                    .wrapping_add(registers[source_register_index]);
                 pc += 3;
             }
             0x04 => {
-                let d = usize::from(bytes[pc + 1]);
-                let s = usize::from(bytes[pc + 2]);
-                regs[d] = regs[d].wrapping_sub(regs[s]);
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let source_register_index = usize::from(bytes[pc + 2]);
+                registers[destination_register_index] = registers[destination_register_index]
+                    .wrapping_sub(registers[source_register_index]);
                 pc += 3;
             }
             0x05 => {
-                let d = usize::from(bytes[pc + 1]);
-                let s = usize::from(bytes[pc + 2]);
-                regs[d] = regs[d].wrapping_mul(regs[s]);
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let source_register_index = usize::from(bytes[pc + 2]);
+                registers[destination_register_index] = registers[destination_register_index]
+                    .wrapping_mul(registers[source_register_index]);
                 pc += 3;
             }
             0x06 => {
-                let d = usize::from(bytes[pc + 1]);
-                let s = usize::from(bytes[pc + 2]);
-                let a = regs[d] as i64;
-                let b = regs[s] as i64;
-                if b == 0 || (a == i64::MIN && b == -1) {
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let source_register_index = usize::from(bytes[pc + 2]);
+                let left_operand = registers[destination_register_index] as i64;
+                let right_operand = registers[source_register_index] as i64;
+                if right_operand == 0 || (left_operand == i64::MIN && right_operand == -1) {
                     return Err(());
                 }
-                regs[d] = (a / b) as u64;
+                registers[destination_register_index] = (left_operand / right_operand) as u64;
                 pc += 3;
             }
             0x07 => {
-                let d = usize::from(bytes[pc + 1]);
-                let s = usize::from(bytes[pc + 2]);
-                let a = regs[d] as i64;
-                let b = regs[s] as i64;
-                if b == 0 || (a == i64::MIN && b == -1) {
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let source_register_index = usize::from(bytes[pc + 2]);
+                let left_operand = registers[destination_register_index] as i64;
+                let right_operand = registers[source_register_index] as i64;
+                if right_operand == 0 || (left_operand == i64::MIN && right_operand == -1) {
                     return Err(());
                 }
-                regs[d] = (a % b) as u64;
+                registers[destination_register_index] = (left_operand % right_operand) as u64;
                 pc += 3;
             }
             0x08 => {
-                let d = usize::from(bytes[pc + 1]);
-                let a = regs[usize::from(bytes[pc + 2])] as usize;
-                if a >= mem.len() {
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let left_operand = registers[usize::from(bytes[pc + 2])] as usize;
+                if left_operand >= memory.len() {
                     return Err(());
                 }
-                regs[d] = u64::from(mem[a]);
+                registers[destination_register_index] = u64::from(memory[left_operand]);
                 pc += 3;
             }
             0x09 => {
-                let a = regs[usize::from(bytes[pc + 1])] as usize;
-                let s = regs[usize::from(bytes[pc + 2])];
-                if a >= mem.len() {
+                let left_operand = registers[usize::from(bytes[pc + 1])] as usize;
+                let source_register_index = registers[usize::from(bytes[pc + 2])];
+                if left_operand >= memory.len() {
                     return Err(());
                 }
-                mem[a] = (s & 0xff) as u8;
+                memory[left_operand] = (source_register_index & 0xff) as u8;
                 pc += 3;
             }
             0x0a => {
-                let d = usize::from(bytes[pc + 1]);
-                let a = regs[usize::from(bytes[pc + 2])] as usize;
-                if a + 8 > mem.len() {
+                let destination_register_index = usize::from(bytes[pc + 1]);
+                let left_operand = registers[usize::from(bytes[pc + 2])] as usize;
+                if left_operand + 8 > memory.len() {
                     return Err(());
                 }
-                regs[d] = u64::from_le_bytes(mem[a..a + 8].try_into().unwrap());
+                registers[destination_register_index] =
+                    u64::from_le_bytes(memory[left_operand..left_operand + 8].try_into().unwrap());
                 pc += 3;
             }
             0x0b => {
-                let a = regs[usize::from(bytes[pc + 1])] as usize;
-                let s = regs[usize::from(bytes[pc + 2])];
-                if a + 8 > mem.len() {
+                let left_operand = registers[usize::from(bytes[pc + 1])] as usize;
+                let source_register_index = registers[usize::from(bytes[pc + 2])];
+                if left_operand + 8 > memory.len() {
                     return Err(());
                 }
-                mem[a..a + 8].copy_from_slice(&s.to_le_bytes());
+                memory[left_operand..left_operand + 8]
+                    .copy_from_slice(&source_register_index.to_le_bytes());
                 pc += 3;
             }
             0x0c => {
                 pc = u64::from_le_bytes(bytes[pc + 1..pc + 9].try_into().unwrap()) as usize;
             }
             0x0d => {
-                let cond = regs[usize::from(bytes[pc + 1])];
+                let cond = registers[usize::from(bytes[pc + 1])];
                 let target =
                     u64::from_le_bytes(bytes[pc + 2..pc + 10].try_into().unwrap()) as usize;
                 pc = if cond == 0 { target } else { pc + 10 };
             }
             0x0f => {
-                let a = regs[usize::from(bytes[pc + 1])] as i64;
-                let b = regs[usize::from(bytes[pc + 2])] as i64;
+                let left_operand = registers[usize::from(bytes[pc + 1])] as i64;
+                let right_operand = registers[usize::from(bytes[pc + 2])] as i64;
                 let target =
                     u64::from_le_bytes(bytes[pc + 3..pc + 11].try_into().unwrap()) as usize;
-                pc = if a < b { target } else { pc + 11 };
+                pc = if left_operand < right_operand {
+                    target
+                } else {
+                    pc + 11
+                };
             }
             0x10 => {
-                let a = regs[usize::from(bytes[pc + 1])];
-                let b = regs[usize::from(bytes[pc + 2])];
+                let left_operand = registers[usize::from(bytes[pc + 1])];
+                let right_operand = registers[usize::from(bytes[pc + 2])];
                 let target =
                     u64::from_le_bytes(bytes[pc + 3..pc + 11].try_into().unwrap()) as usize;
-                pc = if a == b { target } else { pc + 11 };
+                pc = if left_operand == right_operand {
+                    target
+                } else {
+                    pc + 11
+                };
             }
             0x12 => {
-                stdout.push((regs[usize::from(bytes[pc + 1])] & 0xff) as u8);
+                stdout.push((registers[usize::from(bytes[pc + 1])] & 0xff) as u8);
                 pc += 2;
             }
             0x13 => {
@@ -577,22 +595,22 @@ fn unsigned_64_bit_division_and_remainder_execute_all_boundary_regimes() {
         (u64::MAX - 1, (1u64 << 63) - 1),
         (0xdead_beef_cafe_babe, 0x1234_5678_9abc),
     ] {
-        let mut div_sel = selector();
-        div_sel
+        let mut division_selector = selector();
+        division_selector
             .arithmetic(Operator::Divide, true, u64_ty, out, left, right)
             .unwrap();
         assert_eq!(
-            eval_selected(&div_sel.code, &[(left, n), (right, d)], out),
+            eval_selected(&division_selector.code, &[(left, n), (right, d)], out),
             Ok(n / d),
             "u64 div {n} / {d}"
         );
 
-        let mut rem_sel = selector();
-        rem_sel
+        let mut remainder_selector = selector();
+        remainder_selector
             .arithmetic(Operator::Remainder, true, u64_ty, out, left, right)
             .unwrap();
         assert_eq!(
-            eval_selected(&rem_sel.code, &[(left, n), (right, d)], out),
+            eval_selected(&remainder_selector.code, &[(left, n), (right, d)], out),
             Ok(n % d),
             "u64 rem {n} % {d}"
         );
@@ -706,7 +724,7 @@ fn bitwise_operations_match_two_complement_semantics_across_widths() {
 
 #[test]
 fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
-    let val = vid(1);
+    let value = vid(1);
     let cnt = vid(2);
     let out = vid(3);
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
@@ -716,66 +734,66 @@ fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
 
     // u64 wrapping left & logical right shifts.
     let mut shl = selector();
-    shl.shift(false, true, u64_ty, false, out, val, cnt)
+    shl.shift(false, true, u64_ty, false, out, value, cnt)
         .unwrap();
     assert_eq!(
-        eval_selected(&shl.code, &[(val, 1), (cnt, 63)], out),
+        eval_selected(&shl.code, &[(value, 1), (cnt, 63)], out),
         Ok(1u64 << 63)
     );
     assert_eq!(
-        eval_selected(&shl.code, &[(val, 0x1234), (cnt, 64)], out),
+        eval_selected(&shl.code, &[(value, 0x1234), (cnt, 64)], out),
         Ok(0x1234)
     );
 
     let mut shr_u = selector();
     shr_u
-        .shift(true, true, u64_ty, false, out, val, cnt)
+        .shift(true, true, u64_ty, false, out, value, cnt)
         .unwrap();
     assert_eq!(
-        eval_selected(&shr_u.code, &[(val, u64::MAX), (cnt, 1)], out),
+        eval_selected(&shr_u.code, &[(value, u64::MAX), (cnt, 1)], out),
         Ok(u64::MAX >> 1)
     );
     assert_eq!(
-        eval_selected(&shr_u.code, &[(val, 1u64 << 63), (cnt, 63)], out),
+        eval_selected(&shr_u.code, &[(value, 1u64 << 63), (cnt, 63)], out),
         Ok(1)
     );
     assert_eq!(
-        eval_selected(&shr_u.code, &[(val, 1u64 << 63), (cnt, 0)], out),
+        eval_selected(&shr_u.code, &[(value, 1u64 << 63), (cnt, 0)], out),
         Ok(1u64 << 63)
     );
 
     // i64 arithmetic right shift (negative and positive).
     let mut shr_s = selector();
     shr_s
-        .shift(true, false, i64_ty, false, out, val, cnt)
+        .shift(true, false, i64_ty, false, out, value, cnt)
         .unwrap();
     assert_eq!(
-        eval_selected(&shr_s.code, &[(val, i64::MIN as u64), (cnt, 1)], out),
+        eval_selected(&shr_s.code, &[(value, i64::MIN as u64), (cnt, 1)], out),
         Ok((i64::MIN >> 1) as u64)
     );
     assert_eq!(
-        eval_selected(&shr_s.code, &[(val, i64::MIN as u64), (cnt, 63)], out),
+        eval_selected(&shr_s.code, &[(value, i64::MIN as u64), (cnt, 63)], out),
         Ok((-1i64) as u64)
     );
     assert_eq!(
-        eval_selected(&shr_s.code, &[(val, (-3i64) as u64), (cnt, 1)], out),
+        eval_selected(&shr_s.code, &[(value, (-3i64) as u64), (cnt, 1)], out),
         Ok((-2i64) as u64)
     );
     assert_eq!(
-        eval_selected(&shr_s.code, &[(val, 9), (cnt, 1)], out),
+        eval_selected(&shr_s.code, &[(value, 9), (cnt, 1)], out),
         Ok(4)
     );
 
     // Non-power-of-two u24 wrapping shift with signed negative & unsigned u64::MAX counts.
     let mut shl_u24_signed_cnt = selector();
     shl_u24_signed_cnt
-        .shift(false, true, u24_ty, true, out, val, cnt)
+        .shift(false, true, u24_ty, true, out, value, cnt)
         .unwrap();
     // (-1).rem_euclid(24) == 23 -> 1 << 23 = 0x800000
     assert_eq!(
         eval_selected(
             &shl_u24_signed_cnt.code,
-            &[(val, 1), (cnt, (-1i64) as u64)],
+            &[(value, 1), (cnt, (-1i64) as u64)],
             out
         ),
         Ok(1u64 << 23)
@@ -784,7 +802,7 @@ fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
     assert_eq!(
         eval_selected(
             &shl_u24_signed_cnt.code,
-            &[(val, 1), (cnt, i64::MIN as u64)],
+            &[(value, 1), (cnt, i64::MIN as u64)],
             out
         ),
         Ok(1u64 << 16)
@@ -792,13 +810,13 @@ fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
 
     let mut shl_u24_unsigned_cnt = selector();
     shl_u24_unsigned_cnt
-        .shift(false, true, u24_ty, false, out, val, cnt)
+        .shift(false, true, u24_ty, false, out, value, cnt)
         .unwrap();
     // u64::MAX % 24 == 15 -> 1 << 15 = 0x8000
     assert_eq!(
         eval_selected(
             &shl_u24_unsigned_cnt.code,
-            &[(val, 1), (cnt, u64::MAX)],
+            &[(value, 1), (cnt, u64::MAX)],
             out
         ),
         Ok(1u64 << 15)
@@ -807,10 +825,10 @@ fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
     // Narrow signed i8 wrapping left shift wraps to signed range.
     let mut shl_i8 = selector();
     shl_i8
-        .shift(false, true, i8_ty, false, out, val, cnt)
+        .shift(false, true, i8_ty, false, out, value, cnt)
         .unwrap();
     assert_eq!(
-        eval_selected(&shl_i8.code, &[(val, 1), (cnt, 7)], out),
+        eval_selected(&shl_i8.code, &[(value, 1), (cnt, 7)], out),
         Ok((-128i64) as u64)
     );
 }
@@ -839,9 +857,10 @@ fn saturating_arithmetic_executes_all_operators_and_carriers() {
         } else {
             IntegerSign::Unsigned
         };
-        let ty = IntegerType::new(sign, bits).unwrap();
+        let integer_type = IntegerType::new(sign, bits).unwrap();
         let mut sel = selector();
-        sel.saturating_binary(op, ty, out, left, right).unwrap();
+        sel.saturating_binary(op, integer_type, out, left, right)
+            .unwrap();
         eval_selected(&sel.code, &[(left, a), (right, b)], out).unwrap()
     };
 
@@ -1239,20 +1258,20 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
             jump(target),
         ],
     };
-    let arg = vid(1);
-    let param = vid(2);
+    let argument = vid(1);
+    let parameter = vid(2);
     let mut entry = block(1, 2);
-    entry.parameters.push(arg);
+    entry.parameters.push(argument);
     let mut transfer = block(4, 5);
     transfer.code.splice(
         1..1,
         [
-            Instruction::Mov(Fixed(128), Value(arg)),
-            Instruction::Mov(Value(param), Fixed(128)),
+            Instruction::Mov(Fixed(128), Value(argument)),
+            Instruction::Mov(Value(parameter), Fixed(128)),
         ],
     );
     let mut receiver = block(5, 1);
-    receiver.parameters.push(param);
+    receiver.parameters.push(parameter);
     let mut function = SelectedFunction {
         machine,
         locals: 0,
@@ -1266,9 +1285,9 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
     let (code, accesses) = function.into_allocation_input();
     assert_eq!(code[1], jump(4));
     assert_eq!(accesses[0].successors, [id(4)]);
-    assert_eq!(accesses[3].instructions[0].reads, [arg]);
+    assert_eq!(accesses[3].instructions[0].reads, [argument]);
     assert_eq!(accesses[3].successors, [id(5)]);
-    assert_eq!(accesses[4].parameters, [param]);
+    assert_eq!(accesses[4].parameters, [parameter]);
     assert_eq!(accesses[4].successors, [id(1)]);
 }
 
@@ -1276,8 +1295,8 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
 fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     use semantic_vocabulary::{ClosedIntegerType, IeeeFloatFormat};
 
-    let src = vid(1);
-    let dst = vid(2);
+    let source = vid(1);
+    let destination = vid(2);
     let u8_ty =
         ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
     let i8_ty = ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
@@ -1296,20 +1315,24 @@ fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
     ] {
         for bit in [0u64, 1u64] {
             let mut sel = selector();
-            sel.scalar_representation_view(from, to, dst, src).unwrap();
-            assert_eq!(eval_selected(&sel.code, &[(src, bit)], dst).unwrap(), bit);
+            sel.scalar_representation_view(from, to, destination, source)
+                .unwrap();
+            assert_eq!(
+                eval_selected(&sel.code, &[(source, bit)], destination).unwrap(),
+                bit
+            );
         }
     }
 
     // Negative twins: mismatched widths (bool -> u16, f32 -> u64).
     assert!(
         selector()
-            .scalar_representation_view(ClosedScalarType::Boolean, u16_ty, dst, src)
+            .scalar_representation_view(ClosedScalarType::Boolean, u16_ty, destination, source)
             .is_err()
     );
     assert!(
         selector()
-            .scalar_representation_view(f32_ty, u64_ty, dst, src)
+            .scalar_representation_view(f32_ty, u64_ty, destination, source)
             .is_err()
     );
 }
@@ -1341,11 +1364,11 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
     assert!(sel.local_address(pid(99)).is_err());
 
     let callee = mid(2);
-    let empty_sig = CallSignature {
+    let empty_signature = CallSignature {
         parameters: vec![],
         result: None,
     };
-    let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
+    let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_signature).unwrap();
     let mk_call = || LegalizedScalarCall {
         suspension_crossing: None,
         descriptor_origins: std::sync::Arc::from([]),
@@ -1647,11 +1670,11 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
 
     // Edge cleanup calls execute before parallel block-parameter copies and jump.
     let callee = mid(2);
-    let empty_sig = CallSignature {
+    let empty_signature = CallSignature {
         parameters: vec![],
         result: None,
     };
-    let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
+    let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_signature).unwrap();
     let cleanup_call = LegalizedScalarCall {
         suspension_crossing: None,
         descriptor_origins: std::sync::Arc::from([]),
@@ -3044,9 +3067,9 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let view_u16_shared = tid(4);
     let view_u16_mut = tid(5);
     let view_u8_shared = tid(6);
-    let rec_ty = tid(7);
-    let rec_arr_ty = tid(8);
-    let ref_rec_arr_ty = tid(9);
+    let record_type = tid(7);
+    let record_array_type = tid(8);
+    let record_array_reference_type = tid(9);
 
     let field_decl =
         |id: u32, field_type: StructuralFieldType| relevant_field(f(u64::from(id)), id, field_type);
@@ -3084,7 +3107,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             }),
         ),
         make_ty(
-            rec_ty,
+            record_type,
             StructuralTypeShape::Record {
                 fields: vec![
                     field_decl(10, StructuralFieldType::Scalar(u64_scalar)),
@@ -3094,16 +3117,16 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             },
         ),
         make_ty(
-            rec_arr_ty,
+            record_array_type,
             StructuralTypeShape::FixedArray {
-                element: rec_ty,
+                element: record_type,
                 length: ArrayExtent::Literal(2),
             },
         ),
         make_ty(
-            ref_rec_arr_ty,
+            record_array_reference_type,
             StructuralTypeShape::Reference {
-                referent: rec_arr_ty,
+                referent: record_array_type,
                 access: StructuralAccess::SharedBorrow,
             },
         ),
@@ -3111,62 +3134,71 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
     let layouts = StructuralLayouts::new(&rows).unwrap();
     let arr_storage = layouts.scalar_array_storage(arr_u16_ty).unwrap();
-    let struct_arr_layout = resolve_structural_array_layout(&resolver, rec_arr_ty).unwrap();
+    let struct_arr_layout = resolve_structural_array_layout(&resolver, record_array_type).unwrap();
     let view_shared_layout = resolve_local_element_view(&resolver, view_u16_shared).unwrap();
     let view_mut_layout = resolve_local_element_view(&resolver, view_u16_mut).unwrap();
 
     // 1. EstablishElementView(WholeCollection) on FixedArray[u16; 4] + EstablishElementView(WholeRepresentation) to u8 view.
-    let mut sel = Selector {
+    let mut instruction_selector = Selector {
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
         ..selector()
     };
-    sel.set_locals(vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)]);
-    sel.set_place_types(vec![
+    instruction_selector.set_locals(vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)]);
+    instruction_selector.set_place_types(vec![
         (p(1), arr_u16_ty),
         (p(2), view_u16_shared),
         (p(3), view_u16_mut),
         (p(4), view_u8_shared),
     ]);
-    sel.set_array_locals(vec![(p(1), arr_storage)]);
-    sel.set_element_views(vec![(p(2), view_shared_layout), (p(3), view_mut_layout)]);
-    sel.set_byte_locals(vec![(
+    instruction_selector.set_array_locals(vec![(p(1), arr_storage)]);
+    instruction_selector
+        .set_element_views(vec![(p(2), view_shared_layout), (p(3), view_mut_layout)]);
+    instruction_selector.set_byte_locals(vec![(
         p(4),
         LocalByteSequence::ViewSlot { writable: false },
     )]);
-    sel.set_value_types(vec![(v(5), u64_closed)]);
-    sel.establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], arr_storage)
+    instruction_selector.set_value_types(vec![(v(5), u64_closed)]);
+    instruction_selector
+        .establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], arr_storage)
         .unwrap();
     let shared_arg = |place| StructuralArgument {
         place,
         access: StructuralAccess::SharedBorrow,
         path: vec![],
     };
-    sel.establish_element_view(
-        p(2),
-        view_u16_shared,
-        p(2),
-        &shared_arg(p(1)),
-        u16_ty,
-        ElementViewRegion::WholeCollection,
-        &[],
-    )
-    .unwrap();
-    sel.element_view_read(p(2), v(5), u16_closed, v(6)).unwrap();
-    sel.establish_element_view(
-        p(4),
-        view_u8_shared,
-        p(4),
-        &shared_arg(p(1)),
-        u8_ty,
-        ElementViewRegion::WholeRepresentation {
-            source_length: v(7),
-            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
-        },
-        &[],
-    )
-    .unwrap();
-    sel.byte_sequence_length(p(4), 8, v(8)).unwrap();
-    sel.byte_sequence_read(p(4), v(9), u8_closed, v(10))
+    instruction_selector
+        .establish_element_view(
+            p(2),
+            view_u16_shared,
+            p(2),
+            &shared_arg(p(1)),
+            u16_ty,
+            ElementViewRegion::WholeCollection,
+            &[],
+        )
+        .unwrap();
+    instruction_selector
+        .element_view_read(p(2), v(5), u16_closed, v(6))
+        .unwrap();
+    instruction_selector
+        .establish_element_view(
+            p(4),
+            view_u8_shared,
+            p(4),
+            &shared_arg(p(1)),
+            u8_ty,
+            ElementViewRegion::WholeRepresentation {
+                source_length: v(7),
+                obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+            },
+            &[],
+        )
+        .unwrap();
+    instruction_selector
+        .byte_sequence_length(p(4), 8, v(8))
+        .unwrap();
+    instruction_selector
+        .byte_sequence_read(p(4), v(9), u8_closed, v(10))
         .unwrap();
     let inputs = [
         (v(1), 0x1122),
@@ -3181,36 +3213,37 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         (v(10), 0),
     ];
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(6), 7).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(6), 7).unwrap(),
         0x5566
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(8), 7).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(8), 7).unwrap(),
         8
     );
     // Element 2 is 0x5566 little-endian -> byte 4 = 0x66, byte 5 = 0x55.
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(10), 7).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(10), 7).unwrap(),
         0x55
     );
     // Fail-closed: cannot derive mutable view p(3) from shared view p(2).
     assert!(
-        sel.establish_element_view(
-            p(3),
-            view_u16_mut,
-            p(3),
-            &shared_arg(p(2)),
-            u16_ty,
-            ElementViewRegion::WholeCollection,
-            &[],
-        )
-        .is_err()
+        instruction_selector
+            .establish_element_view(
+                p(3),
+                view_u16_mut,
+                p(3),
+                &shared_arg(p(2)),
+                u16_ty,
+                ElementViewRegion::WholeCollection,
+                &[],
+            )
+            .is_err()
     );
 
     // 2. Projected path through Referent -> FixedIndex(1) -> Field(11) on [Rec; 2] + canonical literal leaf copy.
     let mut rec_fields = Vec::new();
-    collect_record_fields(&resolver, p(1), rec_ty, &mut rec_fields).unwrap();
-    collect_record_fields(&resolver, p(2), rec_ty, &mut rec_fields).unwrap();
+    collect_record_fields(&resolver, p(1), record_type, &mut rec_fields).unwrap();
+    collect_record_fields(&resolver, p(2), record_type, &mut rec_fields).unwrap();
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
     let mut sel_proj = Selector {
         resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
@@ -3226,10 +3259,10 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         (p(6), 13),
     ]);
     sel_proj.set_place_types(vec![
-        (p(1), rec_ty),
-        (p(2), rec_ty),
-        (p(3), rec_arr_ty),
-        (p(4), ref_rec_arr_ty),
+        (p(1), record_type),
+        (p(2), record_type),
+        (p(3), record_array_type),
+        (p(4), record_array_reference_type),
         (p(5), view_u8_shared),
         (p(6), view_u8_shared),
     ]);
@@ -3311,21 +3344,21 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
     // 3. Structural ElementView (@[Rec]) accessed through a borrowed param pointer + FixedIndex(1).Field(11).
     let view_rec_shared = tid(10);
     let view_rec_mut = tid(11);
-    drop(sel);
+    drop(instruction_selector);
     drop(sel_proj);
     drop(resolver);
     let mut rows_with_rec_view = rows;
     rows_with_rec_view.push(make_ty(
         view_rec_shared,
         StructuralTypeShape::ElementView {
-            element: rec_ty,
+            element: record_type,
             access: Some(StructuralAccess::SharedBorrow),
         },
     ));
     rows_with_rec_view.push(make_ty(
         view_rec_mut,
         StructuralTypeShape::ElementView {
-            element: rec_ty,
+            element: record_type,
             access: Some(StructuralAccess::MutableBorrow),
         },
     ));
@@ -3334,15 +3367,15 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         resolve_local_element_view(&view_resolver, view_rec_shared).unwrap();
     let rec_view_mut_layout = resolve_local_element_view(&view_resolver, view_rec_mut).unwrap();
     let mut rec_fields_param = Vec::new();
-    collect_record_fields(&view_resolver, p(1), rec_ty, &mut rec_fields_param).unwrap();
-    collect_record_fields(&view_resolver, p(2), rec_ty, &mut rec_fields_param).unwrap();
+    collect_record_fields(&view_resolver, p(1), record_type, &mut rec_fields_param).unwrap();
+    collect_record_fields(&view_resolver, p(2), record_type, &mut rec_fields_param).unwrap();
     rec_fields_param.sort_unstable_by_key(|&(key, _)| key);
-    let mut sel_param = Selector {
+    let mut parameter_selector = Selector {
         resolver: Some(view_resolver),
         record_fields: rec_fields_param,
         ..selector()
     };
-    sel_param.set_locals(vec![
+    parameter_selector.set_locals(vec![
         (p(1), 0),
         (p(2), 2),
         (p(3), 4),
@@ -3350,23 +3383,23 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         (p(5), 10),
         (p(6), 11),
     ]);
-    sel_param.set_param_pointers(vec![p(5)]);
-    sel_param.set_readonly_param_places(vec![p(5)]);
-    sel_param.set_place_types(vec![
-        (p(1), rec_ty),
-        (p(2), rec_ty),
-        (p(3), rec_arr_ty),
+    parameter_selector.set_param_pointers(vec![p(5)]);
+    parameter_selector.set_readonly_param_places(vec![p(5)]);
+    parameter_selector.set_place_types(vec![
+        (p(1), record_type),
+        (p(2), record_type),
+        (p(3), record_array_type),
         (p(4), view_rec_shared),
         (p(5), view_rec_shared),
         (p(6), view_rec_mut),
     ]);
-    sel_param.set_structural_arrays(vec![(p(3), struct_arr_layout)]);
-    sel_param.set_element_views(vec![
+    parameter_selector.set_structural_arrays(vec![(p(3), struct_arr_layout)]);
+    parameter_selector.set_element_views(vec![
         (p(4), rec_view_shared_layout),
         (p(5), rec_view_shared_layout),
         (p(6), rec_view_mut_layout),
     ]);
-    sel_param
+    parameter_selector
         .establish_fields(
             p(1),
             None,
@@ -3376,7 +3409,7 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             ],
         )
         .unwrap();
-    sel_param
+    parameter_selector
         .establish_fields(
             p(2),
             None,
@@ -3386,10 +3419,10 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
             ],
         )
         .unwrap();
-    sel_param
+    parameter_selector
         .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
         .unwrap();
-    sel_param
+    parameter_selector
         .establish_element_view(
             p(4),
             view_rec_shared,
@@ -3399,17 +3432,21 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
                 access: StructuralAccess::SharedBorrow,
                 path: vec![],
             },
-            rec_ty,
+            record_type,
             ElementViewRegion::WholeCollection,
             &[],
         )
         .unwrap();
-    sel_param.local_address(p(4)).unwrap();
-    sel_param.code.push(Instruction::Mov(TEMP1, SCRATCH));
-    sel_param.raw_local_slot_address(p(5)).unwrap();
-    sel_param.code.push(Instruction::Store(SCRATCH, TEMP1));
+    parameter_selector.local_address(p(4)).unwrap();
+    parameter_selector
+        .code
+        .push(Instruction::Mov(TEMP1, SCRATCH));
+    parameter_selector.raw_local_slot_address(p(5)).unwrap();
+    parameter_selector
+        .code
+        .push(Instruction::Store(SCRATCH, TEMP1));
     assert!(
-        sel_param
+        parameter_selector
             .establish_element_view(
                 p(6),
                 view_rec_mut,
@@ -3419,14 +3456,16 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
                     access: StructuralAccess::SharedBorrow,
                     path: vec![],
                 },
-                rec_ty,
+                record_type,
                 ElementViewRegion::WholeCollection,
                 &[],
             )
             .is_err()
     );
-    sel_param.element_view_length(p(5), 8, v(6)).unwrap();
-    sel_param
+    parameter_selector
+        .element_view_length(p(5), 8, v(6))
+        .unwrap();
+    parameter_selector
         .read_local_projected_scalar(
             p(5),
             &[
@@ -3439,11 +3478,11 @@ fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
         )
         .unwrap();
     assert_eq!(
-        eval_selected_with_locals(&sel_param.code, &proj_inputs, v(6), 14).unwrap(),
+        eval_selected_with_locals(&parameter_selector.code, &proj_inputs, v(6), 14).unwrap(),
         2
     );
     assert_eq!(
-        eval_selected_with_locals(&sel_param.code, &proj_inputs, v(5), 14).unwrap(),
+        eval_selected_with_locals(&parameter_selector.code, &proj_inputs, v(5), 14).unwrap(),
         (-42i64) as u64
     );
 }
@@ -3461,11 +3500,11 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     let f = |id: u64| StructuralFieldId::new(id).unwrap();
     let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
-    let rec_ty = tid(1);
+    let record_type = tid(1);
     let rows = vec![StructuralTypeDeclaration {
         no_code_affine_cleanup: true,
         ..structural_type(
-            rec_ty,
+            record_type,
             1,
             StructuralTypeShape::Record {
                 fields: vec![
@@ -3491,102 +3530,115 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
     let mut rec_fields = Vec::new();
     for place in [p(1), p(2), p(3), p(4)] {
-        collect_record_fields(&resolver, place, rec_ty, &mut rec_fields).unwrap();
+        collect_record_fields(&resolver, place, record_type, &mut rec_fields).unwrap();
     }
     rec_fields.sort_unstable_by_key(|&(key, _)| key);
 
-    let mut sel = Selector {
+    let mut instruction_selector = Selector {
         resolver: Some(resolver),
         owned_binding_scratch_base: 7,
         owned_binding_scratch_words: 4,
         record_fields: rec_fields,
         ..selector()
     };
-    sel.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)]);
-    sel.set_param_pointers(vec![p(3), p(4), p(5)]);
-    sel.set_readonly_param_places(vec![p(3)]);
-    sel.set_block_structural_params(vec![
+    instruction_selector.set_locals(vec![(p(1), 0), (p(2), 2), (p(3), 4), (p(4), 5), (p(5), 6)]);
+    instruction_selector.set_param_pointers(vec![p(3), p(4), p(5)]);
+    instruction_selector.set_readonly_param_places(vec![p(3)]);
+    instruction_selector.set_block_structural_params(vec![
         (p(1), BlockParamKind::Owned { byte_size: 16 }),
         (p(2), BlockParamKind::Owned { byte_size: 16 }),
         (
             p(3),
             BlockParamKind::Borrowed {
                 access: StructuralAccess::SharedBorrow,
-                structural_type: rec_ty,
+                structural_type: record_type,
             },
         ),
         (
             p(4),
             BlockParamKind::Borrowed {
                 access: StructuralAccess::SharedBorrow,
-                structural_type: rec_ty,
+                structural_type: record_type,
             },
         ),
         (
             p(5),
             BlockParamKind::Borrowed {
                 access: StructuralAccess::MutableBorrow,
-                structural_type: rec_ty,
+                structural_type: record_type,
             },
         ),
     ]);
-    sel.set_place_types(vec![
-        (p(1), rec_ty),
-        (p(2), rec_ty),
-        (p(3), rec_ty),
-        (p(4), rec_ty),
-        (p(5), rec_ty),
+    instruction_selector.set_place_types(vec![
+        (p(1), record_type),
+        (p(2), record_type),
+        (p(3), record_type),
+        (p(4), record_type),
+        (p(5), record_type),
     ]);
 
     // Fail-closed: cannot bind shared-borrow place p(3) to mutable block parameter p(5).
     assert!(
-        sel.emit_structural_bindings(&[binding(p(5), p(3), StructuralAccess::SharedBorrow)], 0,)
+        instruction_selector
+            .emit_structural_bindings(&[binding(p(5), p(3), StructuralAccess::SharedBorrow)], 0,)
             .is_err()
     );
 
     // Initialize p(1) = {11, 22}, p(2) = {33, 44}, bind p(3) -> p(1), p(4) -> p(2).
-    sel.establish_fields(
-        p(1),
-        None,
-        &[
-            scalar_initializer(f(1), v(1)),
-            scalar_initializer(f(2), v(2)),
-        ],
-    )
-    .unwrap();
-    sel.establish_fields(
-        p(2),
-        None,
-        &[
-            scalar_initializer(f(1), v(3)),
-            scalar_initializer(f(2), v(4)),
-        ],
-    )
-    .unwrap();
-    sel.emit_structural_bindings(
-        &[
-            binding(p(3), p(1), StructuralAccess::SharedBorrow),
-            binding(p(4), p(2), StructuralAccess::SharedBorrow),
-        ],
-        0,
-    )
-    .unwrap();
+    instruction_selector
+        .establish_fields(
+            p(1),
+            None,
+            &[
+                scalar_initializer(f(1), v(1)),
+                scalar_initializer(f(2), v(2)),
+            ],
+        )
+        .unwrap();
+    instruction_selector
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                scalar_initializer(f(1), v(3)),
+                scalar_initializer(f(2), v(4)),
+            ],
+        )
+        .unwrap();
+    instruction_selector
+        .emit_structural_bindings(
+            &[
+                binding(p(3), p(1), StructuralAccess::SharedBorrow),
+                binding(p(4), p(2), StructuralAccess::SharedBorrow),
+            ],
+            0,
+        )
+        .unwrap();
     // Simultaneous swap of owned p(1) <-> p(2) AND borrowed pointers p(3) <-> p(4)!
     // After swap: p(1) = {33, 44}, p(2) = {11, 22}, p(3) points to p(2) ({11, 22}), p(4) points to p(1) ({33, 44}).
-    sel.emit_structural_bindings(
-        &[
-            binding(p(1), p(2), StructuralAccess::Owned),
-            binding(p(2), p(1), StructuralAccess::Owned),
-            binding(p(3), p(4), StructuralAccess::SharedBorrow),
-            binding(p(4), p(3), StructuralAccess::SharedBorrow),
-        ],
-        0,
-    )
-    .unwrap();
-    sel.read_local_field(p(1), None, f(1), v(5)).unwrap();
-    sel.read_local_field(p(2), None, f(2), v(6)).unwrap();
-    sel.read_local_field(p(3), None, f(1), v(7)).unwrap();
-    sel.read_local_field(p(4), None, f(2), v(8)).unwrap();
+    instruction_selector
+        .emit_structural_bindings(
+            &[
+                binding(p(1), p(2), StructuralAccess::Owned),
+                binding(p(2), p(1), StructuralAccess::Owned),
+                binding(p(3), p(4), StructuralAccess::SharedBorrow),
+                binding(p(4), p(3), StructuralAccess::SharedBorrow),
+            ],
+            0,
+        )
+        .unwrap();
+    instruction_selector
+        .read_local_field(p(1), None, f(1), v(5))
+        .unwrap();
+    instruction_selector
+        .read_local_field(p(2), None, f(2), v(6))
+        .unwrap();
+    instruction_selector
+        .read_local_field(p(3), None, f(1), v(7))
+        .unwrap();
+    instruction_selector
+        .read_local_field(p(4), None, f(2), v(8))
+        .unwrap();
     let inputs = [
         (v(1), 11),
         (v(2), 22),
@@ -3599,19 +3651,19 @@ fn structural_block_bindings_swap_and_escalation_execute_on_alpha_vm() {
     ];
     let _ = u64_closed;
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(5), 12).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(5), 12).unwrap(),
         33
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(6), 12).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(6), 12).unwrap(),
         22
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(7), 12).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(7), 12).unwrap(),
         11
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(8), 12).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(8), 12).unwrap(),
         44
     );
 }
@@ -3878,60 +3930,60 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         no_code_affine_cleanup: true,
         ..structural_type(id, id.get() as u32, shape)
     };
-    let bounded_ty = tid(1);
-    let shared_view_ty = tid(2);
-    let mut_view_ty = tid(3);
-    let holder_ty = tid(4);
+    let bounded_type = tid(1);
+    let shared_view_type = tid(2);
+    let mutable_view_type = tid(3);
+    let holder_type = tid(4);
     let rows = vec![
         make_ty(
-            bounded_ty,
+            bounded_type,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { capacity: 16 }),
         ),
         make_ty(
-            shared_view_ty,
+            shared_view_type,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: Some(StructuralAccess::SharedBorrow),
             }),
         ),
         make_ty(
-            mut_view_ty,
+            mutable_view_type,
             StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                 access: Some(StructuralAccess::MutableBorrow),
             }),
         ),
         make_ty(
-            holder_ty,
+            holder_type,
             StructuralTypeShape::Record {
                 fields: vec![
-                    relevant_field(f(1), 10, StructuralFieldType::Structural(bounded_ty)),
-                    relevant_field(f(2), 11, StructuralFieldType::Structural(shared_view_ty)),
+                    relevant_field(f(1), 10, StructuralFieldType::Structural(bounded_type)),
+                    relevant_field(f(2), 11, StructuralFieldType::Structural(shared_view_type)),
                 ],
                 storage: StructuralRecordStorage::Packed,
             },
         ),
     ];
     let resolver = StructuralLayoutResolver::new(&rows).unwrap();
-    let holder_words = (resolver.shape(holder_ty).unwrap().byte_size as usize).div_ceil(8);
+    let holder_words = (resolver.shape(holder_type).unwrap().byte_size as usize).div_ceil(8);
     // p(1) = Holder (owned), p(2) = source literal view, p(3) = second literal view.
-    let mut sel = Selector {
+    let mut instruction_selector = Selector {
         resolver: Some(resolver),
         ..selector()
     };
-    sel.set_locals(vec![
+    instruction_selector.set_locals(vec![
         (p(1), 0),
         (p(2), holder_words),
         (p(3), holder_words + 4),
     ]);
-    sel.set_place_types(vec![
-        (p(1), holder_ty),
-        (p(2), shared_view_ty),
-        (p(3), shared_view_ty),
+    instruction_selector.set_place_types(vec![
+        (p(1), holder_type),
+        (p(2), shared_view_type),
+        (p(3), shared_view_type),
     ]);
-    sel.set_byte_locals(vec![
+    instruction_selector.set_byte_locals(vec![
         (p(2), LocalByteSequence::ViewSlot { writable: false }),
         (p(3), LocalByteSequence::ViewSlot { writable: false }),
     ]);
-    sel.set_value_types(vec![(v(4), u8_closed)]);
+    instruction_selector.set_value_types(vec![(v(4), u8_closed)]);
     let owned_holder = StructuralArgument {
         place: p(1),
         access: StructuralAccess::Owned,
@@ -3944,40 +3996,54 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     };
     // Fail-closed: cannot write/store through SharedBorrow or write into immutable view field.
     assert!(
-        sel.structural_byte_sequence_field_write(&shared_holder, Some(f(1)), &[], v(2), v(4))
+        instruction_selector
+            .structural_byte_sequence_field_write(&shared_holder, Some(f(1)), &[], v(2), v(4))
             .is_err()
     );
     assert!(
-        sel.structural_byte_sequence_field_write(&owned_holder, Some(f(2)), &[], v(2), v(4))
+        instruction_selector
+            .structural_byte_sequence_field_write(&owned_holder, Some(f(2)), &[], v(2), v(4))
             .is_err()
     );
     assert!(
-        sel.structural_byte_sequence_field_store(&shared_holder, f(1), p(2), v(1))
+        instruction_selector
+            .structural_byte_sequence_field_store(&shared_holder, f(1), p(2), v(1))
             .is_err()
     );
     assert!(
-        sel.structural_byte_view_field_store(&shared_holder, Some(f(2)), &[], p(3))
+        instruction_selector
+            .structural_byte_view_field_store(&shared_holder, Some(f(2)), &[], p(3))
             .is_err()
     );
 
     // Populate bounded field f(1) from literal "hello" (p(2)), overwrite byte 1 -> 'a',
     // and store view literal "world!" (p(3)) into view field f(2).
-    sel.establish_byte_sequence_literal(p(2), b"hello").unwrap();
-    sel.establish_byte_sequence_literal(p(3), b"world!")
+    instruction_selector
+        .establish_byte_sequence_literal(p(2), b"hello")
         .unwrap();
-    sel.structural_byte_sequence_field_store(&owned_holder, f(1), p(2), v(1))
+    instruction_selector
+        .establish_byte_sequence_literal(p(3), b"world!")
         .unwrap();
-    sel.structural_byte_sequence_field_write(&owned_holder, Some(f(1)), &[], v(2), v(4))
+    instruction_selector
+        .structural_byte_sequence_field_store(&owned_holder, f(1), p(2), v(1))
         .unwrap();
-    sel.structural_byte_view_field_store(&owned_holder, Some(f(2)), &[], p(3))
+    instruction_selector
+        .structural_byte_sequence_field_write(&owned_holder, Some(f(1)), &[], v(2), v(4))
         .unwrap();
-    sel.structural_byte_sequence_field_length(&owned_holder, Some(f(1)), &[], v(5))
+    instruction_selector
+        .structural_byte_view_field_store(&owned_holder, Some(f(2)), &[], p(3))
         .unwrap();
-    sel.structural_byte_sequence_field_read(&owned_holder, Some(f(1)), &[], v(2), u8_closed, v(6))
+    instruction_selector
+        .structural_byte_sequence_field_length(&owned_holder, Some(f(1)), &[], v(5))
         .unwrap();
-    sel.structural_byte_sequence_field_length(&owned_holder, Some(f(2)), &[], v(7))
+    instruction_selector
+        .structural_byte_sequence_field_read(&owned_holder, Some(f(1)), &[], v(2), u8_closed, v(6))
         .unwrap();
-    sel.structural_byte_sequence_field_read(&owned_holder, Some(f(2)), &[], v(3), u8_closed, v(8))
+    instruction_selector
+        .structural_byte_sequence_field_length(&owned_holder, Some(f(2)), &[], v(7))
+        .unwrap();
+    instruction_selector
+        .structural_byte_sequence_field_read(&owned_holder, Some(f(2)), &[], v(3), u8_closed, v(8))
         .unwrap();
     // ByteSequenceOperand::Field (holder.f2 == "world!") and projected ByteSequenceOperand::Whole (holder.f1 != "hello").
     let field_f2 = ByteSequenceOperand::Field {
@@ -4011,8 +4077,11 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
         },
         length: v(5),
     };
-    sel.byte_sequence_equal(&field_f2, &whole_p3, v(9)).unwrap();
-    sel.byte_sequence_equal(&projected_f1, &whole_p2, v(10))
+    instruction_selector
+        .byte_sequence_equal(&field_f2, &whole_p3, v(9))
+        .unwrap();
+    instruction_selector
+        .byte_sequence_equal(&projected_f1, &whole_p2, v(10))
         .unwrap();
     let inputs = [
         (v(1), 5),
@@ -4028,27 +4097,27 @@ fn structural_byte_sequence_and_view_fields_execute_on_alpha_vm() {
     ];
     let total_words = holder_words + 8;
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(5), total_words).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(5), total_words).unwrap(),
         5
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(6), total_words).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(6), total_words).unwrap(),
         u64::from(b'a')
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(7), total_words).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(7), total_words).unwrap(),
         6
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(8), total_words).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(8), total_words).unwrap(),
         u64::from(b'!')
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(9), total_words).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(9), total_words).unwrap(),
         1
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(10), total_words).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(10), total_words).unwrap(),
         0
     );
 }
@@ -4105,9 +4174,9 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     let u64_closed = ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let i32_closed = ClosedIntegerType::new(IntegerSign::Signed, 32).unwrap();
     let u64_scalar = ClosedScalarType::Integer(u64_closed);
-    let addr_scalar = ClosedScalarType::Integer(ClosedIntegerType::address(64).unwrap());
+    let address_scalar = ClosedScalarType::Integer(ClosedIntegerType::address(64).unwrap());
 
-    let decls = vec![
+    let declarations = vec![
         structural_type(
             ty(1),
             1,
@@ -4123,17 +4192,17 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
             ),
         ),
     ];
-    let resolver = StructuralLayoutResolver::new(&decls).unwrap();
+    let resolver = StructuralLayoutResolver::new(&declarations).unwrap();
     let native_geometry =
-        NativeGeometry::new(&decls, target::NativeTarget::alpha_bootstrap()).unwrap();
+        NativeGeometry::new(&declarations, target::NativeTarget::alpha_bootstrap()).unwrap();
 
-    let mut sel = Selector {
+    let mut instruction_selector = Selector {
         resolver: Some(resolver),
         native_geometry: Some(native_geometry),
         ..selector()
     };
-    sel.set_locals(vec![(p(1), 0), (p(2), 1)]);
-    sel.set_place_types(vec![(p(1), ty(1)), (p(2), ty(2))]);
+    instruction_selector.set_locals(vec![(p(1), 0), (p(2), 1)]);
+    instruction_selector.set_place_types(vec![(p(1), ty(1)), (p(2), ty(2))]);
 
     let loc1 = StructuralArgument {
         place: p(1),
@@ -4147,128 +4216,138 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
     };
 
     // Observe Address & Alignment of p(1).
-    sel.observe_storage_location(
-        StorageLocationQuery::Address,
-        p(1),
-        &[],
-        &[],
-        v(10),
-        addr_scalar,
-    )
-    .unwrap();
-    sel.observe_storage_location(
-        StorageLocationQuery::Alignment,
-        p(1),
-        &[],
-        &[],
-        v(11),
-        u64_scalar,
-    )
-    .unwrap();
+    instruction_selector
+        .observe_storage_location(
+            StorageLocationQuery::Address,
+            p(1),
+            &[],
+            &[],
+            v(10),
+            address_scalar,
+        )
+        .unwrap();
+    instruction_selector
+        .observe_storage_location(
+            StorageLocationQuery::Alignment,
+            p(1),
+            &[],
+            &[],
+            v(11),
+            u64_scalar,
+        )
+        .unwrap();
 
     // Store 40 into AtomicU64, fetch_add 2 -> old 40, fetch_xor 0x0f -> old 42, now 37,
     // compare_exchange(37, 99) -> old 37, load -> 99.
-    sel.atomic_access(
-        &loc1,
-        u64_closed,
-        0,
-        AtomicAccessEvent::Store {
-            value: v(1),
-            ordering: MemoryOrdering::Publish,
-        },
-        None,
-        None,
-    )
-    .unwrap();
-    sel.atomic_access(
-        &loc1,
-        u64_closed,
-        0,
-        AtomicAccessEvent::ReadModifyWrite {
-            operation: AtomicReadModifyWrite::FetchAdd,
-            operand: v(2),
-            ordering: MemoryOrdering::ReceivePublish,
-        },
-        None,
-        Some(v(12)),
-    )
-    .unwrap();
-    sel.atomic_access(
-        &loc1,
-        u64_closed,
-        0,
-        AtomicAccessEvent::ReadModifyWrite {
-            operation: AtomicReadModifyWrite::FetchXor,
-            operand: v(3),
-            ordering: MemoryOrdering::GlobalOrder,
-        },
-        None,
-        Some(v(13)),
-    )
-    .unwrap();
-    sel.atomic_access(
-        &loc1,
-        u64_closed,
-        0,
-        AtomicAccessEvent::CompareExchange {
-            expected: v(4),
-            replacement: v(5),
-            success: MemoryOrdering::GlobalOrder,
-            failure: MemoryOrdering::Receive,
-        },
-        None,
-        Some(v(14)),
-    )
-    .unwrap();
-    sel.atomic_access(
-        &loc1,
-        u64_closed,
-        0,
-        AtomicAccessEvent::Load {
-            ordering: MemoryOrdering::Receive,
-        },
-        None,
-        Some(v(15)),
-    )
-    .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc1,
+            u64_closed,
+            0,
+            AtomicAccessEvent::Store {
+                value: v(1),
+                ordering: MemoryOrdering::Publish,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc1,
+            u64_closed,
+            0,
+            AtomicAccessEvent::ReadModifyWrite {
+                operation: AtomicReadModifyWrite::FetchAdd,
+                operand: v(2),
+                ordering: MemoryOrdering::ReceivePublish,
+            },
+            None,
+            Some(v(12)),
+        )
+        .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc1,
+            u64_closed,
+            0,
+            AtomicAccessEvent::ReadModifyWrite {
+                operation: AtomicReadModifyWrite::FetchXor,
+                operand: v(3),
+                ordering: MemoryOrdering::GlobalOrder,
+            },
+            None,
+            Some(v(13)),
+        )
+        .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc1,
+            u64_closed,
+            0,
+            AtomicAccessEvent::CompareExchange {
+                expected: v(4),
+                replacement: v(5),
+                success: MemoryOrdering::GlobalOrder,
+                failure: MemoryOrdering::Receive,
+            },
+            None,
+            Some(v(14)),
+        )
+        .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc1,
+            u64_closed,
+            0,
+            AtomicAccessEvent::Load {
+                ordering: MemoryOrdering::Receive,
+            },
+            None,
+            Some(v(15)),
+        )
+        .unwrap();
 
     // Signed i32 atomic: store -10, fetch_sub 5 -> old -10, load -> -15.
-    sel.atomic_access(
-        &loc2,
-        i32_closed,
-        0,
-        AtomicAccessEvent::Store {
-            value: v(6),
-            ordering: MemoryOrdering::Publish,
-        },
-        None,
-        None,
-    )
-    .unwrap();
-    sel.atomic_access(
-        &loc2,
-        i32_closed,
-        0,
-        AtomicAccessEvent::ReadModifyWrite {
-            operation: AtomicReadModifyWrite::FetchSub,
-            operand: v(7),
-            ordering: MemoryOrdering::ReceivePublish,
-        },
-        None,
-        Some(v(16)),
-    )
-    .unwrap();
-    sel.atomic_access(
-        &loc2,
-        i32_closed,
-        0,
-        AtomicAccessEvent::Load {
-            ordering: MemoryOrdering::Receive,
-        },
-        None,
-        Some(v(17)),
-    )
-    .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc2,
+            i32_closed,
+            0,
+            AtomicAccessEvent::Store {
+                value: v(6),
+                ordering: MemoryOrdering::Publish,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc2,
+            i32_closed,
+            0,
+            AtomicAccessEvent::ReadModifyWrite {
+                operation: AtomicReadModifyWrite::FetchSub,
+                operand: v(7),
+                ordering: MemoryOrdering::ReceivePublish,
+            },
+            None,
+            Some(v(16)),
+        )
+        .unwrap();
+    instruction_selector
+        .atomic_access(
+            &loc2,
+            i32_closed,
+            0,
+            AtomicAccessEvent::Load {
+                ordering: MemoryOrdering::Receive,
+            },
+            None,
+            Some(v(17)),
+        )
+        .unwrap();
 
     let inputs = [
         (v(1), 40u64),
@@ -4288,35 +4367,35 @@ fn atomics_and_storage_location_execute_on_alpha_vm() {
         (v(17), 0),
     ];
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(10), 2).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(10), 2).unwrap(),
         TEST_FRAME as u64
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(11), 2).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(11), 2).unwrap(),
         8
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(12), 2).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(12), 2).unwrap(),
         40
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(13), 2).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(13), 2).unwrap(),
         42
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(14), 2).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(14), 2).unwrap(),
         37
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(15), 2).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(15), 2).unwrap(),
         99
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(16), 2).unwrap() as i64,
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(16), 2).unwrap() as i64,
         -10
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(17), 2).unwrap() as i64,
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(17), 2).unwrap() as i64,
         -15
     );
 }
@@ -4444,7 +4523,7 @@ fn raw_borrows_execute_on_alpha_vm() {
 
     // 3. Structural record BorrowAt (@Record) + UpgradeMutability (@Record -> @mutable Record)
     // verifies that upgrading a local structural Reference copies its stored referent pointer.
-    let rec_ty = tid(7);
+    let record_type = tid(7);
     let shared_rec_ref = tid(8);
     let mut_rec_ref = tid(9);
     let f1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
@@ -4452,7 +4531,7 @@ fn raw_borrows_execute_on_alpha_vm() {
     let mut rec_rows = rows;
     rec_rows.extend([
         structural_type(
-            rec_ty,
+            record_type,
             7,
             StructuralTypeShape::Record {
                 fields: vec![
@@ -4474,7 +4553,7 @@ fn raw_borrows_execute_on_alpha_vm() {
             shared_rec_ref,
             8,
             StructuralTypeShape::Reference {
-                referent: rec_ty,
+                referent: record_type,
                 access: StructuralAccess::SharedBorrow,
             },
         ),
@@ -4482,7 +4561,7 @@ fn raw_borrows_execute_on_alpha_vm() {
             mut_rec_ref,
             9,
             StructuralTypeShape::Reference {
-                referent: rec_ty,
+                referent: record_type,
                 access: StructuralAccess::MutableBorrow,
             },
         ),
@@ -4496,7 +4575,7 @@ fn raw_borrows_execute_on_alpha_vm() {
         (p(3), 2), // upgraded @mutable Record (1 word pointer)
     ]);
     rsel.set_place_types(vec![
-        (p(1), rec_ty),
+        (p(1), record_type),
         (p(2), shared_rec_ref),
         (p(3), mut_rec_ref),
     ]);
@@ -4551,19 +4630,19 @@ fn activation_claims_execute_on_alpha_vm() {
     let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
     let i64_closed = ClosedScalarType::try_from(i64_scalar).unwrap();
 
-    let claim_ty = tid(1);
-    let result_ty = tid(2);
+    let claim_type = tid(1);
+    let result_type = tid(2);
     let established_case = c(10);
     let rejected_case = c(11);
 
     let rows = vec![
         structural_type(
-            claim_ty,
+            claim_type,
             1,
             StructuralTypeShape::PrimitiveScalar(u64_scalar),
         ),
         structural_type(
-            result_ty,
+            result_type,
             2,
             StructuralTypeShape::Sum {
                 cases: vec![
@@ -4574,7 +4653,7 @@ fn activation_claims_execute_on_alpha_vm() {
                         fields: vec![relevant_field(
                             f(20),
                             20,
-                            StructuralFieldType::Structural(claim_ty),
+                            StructuralFieldType::Structural(claim_type),
                         )],
                     },
                     StructuralCaseDeclaration {
@@ -4630,7 +4709,7 @@ fn activation_claims_execute_on_alpha_vm() {
 
         sel.establish_activation_claim(
             p(1),
-            result_ty,
+            result_type,
             32,
             v(1),
             established_case,
@@ -4658,7 +4737,7 @@ fn activation_claims_execute_on_alpha_vm() {
             (v(7), 99),
             (v(8), 99),
         ];
-        let base_addr = eval_selected_with_locals(&sel.code, &inputs, v(3), 8).unwrap();
+        let base_address = eval_selected_with_locals(&sel.code, &inputs, v(3), 8).unwrap();
         assert_eq!(
             eval_selected_with_locals(&sel.code, &inputs, v(2), 8).unwrap(),
             expected_tag,
@@ -4666,7 +4745,7 @@ fn activation_claims_execute_on_alpha_vm() {
         );
         assert_eq!(
             eval_selected_with_locals(&sel.code, &inputs, v(4), 8).unwrap(),
-            base_addr + 32
+            base_address + 32
         );
         assert_eq!(
             eval_selected_with_locals(&sel.code, &inputs, v(5), 8).unwrap(),
@@ -4687,16 +4766,16 @@ fn activation_claims_execute_on_alpha_vm() {
     }
 
     // 2. Fail-closed validation for EstablishActivationClaim.
-    let mut bad_sel = selector();
-    bad_sel.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
-    bad_sel.set_locals(vec![(p(1), 0)]);
-    bad_sel.set_value_types(vec![(v(1), i64_closed), (v(2), u64_closed)]);
+    let mut bad_selector = selector();
+    bad_selector.resolver = Some(StructuralLayoutResolver::new(&rows).unwrap());
+    bad_selector.set_locals(vec![(p(1), 0)]);
+    bad_selector.set_value_types(vec![(v(1), i64_closed), (v(2), u64_closed)]);
     // Non-u64 committed value must be rejected.
     assert!(
-        bad_sel
+        bad_selector
             .establish_activation_claim(
                 p(1),
-                result_ty,
+                result_type,
                 32,
                 v(1),
                 established_case,
@@ -4707,10 +4786,10 @@ fn activation_claims_execute_on_alpha_vm() {
     );
     // Swapped cases must be rejected.
     assert!(
-        bad_sel
+        bad_selector
             .establish_activation_claim(
                 p(1),
-                result_ty,
+                result_type,
                 32,
                 v(2),
                 rejected_case,
@@ -4723,10 +4802,10 @@ fn activation_claims_execute_on_alpha_vm() {
     let mut bad_tag_layout = establish_layout.clone();
     bad_tag_layout.tag_shape = ValueShape::integer(8, 8);
     assert!(
-        bad_sel
+        bad_selector
             .establish_activation_claim(
                 p(1),
-                result_ty,
+                result_type,
                 32,
                 v(2),
                 established_case,
@@ -4879,10 +4958,10 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     let ref_i8_shared = tid(6);
     let ref_u32_shared = tid(7);
     let ref_u32_mut = tid(8);
-    let rec_ty = tid(9);
+    let record_type = tid(9);
     let ref_rec_shared = tid(10);
     let ref_rec_mut = tid(11);
-    let owner_ty = tid(12);
+    let owner_type = tid(12);
 
     let field = |raw: u32, scalar: ScalarType| {
         relevant_field(f(u64::from(raw)), raw, StructuralFieldType::Scalar(scalar))
@@ -4932,7 +5011,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
             },
         ),
         structural_type(
-            rec_ty,
+            record_type,
             9,
             StructuralTypeShape::Record {
                 fields: vec![field(70, u32_scalar), field(71, u32_scalar)],
@@ -4943,7 +5022,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
             ref_rec_shared,
             10,
             StructuralTypeShape::Reference {
-                referent: rec_ty,
+                referent: record_type,
                 access: StructuralAccess::SharedBorrow,
             },
         ),
@@ -4951,12 +5030,12 @@ fn storage_and_access_references_execute_on_alpha_vm() {
             ref_rec_mut,
             11,
             StructuralTypeShape::Reference {
-                referent: rec_ty,
+                referent: record_type,
                 access: StructuralAccess::MutableBorrow,
             },
         ),
         structural_type(
-            owner_ty,
+            owner_type,
             12,
             StructuralTypeShape::Record {
                 fields: vec![field(80, u64_scalar), field(81, u64_scalar)],
@@ -5132,8 +5211,8 @@ fn storage_and_access_references_execute_on_alpha_vm() {
         (p(4), 4), // @u32 from Resident (2 words)
     ]);
     asel.set_place_types(vec![
-        (p(1), rec_ty),
-        (p(2), owner_ty),
+        (p(1), record_type),
+        (p(2), owner_type),
         (p(3), ref_rec_mut),
         (p(4), ref_u32_shared),
     ]);
@@ -5152,9 +5231,9 @@ fn storage_and_access_references_execute_on_alpha_vm() {
     asel.store_place_u64(p(2), 8, TEMP1).unwrap();
 
     let resident_backing = AccessReferenceBacking::Resident(ResidentReferenceBacking {
-        owner: owner_ty,
-        schema: rec_ty,
-        carrier: rec_ty,
+        owner: owner_type,
+        schema: record_type,
+        carrier: record_type,
         roles: ResidentReferenceSource {
             base: f(80),
             length: f(81),
@@ -5163,18 +5242,18 @@ fn storage_and_access_references_execute_on_alpha_vm() {
         },
         placement_commitment: [0; 32],
     });
-    let mut_owner_arg = StructuralArgument {
+    let mutable_owner_argument = StructuralArgument {
         place: p(2),
         access: StructuralAccess::MutableBorrow,
         path: vec![],
     };
-    let shared_owner_arg = StructuralArgument {
+    let shared_owner_argument = StructuralArgument {
         place: p(2),
         access: StructuralAccess::SharedBorrow,
         path: vec![],
     };
 
-    asel.establish_access_reference(p(3), &mut_owner_arg, &resident_backing, &[])
+    asel.establish_access_reference(p(3), &mutable_owner_argument, &resident_backing, &[])
         .unwrap();
     // Write field 70 (+0) = 0xBEEF_4321 through the resident @mutable Record, then read
     // via resident @u32 (which points to +0) and directly via p(1).field(70)!
@@ -5190,7 +5269,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
         4,
     )
     .unwrap();
-    asel.establish_access_reference(p(4), &shared_owner_arg, &resident_backing, &[])
+    asel.establish_access_reference(p(4), &shared_owner_argument, &resident_backing, &[])
         .unwrap();
     asel.local_address(p(4)).unwrap();
     asel.emit_load_encoded_scalar(v(2));
@@ -5215,16 +5294,16 @@ fn storage_and_access_references_execute_on_alpha_vm() {
 
     // Fail-closed: BorrowedExtent, Owned source, and Shared->Mutable escalation.
     let borrowed_extent = AccessReferenceBacking::BorrowedExtent(BorrowedExtentBacking {
-        owner: owner_ty,
-        schema: rec_ty,
-        carrier: rec_ty,
+        owner: owner_type,
+        schema: record_type,
+        carrier: record_type,
         base: f(80),
         length: f(81),
         granted: d(1),
         placement_commitment: [0; 32],
     });
     assert!(
-        asel.establish_access_reference(p(3), &mut_owner_arg, &borrowed_extent, &[])
+        asel.establish_access_reference(p(3), &mutable_owner_argument, &borrowed_extent, &[])
             .is_err()
     );
     assert!(
@@ -5241,7 +5320,7 @@ fn storage_and_access_references_execute_on_alpha_vm() {
         .is_err()
     );
     assert!(
-        asel.establish_access_reference(p(3), &shared_owner_arg, &resident_backing, &[])
+        asel.establish_access_reference(p(3), &shared_owner_argument, &resident_backing, &[])
             .is_err()
     );
 }
@@ -5260,7 +5339,7 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
     ))
     .unwrap();
-    let class_ty = tid(1);
+    let class_type = tid(1);
 
     let one_byte_case = || ConventionalSumCaseLayout {
         fields: vec![PackedFieldLayout {
@@ -5389,7 +5468,7 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
         let mut csel = selector();
         csel.set_locals(vec![(p(1), 0)]);
         csel.set_value_types(vec![(v(1), ty)]);
-        csel.ieee_float_classify(p(1), class_ty, format, v(1), &class_layout)
+        csel.ieee_float_classify(p(1), class_type, format, v(1), &class_layout)
             .unwrap();
         csel.load_place_u64(p(1), 0, Value(v(2))).unwrap();
         for &(bits, expected) in cases {
@@ -5508,7 +5587,7 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     assert!(
         bad.ieee_float_classify(
             p(1),
-            class_ty,
+            class_type,
             IeeeFloatFormat::Binary64,
             v(1),
             &class_layout
@@ -5522,8 +5601,14 @@ fn ieee_float_compare_classify_and_policy_execute_on_alpha_vm() {
     let mut bad_layout = class_layout;
     bad_layout.cases.pop();
     assert!(
-        bad.ieee_float_classify(p(1), class_ty, IeeeFloatFormat::Binary64, v(2), &bad_layout)
-            .is_err()
+        bad.ieee_float_classify(
+            p(1),
+            class_type,
+            IeeeFloatFormat::Binary64,
+            v(2),
+            &bad_layout
+        )
+        .is_err()
     );
 }
 
@@ -6218,11 +6303,11 @@ fn ieee_float_convert_from_integer_and_truncate_execute_on_alpha_vm() {
         if t >= upper_excl {
             return (domain == Domain::Saturating).then_some(max_u64);
         }
-        let val = t as i128;
+        let value = t as i128;
         Some(if signed {
-            (val as i64) as u64
+            (value as i64) as u64
         } else {
-            val as u64
+            value as u64
         })
     };
 
@@ -7928,14 +8013,14 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     // t(3): Accessor<i16> (0-byte marker record)
     // t(4): PlacedView { tok @ +0: t(2), delta @ +16: t(3) }
     // t(5): @mutable PlacedView (Reference { MutableBorrow, t(4) })
-    let tok_ty = t(1);
-    let tok_acc_ty = t(2);
+    let token_type = t(1);
+    let token_accessor_type = t(2);
     let i16_acc_ty = t(3);
-    let view_ty = t(4);
-    let view_ref_ty = t(5);
-    let decls = vec![
+    let view_type = t(4);
+    let view_reference_type = t(5);
+    let declarations = vec![
         make_ty(
-            tok_ty,
+            token_type,
             StructuralTypeShape::Record {
                 fields: vec![
                     relevant_field(
@@ -7953,7 +8038,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
             },
         ),
         make_ty(
-            tok_acc_ty,
+            token_accessor_type,
             StructuralTypeShape::Record {
                 fields: vec![],
                 storage: StructuralRecordStorage::Packed,
@@ -7967,7 +8052,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
             },
         ),
         make_ty(
-            view_ty,
+            view_type,
             StructuralTypeShape::Record {
                 fields: vec![
                     StructuralFieldDeclaration {
@@ -7975,7 +8060,7 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
                         inline_carrier: None,
                         id: f(3),
                         identity: TerminalIdentityIndex(20),
-                        field_type: StructuralFieldType::Structural(tok_acc_ty),
+                        field_type: StructuralFieldType::Structural(token_accessor_type),
                         relevance: BindingRelevance::Relevant,
                         storage: Some(AuthoredFieldStorage::Direct { byte_offset: 0 }),
                     },
@@ -7998,18 +8083,18 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
             },
         ),
         make_ty(
-            view_ref_ty,
+            view_reference_type,
             StructuralTypeShape::Reference {
                 access: StructuralAccess::MutableBorrow,
-                referent: view_ty,
+                referent: view_type,
             },
         ),
     ];
 
     let native_geometry =
-        NativeGeometry::new(&decls, target::NativeTarget::alpha_bootstrap()).unwrap();
-    let resolver = StructuralLayoutResolver::new(&decls).unwrap();
-    let tok_shape = native_geometry.shape(tok_ty).unwrap();
+        NativeGeometry::new(&declarations, target::NativeTarget::alpha_bootstrap()).unwrap();
+    let resolver = StructuralLayoutResolver::new(&declarations).unwrap();
+    let tok_shape = native_geometry.shape(token_type).unwrap();
     assert_eq!(tok_shape.byte_size, 16);
 
     // Local frame layout (10 words):
@@ -8018,20 +8103,20 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     //   p(3) @ word 4: 16-byte replacement Token { a: 43, b: 303 }
     //   p(4) @ word 6: 16-byte displaced Token output from Swap
     //   p(5) @ word 8: 16-byte taken Token output from Take
-    let mut sel = Selector {
+    let mut instruction_selector = Selector {
         resolver: Some(resolver),
         native_geometry: Some(native_geometry),
         ..selector()
     };
-    sel.set_locals(vec![(p(1), 0), (p(2), 3), (p(3), 4), (p(4), 6), (p(5), 8)]);
-    sel.set_place_types(vec![
-        (p(1), view_ty),
-        (p(2), view_ref_ty),
-        (p(3), tok_ty),
-        (p(4), tok_ty),
-        (p(5), tok_ty),
+    instruction_selector.set_locals(vec![(p(1), 0), (p(2), 3), (p(3), 4), (p(4), 6), (p(5), 8)]);
+    instruction_selector.set_place_types(vec![
+        (p(1), view_type),
+        (p(2), view_reference_type),
+        (p(3), token_type),
+        (p(4), token_type),
+        (p(5), token_type),
     ]);
-    sel.set_value_types(vec![
+    instruction_selector.set_value_types(vec![
         (v(1), i16_ty),
         (v(2), i16_ty),
         (v(3), i16_ty),
@@ -8041,8 +8126,8 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     ]);
 
     // Initialize backing p(1): tok = (17, 101), delta = -12i16; p(2) = &p(1); p(3) = (43, 303).
-    sel.local_address(p(1)).unwrap();
-    sel.code.extend([
+    instruction_selector.local_address(p(1)).unwrap();
+    instruction_selector.code.extend([
         Instruction::Mov(TEMP1, SCRATCH),
         Instruction::Imm(TEMP2, 17),
         Instruction::Store(SCRATCH, TEMP2),
@@ -8053,10 +8138,12 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
         Instruction::Imm(TEMP2, (-12i16 as u16) as u64),
         Instruction::Store(SCRATCH, TEMP2),
     ]);
-    sel.local_address(p(2)).unwrap();
-    sel.code.push(Instruction::Store(SCRATCH, TEMP1));
-    sel.local_address(p(3)).unwrap();
-    sel.code.extend([
+    instruction_selector.local_address(p(2)).unwrap();
+    instruction_selector
+        .code
+        .push(Instruction::Store(SCRATCH, TEMP1));
+    instruction_selector.local_address(p(3)).unwrap();
+    instruction_selector.code.extend([
         Instruction::Imm(TEMP2, 43),
         Instruction::Store(SCRATCH, TEMP2),
         Instruction::Add(SCRATCH, STRIDE),
@@ -8082,44 +8169,47 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     };
 
     // 1. Scalar i16 Read (-12) -> v(2), Swap (-12 -> +25 in v(1)) -> v(3), Read (+25) -> v(4).
-    sel.emit_accessor_access(
-        &delta_loc,
-        &[],
-        i16_acc_ty,
-        TerminalAccessorKind::Read,
-        AccessorValue::Scalar(ScalarType::from(i16_ty)),
-        16,
-        true,
-        &AccessorTransfer::Scalar { replacement: None },
-        Some((v(2), i16_ty)),
-    )
-    .unwrap();
-    sel.emit_accessor_access(
-        &delta_loc,
-        &[],
-        i16_acc_ty,
-        TerminalAccessorKind::Swap,
-        AccessorValue::Scalar(ScalarType::from(i16_ty)),
-        16,
-        true,
-        &AccessorTransfer::Scalar {
-            replacement: Some(v(1)),
-        },
-        Some((v(3), i16_ty)),
-    )
-    .unwrap();
-    sel.emit_accessor_access(
-        &delta_loc,
-        &[],
-        i16_acc_ty,
-        TerminalAccessorKind::Read,
-        AccessorValue::Scalar(ScalarType::from(i16_ty)),
-        16,
-        true,
-        &AccessorTransfer::Scalar { replacement: None },
-        Some((v(4), i16_ty)),
-    )
-    .unwrap();
+    instruction_selector
+        .emit_accessor_access(
+            &delta_loc,
+            &[],
+            i16_acc_ty,
+            TerminalAccessorKind::Read,
+            AccessorValue::Scalar(ScalarType::from(i16_ty)),
+            16,
+            true,
+            &AccessorTransfer::Scalar { replacement: None },
+            Some((v(2), i16_ty)),
+        )
+        .unwrap();
+    instruction_selector
+        .emit_accessor_access(
+            &delta_loc,
+            &[],
+            i16_acc_ty,
+            TerminalAccessorKind::Swap,
+            AccessorValue::Scalar(ScalarType::from(i16_ty)),
+            16,
+            true,
+            &AccessorTransfer::Scalar {
+                replacement: Some(v(1)),
+            },
+            Some((v(3), i16_ty)),
+        )
+        .unwrap();
+    instruction_selector
+        .emit_accessor_access(
+            &delta_loc,
+            &[],
+            i16_acc_ty,
+            TerminalAccessorKind::Read,
+            AccessorValue::Scalar(ScalarType::from(i16_ty)),
+            16,
+            true,
+            &AccessorTransfer::Scalar { replacement: None },
+            Some((v(4), i16_ty)),
+        )
+        .unwrap();
 
     let mk_result = |place: PlaceId, structural_type: StructuralTypeId| StructuralOperationResult {
         place,
@@ -8134,57 +8224,59 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
 
     // 2. Structural Token Swap ((17, 101) -> (43, 303) from p(3), displaced -> p(4)),
     //    then Structural Token Take ((43, 303) -> p(5)).
-    sel.emit_accessor_access(
-        &tok_loc,
-        &[],
-        tok_acc_ty,
-        TerminalAccessorKind::Swap,
-        AccessorValue::Structural(tok_ty),
-        128,
-        true,
-        &AccessorTransfer::Structural {
-            replacement: Some((
-                StructuralArgument {
-                    place: p(3),
-                    access: StructuralAccess::Owned,
-                    path: vec![],
-                },
-                vec![],
-            )),
-            displaced: Some(mk_result(p(4), tok_ty)),
-            shape: tok_shape,
-        },
-        None,
-    )
-    .unwrap();
-    sel.emit_accessor_access(
-        &tok_loc,
-        &[],
-        tok_acc_ty,
-        TerminalAccessorKind::Take,
-        AccessorValue::Structural(tok_ty),
-        128,
-        true,
-        &AccessorTransfer::Structural {
-            replacement: None,
-            displaced: Some(mk_result(p(5), tok_ty)),
-            shape: tok_shape,
-        },
-        None,
-    )
-    .unwrap();
+    instruction_selector
+        .emit_accessor_access(
+            &tok_loc,
+            &[],
+            token_accessor_type,
+            TerminalAccessorKind::Swap,
+            AccessorValue::Structural(token_type),
+            128,
+            true,
+            &AccessorTransfer::Structural {
+                replacement: Some((
+                    StructuralArgument {
+                        place: p(3),
+                        access: StructuralAccess::Owned,
+                        path: vec![],
+                    },
+                    vec![],
+                )),
+                displaced: Some(mk_result(p(4), token_type)),
+                shape: tok_shape,
+            },
+            None,
+        )
+        .unwrap();
+    instruction_selector
+        .emit_accessor_access(
+            &tok_loc,
+            &[],
+            token_accessor_type,
+            TerminalAccessorKind::Take,
+            AccessorValue::Structural(token_type),
+            128,
+            true,
+            &AccessorTransfer::Structural {
+                replacement: None,
+                displaced: Some(mk_result(p(5), token_type)),
+                shape: tok_shape,
+            },
+            None,
+        )
+        .unwrap();
 
     // Load p(4).a + p(4).b into v(5) (expect 17 + 101 = 118) and p(5).a + p(5).b into v(6) (expect 43 + 303 = 346).
-    sel.local_address(p(4)).unwrap();
-    sel.code.extend([
+    instruction_selector.local_address(p(4)).unwrap();
+    instruction_selector.code.extend([
         Instruction::Load(TEMP1, SCRATCH),
         Instruction::Add(SCRATCH, STRIDE),
         Instruction::Load(TEMP2, SCRATCH),
         Instruction::Add(TEMP1, TEMP2),
         Instruction::Mov(Value(v(5)), TEMP1),
     ]);
-    sel.local_address(p(5)).unwrap();
-    sel.code.extend([
+    instruction_selector.local_address(p(5)).unwrap();
+    instruction_selector.code.extend([
         Instruction::Load(TEMP1, SCRATCH),
         Instruction::Add(SCRATCH, STRIDE),
         Instruction::Load(TEMP2, SCRATCH),
@@ -8202,72 +8294,75 @@ fn accessor_scalar_and_structural_read_write_swap_execute_on_alpha_vm() {
     ];
     let neg12_sext = (-12i64) as u64;
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(2), 10).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(2), 10).unwrap(),
         neg12_sext
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(3), 10).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(3), 10).unwrap(),
         neg12_sext
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(4), 10).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(4), 10).unwrap(),
         25
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(5), 10).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(5), 10).unwrap(),
         118
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &inputs, v(6), 10).unwrap(),
+        eval_selected_with_locals(&instruction_selector.code, &inputs, v(6), 10).unwrap(),
         346
     );
 
     // Fail-closed contract checks: non-stable structural transfer, mismatched accessor type, invalid width.
     assert!(
-        sel.emit_accessor_access(
-            &tok_loc,
-            &[],
-            tok_acc_ty,
-            TerminalAccessorKind::Take,
-            AccessorValue::Structural(tok_ty),
-            128,
-            false,
-            &AccessorTransfer::Structural {
-                replacement: None,
-                displaced: Some(mk_result(p(5), tok_ty)),
-                shape: tok_shape,
-            },
-            None,
-        )
-        .is_err()
+        instruction_selector
+            .emit_accessor_access(
+                &tok_loc,
+                &[],
+                token_accessor_type,
+                TerminalAccessorKind::Take,
+                AccessorValue::Structural(token_type),
+                128,
+                false,
+                &AccessorTransfer::Structural {
+                    replacement: None,
+                    displaced: Some(mk_result(p(5), token_type)),
+                    shape: tok_shape,
+                },
+                None,
+            )
+            .is_err()
     );
     assert!(
-        sel.emit_accessor_access(
-            &delta_loc,
-            &[],
-            tok_acc_ty,
-            TerminalAccessorKind::Read,
-            AccessorValue::Scalar(ScalarType::from(i16_ty)),
-            16,
-            true,
-            &AccessorTransfer::Scalar { replacement: None },
-            Some((v(2), i16_ty)),
-        )
-        .is_err()
+        instruction_selector
+            .emit_accessor_access(
+                &delta_loc,
+                &[],
+                token_accessor_type,
+                TerminalAccessorKind::Read,
+                AccessorValue::Scalar(ScalarType::from(i16_ty)),
+                16,
+                true,
+                &AccessorTransfer::Scalar { replacement: None },
+                Some((v(2), i16_ty)),
+            )
+            .is_err()
     );
     assert!(
-        sel.emit_accessor_access(
-            &delta_loc,
-            &[],
-            i16_acc_ty,
-            TerminalAccessorKind::Read,
-            AccessorValue::Scalar(ScalarType::from(i16_ty)),
-            24,
-            true,
-            &AccessorTransfer::Scalar { replacement: None },
-            Some((v(2), i16_ty)),
-        )
-        .is_err()
+        instruction_selector
+            .emit_accessor_access(
+                &delta_loc,
+                &[],
+                i16_acc_ty,
+                TerminalAccessorKind::Read,
+                AccessorValue::Scalar(ScalarType::from(i16_ty)),
+                24,
+                true,
+                &AccessorTransfer::Scalar { replacement: None },
+                Some((v(2), i16_ty)),
+            )
+            .is_err()
     );
 }
 
@@ -8280,11 +8375,11 @@ fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
     use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
 
     let callee = mid(9);
-    let empty_sig = CallSignature {
+    let empty_signature = CallSignature {
         parameters: vec![],
         result: None,
     };
-    let alpha_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
+    let alpha_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_signature).unwrap();
     let abort_call = LegalizedScalarCall {
         suspension_crossing: None,
         descriptor_origins: std::sync::Arc::from([]),
@@ -8311,7 +8406,7 @@ fn abort_call_continuation_selects_and_non_alpha_plan_fails_closed() {
 
     // Negative twin: non-Alpha calling convention still fails closed with diagnostic context.
     let mut bad_call = abort_call;
-    bad_call.call_plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &empty_sig).unwrap();
+    bad_call.call_plan = evaluate_call_plan(CallingPolicy::SystemVAMD64, &empty_signature).unwrap();
     let mut sel_bad = selector();
     let err = sel_bad
         .call(&bad_call, None, None)
@@ -8932,8 +9027,9 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
         let constants = [(v(2), shift_amount)];
         let mut sel = selector();
         sel.known_constants = &constants;
-        let ty = if signed { i64_int } else { u64_int };
-        sel.shift(right, true, ty, false, v(3), v(1), v(2)).unwrap();
+        let value_type = if signed { i64_int } else { u64_int };
+        sel.shift(right, true, value_type, false, v(3), v(1), v(2))
+            .unwrap();
         assert!(
             !sel.code.iter().any(|inst| matches!(
                 inst,
@@ -9008,8 +9104,8 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
     );
 
     // 4. CountOnes (Popcnt64) emits and links the Popcnt64 runtime helper and executes bit-exact.
-    let mut popcnt_sel = selector();
-    popcnt_sel
+    let mut population_count_selector = selector();
+    population_count_selector
         .bit_op(
             semantic_vocabulary::ScalarBitOperation::CountOnes,
             u64_int,
@@ -9029,7 +9125,7 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
         (u64::MAX, 64u64),
     ] {
         assert_eq!(
-            eval_selected(&popcnt_sel.code, &[(v(1), input)], v(2)).unwrap(),
+            eval_selected(&population_count_selector.code, &[(v(1), input)], v(2)).unwrap(),
             expected
         );
     }
@@ -9338,15 +9434,18 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     let sat_add_i8 = run_binary_16(BinOp::SaturatingAddI8x16, a8, b8);
     let sat_sub_u8 = run_binary_16(BinOp::SaturatingSubU8x16, a8, b8);
     let avg_u8 = run_binary_16(BinOp::AvgU8x16, a8, b8);
-    for i in 0..16 {
+    for lane_index in 0..16 {
         assert_eq!(
-            sat_add_i8[i] as i8,
-            (a8[i] as i8).saturating_add(b8[i] as i8)
+            sat_add_i8[lane_index] as i8,
+            (a8[lane_index] as i8).saturating_add(b8[lane_index] as i8)
         );
-        assert_eq!(sat_sub_u8[i], a8[i].saturating_sub(b8[i]));
         assert_eq!(
-            avg_u8[i],
-            ((u16::from(a8[i]) + u16::from(b8[i]) + 1) >> 1) as u8
+            sat_sub_u8[lane_index],
+            a8[lane_index].saturating_sub(b8[lane_index])
+        );
+        assert_eq!(
+            avg_u8[lane_index],
+            ((u16::from(a8[lane_index]) + u16::from(b8[lane_index]) + 1) >> 1) as u8
         );
     }
 
@@ -9355,9 +9454,11 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     let b16: [i16; 8] = [10000, -10000, 0, -50, 5, 1, -1, 42];
     let mut a16_bytes = [0u8; 16];
     let mut b16_bytes = [0u8; 16];
-    for i in 0..8 {
-        a16_bytes[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
-        b16_bytes[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
+    for lane_index in 0..8 {
+        a16_bytes[2 * lane_index..2 * lane_index + 2]
+            .copy_from_slice(&a16[lane_index].to_le_bytes());
+        b16_bytes[2 * lane_index..2 * lane_index + 2]
+            .copy_from_slice(&b16[lane_index].to_le_bytes());
     }
     let mul_i16 = run_binary_16(BinOp::WrappingMulI16x8, a16_bytes, b16_bytes);
     let sat_i16 = run_binary_16(BinOp::SaturatingAddI16x8, a16_bytes, b16_bytes);
@@ -9365,24 +9466,27 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     let ge_u16 = run_binary_16(BinOp::CmpGeU16x8, a16_bytes, b16_bytes);
     let min_i16 = run_binary_16(BinOp::MinI16x8, a16_bytes, b16_bytes);
     let max_u16 = run_binary_16(BinOp::MaxU16x8, a16_bytes, b16_bytes);
-    for i in 0..8 {
-        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
-        assert_eq!(r(mul_i16), a16[i].wrapping_mul(b16[i]));
-        assert_eq!(r(sat_i16), a16[i].saturating_add(b16[i]));
+    for lane_index in 0..8 {
+        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * lane_index], buf[2 * lane_index + 1]]);
+        assert_eq!(r(mul_i16), a16[lane_index].wrapping_mul(b16[lane_index]));
+        assert_eq!(r(sat_i16), a16[lane_index].saturating_add(b16[lane_index]));
         assert_eq!(
             r(abs_i16) as u16,
-            (i32::from(a16[i]) - i32::from(b16[i])).unsigned_abs() as u16
+            (i32::from(a16[lane_index]) - i32::from(b16[lane_index])).unsigned_abs() as u16
         );
         assert_eq!(
             r(ge_u16) as u16,
-            if (a16[i] as u16) >= (b16[i] as u16) {
+            if (a16[lane_index] as u16) >= (b16[lane_index] as u16) {
                 u16::MAX
             } else {
                 0
             }
         );
-        assert_eq!(r(min_i16), a16[i].min(b16[i]));
-        assert_eq!(r(max_u16) as u16, (a16[i] as u16).max(b16[i] as u16));
+        assert_eq!(r(min_i16), a16[lane_index].min(b16[lane_index]));
+        assert_eq!(
+            r(max_u16) as u16,
+            (a16[lane_index] as u16).max(b16[lane_index] as u16)
+        );
     }
 
     // 3. 32-bit & 64-bit lanes: WrappingSubI32x4, CmpGtI32x4, WrappingAddU64x2, CmpGtI64x2.
@@ -9390,22 +9494,45 @@ fn packed_integer_lane_binary_ops_execute_bit_exact_on_alpha_vm() {
     let b32: [i32; 4] = [1, -1, -20, 42];
     let mut a32_bytes = [0u8; 16];
     let mut b32_bytes = [0u8; 16];
-    for i in 0..4 {
-        a32_bytes[4 * i..4 * i + 4].copy_from_slice(&a32[i].to_le_bytes());
-        b32_bytes[4 * i..4 * i + 4].copy_from_slice(&b32[i].to_le_bytes());
+    for lane_index in 0..4 {
+        a32_bytes[4 * lane_index..4 * lane_index + 4]
+            .copy_from_slice(&a32[lane_index].to_le_bytes());
+        b32_bytes[4 * lane_index..4 * lane_index + 4]
+            .copy_from_slice(&b32[lane_index].to_le_bytes());
     }
     let sub_i32 = run_binary_16(BinOp::WrappingSubI32x4, a32_bytes, b32_bytes);
     let gt_i32 = run_binary_16(BinOp::CmpGtI32x4, a32_bytes, b32_bytes);
-    for i in 0..4 {
-        let r = |buf: [u8; 16]| i32::from_le_bytes(buf[4 * i..4 * i + 4].try_into().unwrap());
-        assert_eq!(r(sub_i32), a32[i].wrapping_sub(b32[i]));
-        assert_eq!(r(gt_i32), if a32[i] > b32[i] { -1 } else { 0 });
+    for lane_index in 0..4 {
+        let r = |buf: [u8; 16]| {
+            i32::from_le_bytes(buf[4 * lane_index..4 * lane_index + 4].try_into().unwrap())
+        };
+        assert_eq!(r(sub_i32), a32[lane_index].wrapping_sub(b32[lane_index]));
+        assert_eq!(
+            r(gt_i32),
+            if a32[lane_index] > b32[lane_index] {
+                -1
+            } else {
+                0
+            }
+        );
     }
     let gt_i64 = run_binary_16(BinOp::CmpGtI64x2, a32_bytes, b32_bytes);
-    for i in 0..2 {
-        let a64 = i64::from_le_bytes(a32_bytes[8 * i..8 * i + 8].try_into().unwrap());
-        let b64 = i64::from_le_bytes(b32_bytes[8 * i..8 * i + 8].try_into().unwrap());
-        let got = i64::from_le_bytes(gt_i64[8 * i..8 * i + 8].try_into().unwrap());
+    for lane_index in 0..2 {
+        let a64 = i64::from_le_bytes(
+            a32_bytes[8 * lane_index..8 * lane_index + 8]
+                .try_into()
+                .unwrap(),
+        );
+        let b64 = i64::from_le_bytes(
+            b32_bytes[8 * lane_index..8 * lane_index + 8]
+                .try_into()
+                .unwrap(),
+        );
+        let got = i64::from_le_bytes(
+            gt_i64[8 * lane_index..8 * lane_index + 8]
+                .try_into()
+                .unwrap(),
+        );
         assert_eq!(got, if a64 > b64 { -1 } else { 0 });
     }
 }
@@ -9417,8 +9544,9 @@ fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
     // 1. MovemaskU32x4 and MovemaskU64x2.
     let mut u32_bytes = [0u8; 16];
     let lanes32: [i32; 4] = [-1, 0, i32::MIN, 42];
-    for i in 0..4 {
-        u32_bytes[4 * i..4 * i + 4].copy_from_slice(&lanes32[i].to_le_bytes());
+    for lane_index in 0..4 {
+        u32_bytes[4 * lane_index..4 * lane_index + 4]
+            .copy_from_slice(&lanes32[lane_index].to_le_bytes());
     }
     let mm32 = run_unary_16(UnOp::MovemaskU32x4, u32_bytes);
     assert_eq!(u32::from_le_bytes(mm32[0..4].try_into().unwrap()), 0b0101);
@@ -9428,17 +9556,18 @@ fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
     // 2. AbsI16x8 and ShiftRightArithmeticI16x8.
     let lanes16: [i16; 8] = [-1, -2, -3, -32768, 0, 1, 7, 32767];
     let mut i16_bytes = [0u8; 16];
-    for i in 0..8 {
-        i16_bytes[2 * i..2 * i + 2].copy_from_slice(&lanes16[i].to_le_bytes());
+    for lane_index in 0..8 {
+        i16_bytes[2 * lane_index..2 * lane_index + 2]
+            .copy_from_slice(&lanes16[lane_index].to_le_bytes());
     }
     let abs16 = run_unary_16(UnOp::AbsI16x8, i16_bytes);
     let sra16 = run_unary_16(UnOp::ShiftRightArithmeticI16x8 { count: 1 }, i16_bytes);
     let shl16 = run_unary_16(UnOp::ShiftLeftI16x8 { count: 3 }, i16_bytes);
-    for i in 0..8 {
-        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
-        assert_eq!(r(abs16), lanes16[i].wrapping_abs());
-        assert_eq!(r(sra16), lanes16[i] >> 1);
-        assert_eq!(r(shl16), lanes16[i].wrapping_shl(3));
+    for lane_index in 0..8 {
+        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * lane_index], buf[2 * lane_index + 1]]);
+        assert_eq!(r(abs16), lanes16[lane_index].wrapping_abs());
+        assert_eq!(r(sra16), lanes16[lane_index] >> 1);
+        assert_eq!(r(shl16), lanes16[lane_index].wrapping_shl(3));
     }
 
     // 3. ShiftLeftU64x2 and ShiftRightLogicalU64x2.
@@ -9448,14 +9577,22 @@ fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
     u64_bytes[8..16].copy_from_slice(&lanes64[1].to_le_bytes());
     let shl64 = run_unary_16(UnOp::ShiftLeftU64x2 { count: 5 }, u64_bytes);
     let shr64 = run_unary_16(UnOp::ShiftRightLogicalU64x2 { count: 5 }, u64_bytes);
-    for i in 0..2 {
+    for lane_index in 0..2 {
         assert_eq!(
-            u64::from_le_bytes(shl64[8 * i..8 * i + 8].try_into().unwrap()),
-            lanes64[i] << 5
+            u64::from_le_bytes(
+                shl64[8 * lane_index..8 * lane_index + 8]
+                    .try_into()
+                    .unwrap()
+            ),
+            lanes64[lane_index] << 5
         );
         assert_eq!(
-            u64::from_le_bytes(shr64[8 * i..8 * i + 8].try_into().unwrap()),
-            lanes64[i] >> 5
+            u64::from_le_bytes(
+                shr64[8 * lane_index..8 * lane_index + 8]
+                    .try_into()
+                    .unwrap()
+            ),
+            lanes64[lane_index] >> 5
         );
     }
 
@@ -9497,24 +9634,32 @@ fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
     let src_u8: [u8; 16] = [10, 200, 3, 255, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     let widened_u8x4 = run_unary_16(UnOp::WidenU8x4ToI16x8, src_u8);
     let expected_widen: [i16; 8] = [10, 200, 3, 255, 0, 0, 0, 0];
-    for i in 0..8 {
+    for lane_index in 0..8 {
         assert_eq!(
-            i16::from_le_bytes([widened_u8x4[2 * i], widened_u8x4[2 * i + 1]]),
-            expected_widen[i]
+            i16::from_le_bytes([
+                widened_u8x4[2 * lane_index],
+                widened_u8x4[2 * lane_index + 1]
+            ]),
+            expected_widen[lane_index]
         );
     }
     let src_i16: [i16; 8] = [-50, 0, 100, 300, -1, 127, 256, 32767];
     let mut src_i16_bytes = [0u8; 16];
-    for i in 0..8 {
-        src_i16_bytes[2 * i..2 * i + 2].copy_from_slice(&src_i16[i].to_le_bytes());
+    for lane_index in 0..8 {
+        src_i16_bytes[2 * lane_index..2 * lane_index + 2]
+            .copy_from_slice(&src_i16[lane_index].to_le_bytes());
     }
     let narrowed = run_unary_16(UnOp::NarrowI16x8ToU8x8Saturating, src_i16_bytes);
     assert_eq!(&narrowed[0..8], &[0, 0, 100, 255, 0, 127, 255, 255]);
     let widen_hi = run_unary_16(UnOp::WidenHighI16x8ToI32x4, src_i16_bytes);
-    for i in 0..4 {
+    for lane_index in 0..4 {
         assert_eq!(
-            i32::from_le_bytes(widen_hi[4 * i..4 * i + 4].try_into().unwrap()),
-            i32::from(src_i16[4 + i])
+            i32::from_le_bytes(
+                widen_hi[4 * lane_index..4 * lane_index + 4]
+                    .try_into()
+                    .unwrap()
+            ),
+            i32::from(src_i16[4 + lane_index])
         );
     }
 
@@ -9559,37 +9704,38 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     let b16: [i16; 8] = [-32768, 32767, 2000, -2000, 1, 500, 16384, 16384];
     let mut a16_b = [0u8; 16];
     let mut b16_b = [0u8; 16];
-    for i in 0..8 {
-        a16_b[2 * i..2 * i + 2].copy_from_slice(&a16[i].to_le_bytes());
-        b16_b[2 * i..2 * i + 2].copy_from_slice(&b16[i].to_le_bytes());
+    for lane_index in 0..8 {
+        a16_b[2 * lane_index..2 * lane_index + 2].copy_from_slice(&a16[lane_index].to_le_bytes());
+        b16_b[2 * lane_index..2 * lane_index + 2].copy_from_slice(&b16[lane_index].to_le_bytes());
     }
     let mh_i16 = run_binary_16(BinOp::MulHighI16x8, a16_b, b16_b);
     let mh_u16 = run_binary_16(BinOp::MulHighU16x8, a16_b, b16_b);
     let mhrs = run_binary_16(BinOp::MulHighRoundScaleI16x8, a16_b, b16_b);
     let subh = run_binary_16(BinOp::SubHalvingU16x8, a16_b, b16_b);
     let madd = run_binary_16(BinOp::MulAddWordsToI32x4, a16_b, b16_b);
-    for i in 0..8 {
-        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * i], buf[2 * i + 1]]);
+    for lane_index in 0..8 {
+        let r = |buf: [u8; 16]| i16::from_le_bytes([buf[2 * lane_index], buf[2 * lane_index + 1]]);
         assert_eq!(
             r(mh_i16),
-            ((i32::from(a16[i]) * i32::from(b16[i])) >> 16) as i16
+            ((i32::from(a16[lane_index]) * i32::from(b16[lane_index])) >> 16) as i16
         );
         assert_eq!(
             r(mh_u16) as u16,
-            ((u32::from(a16[i] as u16) * u32::from(b16[i] as u16)) >> 16) as u16
+            ((u32::from(a16[lane_index] as u16) * u32::from(b16[lane_index] as u16)) >> 16) as u16
         );
-        let expected_mhrs = ((((i32::from(a16[i]) * i32::from(b16[i])) >> 14) + 1) >> 1)
-            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let expected_mhrs =
+            ((((i32::from(a16[lane_index]) * i32::from(b16[lane_index])) >> 14) + 1) >> 1)
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
         assert_eq!(r(mhrs), expected_mhrs);
         assert_eq!(
             r(subh) as u16,
-            ((i32::from(a16[i] as u16) - i32::from(b16[i] as u16)) >> 1) as u16
+            ((i32::from(a16[lane_index] as u16) - i32::from(b16[lane_index] as u16)) >> 1) as u16
         );
     }
-    for i in 0..4 {
-        let got = i32::from_le_bytes(madd[4 * i..4 * i + 4].try_into().unwrap());
-        let expected = i32::from(a16[2 * i]) * i32::from(b16[2 * i])
-            + i32::from(a16[2 * i + 1]) * i32::from(b16[2 * i + 1]);
+    for lane_index in 0..4 {
+        let got = i32::from_le_bytes(madd[4 * lane_index..4 * lane_index + 4].try_into().unwrap());
+        let expected = i32::from(a16[2 * lane_index]) * i32::from(b16[2 * lane_index])
+            + i32::from(a16[2 * lane_index + 1]) * i32::from(b16[2 * lane_index + 1]);
         assert_eq!(got, expected);
     }
 
@@ -9598,22 +9744,25 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     let b32: [i32; 4] = [40000, -40000, 0, 32767];
     let mut a32_b = [0u8; 16];
     let mut b32_b = [0u8; 16];
-    for i in 0..4 {
-        a32_b[4 * i..4 * i + 4].copy_from_slice(&a32[i].to_le_bytes());
-        b32_b[4 * i..4 * i + 4].copy_from_slice(&b32[i].to_le_bytes());
+    for lane_index in 0..4 {
+        a32_b[4 * lane_index..4 * lane_index + 4].copy_from_slice(&a32[lane_index].to_le_bytes());
+        b32_b[4 * lane_index..4 * lane_index + 4].copy_from_slice(&b32[lane_index].to_le_bytes());
     }
     let packed_i16 = run_binary_16(BinOp::PackI32x4PairToI16x8Saturating, a32_b, b32_b);
     let expected_pack: [i16; 8] = [i16::MIN, i16::MAX, -100, 100, i16::MAX, i16::MIN, 0, 32767];
-    for i in 0..8 {
+    for lane_index in 0..8 {
         assert_eq!(
-            i16::from_le_bytes([packed_i16[2 * i], packed_i16[2 * i + 1]]),
-            expected_pack[i]
+            i16::from_le_bytes([packed_i16[2 * lane_index], packed_i16[2 * lane_index + 1]]),
+            expected_pack[lane_index]
         );
     }
     let narrow_pair = run_binary_16(BinOp::NarrowPairI16x8ToU8x16Saturating, a16_b, b16_b);
-    for i in 0..8 {
-        assert_eq!(narrow_pair[i], a16[i].clamp(0, 255) as u8);
-        assert_eq!(narrow_pair[8 + i], b16[i].clamp(0, 255) as u8);
+    for lane_index in 0..8 {
+        assert_eq!(narrow_pair[lane_index], a16[lane_index].clamp(0, 255) as u8);
+        assert_eq!(
+            narrow_pair[8 + lane_index],
+            b16[lane_index].clamp(0, 255) as u8
+        );
     }
     let u8_a: [u8; 16] = [
         1, 2, 3, 4, 5, 6, 7, 8, 200, 201, 202, 203, 204, 205, 206, 207,
@@ -9623,14 +9772,14 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
     ];
     let wadd_hi = run_binary_16(BinOp::WidenAddHighU8x16ToI16x8, u8_a, u8_b);
     let wmul = run_binary_16(BinOp::WidenMulU8x8ToU16x8, u8_a, u8_b);
-    for i in 0..8 {
+    for lane_index in 0..8 {
         assert_eq!(
-            i16::from_le_bytes([wadd_hi[2 * i], wadd_hi[2 * i + 1]]),
-            i16::from(u8_a[8 + i]) + i16::from(u8_b[8 + i])
+            i16::from_le_bytes([wadd_hi[2 * lane_index], wadd_hi[2 * lane_index + 1]]),
+            i16::from(u8_a[8 + lane_index]) + i16::from(u8_b[8 + lane_index])
         );
         assert_eq!(
-            u16::from_le_bytes([wmul[2 * i], wmul[2 * i + 1]]),
-            u16::from(u8_a[i]) * u16::from(u8_b[i])
+            u16::from_le_bytes([wmul[2 * lane_index], wmul[2 * lane_index + 1]]),
+            u16::from(u8_a[lane_index]) * u16::from(u8_b[lane_index])
         );
     }
 }
@@ -9644,8 +9793,8 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
     // 1. ShuffleU32x4 and RoundingShiftRightArithmeticI32x4.
     let lanes32: [i32; 4] = [10, -7, 100, -100];
     let mut b32 = [0u8; 16];
-    for i in 0..4 {
-        b32[4 * i..4 * i + 4].copy_from_slice(&lanes32[i].to_le_bytes());
+    for lane_index in 0..4 {
+        b32[4 * lane_index..4 * lane_index + 4].copy_from_slice(&lanes32[lane_index].to_le_bytes());
     }
     // control = 0b00_01_10_11 -> [3, 2, 1, 0] (reverse lanes).
     let shuf = run_unary_16(
@@ -9654,17 +9803,17 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
         },
         b32,
     );
-    for i in 0..4 {
+    for lane_index in 0..4 {
         assert_eq!(
-            i32::from_le_bytes(shuf[4 * i..4 * i + 4].try_into().unwrap()),
-            lanes32[3 - i]
+            i32::from_le_bytes(shuf[4 * lane_index..4 * lane_index + 4].try_into().unwrap()),
+            lanes32[3 - lane_index]
         );
     }
     let rsra = run_unary_16(UnOp::RoundingShiftRightArithmeticI32x4 { count: 2 }, b32);
-    for i in 0..4 {
+    for lane_index in 0..4 {
         assert_eq!(
-            i32::from_le_bytes(rsra[4 * i..4 * i + 4].try_into().unwrap()),
-            ((i64::from(lanes32[i]) + 2) >> 2) as i32
+            i32::from_le_bytes(rsra[4 * lane_index..4 * lane_index + 4].try_into().unwrap()),
+            ((i64::from(lanes32[lane_index]) + 2) >> 2) as i32
         );
     }
 
@@ -9672,24 +9821,24 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
     let src_u8: [u8; 16] = [11, 22, 33, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let dup = run_unary_16(UnOp::WidenDupU8x4ToI16x8, src_u8);
     let expected_dup: [i16; 8] = [11, 11, 22, 22, 33, 33, 44, 44];
-    for i in 0..8 {
+    for lane_index in 0..8 {
         assert_eq!(
-            i16::from_le_bytes([dup[2 * i], dup[2 * i + 1]]),
-            expected_dup[i]
+            i16::from_le_bytes([dup[2 * lane_index], dup[2 * lane_index + 1]]),
+            expected_dup[lane_index]
         );
     }
     let lanes16: [i16; 8] = [-10, 0, 3, 5, 1020, 2000, -1, 512];
     let mut b16 = [0u8; 16];
-    for i in 0..8 {
-        b16[2 * i..2 * i + 2].copy_from_slice(&lanes16[i].to_le_bytes());
+    for lane_index in 0..8 {
+        b16[2 * lane_index..2 * lane_index + 2].copy_from_slice(&lanes16[lane_index].to_le_bytes());
     }
     let rsrn = run_unary_16(
         UnOp::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { count: 2 },
         b16,
     );
-    for i in 0..8 {
-        let expected = ((i32::from(lanes16[i]) + 2) >> 2).clamp(0, 255) as u8;
-        assert_eq!(rsrn[i], expected);
+    for lane_index in 0..8 {
+        let expected = ((i32::from(lanes16[lane_index]) + 2) >> 2).clamp(0, 255) as u8;
+        assert_eq!(rsrn[lane_index], expected);
     }
 
     // 3. UdotU8x16ToU32x4 and MulAddBytesU8x16I8x16SaturatingToI16x8.
@@ -9706,12 +9855,12 @@ fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_
         );
     }
     let pmadd = run_binary_16(BinOp::MulAddBytesU8x16I8x16SaturatingToI16x8, u_a, i_b);
-    for i in 0..8 {
-        let s = i32::from(u_a[2 * i]) * i32::from(i_b[2 * i] as i8)
-            + i32::from(u_a[2 * i + 1]) * i32::from(i_b[2 * i + 1] as i8);
+    for lane_index in 0..8 {
+        let s = i32::from(u_a[2 * lane_index]) * i32::from(i_b[2 * lane_index] as i8)
+            + i32::from(u_a[2 * lane_index + 1]) * i32::from(i_b[2 * lane_index + 1] as i8);
         let expected = s.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
         assert_eq!(
-            i16::from_le_bytes([pmadd[2 * i], pmadd[2 * i + 1]]),
+            i16::from_le_bytes([pmadd[2 * lane_index], pmadd[2 * lane_index + 1]]),
             expected
         );
     }
@@ -10284,10 +10433,10 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
         .flat_map(|m| m.to_le_bytes())
         .collect();
     let sel4 = run_tern(TernOp::BitSelectF32x4, &mask4, &a4_b, &b4_b, 16);
-    for idx in 0..16 {
+    for lane_index in 0..16 {
         assert_eq!(
-            sel4[idx],
-            (a4_b[idx] & mask4[idx]) | (b4_b[idx] & !mask4[idx])
+            sel4[lane_index],
+            (a4_b[lane_index] & mask4[lane_index]) | (b4_b[lane_index] & !mask4[lane_index])
         );
     }
     let mask8: Vec<u8> = [
@@ -10304,10 +10453,10 @@ fn packed_float_binary_and_ternary_execute_bit_exact_on_alpha_vm() {
     .flat_map(|m| m.to_le_bytes())
     .collect();
     let sel8 = run_tern(TernOp::BitSelectF32x8, &mask8, &a8_b, &b8_b, 32);
-    for idx in 0..32 {
+    for lane_index in 0..32 {
         assert_eq!(
-            sel8[idx],
-            (a8_b[idx] & mask8[idx]) | (b8_b[idx] & !mask8[idx])
+            sel8[lane_index],
+            (a8_b[lane_index] & mask8[lane_index]) | (b8_b[lane_index] & !mask8[lane_index])
         );
     }
 }

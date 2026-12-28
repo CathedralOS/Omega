@@ -4,8 +4,8 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 // and `semantic-records/src/source/compiler_evaluation.rs::declaration_authority_request` 1:1.
 
 use dense/dense_bitset.omg as bitset;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 use source-provenance/source_provenance.omg as prov;
 
 public const CUSTODY_PACKAGE: u8 = 0u8;
@@ -50,9 +50,9 @@ public data PackageLabelResult [copy] {
 }
 
 public machine custody_package(
-    pkg: |prov|::PackageKeyIdentity
+    package_key_identity: |prov|::PackageKeyIdentity
 ) -> DeclarationCustody {
-    DeclarationCustody { kind: CUSTODY_PACKAGE, package: pkg }
+    DeclarationCustody { kind: CUSTODY_PACKAGE, package: package_key_identity }
 }
 
 public machine custody_kind(
@@ -112,10 +112,10 @@ public machine format_package_label(
     has_name_table: bool8,
     has_name: bool8,
     name: @[u8],
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> PackageLabelResult {
     mutable hex_buf: [u8; 64];
-    let hr: |dde|::HexEncodeResult = |dde|::hex_encode(@identity.digest[..], @mutable hex_buf[..]);
+    let hr: |digest_encoder|::HexEncodeResult = |digest_encoder|::hex_encode(@identity.digest[..], @mutable hex_buf[..]);
     let outcome: PackageLabelResult = match !hr.ok || hr.out_len != 64u64 {
         true -> PackageLabelResult { ok: false, written: 0u64 },
         false ->
@@ -123,36 +123,39 @@ public machine format_package_label(
                 true ->
                     match has_name {
                         true -> {
-                            let second_value: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 96u8);
-                            let r2: |cb|::WriteResult = match second_value.ok {
-                                true -> |cb|::write_bytes(out, second_value.next_pos, name),
-                                false -> second_value
+                            let byte_96_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, 0u64, 96u8);
+                            let r2: |codec_bytes|::WriteResult = match byte_96_write_result.ok {
+                                true -> |codec_bytes|::write_bytes(output_bytes, byte_96_write_result.next_pos, name),
+                                false -> byte_96_write_result
                             };
                             let sep: [u8; 3] = "` (";
-                            let r3: |cb|::WriteResult = match r2.ok {
-                                true -> |cb|::write_bytes(out, r2.next_pos, @sep[..]),
+                            let separator_write_result: |codec_bytes|::WriteResult = match r2.ok {
+                                true -> |codec_bytes|::write_bytes(output_bytes, r2.next_pos, @sep[..]),
                                 false -> r2
                             };
-                            let r4: |cb|::WriteResult = match r3.ok {
-                                true -> |cb|::write_bytes(out, r3.next_pos, @hex_buf[..]),
-                                false -> r3
+                            let hex_buffer_write_result: |codec_bytes|::WriteResult = match separator_write_result.ok {
+                                true -> |codec_bytes|::write_bytes(output_bytes, separator_write_result.next_pos, @hex_buf[..]),
+                                false -> separator_write_result
                             };
-                            let r5: |cb|::WriteResult = match r4.ok {
-                                true -> |cb|::write_byte(out, r4.next_pos, 41u8),
-                                false -> r4
+                            let byte_41_write_result: |codec_bytes|::WriteResult = match hex_buffer_write_result.ok {
+                                true -> |codec_bytes|::write_byte(output_bytes, hex_buffer_write_result.next_pos, 41u8),
+                                false -> hex_buffer_write_result
                             };
-                            PackageLabelResult { ok: r5.ok, written: r5.next_pos }
+                            PackageLabelResult {
+                                ok: byte_41_write_result.ok,
+                                written: byte_41_write_result.next_pos
+                            }
                         },
                         false -> {
-                            let high_word: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @hex_buf[..]);
+                            let high_word: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @hex_buf[..]);
                             PackageLabelResult { ok: high_word.ok, written: high_word.next_pos }
                         }
                     },
                 false -> {
                     let prefix: [u8; 8] = "package ";
-                    let right_value: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @prefix[..]);
-                    let r2: |cb|::WriteResult = match right_value.ok {
-                        true -> |cb|::write_bytes(out, right_value.next_pos, @hex_buf[..]),
+                    let right_value: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output_bytes, 0u64, @prefix[..]);
+                    let r2: |codec_bytes|::WriteResult = match right_value.ok {
+                        true -> |codec_bytes|::write_bytes(output_bytes, right_value.next_pos, @hex_buf[..]),
                         false -> right_value
                     };
                     PackageLabelResult { ok: r2.ok, written: r2.next_pos }
@@ -214,7 +217,7 @@ machine checked_mul_u64_scope(
 machine scope_slice_bitset_valid(
     header: @PackageDeclarationScopeHeader,
     package_capacity: u64,
-    allow_words_len: u64
+    allow_words_length: u64
 ) -> bool8
     ensures !result || header.count <= package_capacity
 {
@@ -222,7 +225,7 @@ machine scope_slice_bitset_valid(
         false -> false,
         true -> {
             let total: CheckedMulScope = checked_mul_u64_scope(header.count, header.words_per_row);
-            total.ok && total.value <= allow_words_len
+            total.ok && total.value <= allow_words_length
         }
     };
     outcome
@@ -1053,15 +1056,15 @@ public machine name_table_append_unsorted_slice(
     key: |prov|::PackageKeyIdentity,
     name: @[u8]
 ) -> bool8 {
-    let byte_len: u64 = header.byte_len;
+    let byte_length: u64 = header.byte_len;
     let entry_count: u64 = header.count;
-    let outcome: bool8 = match entry_count < entries.length && byte_len <= bytes.length && name.length <= bytes.length - byte_len {
+    let outcome: bool8 = match entry_count < entries.length && byte_length <= bytes.length && name.length <= bytes.length - byte_length {
         false -> false,
         true -> {
-            copy_name_bytes_slice(bytes, byte_len, name, 0u64);
-            entries[entry_count] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+            copy_name_bytes_slice(bytes, byte_length, name, 0u64);
+            entries[entry_count] = PackageNameEntry { id: key, name_offset: byte_length, name_len: name.length };
             header.count = entry_count + 1u64;
-            header.byte_len = byte_len + name.length;
+            header.byte_len = byte_length + name.length;
             true
         }
     };
@@ -1201,10 +1204,10 @@ public machine name_table_finalize_slices(
         let outcome: u64 = match read_index < count {
             false -> write_count,
             true -> {
-                let prev_index: u64 = write_count - 1u64;
-                match |prov|::package_key_cmp(entries[prev_index].id, entries[read_index].id) == 0i8 {
+                let previous_index: u64 = write_count - 1u64;
+                match |prov|::package_key_cmp(entries[previous_index].id, entries[read_index].id) == 0i8 {
                     true -> {
-                        entries[prev_index] = entries[read_index];
+                        entries[previous_index] = entries[read_index];
                         dedup_last_wins_name_entries(entries, count, read_index + 1u64, write_count)
                     },
                     false -> {
@@ -1225,9 +1228,9 @@ public machine name_table_insert_slice(
     key: |prov|::PackageKeyIdentity,
     name: @[u8]
 ) -> bool8 {
-    let byte_len: u64 = header.byte_len;
+    let byte_length: u64 = header.byte_len;
     let entry_count: u64 = header.count;
-    let outcome: bool8 = match entry_count <= entries.length && byte_len <= bytes.length && name.length <= bytes.length - byte_len {
+    let outcome: bool8 = match entry_count <= entries.length && byte_length <= bytes.length && name.length <= bytes.length - byte_length {
         false -> false,
         true ->
             match entry_count == 0u64 {
@@ -1235,10 +1238,10 @@ public machine name_table_insert_slice(
                     match entries.length == 0u64 {
                         true -> false,
                         false -> {
-                            copy_name_bytes_slice(bytes, byte_len, name, 0u64);
-                            entries[0u64] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                            copy_name_bytes_slice(bytes, byte_length, name, 0u64);
+                            entries[0u64] = PackageNameEntry { id: key, name_offset: byte_length, name_len: name.length };
                             header.count = 1u64;
-                            header.byte_len = byte_len + name.length;
+                            header.byte_len = byte_length + name.length;
                             true
                         }
                     },
@@ -1247,10 +1250,10 @@ public machine name_table_insert_slice(
                     let last_order: i8 = |prov|::package_key_cmp(entries[last_index].id, key);
                     match last_order == 0i8 {
                         true -> {
-                            copy_name_bytes_slice(bytes, byte_len, name, 0u64);
-                            entries[last_index].name_offset = byte_len;
+                            copy_name_bytes_slice(bytes, byte_length, name, 0u64);
+                            entries[last_index].name_offset = byte_length;
                             entries[last_index].name_len = name.length;
-                            header.byte_len = byte_len + name.length;
+                            header.byte_len = byte_length + name.length;
                             true
                         },
                         false ->
@@ -1259,10 +1262,10 @@ public machine name_table_insert_slice(
                                     match entry_count >= entries.length {
                                         true -> false,
                                         false -> {
-                                            copy_name_bytes_slice(bytes, byte_len, name, 0u64);
-                                            entries[entry_count] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                                            copy_name_bytes_slice(bytes, byte_length, name, 0u64);
+                                            entries[entry_count] = PackageNameEntry { id: key, name_offset: byte_length, name_len: name.length };
                                             header.count = entry_count + 1u64;
-                                            header.byte_len = byte_len + name.length;
+                                            header.byte_len = byte_length + name.length;
                                             true
                                         }
                                     },
@@ -1270,10 +1273,10 @@ public machine name_table_insert_slice(
                                     let insert_index: u64 = lower_bound_entry_slice(@entries[..], key, 0u64, entry_count);
                                     match insert_index < entry_count && |prov|::package_key_cmp(entries[insert_index].id, key) == 0i8 {
                                         true -> {
-                                            copy_name_bytes_slice(bytes, byte_len, name, 0u64);
-                                            entries[insert_index].name_offset = byte_len;
+                                            copy_name_bytes_slice(bytes, byte_length, name, 0u64);
+                                            entries[insert_index].name_offset = byte_length;
                                             entries[insert_index].name_len = name.length;
-                                            header.byte_len = byte_len + name.length;
+                                            header.byte_len = byte_length + name.length;
                                             true
                                         },
                                         false ->
@@ -1281,10 +1284,10 @@ public machine name_table_insert_slice(
                                                 true -> false,
                                                 false -> {
                                                     shift_entries_right_slice(entries, entry_count, insert_index);
-                                                    copy_name_bytes_slice(bytes, byte_len, name, 0u64);
-                                                    entries[insert_index] = PackageNameEntry { id: key, name_offset: byte_len, name_len: name.length };
+                                                    copy_name_bytes_slice(bytes, byte_length, name, 0u64);
+                                                    entries[insert_index] = PackageNameEntry { id: key, name_offset: byte_length, name_len: name.length };
                                                     header.count = entry_count + 1u64;
-                                                    header.byte_len = byte_len + name.length;
+                                                    header.byte_len = byte_length + name.length;
                                                     true
                                                 }
                                             }
@@ -1353,29 +1356,29 @@ public machine format_package_label_from_table_slices(
     entries: @[PackageNameEntry],
     bytes: @[u8],
     identity: |prov|::PackageKeyIdentity,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> PackageLabelResult {
     let empty_name: [u8; 0] = [];
     let outcome: PackageLabelResult = match !header.active || header.count > entries.length || header.byte_len > bytes.length {
-        true -> format_package_label(identity, header.active, false, @empty_name[..], out),
+        true -> format_package_label(identity, header.active, false, @empty_name[..], output_bytes),
         false -> {
             let entry_index: u64 = name_table_find_slice(entries, header.count, identity);
             match entry_index < header.count {
-                false -> format_package_label(identity, true, false, @empty_name[..], out),
+                false -> format_package_label(identity, true, false, @empty_name[..], output_bytes),
                 true -> {
                     let start: u64 = entries[entry_index].name_offset;
                     let length: u64 = entries[entry_index].name_len;
                     match start <= header.byte_len {
-                        false -> format_package_label(identity, true, false, @empty_name[..], out),
+                        false -> format_package_label(identity, true, false, @empty_name[..], output_bytes),
                         true -> {
                             let remaining: u64 = header.byte_len - start;
                             match length <= remaining {
-                                false -> format_package_label(identity, true, false, @empty_name[..], out),
+                                false -> format_package_label(identity, true, false, @empty_name[..], output_bytes),
                                 true -> {
                                     let end: u64 = start +% length;
                                     match start <= end && end <= bytes.length {
-                                        true -> format_package_label(identity, true, true, @bytes[start..end], out),
-                                        false -> format_package_label(identity, true, false, @empty_name[..], out)
+                                        true -> format_package_label(identity, true, true, @bytes[start..end], output_bytes),
+                                        false -> format_package_label(identity, true, false, @empty_name[..], output_bytes)
                                     }
                                 }
                             }

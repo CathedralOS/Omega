@@ -1,20 +1,20 @@
 // Stage 01 file qualifier occurrences, sorted by opening bar offset.
 use {syntax_trees_text}/names/import_qualifiers.omg as imports;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 
 public data QualifierUse [copy] {
     case Host;
     case Product;
-    case RootOperand(schema: |rel|::PageHandle);
-    case Description(api: |rel|::SyntaxSpan);
+    case RootOperand(schema: |relocation|::PageHandle);
+    case Description(api: |relocation|::SyntaxSpan);
     case Service;
 }
 
 public data Occurrence [copy] {
     offset: u64;
-    alias: |rel|::SyntaxSpan;
+    alias: |relocation|::SyntaxSpan;
     role: QualifierUse;
-    declaration: |rel|::SyntaxSpan;
+    declaration: |relocation|::SyntaxSpan;
     in_machine_body: bool8;
     alias_key: u64;
 }
@@ -85,7 +85,7 @@ public machine record(
     uses: @mutable [Occurrence],
     count: @mutable u64,
     offset: u64,
-    alias: |rel|::SyntaxSpan
+    alias: |relocation|::SyntaxSpan
 ) -> bool8
     requires alias.start < alias.end
 {
@@ -106,7 +106,7 @@ public machine record(
                         offset: offset,
                         alias: alias,
                         role: QualifierUse::Host,
-                        declaration: |rel|::SyntaxSpan { start: 0, end: 0 },
+                        declaration: |relocation|::SyntaxSpan { start: 0, end: 0 },
                         in_machine_body: false,
                         alias_key: 0u64
                     };
@@ -139,11 +139,11 @@ public machine record(
 public machine alias_at(
     uses: @[Occurrence],
     offset: u64
-) -> |rel|::SyntaxSpan {
+) -> |relocation|::SyntaxSpan {
     let slot: u64 = first_at_or_after(uses, offset, 0, uses.length);
     transition slot < uses.length && uses[slot].offset == offset {
         true -> uses[slot].alias,
-        false -> |rel|::SyntaxSpan { .. }
+        false -> |relocation|::SyntaxSpan { .. }
     }
 }
 
@@ -166,9 +166,9 @@ public machine mark(
 // body describes a header-only declaration or a non-machine root.
 public machine close_declaration(
     uses: @mutable [Occurrence],
-    region: |rel|::SyntaxSpan,
-    owner: |rel|::SyntaxSpan,
-    body: |rel|::SyntaxSpan
+    region: |relocation|::SyntaxSpan,
+    owner: |relocation|::SyntaxSpan,
+    body: |relocation|::SyntaxSpan
 )
     requires owner.start < owner.end
 {
@@ -180,8 +180,8 @@ public machine close_declaration(
         uses: @mutable [Occurrence],
         index: u64,
         end: u64,
-        owner: |rel|::SyntaxSpan,
-        body: |rel|::SyntaxSpan
+        owner: |relocation|::SyntaxSpan,
+        body: |relocation|::SyntaxSpan
     )
         requires index <= uses.length
         terminates by uses.length - index
@@ -215,7 +215,7 @@ machine unresolved(
 // The caller can skip binder lookup when the body has no unbound operands.
 public machine has_unresolved_root_operand_in_range(
     uses: @[Occurrence],
-    body: |rel|::SyntaxSpan
+    body: |relocation|::SyntaxSpan
 ) -> bool8 {
     scan(uses, first_at_or_after(uses, body.start as u64, 0, uses.length), body.end as u64)
 
@@ -238,9 +238,9 @@ public machine has_unresolved_root_operand_in_range(
 
 public machine record_build_binder(
     uses: @mutable [Occurrence],
-    body: |rel|::SyntaxSpan,
+    body: |relocation|::SyntaxSpan,
     explicit: bool8,
-    schema: |rel|::PageHandle
+    schema: |relocation|::PageHandle
 ) {
     let role: QualifierUse = match explicit {
         true -> QualifierUse::Host,

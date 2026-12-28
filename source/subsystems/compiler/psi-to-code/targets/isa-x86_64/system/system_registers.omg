@@ -2,8 +2,8 @@
 // immediate port-write, and installed-interrupt table encoders.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/system/{installed_interrupt.rs,port_write.rs,register_access/{register_access.rs,descriptor.rs,installed_table.rs}}`.
 
-use {wire}/codec_bytes.omg as cb;
-use encoding/selected_form_encoding.omg as sfe;
+use {wire}/codec_bytes.omg;
+use encoding/selected_form_encoding.omg;
 
 public const IMMEDIATE_PORT_WRITE_WIDTH: u64 = 27u64;
 
@@ -99,209 +99,216 @@ data DescStep [copy] {
 // ---- Low-level byte append helpers ----
 
 machine p1(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match position < out.length {
+    let outcome: |selected_form_encoding|::AppendResult = match position < output_bytes.length {
         true -> {
-            out[position] = b0;
-            |sfe|::AppendResult { ok: true, next_len: position + 1u64 }
+            output_bytes[position] = b0;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 1u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p2(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 2u64 && position <= out.length - 2u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 2u64 && position <= output_bytes.length - 2u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            |sfe|::AppendResult { ok: true, next_len: position + 2u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 2u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p3(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 3u64 && position <= out.length - 3u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 3u64 && position <= output_bytes.length - 3u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            |sfe|::AppendResult { ok: true, next_len: position + 3u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 3u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p4(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 4u64 && position <= out.length - 4u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 4u64 && position <= output_bytes.length - 4u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            out[position + 3u64] = b3;
-            |sfe|::AppendResult { ok: true, next_len: position + 4u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            output_bytes[position + 3u64] = b3;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 4u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p5(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     b0: u8,
     b1: u8,
     b2: u8,
     b3: u8,
     b4: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match out.length >= 5u64 && position <= out.length - 5u64 {
+    let outcome: |selected_form_encoding|::AppendResult = match output_bytes.length >= 5u64 && position <= output_bytes.length - 5u64 {
         true -> {
-            out[position] = b0;
-            out[position + 1u64] = b1;
-            out[position + 2u64] = b2;
-            out[position + 3u64] = b3;
-            out[position + 4u64] = b4;
-            |sfe|::AppendResult { ok: true, next_len: position + 5u64 }
+            output_bytes[position] = b0;
+            output_bytes[position + 1u64] = b1;
+            output_bytes[position + 2u64] = b2;
+            output_bytes[position + 3u64] = b3;
+            output_bytes[position + 4u64] = b4;
+            |selected_form_encoding|::AppendResult { ok: true, next_len: position + 5u64 }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine p_u32(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: u32
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
-    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    p4(out, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
+    let bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
+    p4(output_bytes, position, bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
 
 machine p_i32(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     value: i32
-) -> |sfe|::AppendResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
+    ensures result.next_len <= output_bytes.length
 {
     let raw: u32 = match value >= 0i32 {
         true -> value as u32,
         _ -> (4294967296i64 + (value as i64)) as u32
     };
-    p_u32(out, position, raw)
+    p_u32(output_bytes, position, raw)
 }
 
 machine mov_reg(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     source: u8,
     destination: u8,
     wide: bool8
-) -> |sfe|::AppendResult
-    requires position <= out.length && source < 16u8 && destination < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && source < 16u8 && destination < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    p3(out, position, |sfe|::rex(wide, source, 0u8, destination), 137u8, |sfe|::modrm(3u8, source, destination))
+    p3(output_bytes, position, |selected_form_encoding|::rex(wide, source, 0u8, destination), 137u8, |selected_form_encoding|::modrm(3u8, source, destination))
 }
 
 machine push_gpr(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     register: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && register < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && register < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     transition register >= 8u8 {
-        true -> p2(out, position, 65u8, 80u8 | (register & 7u8)),
-        _ -> p1(out, position, 80u8 | (register & 7u8))
+        true -> p2(output_bytes, position, 65u8, 80u8 | (register & 7u8)),
+        _ -> p1(output_bytes, position, 80u8 | (register & 7u8))
     }
 }
 
 machine pop_gpr(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     register: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && register < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && register < 16u8
+    ensures result.next_len <= output_bytes.length
 {
     transition register >= 8u8 {
-        true -> p2(out, position, 65u8, 88u8 | (register & 7u8)),
-        _ -> p1(out, position, 88u8 | (register & 7u8))
+        true -> p2(output_bytes, position, 65u8, 88u8 | (register & 7u8)),
+        _ -> p1(output_bytes, position, 88u8 | (register & 7u8))
     }
 }
 
 machine bswap_reg(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     register: u8,
     wide: bool8
-) -> |sfe|::AppendResult
-    requires position <= out.length && register < 16u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && register < 16u8
+    ensures result.next_len <= output_bytes.length
 {
-    let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, register);
+    let prefix: u8 = |selected_form_encoding|::rex(wide, 0u8, 0u8, register);
     transition prefix != 64u8 {
-        true -> p3(out, position, prefix, 15u8, 200u8 | (register & 7u8)),
-        _ -> p2(out, position, 15u8, 200u8 | (register & 7u8))
+        true -> p3(output_bytes, position, prefix, 15u8, 200u8 | (register & 7u8)),
+        _ -> p2(output_bytes, position, 15u8, 200u8 | (register & 7u8))
     }
 }
 
 machine load_slot_from_rax(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     destination: u8,
     slot: u8
-) -> |sfe|::AppendResult
-    requires position <= out.length && destination < 16u8 && slot <= 15u8
-    ensures result.next_len <= out.length
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && destination < 16u8 && slot <= 15u8
+    ensures result.next_len <= output_bytes.length
 {
-    p4(out, position, |sfe|::rex(true, destination, 0u8, 0u8), 139u8, |sfe|::modrm(1u8, destination, 0u8), slot * 8u8)
+    p4(
+        output_bytes,
+        position,
+        |selected_form_encoding|::rex(true, destination, 0u8, 0u8),
+        139u8,
+        |selected_form_encoding|::modrm(1u8, destination, 0u8),
+        slot * 8u8
+    )
 }
 
 // ---- Immediate port write (`port_write.rs` / `x86_64-encoding`) ----
@@ -397,7 +404,7 @@ machine dstep(
 }
 
 machine dstep_lbl(
-    lbl: u8,
+    label: u8,
     kind: u8,
     first_byte: u8,
     byte: u8,
@@ -406,7 +413,7 @@ machine dstep_lbl(
     imm32: u32
 ) -> DescStep {
     DescStep {
-        label: lbl,
+        label: label,
         kind: kind,
         a: first_byte,
         b: byte,
@@ -475,24 +482,24 @@ machine collect_desc_labels(
     steps: @[DescStep],
     index: u64,
     count: u64,
-    byte_off: u64,
-    lbl_offs: @mutable [u64]
+    byte_offset: u64,
+    label_offs: @mutable [u64]
 ) -> u64
-    requires index <= count && count <= 128u64 && count <= steps.length && byte_off <= index * 11u64 && lbl_offs.length >= 6u64
+    requires index <= count && count <= 128u64 && count <= steps.length && byte_offset <= index * 11u64 && label_offs.length >= 6u64
     ensures result <= count * 11u64
     terminates by count - index
 {
     let outcome: u64 = match index == count {
-        true -> byte_off,
+        true -> byte_offset,
         _ -> {
-            let st: DescStep = steps[index];
-            let next_off: u64 = byte_off + desc_step_len(st);
-            match st.label >= 1u8 && st.label <= 5u8 {
+            let current_step: DescStep = steps[index];
+            let next_offset: u64 = byte_offset + desc_step_len(current_step);
+            match current_step.label >= 1u8 && current_step.label <= 5u8 {
                 true -> {
-                    lbl_offs[st.label as u64] = byte_off;
-                    collect_desc_labels(steps, index + 1u64, count, next_off, lbl_offs)
+                    label_offs[current_step.label as u64] = byte_offset;
+                    collect_desc_labels(steps, index + 1u64, count, next_offset, label_offs)
                 },
-                _ -> collect_desc_labels(steps, index + 1u64, count, next_off, lbl_offs)
+                _ -> collect_desc_labels(steps, index + 1u64, count, next_offset, label_offs)
             }
         }
     };
@@ -500,205 +507,288 @@ machine collect_desc_labels(
 }
 
 machine emit_desc_step(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
-    st: DescStep,
-    next_byte_off: u64,
-    lbl_offs: @[u64]
-) -> |sfe|::AppendResult
-    requires position <= out.length && next_byte_off <= 2048u64 && lbl_offs.length >= 6u64
-    ensures result.next_len <= out.length
+    current_step: DescStep,
+    next_byte_offset: u64,
+    label_offs: @[u64]
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length && next_byte_offset <= 2048u64 && label_offs.length >= 6u64
+    ensures result.next_len <= output_bytes.length
 {
-    let key: u8 = st.kind;
-    let outcome: |sfe|::AppendResult = match {
-        key == DSTEP_END -> |sfe|::AppendResult { ok: true, next_len: position },
-        key == DSTEP_READ_CR4 -> p3(out, position, 15u8, 32u8, 224u8),
-        key == DSTEP_RDMSR -> p2(out, position, 15u8, 50u8),
-        key == DSTEP_WRMSR -> p2(out, position, 15u8, 48u8),
-        key == DSTEP_NOP -> p1(out, position, 144u8),
-        key == DSTEP_RETF -> p2(out, position, 72u8, 203u8),
+    let key: u8 = current_step.kind;
+    let outcome: |selected_form_encoding|::AppendResult = match {
+        key == DSTEP_END -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
+        key == DSTEP_READ_CR4 -> p3(output_bytes, position, 15u8, 32u8, 224u8),
+        key == DSTEP_RDMSR -> p2(output_bytes, position, 15u8, 50u8),
+        key == DSTEP_WRMSR -> p2(output_bytes, position, 15u8, 48u8),
+        key == DSTEP_NOP -> p1(output_bytes, position, 144u8),
+        key == DSTEP_RETF -> p2(output_bytes, position, 72u8, 203u8),
         key == DSTEP_PUSH -> {
-            match st.a < 16u8 {
-                true -> push_gpr(out, position, st.a),
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+            match current_step.a < 16u8 {
+                true -> push_gpr(output_bytes, position, current_step.a),
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_CONT -> {
-            match st.a < 16u8 && st.b >= 1u8 && st.b <= 5u8 {
+            match current_step.a < 16u8 && current_step.b >= 1u8 && current_step.b <= 5u8 {
                 true -> {
-                    let target: u64 = lbl_offs[st.b as u64];
+                    let target: u64 = label_offs[current_step.b as u64];
                     match target <= 1408u64 {
                         true -> {
-                            let disp: i32 = ((target as i64) - (next_byte_off as i64)) as i32;
-                            let first_value: |sfe|::AppendResult = p3(out, position, |sfe|::rex(true, st.a, 0u8, 0u8), 141u8, ((st.a & 7u8) << 3u8) | 5u8);
+                            let displacement: i32 = ((target as i64) - (next_byte_offset as i64)) as i32;
+                            let first_value: |selected_form_encoding|::AppendResult = p3(
+                                output_bytes,
+                                position,
+                                |selected_form_encoding|::rex(true, current_step.a, 0u8, 0u8),
+                                141u8,
+                                ((current_step.a & 7u8) << 3u8) | 5u8
+                            );
                             match !first_value.ok {
                                 true -> first_value,
-                                _ -> p_i32(out, first_value.next_len, disp)
+                                _ -> p_i32(output_bytes, first_value.next_len, displacement)
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_LOAD_SEG -> {
-            match st.a <= 5u8 && st.b < 16u8 {
-                true -> p3(out, position, |sfe|::rex(false, 0u8, 0u8, st.b), 142u8, |sfe|::modrm(3u8, st.a, st.b)),
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+            match current_step.a <= 5u8 && current_step.b < 16u8 {
+                true ->
+                    p3(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(false, 0u8, 0u8, current_step.b),
+                        142u8,
+                        |selected_form_encoding|::modrm(3u8, current_step.a, current_step.b)
+                    ),
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_READ_SEG -> {
-            match st.a <= 5u8 && st.b < 16u8 {
+            match current_step.a <= 5u8 && current_step.b < 16u8 {
                 true -> {
-                    let low_word: |sfe|::AppendResult = p3(out, position, |sfe|::rex(false, 0u8, 0u8, st.b), 140u8, |sfe|::modrm(3u8, st.a, st.b));
+                    let low_word: |selected_form_encoding|::AppendResult = p3(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(false, 0u8, 0u8, current_step.b),
+                        140u8,
+                        |selected_form_encoding|::modrm(3u8, current_step.a, current_step.b)
+                    );
                     match !low_word.ok {
                         true -> low_word,
-                        _ -> p4(out, low_word.next_len, |sfe|::rex(false, st.b, 0u8, st.b), 15u8, 183u8, |sfe|::modrm(3u8, st.b, st.b))
+                        _ ->
+                            p4(
+                                output_bytes,
+                                low_word.next_len,
+                                |selected_form_encoding|::rex(false, current_step.b, 0u8, current_step.b),
+                                15u8,
+                                183u8,
+                                |selected_form_encoding|::modrm(3u8, current_step.b, current_step.b)
+                            )
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
-        key == DSTEP_CS -> p2(out, position, 140u8, 200u8),
-        key == DSTEP_FLAGS -> p2(out, position, 156u8, 88u8),
-        key == DSTEP_SGDT -> p3(out, position, 15u8, 1u8, 1u8),
-        key == DSTEP_WRITE_LIMIT -> p3(out, position, 102u8, 137u8, 1u8),
-        key == DSTEP_WRITE_BASE -> p4(out, position, 72u8, 137u8, 121u8, 2u8),
-        key == DSTEP_LIDT -> p3(out, position, 15u8, 1u8, 25u8),
-        key == DSTEP_CLEAR_BUSY -> p5(out, position, 65u8, 128u8, 97u8, 5u8, 253u8),
-        key == DSTEP_STOP -> p4(out, position, 250u8, 244u8, 235u8, 253u8),
+        key == DSTEP_CS -> p2(output_bytes, position, 140u8, 200u8),
+        key == DSTEP_FLAGS -> p2(output_bytes, position, 156u8, 88u8),
+        key == DSTEP_SGDT -> p3(output_bytes, position, 15u8, 1u8, 1u8),
+        key == DSTEP_WRITE_LIMIT -> p3(output_bytes, position, 102u8, 137u8, 1u8),
+        key == DSTEP_WRITE_BASE -> p4(output_bytes, position, 72u8, 137u8, 121u8, 2u8),
+        key == DSTEP_LIDT -> p3(output_bytes, position, 15u8, 1u8, 25u8),
+        key == DSTEP_CLEAR_BUSY -> p5(output_bytes, position, 65u8, 128u8, 97u8, 5u8, 253u8),
+        key == DSTEP_STOP -> p4(output_bytes, position, 250u8, 244u8, 235u8, 253u8),
         key == DSTEP_SELECTOR -> {
-            match st.a < 16u8 {
-                true -> p4(out, position, |sfe|::rex(false, st.a, 0u8, 2u8), 15u8, 183u8, |sfe|::modrm(3u8, st.a, 2u8)),
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+            match current_step.a < 16u8 {
+                true ->
+                    p4(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(false, current_step.a, 0u8, 2u8),
+                        15u8,
+                        183u8,
+                        |selected_form_encoding|::modrm(3u8, current_step.a, 2u8)
+                    ),
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_LOAD -> {
             // a=bits, b=base, c=off, d=dst
-            match st.b < 16u8 && st.d < 16u8 {
+            match current_step.b < 16u8 && current_step.d < 16u8 {
                 true -> {
-                    let rb: u8 = |sfe|::rex(st.a == 64u8, st.d, 0u8, st.b);
-                    let mask: u8 = |sfe|::modrm(1u8, st.d, st.b);
+                    let rb: u8 = |selected_form_encoding|::rex(current_step.a == 64u8, current_step.d, 0u8, current_step.b);
+                    let mask: u8 = |selected_form_encoding|::modrm(1u8, current_step.d, current_step.b);
                     match {
-                        st.a == 8u8 -> p5(out, position, rb, 15u8, 182u8, mask, st.c),
-                        st.a == 16u8 -> p5(out, position, rb, 15u8, 183u8, mask, st.c),
-                        _ -> p4(out, position, rb, 139u8, mask, st.c)
+                        current_step.a == 8u8 -> p5(output_bytes, position, rb, 15u8, 182u8, mask, current_step.c),
+                        current_step.a == 16u8 -> p5(output_bytes, position, rb, 15u8, 183u8, mask, current_step.c),
+                        _ -> p4(output_bytes, position, rb, 139u8, mask, current_step.c)
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_MOV -> {
-            match st.a < 16u8 && st.b < 16u8 {
-                true -> p3(out, position, |sfe|::rex(true, st.a, 0u8, st.b), 137u8, |sfe|::modrm(3u8, st.a, st.b)),
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+            match current_step.a < 16u8 && current_step.b < 16u8 {
+                true ->
+                    p3(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(true, current_step.a, 0u8, current_step.b),
+                        137u8,
+                        |selected_form_encoding|::modrm(3u8, current_step.a, current_step.b)
+                    ),
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_IMM -> {
-            match st.a < 16u8 {
+            match current_step.a < 16u8 {
                 true -> {
-                    let left_value: |sfe|::AppendResult = p2(out, position, |sfe|::rex(false, 0u8, 0u8, st.a), 184u8 | (st.a & 7u8));
+                    let left_value: |selected_form_encoding|::AppendResult = p2(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(false, 0u8, 0u8, current_step.a),
+                        184u8 | (current_step.a & 7u8)
+                    );
                     match !left_value.ok {
                         true -> left_value,
-                        _ -> p_u32(out, left_value.next_len, st.imm32)
+                        _ -> p_u32(output_bytes, left_value.next_len, current_step.imm32)
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_BIN -> {
-            match st.b < 16u8 && st.c < 16u8 {
-                true -> p3(out, position, |sfe|::rex(true, st.b, 0u8, st.c), st.a, |sfe|::modrm(3u8, st.b, st.c)),
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+            match current_step.b < 16u8 && current_step.c < 16u8 {
+                true ->
+                    p3(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(true, current_step.b, 0u8, current_step.c),
+                        current_step.a,
+                        |selected_form_encoding|::modrm(3u8, current_step.b, current_step.c)
+                    ),
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_IMM_OP -> {
-            match st.a < 8u8 && st.b < 16u8 {
+            match current_step.a < 8u8 && current_step.b < 16u8 {
                 true -> {
-                    let first_register: |sfe|::AppendResult = p3(out, position, |sfe|::rex(true, 0u8, 0u8, st.b), 129u8, |sfe|::modrm(3u8, st.a, st.b));
+                    let first_register: |selected_form_encoding|::AppendResult = p3(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(true, 0u8, 0u8, current_step.b),
+                        129u8,
+                        |selected_form_encoding|::modrm(3u8, current_step.a, current_step.b)
+                    );
                     match !first_register.ok {
                         true -> first_register,
-                        _ -> p_u32(out, first_register.next_len, st.imm32)
+                        _ -> p_u32(output_bytes, first_register.next_len, current_step.imm32)
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_SHIFT -> {
-            match st.a < 8u8 && st.b < 16u8 {
-                true -> p4(out, position, |sfe|::rex(true, 0u8, 0u8, st.b), 193u8, |sfe|::modrm(3u8, st.a, st.b), st.c),
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+            match current_step.a < 8u8 && current_step.b < 16u8 {
+                true ->
+                    p4(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(true, 0u8, 0u8, current_step.b),
+                        193u8,
+                        |selected_form_encoding|::modrm(3u8, current_step.a, current_step.b),
+                        current_step.c
+                    ),
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
-        key == DSTEP_LTR -> p3(out, position, 15u8, 0u8, 218u8),
+        key == DSTEP_LTR -> p3(output_bytes, position, 15u8, 0u8, 218u8),
         key == DSTEP_STR -> {
-            match st.a < 16u8 {
+            match current_step.a < 16u8 {
                 true -> {
-                    let first_value_2: |sfe|::AppendResult = p4(out, position, |sfe|::rex(false, 0u8, 0u8, st.a), 15u8, 0u8, |sfe|::modrm(3u8, 1u8, st.a));
+                    let first_value_2: |selected_form_encoding|::AppendResult = p4(
+                        output_bytes,
+                        position,
+                        |selected_form_encoding|::rex(false, 0u8, 0u8, current_step.a),
+                        15u8,
+                        0u8,
+                        |selected_form_encoding|::modrm(3u8, 1u8, current_step.a)
+                    );
                     match !first_value_2.ok {
                         true -> first_value_2,
-                        _ -> p4(out, first_value_2.next_len, |sfe|::rex(false, st.a, 0u8, st.a), 15u8, 183u8, |sfe|::modrm(3u8, st.a, st.a))
+                        _ ->
+                            p4(
+                                output_bytes,
+                                first_value_2.next_len,
+                                |selected_form_encoding|::rex(false, current_step.a, 0u8, current_step.a),
+                                15u8,
+                                183u8,
+                                |selected_form_encoding|::modrm(3u8, current_step.a, current_step.a)
+                            )
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
         key == DSTEP_BR -> {
-            match st.b >= 1u8 && st.b <= 5u8 {
+            match current_step.b >= 1u8 && current_step.b <= 5u8 {
                 true -> {
-                    let target: u64 = lbl_offs[st.b as u64];
+                    let target: u64 = label_offs[current_step.b as u64];
                     match target <= 1408u64 {
                         true -> {
-                            let disp: i32 = ((target as i64) - (next_byte_off as i64)) as i32;
-                            let first_value_3: |sfe|::AppendResult = match st.a == 233u8 {
-                                true -> p1(out, position, 233u8),
-                                _ -> p2(out, position, 15u8, st.a)
+                            let displacement: i32 = ((target as i64) - (next_byte_offset as i64)) as i32;
+                            let byte_append_3: |selected_form_encoding|::AppendResult = match current_step.a == 233u8 {
+                                true -> p1(output_bytes, position, 233u8),
+                                _ -> p2(output_bytes, position, 15u8, current_step.a)
                             };
-                            match !first_value_3.ok {
-                                true -> first_value_3,
-                                _ -> p_i32(out, first_value_3.next_len, disp)
+                            match !byte_append_3.ok {
+                                true -> byte_append_3,
+                                _ -> p_i32(output_bytes, byte_append_3.next_len, displacement)
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: position }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
     };
     outcome
 }
 
 machine emit_desc_loop(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     steps: @[DescStep],
     index: u64,
     count: u64,
-    byte_off: u64,
-    lbl_offs: @[u64]
-) -> |sfe|::AppendResult
-    requires position <= out.length
+    byte_offset: u64,
+    label_offs: @[u64]
+) -> |selected_form_encoding|::AppendResult
+    requires position <= output_bytes.length
         && index <= count
         && count <= 128u64
         && count <= steps.length
-        && byte_off <= index * 11u64
-        && byte_off <= 1408u64
-        && lbl_offs.length >= 6u64
-    ensures result.next_len <= out.length
+        && byte_offset <= index * 11u64
+        && byte_offset <= 1408u64
+        && label_offs.length >= 6u64
+    ensures result.next_len <= output_bytes.length
     terminates by count - index
 {
-    let outcome: |sfe|::AppendResult = match index == count {
-        true -> |sfe|::AppendResult { ok: true, next_len: position },
+    let outcome: |selected_form_encoding|::AppendResult = match index == count {
+        true -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
         _ -> {
-            let st: DescStep = steps[index];
-            let next_off: u64 = byte_off + desc_step_len(st);
-            let range_value: |sfe|::AppendResult = emit_desc_step(out, position, st, next_off, lbl_offs);
+            let current_step: DescStep = steps[index];
+            let next_offset: u64 = byte_offset + desc_step_len(current_step);
+            let range_value: |selected_form_encoding|::AppendResult = emit_desc_step(output_bytes, position, current_step, next_offset, label_offs);
             match !range_value.ok {
                 true -> range_value,
-                _ -> emit_desc_loop(out, range_value.next_len, steps, index + 1u64, count, next_off, lbl_offs)
+                _ -> emit_desc_loop(output_bytes, range_value.next_len, steps, index + 1u64, count, next_offset, label_offs)
             }
         }
     };
@@ -708,25 +798,25 @@ machine emit_desc_loop(
 machine assemble_desc_stream(
     steps: @[DescStep],
     count: u64,
-    out: @mutable [u8]
-) -> |sfe|::AppendResult
+    output_bytes: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
     requires count <= 128u64 && count <= steps.length
-    ensures result.next_len <= out.length
+    ensures result.next_len <= output_bytes.length
 {
-    mutable lbl_offs: [u64; 6];
-    _ = collect_desc_labels(steps, 0u64, count, 0u64, @mutable lbl_offs[..]);
-    emit_desc_loop(out, 0u64, steps, 0u64, count, 0u64, @lbl_offs[..])
+    mutable label_offs: [u64; 6];
+    _ = collect_desc_labels(steps, 0u64, count, 0u64, @mutable label_offs[..]);
+    emit_desc_loop(output_bytes, 0u64, steps, 0u64, count, 0u64, @label_offs[..])
 }
 
 machine push_step(
     buffer: @mutable [DescStep],
     byte_length: u64,
-    st: DescStep
+    current_step: DescStep
 ) -> u64
     requires byte_length < buffer.length
     ensures result == byte_length + 1u64
 {
-    buffer[byte_length] = st;
+    buffer[byte_length] = current_step;
     byte_length + 1u64
 }
 
@@ -735,119 +825,119 @@ machine append_tss_base_check(
     byte_length: u64,
     has_access_mask: bool8,
     access_mask: u32,
-    access_val: u32,
+    access_value: u32,
     has_flags_mask: bool8,
     flags_mask: u32,
-    fail_lbl: u8
+    fail_label: u8
 ) -> u64
     requires buffer.length >= 25u64 && byte_length <= buffer.length - 25u64
     ensures result <= byte_length + 25u64
 {
-    let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
-    let n0: u64 = push_step(buffer, byte_length, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
-    let n1: u64 = match has_access_mask {
-        true -> push_step(buffer, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, access_mask)),
-        _ -> n0
+    let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_label, 0u8, 0u8, 0u32);
+    let length_after_load: u64 = push_step(buffer, byte_length, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
+    let step_length_1: u64 = match has_access_mask {
+        true -> push_step(buffer, length_after_load, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, access_mask)),
+        _ -> length_after_load
     };
-    let n2: u64 = push_step(buffer, n1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, access_val));
-    let n3: u64 = push_step(buffer, n2, fail);
-    let n4: u64 = push_step(buffer, n3, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
-    let n5: u64 = match has_flags_mask {
-        true -> push_step(buffer, n4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, flags_mask)),
-        _ -> n4
+    let length_after_immediate_operation: u64 = push_step(buffer, step_length_1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, access_value));
+    let length_after_failure: u64 = push_step(buffer, length_after_immediate_operation, fail);
+    let length_after_load_2: u64 = push_step(buffer, length_after_failure, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
+    let step_length_5: u64 = match has_flags_mask {
+        true -> push_step(buffer, length_after_load_2, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, flags_mask)),
+        _ -> length_after_load_2
     };
-    let n6: u64 = push_step(buffer, n5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n7: u64 = push_step(buffer, n6, fail);
-    let n8: u64 = push_step(buffer, n7, dstep(DSTEP_LOAD, 16u8, 9u8, 0u8, 0u8, 0u32));
-    let n9: u64 = push_step(buffer, n8, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 103u32));
-    let n10: u64 = push_step(buffer, n9, fail);
-    let n11: u64 = push_step(buffer, n10, dstep(DSTEP_LOAD, 32u8, 9u8, 12u8, 0u8, 0u32));
-    let n12: u64 = push_step(buffer, n11, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n13: u64 = push_step(buffer, n12, fail);
-    let n14: u64 = push_step(buffer, n13, dstep(DSTEP_LOAD, 32u8, 9u8, 2u8, 10u8, 0u32));
-    let n15: u64 = push_step(buffer, n14, dstep(DSTEP_IMM_OP, 4u8, 10u8, 0u8, 0u8, 16777215u32));
-    let n16: u64 = push_step(buffer, n15, dstep(DSTEP_LOAD, 8u8, 9u8, 7u8, 11u8, 0u32));
-    let n17: u64 = push_step(buffer, n16, dstep(DSTEP_SHIFT, 4u8, 11u8, 24u8, 0u8, 0u32));
-    let n18: u64 = push_step(buffer, n17, dstep(DSTEP_BIN, 9u8, 11u8, 10u8, 0u8, 0u32));
-    let n19: u64 = push_step(buffer, n18, dstep(DSTEP_LOAD, 32u8, 9u8, 8u8, 11u8, 0u32));
-    let n20: u64 = push_step(buffer, n19, dstep(DSTEP_SHIFT, 4u8, 11u8, 32u8, 0u8, 0u32));
-    let n21: u64 = push_step(buffer, n20, dstep(DSTEP_BIN, 9u8, 11u8, 10u8, 0u8, 0u32));
-    let n22: u64 = push_step(buffer, n21, dstep(DSTEP_BIN, 57u8, 6u8, 10u8, 0u8, 0u32));
-    push_step(buffer, n22, fail)
+    let length_after_immediate_operation_2: u64 = push_step(buffer, step_length_5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure_2: u64 = push_step(buffer, length_after_immediate_operation_2, fail);
+    let length_after_load_3: u64 = push_step(buffer, length_after_failure_2, dstep(DSTEP_LOAD, 16u8, 9u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_3: u64 = push_step(buffer, length_after_load_3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 103u32));
+    let length_after_failure_3: u64 = push_step(buffer, length_after_immediate_operation_3, fail);
+    let length_after_load_4: u64 = push_step(buffer, length_after_failure_3, dstep(DSTEP_LOAD, 32u8, 9u8, 12u8, 0u8, 0u32));
+    let length_after_immediate_operation_4: u64 = push_step(buffer, length_after_load_4, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure_4: u64 = push_step(buffer, length_after_immediate_operation_4, fail);
+    let length_after_load_5: u64 = push_step(buffer, length_after_failure_4, dstep(DSTEP_LOAD, 32u8, 9u8, 2u8, 10u8, 0u32));
+    let length_after_immediate_operation_5: u64 = push_step(buffer, length_after_load_5, dstep(DSTEP_IMM_OP, 4u8, 10u8, 0u8, 0u8, 16777215u32));
+    let length_after_load_6: u64 = push_step(buffer, length_after_immediate_operation_5, dstep(DSTEP_LOAD, 8u8, 9u8, 7u8, 11u8, 0u32));
+    let length_after_shift: u64 = push_step(buffer, length_after_load_6, dstep(DSTEP_SHIFT, 4u8, 11u8, 24u8, 0u8, 0u32));
+    let length_after_bin: u64 = push_step(buffer, length_after_shift, dstep(DSTEP_BIN, 9u8, 11u8, 10u8, 0u8, 0u32));
+    let length_after_load_7: u64 = push_step(buffer, length_after_bin, dstep(DSTEP_LOAD, 32u8, 9u8, 8u8, 11u8, 0u32));
+    let length_after_shift_2: u64 = push_step(buffer, length_after_load_7, dstep(DSTEP_SHIFT, 4u8, 11u8, 32u8, 0u8, 0u32));
+    let length_after_bin_2: u64 = push_step(buffer, length_after_shift_2, dstep(DSTEP_BIN, 9u8, 11u8, 10u8, 0u8, 0u32));
+    let length_after_bin_3: u64 = push_step(buffer, length_after_bin_2, dstep(DSTEP_BIN, 57u8, 6u8, 10u8, 0u8, 0u32));
+    push_step(buffer, length_after_bin_3, fail)
 }
 
 machine append_preflight(
     buffer: @mutable [DescStep],
     byte_length: u64,
-    desc_bytes: u32,
+    descriptor_bytes: u32,
     canonical_sel: bool8,
     reject_cet: bool8,
-    fail_lbl: u8
+    fail_label: u8
 ) -> u64
     requires buffer.length >= 34u64 && byte_length <= buffer.length - 34u64
     ensures result <= byte_length + 34u64
 {
-    let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
-    let n0: u64 = push_step(buffer, byte_length, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n1: u64 = push_step(buffer, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
-    let n2: u64 = push_step(buffer, n1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n3: u64 = push_step(buffer, n2, fail);
-    let n4: u64 = push_step(buffer, n3, dstep(DSTEP_FLAGS, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n5: u64 = push_step(buffer, n4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 512u32));
-    let n6: u64 = push_step(buffer, n5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n7: u64 = push_step(buffer, n6, fail);
-    let n8: u64 = match reject_cet {
+    let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_label, 0u8, 0u8, 0u32);
+    let length_after_cs: u64 = push_step(buffer, byte_length, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation: u64 = push_step(buffer, length_after_cs, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
+    let length_after_immediate_operation_2: u64 = push_step(buffer, length_after_immediate_operation, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure: u64 = push_step(buffer, length_after_immediate_operation_2, fail);
+    let length_after_flags: u64 = push_step(buffer, length_after_failure, dstep(DSTEP_FLAGS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_3: u64 = push_step(buffer, length_after_flags, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 512u32));
+    let length_after_immediate_operation_4: u64 = push_step(buffer, length_after_immediate_operation_3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure_2: u64 = push_step(buffer, length_after_immediate_operation_4, fail);
+    let step_length_8: u64 = match reject_cet {
         true -> {
-            let c0: u64 = push_step(buffer, n7, dstep(DSTEP_READ_CR4, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let c1: u64 = push_step(buffer, c0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 8388608u32));
-            let c2: u64 = push_step(buffer, c1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-            push_step(buffer, c2, fail)
+            let length_after_read_cr4: u64 = push_step(buffer, length_after_failure_2, dstep(DSTEP_READ_CR4, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_immediate_operation_5: u64 = push_step(buffer, length_after_read_cr4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 8388608u32));
+            let length_after_immediate_operation_6: u64 = push_step(buffer, length_after_immediate_operation_5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+            push_step(buffer, length_after_immediate_operation_6, fail)
         },
-        _ -> n7
+        _ -> length_after_failure_2
     };
     let sel_mask: u32 = match canonical_sel {
         true -> 7u32,
         _ -> 4u32
     };
-    let n9: u64 = push_step(buffer, n8, dstep(DSTEP_SGDT, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n10: u64 = push_step(buffer, n9, dstep(DSTEP_LOAD, 16u8, 1u8, 0u8, 0u8, 0u32));
-    let n11: u64 = push_step(buffer, n10, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, 1u32));
-    let n12: u64 = push_step(buffer, n11, dstep(DSTEP_BIN, 57u8, 8u8, 0u8, 0u8, 0u32));
-    let n13: u64 = push_step(buffer, n12, fail);
-    let n14: u64 = push_step(buffer, n13, dstep(DSTEP_LOAD, 64u8, 1u8, 2u8, 0u8, 0u32));
-    let n15: u64 = push_step(buffer, n14, dstep(DSTEP_BIN, 57u8, 7u8, 0u8, 0u8, 0u32));
-    let n16: u64 = push_step(buffer, n15, fail);
-    let n17: u64 = push_step(buffer, n16, dstep(DSTEP_SELECTOR, 9u8, 0u8, 0u8, 0u8, 0u32));
-    let n18: u64 = push_step(buffer, n17, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
-    let n19: u64 = push_step(buffer, n18, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, sel_mask));
-    let n20: u64 = push_step(buffer, n19, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n21: u64 = push_step(buffer, n20, fail);
-    let n22: u64 = push_step(buffer, n21, dstep(DSTEP_IMM_OP, 4u8, 9u8, 0u8, 0u8, 4294967288u32));
-    let n23: u64 = push_step(buffer, n22, dstep(DSTEP_IMM_OP, 7u8, 9u8, 0u8, 0u8, 0u32));
-    let n24: u64 = push_step(buffer, n23, dstep(DSTEP_BR, 132u8, fail_lbl, 0u8, 0u8, 0u32));
-    let n25: u64 = push_step(buffer, n24, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
-    let n26: u64 = push_step(buffer, n25, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, desc_bytes));
-    let n27: u64 = push_step(buffer, n26, dstep(DSTEP_BIN, 57u8, 8u8, 0u8, 0u8, 0u32));
-    let n28: u64 = push_step(buffer, n27, dstep(DSTEP_BR, 135u8, fail_lbl, 0u8, 0u8, 0u32));
-    push_step(buffer, n28, dstep(DSTEP_BIN, 1u8, 7u8, 9u8, 0u8, 0u32))
+    let length_after_sgdt: u64 = push_step(buffer, step_length_8, dstep(DSTEP_SGDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_load: u64 = push_step(buffer, length_after_sgdt, dstep(DSTEP_LOAD, 16u8, 1u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_7: u64 = push_step(buffer, length_after_load, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let length_after_bin: u64 = push_step(buffer, length_after_immediate_operation_7, dstep(DSTEP_BIN, 57u8, 8u8, 0u8, 0u8, 0u32));
+    let length_after_failure_3: u64 = push_step(buffer, length_after_bin, fail);
+    let length_after_load_2: u64 = push_step(buffer, length_after_failure_3, dstep(DSTEP_LOAD, 64u8, 1u8, 2u8, 0u8, 0u32));
+    let length_after_bin_2: u64 = push_step(buffer, length_after_load_2, dstep(DSTEP_BIN, 57u8, 7u8, 0u8, 0u8, 0u32));
+    let length_after_failure_4: u64 = push_step(buffer, length_after_bin_2, fail);
+    let length_after_selector: u64 = push_step(buffer, length_after_failure_4, dstep(DSTEP_SELECTOR, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_mov: u64 = push_step(buffer, length_after_selector, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_8: u64 = push_step(buffer, length_after_mov, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, sel_mask));
+    let length_after_immediate_operation_9: u64 = push_step(buffer, length_after_immediate_operation_8, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure_5: u64 = push_step(buffer, length_after_immediate_operation_9, fail);
+    let length_after_immediate_operation_10: u64 = push_step(buffer, length_after_failure_5, dstep(DSTEP_IMM_OP, 4u8, 9u8, 0u8, 0u8, 4294967288u32));
+    let length_after_immediate_operation_11: u64 = push_step(buffer, length_after_immediate_operation_10, dstep(DSTEP_IMM_OP, 7u8, 9u8, 0u8, 0u8, 0u32));
+    let length_after_branch: u64 = push_step(buffer, length_after_immediate_operation_11, dstep(DSTEP_BR, 132u8, fail_label, 0u8, 0u8, 0u32));
+    let length_after_mov_2: u64 = push_step(buffer, length_after_branch, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_12: u64 = push_step(buffer, length_after_mov_2, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, descriptor_bytes));
+    let length_after_bin_3: u64 = push_step(buffer, length_after_immediate_operation_12, dstep(DSTEP_BIN, 57u8, 8u8, 0u8, 0u8, 0u32));
+    let length_after_branch_2: u64 = push_step(buffer, length_after_bin_3, dstep(DSTEP_BR, 135u8, fail_label, 0u8, 0u8, 0u32));
+    push_step(buffer, length_after_branch_2, dstep(DSTEP_BIN, 1u8, 7u8, 9u8, 0u8, 0u32))
 }
 
 machine append_activation_steps(
     buffer: @mutable [DescStep],
     byte_length: u64,
-    fail_lbl: u8,
-    done_lbl: u8
+    fail_label: u8,
+    done_label: u8
 ) -> u64
     requires buffer.length >= 64u64 && byte_length <= buffer.length - 64u64
     ensures result <= byte_length + 64u64
 {
-    let n0: u64 = append_preflight(buffer, byte_length, 16u32, false, false, fail_lbl);
-    let n1: u64 = append_tss_base_check(buffer, n0, true, 159u32, 137u32, true, 239u32, fail_lbl);
-    let n2: u64 = push_step(buffer, n1, dstep(DSTEP_LTR, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n3: u64 = push_step(buffer, n2, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
-    let n4: u64 = push_step(buffer, n3, dstep(DSTEP_BR, 233u8, done_lbl, 0u8, 0u8, 0u32));
-    let n5: u64 = push_step(buffer, n4, dstep_lbl(fail_lbl, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-    push_step(buffer, n5, dstep_lbl(done_lbl, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32))
+    let n0: u64 = append_preflight(buffer, byte_length, 16u32, false, false, fail_label);
+    let n1: u64 = append_tss_base_check(buffer, n0, true, 159u32, 137u32, true, 239u32, fail_label);
+    let length_after_ltr: u64 = push_step(buffer, n1, dstep(DSTEP_LTR, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate: u64 = push_step(buffer, length_after_ltr, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let length_after_branch: u64 = push_step(buffer, length_after_immediate, dstep(DSTEP_BR, 233u8, done_label, 0u8, 0u8, 0u32));
+    let length_after_immediate_2: u64 = push_step(buffer, length_after_branch, dstep_lbl(fail_label, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+    push_step(buffer, length_after_immediate_2, dstep_lbl(done_label, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32))
 }
 
 machine append_cpu_state_prefix(
@@ -859,45 +949,45 @@ machine append_cpu_state_prefix(
     ensures result <= 56u64
 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32);
-    let n0: u64 = push_step(buffer, 0u64, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n1: u64 = push_step(buffer, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
-    let n2: u64 = push_step(buffer, n1, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n3: u64 = push_step(buffer, n2, fail);
-    let n4: u64 = push_step(buffer, n3, dstep(DSTEP_FLAGS, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n5: u64 = push_step(buffer, n4, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 512u32));
-    let n6: u64 = push_step(buffer, n5, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n7: u64 = push_step(buffer, n6, fail);
-    let n8: u64 = push_step(buffer, n7, dstep(DSTEP_SGDT, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let n9: u64 = push_step(buffer, n8, dstep(DSTEP_LOAD, 16u8, 1u8, 0u8, 0u8, 0u32));
-    let n10: u64 = push_step(buffer, n9, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, gdt_bytes - 1u32));
-    let n11: u64 = push_step(buffer, n10, fail);
-    let n12: u64 = push_step(buffer, n11, dstep(DSTEP_LOAD, 64u8, 1u8, 2u8, 0u8, 0u32));
-    let n13: u64 = push_step(buffer, n12, dstep(DSTEP_BIN, 57u8, 7u8, 0u8, 0u8, 0u32));
-    let n14: u64 = push_step(buffer, n13, fail);
-    let n15: u64 = push_step(buffer, n14, dstep(DSTEP_STR, 9u8, 0u8, 0u8, 0u8, 0u32));
-    let n16: u64 = push_step(buffer, n15, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
-    let n17: u64 = push_step(buffer, n16, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 7u32));
-    let n18: u64 = push_step(buffer, n17, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-    let n19: u64 = push_step(buffer, n18, fail);
-    let n20: u64 = push_step(buffer, n19, dstep(DSTEP_IMM_OP, 7u8, 9u8, 0u8, 0u8, 0u32));
-    let n21: u64 = push_step(buffer, n20, dstep(DSTEP_BR, 132u8, LBL_REFUSED, 0u8, 0u8, 0u32));
-    let n22: u64 = push_step(buffer, n21, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
-    let n23: u64 = push_step(buffer, n22, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, 16u32));
-    let n24: u64 = push_step(buffer, n23, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, gdt_bytes));
-    let n25: u64 = push_step(buffer, n24, dstep(DSTEP_BR, 135u8, LBL_REFUSED, 0u8, 0u8, 0u32));
-    let n26: u64 = match preserve_sel {
-        true -> push_step(buffer, n25, dstep(DSTEP_MOV, 9u8, 2u8, 0u8, 0u8, 0u32)),
-        _ -> n25
+    let length_after_cs: u64 = push_step(buffer, 0u64, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation: u64 = push_step(buffer, length_after_cs, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
+    let length_after_immediate_operation_2: u64 = push_step(buffer, length_after_immediate_operation, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure: u64 = push_step(buffer, length_after_immediate_operation_2, fail);
+    let length_after_flags: u64 = push_step(buffer, length_after_failure, dstep(DSTEP_FLAGS, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_3: u64 = push_step(buffer, length_after_flags, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 512u32));
+    let length_after_immediate_operation_4: u64 = push_step(buffer, length_after_immediate_operation_3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure_2: u64 = push_step(buffer, length_after_immediate_operation_4, fail);
+    let length_after_sgdt: u64 = push_step(buffer, length_after_failure_2, dstep(DSTEP_SGDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_load: u64 = push_step(buffer, length_after_sgdt, dstep(DSTEP_LOAD, 16u8, 1u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_5: u64 = push_step(buffer, length_after_load, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, gdt_bytes - 1u32));
+    let length_after_failure_3: u64 = push_step(buffer, length_after_immediate_operation_5, fail);
+    let length_after_load_2: u64 = push_step(buffer, length_after_failure_3, dstep(DSTEP_LOAD, 64u8, 1u8, 2u8, 0u8, 0u32));
+    let length_after_bin: u64 = push_step(buffer, length_after_load_2, dstep(DSTEP_BIN, 57u8, 7u8, 0u8, 0u8, 0u32));
+    let length_after_failure_4: u64 = push_step(buffer, length_after_bin, fail);
+    let length_after_string: u64 = push_step(buffer, length_after_failure_4, dstep(DSTEP_STR, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_mov: u64 = push_step(buffer, length_after_string, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_6: u64 = push_step(buffer, length_after_mov, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 7u32));
+    let length_after_immediate_operation_7: u64 = push_step(buffer, length_after_immediate_operation_6, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_failure_5: u64 = push_step(buffer, length_after_immediate_operation_7, fail);
+    let length_after_immediate_operation_8: u64 = push_step(buffer, length_after_failure_5, dstep(DSTEP_IMM_OP, 7u8, 9u8, 0u8, 0u8, 0u32));
+    let length_after_branch: u64 = push_step(buffer, length_after_immediate_operation_8, dstep(DSTEP_BR, 132u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let length_after_mov_2: u64 = push_step(buffer, length_after_branch, dstep(DSTEP_MOV, 9u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_immediate_operation_9: u64 = push_step(buffer, length_after_mov_2, dstep(DSTEP_IMM_OP, 0u8, 0u8, 0u8, 0u8, 16u32));
+    let length_after_immediate_operation_10: u64 = push_step(buffer, length_after_immediate_operation_9, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, gdt_bytes));
+    let length_after_branch_2: u64 = push_step(buffer, length_after_immediate_operation_10, dstep(DSTEP_BR, 135u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let step_length_26: u64 = match preserve_sel {
+        true -> push_step(buffer, length_after_branch_2, dstep(DSTEP_MOV, 9u8, 2u8, 0u8, 0u8, 0u32)),
+        _ -> length_after_branch_2
     };
-    let n27: u64 = push_step(buffer, n26, dstep(DSTEP_BIN, 1u8, 7u8, 9u8, 0u8, 0u32));
-    append_tss_base_check(buffer, n27, false, 0u32, 139u32, false, 0u32, LBL_REFUSED)
+    let length_after_bin_2: u64 = push_step(buffer, step_length_26, dstep(DSTEP_BIN, 1u8, 7u8, 9u8, 0u8, 0u32));
+    append_tss_base_check(buffer, length_after_bin_2, false, 0u32, 139u32, false, 0u32, LBL_REFUSED)
 }
 
 machine encode_segment_reload(
     is_code: bool8,
-    out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
+    output_bytes: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output_bytes.length
 {
     mutable buffer: [DescStep; 128];
     let n0: u64 = append_preflight(@mutable buffer[..], 0u64, 8u32, true, is_code, LBL_REFUSED);
@@ -917,78 +1007,90 @@ machine encode_segment_reload(
         true -> 32u32,
         _ -> 0u32
     };
-    let n1: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
-    let n2: u64 = push_step(@mutable buffer[..], n1, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m5));
-    let n3: u64 = push_step(@mutable buffer[..], n2, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v5));
-    let n4: u64 = push_step(@mutable buffer[..], n3, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
-    let n5: u64 = push_step(@mutable buffer[..], n4, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
-    let n6: u64 = push_step(@mutable buffer[..], n5, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m6));
-    let n7: u64 = push_step(@mutable buffer[..], n6, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v6));
-    let n8: u64 = push_step(@mutable buffer[..], n7, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let length_after_load: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
+    let length_after_immediate_operation: u64 = push_step(@mutable buffer[..], length_after_load, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m5));
+    let length_after_immediate_operation_2: u64 = push_step(@mutable buffer[..], length_after_immediate_operation, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v5));
+    let length_after_branch: u64 = push_step(@mutable buffer[..], length_after_immediate_operation_2, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let length_after_load_2: u64 = push_step(@mutable buffer[..], length_after_branch, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
+    let length_after_immediate_operation_3: u64 = push_step(@mutable buffer[..], length_after_load_2, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m6));
+    let length_after_immediate_operation_4: u64 = push_step(
+        @mutable buffer[..],
+        length_after_immediate_operation_3,
+        dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v6)
+    );
+    let length_after_branch_2: u64 = push_step(@mutable buffer[..], length_after_immediate_operation_4, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
     let n_mid: u64 = match is_code {
         true -> {
-            let c0: u64 = push_step(@mutable buffer[..], n8, dstep(DSTEP_SELECTOR, 10u8, 0u8, 0u8, 0u8, 0u32));
-            let c1: u64 = push_step(@mutable buffer[..], c0, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
-            let c2: u64 = push_step(@mutable buffer[..], c1, dstep(DSTEP_CONT, 10u8, LBL_RESUMED, 0u8, 0u8, 0u32));
-            let c3: u64 = push_step(@mutable buffer[..], c2, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
-            push_step(@mutable buffer[..], c3, dstep(DSTEP_RETF, 0u8, 0u8, 0u8, 0u8, 0u32))
+            let length_after_selector: u64 = push_step(@mutable buffer[..], length_after_branch_2, dstep(DSTEP_SELECTOR, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_push: u64 = push_step(@mutable buffer[..], length_after_selector, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_cont: u64 = push_step(@mutable buffer[..], length_after_push, dstep(DSTEP_CONT, 10u8, LBL_RESUMED, 0u8, 0u8, 0u32));
+            let length_after_push_2: u64 = push_step(@mutable buffer[..], length_after_cont, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
+            push_step(@mutable buffer[..], length_after_push_2, dstep(DSTEP_RETF, 0u8, 0u8, 0u8, 0u8, 0u32))
         },
         _ -> {
-            let d0: u64 = push_step(@mutable buffer[..], n8, dstep(DSTEP_MOV, 2u8, 8u8, 0u8, 0u8, 0u32));
+            let length_after_mov: u64 = push_step(@mutable buffer[..], length_after_branch_2, dstep(DSTEP_MOV, 2u8, 8u8, 0u8, 0u8, 0u32));
             // Save FS_BASE (0xc000_0100 = 3221225728) -> r10, GS_BASE (0xc000_0101 = 3221225729) -> r11.
-            let d1: u64 = push_step(@mutable buffer[..], d0, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
-            let d2: u64 = push_step(@mutable buffer[..], d1, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d3: u64 = push_step(@mutable buffer[..], d2, dstep(DSTEP_MOV, 0u8, 10u8, 0u8, 0u8, 0u32));
-            let d4: u64 = push_step(@mutable buffer[..], d3, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
-            let d5: u64 = push_step(@mutable buffer[..], d4, dstep(DSTEP_BIN, 9u8, 2u8, 10u8, 0u8, 0u32));
-            let d6: u64 = push_step(@mutable buffer[..], d5, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
-            let d7: u64 = push_step(@mutable buffer[..], d6, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d8: u64 = push_step(@mutable buffer[..], d7, dstep(DSTEP_MOV, 0u8, 11u8, 0u8, 0u8, 0u32));
-            let d9: u64 = push_step(@mutable buffer[..], d8, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
-            let d10: u64 = push_step(@mutable buffer[..], d9, dstep(DSTEP_BIN, 9u8, 2u8, 11u8, 0u8, 0u32));
-            let d11: u64 = push_step(@mutable buffer[..], d10, dstep(DSTEP_LOAD_SEG, SEG_DS, 8u8, 0u8, 0u8, 0u32));
-            let d12: u64 = push_step(@mutable buffer[..], d11, dstep(DSTEP_LOAD_SEG, SEG_ES, 8u8, 0u8, 0u8, 0u32));
-            let d13: u64 = push_step(@mutable buffer[..], d12, dstep(DSTEP_LOAD_SEG, SEG_SS, 8u8, 0u8, 0u8, 0u32));
-            let d14: u64 = push_step(@mutable buffer[..], d13, dstep(DSTEP_NOP, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d15: u64 = push_step(@mutable buffer[..], d14, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d16: u64 = push_step(@mutable buffer[..], d15, dstep(DSTEP_LOAD_SEG, SEG_FS, 0u8, 0u8, 0u8, 0u32));
-            let d17: u64 = push_step(@mutable buffer[..], d16, dstep(DSTEP_LOAD_SEG, SEG_GS, 0u8, 0u8, 0u8, 0u32));
-            let d18: u64 = push_step(@mutable buffer[..], d17, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
-            let d19: u64 = push_step(@mutable buffer[..], d18, dstep(DSTEP_MOV, 10u8, 0u8, 0u8, 0u8, 0u32));
-            let d20: u64 = push_step(@mutable buffer[..], d19, dstep(DSTEP_MOV, 10u8, 2u8, 0u8, 0u8, 0u32));
-            let d21: u64 = push_step(@mutable buffer[..], d20, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
-            let d22: u64 = push_step(@mutable buffer[..], d21, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d23: u64 = push_step(@mutable buffer[..], d22, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
-            let d24: u64 = push_step(@mutable buffer[..], d23, dstep(DSTEP_MOV, 11u8, 0u8, 0u8, 0u8, 0u32));
-            let d25: u64 = push_step(@mutable buffer[..], d24, dstep(DSTEP_MOV, 11u8, 2u8, 0u8, 0u8, 0u32));
-            let d26: u64 = push_step(@mutable buffer[..], d25, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
-            push_step(@mutable buffer[..], d26, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32))
+            let length_after_immediate: u64 = push_step(@mutable buffer[..], length_after_mov, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
+            let length_after_rdmsr: u64 = push_step(@mutable buffer[..], length_after_immediate, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_mov_2: u64 = push_step(@mutable buffer[..], length_after_rdmsr, dstep(DSTEP_MOV, 0u8, 10u8, 0u8, 0u8, 0u32));
+            let length_after_shift: u64 = push_step(@mutable buffer[..], length_after_mov_2, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
+            let length_after_bin: u64 = push_step(@mutable buffer[..], length_after_shift, dstep(DSTEP_BIN, 9u8, 2u8, 10u8, 0u8, 0u32));
+            let length_after_immediate_2: u64 = push_step(@mutable buffer[..], length_after_bin, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
+            let length_after_rdmsr_2: u64 = push_step(@mutable buffer[..], length_after_immediate_2, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_mov_3: u64 = push_step(@mutable buffer[..], length_after_rdmsr_2, dstep(DSTEP_MOV, 0u8, 11u8, 0u8, 0u8, 0u32));
+            let length_after_shift_2: u64 = push_step(@mutable buffer[..], length_after_mov_3, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
+            let length_after_bin_2: u64 = push_step(@mutable buffer[..], length_after_shift_2, dstep(DSTEP_BIN, 9u8, 2u8, 11u8, 0u8, 0u32));
+            let length_after_load_segment: u64 = push_step(@mutable buffer[..], length_after_bin_2, dstep(DSTEP_LOAD_SEG, SEG_DS, 8u8, 0u8, 0u8, 0u32));
+            let length_after_load_segment_2: u64 = push_step(@mutable buffer[..], length_after_load_segment, dstep(DSTEP_LOAD_SEG, SEG_ES, 8u8, 0u8, 0u8, 0u32));
+            let length_after_load_segment_3: u64 = push_step(
+                @mutable buffer[..],
+                length_after_load_segment_2,
+                dstep(DSTEP_LOAD_SEG, SEG_SS, 8u8, 0u8, 0u8, 0u32)
+            );
+            let length_after_nop: u64 = push_step(@mutable buffer[..], length_after_load_segment_3, dstep(DSTEP_NOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_immediate_3: u64 = push_step(@mutable buffer[..], length_after_nop, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_load_segment_4: u64 = push_step(@mutable buffer[..], length_after_immediate_3, dstep(DSTEP_LOAD_SEG, SEG_FS, 0u8, 0u8, 0u8, 0u32));
+            let length_after_load_segment_5: u64 = push_step(
+                @mutable buffer[..],
+                length_after_load_segment_4,
+                dstep(DSTEP_LOAD_SEG, SEG_GS, 0u8, 0u8, 0u8, 0u32)
+            );
+            let length_after_immediate_4: u64 = push_step(@mutable buffer[..], length_after_load_segment_5, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
+            let length_after_mov_4: u64 = push_step(@mutable buffer[..], length_after_immediate_4, dstep(DSTEP_MOV, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_mov_5: u64 = push_step(@mutable buffer[..], length_after_mov_4, dstep(DSTEP_MOV, 10u8, 2u8, 0u8, 0u8, 0u32));
+            let length_after_shift_3: u64 = push_step(@mutable buffer[..], length_after_mov_5, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
+            let length_after_wrmsr: u64 = push_step(@mutable buffer[..], length_after_shift_3, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_immediate_5: u64 = push_step(@mutable buffer[..], length_after_wrmsr, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
+            let length_after_mov_6: u64 = push_step(@mutable buffer[..], length_after_immediate_5, dstep(DSTEP_MOV, 11u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_mov_7: u64 = push_step(@mutable buffer[..], length_after_mov_6, dstep(DSTEP_MOV, 11u8, 2u8, 0u8, 0u8, 0u32));
+            let length_after_shift_4: u64 = push_step(@mutable buffer[..], length_after_mov_7, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
+            push_step(@mutable buffer[..], length_after_shift_4, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32))
         }
     };
-    let e0: u64 = push_step(@mutable buffer[..], n_mid, dstep_lbl(LBL_RESUMED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
-    let e1: u64 = push_step(@mutable buffer[..], e0, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
-    let e2: u64 = push_step(@mutable buffer[..], e1, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let e3: u64 = push_step(@mutable buffer[..], e2, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
-    assemble_desc_stream(@buffer[..], e3, out)
+    let length_after_immediate_6: u64 = push_step(@mutable buffer[..], n_mid, dstep_lbl(LBL_RESUMED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let length_after_branch_3: u64 = push_step(@mutable buffer[..], length_after_immediate_6, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
+    let length_after_immediate_7: u64 = push_step(@mutable buffer[..], length_after_branch_3, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let length_after_end: u64 = push_step(@mutable buffer[..], length_after_immediate_7, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+    assemble_desc_stream(@buffer[..], length_after_end, output_bytes)
 }
 
 public machine encode_installed_cpu_state_check(
     gdt_bytes: u32,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= out.length
 {
-    let outcome: |sfe|::AppendResult = match gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
+    let outcome: |selected_form_encoding|::AppendResult = match gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
         true -> {
             mutable buffer: [DescStep; 128];
             let n0: u64 = append_cpu_state_prefix(@mutable buffer[..], gdt_bytes, false);
-            let n1: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
-            let n2: u64 = push_step(@mutable buffer[..], n1, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
-            let n3: u64 = push_step(@mutable buffer[..], n2, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n4: u64 = push_step(@mutable buffer[..], n3, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
-            assemble_desc_stream(@buffer[..], n4, out)
+            let length_after_immediate: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+            let length_after_branch: u64 = push_step(@mutable buffer[..], length_after_immediate, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
+            let length_after_immediate_2: u64 = push_step(@mutable buffer[..], length_after_branch, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_end: u64 = push_step(@mutable buffer[..], length_after_immediate_2, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+            assemble_desc_stream(@buffer[..], length_after_end, out)
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
     };
     outcome
 }
@@ -996,24 +1098,24 @@ public machine encode_installed_cpu_state_check(
 public machine encode_installed_task_commit(
     gdt_bytes: u32,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= out.length
 {
-    let outcome: |sfe|::AppendResult = match gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
+    let outcome: |selected_form_encoding|::AppendResult = match gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
         true -> {
             mutable buffer: [DescStep; 128];
             let n0: u64 = append_cpu_state_prefix(@mutable buffer[..], gdt_bytes, true);
-            let n1: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_CLEAR_BUSY, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n2: u64 = push_step(@mutable buffer[..], n1, dstep(DSTEP_IMM, 8u8, 0u8, 0u8, 0u8, gdt_bytes));
-            let n3: u64 = append_activation_steps(@mutable buffer[..], n2, LBL_ACT_REFUSED, LBL_ACT_DONE);
-            let n4: u64 = push_step(@mutable buffer[..], n3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-            let n5: u64 = push_step(@mutable buffer[..], n4, dstep(DSTEP_BR, 133u8, LBL_DONE, 0u8, 0u8, 0u32));
-            let n6: u64 = push_step(@mutable buffer[..], n5, dstep(DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n7: u64 = push_step(@mutable buffer[..], n6, dstep_lbl(LBL_REFUSED, DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n8: u64 = push_step(@mutable buffer[..], n7, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
-            assemble_desc_stream(@buffer[..], n8, out)
+            let length_after_clear_busy: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_CLEAR_BUSY, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_immediate: u64 = push_step(@mutable buffer[..], length_after_clear_busy, dstep(DSTEP_IMM, 8u8, 0u8, 0u8, 0u8, gdt_bytes));
+            let n3: u64 = append_activation_steps(@mutable buffer[..], length_after_immediate, LBL_ACT_REFUSED, LBL_ACT_DONE);
+            let length_after_immediate_operation: u64 = push_step(@mutable buffer[..], n3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_branch: u64 = push_step(@mutable buffer[..], length_after_immediate_operation, dstep(DSTEP_BR, 133u8, LBL_DONE, 0u8, 0u8, 0u32));
+            let length_after_stop: u64 = push_step(@mutable buffer[..], length_after_branch, dstep(DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_stop_2: u64 = push_step(@mutable buffer[..], length_after_stop, dstep_lbl(LBL_REFUSED, DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_end: u64 = push_step(@mutable buffer[..], length_after_stop_2, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+            assemble_desc_stream(@buffer[..], length_after_end, out)
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
     };
     outcome
 }
@@ -1021,19 +1123,19 @@ public machine encode_installed_task_commit(
 public machine encode_installed_table_publication(
     table_bytes: u32,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= out.length
 {
-    let outcome: |sfe|::AppendResult = match table_bytes >= 16u32 && table_bytes <= 4096u32 && (table_bytes & 15u32) == 0u32 {
+    let outcome: |selected_form_encoding|::AppendResult = match table_bytes >= 16u32 && table_bytes <= 4096u32 && (table_bytes & 15u32) == 0u32 {
         true -> {
             mutable buffer: [DescStep; 128];
-            let n0: u64 = push_step(@mutable buffer[..], 0u64, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, table_bytes - 1u32));
-            let n1: u64 = push_step(@mutable buffer[..], n0, dstep(DSTEP_WRITE_LIMIT, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n2: u64 = push_step(@mutable buffer[..], n1, dstep(DSTEP_WRITE_BASE, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n3: u64 = push_step(@mutable buffer[..], n2, dstep(DSTEP_LIDT, 0u8, 0u8, 0u8, 0u8, 0u32));
-            assemble_desc_stream(@buffer[..], n3, out)
+            let length_after_immediate: u64 = push_step(@mutable buffer[..], 0u64, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, table_bytes - 1u32));
+            let length_after_write_limit: u64 = push_step(@mutable buffer[..], length_after_immediate, dstep(DSTEP_WRITE_LIMIT, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_write_base: u64 = push_step(@mutable buffer[..], length_after_write_limit, dstep(DSTEP_WRITE_BASE, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let length_after_lidt: u64 = push_step(@mutable buffer[..], length_after_write_base, dstep(DSTEP_LIDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+            assemble_desc_stream(@buffer[..], length_after_lidt, out)
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
     };
     outcome
 }
@@ -1047,26 +1149,26 @@ machine emit_slot_loads_loop(
     slots: @[u8],
     index: u64,
     count: u64
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires position <= out.length && index <= count && count <=
     registers.length && count <= slots.length
     ensures result.next_len <= out.length
     terminates by count - index
 {
-    let outcome: |sfe|::AppendResult = match index == count {
-        true -> |sfe|::AppendResult { ok: true, next_len: position },
+    let outcome: |selected_form_encoding|::AppendResult = match index == count {
+        true -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
         _ -> {
             let destination: u8 = registers[index];
             let slot: u8 = slots[index];
             match destination < 16u8 && slot <= 15u8 {
                 true -> {
-                    let range_value: |sfe|::AppendResult = load_slot_from_rax(out, position, destination, slot);
+                    let range_value: |selected_form_encoding|::AppendResult = load_slot_from_rax(out, position, destination, slot);
                     match !range_value.ok {
                         true -> range_value,
                         _ -> emit_slot_loads_loop(out, range_value.next_len, registers, slots, index + 1u64, count)
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         }
     };
@@ -1079,25 +1181,25 @@ machine emit_push_list_loop(
     registers: @[u8],
     index: u64,
     count: u64
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires position <= out.length && index <= count && count <=
     registers.length
     ensures result.next_len <= out.length
     terminates by count - index
 {
-    let outcome: |sfe|::AppendResult = match index == count {
-        true -> |sfe|::AppendResult { ok: true, next_len: position },
+    let outcome: |selected_form_encoding|::AppendResult = match index == count {
+        true -> |selected_form_encoding|::AppendResult { ok: true, next_len: position },
         _ -> {
             let register: u8 = registers[index];
             match register < 16u8 && register != 4u8 {
                 true -> {
-                    let range_value: |sfe|::AppendResult = push_gpr(out, position, register);
+                    let range_value: |selected_form_encoding|::AppendResult = push_gpr(out, position, register);
                     match !range_value.ok {
                         true -> range_value,
                         _ -> emit_push_list_loop(out, range_value.next_len, registers, index + 1u64, count)
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: position }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: position }
             }
         }
     };
@@ -1108,44 +1210,44 @@ machine encode_port_or_msr_setup(
     produces: bool8,
     first: u8,
     second: u8,
-    out: @mutable [u8]
-) -> |sfe|::AppendResult
+    output_bytes: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
     requires first < 16u8 && second < 16u8
-    ensures result.next_len <= out.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match !produces && second == 10u8 && first != 10u8 {
+    let outcome: |selected_form_encoding|::AppendResult = match !produces && second == 10u8 && first != 10u8 {
         true -> {
             match first == 11u8 {
                 true -> {
-                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 11u8, 0u8, true);
-                    match !s0.ok {
-                        true -> s0,
+                    let register_move_0: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, 0u64, 11u8, 0u8, true);
+                    match !register_move_0.ok {
+                        true -> register_move_0,
                         _ -> {
-                            let s1: |sfe|::AppendResult = mov_reg(out, s0.next_len, 10u8, 11u8, true);
-                            match !s1.ok {
-                                true -> s1,
-                                _ -> mov_reg(out, s1.next_len, 0u8, 10u8, true)
+                            let register_move_1: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, register_move_0.next_len, 10u8, 11u8, true);
+                            match !register_move_1.ok {
+                                true -> register_move_1,
+                                _ -> mov_reg(output_bytes, register_move_1.next_len, 0u8, 10u8, true)
                             }
                         }
                     }
                 },
                 _ -> {
-                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 10u8, 11u8, true);
-                    match !s0.ok {
-                        true -> s0,
-                        _ -> mov_reg(out, s0.next_len, first, 10u8, true)
+                    let register_move_0: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, 0u64, 10u8, 11u8, true);
+                    match !register_move_0.ok {
+                        true -> register_move_0,
+                        _ -> mov_reg(output_bytes, register_move_0.next_len, first, 10u8, true)
                     }
                 }
             }
         },
         _ -> {
-            let s0: |sfe|::AppendResult = mov_reg(out, 0u64, first, 10u8, true);
-            match !s0.ok {
-                true -> s0,
+            let register_move_0: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, 0u64, first, 10u8, true);
+            match !register_move_0.ok {
+                true -> register_move_0,
                 _ -> {
                     match !produces {
-                        true -> mov_reg(out, s0.next_len, second, 11u8, true),
-                        _ -> s0
+                        true -> mov_reg(output_bytes, register_move_0.next_len, second, 11u8, true),
+                        _ -> register_move_0
                     }
                 }
             }
@@ -1158,109 +1260,161 @@ machine encode_port_or_msr(
     operation: u8,
     first: u8,
     second: u8,
-    out: @mutable [u8]
-) -> |sfe|::AppendResult
+    output_bytes: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
     requires first < 16u8 && second < 16u8
-    ensures result.next_len <= out.length
+    ensures result.next_len <= output_bytes.length
 {
     let produces: bool8 = operation == REGOP_PORT_READ8 || operation == REGOP_PORT_READ16 || operation == REGOP_PORT_READ32 || operation == REGOP_RDMSR;
-    let outcome: |sfe|::AppendResult = match produces && second == 4u8 {
-        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+    let outcome: |selected_form_encoding|::AppendResult = match produces && second == 4u8 {
+        true -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
         _ -> {
-            let first_value: |sfe|::AppendResult = encode_port_or_msr_setup(produces, first, second, out);
-            match !first_value.ok {
-                true -> first_value,
+            let after_port_or_msr_setup: |selected_form_encoding|::AppendResult = encode_port_or_msr_setup(produces, first, second, output_bytes);
+            match !after_port_or_msr_setup.ok {
+                true -> after_port_or_msr_setup,
                 _ -> {
                     match {
                         operation == REGOP_PORT_READ8 -> {
-                            let second_value: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 2u8, false);
-                            match !second_value.ok {
-                                true -> second_value,
-                                _ -> p5(out, second_value.next_len, 236u8, 72u8 | ((second >> 3u8) << 2u8), 15u8, 182u8, 192u8 | ((second & 7u8) << 3u8))
+                            let register_move_1: |selected_form_encoding|::AppendResult = mov_reg(
+                                output_bytes,
+                                after_port_or_msr_setup.next_len,
+                                10u8,
+                                2u8,
+                                false
+                            );
+                            match !register_move_1.ok {
+                                true -> register_move_1,
+                                _ ->
+                                    p5(
+                                        output_bytes,
+                                        register_move_1.next_len,
+                                        236u8,
+                                        72u8 | ((second >> 3u8) << 2u8),
+                                        15u8,
+                                        182u8,
+                                        192u8 | ((second & 7u8) << 3u8)
+                                    )
                             }
                         },
                         operation == REGOP_PORT_WRITE8 -> {
-                            let high_word: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 2u8, false);
+                            let high_word: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, after_port_or_msr_setup.next_len, 10u8, 2u8, false);
                             match !high_word.ok {
                                 true -> high_word,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = mov_reg(out, high_word.next_len, 11u8, 0u8, false);
+                                    let r2: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, high_word.next_len, 11u8, 0u8, false);
                                     match !r2.ok {
                                         true -> r2,
-                                        _ -> p1(out, r2.next_len, 238u8)
+                                        _ -> p1(output_bytes, r2.next_len, 238u8)
                                     }
                                 }
                             }
                         },
                         operation == REGOP_PORT_READ16 -> {
-                            let right_value: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 2u8, false);
+                            let right_value: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, after_port_or_msr_setup.next_len, 10u8, 2u8, false);
                             match !right_value.ok {
                                 true -> right_value,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = p2(out, right_value.next_len, 102u8, 237u8);
+                                    let r2: |selected_form_encoding|::AppendResult = p2(output_bytes, right_value.next_len, 102u8, 237u8);
                                     match !r2.ok {
                                         true -> r2,
-                                        _ -> p4(out, r2.next_len, 72u8 | ((second >> 3u8) << 2u8), 15u8, 183u8, 192u8 | ((second & 7u8) << 3u8))
+                                        _ -> p4(output_bytes, r2.next_len, 72u8 | ((second >> 3u8) << 2u8), 15u8, 183u8, 192u8 | ((second & 7u8) << 3u8))
                                     }
                                 }
                             }
                         },
                         operation == REGOP_PORT_WRITE16 -> {
-                            let second_register: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 2u8, false);
+                            let second_register: |selected_form_encoding|::AppendResult = mov_reg(
+                                output_bytes,
+                                after_port_or_msr_setup.next_len,
+                                10u8,
+                                2u8,
+                                false
+                            );
                             match !second_register.ok {
                                 true -> second_register,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = mov_reg(out, second_register.next_len, 11u8, 0u8, false);
+                                    let r2: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, second_register.next_len, 11u8, 0u8, false);
                                     match !r2.ok {
                                         true -> r2,
-                                        _ -> p2(out, r2.next_len, 102u8, 239u8)
+                                        _ -> p2(output_bytes, r2.next_len, 102u8, 239u8)
                                     }
                                 }
                             }
                         },
                         operation == REGOP_PORT_READ32 -> {
-                            let second_value_2: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 2u8, false);
-                            match !second_value_2.ok {
-                                true -> second_value_2,
+                            let register_move_2: |selected_form_encoding|::AppendResult = mov_reg(
+                                output_bytes,
+                                after_port_or_msr_setup.next_len,
+                                10u8,
+                                2u8,
+                                false
+                            );
+                            match !register_move_2.ok {
+                                true -> register_move_2,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = p1(out, second_value_2.next_len, 237u8);
+                                    let r2: |selected_form_encoding|::AppendResult = p1(output_bytes, register_move_2.next_len, 237u8);
                                     match !r2.ok {
                                         true -> r2,
-                                        _ -> mov_reg(out, r2.next_len, 0u8, second, false)
+                                        _ -> mov_reg(output_bytes, r2.next_len, 0u8, second, false)
                                     }
                                 }
                             }
                         },
                         operation == REGOP_PORT_WRITE32 -> {
-                            let second_value_3: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 2u8, false);
-                            match !second_value_3.ok {
-                                true -> second_value_3,
+                            let register_move_3: |selected_form_encoding|::AppendResult = mov_reg(
+                                output_bytes,
+                                after_port_or_msr_setup.next_len,
+                                10u8,
+                                2u8,
+                                false
+                            );
+                            match !register_move_3.ok {
+                                true -> register_move_3,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = mov_reg(out, second_value_3.next_len, 11u8, 0u8, false);
+                                    let r2: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, register_move_3.next_len, 11u8, 0u8, false);
                                     match !r2.ok {
                                         true -> r2,
-                                        _ -> p1(out, r2.next_len, 239u8)
+                                        _ -> p1(output_bytes, r2.next_len, 239u8)
                                     }
                                 }
                             }
                         },
                         operation == REGOP_RDMSR -> {
-                            let second_value_4: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 1u8, false);
-                            match !second_value_4.ok {
-                                true -> second_value_4,
+                            let register_move_4: |selected_form_encoding|::AppendResult = mov_reg(
+                                output_bytes,
+                                after_port_or_msr_setup.next_len,
+                                10u8,
+                                1u8,
+                                false
+                            );
+                            match !register_move_4.ok {
+                                true -> register_move_4,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = p2(out, second_value_4.next_len, 15u8, 50u8);
+                                    let r2: |selected_form_encoding|::AppendResult = p2(output_bytes, register_move_4.next_len, 15u8, 50u8);
                                     match !r2.ok {
                                         true -> r2,
                                         _ -> {
-                                            let r3: |sfe|::AppendResult = bswap_reg(out, r2.next_len, 2u8, false);
-                                            match !r3.ok {
-                                                true -> r3,
+                                            let after_bswap_register: |selected_form_encoding|::AppendResult = bswap_reg(output_bytes, r2.next_len, 2u8, false);
+                                            match !after_bswap_register.ok {
+                                                true -> after_bswap_register,
                                                 _ -> {
-                                                    let r4: |sfe|::AppendResult = bswap_reg(out, r3.next_len, 2u8, true);
-                                                    match !r4.ok {
-                                                        true -> r4,
-                                                        _ -> p4(out, r4.next_len, 72u8 | ((second >> 3u8) << 2u8), 141u8, 4u8 | ((second & 7u8) << 3u8), 16u8)
+                                                    let after_bswap_register_2: |selected_form_encoding|::AppendResult = bswap_reg(
+                                                        output_bytes,
+                                                        after_bswap_register.next_len,
+                                                        2u8,
+                                                        true
+                                                    );
+                                                    match !after_bswap_register_2.ok {
+                                                        true -> after_bswap_register_2,
+                                                        _ ->
+                                                            p4(
+                                                                output_bytes,
+                                                                after_bswap_register_2.next_len,
+                                                                72u8 | ((second >> 3u8) << 2u8),
+                                                                141u8,
+                                                                4u8 | ((second & 7u8) << 3u8),
+                                                                16u8
+                                                            )
                                                     }
                                                 }
                                             }
@@ -1270,26 +1424,43 @@ machine encode_port_or_msr(
                             }
                         },
                         _ -> {
-                            let second_value_5: |sfe|::AppendResult = mov_reg(out, first_value.next_len, 10u8, 1u8, false);
-                            match !second_value_5.ok {
-                                true -> second_value_5,
+                            let register_move_5: |selected_form_encoding|::AppendResult = mov_reg(
+                                output_bytes,
+                                after_port_or_msr_setup.next_len,
+                                10u8,
+                                1u8,
+                                false
+                            );
+                            match !register_move_5.ok {
+                                true -> register_move_5,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = mov_reg(out, second_value_5.next_len, 11u8, 2u8, true);
+                                    let r2: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, register_move_5.next_len, 11u8, 2u8, true);
                                     match !r2.ok {
                                         true -> r2,
                                         _ -> {
-                                            let r3: |sfe|::AppendResult = bswap_reg(out, r2.next_len, 2u8, true);
-                                            match !r3.ok {
-                                                true -> r3,
+                                            let after_bswap_register: |selected_form_encoding|::AppendResult = bswap_reg(output_bytes, r2.next_len, 2u8, true);
+                                            match !after_bswap_register.ok {
+                                                true -> after_bswap_register,
                                                 _ -> {
-                                                    let r4: |sfe|::AppendResult = bswap_reg(out, r3.next_len, 2u8, false);
-                                                    match !r4.ok {
-                                                        true -> r4,
+                                                    let after_bswap_register_2: |selected_form_encoding|::AppendResult = bswap_reg(
+                                                        output_bytes,
+                                                        after_bswap_register.next_len,
+                                                        2u8,
+                                                        false
+                                                    );
+                                                    match !after_bswap_register_2.ok {
+                                                        true -> after_bswap_register_2,
                                                         _ -> {
-                                                            let r5: |sfe|::AppendResult = mov_reg(out, r4.next_len, 11u8, 0u8, false);
-                                                            match !r5.ok {
-                                                                true -> r5,
-                                                                _ -> p2(out, r5.next_len, 15u8, 48u8)
+                                                            let register_move_5_2: |selected_form_encoding|::AppendResult = mov_reg(
+                                                                output_bytes,
+                                                                after_bswap_register_2.next_len,
+                                                                11u8,
+                                                                0u8,
+                                                                false
+                                                            );
+                                                            match !register_move_5_2.ok {
+                                                                true -> register_move_5_2,
+                                                                _ -> p2(output_bytes, register_move_5_2.next_len, 15u8, 48u8)
                                                             }
                                                         }
                                                     }
@@ -1311,46 +1482,46 @@ machine encode_port_or_msr(
 machine encode_sysretq_moves(
     rip: u8,
     rflags: u8,
-    out: @mutable [u8]
-) -> |sfe|::AppendResult
+    output_bytes: @mutable [u8]
+) -> |selected_form_encoding|::AppendResult
     requires rip < 16u8 && rflags < 16u8
-    ensures result.next_len <= out.length
+    ensures result.next_len <= output_bytes.length
 {
-    let outcome: |sfe|::AppendResult = match rflags == 1u8 && rip != 1u8 {
+    let outcome: |selected_form_encoding|::AppendResult = match rflags == 1u8 && rip != 1u8 {
         true -> {
             match rip == 11u8 {
                 true -> {
-                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 11u8, 10u8, true);
+                    let s0: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, 0u64, 11u8, 10u8, true);
                     match !s0.ok {
                         true -> s0,
                         _ -> {
-                            let s1: |sfe|::AppendResult = mov_reg(out, s0.next_len, 1u8, 11u8, true);
-                            match !s1.ok {
-                                true -> s1,
-                                _ -> mov_reg(out, s1.next_len, 10u8, 1u8, true)
+                            let register_move_1: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, s0.next_len, 1u8, 11u8, true);
+                            match !register_move_1.ok {
+                                true -> register_move_1,
+                                _ -> mov_reg(output_bytes, register_move_1.next_len, 10u8, 1u8, true)
                             }
                         }
                     }
                 },
                 _ -> {
-                    let s0: |sfe|::AppendResult = mov_reg(out, 0u64, 1u8, 11u8, true);
+                    let s0: |selected_form_encoding|::AppendResult = mov_reg(output_bytes, 0u64, 1u8, 11u8, true);
                     match !s0.ok {
                         true -> s0,
-                        _ -> mov_reg(out, s0.next_len, rip, 1u8, true)
+                        _ -> mov_reg(output_bytes, s0.next_len, rip, 1u8, true)
                     }
                 }
             }
         },
         _ -> {
-            let s0: |sfe|::AppendResult = match rip != 1u8 {
-                true -> mov_reg(out, 0u64, rip, 1u8, true),
-                _ -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
+            let s0: |selected_form_encoding|::AppendResult = match rip != 1u8 {
+                true -> mov_reg(output_bytes, 0u64, rip, 1u8, true),
+                _ -> |selected_form_encoding|::AppendResult { ok: true, next_len: 0u64 }
             };
-            match !s0.ok || s0.next_len > out.length {
-                true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+            match !s0.ok || s0.next_len > output_bytes.length {
+                true -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
                 _ -> {
                     match rflags != 11u8 {
-                        true -> mov_reg(out, s0.next_len, rflags, 11u8, true),
+                        true -> mov_reg(output_bytes, s0.next_len, rflags, 11u8, true),
                         _ -> s0
                     }
                 }
@@ -1365,10 +1536,10 @@ public machine encode_register_access(
     param: u8,
     registers: @[u8],
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     ensures result.next_len <= out.length
 {
-    let outcome: |sfe|::AppendResult = match {
+    let outcome: |selected_form_encoding|::AppendResult = match {
         operation == REGOP_GDT_LOAD || operation == REGOP_GDT_STORE -> {
             match registers.length == 1u64 {
                 true -> {
@@ -1379,16 +1550,16 @@ public machine encode_register_access(
                                 true -> 2u8,
                                 _ -> 18u8
                             };
-                            let first_value: |sfe|::AppendResult = mov_reg(out, 0u64, pointer, 10u8, true);
+                            let first_value: |selected_form_encoding|::AppendResult = mov_reg(out, 0u64, pointer, 10u8, true);
                             match !first_value.ok {
                                 true -> first_value,
                                 _ -> p4(out, first_value.next_len, 65u8, 15u8, 1u8, modb)
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_FXSAVE || operation == REGOP_FXRSTOR -> {
@@ -1401,16 +1572,16 @@ public machine encode_register_access(
                                 true -> 2u8,
                                 _ -> 10u8
                             };
-                            let low_word: |sfe|::AppendResult = mov_reg(out, 0u64, base_pointer, 10u8, true);
+                            let low_word: |selected_form_encoding|::AppendResult = mov_reg(out, 0u64, base_pointer, 10u8, true);
                             match !low_word.ok {
                                 true -> low_word,
                                 _ -> p4(out, low_word.next_len, 73u8, 15u8, 174u8, modb)
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_IRETQ -> {
@@ -1423,13 +1594,13 @@ public machine encode_register_access(
                         registers[1u64],
                         registers[0u64]
                     ];
-                    let left_value: |sfe|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 5u64);
+                    let left_value: |selected_form_encoding|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 5u64);
                     match !left_value.ok {
                         true -> left_value,
                         _ -> p2(out, left_value.next_len, 72u8, 207u8)
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_IRETQ_FULL -> {
@@ -1445,16 +1616,16 @@ public machine encode_register_access(
                                 registers[1u64],
                                 registers[0u64]
                             ];
-                            let first_register: |sfe|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 5u64);
+                            let first_register: |selected_form_encoding|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 5u64);
                             match !first_register.ok {
                                 true -> first_register,
                                 _ -> {
-                                    let second_value: |sfe|::AppendResult = match regs_ptr != 0u8 {
+                                    let second_value: |selected_form_encoding|::AppendResult = match regs_ptr != 0u8 {
                                         true -> mov_reg(out, first_register.next_len, regs_ptr, 0u8, true),
                                         _ -> first_register
                                     };
                                     match !second_value.ok || second_value.next_len > out.length {
-                                        true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+                                        true -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 },
                                         _ -> {
                                             let dsts: [u8; 14] = [
                                                 3u8, 1u8, 2u8, 6u8, 7u8, 5u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
@@ -1462,7 +1633,14 @@ public machine encode_register_access(
                                             let slots: [u8; 14] = [
                                                 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8
                                             ];
-                                            let r2: |sfe|::AppendResult = emit_slot_loads_loop(out, second_value.next_len, @dsts[..], @slots[..], 0u64, 14u64);
+                                            let r2: |selected_form_encoding|::AppendResult = emit_slot_loads_loop(
+                                                out,
+                                                second_value.next_len,
+                                                @dsts[..],
+                                                @slots[..],
+                                                0u64,
+                                                14u64
+                                            );
                                             match !r2.ok {
                                                 true -> r2,
                                                 _ -> p5(out, r2.next_len, 72u8, 139u8, 0u8, 72u8, 207u8)
@@ -1472,10 +1650,10 @@ public machine encode_register_access(
                                 }
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_SYSRETQ -> {
@@ -1485,16 +1663,16 @@ public machine encode_register_access(
                     let rflags: u8 = registers[1u64];
                     match rip < 16u8 && rflags < 16u8 {
                         true -> {
-                            let first_value_2: |sfe|::AppendResult = encode_sysretq_moves(rip, rflags, out);
+                            let first_value_2: |selected_form_encoding|::AppendResult = encode_sysretq_moves(rip, rflags, out);
                             match !first_value_2.ok {
                                 true -> first_value_2,
                                 _ -> p3(out, first_value_2.next_len, 72u8, 15u8, 7u8)
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_SYSRETQ_FULL -> {
@@ -1506,29 +1684,29 @@ public machine encode_register_access(
                         registers[1u64],
                         registers[0u64]
                     ];
-                    let first_value_3: |sfe|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 4u64);
+                    let first_value_3: |selected_form_encoding|::AppendResult = emit_push_list_loop(out, 0u64, @push_ord[..], 0u64, 4u64);
                     match !first_value_3.ok {
                         true -> first_value_3,
                         _ -> {
-                            let high_word: |sfe|::AppendResult = pop_gpr(out, first_value_3.next_len, 1u8);
+                            let high_word: |selected_form_encoding|::AppendResult = pop_gpr(out, first_value_3.next_len, 1u8);
                             match !high_word.ok {
                                 true -> high_word,
                                 _ -> {
-                                    let r2: |sfe|::AppendResult = pop_gpr(out, high_word.next_len, 11u8);
+                                    let r2: |selected_form_encoding|::AppendResult = pop_gpr(out, high_word.next_len, 11u8);
                                     match !r2.ok {
                                         true -> r2,
                                         _ -> {
-                                            let r3: |sfe|::AppendResult = pop_gpr(out, r2.next_len, 10u8);
+                                            let r3: |selected_form_encoding|::AppendResult = pop_gpr(out, r2.next_len, 10u8);
                                             match !r3.ok {
                                                 true -> r3,
                                                 _ -> {
-                                                    let r4: |sfe|::AppendResult = pop_gpr(out, r3.next_len, 0u8);
+                                                    let r4: |selected_form_encoding|::AppendResult = pop_gpr(out, r3.next_len, 0u8);
                                                     match !r4.ok {
                                                         true -> r4,
                                                         _ -> {
                                                             let dsts: [u8; 11] = [3u8, 2u8, 6u8, 7u8, 5u8, 8u8, 9u8, 12u8, 13u8, 14u8, 15u8];
                                                             let slots: [u8; 11] = [1u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 11u8, 12u8, 13u8, 14u8];
-                                                            let r5: |sfe|::AppendResult = emit_slot_loads_loop(
+                                                            let r5: |selected_form_encoding|::AppendResult = emit_slot_loads_loop(
                                                                 out,
                                                                 r4.next_len,
                                                                 @dsts[..],
@@ -1539,15 +1717,26 @@ public machine encode_register_access(
                                                             match !r5.ok {
                                                                 true -> r5,
                                                                 _ -> {
-                                                                    let r6: |sfe|::AppendResult = mov_reg(out, r5.next_len, 10u8, 4u8, true);
+                                                                    let r6: |selected_form_encoding|::AppendResult = mov_reg(out, r5.next_len, 10u8, 4u8, true);
                                                                     match !r6.ok {
                                                                         true -> r6,
                                                                         _ -> {
-                                                                            let r7: |sfe|::AppendResult = load_slot_from_rax(out, r6.next_len, 10u8, 9u8);
+                                                                            let r7: |selected_form_encoding|::AppendResult = load_slot_from_rax(
+                                                                                out,
+                                                                                r6.next_len,
+                                                                                10u8,
+                                                                                9u8
+                                                                            );
                                                                             match !r7.ok {
                                                                                 true -> r7,
                                                                                 _ -> {
-                                                                                    let r8: |sfe|::AppendResult = p3(out, r7.next_len, 72u8, 139u8, 0u8);
+                                                                                    let r8: |selected_form_encoding|::AppendResult = p3(
+                                                                                        out,
+                                                                                        r7.next_len,
+                                                                                        72u8,
+                                                                                        139u8,
+                                                                                        0u8
+                                                                                    );
                                                                                     match !r8.ok {
                                                                                         true -> r8,
                                                                                         _ -> p3(out, r8.next_len, 72u8, 15u8, 7u8)
@@ -1569,7 +1758,7 @@ public machine encode_register_access(
                         }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_CR_READ || operation == REGOP_CR_WRITE -> {
@@ -1582,11 +1771,11 @@ public machine encode_register_access(
                             let modrm_cr: u8 = 194u8 | (param << 3u8);
                             match is_read {
                                 true -> {
-                                    let first_value_4: |sfe|::AppendResult = p4(out, 0u64, 65u8, 15u8, 32u8, modrm_cr);
+                                    let first_value_4: |selected_form_encoding|::AppendResult = p4(out, 0u64, 65u8, 15u8, 32u8, modrm_cr);
                                     match !first_value_4.ok {
                                         true -> first_value_4,
                                         _ -> {
-                                            let right_value: |sfe|::AppendResult = mov_reg(out, first_value_4.next_len, 10u8, 15u8, true);
+                                            let right_value: |selected_form_encoding|::AppendResult = mov_reg(out, first_value_4.next_len, 10u8, 15u8, true);
                                             match !right_value.ok {
                                                 true -> right_value,
                                                 _ -> mov_reg(out, right_value.next_len, 15u8, operand, true)
@@ -1595,7 +1784,7 @@ public machine encode_register_access(
                                     }
                                 },
                                 _ -> {
-                                    let first_value_5: |sfe|::AppendResult = mov_reg(out, 0u64, operand, 10u8, true);
+                                    let first_value_5: |selected_form_encoding|::AppendResult = mov_reg(out, 0u64, operand, 10u8, true);
                                     match !first_value_5.ok {
                                         true -> first_value_5,
                                         _ -> p4(out, first_value_5.next_len, 65u8, 15u8, 34u8, modrm_cr)
@@ -1603,40 +1792,40 @@ public machine encode_register_access(
                                 }
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_CLI -> {
             match registers.length == 0u64 {
                 true -> p1(out, 0u64, 250u8),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_STI -> {
             match registers.length == 0u64 {
                 true -> p1(out, 0u64, 251u8),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_HLT -> {
             match registers.length == 0u64 {
                 true -> p1(out, 0u64, 244u8),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_SWAPGS -> {
             match registers.length == 0u64 {
                 true -> p3(out, 0u64, 15u8, 1u8, 248u8),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_INT -> {
             match registers.length == 0u64 {
                 true -> p2(out, 0u64, 205u8, param),
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_RFLAGS_READ -> {
@@ -1645,11 +1834,11 @@ public machine encode_register_access(
                     let destination: u8 = registers[0u64];
                     match destination < 16u8 && destination != 4u8 {
                         true -> {
-                            let first_value_6: |sfe|::AppendResult = p3(out, 0u64, 156u8, 65u8, 90u8);
+                            let first_value_6: |selected_form_encoding|::AppendResult = p3(out, 0u64, 156u8, 65u8, 90u8);
                             match !first_value_6.ok {
                                 true -> first_value_6,
                                 _ -> {
-                                    let second_register: |sfe|::AppendResult = mov_reg(out, first_value_6.next_len, 10u8, 15u8, true);
+                                    let second_register: |selected_form_encoding|::AppendResult = mov_reg(out, first_value_6.next_len, 10u8, 15u8, true);
                                     match !second_register.ok {
                                         true -> second_register,
                                         _ -> mov_reg(out, second_register.next_len, 15u8, destination, true)
@@ -1657,10 +1846,10 @@ public machine encode_register_access(
                                 }
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_RFLAGS_WRITE -> {
@@ -1669,11 +1858,11 @@ public machine encode_register_access(
                     let source: u8 = registers[0u64];
                     match source < 16u8 && source != 4u8 {
                         true -> {
-                            let first_value_7: |sfe|::AppendResult = mov_reg(out, 0u64, source, 10u8, true);
+                            let first_value_7: |selected_form_encoding|::AppendResult = mov_reg(out, 0u64, source, 10u8, true);
                             match !first_value_7.ok {
                                 true -> first_value_7,
                                 _ -> {
-                                    let second_value_2: |sfe|::AppendResult = mov_reg(out, first_value_7.next_len, 10u8, 15u8, true);
+                                    let second_value_2: |selected_form_encoding|::AppendResult = mov_reg(out, first_value_7.next_len, 10u8, 15u8, true);
                                     match !second_value_2.ok {
                                         true -> second_value_2,
                                         _ -> p3(out, second_value_2.next_len, 65u8, 87u8, 157u8)
@@ -1681,10 +1870,10 @@ public machine encode_register_access(
                                 }
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_RDTSC -> {
@@ -1693,15 +1882,15 @@ public machine encode_register_access(
                     let destination_value: u8 = registers[0u64];
                     match destination_value < 16u8 && destination_value != 4u8 {
                         true -> {
-                            let first_value_8: |sfe|::AppendResult = p2(out, 0u64, 15u8, 49u8);
+                            let first_value_8: |selected_form_encoding|::AppendResult = p2(out, 0u64, 15u8, 49u8);
                             match !first_value_8.ok {
                                 true -> first_value_8,
                                 _ -> {
-                                    let second_value_3: |sfe|::AppendResult = bswap_reg(out, first_value_8.next_len, 2u8, false);
+                                    let second_value_3: |selected_form_encoding|::AppendResult = bswap_reg(out, first_value_8.next_len, 2u8, false);
                                     match !second_value_3.ok {
                                         true -> second_value_3,
                                         _ -> {
-                                            let r2: |sfe|::AppendResult = bswap_reg(out, second_value_3.next_len, 2u8, true);
+                                            let r2: |selected_form_encoding|::AppendResult = bswap_reg(out, second_value_3.next_len, 2u8, true);
                                             match !r2.ok {
                                                 true -> r2,
                                                 _ ->
@@ -1719,10 +1908,10 @@ public machine encode_register_access(
                                 }
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation >= REGOP_PORT_READ8 && operation <= REGOP_WRMSR -> {
@@ -1732,10 +1921,10 @@ public machine encode_register_access(
                     let second: u8 = registers[1u64];
                     match first < 16u8 && second < 16u8 {
                         true -> encode_port_or_msr(operation, first, second, out),
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_SEG_READ -> {
@@ -1744,12 +1933,12 @@ public machine encode_register_access(
                     let destination_bytes: u8 = registers[0u64];
                     match destination_bytes < 16u8 && destination_bytes != 4u8 {
                         true -> {
-                            let first_value_9: |sfe|::AppendResult = p3(
+                            let first_value_9: |selected_form_encoding|::AppendResult = p3(
                                 out,
                                 0u64,
-                                |sfe|::rex(false, 0u8, 0u8, destination_bytes),
+                                |selected_form_encoding|::rex(false, 0u8, 0u8, destination_bytes),
                                 140u8,
-                                |sfe|::modrm(3u8, param, destination_bytes)
+                                |selected_form_encoding|::modrm(3u8, param, destination_bytes)
                             );
                             match !first_value_9.ok {
                                 true -> first_value_9,
@@ -1757,17 +1946,17 @@ public machine encode_register_access(
                                     p4(
                                         out,
                                         first_value_9.next_len,
-                                        |sfe|::rex(false, destination_bytes, 0u8, destination_bytes),
+                                        |selected_form_encoding|::rex(false, destination_bytes, 0u8, destination_bytes),
                                         15u8,
                                         183u8,
-                                        |sfe|::modrm(3u8, destination_bytes, destination_bytes)
+                                        |selected_form_encoding|::modrm(3u8, destination_bytes, destination_bytes)
                                     )
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_TR_READ -> {
@@ -1776,13 +1965,13 @@ public machine encode_register_access(
                     let destination_slice: u8 = registers[0u64];
                     match destination_slice < 16u8 && destination_slice != 4u8 {
                         true -> {
-                            let first_value_10: |sfe|::AppendResult = p4(
+                            let first_value_10: |selected_form_encoding|::AppendResult = p4(
                                 out,
                                 0u64,
-                                |sfe|::rex(false, 0u8, 0u8, destination_slice),
+                                |selected_form_encoding|::rex(false, 0u8, 0u8, destination_slice),
                                 15u8,
                                 0u8,
-                                |sfe|::modrm(3u8, 1u8, destination_slice)
+                                |selected_form_encoding|::modrm(3u8, 1u8, destination_slice)
                             );
                             match !first_value_10.ok {
                                 true -> first_value_10,
@@ -1790,17 +1979,17 @@ public machine encode_register_access(
                                     p4(
                                         out,
                                         first_value_10.next_len,
-                                        |sfe|::rex(false, destination_slice, 0u8, destination_slice),
+                                        |selected_form_encoding|::rex(false, destination_slice, 0u8, destination_slice),
                                         15u8,
                                         183u8,
-                                        |sfe|::modrm(3u8, destination_slice, destination_slice)
+                                        |selected_form_encoding|::modrm(3u8, destination_slice, destination_slice)
                                     )
                             }
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_SEG_RELOAD_CODE || operation == REGOP_SEG_RELOAD_DATA -> {
@@ -1808,10 +1997,10 @@ public machine encode_register_access(
                 true -> {
                     match registers[0u64] == 7u8 && registers[1u64] == 2u8 && registers[2u64] == 1u8 && registers[3u64] == 8u8 && registers[4u64] == 0u8 {
                         true -> encode_segment_reload(operation == REGOP_SEG_RELOAD_CODE, out),
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
         operation == REGOP_TR_ACTIVATE -> {
@@ -1824,13 +2013,13 @@ public machine encode_register_access(
                             let count: u64 = append_activation_steps(@mutable buffer[..], 0u64, LBL_REFUSED, LBL_DONE);
                             assemble_desc_stream(@buffer[..], count, out)
                         },
-                        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
                     }
                 },
-                _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+                _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
             }
         },
-        _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
+        _ -> |selected_form_encoding|::AppendResult { ok: false, next_len: 0u64 }
     };
     outcome
 }

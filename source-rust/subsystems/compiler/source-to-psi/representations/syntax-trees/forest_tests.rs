@@ -1166,10 +1166,11 @@ fn reset_retain_capacity_recycles_syntax_trees_across_files() {
     let mut trees = SyntaxTrees::new(SourceId(1));
     trees.reserve_for_source_bytes(4096);
     let retained = trees.text.retain(source_files::SlabStr::from("first_name"));
-    let first_expr = trees.expressions.insert(ExpressionNode::Boolean(true));
-    trees
-        .expressions
-        .set_source_span(first_expr, SourceSpan::new(SourceId(1), Span::new(0, 4)));
+    let first_expression = trees.expressions.insert(ExpressionNode::Boolean(true));
+    trees.expressions.set_source_span(
+        first_expression,
+        SourceSpan::new(SourceId(1), Span::new(0, 4)),
+    );
     let _root = trees.push_root_item(Item::Package(PackageDeclaration {
         path: HandleSpan::empty(),
     }));
@@ -1183,14 +1184,14 @@ fn reset_retain_capacity_recycles_syntax_trees_across_files() {
     assert_eq!(trees.source_id, SourceId(2));
     assert_eq!(trees.root_item_count(), 0);
     assert_eq!(trees.expressions.expression_count(), 0);
-    assert!(!trees.expressions.contains_expression(first_expr));
+    assert!(!trees.expressions.contains_expression(first_expression));
 
     let next_retained = trees
         .text
         .retain(source_files::SlabStr::from("second_name"));
-    let next_expr = trees.expressions.insert(ExpressionNode::Boolean(false));
-    assert_eq!(next_expr.generation(), 5);
-    assert_eq!(next_expr.arena_index(), 1);
+    let next_expression = trees.expressions.insert(ExpressionNode::Boolean(false));
+    assert_eq!(next_expression.generation(), 5);
+    assert_eq!(next_expression.arena_index(), 1);
     let next_ident = Identifier::source_backed(
         next_retained,
         SourceSpan::new(SourceId(2), Span::new(0, 11)),
@@ -1275,16 +1276,22 @@ fn lazy_assembly_and_type_preparation_preserve_checkpoint_adopt_and_record_round
     assert!(!left.statements.has_authored_assemblies());
 
     let mut right = SyntaxTrees::new_with_generation(SourceId(2), 2);
-    let ty = right
+    let value_type = right
         .type_references
         .insert_named(Identifier::generated("Alias"));
-    right.type_references.retain_alias_header_reference(ty);
+    right
+        .type_references
+        .retain_alias_header_reference(value_type);
     left.adopt_page(right);
-    assert!(left.type_references.is_alias_header_reference(ty));
+    assert!(left.type_references.is_alias_header_reference(value_type));
 
     let bytes = encode(&left, RecordLimits::default()).unwrap();
     let decoded: SyntaxTrees = decode(&bytes, RecordLimits::default()).unwrap();
     assert_eq!(decoded, left);
-    assert!(decoded.type_references.is_alias_header_reference(ty));
+    assert!(
+        decoded
+            .type_references
+            .is_alias_header_reference(value_type)
+    );
     assert!(!decoded.statements.has_authored_assemblies());
 }

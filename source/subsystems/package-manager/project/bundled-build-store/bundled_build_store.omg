@@ -1,13 +1,13 @@
 // Derive the in-process retention key from the captured tree and canonical targets.
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {wire}/hashes/digest_encoder.omg as dde;
-use bundled_store_and_prep.omg as bs;
+use {wire}/hashes/digest_encoder.omg;
+use bundled_store_and_prep.omg;
 use {wire}/record_views.omg as views;
 
 // This context holds the fixed-width inputs to Rust's compute_bundled_store_key.
 // Paths and target names are borrowed bytes, never local symbol indices.
 public data StoreKeyContext [copy] {
-    child: |bs|::BundledChildInfo;
+    child: |bundled_store_and_prep|::BundledChildInfo;
     compiler_identity: [u8; 32];
     library_digest: [u8; 32];
     content_digest: [u8; 32];
@@ -24,7 +24,7 @@ public data StoreKeyResult [copy] {
 }
 
 public machine compute_bundled_store_key(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     context: @StoreKeyContext,
     host: @[u8],
     build_host: @[u8],
@@ -37,42 +37,42 @@ public machine compute_bundled_store_key(
     target_bytes: @[u8],
     targets: @[|views|::FieldSpan],
     scratch: @mutable [|views|::FieldSpan],
-    entries: @[|bs|::CapturedTreeEntry],
+    entries: @[|bundled_store_and_prep|::CapturedTreeEntry],
     capture_bytes: @[u8]
 ) -> StoreKeyResult {
     let outcome: StoreKeyResult = match {
-        !|bs|::is_eligible_bundled_child(context.child) -> StoreKeyResult { .. },
-        context.purpose != |bs|::PURPOSE_PRODUCT && context.purpose != |bs|::PURPOSE_BUILD -> StoreKeyResult { .. },
+        !|bundled_store_and_prep|::is_eligible_bundled_child(context.child) -> StoreKeyResult { .. },
+        context.purpose != |bundled_store_and_prep|::PURPOSE_PRODUCT && context.purpose != |bundled_store_and_prep|::PURPOSE_BUILD -> StoreKeyResult { .. },
         _ -> {
-            |dde|::dde_init(enc, "omega-bundled-build-store-v3\0");
-            |dde|::dde_bytes(enc, @context.compiler_identity[..]);
-            |dde|::dde_bytes(enc, host);
-            |dde|::dde_bytes(enc, build_host);
-            |dde|::dde_bytes(enc, toolchain);
-            |dde|::dde_bytes(enc, toolchain_root);
-            |dde|::dde_bytes(enc, package);
+            |digest_encoder|::dde_init(enc, "omega-bundled-build-store-v3\0");
+            |digest_encoder|::dde_bytes(enc, @context.compiler_identity[..]);
+            |digest_encoder|::dde_bytes(enc, host);
+            |digest_encoder|::dde_bytes(enc, build_host);
+            |digest_encoder|::dde_bytes(enc, toolchain);
+            |digest_encoder|::dde_bytes(enc, toolchain_root);
+            |digest_encoder|::dde_bytes(enc, package);
             feed_hex(enc, @context.library_digest);
-            |dde|::dde_bytes(enc, directory);
+            |digest_encoder|::dde_bytes(enc, directory);
             feed_hex(enc, @context.content_digest);
-            |dde|::dde_bytes(enc, content_identity);
-            |dde|::dde_bytes(enc, live_root);
+            |digest_encoder|::dde_bytes(enc, content_identity);
+            |digest_encoder|::dde_bytes(enc, live_root);
             match feed_targets(enc, target_bytes, targets, scratch) {
                 false -> StoreKeyResult { .. },
                 true -> {
-                    |dde|::dde_u64(enc, context.purpose as u64);
-                    |dde|::dde_bool(enc, context.staged);
-                    |dde|::dde_u64(enc, context.max_bytes);
-                    |dde|::dde_u64(enc, context.max_entries);
-                    |dde|::dde_u64(enc, context.max_depth);
-                    let backing: |bs|::BackingSummary = context.child.backing;
-                    |dde|::dde_bool(enc, backing.directories_empty);
-                    |dde|::dde_bool(enc, backing.programs_empty);
-                    |dde|::dde_bool(enc, !backing.has_delegated_fs);
-                    |dde|::dde_bool(enc, !backing.has_network);
-                    |dde|::dde_bool(enc, !backing.has_frozen);
-                    match |bs|::hash_capture(enc, entries, capture_bytes) == |bs|::STORE_OK {
+                    |digest_encoder|::dde_u64(enc, context.purpose as u64);
+                    |digest_encoder|::dde_bool(enc, context.staged);
+                    |digest_encoder|::dde_u64(enc, context.max_bytes);
+                    |digest_encoder|::dde_u64(enc, context.max_entries);
+                    |digest_encoder|::dde_u64(enc, context.max_depth);
+                    let backing: |bundled_store_and_prep|::BackingSummary = context.child.backing;
+                    |digest_encoder|::dde_bool(enc, backing.directories_empty);
+                    |digest_encoder|::dde_bool(enc, backing.programs_empty);
+                    |digest_encoder|::dde_bool(enc, !backing.has_delegated_fs);
+                    |digest_encoder|::dde_bool(enc, !backing.has_network);
+                    |digest_encoder|::dde_bool(enc, !backing.has_frozen);
+                    match |bundled_store_and_prep|::hash_capture(enc, entries, capture_bytes) == |bundled_store_and_prep|::STORE_OK {
                         false -> StoreKeyResult { .. },
-                        true -> StoreKeyResult { ok: true, key: |dde|::dde_finish(enc) }
+                        true -> StoreKeyResult { ok: true, key: |digest_encoder|::dde_finish(enc) }
                     }
                 }
             }
@@ -81,17 +81,17 @@ public machine compute_bundled_store_key(
     outcome
 
     machine feed_hex(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         digest: @[u8; 32]
     ) {
         mutable text: [u8; 64];
-        _ = |dde|::hex_encode(@digest[..], @mutable text[..]);
-        |dde|::dde_bytes(enc, @text[..])
+        _ = |digest_encoder|::hex_encode(@digest[..], @mutable text[..]);
+        |digest_encoder|::dde_bytes(enc, @text[..])
     }
 }
 
 machine feed_targets(
-    enc: @mutable |dde|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     pool: @[u8],
     targets: @[|views|::FieldSpan],
     scratch: @mutable [|views|::FieldSpan]
@@ -99,7 +99,7 @@ machine feed_targets(
     let outcome: bool8 = match sorted(pool, targets, 0) {
         true -> emit(enc, pool, targets, 0),
         false -> {
-            let result: |bs|::StoreCountResult = canonicalize_targets_into(pool, targets, scratch);
+            let result: |bundled_store_and_prep|::StoreCountResult = canonicalize_targets_into(pool, targets, scratch);
             match result.ok {
                 false -> false,
                 true -> emit(enc, pool, @scratch[..result.len], 0)
@@ -125,7 +125,7 @@ machine feed_targets(
     }
 
     machine emit(
-        enc: @mutable |dde|::DomainDigestEncoder,
+        enc: @mutable |digest_encoder|::DomainDigestEncoder,
         pool: @[u8],
         names: @[|views|::FieldSpan],
         index: u64
@@ -134,7 +134,7 @@ machine feed_targets(
         terminates by names.length - index
     {
         match index == 0 {
-            true -> |dde|::dde_u64(enc, names.length),
+            true -> |digest_encoder|::dde_u64(enc, names.length),
             false -> {}
         };
         let outcome: bool8 = match index < names.length {
@@ -144,7 +144,7 @@ machine feed_targets(
                 match name.offset <= pool.length && name.length > 0 && name.length <= pool.length - name.offset {
                     false -> false,
                     true -> {
-                        |dde|::dde_bytes(enc, @pool[name.offset..name.offset + name.length]);
+                        |digest_encoder|::dde_bytes(enc, @pool[name.offset..name.offset + name.length]);
                         emit(enc, pool, names, index + 1)
                     }
                 }
@@ -213,7 +213,7 @@ public machine canonicalize_targets_into(
     pool: @[u8],
     targets: @[|views|::FieldSpan],
     out: @mutable [|views|::FieldSpan]
-) -> |bs|::StoreCountResult
+) -> |bundled_store_and_prep|::StoreCountResult
     ensures result.len <= out.length
 {
     collect(pool, targets, out, 0, 0)
@@ -224,23 +224,23 @@ public machine canonicalize_targets_into(
         out: @mutable [|views|::FieldSpan],
         index: u64,
         byte_length: u64
-    ) -> |bs|::StoreCountResult
+    ) -> |bundled_store_and_prep|::StoreCountResult
         requires index <= targets.length && byte_length <= out.length
         ensures result.len <= out.length
         terminates by targets.length - index
     {
-        let outcome: |bs|::StoreCountResult = match index < targets.length {
-            false -> |bs|::StoreCountResult { ok: true, len: byte_length },
+        let outcome: |bundled_store_and_prep|::StoreCountResult = match index < targets.length {
+            false -> |bundled_store_and_prep|::StoreCountResult { ok: true, len: byte_length },
             true -> {
                 let name: |views|::FieldSpan = targets[index];
                 match name.length == 0 || !|views|::field_span_within(name, pool.length) {
-                    true -> |bs|::StoreCountResult { ok: false, len: byte_length },
+                    true -> |bundled_store_and_prep|::StoreCountResult { ok: false, len: byte_length },
                     false -> {
                         let inner_index: u64 = lower_bound(pool, @out[..byte_length], name, 0u64, byte_length);
                         match {
                             inner_index < byte_length && target_order(pool, out[inner_index], name) == 0i8 ->
                                 collect(pool, targets, out, index + 1, byte_length),
-                            byte_length == out.length || inner_index > byte_length -> |bs|::StoreCountResult { ok: false, len: byte_length },
+                            byte_length == out.length || inner_index > byte_length -> |bundled_store_and_prep|::StoreCountResult { ok: false, len: byte_length },
                             _ -> {
                                 shift(out, inner_index, byte_length);
                                 out[inner_index] = name;

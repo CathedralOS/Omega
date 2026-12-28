@@ -4,8 +4,8 @@
 // and `plans/digest_encoder.rs` 1:1.
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {wire}/hashes/digest_encoder.omg as dde;
-use validation/acceptance.omg as acc;
+use {wire}/hashes/digest_encoder.omg;
+use validation/acceptance.omg;
 
 public const AGREE_EXACT_APPLICATION: u8 = 0u8;
 public const AGREE_PLAN_PROMISE: u8 = 1u8;
@@ -45,14 +45,12 @@ public machine calling_plan_agrees(
     agreement: u8
 ) -> bool8 {
     let outcome: bool8 = match agreement == AGREE_PLAN_PROMISE {
-        true -> |acc|::digest32_eq(@left.promise[..], @right.promise[..]),
+        true -> |acceptance|::digest32_eq(@left.promise[..], @right.promise[..]),
         _ ->
             match agreement == AGREE_EXACT_APPLICATION {
                 true ->
-                    left.report_fingerprint == right.report_fingerprint && |acc|::digest32_eq(@left.commitment[..], @right.commitment[..]) && |acc|::digest32_eq(
-                        @left.promise[..],
-                        @right.promise[..]
-                    ),
+                    left.report_fingerprint == right.report_fingerprint && |acceptance|::digest32_eq(@left.commitment[..], @right.commitment[..])
+                        && |acceptance|::digest32_eq(@left.promise[..], @right.promise[..]),
                 _ -> false
             }
     };
@@ -136,16 +134,16 @@ public machine schema_validate_calling_applications_slice(
         let outcome: u8 = match index < apps.length {
             true -> {
                 let app: ServiceCallingApplication = apps[index];
-                let req_known: bool8 = method_list_contains(methods, methods.length, app.requirement);
+                let has_known_requirement: bool8 = method_list_contains(methods, methods.length, app.requirement);
                 let dup_abi: bool8 = prior_calling_has_abi(apps, index, app.abi_key_hash);
-                match !req_known || dup_abi {
+                match !has_known_requirement || dup_abi {
                     true -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
                     _ ->
                         match app.abi_requirement != app.requirement {
                             true -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH,
                             _ -> {
-                                let empty_ev: bool8 = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
-                                    || |acc|::digest32_is_zero(@app.plan.promise[..]);
+                                let empty_ev: bool8 = app.plan.report_fingerprint == 0u64 || |acceptance|::digest32_is_zero(@app.plan.commitment[..])
+                                    || |acceptance|::digest32_is_zero(@app.plan.promise[..]);
                                 match empty_ev {
                                     true -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE,
                                     _ -> check_loop(methods, apps, index + 1u64)
@@ -500,20 +498,20 @@ public machine schema_validate_calling_applications_indexed(
             false -> SCHEMA_OK,
             true -> {
                 let app: ServiceCallingApplication = apps[index];
-                let req_known: bool8 = method_index_contains_ss(methods, m_slots, app.requirement);
+                let has_known_requirement: bool8 = method_index_contains_ss(methods, m_slots, app.requirement);
                 let ins_st: u8 = insert_abi_unique_ss(apps, a_slots, index);
                 match ins_st == 2u8 {
                     true -> SCHEMA_ERR_CAPACITY,
                     false -> {
                         let dup_abi: bool8 = ins_st == 1u8;
-                        match !req_known || dup_abi {
+                        match !has_known_requirement || dup_abi {
                             true -> SCHEMA_ERR_FOREIGN_OR_DUPLICATE_REQ,
                             false ->
                                 match app.abi_requirement != app.requirement {
                                     true -> SCHEMA_ERR_ABI_IDENTITY_MISMATCH,
                                     false -> {
-                                        let empty_ev: bool8 = app.plan.report_fingerprint == 0u64 || |acc|::digest32_is_zero(@app.plan.commitment[..])
-                                            || |acc|::digest32_is_zero(@app.plan.promise[..]);
+                                        let empty_ev: bool8 = app.plan.report_fingerprint == 0u64 || |acceptance|::digest32_is_zero(@app.plan.commitment[..])
+                                            || |acceptance|::digest32_is_zero(@app.plan.promise[..]);
                                         match empty_ev {
                                             true -> SCHEMA_ERR_EMPTY_PLAN_EVIDENCE,
                                             false -> check_loop(methods, m_slots, apps, a_slots, index + 1u64)
@@ -749,17 +747,17 @@ public machine schema_calling_matches_indexed(
 }
 
 public machine provider_plan_encoder_init(
-    enc: @mutable |dde|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) {
-    |dde|::dde_init(enc, @DOMAIN_PROVIDER_PLAN_V8[..]);
-    |dde|::dde_byte(enc, 0u8);
+    |digest_encoder|::dde_init(domain_digest_encoder, @DOMAIN_PROVIDER_PLAN_V8[..]);
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
 }
 
 public machine service_schema_encoder_init(
-    enc: @mutable |dde|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) {
-    |dde|::dde_init(enc, @DOMAIN_SERVICE_SCHEMA_V10[..]);
-    |dde|::dde_byte(enc, 0u8);
+    |digest_encoder|::dde_init(domain_digest_encoder, @DOMAIN_SERVICE_SCHEMA_V10[..]);
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
 }
 
 // Preserve exact identities for the first lookup. Only a nonempty trailing

@@ -33,7 +33,7 @@ pub(in crate::selected_form_encoding) fn encode(
     } else {
         (*destination, *source)
     };
-    let float_reg = target_aarch64::Aarch64RegisterBank::D
+    let float_register = target_aarch64::Aarch64RegisterBank::D
         .encoding(physical, float_id)
         .filter(|_| {
             physical
@@ -43,11 +43,11 @@ pub(in crate::selected_form_encoding) fn encode(
         })
         // @Cleanup: reuses the GPR64 error variant for rejected D-bank views.
         .ok_or(Error::UnknownOrNonGpr64View(float_id))?;
-    let bits_reg = resolve_gpr64(physical, bits_id)?;
+    let bits_register = resolve_gpr64(physical, bits_id)?;
     let word = if to_bits {
-        enc::fmov_to_g(wide, bits_reg, float_reg)
+        enc::fmov_to_g(wide, bits_register, float_register)
     } else {
-        enc::fmov_to_v(wide, float_reg, bits_reg)
+        enc::fmov_to_v(wide, float_register, bits_register)
     };
     Ok(Encoded {
         bytes: word.to_le_bytes().to_vec(),

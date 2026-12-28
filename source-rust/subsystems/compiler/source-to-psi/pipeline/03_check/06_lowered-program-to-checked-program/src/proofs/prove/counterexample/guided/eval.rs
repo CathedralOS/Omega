@@ -113,11 +113,11 @@ pub(in super::super) trait ScalarLookup {
 
     #[inline]
     fn get_atomic(&self, id: ValueId, expected: ScalarType) -> Option<AtomicScalar> {
-        let lit = self.get_owned(id)?;
-        if lit.scalar_type() != expected {
+        let literal = self.get_owned(id)?;
+        if literal.scalar_type() != expected {
             return None;
         }
-        atomic_from_term(&lit)
+        atomic_from_term(&literal)
     }
 
     #[inline]

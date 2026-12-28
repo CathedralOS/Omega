@@ -243,12 +243,12 @@ machine scatter(
             match target < blocks.length {
                 false -> false,
                 true -> {
-                    let dest: u64 = work[target].cursor;
-                    match dest < incoming.length {
+                    let destination: u64 = work[target].cursor;
+                    match destination < incoming.length {
                         false -> false,
                         true -> {
-                            incoming[dest] = source;
-                            work[target].cursor = dest + 1u64;
+                            incoming[destination] = source;
+                            work[target].cursor = destination + 1u64;
                             scatter(blocks, targets, incoming, work, source, index + 1u64, budget - 1u64)
                         }
                     }

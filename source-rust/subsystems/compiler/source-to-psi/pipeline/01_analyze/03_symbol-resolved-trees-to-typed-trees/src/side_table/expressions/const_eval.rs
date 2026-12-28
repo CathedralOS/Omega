@@ -73,7 +73,7 @@ impl<'input> SideTableTyper<'input> {
         if depth >= 32 || !call.arguments.is_empty() {
             return None;
         }
-        let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+        let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
             if !call.machine_arguments.is_empty() {
                 &call.machine_arguments
             } else if call.callee.is_valid()
@@ -100,7 +100,7 @@ impl<'input> SideTableTyper<'input> {
             })?;
         let machine = self.find_machine_for_symbol(symbol)?;
         if machine.name.as_str(self.ast) == "width_bits"
-            && let [arg] = static_args
+            && let [arg] = static_arguments
         {
             if arg.type_reference.is_valid()
                 && let Some(slot) = self.dense_index.type_reference_slot(arg.type_reference)
@@ -174,7 +174,7 @@ impl<'input> SideTableTyper<'input> {
         }
         let statements = self.ast.items.statements(state.statements);
         let (&last_stmt, prefix) = statements.split_last()?;
-        let result_expr = match self.ast.statements.statement(last_stmt) {
+        let result_expression = match self.ast.statements.statement(last_stmt) {
             StatementNode::Transition(transfer_handle)
                 if {
                     let transfer = self.ast.statements.transition(*transfer_handle);
@@ -188,12 +188,12 @@ impl<'input> SideTableTyper<'input> {
                 } =>
             {
                 let transfer = self.ast.statements.transition(*transfer_handle);
-                let TransitionTargetNode::Value(result_expr) =
+                let TransitionTargetNode::Value(result_expression) =
                     self.ast.statements.transition_target(transfer.target)
                 else {
                     return None;
                 };
-                *result_expr
+                *result_expression
             }
             StatementNode::Expression(expr) => *expr,
             StatementNode::Assembly(_)
@@ -219,7 +219,7 @@ impl<'input> SideTableTyper<'input> {
                 local_types.push((symbol, local.type_reference));
             }
         }
-        self.eval_const_u64_with_locals(result_expr, &local_types, depth + 1)
+        self.eval_const_u64_with_locals(result_expression, &local_types, depth + 1)
     }
 
     pub(super) fn eval_const_u64_with_locals(
@@ -266,11 +266,11 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(value) = self.const_value_for_symbol(symbol) {
                     return Some(value);
                 }
-                let arg_ref = subst
+                let argument_ref = subst
                     .iter()
                     .find(|(parameter, _)| *parameter == symbol)
                     .map(|(_, arg)| *arg)?;
-                match self.ast.type_references.type_reference(arg_ref) {
+                match self.ast.type_references.type_reference(argument_ref) {
                     TypeReferenceNode::ConstExpression(expr) => {
                         self.eval_const_u64(*expr, depth + 1)
                     }
@@ -328,7 +328,7 @@ impl<'input> SideTableTyper<'input> {
                 let member = self.ast.expressions.member(*member_handle);
                 let (owner_ref, _) =
                     self.resolve_const_expr_type_ref(member.receiver, local_types, depth + 1)?;
-                let (owner_sym, arg_handles) =
+                let (owner_sym, argument_handles) =
                     match self.ast.type_references.type_reference(owner_ref) {
                         TypeReferenceNode::Named(_) => (
                             self.resolved.type_symbol(self.dense_index, owner_ref)?,
@@ -372,7 +372,7 @@ impl<'input> SideTableTyper<'input> {
                     .items
                     .type_parameters(data_def.type_parameters)
                     .iter()
-                    .zip(arg_handles.iter())
+                    .zip(argument_handles.iter())
                     .filter_map(|(parameter, &argument)| {
                         Some((
                             self.resolved
@@ -486,11 +486,11 @@ impl<'input> SideTableTyper<'input> {
                     })?;
                 let machine = self.find_machine_for_symbol(callee_symbol)?;
                 let &entry_state = self.ast.items.state_handles(machine.states).first()?;
-                let stmts = self
+                let statements = self
                     .ast
                     .items
                     .statements(self.ast.items.state(entry_state).statements);
-                let (&last, _) = stmts.split_last()?;
+                let (&last, _) = statements.split_last()?;
                 let StatementNode::Transition(transfer_handle) =
                     self.ast.statements.statement(last)
                 else {
@@ -719,9 +719,9 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn is_open_boolean(&self, ty: TypeId) -> bool {
+    pub(super) fn is_open_boolean(&self, type_id: TypeId) -> bool {
         self.boolean_family.is_some_and(|family| {
-            self.typed.type_pool.row(ty).is_some_and(|row| {
+            self.typed.type_pool.row(type_id).is_some_and(|row| {
                 row.kind == TypeKind::GenericInstance
                     && row.data_first == family.raw()
                     && row.data_third == 1
@@ -729,12 +729,12 @@ impl<'input> SideTableTyper<'input> {
         })
     }
 
-    pub(super) fn is_boolean_carrier(&self, ty: TypeId) -> bool {
-        self.typed.type_pool.kind(ty) == Some(TypeKind::Bool) || self.is_open_boolean(ty)
+    pub(super) fn is_boolean_carrier(&self, type_id: TypeId) -> bool {
+        self.typed.type_pool.kind(type_id) == Some(TypeKind::Bool) || self.is_open_boolean(type_id)
     }
 
-    pub(super) fn is_generic_width_integer(&self, ty: TypeId) -> Option<u32> {
-        let row = self.typed.type_pool.row(ty)?;
+    pub(super) fn is_generic_width_integer(&self, type_id: TypeId) -> Option<u32> {
+        let row = self.typed.type_pool.row(type_id)?;
         if row.kind != TypeKind::GenericInstance || row.data_third != 1 {
             return None;
         }
@@ -749,13 +749,13 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn collect_case_type_equations_from_expression(
         &mut self,
         owner_symbol: u32,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         depth: usize,
     ) {
-        if !expr.is_valid() || depth >= 16 {
+        if !expression.is_valid() || depth >= 16 {
             return;
         }
-        let ExpressionNode::Binary(binary) = self.ast.expressions.expression(expr) else {
+        let ExpressionNode::Binary(binary) = self.ast.expressions.expression(expression) else {
             return;
         };
         match binary.operator {
@@ -776,7 +776,7 @@ impl<'input> SideTableTyper<'input> {
                 let mut equations: Vec<(u32, TypeId)> = Vec::new();
                 self.collect_conjunction_parts(
                     owner_symbol,
-                    expr,
+                    expression,
                     &mut variant_name,
                     &mut equations,
                     0,
@@ -814,15 +814,15 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn collect_conjunction_parts(
         &mut self,
         owner_symbol: u32,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         variant_name: &mut Option<String>,
         equations: &mut Vec<(u32, TypeId)>,
         depth: usize,
     ) {
-        if !expr.is_valid() || depth >= 16 {
+        if !expression.is_valid() || depth >= 16 {
             return;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And => {
                 self.collect_conjunction_parts(
                     owner_symbol,
@@ -909,8 +909,11 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn simple_identifier_text(&self, expr: ExpressionHandle) -> Option<&'input str> {
-        match self.ast.expressions.expression(expr) {
+    pub(super) fn simple_identifier_text(
+        &self,
+        expression: ExpressionHandle,
+    ) -> Option<&'input str> {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Name { members, .. } => {
                 let idents = self.ast.expressions.identifier_path_members(*members);
                 (idents.len() == 1).then(|| idents[0].as_str(self.ast))
@@ -963,29 +966,29 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn types_compatible_with_generic_expected(
         &self,
-        expected_ty: TypeId,
-        actual_ty: TypeId,
+        expected_type: TypeId,
+        actual_type: TypeId,
         depth: u8,
     ) -> bool {
         if depth > 12 {
             return false;
         }
-        if self.is_open_boolean(expected_ty) && self.is_open_boolean(actual_ty) {
-            return expected_ty == actual_ty;
+        if self.is_open_boolean(expected_type) && self.is_open_boolean(actual_type) {
+            return expected_type == actual_type;
         }
-        if expected_ty == actual_ty
-            || self.is_generic_parameter_type(expected_ty)
+        if expected_type == actual_type
+            || self.is_generic_parameter_type(expected_type)
             || self
                 .typed
                 .type_pool
-                .types_compatible(expected_ty, actual_ty)
-            || self.same_atomic_carrier(expected_ty, actual_ty)
+                .types_compatible(expected_type, actual_type)
+            || self.same_atomic_carrier(expected_type, actual_type)
         {
             return true;
         }
         let (Some(exp_row), Some(act_row)) = (
-            self.typed.type_pool.row(expected_ty),
-            self.typed.type_pool.row(actual_ty),
+            self.typed.type_pool.row(expected_type),
+            self.typed.type_pool.row(actual_type),
         ) else {
             return false;
         };
@@ -1008,36 +1011,37 @@ impl<'input> SideTableTyper<'input> {
             (TypeKind::Machine, TypeKind::Machine)
                 if exp_row.data_second == act_row.data_second =>
             {
-                let exp_params = self
+                let exp_parameters = self
                     .typed
                     .type_pool
                     .arguments_slice(exp_row.data_first, exp_row.data_second);
-                let act_params = self
+                let act_parameters = self
                     .typed
                     .type_pool
                     .arguments_slice(act_row.data_first, act_row.data_second);
-                let params_ok = exp_params
-                    .iter()
-                    .zip(act_params.iter())
-                    .all(
-                        |(&e_raw, &a_raw)| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                            (Some(expected_ty), Some(actual_ty)) => {
-                                self.callable_access_matches(expected_ty, actual_ty)
-                                    && self.types_compatible_with_generic_expected(
-                                        expected_ty,
-                                        actual_ty,
-                                        depth + 1,
-                                    )
-                            }
-                            _ => false,
-                        },
-                    );
+                let params_ok = exp_parameters.iter().zip(act_parameters.iter()).all(
+                    |(&e_raw, &a_raw)| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
+                        (Some(expected_type), Some(actual_type)) => {
+                            self.callable_access_matches(expected_type, actual_type)
+                                && self.types_compatible_with_generic_expected(
+                                    expected_type,
+                                    actual_type,
+                                    depth + 1,
+                                )
+                        }
+                        _ => false,
+                    },
+                );
                 let ret_ok = match (
                     TypeId::new(exp_row.data_third),
                     TypeId::new(act_row.data_third),
                 ) {
-                    (Some(expected_ty), Some(actual_ty)) => self
-                        .types_compatible_with_generic_expected(expected_ty, actual_ty, depth + 1),
+                    (Some(expected_type), Some(actual_type)) => self
+                        .types_compatible_with_generic_expected(
+                            expected_type,
+                            actual_type,
+                            depth + 1,
+                        ),
                     _ => false,
                 };
                 params_ok && ret_ok
@@ -1046,24 +1050,24 @@ impl<'input> SideTableTyper<'input> {
                 if exp_row.data_first == act_row.data_first
                     && exp_row.data_third == act_row.data_third =>
             {
-                let exp_args = self
+                let exp_arguments = self
                     .typed
                     .type_pool
                     .arguments_slice(exp_row.data_second, exp_row.data_third);
-                let act_args = self
+                let act_arguments = self
                     .typed
                     .type_pool
                     .arguments_slice(act_row.data_second, act_row.data_third);
-                exp_args
+                exp_arguments
                     .iter()
-                    .zip(act_args.iter())
+                    .zip(act_arguments.iter())
                     .all(|(&e_raw, &a_raw)| {
                         e_raw == a_raw
                             || match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                                (Some(expected_ty), Some(actual_ty)) => self
+                                (Some(expected_type), Some(actual_type)) => self
                                     .types_compatible_with_generic_expected(
-                                        expected_ty,
-                                        actual_ty,
+                                        expected_type,
+                                        actual_type,
                                         depth + 1,
                                     ),
                                 _ => false,
@@ -1085,7 +1089,7 @@ impl<'input> SideTableTyper<'input> {
         };
         if row.kind == TypeKind::GenericInstance {
             let owner_symbol = row.data_first;
-            let type_args = self
+            let type_arguments = self
                 .typed
                 .type_pool
                 .arguments_slice(row.data_second, row.data_third)
@@ -1098,7 +1102,7 @@ impl<'input> SideTableTyper<'input> {
                         && entry.variant_name.as_ref() == variant_name
                 })
                 .filter_map(|entry| {
-                    type_args
+                    type_arguments
                         .get(entry.param_index as usize)
                         .copied()
                         .and_then(TypeId::new)
@@ -1152,14 +1156,14 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn carrier_family_in_expr(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         target_param_name: &str,
         depth: usize,
     ) -> Option<CarrierIntegerFamily> {
-        if !expr.is_valid() || depth >= 16 {
+        if !expression.is_valid() || depth >= 16 {
             return None;
         }
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Binary(binary) => match binary.operator {
                 BinaryOperator::And => {
                     let left =
@@ -1203,7 +1207,7 @@ impl<'input> SideTableTyper<'input> {
                 | BinaryOperator::ShiftRight => None,
             },
             ExpressionNode::Call(call) => {
-                let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
                     if !call.machine_arguments.is_empty() {
                         &call.machine_arguments
                     } else if call.callee.is_valid()
@@ -1216,10 +1220,10 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         &[]
                     };
-                let [arg0] = static_args else {
+                let [arg0] = static_arguments else {
                     return None;
                 };
-                let arg_matches = if arg0.type_reference.is_valid() {
+                let argument_matches = if arg0.type_reference.is_valid() {
                     matches!(
                         self.ast.type_references.type_reference(arg0.type_reference),
                         TypeReferenceNode::Named(id) if id.as_str(self.ast) == target_param_name
@@ -1227,12 +1231,12 @@ impl<'input> SideTableTyper<'input> {
                 } else {
                     arg0.path.len() == 1 && arg0.path[0].as_str(self.ast) == target_param_name
                 };
-                if !arg_matches {
+                if !argument_matches {
                     return None;
                 }
                 let callee_sym = self
                     .resolved
-                    .expression_symbol(self.dense_index, expr)
+                    .expression_symbol(self.dense_index, expression)
                     .or_else(|| {
                         call.callee
                             .is_valid()
@@ -1264,7 +1268,7 @@ impl<'input> SideTableTyper<'input> {
                         .and_then(|sym| self.resolved.intrinsic(sym.raw()))
                         == Some(IntrinsicDeclaration::IntegerCarrier)
                 {
-                    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                    let static_arguments: &[syntax_trees::expression::StaticMachineArgument] =
                         if !call.machine_arguments.is_empty() {
                             &call.machine_arguments
                         } else if call.callee.is_valid()
@@ -1277,10 +1281,10 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             &[]
                         };
-                    let [arg0] = static_args else {
+                    let [arg0] = static_arguments else {
                         return None;
                     };
-                    let arg_matches = if arg0.type_reference.is_valid() {
+                    let argument_matches = if arg0.type_reference.is_valid() {
                         matches!(
                             self.ast.type_references.type_reference(arg0.type_reference),
                             TypeReferenceNode::Named(id) if id.as_str(self.ast) == target_param_name
@@ -1288,7 +1292,7 @@ impl<'input> SideTableTyper<'input> {
                     } else {
                         arg0.path.len() == 1 && arg0.path[0].as_str(self.ast) == target_param_name
                     };
-                    if arg_matches {
+                    if argument_matches {
                         return match member.member.as_str(self.ast) {
                             "integer" => Some(CarrierIntegerFamily::Any),
                             "fixed_width" => Some(CarrierIntegerFamily::FixedWidth),
@@ -1427,7 +1431,7 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn push_machine_carrier_families(&mut self, machine: &Machine) -> usize {
         let saved = self.active_carrier_families.len();
-        let type_params: Vec<(u32, &str)> = self
+        let type_parameters: Vec<(u32, &str)> = self
             .ast
             .items
             .type_parameters(machine.type_parameters)
@@ -1436,11 +1440,11 @@ impl<'input> SideTableTyper<'input> {
                 if !matches!(tp.kind, TypeParameterKind::Type) {
                     return None;
                 }
-                let sym = self.resolved.parameter_symbol(tp.name.source_span())?;
-                Some((sym.raw(), tp.name.as_str(self.ast)))
+                let symbol = self.resolved.parameter_symbol(tp.name.source_span())?;
+                Some((symbol.raw(), tp.name.as_str(self.ast)))
             })
             .collect();
-        if type_params.is_empty() {
+        if type_parameters.is_empty() {
             return saved;
         }
         let mut contracts = Vec::new();
@@ -1455,7 +1459,7 @@ impl<'input> SideTableTyper<'input> {
             }
             for fact in self.ast.items.proof_facts(contract.facts) {
                 if let ProofFact::Expression(expr) = fact {
-                    for &(sym_raw, param_name) in &type_params {
+                    for &(sym_raw, param_name) in &type_parameters {
                         if let Some(family) = self.carrier_family_in_expr(*expr, param_name, 0) {
                             self.active_carrier_families.push((sym_raw, family));
                         }
@@ -1652,9 +1656,9 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn check_width_call_contract_positivity(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
     ) -> Option<bool> {
-        let ExpressionNode::Call(call) = self.ast.expressions.expression(expr) else {
+        let ExpressionNode::Call(call) = self.ast.expressions.expression(expression) else {
             return Some(true);
         };
         if !call.callee.is_valid() {
@@ -1662,7 +1666,7 @@ impl<'input> SideTableTyper<'input> {
         }
         let symbol = self
             .resolved
-            .expression_symbol(self.dense_index, expr)
+            .expression_symbol(self.dense_index, expression)
             .or_else(|| {
                 self.resolved
                     .expression_symbol(self.dense_index, call.callee)

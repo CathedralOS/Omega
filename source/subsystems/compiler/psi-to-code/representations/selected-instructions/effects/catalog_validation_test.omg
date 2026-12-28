@@ -1,12 +1,12 @@
 // Unit & parity tests for `catalog_validation.omg`.
 
-use catalog_validation.omg as cv;
-use encoded_effects.omg as ee;
-use effects.omg as eff_ep;
+use catalog_validation.omg;
+use encoded_effects.omg;
+use effects.omg;
 
 public data CatalogValidationTestBufs {
-    constraint: |cv|::RegisterInstructionConstraint;
-    decl: |cv|::MachineEffectDeclaration;
+    constraint: |catalog_validation|::RegisterInstructionConstraint;
+    decl: |catalog_validation|::MachineEffectDeclaration;
 }
 
 public trait CatalogValidationTests {
@@ -21,8 +21,8 @@ public data CatalogValidationTestFn = machine(bufs: @mutable CatalogValidationTe
 public machine with_catalog_validation_bufs<const Test: CatalogValidationTestFn>()
     crashes? Trap
 {
-    mutable bufs: CatalogValidationTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: CatalogValidationTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -46,12 +46,12 @@ machine require_true(
 }
 
 machine reset_cv_bufs(
-    bufs: @mutable CatalogValidationTestBufs
+    buffers: @mutable CatalogValidationTestBufs
 ) {
-    let count: |cv|::RegisterInstructionConstraint;
-    let declaration: |cv|::MachineEffectDeclaration;
-    bufs.constraint = count;
-    bufs.decl = declaration;
+    let count: |catalog_validation|::RegisterInstructionConstraint;
+    let declaration: |catalog_validation|::MachineEffectDeclaration;
+    buffers.constraint = count;
+    buffers.decl = declaration;
 }
 
 public machine test_catalog_validation_applicability_size_and_declarations(
@@ -63,9 +63,9 @@ public machine test_catalog_validation_applicability_size_and_declarations(
     // 1. CopyI64 with EncoderResolved(min=0, max=Some(4)) passes; non-copy fails closed.
     reset_cv_bufs(bufs);
     bufs.constraint.operand_count = 2u64;
-    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[0u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 0u16,
-        access: |cv|::ACCESS_USE,
+        access: |catalog_validation|::ACCESS_USE,
         class: 1u8,
         has_fixed_view: false,
         fixed_view: 0u16,
@@ -73,9 +73,9 @@ public machine test_catalog_validation_applicability_size_and_declarations(
         tied_to: 0u16,
         early_clobber: false
     };
-    bufs.constraint.operands[1u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[1u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 1u16,
-        access: |cv|::ACCESS_DEF,
+        access: |catalog_validation|::ACCESS_DEF,
         class: 1u8,
         has_fixed_view: false,
         fixed_view: 0u16,
@@ -84,23 +84,23 @@ public machine test_catalog_validation_applicability_size_and_declarations(
         early_clobber: false
     };
 
-    bufs.decl.semantic = |cv|::SEM_COPY_I64;
-    bufs.decl.barrier = |cv|::BARRIER_NONE;
-    bufs.decl.memory = |ee|::MEM_NONE;
-    bufs.decl.trap = |ee|::TRAP_NEVER;
-    bufs.decl.cleanup = |cv|::CLEANUP_NONE_V1;
-    bufs.decl.call_kind = |cv|::CALL_NONE_V1;
+    bufs.decl.semantic = |catalog_validation|::SEM_COPY_I64;
+    bufs.decl.barrier = |catalog_validation|::BARRIER_NONE;
+    bufs.decl.memory = |encoded_effects|::MEM_NONE;
+    bufs.decl.trap = |encoded_effects|::TRAP_NEVER;
+    bufs.decl.cleanup = |catalog_validation|::CLEANUP_NONE_V1;
+    bufs.decl.call_kind = |catalog_validation|::CALL_NONE_V1;
     bufs.decl.alternative_count = 1u64;
-    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_COPY_I64, variant: 0u16 };
-    bufs.decl.alternatives[0u64].applicability = |cv|::MachineAlternativeApplicability {
-        tag: |cv|::APP_RESULT_ALIASES_OPERAND,
+    bufs.decl.alternatives[0u64].key = |catalog_validation|::MachineAlternativeKey { family: |catalog_validation|::SEM_COPY_I64, variant: 0u16 };
+    bufs.decl.alternatives[0u64].applicability = |catalog_validation|::MachineAlternativeApplicability {
+        tag: |catalog_validation|::APP_RESULT_ALIASES_OPERAND,
         op0: 1u16,
         op1: 0u16,
         op2: 0u16,
         opt_phase: 0u8
     };
-    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
-        tag: |cv|::SIZE_ENCODER_RESOLVED,
+    bufs.decl.alternatives[0u64].size = |catalog_validation|::MachineSizeKnowledge {
+        tag: |catalog_validation|::SIZE_ENCODER_RESOLVED,
         min_bytes: 0u32,
         has_max_bytes: true,
         max_bytes: 4u32
@@ -109,44 +109,44 @@ public machine test_catalog_validation_applicability_size_and_declarations(
     bufs.decl.alternatives[0u64].encoded.external_operand_reads[0u64] = 0u16;
     bufs.decl.alternatives[0u64].encoded.write_count = 1u64;
     bufs.decl.alternatives[0u64].encoded.external_operand_writes[0u64] = 1u16;
-    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
-    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
-    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_NEVER;
-    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |encoded_effects|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |encoded_effects|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |encoded_effects|::TRAP_NEVER;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |encoded_effects|::CTRL_FALL_THROUGH;
 
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
 
     // Negative twin: non-copy semantic (SEM_ORDINARY_PURE) rejects min_bytes=0.
-    bufs.decl.semantic = |cv|::SEM_ORDINARY_PURE;
-    bufs.decl.alternatives[0u64].key.family = |cv|::SEM_ORDINARY_PURE;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_SIZE_KNOWLEDGE);
+    bufs.decl.semantic = |catalog_validation|::SEM_ORDINARY_PURE;
+    bufs.decl.alternatives[0u64].key.family = |catalog_validation|::SEM_ORDINARY_PURE;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_INVALID_SIZE_KNOWLEDGE);
 
     // Negative twin: family mismatch fails closed.
-    bufs.decl.alternatives[0u64].key.family = |cv|::SEM_COPY_I64;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH);
+    bufs.decl.alternatives[0u64].key.family = |catalog_validation|::SEM_COPY_I64;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH);
 
     // Negative twin: non-canonical (duplicate) alternative keys fail closed.
-    bufs.decl.semantic = |cv|::SEM_COPY_I64;
+    bufs.decl.semantic = |catalog_validation|::SEM_COPY_I64;
     bufs.decl.alternative_count = 2u64;
     bufs.decl.alternatives[1u64].key = bufs.decl.alternatives[0u64].key;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_NON_CANONICAL_ALTERNATIVES);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_NON_CANONICAL_ALTERNATIVES);
 
     // Negative twin: applicability class mismatch fails closed.
     bufs.decl.alternative_count = 1u64;
     bufs.constraint.operands[1u64].class = 2u8;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_APPLICABILITY);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_INVALID_APPLICABILITY);
 
     // 2. Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; narrower trap rejected.
     bufs.constraint.operands[1u64].class = 1u8;
-    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.alternatives[0u64].encoded.trap = |encoded_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
 
     // 3. ExactSubtractI64 with ResultAliasesOperands(result=2, left=0, right=1) removes both reads!
     reset_cv_bufs(bufs);
     bufs.constraint.operand_count = 3u64;
-    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[0u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 0u16,
-        access: |cv|::ACCESS_USE,
+        access: |catalog_validation|::ACCESS_USE,
         class: 1u8,
         has_fixed_view: false,
         fixed_view: 0u16,
@@ -154,9 +154,9 @@ public machine test_catalog_validation_applicability_size_and_declarations(
         tied_to: 0u16,
         early_clobber: false
     };
-    bufs.constraint.operands[1u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[1u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 1u16,
-        access: |cv|::ACCESS_USE,
+        access: |catalog_validation|::ACCESS_USE,
         class: 1u8,
         has_fixed_view: false,
         fixed_view: 0u16,
@@ -164,9 +164,9 @@ public machine test_catalog_validation_applicability_size_and_declarations(
         tied_to: 0u16,
         early_clobber: false
     };
-    bufs.constraint.operands[2u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[2u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 2u16,
-        access: |cv|::ACCESS_DEF,
+        access: |catalog_validation|::ACCESS_DEF,
         class: 1u8,
         has_fixed_view: false,
         fixed_view: 0u16,
@@ -174,21 +174,24 @@ public machine test_catalog_validation_applicability_size_and_declarations(
         tied_to: 0u16,
         early_clobber: false
     };
-    bufs.decl.semantic = |cv|::SEM_EXACT_SUBTRACT_I64;
-    bufs.decl.barrier = |cv|::BARRIER_NONE;
-    bufs.decl.memory = |ee|::MEM_NONE;
-    bufs.decl.trap = |ee|::TRAP_NEVER;
+    bufs.decl.semantic = |catalog_validation|::SEM_EXACT_SUBTRACT_I64;
+    bufs.decl.barrier = |catalog_validation|::BARRIER_NONE;
+    bufs.decl.memory = |encoded_effects|::MEM_NONE;
+    bufs.decl.trap = |encoded_effects|::TRAP_NEVER;
     bufs.decl.alternative_count = 1u64;
-    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_EXACT_SUBTRACT_I64, variant: 1u16 };
-    bufs.decl.alternatives[0u64].applicability = |cv|::MachineAlternativeApplicability {
-        tag: |cv|::APP_RESULT_ALIASES_OPERANDS,
+    bufs.decl.alternatives[0u64].key = |catalog_validation|::MachineAlternativeKey {
+        family: |catalog_validation|::SEM_EXACT_SUBTRACT_I64,
+        variant: 1u16
+    };
+    bufs.decl.alternatives[0u64].applicability = |catalog_validation|::MachineAlternativeApplicability {
+        tag: |catalog_validation|::APP_RESULT_ALIASES_OPERANDS,
         op0: 2u16,
         op1: 0u16,
         op2: 1u16,
         opt_phase: 0u8
     };
-    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
-        tag: |cv|::SIZE_EXACT_BYTES,
+    bufs.decl.alternatives[0u64].size = |catalog_validation|::MachineSizeKnowledge {
+        tag: |catalog_validation|::SIZE_EXACT_BYTES,
         min_bytes: 3u32,
         has_max_bytes: false,
         max_bytes: 0u32
@@ -196,11 +199,11 @@ public machine test_catalog_validation_applicability_size_and_declarations(
     bufs.decl.alternatives[0u64].encoded.read_count = 0u64;
     bufs.decl.alternatives[0u64].encoded.write_count = 1u64;
     bufs.decl.alternatives[0u64].encoded.external_operand_writes[0u64] = 2u16;
-    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
-    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
-    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_NEVER;
-    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |encoded_effects|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |encoded_effects|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |encoded_effects|::TRAP_NEVER;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |encoded_effects|::CTRL_FALL_THROUGH;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
 }
 
 public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_keys(
@@ -211,34 +214,37 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
 {
     // 1. AtomicFence positive & negative twin (non-empty clobber fails closed with BARRIER_MISMATCH).
     reset_cv_bufs(bufs);
-    bufs.decl.semantic = |cv|::SEM_ATOMIC_FENCE;
-    bufs.decl.barrier = |cv|::BARRIER_EXTERNAL_EFFECT;
-    bufs.decl.memory = |ee|::MEM_ATOMIC_FENCE;
-    bufs.decl.trap = |ee|::TRAP_NEVER;
+    bufs.decl.semantic = |catalog_validation|::SEM_ATOMIC_FENCE;
+    bufs.decl.barrier = |catalog_validation|::BARRIER_EXTERNAL_EFFECT;
+    bufs.decl.memory = |encoded_effects|::MEM_ATOMIC_FENCE;
+    bufs.decl.trap = |encoded_effects|::TRAP_NEVER;
     bufs.decl.alternative_count = 1u64;
-    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_ATOMIC_FENCE, variant: 0u16 };
-    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
-        tag: |cv|::SIZE_EXACT_BYTES,
+    bufs.decl.alternatives[0u64].key = |catalog_validation|::MachineAlternativeKey {
+        family: |catalog_validation|::SEM_ATOMIC_FENCE,
+        variant: 0u16
+    };
+    bufs.decl.alternatives[0u64].size = |catalog_validation|::MachineSizeKnowledge {
+        tag: |catalog_validation|::SIZE_EXACT_BYTES,
         min_bytes: 4u32,
         has_max_bytes: false,
         max_bytes: 0u32
     };
-    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_ATOMIC_FENCE;
-    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
-    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_NEVER;
-    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |encoded_effects|::MEM_ATOMIC_FENCE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |encoded_effects|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |encoded_effects|::TRAP_NEVER;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |encoded_effects|::CTRL_FALL_THROUGH;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
 
     bufs.constraint.clobber_count = 1u64;
     bufs.constraint.clobbers[0u64] = 5u16;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_BARRIER_MISMATCH);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_BARRIER_MISMATCH);
 
     // 2. HostedExitProcessI32 positive & negative twin.
     reset_cv_bufs(bufs);
     bufs.constraint.operand_count = 1u64;
-    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[0u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 0u16,
-        access: |cv|::ACCESS_USE,
+        access: |catalog_validation|::ACCESS_USE,
         class: 1u8,
         has_fixed_view: true,
         fixed_view: 0u16,
@@ -246,33 +252,36 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
         tied_to: 0u16,
         early_clobber: false
     };
-    bufs.decl.semantic = |cv|::SEM_HOSTED_EXIT_PROCESS_I32;
-    bufs.decl.barrier = |cv|::BARRIER_EXTERNAL_EFFECT;
-    bufs.decl.memory = |ee|::MEM_NONE;
-    bufs.decl.trap = |ee|::TRAP_HOSTED_EXIT_RETURNED;
+    bufs.decl.semantic = |catalog_validation|::SEM_HOSTED_EXIT_PROCESS_I32;
+    bufs.decl.barrier = |catalog_validation|::BARRIER_EXTERNAL_EFFECT;
+    bufs.decl.memory = |encoded_effects|::MEM_NONE;
+    bufs.decl.trap = |encoded_effects|::TRAP_HOSTED_EXIT_RETURNED;
     bufs.decl.alternative_count = 1u64;
-    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_HOSTED_EXIT_PROCESS_I32, variant: 0u16 };
-    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
-        tag: |cv|::SIZE_EXACT_BYTES,
+    bufs.decl.alternatives[0u64].key = |catalog_validation|::MachineAlternativeKey {
+        family: |catalog_validation|::SEM_HOSTED_EXIT_PROCESS_I32,
+        variant: 0u16
+    };
+    bufs.decl.alternatives[0u64].size = |catalog_validation|::MachineSizeKnowledge {
+        tag: |catalog_validation|::SIZE_EXACT_BYTES,
         min_bytes: 8u32,
         has_max_bytes: false,
         max_bytes: 0u32
     };
     bufs.decl.alternatives[0u64].encoded.read_count = 1u64;
     bufs.decl.alternatives[0u64].encoded.external_operand_reads[0u64] = 0u16;
-    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
-    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
-    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_HOSTED_EXIT_RETURNED;
-    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_HOSTED_EXIT_OR_TRAP;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |encoded_effects|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |encoded_effects|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |encoded_effects|::TRAP_HOSTED_EXIT_RETURNED;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |encoded_effects|::CTRL_HOSTED_EXIT_OR_TRAP;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
 
     // 3. TailCall positive & non-power-of-two stack alignment negative twin.
     reset_cv_bufs(bufs);
-    bufs.constraint.key_family = |cv|::CONSTR_FAMILY_CALL;
+    bufs.constraint.key_family = |catalog_validation|::CONSTR_FAMILY_CALL;
     bufs.constraint.operand_count = 1u64;
-    bufs.constraint.operands[0u64] = |cv|::RegisterOperandConstraint {
+    bufs.constraint.operands[0u64] = |catalog_validation|::RegisterOperandConstraint {
         operand: 0u16,
-        access: |cv|::ACCESS_USE,
+        access: |catalog_validation|::ACCESS_USE,
         class: 1u8,
         has_fixed_view: true,
         fixed_view: 0u16,
@@ -280,30 +289,30 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
         tied_to: 0u16,
         early_clobber: false
     };
-    bufs.decl.semantic = |cv|::SEM_TAIL_CALL;
-    bufs.decl.barrier = |cv|::BARRIER_CALL;
-    bufs.decl.memory = |ee|::MEM_NONE;
-    bufs.decl.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    bufs.decl.call_kind = |cv|::CALL_INTERNAL_NO_NORMAL_V1;
+    bufs.decl.semantic = |catalog_validation|::SEM_TAIL_CALL;
+    bufs.decl.barrier = |catalog_validation|::BARRIER_CALL;
+    bufs.decl.memory = |encoded_effects|::MEM_NONE;
+    bufs.decl.trap = |encoded_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.call_kind = |catalog_validation|::CALL_INTERNAL_NO_NORMAL_V1;
     bufs.decl.pre_call_stack_alignment = 16u32;
     bufs.decl.alternative_count = 1u64;
-    bufs.decl.alternatives[0u64].key = |cv|::MachineAlternativeKey { family: |cv|::SEM_TAIL_CALL, variant: 0u16 };
-    bufs.decl.alternatives[0u64].size = |cv|::MachineSizeKnowledge {
-        tag: |cv|::SIZE_EXACT_BYTES,
+    bufs.decl.alternatives[0u64].key = |catalog_validation|::MachineAlternativeKey { family: |catalog_validation|::SEM_TAIL_CALL, variant: 0u16 };
+    bufs.decl.alternatives[0u64].size = |catalog_validation|::MachineSizeKnowledge {
+        tag: |catalog_validation|::SIZE_EXACT_BYTES,
         min_bytes: 4u32,
         has_max_bytes: false,
         max_bytes: 0u32
     };
     bufs.decl.alternatives[0u64].encoded.read_count = 1u64;
     bufs.decl.alternatives[0u64].encoded.external_operand_reads[0u64] = 0u16;
-    bufs.decl.alternatives[0u64].encoded.memory.tag = |ee|::MEM_NONE;
-    bufs.decl.alternatives[0u64].encoded.stack.tag = |ee|::STACK_UNCHANGED;
-    bufs.decl.alternatives[0u64].encoded.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    bufs.decl.alternatives[0u64].encoded.control.tag = |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.alternatives[0u64].encoded.memory.tag = |encoded_effects|::MEM_NONE;
+    bufs.decl.alternatives[0u64].encoded.stack.tag = |encoded_effects|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0u64].encoded.trap = |encoded_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.alternatives[0u64].encoded.control.tag = |encoded_effects|::CTRL_DIRECT_RELATIVE_TAIL_CALL;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
 
     bufs.decl.pre_call_stack_alignment = 12u32;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_INVALID_ENCODED_EFFECTS);
 
     // 4. Constraint-key deduplication & semantic expansion (`constraint_keys.rs`).
     let empty_u32: [u32; 0] = [];
@@ -313,7 +322,7 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
     let return_float: [u32; 2] = [51u32, 52u32];
     mutable keys: [u32; 32];
 
-    let r_ord: |cv|::KeyListSliceResult = |cv|::ordinary_call_constraints_slices(
+    let r_ord: |catalog_validation|::KeyListSliceResult = |catalog_validation|::ordinary_call_constraints_slices(
         @call_unit[..],
         @call_unit_mixed[..],
         @call_scalar[..],
@@ -322,8 +331,8 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
     );
     require_true(!r_ord.overflowed && r_ord.count == 3u64 && keys[0u64] == 10u32 && keys[1u64] == 11u32 && keys[2u64] == 20u32);
 
-    let r_decl: |cv|::KeyListSliceResult = |cv|::declaration_keys_for_semantic_slices(
-        |cv|::SEM_RETURN_SCALAR,
+    let r_decl: |catalog_validation|::KeyListSliceResult = |catalog_validation|::declaration_keys_for_semantic_slices(
+        |catalog_validation|::SEM_RETURN_SCALAR,
         50u32,
         @return_float[..],
         @empty_u32[..],
@@ -337,9 +346,16 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
     );
     require_true(!r_decl.overflowed && r_decl.count == 3u64 && keys[0u64] == 50u32 && keys[1u64] == 51u32 && keys[2u64] == 52u32);
 
-    let r_alias0: |cv|::KeyListSliceResult = |cv|::push_dedup_alias_key_slice(@mutable keys[..], 0u64, true, 77u32, true, 77u32);
+    let r_alias0: |catalog_validation|::KeyListSliceResult = |catalog_validation|::push_dedup_alias_key_slice(@mutable keys[..], 0u64, true, 77u32, true, 77u32);
     require_true(!r_alias0.overflowed && r_alias0.count == 1u64);
-    let r_alias1: |cv|::KeyListSliceResult = |cv|::push_dedup_alias_key_slice(@mutable keys[..], r_alias0.count, true, 88u32, true, 89u32);
+    let r_alias1: |catalog_validation|::KeyListSliceResult = |catalog_validation|::push_dedup_alias_key_slice(
+        @mutable keys[..],
+        r_alias0.count,
+        true,
+        88u32,
+        true,
+        89u32
+    );
     require_true(!r_alias1.overflowed && r_alias1.count == 3u64 && keys[0u64] == 77u32 && keys[1u64] == 88u32 && keys[2u64] == 89u32);
 }
 
@@ -351,18 +367,18 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
 {
     reset_cv_bufs(bufs);
     // 1. validate_applicability_slice over 48 operands (> CAT_MAX_OPERANDS = 16).
-    mutable operands: [|cv|::RegisterOperandConstraint; 48];
+    mutable operands: [|catalog_validation|::RegisterOperandConstraint; 48];
     fill_operands(@mutable operands[..], 0u64);
-    let app_ok: |cv|::MachineAlternativeApplicability = |cv|::MachineAlternativeApplicability {
-        tag: |cv|::APP_RESULT_ALIASES_OPERAND,
+    let app_ok: |catalog_validation|::MachineAlternativeApplicability = |catalog_validation|::MachineAlternativeApplicability {
+        tag: |catalog_validation|::APP_RESULT_ALIASES_OPERAND,
         op0: 47u16,
         op1: 46u16,
         op2: 0u16,
         opt_phase: 0u8
     };
-    require_true(|eff_ep|::eff_validate_applicability_slice(@operands[..], app_ok));
+    require_true(|effects|::eff_validate_applicability_slice(@operands[..], app_ok));
     operands[47u64].class = 2u8;
-    require_true(!|eff_ep|::eff_validate_applicability_slice(@operands[..], app_ok));
+    require_true(!|effects|::eff_validate_applicability_slice(@operands[..], app_ok));
 
     // 2. ordinary_call_constraints_slices over 48 unique keys (> 8 per group and > CAT_MAX_KEYS = 32).
     mutable cu: [u32; 16];
@@ -376,11 +392,23 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
     fill_u32_seq(@mutable ca[..], 300u32, 0u64);
 
     mutable small_keys: [u32; 32];
-    let res_small: |cv|::KeyListSliceResult = |eff_ep|::eff_ordinary_call_constraints_slices(@cu[..], @cum[..], @cs[..], @ca[..], @mutable small_keys[..]);
+    let res_small: |catalog_validation|::KeyListSliceResult = |effects|::eff_ordinary_call_constraints_slices(
+        @cu[..],
+        @cum[..],
+        @cs[..],
+        @ca[..],
+        @mutable small_keys[..]
+    );
     require_true(res_small.overflowed && res_small.count == 32u64);
 
     mutable wide_keys: [u32; 64];
-    let res_wide: |cv|::KeyListSliceResult = |eff_ep|::eff_ordinary_call_constraints_slices(@cu[..], @cum[..], @cs[..], @ca[..], @mutable wide_keys[..]);
+    let res_wide: |catalog_validation|::KeyListSliceResult = |effects|::eff_ordinary_call_constraints_slices(
+        @cu[..],
+        @cum[..],
+        @cs[..],
+        @ca[..],
+        @mutable wide_keys[..]
+    );
     require_true(!res_wide.overflowed && res_wide.count == 56u64);
     require_true(wide_keys[0u64] == 100u32 && wide_keys[16u64] == 116u32 && wide_keys[24u64] == 200u32 && wide_keys[55u64] == 315u32);
 
@@ -388,8 +416,8 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
     mutable ret_float: [u32; 40];
     fill_u32_seq(@mutable ret_float[..], 500u32, 0u64);
     let empty_u32: [u32; 0] = [];
-    let res_decl_small: |cv|::KeyListSliceResult = |eff_ep|::eff_declaration_keys_for_semantic_slices(
-        |cv|::SEM_RETURN_SCALAR,
+    let small_declaration_key_result: |catalog_validation|::KeyListSliceResult = |effects|::eff_declaration_keys_for_semantic_slices(
+        |catalog_validation|::SEM_RETURN_SCALAR,
         499u32,
         @ret_float[..],
         @empty_u32[..],
@@ -401,10 +429,10 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
         @empty_u32[..],
         @mutable small_keys[..]
     );
-    require_true(res_decl_small.overflowed && res_decl_small.count == 32u64);
+    require_true(small_declaration_key_result.overflowed && small_declaration_key_result.count == 32u64);
 
-    let res_decl_ok: |cv|::KeyListSliceResult = |eff_ep|::eff_declaration_keys_for_semantic_slices(
-        |cv|::SEM_RETURN_SCALAR,
+    let full_declaration_key_result: |catalog_validation|::KeyListSliceResult = |effects|::eff_declaration_keys_for_semantic_slices(
+        |catalog_validation|::SEM_RETURN_SCALAR,
         499u32,
         @ret_float[..],
         @empty_u32[..],
@@ -416,17 +444,31 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
         @empty_u32[..],
         @mutable wide_keys[..]
     );
-    require_true(!res_decl_ok.overflowed && res_decl_ok.count == 41u64);
+    require_true(!full_declaration_key_result.overflowed && full_declaration_key_result.count == 41u64);
     require_true(wide_keys[0u64] == 499u32 && wide_keys[1u64] == 500u32 && wide_keys[40u64] == 539u32);
 
     // 4. push_dedup_alias_key_slice above cap and overflow check.
-    let res_alias: |cv|::KeyListSliceResult = |eff_ep|::eff_push_dedup_alias_key_slice(@mutable wide_keys[..], 41u64, true, 700u32, true, 701u32);
+    let res_alias: |catalog_validation|::KeyListSliceResult = |effects|::eff_push_dedup_alias_key_slice(
+        @mutable wide_keys[..],
+        41u64,
+        true,
+        700u32,
+        true,
+        701u32
+    );
     require_true(!res_alias.overflowed && res_alias.count == 43u64 && wide_keys[41u64] == 700u32 && wide_keys[42u64] == 701u32);
-    let res_alias_ov: |cv|::KeyListSliceResult = |eff_ep|::eff_push_dedup_alias_key_slice(@mutable small_keys[..], 32u64, true, 700u32, false, 0u32);
+    let res_alias_ov: |catalog_validation|::KeyListSliceResult = |effects|::eff_push_dedup_alias_key_slice(
+        @mutable small_keys[..],
+        32u64,
+        true,
+        700u32,
+        false,
+        0u32
+    );
     require_true(res_alias_ov.overflowed && res_alias_ov.count == 32u64);
 
     machine fill_operands(
-        ops: @mutable [|cv|::RegisterOperandConstraint],
+        ops: @mutable [|catalog_validation|::RegisterOperandConstraint],
         index: u64
     )
         requires index <= ops.length && ops.length <= 1024u64
@@ -434,11 +476,11 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
     {
         match index < ops.length {
             true -> {
-                ops[index] = |cv|::RegisterOperandConstraint {
+                ops[index] = |catalog_validation|::RegisterOperandConstraint {
                     operand: index as u16,
                     access: match index == 47u64 {
-                        true -> |cv|::ACCESS_DEF,
-                        false -> |cv|::ACCESS_USE
+                        true -> |catalog_validation|::ACCESS_DEF,
+                        false -> |catalog_validation|::ACCESS_USE
                     },
                     class: 1u8,
                     has_fixed_view: false,
@@ -479,18 +521,33 @@ public machine test_indexed_load_effects(
 {
     reset_cv_bufs(bufs);
     bufs.constraint.operand_count = 3;
-    bufs.constraint.operands[0] = |cv|::RegisterOperandConstraint { operand: 0, access: |cv|::ACCESS_USE, class: 1, .. };
-    bufs.constraint.operands[1] = |cv|::RegisterOperandConstraint { operand: 1, access: |cv|::ACCESS_USE, class: 1, .. };
-    bufs.constraint.operands[2] = |cv|::RegisterOperandConstraint { operand: 2, access: |cv|::ACCESS_DEF, class: 1, .. };
-    bufs.decl.barrier = |cv|::BARRIER_NONE;
-    bufs.decl.memory = |ee|::MEM_READ_POINTER;
-    bufs.decl.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    bufs.decl.cleanup = |cv|::CLEANUP_NONE_V1;
-    bufs.decl.call_kind = |cv|::CALL_NONE_V1;
+    bufs.constraint.operands[0] = |catalog_validation|::RegisterOperandConstraint {
+        operand: 0,
+        access: |catalog_validation|::ACCESS_USE,
+        class: 1,
+        ..
+    };
+    bufs.constraint.operands[1] = |catalog_validation|::RegisterOperandConstraint {
+        operand: 1,
+        access: |catalog_validation|::ACCESS_USE,
+        class: 1,
+        ..
+    };
+    bufs.constraint.operands[2] = |catalog_validation|::RegisterOperandConstraint {
+        operand: 2,
+        access: |catalog_validation|::ACCESS_DEF,
+        class: 1,
+        ..
+    };
+    bufs.decl.barrier = |catalog_validation|::BARRIER_NONE;
+    bufs.decl.memory = |encoded_effects|::MEM_READ_POINTER;
+    bufs.decl.trap = |encoded_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.cleanup = |catalog_validation|::CLEANUP_NONE_V1;
+    bufs.decl.call_kind = |catalog_validation|::CALL_NONE_V1;
     bufs.decl.alternative_count = 1;
-    bufs.decl.alternatives[0].applicability.tag = |cv|::APP_ALWAYS;
-    bufs.decl.alternatives[0].size = |cv|::MachineSizeKnowledge {
-        tag: |cv|::SIZE_ENCODER_RESOLVED,
+    bufs.decl.alternatives[0].applicability.tag = |catalog_validation|::APP_ALWAYS;
+    bufs.decl.alternatives[0].size = |catalog_validation|::MachineSizeKnowledge {
+        tag: |catalog_validation|::SIZE_ENCODER_RESOLVED,
         min_bytes: 4,
         has_max_bytes: true,
         max_bytes: 6
@@ -500,25 +557,25 @@ public machine test_indexed_load_effects(
     bufs.decl.alternatives[0].encoded.external_operand_reads[1] = 1;
     bufs.decl.alternatives[0].encoded.write_count = 1;
     bufs.decl.alternatives[0].encoded.external_operand_writes[0] = 2;
-    bufs.decl.alternatives[0].encoded.memory = |ee|::EncodedMemoryEffect {
-        tag: |ee|::MEM_READ_INDEXED_POINTER,
+    bufs.decl.alternatives[0].encoded.memory = |encoded_effects|::EncodedMemoryEffect {
+        tag: |encoded_effects|::MEM_READ_INDEXED_POINTER,
         u16_0: 0,
         u16_1: 1,
         u16_2: 2,
         ..
     };
-    bufs.decl.alternatives[0].encoded.stack.tag = |ee|::STACK_UNCHANGED;
-    bufs.decl.alternatives[0].encoded.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
-    bufs.decl.alternatives[0].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
-    bufs.decl.semantic = |cv|::SEM_LOAD16_INDEXED;
+    bufs.decl.alternatives[0].encoded.stack.tag = |encoded_effects|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0].encoded.trap = |encoded_effects|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.alternatives[0].encoded.control.tag = |encoded_effects|::CTRL_FALL_THROUGH;
+    bufs.decl.semantic = |catalog_validation|::SEM_LOAD16_INDEXED;
     bufs.decl.alternatives[0].key.family = bufs.decl.semantic;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
-    bufs.decl.semantic = |cv|::SEM_LOAD_INDEXED16;
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
+    bufs.decl.semantic = |catalog_validation|::SEM_LOAD_INDEXED16;
     bufs.decl.alternatives[0].key.family = bufs.decl.semantic;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_OK);
     bufs.decl.alternatives[0].encoded.memory.u16_2 = 4;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_INVALID_ENCODED_EFFECTS);
     bufs.decl.alternatives[0].encoded.memory.u16_2 = 2;
     bufs.decl.alternatives[0].encoded.memory.u16_1 = 0;
-    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
+    require_true(|catalog_validation|::validate_declaration(|catalog_validation|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |catalog_validation|::CAT_ERR_INVALID_ENCODED_EFFECTS);
 }

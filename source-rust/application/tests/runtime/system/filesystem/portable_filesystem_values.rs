@@ -168,7 +168,7 @@ fn windows_symbolic_links_keep_explicit_kind_for_absent_targets() {
         "source-rust/application/tests/fixtures/filesystem/run/windows_symbolic_link/build.omg",
     );
     for target in ["windows_x86_64", "windows_arm64"] {
-        let out = project.0.path().join(target);
+        let output_directory = project.0.path().join(target);
         let built = Command::new(env!("CARGO_BIN_EXE_omega"))
             .current_dir(project.0.path())
             .env(
@@ -176,7 +176,7 @@ fn windows_symbolic_links_keep_explicit_kind_for_absent_targets() {
                 support::repository_root().join("source/library"),
             )
             .args(["build", "--target", target, "--build-dir"])
-            .arg(out)
+            .arg(output_directory)
             .arg(&fixture)
             .stdin(Stdio::null())
             .output()
@@ -247,19 +247,20 @@ fn raw_windows_filesystem_methods_publish_the_shared_path_domain() {
 fn windows_adapter_values_preserve_counts_timestamps_and_whole_names() {
     let project = Project::new("values");
     let library = support::repository_root().join("source/library/system");
-    let main = include_str!("../../../fixtures/filesystem/run/windows_adapter_values/main.omg");
-    project.write("main.omg", main);
+    let main_source =
+        include_str!("../../../fixtures/filesystem/run/windows_adapter_values/main.omg");
+    project.write("main.omg", main_source);
     stage_adapter_operations(&project, &library);
     project.write("build.omg", &build());
     check_program(&project, "build.omg", None);
 
     // Only the requested offset changes: the same reader must refuse offset 1021.
-    let invalid = main.replacen(
+    let invalid = main_source.replacen(
         "windows_directory_u32(@page, 1020)",
         "windows_directory_u32(@page, 1021)",
         1,
     );
-    assert_ne!(invalid, main);
+    assert_ne!(invalid, main_source);
     project.write("main.omg", &invalid);
     let output = project.observe(&["--check"], "build.omg");
     let text = report(&output);

@@ -56,11 +56,11 @@ public machine can_fall_through_directly(
     let outcome: bool8 = match target_block_index == entry_block_index {
         true -> false,
         false -> {
-            let target_pos: u64 = target_block_index as u64;
-            match target_pos < fallthrough_claimed.length {
+            let target_position: u64 = target_block_index as u64;
+            match target_position < fallthrough_claimed.length {
                 false -> false,
                 true -> {
-                    let already_claimed: bool8 = fallthrough_claimed[target_pos];
+                    let already_claimed: bool8 = fallthrough_claimed[target_position];
                     match already_claimed || target_block_index == source_block_index {
                         true -> false,
                         false -> walk_chain(fallthrough_next, source_block_index, target_block_index, fallthrough_next.length)
@@ -82,11 +82,11 @@ public machine can_fall_through_directly(
         let outcome: bool8 = match remaining_steps > 0u64 {
             false -> false,
             true -> {
-                let current_pos: u64 = current_block as u64;
-                match current_pos < fallthrough_next.length {
+                let current_position: u64 = current_block as u64;
+                match current_position < fallthrough_next.length {
                     false -> false,
                     true -> {
-                        let next_block: u32 = fallthrough_next[current_pos];
+                        let next_block: u32 = fallthrough_next[current_position];
                         match next_block == NONE_BLOCK {
                             true -> true,
                             false ->
@@ -125,11 +125,11 @@ public machine dominates_in_idom_tree(
     dominator_block: u32,
     target_block: u32
 ) -> bool8 {
-    let target_pos: u64 = target_block as u64;
-    let outcome: bool8 = match target_pos < idom.length {
+    let target_position: u64 = target_block as u64;
+    let outcome: bool8 = match target_position < idom.length {
         false -> false,
         true -> {
-            let target_idom: u32 = idom[target_pos];
+            let target_idom: u32 = idom[target_position];
             match target_idom == NONE_BLOCK {
                 true -> false,
                 false -> walk_idom(idom, dominator_block, target_block, idom.length)
@@ -152,11 +152,11 @@ public machine dominates_in_idom_tree(
                 match remaining_steps > 0u64 {
                     false -> false,
                     true -> {
-                        let current_pos: u64 = current_block as u64;
-                        match current_pos < idom.length {
+                        let current_position: u64 = current_block as u64;
+                        match current_position < idom.length {
                             false -> false,
                             true -> {
-                                let parent_block: u32 = idom[current_pos];
+                                let parent_block: u32 = idom[current_position];
                                 match parent_block == current_block || parent_block == NONE_BLOCK {
                                     true -> false,
                                     false -> walk_idom(idom, dominator_block, parent_block, remaining_steps - 1u64)
@@ -219,10 +219,10 @@ public machine decide_branch_inversion(
         heat_table: @[u32],
         block_index: u32
     ) -> u32 {
-        let block_pos: u64 = block_index as u64;
-        transition block_pos < heat_table.length {
+        let block_position: u64 = block_index as u64;
+        transition block_position < heat_table.length {
             false -> 1u32,
-            true -> heat_table[block_pos]
+            true -> heat_table[block_position]
         }
     }
 }
@@ -310,7 +310,7 @@ public machine compute_block_heat(
         exits: @mutable [bool8],
         visited: @mutable [bool8],
         rpo_num: @mutable [u32],
-        idom_out: @mutable [u32],
+        idom_output: @mutable [u32],
         loop_depth: @mutable [u32],
         seen_stamp: @mutable [u32],
         block_index: u64
@@ -321,7 +321,7 @@ public machine compute_block_heat(
         blocks.length
         requires rpo_num.length ==
         blocks.length
-        requires idom_out.length ==
+        requires idom_output.length ==
         blocks.length
         requires loop_depth.length ==
         blocks.length
@@ -339,10 +339,10 @@ public machine compute_block_heat(
                 exits[block_index] = info.successor_count == 0u32;
                 visited[block_index] = false;
                 rpo_num[block_index] = NONE_BLOCK;
-                idom_out[block_index] = NONE_BLOCK;
+                idom_output[block_index] = NONE_BLOCK;
                 loop_depth[block_index] = 0u32;
                 seen_stamp[block_index] = 0u32;
-                init_arrays(blocks, exits, visited, rpo_num, idom_out, loop_depth, seen_stamp, block_index + 1u64)
+                init_arrays(blocks, exits, visited, rpo_num, idom_output, loop_depth, seen_stamp, block_index + 1u64)
             }
         };
     }
@@ -397,16 +397,16 @@ public machine compute_block_heat(
             false -> wl_tail,
             true -> {
                 let pred_id: u32 = pred_pool[pool_index];
-                let pred_pos: u64 = pred_id as u64;
-                match pred_pos < blocks.length {
+                let pred_position: u64 = pred_id as u64;
+                match pred_position < blocks.length {
                     false -> enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, pool_index + 1u64, pool_end, wl_tail),
                     true -> {
-                        let already_exit: bool8 = exits[pred_pos];
-                        let info: CfgBlockInfo = blocks[pred_pos];
+                        let already_exit: bool8 = exits[pred_position];
+                        let info: CfgBlockInfo = blocks[pred_position];
                         match !already_exit && info.is_unconditional_jump && info.jump_target == target_id && wl_tail < worklist.length {
                             false -> enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, pool_index + 1u64, pool_end, wl_tail),
                             true -> {
-                                exits[pred_pos] = true;
+                                exits[pred_position] = true;
                                 worklist[wl_tail] = pred_id;
                                 enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, pool_index + 1u64, pool_end, wl_tail + 1u64)
                             }
@@ -437,16 +437,17 @@ public machine compute_block_heat(
             false -> {},
             true -> {
                 let target_id: u32 = worklist[q_head];
-                let target_pos: u64 = target_id as u64;
-                let next_tail: u64 = match target_pos < blocks.length {
+                let target_position: u64 = target_id as u64;
+                let next_tail: u64 = match target_position < blocks.length {
                     false -> q_tail,
                     true -> {
-                        let info: CfgBlockInfo = blocks[target_pos];
-                        let start_pos: u64 = info.pred_start as u64;
-                        let count_len: u64 = info.pred_count as u64;
-                        match start_pos <= pred_pool.length && count_len <= pred_pool.length - start_pos {
+                        let info: CfgBlockInfo = blocks[target_position];
+                        let start_position: u64 = info.pred_start as u64;
+                        let count_length: u64 = info.pred_count as u64;
+                        match start_position <= pred_pool.length && count_length <= pred_pool.length - start_position {
                             false -> q_tail,
-                            true -> enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, start_pos, start_pos + count_len, q_tail)
+                            true ->
+                                enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, start_position, start_position + count_length, q_tail)
                         }
                     }
                 };
@@ -477,41 +478,51 @@ public machine compute_block_heat(
         visited: @[bool8],
         dfs_node_stack: @mutable [u32],
         dfs_expanded_stack: @mutable [bool8],
-        start_pos: u64,
+        start_position: u64,
         cursor_end: u64,
-        stack_len: u64
+        stack_length: u64
     ) -> u64
-        requires start_pos <= cursor_end && cursor_end <= succ_pool.length
+        requires start_position <= cursor_end && cursor_end <= succ_pool.length
         requires dfs_expanded_stack.length == dfs_node_stack.length
-        requires stack_len <= dfs_node_stack.length
-        terminates by cursor_end - start_pos
+        requires stack_length <= dfs_node_stack.length
+        terminates by cursor_end - start_position
     {
-        let outcome: u64 = match cursor_end > start_pos {
-            false -> stack_len,
+        let outcome: u64 = match cursor_end > start_position {
+            false -> stack_length,
             true -> {
-                let elem_index: u64 = cursor_end - 1u64;
-                let target_id: u32 = succ_pool[elem_index];
-                let target_pos: u64 = target_id as u64;
-                match target_pos < visited.length {
-                    false -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
+                let element_index: u64 = cursor_end - 1u64;
+                let target_id: u32 = succ_pool[element_index];
+                let target_position: u64 = target_id as u64;
+                match target_position < visited.length {
+                    false -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_position, element_index, stack_length),
                     true -> {
-                        let seen: bool8 = visited[target_pos];
+                        let seen: bool8 = visited[target_position];
                         match seen {
-                            true -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
+                            true ->
+                                push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_position, element_index, stack_length),
                             false -> {
-                                match stack_len < dfs_node_stack.length {
-                                    false -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
-                                    true -> {
-                                        dfs_node_stack[stack_len] = target_id;
-                                        dfs_expanded_stack[stack_len] = false;
+                                match stack_length < dfs_node_stack.length {
+                                    false ->
                                         push_unvisited_succs_rev(
                                             succ_pool,
                                             visited,
                                             dfs_node_stack,
                                             dfs_expanded_stack,
-                                            start_pos,
-                                            elem_index,
-                                            stack_len + 1u64
+                                            start_position,
+                                            element_index,
+                                            stack_length
+                                        ),
+                                    true -> {
+                                        dfs_node_stack[stack_length] = target_id;
+                                        dfs_expanded_stack[stack_length] = false;
+                                        push_unvisited_succs_rev(
+                                            succ_pool,
+                                            visited,
+                                            dfs_node_stack,
+                                            dfs_expanded_stack,
+                                            start_position,
+                                            element_index,
+                                            stack_length + 1u64
                                         )
                                     }
                                 }
@@ -531,8 +542,8 @@ public machine compute_block_heat(
         dfs_node_stack: @mutable [u32],
         dfs_expanded_stack: @mutable [bool8],
         rpo_order: @mutable [u32],
-        stack_len: u64,
-        rpo_len: u64,
+        stack_length: u64,
+        rpo_length: u64,
         remaining_steps: u64
     ) -> u64
         requires visited.length ==
@@ -540,25 +551,25 @@ public machine compute_block_heat(
         requires rpo_order.length ==
         blocks.length
         requires dfs_expanded_stack.length == dfs_node_stack.length
-        requires stack_len <= dfs_node_stack.length
-        requires rpo_len <= rpo_order.length
+        requires stack_length <= dfs_node_stack.length
+        requires rpo_length <= rpo_order.length
         terminates by remaining_steps
     {
         let outcome: u64 = match remaining_steps > 0u64 {
-            false -> rpo_len,
+            false -> rpo_length,
             true -> {
-                match stack_len > 0u64 {
-                    false -> rpo_len,
+                match stack_length > 0u64 {
+                    false -> rpo_length,
                     true -> {
-                        let top_idx: u64 = stack_len - 1u64;
-                        let node_id: u32 = dfs_node_stack[top_idx];
-                        let is_expanded: bool8 = dfs_expanded_stack[top_idx];
+                        let top_index: u64 = stack_length - 1u64;
+                        let node_id: u32 = dfs_node_stack[top_index];
+                        let is_expanded: bool8 = dfs_expanded_stack[top_index];
                         match is_expanded {
                             true -> {
-                                match rpo_len < rpo_order.length {
-                                    false -> rpo_len,
+                                match rpo_length < rpo_order.length {
+                                    false -> rpo_length,
                                     true -> {
-                                        rpo_order[rpo_len] = node_id;
+                                        rpo_order[rpo_length] = node_id;
                                         run_rpo_dfs(
                                             blocks,
                                             succ_pool,
@@ -566,16 +577,16 @@ public machine compute_block_heat(
                                             dfs_node_stack,
                                             dfs_expanded_stack,
                                             rpo_order,
-                                            top_idx,
-                                            rpo_len + 1u64,
+                                            top_index,
+                                            rpo_length + 1u64,
                                             remaining_steps - 1u64
                                         )
                                     }
                                 }
                             },
                             false -> {
-                                let node_pos: u64 = node_id as u64;
-                                match node_pos < blocks.length {
+                                let node_position: u64 = node_id as u64;
+                                match node_position < blocks.length {
                                     false ->
                                         run_rpo_dfs(
                                             blocks,
@@ -584,12 +595,12 @@ public machine compute_block_heat(
                                             dfs_node_stack,
                                             dfs_expanded_stack,
                                             rpo_order,
-                                            top_idx,
-                                            rpo_len,
+                                            top_index,
+                                            rpo_length,
                                             remaining_steps - 1u64
                                         ),
                                     true -> {
-                                        let already_seen: bool8 = visited[node_pos];
+                                        let already_seen: bool8 = visited[node_position];
                                         match already_seen {
                                             true ->
                                                 run_rpo_dfs(
@@ -599,18 +610,18 @@ public machine compute_block_heat(
                                                     dfs_node_stack,
                                                     dfs_expanded_stack,
                                                     rpo_order,
-                                                    top_idx,
-                                                    rpo_len,
+                                                    top_index,
+                                                    rpo_length,
                                                     remaining_steps - 1u64
                                                 ),
                                             false -> {
-                                                visited[node_pos] = true;
-                                                dfs_node_stack[top_idx] = node_id;
-                                                dfs_expanded_stack[top_idx] = true;
-                                                let info: CfgBlockInfo = blocks[node_pos];
-                                                let start_pos: u64 = info.successor_start as u64;
-                                                let count_len: u64 = info.successor_count as u64;
-                                                match start_pos <= succ_pool.length {
+                                                visited[node_position] = true;
+                                                dfs_node_stack[top_index] = node_id;
+                                                dfs_expanded_stack[top_index] = true;
+                                                let info: CfgBlockInfo = blocks[node_position];
+                                                let start_position: u64 = info.successor_start as u64;
+                                                let count_length: u64 = info.successor_count as u64;
+                                                match start_position <= succ_pool.length {
                                                     false ->
                                                         run_rpo_dfs(
                                                             blocks,
@@ -619,12 +630,12 @@ public machine compute_block_heat(
                                                             dfs_node_stack,
                                                             dfs_expanded_stack,
                                                             rpo_order,
-                                                            stack_len,
-                                                            rpo_len,
+                                                            stack_length,
+                                                            rpo_length,
                                                             remaining_steps - 1u64
                                                         ),
                                                     true -> {
-                                                        match count_len <= succ_pool.length - start_pos {
+                                                        match count_length <= succ_pool.length - start_position {
                                                             false ->
                                                                 run_rpo_dfs(
                                                                     blocks,
@@ -633,22 +644,22 @@ public machine compute_block_heat(
                                                                     dfs_node_stack,
                                                                     dfs_expanded_stack,
                                                                     rpo_order,
-                                                                    stack_len,
-                                                                    rpo_len,
+                                                                    stack_length,
+                                                                    rpo_length,
                                                                     remaining_steps - 1u64
                                                                 ),
                                                             true -> {
-                                                                let next_stack_len: u64 = push_unvisited_succs_rev(
+                                                                let next_stack_length: u64 = push_unvisited_succs_rev(
                                                                     succ_pool,
                                                                     @visited[..],
                                                                     dfs_node_stack,
                                                                     dfs_expanded_stack,
-                                                                    start_pos,
-                                                                    start_pos + count_len,
-                                                                    stack_len
+                                                                    start_position,
+                                                                    start_position + count_length,
+                                                                    stack_length
                                                                 );
-                                                                match next_stack_len <= dfs_node_stack.length {
-                                                                    false -> rpo_len,
+                                                                match next_stack_length <= dfs_node_stack.length {
+                                                                    false -> rpo_length,
                                                                     true ->
                                                                         run_rpo_dfs(
                                                                             blocks,
@@ -657,8 +668,8 @@ public machine compute_block_heat(
                                                                             dfs_node_stack,
                                                                             dfs_expanded_stack,
                                                                             rpo_order,
-                                                                            next_stack_len,
-                                                                            rpo_len,
+                                                                            next_stack_length,
+                                                                            rpo_length,
                                                                             remaining_steps - 1u64
                                                                         )
                                                                 }
@@ -683,7 +694,7 @@ public machine compute_block_heat(
         blocks: @[CfgBlockInfo],
         succ_pool: @[u32],
         entry_block_index: u32,
-        entry_pos: u64,
+        entry_position: u64,
         visited: @mutable [bool8],
         dfs_node_stack: @mutable [u32],
         dfs_expanded_stack: @mutable [bool8],
@@ -700,7 +711,7 @@ public machine compute_block_heat(
         blocks.length * 4u64
         requires dfs_expanded_stack.length == dfs_node_stack.length
     {
-        let outcome: u64 = match entry_pos < blocks.length {
+        let outcome: u64 = match entry_position < blocks.length {
             false -> 0u64,
             true -> {
                 dfs_node_stack[0u64] = entry_block_index;
@@ -725,9 +736,9 @@ public machine compute_block_heat(
             false -> {},
             true -> {
                 let right_index: u64 = right_end - 1u64;
-                let left_val: u32 = rpo_order[left_index];
+                let left_value: u32 = rpo_order[left_index];
                 rpo_order[left_index] = rpo_order[right_index];
-                rpo_order[right_index] = left_val;
+                rpo_order[right_index] = left_value;
                 reverse_rpo(rpo_order, left_index + 1u64, right_index)
             }
         };
@@ -737,21 +748,21 @@ public machine compute_block_heat(
         rpo_order: @[u32],
         rpo_num: @mutable [u32],
         rpo_index: u64,
-        rpo_len: u64
+        rpo_length: u64
     )
         requires rpo_order.length <= CFG_INDEX_EXTENT
-        requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index
+        requires rpo_index <= rpo_length && rpo_length <= rpo_order.length
+        terminates by rpo_length - rpo_index
     {
-        match rpo_index < rpo_len {
+        match rpo_index < rpo_length {
             false -> {},
             true -> {
-                let node_pos: u64 = rpo_order[rpo_index] as u64;
-                match node_pos < rpo_num.length {
-                    false -> assign_rpo_nums(rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                let node_position: u64 = rpo_order[rpo_index] as u64;
+                match node_position < rpo_num.length {
+                    false -> assign_rpo_nums(rpo_order, rpo_num, rpo_index + 1u64, rpo_length),
                     true -> {
-                        rpo_num[node_pos] = rpo_index as u32;
-                        assign_rpo_nums(rpo_order, rpo_num, rpo_index + 1u64, rpo_len)
+                        rpo_num[node_position] = rpo_index as u32;
+                        assign_rpo_nums(rpo_order, rpo_num, rpo_index + 1u64, rpo_length)
                     }
                 }
             }
@@ -815,11 +826,11 @@ public machine compute_block_heat(
             false -> acc_idom,
             true -> {
                 let pred_id: u32 = pred_pool[pool_index];
-                let pred_pos: u64 = pred_id as u64;
-                match pred_pos < idom.length {
+                let pred_position: u64 = pred_id as u64;
+                match pred_position < idom.length {
                     false -> eval_preds_idom(pred_pool, rpo_num, idom, pool_index + 1u64, pool_end, acc_idom),
                     true -> {
-                        let pred_idom: u32 = idom[pred_pos];
+                        let pred_idom: u32 = idom[pred_position];
                         match pred_idom == NONE_BLOCK {
                             true -> eval_preds_idom(pred_pool, rpo_num, idom, pool_index + 1u64, pool_end, acc_idom),
                             false -> {
@@ -842,44 +853,51 @@ public machine compute_block_heat(
         pred_pool: @[u32],
         rpo_order: @[u32],
         rpo_num: @[u32],
-        idom_out: @mutable [u32],
+        idom_output: @mutable [u32],
         rpo_index: u64,
-        rpo_len: u64,
+        rpo_length: u64,
         any_changed: bool8
     ) -> bool8
         requires
         blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
-        requires idom_out.length ==
+        requires idom_output.length ==
         blocks.length
-        requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index
+        requires rpo_index <= rpo_length && rpo_length <= rpo_order.length
+        terminates by rpo_length - rpo_index
     {
-        let outcome: bool8 = match rpo_index < rpo_len {
+        let outcome: bool8 = match rpo_index < rpo_length {
             false -> any_changed,
             true -> {
-                let node_pos: u64 = rpo_order[rpo_index] as u64;
-                match node_pos < blocks.length {
-                    false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed),
+                let node_position: u64 = rpo_order[rpo_index] as u64;
+                match node_position < blocks.length {
+                    false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_index + 1u64, rpo_length, any_changed),
                     true -> {
-                        let info: CfgBlockInfo = blocks[node_pos];
-                        let start_pos: u64 = info.pred_start as u64;
-                        let count_len: u64 = info.pred_count as u64;
-                        match start_pos <= pred_pool.length {
-                            false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed),
+                        let info: CfgBlockInfo = blocks[node_position];
+                        let start_position: u64 = info.pred_start as u64;
+                        let count_length: u64 = info.pred_count as u64;
+                        match start_position <= pred_pool.length {
+                            false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_index + 1u64, rpo_length, any_changed),
                             true -> {
-                                match count_len <= pred_pool.length - start_pos {
-                                    false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed),
+                                match count_length <= pred_pool.length - start_position {
+                                    false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_index + 1u64, rpo_length, any_changed),
                                     true -> {
-                                        let new_idom: u32 = eval_preds_idom(pred_pool, rpo_num, @idom_out[..], start_pos, start_pos + count_len, NONE_BLOCK);
-                                        let old_idom: u32 = idom_out[node_pos];
+                                        let new_idom: u32 = eval_preds_idom(
+                                            pred_pool,
+                                            rpo_num,
+                                            @idom_output[..],
+                                            start_position,
+                                            start_position + count_length,
+                                            NONE_BLOCK
+                                        );
+                                        let old_idom: u32 = idom_output[node_position];
                                         match new_idom != NONE_BLOCK && new_idom != old_idom {
                                             true -> {
-                                                idom_out[node_pos] = new_idom;
-                                                sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, true)
+                                                idom_output[node_position] = new_idom;
+                                                sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_index + 1u64, rpo_length, true)
                                             },
-                                            false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed)
+                                            false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_index + 1u64, rpo_length, any_changed)
                                         }
                                     }
                                 }
@@ -897,29 +915,29 @@ public machine compute_block_heat(
         pred_pool: @[u32],
         rpo_order: @[u32],
         rpo_num: @[u32],
-        idom_out: @mutable [u32],
-        rpo_len: u64,
+        idom_output: @mutable [u32],
+        rpo_length: u64,
         remaining_rounds: u64
     )
         requires
         blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
-        requires idom_out.length ==
+        requires idom_output.length ==
         blocks.length
-        requires rpo_len <= rpo_order.length
+        requires rpo_length <= rpo_order.length
         terminates by remaining_rounds
     {
         match remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                match rpo_len > 1u64 {
+                match rpo_length > 1u64 {
                     false -> {},
                     true -> {
-                        let changed: bool8 = sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, 1u64, rpo_len, false);
+                        let changed: bool8 = sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_output, 1u64, rpo_length, false);
                         match changed {
                             false -> {},
-                            true -> run_idom_rounds(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_len, remaining_rounds - 1u64)
+                            true -> run_idom_rounds(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_length, remaining_rounds - 1u64)
                         }
                     }
                 }
@@ -931,25 +949,25 @@ public machine compute_block_heat(
         blocks: @[CfgBlockInfo],
         pred_pool: @[u32],
         entry_block_index: u32,
-        entry_pos: u64,
+        entry_position: u64,
         rpo_order: @[u32],
         rpo_num: @[u32],
-        rpo_len: u64,
-        idom_out: @mutable [u32]
+        rpo_length: u64,
+        idom_output: @mutable [u32]
     )
         requires
         blocks.length <= CFG_INDEX_EXTENT
         requires rpo_num.length ==
         blocks.length
-        requires idom_out.length ==
+        requires idom_output.length ==
         blocks.length
-        requires rpo_len <= rpo_order.length
+        requires rpo_length <= rpo_order.length
     {
-        match entry_pos < idom_out.length {
+        match entry_position < idom_output.length {
             false -> {},
             true -> {
-                idom_out[entry_pos] = entry_block_index;
-                run_idom_rounds(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_len, blocks.length + 1u64)
+                idom_output[entry_position] = entry_block_index;
+                run_idom_rounds(blocks, pred_pool, rpo_order, rpo_num, idom_output, rpo_length, blocks.length + 1u64)
             }
         };
     }
@@ -963,29 +981,30 @@ public machine compute_block_heat(
         pool_index: u64,
         pool_end: u64,
         stamp: u32,
-        worklist_len: u64
+        worklist_length: u64
     ) -> u64
         requires loop_depth.length == rpo_num.length
         requires seen_stamp.length == rpo_num.length
         requires loop_worklist.length == rpo_num.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
-        requires worklist_len <= loop_worklist.length
+        requires worklist_length <= loop_worklist.length
         terminates by pool_end - pool_index
     {
         let outcome: u64 = match pool_index < pool_end {
-            false -> worklist_len,
+            false -> worklist_length,
             true -> {
                 let pred_id: u32 = pred_pool[pool_index];
-                let pred_pos: u64 = pred_id as u64;
-                match pred_pos < rpo_num.length {
-                    false -> push_loop_preds(pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, pool_index + 1u64, pool_end, stamp, worklist_len),
+                let pred_position: u64 = pred_id as u64;
+                match pred_position < rpo_num.length {
+                    false -> push_loop_preds(pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, pool_index + 1u64, pool_end, stamp, worklist_length),
                     true -> {
-                        let pred_rpo: u32 = rpo_num[pred_pos];
-                        let pred_seen: u32 = seen_stamp[pred_pos];
+                        let pred_rpo: u32 = rpo_num[pred_position];
+                        let pred_seen: u32 = seen_stamp[pred_position];
                         match pred_rpo == NONE_BLOCK || pred_seen == stamp {
-                            true -> push_loop_preds(pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, pool_index + 1u64, pool_end, stamp, worklist_len),
+                            true ->
+                                push_loop_preds(pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, pool_index + 1u64, pool_end, stamp, worklist_length),
                             false -> {
-                                match worklist_len < loop_worklist.length {
+                                match worklist_length < loop_worklist.length {
                                     false ->
                                         push_loop_preds(
                                             pred_pool,
@@ -996,18 +1015,18 @@ public machine compute_block_heat(
                                             pool_index + 1u64,
                                             pool_end,
                                             stamp,
-                                            worklist_len
+                                            worklist_length
                                         ),
                                     true -> {
-                                        seen_stamp[pred_pos] = stamp;
-                                        let depth: u32 = loop_depth[pred_pos];
+                                        seen_stamp[pred_position] = stamp;
+                                        let depth: u32 = loop_depth[pred_position];
                                         match depth < 4294967295u32 {
                                             true -> {
-                                                loop_depth[pred_pos] = depth + 1u32;
+                                                loop_depth[pred_position] = depth + 1u32;
                                             },
                                             false -> {}
                                         };
-                                        loop_worklist[worklist_len] = pred_id;
+                                        loop_worklist[worklist_length] = pred_id;
                                         push_loop_preds(
                                             pred_pool,
                                             rpo_num,
@@ -1017,7 +1036,7 @@ public machine compute_block_heat(
                                             pool_index + 1u64,
                                             pool_end,
                                             stamp,
-                                            worklist_len + 1u64
+                                            worklist_length + 1u64
                                         )
                                     }
                                 }
@@ -1038,7 +1057,7 @@ public machine compute_block_heat(
         seen_stamp: @mutable [u32],
         loop_worklist: @mutable [u32],
         stamp: u32,
-        worklist_len: u64,
+        worklist_length: u64,
         remaining_steps: u64
     )
         requires rpo_num.length ==
@@ -1049,25 +1068,25 @@ public machine compute_block_heat(
         blocks.length
         requires loop_worklist.length ==
         blocks.length
-        requires worklist_len <= loop_worklist.length
+        requires worklist_length <= loop_worklist.length
         terminates by remaining_steps
     {
         match remaining_steps > 0u64 {
             false -> {},
             true -> {
-                match worklist_len > 0u64 {
+                match worklist_length > 0u64 {
                     false -> {},
                     true -> {
-                        let top_idx: u64 = worklist_len - 1u64;
-                        let node_pos: u64 = loop_worklist[top_idx] as u64;
-                        match node_pos < blocks.length {
+                        let top_index: u64 = worklist_length - 1u64;
+                        let node_position: u64 = loop_worklist[top_index] as u64;
+                        match node_position < blocks.length {
                             false ->
-                                drain_loop_worklist(blocks, pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, stamp, top_idx, remaining_steps - 1u64),
+                                drain_loop_worklist(blocks, pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, stamp, top_index, remaining_steps - 1u64),
                             true -> {
-                                let info: CfgBlockInfo = blocks[node_pos];
-                                let start_pos: u64 = info.pred_start as u64;
-                                let count_len: u64 = info.pred_count as u64;
-                                match start_pos <= pred_pool.length {
+                                let info: CfgBlockInfo = blocks[node_position];
+                                let start_position: u64 = info.pred_start as u64;
+                                let count_length: u64 = info.pred_count as u64;
+                                match start_position <= pred_pool.length {
                                     false ->
                                         drain_loop_worklist(
                                             blocks,
@@ -1077,11 +1096,11 @@ public machine compute_block_heat(
                                             seen_stamp,
                                             loop_worklist,
                                             stamp,
-                                            top_idx,
+                                            top_index,
                                             remaining_steps - 1u64
                                         ),
                                     true -> {
-                                        match count_len <= pred_pool.length - start_pos {
+                                        match count_length <= pred_pool.length - start_position {
                                             false ->
                                                 drain_loop_worklist(
                                                     blocks,
@@ -1091,22 +1110,22 @@ public machine compute_block_heat(
                                                     seen_stamp,
                                                     loop_worklist,
                                                     stamp,
-                                                    top_idx,
+                                                    top_index,
                                                     remaining_steps - 1u64
                                                 ),
                                             true -> {
-                                                let next_len: u64 = push_loop_preds(
+                                                let next_length: u64 = push_loop_preds(
                                                     pred_pool,
                                                     rpo_num,
                                                     loop_depth,
                                                     seen_stamp,
                                                     loop_worklist,
-                                                    start_pos,
-                                                    start_pos + count_len,
+                                                    start_position,
+                                                    start_position + count_length,
                                                     stamp,
-                                                    top_idx
+                                                    top_index
                                                 );
-                                                match next_len <= loop_worklist.length {
+                                                match next_length <= loop_worklist.length {
                                                     false -> {},
                                                     true ->
                                                         drain_loop_worklist(
@@ -1117,7 +1136,7 @@ public machine compute_block_heat(
                                                             seen_stamp,
                                                             loop_worklist,
                                                             stamp,
-                                                            next_len,
+                                                            next_length,
                                                             remaining_steps - 1u64
                                                         )
                                                 }
@@ -1146,7 +1165,7 @@ public machine compute_block_heat(
         loop_depth: @mutable [u32],
         seen_stamp: @mutable [u32],
         loop_worklist: @mutable [u32],
-        worklist_len: u64,
+        worklist_length: u64,
         found_any: bool8
     ) -> u64
         requires
@@ -1162,13 +1181,13 @@ public machine compute_block_heat(
         requires loop_worklist.length ==
         blocks.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
-        requires worklist_len <= loop_worklist.length
+        requires worklist_length <= loop_worklist.length
         terminates by pool_end - pool_index
     {
         let outcome: u64 = match pool_index < pool_end {
             false -> {
                 match found_any {
-                    true -> worklist_len + 1u64,
+                    true -> worklist_length + 1u64,
                     false -> 0u64
                 }
             },
@@ -1190,7 +1209,7 @@ public machine compute_block_heat(
                             loop_depth,
                             seen_stamp,
                             loop_worklist,
-                            worklist_len,
+                            worklist_length,
                             found_any
                         ),
                     true -> {
@@ -1214,19 +1233,19 @@ public machine compute_block_heat(
                                     loop_depth,
                                     seen_stamp,
                                     loop_worklist,
-                                    worklist_len,
+                                    worklist_length,
                                     found_any
                                 ),
                             true -> {
-                                let header_pos: u64 = header_id as u64;
+                                let header_position: u64 = header_id as u64;
                                 let already_marked: bool8 = seen_stamp[u_pos] == stamp;
-                                match !found_any && header_pos < blocks.length {
+                                match !found_any && header_position < blocks.length {
                                     true -> {
-                                        seen_stamp[header_pos] = stamp;
-                                        let h_depth: u32 = loop_depth[header_pos];
+                                        seen_stamp[header_position] = stamp;
+                                        let h_depth: u32 = loop_depth[header_position];
                                         match h_depth < 4294967295u32 {
                                             true -> {
-                                                loop_depth[header_pos] = h_depth + 1u32;
+                                                loop_depth[header_position] = h_depth + 1u32;
                                             },
                                             false -> {}
                                         };
@@ -1249,11 +1268,11 @@ public machine compute_block_heat(
                                             loop_depth,
                                             seen_stamp,
                                             loop_worklist,
-                                            worklist_len,
+                                            worklist_length,
                                             true
                                         ),
                                     true -> {
-                                        match worklist_len < loop_worklist.length {
+                                        match worklist_length < loop_worklist.length {
                                             false ->
                                                 seed_header_latches_from_preds(
                                                     blocks,
@@ -1268,7 +1287,7 @@ public machine compute_block_heat(
                                                     loop_depth,
                                                     seen_stamp,
                                                     loop_worklist,
-                                                    worklist_len,
+                                                    worklist_length,
                                                     true
                                                 ),
                                             true -> {
@@ -1280,7 +1299,7 @@ public machine compute_block_heat(
                                                     },
                                                     false -> {}
                                                 };
-                                                loop_worklist[worklist_len] = u_id;
+                                                loop_worklist[worklist_length] = u_id;
                                                 seed_header_latches_from_preds(
                                                     blocks,
                                                     pred_pool,
@@ -1294,7 +1313,7 @@ public machine compute_block_heat(
                                                     loop_depth,
                                                     seen_stamp,
                                                     loop_worklist,
-                                                    worklist_len + 1u64,
+                                                    worklist_length + 1u64,
                                                     true
                                                 )
                                             }
@@ -1378,7 +1397,7 @@ public machine compute_block_heat(
                                         ),
                                     true -> {
                                         let next_stamp: u32 = current_stamp + 1u32;
-                                        let encoded_len: u64 = seed_header_latches_from_preds(
+                                        let encoded_length: u64 = seed_header_latches_from_preds(
                                             blocks,
                                             pred_pool,
                                             rpo_num,
@@ -1394,10 +1413,10 @@ public machine compute_block_heat(
                                             0u64,
                                             false
                                         );
-                                        match encoded_len > 1u64 {
+                                        match encoded_length > 1u64 {
                                             true -> {
-                                                let wl_len: u64 = encoded_len - 1u64;
-                                                match wl_len <= loop_worklist.length {
+                                                let wl_length: u64 = encoded_length - 1u64;
+                                                match wl_length <= loop_worklist.length {
                                                     true -> {
                                                         drain_loop_worklist(
                                                             blocks,
@@ -1407,7 +1426,7 @@ public machine compute_block_heat(
                                                             seen_stamp,
                                                             loop_worklist,
                                                             next_stamp,
-                                                            wl_len,
+                                                            wl_length,
                                                             blocks.length + 1u64
                                                         );
                                                         accumulate_natural_loops(
@@ -1472,11 +1491,11 @@ public machine compute_block_heat(
         let outcome: bool8 = match pool_index < pool_end {
             false -> false,
             true -> {
-                let target_pos: u64 = succ_pool[pool_index] as u64;
-                match target_pos < rpo_num.length {
+                let target_position: u64 = succ_pool[pool_index] as u64;
+                match target_position < rpo_num.length {
                     false -> block_has_retreating_edge(succ_pool, rpo_num, pool_index + 1u64, pool_end, source_rpo),
                     true -> {
-                        let target_rpo: u32 = rpo_num[target_pos];
+                        let target_rpo: u32 = rpo_num[target_position];
                         match target_rpo != NONE_BLOCK && target_rpo <= source_rpo {
                             true -> true,
                             false -> block_has_retreating_edge(succ_pool, rpo_num, pool_index + 1u64, pool_end, source_rpo)
@@ -1494,33 +1513,33 @@ public machine compute_block_heat(
         rpo_order: @[u32],
         rpo_num: @[u32],
         rpo_index: u64,
-        rpo_len: u64
+        rpo_length: u64
     ) -> bool8
         requires rpo_num.length ==
         blocks.length
-        requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index
+        requires rpo_index <= rpo_length && rpo_length <= rpo_order.length
+        terminates by rpo_length - rpo_index
     {
-        let outcome: bool8 = match rpo_index < rpo_len {
+        let outcome: bool8 = match rpo_index < rpo_length {
             false -> false,
             true -> {
-                let source_pos: u64 = rpo_order[rpo_index] as u64;
-                match source_pos < blocks.length {
-                    false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                let source_position: u64 = rpo_order[rpo_index] as u64;
+                match source_position < blocks.length {
+                    false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_length),
                     true -> {
-                        let info: CfgBlockInfo = blocks[source_pos];
-                        let start_pos: u64 = info.successor_start as u64;
-                        let count_len: u64 = info.successor_count as u64;
-                        let source_rpo: u32 = rpo_num[source_pos];
-                        match start_pos <= succ_pool.length {
-                            false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                        let info: CfgBlockInfo = blocks[source_position];
+                        let start_position: u64 = info.successor_start as u64;
+                        let count_length: u64 = info.successor_count as u64;
+                        let source_rpo: u32 = rpo_num[source_position];
+                        match start_position <= succ_pool.length {
+                            false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_length),
                             true -> {
-                                match count_len <= succ_pool.length - start_pos {
-                                    false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
+                                match count_length <= succ_pool.length - start_position {
+                                    false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_length),
                                     true ->
-                                        match block_has_retreating_edge(succ_pool, rpo_num, start_pos, start_pos + count_len, source_rpo) {
+                                        match block_has_retreating_edge(succ_pool, rpo_num, start_position, start_position + count_length, source_rpo) {
                                             true -> true,
-                                            false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len)
+                                            false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_length)
                                         }
                                 }
                             }
@@ -1535,11 +1554,11 @@ public machine compute_block_heat(
     machine finalize_heat(
         exits: @[bool8],
         loop_depth: @[u32],
-        heat_out: @mutable [u32],
+        heat_output: @mutable [u32],
         block_index: u64
     )
         requires loop_depth.length == exits.length
-        requires heat_out.length == exits.length
+        requires heat_output.length == exits.length
         requires block_index <= exits.length
         terminates by exits.length - block_index
     {
@@ -1548,7 +1567,7 @@ public machine compute_block_heat(
             true -> {
                 let is_exit: bool8 = exits[block_index];
                 let depth: u32 = loop_depth[block_index];
-                heat_out[block_index] = match is_exit {
+                heat_output[block_index] = match is_exit {
                     true -> 0u32,
                     false ->
                         match depth < 4294967295u32 {
@@ -1556,7 +1575,7 @@ public machine compute_block_heat(
                             false -> 4294967295u32
                         }
                 };
-                finalize_heat(exits, loop_depth, heat_out, block_index + 1u64)
+                finalize_heat(exits, loop_depth, heat_output, block_index + 1u64)
             }
         };
     }

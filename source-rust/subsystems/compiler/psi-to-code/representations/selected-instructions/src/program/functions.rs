@@ -193,13 +193,13 @@ impl SelectedFunctions {
         baseline: &Self,
         mut visit: impl FnMut(&SelectedFunction) -> Result<(), E>,
     ) -> Result<(), E> {
-        for (page_idx, page) in self.pages.iter().enumerate() {
-            if let Some(base_page) = baseline.pages.get(page_idx) {
+        for (page_index, page) in self.pages.iter().enumerate() {
+            if let Some(base_page) = baseline.pages.get(page_index) {
                 if Arc::ptr_eq(page, base_page) {
                     continue;
                 }
-                for (entry_idx, entry) in page.entries.iter().enumerate() {
-                    if let Some(base_entry) = base_page.entries.get(entry_idx)
+                for (entry_index, entry) in page.entries.iter().enumerate() {
+                    if let Some(base_entry) = base_page.entries.get(entry_index)
                         && Arc::ptr_eq(entry, base_entry)
                     {
                         continue;

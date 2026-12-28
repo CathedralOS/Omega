@@ -206,9 +206,9 @@ public machine span_decl_table_insert_raw_slices(
                         }
                     },
                     span_decl_key_eq(bucket.key, key) -> {
-                        let prev: u32 = bucket.value;
+                        let previous: u32 = bucket.value;
                         buckets[slot].value = value;
-                        SpanDeclInsertResult { ok: true, had_previous: true, previous_value: prev }
+                        SpanDeclInsertResult { ok: true, had_previous: true, previous_value: previous }
                     },
                     _ -> {
                         let next_slot: u64 = (slot + 1u64) & mask;
@@ -436,9 +436,9 @@ machine fnv1a_mix_u32(
 public machine span_decl_key_hash(
     key: SpanDeclKey
 ) -> u64 {
-    let h0: u64 = fnv1a_mix_u32(FNV1A_64_OFFSET_BASIS, key.span_start);
-    let h1: u64 = fnv1a_mix_u32(h0, key.span_len);
-    fnv1a_mix_u32(h1, key.parent_decl)
+    let fnv1a_mix_u32_result: u64 = fnv1a_mix_u32(FNV1A_64_OFFSET_BASIS, key.span_start);
+    let fnv1a_mix_u32_result_2: u64 = fnv1a_mix_u32(fnv1a_mix_u32_result, key.span_len);
+    fnv1a_mix_u32(fnv1a_mix_u32_result_2, key.parent_decl)
 }
 
 machine empty_bucket(

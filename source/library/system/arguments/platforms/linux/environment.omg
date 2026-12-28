@@ -3,7 +3,7 @@
 use arguments/arguments.omg;
 use arguments/platforms/linux/argument_reader.omg as reader;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 
 data Search {
     matched: u64;
@@ -19,7 +19,7 @@ machine read_variable<const File: |reader|::ArgumentFile>(
 ) -> |arguments|::EnvironmentRead
     reaches |process|::ProcessArguments
 {
-    let is_invalid: bool8 = variable_name.length == 0 || |slice_ops|::find_byte(variable_name, 0u8, 0u64) != variable_name.length || |slice_ops|::find_byte(
+    let is_invalid: bool8 = variable_name.length == 0 || |slice_operations|::find_byte(variable_name, 0u8, 0u64) != variable_name.length || |slice_operations|::find_byte(
         variable_name,
         61u8,
         0u64
@@ -154,7 +154,7 @@ machine read_executable_path<const File: |reader|::ArgumentFile>(
             let path_length: u64 = bytes_read as u64;
             match path_length <= output_buffer.length {
                 true -> {
-                    _ = |slice_ops|::copy_bytes_range(@executable_path[..path_length], output_buffer, 0u64, 0u64, path_length);
+                    _ = |slice_operations|::copy_bytes_range(@executable_path[..path_length], output_buffer, 0u64, 0u64, path_length);
                     |arguments|::EnvironmentRead::Ok { length: path_length }
                 },
                 false -> |arguments|::EnvironmentRead::InsufficientStorage { required: path_length }

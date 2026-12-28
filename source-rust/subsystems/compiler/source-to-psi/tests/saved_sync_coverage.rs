@@ -14,8 +14,8 @@ use terminal_psi::{
 use terminal_semantics::callable_values::boundary_call_reach;
 use terminal_semantics::static_reach::direct_machine_service_reach;
 
-fn operation_family(name: &str, op: &OperationKind) -> &'static str {
-    match op {
+fn operation_family(name: &str, operation: &OperationKind) -> &'static str {
+    match operation {
         OperationKind::BoundaryCall { .. } => "boundary call",
         OperationKind::Call { .. }
         | OperationKind::CallUnit { .. }

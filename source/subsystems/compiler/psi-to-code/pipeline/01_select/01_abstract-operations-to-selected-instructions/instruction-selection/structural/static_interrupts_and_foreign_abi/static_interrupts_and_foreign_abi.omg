@@ -183,7 +183,7 @@ public machine validate_foreign_call_arity(
     callback_count: u64,
     private_callback_count: u64
 ) -> bool8 {
-    let non_op_ok: bool8 = match has_operation_site {
+    let non_operation_ok: bool8 = match has_operation_site {
         true -> true,
         false -> is_unit_result && !has_scalar_result && callback_count == 0u64 && structural_arg_count == 0u64
     };
@@ -197,24 +197,24 @@ public machine validate_foreign_call_arity(
             }
         }
     };
-    non_op_ok && !(is_unit_result && has_scalar_result) && private_callback_count <= callback_count && sum_ok
+    non_operation_ok && !(is_unit_result && has_scalar_result) && private_callback_count <= callback_count && sum_ok
 }
 
 machine advance_private_to_at_least(
     private_ordinals: @[u64],
-    priv_idx: u64,
+    priv_index: u64,
     target: u64
 ) -> u64
-    requires priv_idx <= private_ordinals.length
+    requires priv_index <= private_ordinals.length
     ensures result <= private_ordinals.length
-    terminates by private_ordinals.length - priv_idx
+    terminates by private_ordinals.length - priv_index
 {
-    let outcome: u64 = match priv_idx < private_ordinals.length {
-        false -> priv_idx,
+    let outcome: u64 = match priv_index < private_ordinals.length {
+        false -> priv_index,
         true ->
-            match private_ordinals[priv_idx] < target {
-                true -> advance_private_to_at_least(private_ordinals, priv_idx + 1u64, target),
-                false -> priv_idx
+            match private_ordinals[priv_index] < target {
+                true -> advance_private_to_at_least(private_ordinals, priv_index + 1u64, target),
+                false -> priv_index
             }
     };
     outcome
@@ -249,11 +249,11 @@ machine validate_scalar_order_loop(
     scalar_indices: @[u64],
     private_ordinals: @[u64],
     index: u64,
-    priv_idx: u64,
+    priv_index: u64,
     operand_count: u64
 ) -> bool8
     requires index <= scalar_indices.length
-    requires priv_idx <= private_ordinals.length
+    requires priv_index <= private_ordinals.length
     terminates by scalar_indices.length - index
 {
     let outcome: bool8 = match index >= scalar_indices.length {
@@ -264,7 +264,7 @@ machine validate_scalar_order_loop(
                 true -> true,
                 false -> scalar_indices[index - 1u64] < position
             };
-            let next_priv: u64 = advance_private_to_at_least(private_ordinals, priv_idx, position);
+            let next_priv: u64 = advance_private_to_at_least(private_ordinals, priv_index, position);
             let in_private: bool8 = next_priv < private_ordinals.length && private_ordinals[next_priv] == position;
             match order_ok && position < operand_count && !in_private {
                 true -> validate_scalar_order_loop(scalar_indices, private_ordinals, index + 1u64, next_priv, operand_count),

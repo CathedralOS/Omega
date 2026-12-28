@@ -305,7 +305,7 @@ mod tests {
     use terminal_psi::{StructuralAccess, StructuralArgument, StructuralMultiplicity};
 
     fn base_function(terminator: LegalizedScalarTerminator) -> LegalizedScalarFunction {
-        let b1 = BlockId::new(1).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
         let call_plan = evaluate_call_plan(
             CallingPolicy::native_for_target(NativeTarget::macos_arm64()),
             &CallSignature {
@@ -320,10 +320,10 @@ mod tests {
             provenance: Default::default(),
             call_plan,
             parameters: Vec::new(),
-            entry_block: b1,
+            entry_block: block_1,
             structural: None,
             blocks: vec![LegalizedScalarBlock {
-                id: b1,
+                id: block_1,
                 parameters: Vec::new(),
                 structural_parameters: std::sync::Arc::from([]),
                 instructions: Vec::new(),
@@ -339,7 +339,7 @@ mod tests {
         let p_other = PlaceId::new(2).unwrap();
         let p_unused = PlaceId::new(3).unwrap();
         let st = StructuralTypeId::new(1).unwrap();
-        let b1 = BlockId::new(1).unwrap();
+        let block_1 = BlockId::new(1).unwrap();
         let effect = EffectLink {
             input: 0,
             output: 0,
@@ -348,7 +348,7 @@ mod tests {
 
         // 1. StructuralCase arm structural_bindings
         let case_func = base_function(LegalizedScalarTerminator::StructuralCase {
-            psi_block: b1,
+            psi_block: block_1,
             source: LegalizedStructuralCaseSource::Parameter {
                 declaration: terminal_psi::StructuralParameterDeclaration {
                     place: p_other,
@@ -379,7 +379,7 @@ mod tests {
             region_byte_size: 8,
             cases: vec![LegalizedStructuralCaseSuccessor {
                 edge: EdgeId::new(1).unwrap(),
-                target: b1,
+                target: block_1,
                 case: StructuralCaseId::new(1).unwrap(),
                 case_tag: 0,
                 payloads: std::sync::Arc::from([]),

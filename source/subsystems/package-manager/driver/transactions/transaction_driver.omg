@@ -14,20 +14,20 @@ use {pm_lockfile_text_and_framing}/acceptance_wire.omg as acceptance;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as budget;
 use driver/transactions/proposal_recovery.omg as proposal_codec;
 use driver/transactions/publication_lifecycle.omg as pub_lifecycle;
-use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
-use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
-use {pm_lockfile_decisions}/historical_decisions.omg as hd;
-use {pm_lockfile_decisions}/text_codec.omg as dtc;
-use {package_manager_lockfile_primitives}/lockfile.omg as lf;
-use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
-use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lfw;
-use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
+use {pm_lockfile_compilation_text}/compilation_text.omg;
+use {pm_lockfile_compilation_text}/compilation_wire.omg;
+use {pm_lockfile_decisions}/historical_decisions.omg;
+use {pm_lockfile_decisions}/text_codec.omg;
+use {package_manager_lockfile_primitives}/lockfile.omg;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg;
+use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg;
+use {package_manager_subject_text_framing}/source_closure_wire.omg;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_review_decision}/model/decision_model.omg as review_decision;
 use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;
 use {package_manager_transaction_primitives}/proposal_validation.omg as prop_val;
-use {package_manager_transaction_primitives}/transaction.omg as txe;
-use {package_manager_transaction_review_and_state}/change_decisions_render.omg as cdr;
+use {package_manager_transaction_primitives}/transaction.omg;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg;
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
 use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
@@ -178,7 +178,7 @@ public machine admit_command(
         before_lock_changed: before_lock_changed,
         original_content_changed: original_content_changed
     };
-    |txe|::tx_admit_package_command(@input)
+    |transaction|::tx_admit_package_command(@input)
 }
 
 public machine admission_error_message(
@@ -195,7 +195,7 @@ public machine review_blocked_footer(
 public machine discard_report(
     had_pending_proposal: bool8
 ) -> @[u8] {
-    |txe|::tx_discard_review_report(had_pending_proposal)
+    |transaction|::tx_discard_review_report(had_pending_proposal)
 }
 
 public machine format_published_footer(
@@ -205,8 +205,11 @@ public machine format_published_footer(
 ) -> PathWriteOutcome
     ensures result.written <= output.length
 {
-    let out: |tx_life|::FooterWriteOutcome = |txe|::tx_format_published_footer(package_count, target_count, output);
-    PathWriteOutcome { ok: out.ok, written: out.written }
+    let output_footer_write_outcome: |tx_life|::FooterWriteOutcome = |transaction|::tx_format_published_footer(package_count, target_count, output);
+    PathWriteOutcome {
+        ok: output_footer_write_outcome.ok,
+        written: output_footer_write_outcome.written
+    }
 }
 
 public machine format_review_document_rel_path(
@@ -224,7 +227,10 @@ public machine format_review_document_rel_path(
             match !prefix_ok || writer.len != 22u64 {
                 true -> PathWriteOutcome { ok: false, written: 0u64 },
                 false -> {
-                    let name_out: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name(short_name, @mutable output[22u64..]);
+                    let name_out: |change_decisions_render|::FormatPathOutcome = |transaction|::tx_format_review_document_name(
+                        short_name,
+                        @mutable output[22u64..]
+                    );
                     match name_out.ok && name_out.written <= output.length - 22u64 {
                         true -> PathWriteOutcome { ok: true, written: 22u64 + name_out.written },
                         false -> PathWriteOutcome { ok: false, written: 0u64 }
@@ -248,12 +254,19 @@ public machine format_review_document_display_path(
         true -> PathWriteOutcome { ok: false, written: 0u64 },
         false -> {
             mutable doc_name: [u8; 64];
-            let name_out: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name(short_name, @mutable doc_name[..]);
+            let name_out: |change_decisions_render|::FormatPathOutcome = |transaction|::tx_format_review_document_name(short_name, @mutable doc_name[..]);
             match name_out.ok && name_out.written <= doc_name.length {
                 false -> PathWriteOutcome { ok: false, written: 0u64 },
                 true -> {
-                    let out: |cdr|::FormatPathOutcome = |txe|::tx_format_state_document_path(project_root, @doc_name[0u64..name_out.written], output);
-                    PathWriteOutcome { ok: out.ok, written: out.written }
+                    let output_format_path_outcome: |change_decisions_render|::FormatPathOutcome = |transaction|::tx_format_state_document_path(
+                        project_root,
+                        @doc_name[0u64..name_out.written],
+                        output
+                    );
+                    PathWriteOutcome {
+                        ok: output_format_path_outcome.ok,
+                        written: output_format_path_outcome.written
+                    }
                 }
             }
         }
@@ -315,25 +328,25 @@ public machine resolve_transaction_targets_with_scratch(
     has_host_target: bool8,
     host_target_id: u64,
     accepted_ids_scratch: @mutable [u64],
-    sorted_req_scratch: @mutable [u64],
+    sorted_request_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> TargetListOutcome
     ensures result.count <= out_targets.length
 {
     let accepted_count: u64 = extract_accepted_target_ids(has_lock, lock_bytes, accepted_ids_scratch);
-    let resolved: |tx_life|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
+    let resolved: |tx_life|::TargetResolveOutcome = |transaction|::tx_resolve_command_targets(
         requested_ids,
         @accepted_ids_scratch[0u64..accepted_count],
         has_host_target,
         host_target_id,
-        sorted_req_scratch,
+        sorted_request_scratch,
         out_targets
     );
     let outcome: TargetListOutcome = match resolved.status != |tx_life|::TARGET_RESOLVE_OK || resolved.count == 0u64 || resolved.count > out_targets.length {
         true -> TargetListOutcome { ok: false, status: resolved.status, count: 0u64 },
         false -> {
             let first_target: u64 = out_targets[0u64];
-            let valid: |prop_val|::TargetValidationStatus = |txe|::tx_validate_targets(@out_targets[0u64..resolved.count], resolved.count, first_target);
+            let valid: |prop_val|::TargetValidationStatus = |transaction|::tx_validate_targets(@out_targets[0u64..resolved.count], resolved.count, first_target);
             match valid {
                 |prop_val|::TargetValidationStatus::Valid -> TargetListOutcome {
                         ok: true,
@@ -481,8 +494,8 @@ public machine build_canonical_proposal(
                 false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
             };
             mutable source_closure: [u8; 256];
-            let source_len: u64 = encode_minimal_source_closure(target_ids[0u64], @mutable source_closure[..]);
-            match source_len == 0u64 || source_len > source_closure.length {
+            let source_length: u64 = encode_minimal_source_closure(target_ids[0u64], @mutable source_closure[..]);
+            match source_length == 0u64 || source_length > source_closure.length {
                 true -> ProposalBuildOutcome { ok: false, written: 0u64 },
                 false -> {
                     let header: |prop_encode|::ProposalEncodeHeader = |prop_encode|::ProposalEncodeHeader {
@@ -499,7 +512,7 @@ public machine build_canonical_proposal(
                     let empty_inputs: [|prop_encode|::ProposalBuildInput; 1] = [|prop_encode|::ProposalBuildInput { is_required: false, path: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
                     let empty_reqs: [|prop_encode|::ProposalBuildRequest; 1] = [|prop_encode|::ProposalBuildRequest { key: zero_value::<[u8; 32]>(), description: |views|::FieldSpan { offset: 0u64, length: 0u64 } }];
                     mutable prefix_stack: [|views|::FieldSpan; 1];
-                    let encoded: |prop_encode|::ProposalEncodeOutcome = |txe|::tx_encode_proposal_with_scratch(
+                    let encoded: |prop_encode|::ProposalEncodeOutcome = |transaction|::tx_encode_proposal_with_scratch(
                         @header,
                         target_ids,
                         @empty_keys[0u64..0u64],
@@ -508,7 +521,7 @@ public machine build_canonical_proposal(
                         proposed_build,
                         @empty_reqs[0u64..0u64],
                         "",
-                        @source_closure[0u64..source_len],
+                        @source_closure[0u64..source_length],
                         @mutable prefix_stack[..],
                         output
                     );
@@ -541,11 +554,11 @@ public machine render_policy_review_document(
 ) -> u64
     ensures result <= output.length
 {
-    let src_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $source_digest });
+    let source_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $source_digest });
     let cmp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $comparison_digest });
     mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
     let header_ok: bool8 = |review_render|::writer_push(@mutable writer, output, "omega-policy-decisions 2\nsource ") == |review_render|::RENDER_OK
-        && |review_render|::writer_push(@mutable writer, output, @src_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+        && |review_render|::writer_push(@mutable writer, output, @source_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
         @mutable writer,
         output,
         "\nbaseline "
@@ -779,7 +792,7 @@ machine encode_compilation_section(
     let outcome: u64 = match identity.length == 0u64 {
         true -> 0u64,
         false -> {
-            let pkg_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $package_digest });
+            let package_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $package_digest });
             let compiler_hash: |blake3|::Hash = |blake3|::hash("omega-hosted-compiler-v1");
             let compiler_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@compiler_hash);
             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
@@ -788,7 +801,7 @@ machine encode_compilation_section(
                 output,
                 @compiler_hex.bytes[..]
             ) == |review_render|::RENDER_OK && |review_render|::writer_push(@mutable writer, output, "\npackage ") == |review_render|::RENDER_OK
-                && |review_render|::writer_push(@mutable writer, output, @pkg_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
+                && |review_render|::writer_push(@mutable writer, output, @package_hex.bytes[..]) == |review_render|::RENDER_OK && |review_render|::writer_push(
                 @mutable writer,
                 output,
                 "\npurpose product\ntarget "
@@ -814,8 +827,8 @@ machine build_lock_targets_loop(
     baseline_digest: @[u8; 32],
     pool: @mutable [u8],
     pool_writer: @mutable |review_render|::TextWriter,
-    targets_out: @mutable [|lfw|::LockTargetWireRecord],
-    occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+    targets_out: @mutable [|lockfile_wire|::LockTargetWireRecord],
+    occs_out: @mutable [|lockfile_wire|::LockOccurrenceWireRecord]
 ) -> bool8
     requires target_ids.length <= targets_out.length
     requires target_ids.length <= occs_out.length
@@ -886,8 +899,8 @@ machine build_lock_targets_loop(
         baseline_digest: @[u8; 32],
         pool: @mutable [u8],
         pool_writer: @mutable |review_render|::TextWriter,
-        targets_out: @mutable [|lfw|::LockTargetWireRecord],
-        occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+        targets_out: @mutable [|lockfile_wire|::LockTargetWireRecord],
+        occs_out: @mutable [|lockfile_wire|::LockOccurrenceWireRecord]
     ) -> bool8
         requires target_ids.length <= targets_out.length
         requires target_ids.length <= occs_out.length
@@ -897,13 +910,13 @@ machine build_lock_targets_loop(
         let outcome: bool8 = match cmp_off > pool.length {
             true -> false,
             false -> {
-                let cmp_len: u64 = encode_compilation_section(target_id, package_digest, @mutable pool[cmp_off..]);
-                match cmp_len == 0u64 {
+                let comparison_length: u64 = encode_compilation_section(target_id, package_digest, @mutable pool[cmp_off..]);
+                match comparison_length == 0u64 {
                     true -> false,
                     false -> {
-                        pool_writer.len = cmp_off + cmp_len;
+                        pool_writer.len = cmp_off + comparison_length;
                         let dec_off: u64 = pool_writer.len;
-                        let dec_len: u64 = render_policy_review_document(
+                        let decision_length: u64 = render_policy_review_document(
                             package_digest,
                             has_baseline,
                             baseline_digest,
@@ -911,28 +924,28 @@ machine build_lock_targets_loop(
                             true,
                             @mutable pool[dec_off..]
                         );
-                        match dec_len == 0u64 || dec_len > pool.length - dec_off {
+                        match decision_length == 0u64 || decision_length > pool.length - dec_off {
                             true -> false,
                             false -> {
-                                pool_writer.len = dec_off + dec_len;
-                                occs_out[target_cursor] = |lfw|::LockOccurrenceWireRecord {
+                                pool_writer.len = dec_off + decision_length;
+                                occs_out[target_cursor] = |lockfile_wire|::LockOccurrenceWireRecord {
                                     package_index: 0u64,
-                                    purpose: |lfw|::PURPOSE_PRODUCT,
-                                    execution_target_id: |lfw|::TARGET_NONE,
+                                    purpose: |lockfile_wire|::PURPOSE_PRODUCT,
+                                    execution_target_id: |lockfile_wire|::TARGET_NONE,
                                     checked_target_id: target_id,
                                     acceptance_offset: acc_off,
                                     acceptance_length: acc_len,
                                     compilation_offset: cmp_off,
-                                    compilation_length: cmp_len
+                                    compilation_length: comparison_length
                                 };
-                                targets_out[target_cursor] = |lfw|::LockTargetWireRecord {
+                                targets_out[target_cursor] = |lockfile_wire|::LockTargetWireRecord {
                                     target_id: target_id,
                                     source_offset: src_off,
                                     source_length: src_len,
                                     occurrence_offset: target_cursor,
                                     occurrence_count: 1u64,
                                     decisions_offset: dec_off,
-                                    decisions_length: dec_len
+                                    decisions_length: decision_length
                                 };
                                 build_lock_targets_loop(
                                     target_ids,
@@ -963,8 +976,8 @@ public machine encode_published_lock_v4_with_scratch(
     has_before_lock: bool8,
     before_lock: @[u8],
     pool_scratch: @mutable [u8],
-    targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
-    occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
+    targets_scratch: @mutable [|lockfile_wire|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lockfile_wire|::LockOccurrenceWireRecord],
     output: @mutable [u8]
 ) -> LockEncodeOutcome
     ensures result.written <= output.length
@@ -972,7 +985,7 @@ public machine encode_published_lock_v4_with_scratch(
     let outcome: LockEncodeOutcome = match target_ids.length == 0u64 || target_ids.length > targets_scratch.length || target_ids.length > occs_scratch.length {
         true -> LockEncodeOutcome { ok: false, written: 0u64 },
         false -> {
-            let pkg_hash: |blake3|::Hash = |blake3|::hash(proposed_build);
+            let package_hash: |blake3|::Hash = |blake3|::hash(proposed_build);
             let base_hash: |blake3|::Hash = match has_before_lock {
                 true -> |blake3|::hash(before_lock),
                 false -> |blake3|::Hash { bytes: zero_value::<[u8; 32]>() }
@@ -981,7 +994,7 @@ public machine encode_published_lock_v4_with_scratch(
             let built: bool8 = build_lock_targets_loop(
                 target_ids,
                 0u64,
-                @pkg_hash.bytes,
+                @package_hash.bytes,
                 has_before_lock,
                 @base_hash.bytes,
                 pool_scratch,
@@ -992,12 +1005,12 @@ public machine encode_published_lock_v4_with_scratch(
             match !built || pool_writer.len > pool_scratch.length {
                 true -> LockEncodeOutcome { ok: false, written: 0u64 },
                 false -> {
-                    let wire_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
+                    let wire_limits: |lockfile_wire|::LockWireLimits = |lockfile_wire|::LockWireLimits {
                         maximum_bytes: output.length,
                         maximum_targets: target_ids.length,
                         maximum_occurrences_per_target: 128u64
                     };
-                    let encoded: |lfw|::LockWireEncodeResult = |lfw|::encode_omega_lock_v4(
+                    let encoded: |lockfile_wire|::LockWireEncodeResult = |lockfile_wire|::encode_omega_lock_v4(
                         @targets_scratch[0u64..target_ids.length],
                         target_ids.length,
                         @occs_scratch[0u64..target_ids.length],
@@ -1005,7 +1018,7 @@ public machine encode_published_lock_v4_with_scratch(
                         wire_limits,
                         output
                     );
-                    match encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
+                    match encoded.status != |lockfile_wire|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
                         true -> LockEncodeOutcome { ok: false, written: 0u64 },
                         false -> {
                             let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
@@ -1055,8 +1068,8 @@ public machine encode_published_lock_v4(
         ensures result.written <= output.length
     {
         mutable pool: [u8; SMALL_LOCK_POOL_BYTES];
-        mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
-        mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
+        mutable targets_buf: [|lockfile_wire|::LockTargetWireRecord; 16];
+        mutable occs_buf: [|lockfile_wire|::LockOccurrenceWireRecord; 16];
         encode_published_lock_v4_with_scratch(
             target_ids,
             proposed_build,
@@ -1079,8 +1092,8 @@ public machine encode_published_lock_v4(
         ensures result.written <= output.length
     {
         mutable pool: [u8; 32768];
-        mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
-        mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
+        mutable targets_buf: [|lockfile_wire|::LockTargetWireRecord; 16];
+        mutable occs_buf: [|lockfile_wire|::LockOccurrenceWireRecord; 16];
         encode_published_lock_v4_with_scratch(
             target_ids,
             proposed_build,
@@ -1336,7 +1349,7 @@ public machine plan_and_encode_publication_journal_with_slices(
                     },
                 _ -> {
                     fill_receipts_loop(target_ids, 1u64, 0u64, receipts_scratch);
-                    let receipt_status: u8 = |txe|::tx_validate_completion_reviews(@receipts_scratch[0u64..target_ids.length], target_ids, 1u64);
+                    let receipt_status: u8 = |transaction|::tx_validate_completion_reviews(@receipts_scratch[0u64..target_ids.length], target_ids, 1u64);
                     match receipt_status != |tx_life|::COMPLETE_REVIEWS_OK {
                         true -> JournalPrepareOutcome {
                                 plan_status: plan.status,
@@ -1529,8 +1542,8 @@ public machine verify_compiler_identity_pair(
     after: @[u8; 32]
 ) -> u64 {
     let outcome: u64 = match {
-        !|cw|::digest_is_nonzero(expected) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
-        !|cw|::digests_equal(expected, before) || !|cw|::digests_equal(expected, after) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
+        !|compilation_wire|::digest_is_nonzero(expected) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
+        !|compilation_wire|::digests_equal(expected, before) || !|compilation_wire|::digests_equal(expected, after) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
         _ -> LOCK_VERIFY_OK
     };
     outcome
@@ -1539,9 +1552,9 @@ public machine verify_compiler_identity_pair(
 machine assemble_verified_inputs_loop(
     inputs: @[VerifiedLockTargetInput],
     index: u64,
-    pool_len: u64,
-    targets_out: @mutable [|lfw|::LockTargetWireRecord],
-    occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+    pool_length: u64,
+    targets_out: @mutable [|lockfile_wire|::LockTargetWireRecord],
+    occs_out: @mutable [|lockfile_wire|::LockOccurrenceWireRecord]
 ) -> VerifiedLockOutcome
     requires index <= inputs.length
     requires inputs.length <= targets_out.length
@@ -1563,21 +1576,21 @@ machine assemble_verified_inputs_loop(
         false -> {
             let item: VerifiedLockTargetInput = inputs[index];
             let id_err: u64 = verify_compiler_identity_pair(@item.expected_compiler_identity, @item.compiler_identity_before, @item.compiler_identity_after);
-            let spans_ok: bool8 = span_in_bounds(item.source_offset, item.source_length, pool_len) && span_in_bounds(
+            let spans_ok: bool8 = span_in_bounds(item.source_offset, item.source_length, pool_length) && span_in_bounds(
                 item.acceptance_offset,
                 item.acceptance_length,
-                pool_len
-            ) && span_in_bounds(item.compilation_offset, item.compilation_length, pool_len) && span_in_bounds(
+                pool_length
+            ) && span_in_bounds(item.compilation_offset, item.compilation_length, pool_length) && span_in_bounds(
                 item.decisions_offset,
                 item.decisions_length,
-                pool_len
+                pool_length
             );
             match {
                 id_err != LOCK_VERIFY_OK -> verified_lock_err(id_err, 0u64, index),
                 !item.all_required_changes_accepted -> verified_lock_err(LOCK_VERIFY_ERR_REJECTED_CHANGES, 0u64, index),
                 !spans_ok -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, index),
                 _ -> {
-                    occs_out[index] = |lfw|::LockOccurrenceWireRecord {
+                    occs_out[index] = |lockfile_wire|::LockOccurrenceWireRecord {
                         package_index: item.package_index,
                         purpose: item.purpose,
                         execution_target_id: item.execution_target_id,
@@ -1587,7 +1600,7 @@ machine assemble_verified_inputs_loop(
                         compilation_offset: item.compilation_offset,
                         compilation_length: item.compilation_length
                     };
-                    targets_out[index] = |lfw|::LockTargetWireRecord {
+                    targets_out[index] = |lockfile_wire|::LockTargetWireRecord {
                         target_id: item.target_id,
                         source_offset: item.source_offset,
                         source_length: item.source_length,
@@ -1596,7 +1609,7 @@ machine assemble_verified_inputs_loop(
                         decisions_offset: item.decisions_offset,
                         decisions_length: item.decisions_length
                     };
-                    assemble_verified_inputs_loop(inputs, index + 1u64, pool_len, targets_out, occs_out)
+                    assemble_verified_inputs_loop(inputs, index + 1u64, pool_length, targets_out, occs_out)
                 }
             }
         }
@@ -1606,11 +1619,11 @@ machine assemble_verified_inputs_loop(
 
 machine verify_recovered_occurrence_sections_loop(
     lock_text: @[u8],
-    target_record: @|lfw|::LockTargetWireRecord,
-    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    target_record: @|lockfile_wire|::LockTargetWireRecord,
+    occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
     occ_idx: u64,
     occ_end: u64,
-    source_header: @|scw|::WireSubjectHeader,
+    source_header: @|source_closure_wire|::WireSubjectHeader,
     expected_source_subject: @[u8; 32],
     expected_package: @[u8; 32],
     expected_compiler_identity: @[u8; 32],
@@ -1619,14 +1632,14 @@ machine verify_recovered_occurrence_sections_loop(
     target_index: u64,
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct|::CompBudget,
-    dec_limits: |hd|::PolicyLimits,
+    comp_budget: @mutable |compilation_text|::CompBudget,
+    dec_limits: |historical_decisions|::PolicyLimits,
     dec_maximum_owned: u64,
-    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    acc_rows_out: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     comp_native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+    dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord]
 ) -> VerifiedLockOutcome
     requires occ_idx <= occ_end
     requires occ_end <= occurrences.length
@@ -1644,9 +1657,9 @@ machine verify_recovered_occurrence_sections_loop(
                 failed_target_index: 0u64
             },
         false -> {
-            let occ: |lfw|::LockOccurrenceWireRecord = occurrences[occ_idx];
-            let cov: u64 = |lf|::lockfile_verify_occurrence_package_coverage(source_header, @occ);
-            match cov != |lfw|::LOCK_WIRE_OK {
+            let occ: |lockfile_wire|::LockOccurrenceWireRecord = occurrences[occ_idx];
+            let cov: u64 = |lockfile|::lockfile_verify_occurrence_package_coverage(source_header, @occ);
+            match cov != |lockfile_wire|::LOCK_WIRE_OK {
                 true -> verified_lock_err(LOCK_VERIFY_ERR_COVERAGE, cov, target_index),
                 false -> {
                     match occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset && occ.compilation_offset <= lock_text.length
@@ -1654,26 +1667,26 @@ machine verify_recovered_occurrence_sections_loop(
                             && target_record.decisions_length <= lock_text.length - target_record.decisions_offset {
                         false -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, target_index),
                         true -> {
-                            let acc_slice: @[u8] = @lock_text[occ.acceptance_offset..occ.acceptance_offset + occ.acceptance_length];
-                            let acc_res: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(
-                                acc_slice,
+                            let acceptance_bytes: @[u8] = @lock_text[occ.acceptance_offset..occ.acceptance_offset + occ.acceptance_length];
+                            let acceptance_result: |acceptance_wire|::AcceptanceWireRecoveryResult = |acceptance_wire|::recover_acceptance_section(
+                                acceptance_bytes,
                                 maximum_acceptance_rows,
                                 maximum_acceptance_owned,
                                 acc_rows_out
                             );
-                            match acc_res.status != 0u64 {
-                                true -> verified_lock_err(LOCK_VERIFY_ERR_ACCEPTANCE, acc_res.status, target_index),
+                            match acceptance_result.status != 0u64 {
+                                true -> verified_lock_err(LOCK_VERIFY_ERR_ACCEPTANCE, acceptance_result.status, target_index),
                                 false -> {
                                     let comp_slice: @[u8] = @lock_text[occ.compilation_offset..occ.compilation_offset + occ.compilation_length];
                                     let purpose_bytes: @[u8] = match occ.purpose {
                                         0u64 -> "product",
                                         _ -> "build"
                                     };
-                                    let exec_bytes: @[u8] = match occ.execution_target_id == |lfw|::TARGET_NONE {
+                                    let exec_bytes: @[u8] = match occ.execution_target_id == |lockfile_wire|::TARGET_NONE {
                                         true -> "none",
                                         false -> |prop_encode|::target_profile_identity_bytes(occ.execution_target_id)
                                     };
-                                    let comp_res: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                                    let compilation_result: |compilation_wire|::CompilationRecoveryResult = |compilation_wire|::recover_compilation_section(
                                         comp_slice,
                                         expected_package,
                                         purpose_bytes,
@@ -1685,8 +1698,9 @@ machine verify_recovered_occurrence_sections_loop(
                                         comp_native_out
                                     );
                                     match {
-                                        comp_res.status != |ct|::COMP_OK -> verified_lock_err(LOCK_VERIFY_ERR_COMPILATION, comp_res.status, target_index),
-                                        !|cw|::digest_is_nonzero(@comp_res.compiler_identity) || !|cw|::digests_equal(@comp_res.compiler_identity, expected_compiler_identity) ->
+                                        compilation_result.status != |compilation_text|::COMP_OK ->
+                                            verified_lock_err(LOCK_VERIFY_ERR_COMPILATION, compilation_result.status, target_index),
+                                        !|compilation_wire|::digest_is_nonzero(@compilation_result.compiler_identity) || !|compilation_wire|::digests_equal(@compilation_result.compiler_identity, expected_compiler_identity) ->
                                             verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 1u64, target_index),
                                         _ ->
                                             verify_decisions_and_continue(
@@ -1726,11 +1740,11 @@ machine verify_recovered_occurrence_sections_loop(
 
     machine verify_decisions_and_continue(
         lock_text: @[u8],
-        target_record: @|lfw|::LockTargetWireRecord,
-        occurrences: @[|lfw|::LockOccurrenceWireRecord],
+        target_record: @|lockfile_wire|::LockTargetWireRecord,
+        occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
         occ_idx: u64,
         occ_end: u64,
-        source_header: @|scw|::WireSubjectHeader,
+        source_header: @|source_closure_wire|::WireSubjectHeader,
         expected_source_subject: @[u8; 32],
         expected_package: @[u8; 32],
         expected_compiler_identity: @[u8; 32],
@@ -1739,21 +1753,21 @@ machine verify_recovered_occurrence_sections_loop(
         target_index: u64,
         maximum_acceptance_rows: u64,
         maximum_acceptance_owned: u64,
-        comp_budget: @mutable |ct|::CompBudget,
-        dec_limits: |hd|::PolicyLimits,
+        comp_budget: @mutable |compilation_text|::CompBudget,
+        dec_limits: |historical_decisions|::PolicyLimits,
         dec_maximum_owned: u64,
-        acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-        comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-        comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+        acc_rows_out: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+        comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+        comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
         comp_native_out: @mutable [u8],
-        dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+        dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord]
     ) -> VerifiedLockOutcome
         requires occ_idx < occ_end && occ_end <= occurrences.length
         requires target_record.decisions_offset <= lock_text.length
         requires target_record.decisions_length <= lock_text.length - target_record.decisions_offset
     {
         let dec_slice: @[u8] = @lock_text[target_record.decisions_offset..target_record.decisions_offset + target_record.decisions_length];
-        let dec_res: |dtc|::DecisionsTextRecoveryResult = |dtc|::recover_decisions_text(
+        let decision_result: |text_codec|::DecisionsTextRecoveryResult = |text_codec|::recover_decisions_text(
             dec_slice,
             expected_source_subject,
             dec_limits,
@@ -1761,8 +1775,8 @@ machine verify_recovered_occurrence_sections_loop(
             dec_rows_out
         );
         let outcome: VerifiedLockOutcome = match {
-            dec_res.status != |hd|::DEC_OK -> verified_lock_err(LOCK_VERIFY_ERR_DECISIONS, dec_res.status, target_index),
-            check_comparison && !|dtc|::digests_equal(@dec_res.comparison, expected_comparison) ->
+            decision_result.status != |historical_decisions|::DEC_OK -> verified_lock_err(LOCK_VERIFY_ERR_DECISIONS, decision_result.status, target_index),
+            check_comparison && !|text_codec|::digests_equal(@decision_result.comparison, expected_comparison) ->
                 verified_lock_err(LOCK_VERIFY_ERR_COMPARISON_MISMATCH, 0u64, target_index),
             _ ->
                 verify_recovered_occurrence_sections_loop(
@@ -1796,29 +1810,29 @@ machine verify_recovered_occurrence_sections_loop(
 
 machine verify_recovered_targets_loop(
     lock_text: @[u8],
-    targets: @[|lfw|::LockTargetWireRecord],
-    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    targets: @[|lockfile_wire|::LockTargetWireRecord],
+    occurrences: @[|lockfile_wire|::LockOccurrenceWireRecord],
     target_count: u64,
     occ_count: u64,
     expectations: @[VerifiedLockExpectation],
     index: u64,
-    source_limits: |scw|::WireLimits,
-    packages_out: @mutable [|scw|::WirePackageEntry],
-    authored_out: @mutable [|scw|::WireAuthoredUse],
-    services_out: @mutable [|scw|::WireSpan],
-    edges_out: @mutable [|scw|::WireEdgeEntry],
-    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    source_limits: |source_closure_wire|::WireLimits,
+    packages_out: @mutable [|source_closure_wire|::WirePackageEntry],
+    authored_out: @mutable [|source_closure_wire|::WireAuthoredUse],
+    services_out: @mutable [|source_closure_wire|::WireSpan],
+    edges_out: @mutable [|source_closure_wire|::WireEdgeEntry],
+    catalogs_out: @mutable [|source_closure_wire|::WireCatalogDependency],
     pool_out: @mutable [u8],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct|::CompBudget,
-    dec_limits: |hd|::PolicyLimits,
+    comp_budget: @mutable |compilation_text|::CompBudget,
+    dec_limits: |historical_decisions|::PolicyLimits,
     dec_maximum_owned: u64,
-    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    output_acceptance_rows: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     comp_native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+    dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord]
 ) -> VerifiedLockOutcome
     requires index <= target_count
     requires target_count <= targets.length
@@ -1838,15 +1852,15 @@ machine verify_recovered_targets_loop(
                 failed_target_index: 0u64
             },
         false -> {
-            let target_rec: |lfw|::LockTargetWireRecord = targets[index];
+            let target_rec: |lockfile_wire|::LockTargetWireRecord = targets[index];
             let exp: VerifiedLockExpectation = expectations[index];
             match {
                 target_rec.target_id != exp.target_id -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, target_rec.target_id, index),
-                !|cw|::digest_is_nonzero(@exp.expected_compiler_identity) -> verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 0u64, index),
+                !|compilation_wire|::digest_is_nonzero(@exp.expected_compiler_identity) -> verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 0u64, index),
                 !(target_rec.occurrence_offset <= occ_count && target_rec.occurrence_count <= occ_count - target_rec.occurrence_offset) ->
                     verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, index),
                 _ -> {
-                    let src_res: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
+                    let source_result: |lockfile_wire|::LockSourceCatalogVerifyResult = |lockfile|::lockfile_verify_recovered_source_with_catalog(
                         lock_text,
                         @target_rec,
                         source_limits,
@@ -1857,17 +1871,17 @@ machine verify_recovered_targets_loop(
                         catalogs_out,
                         pool_out
                     );
-                    match src_res.status != |lfw|::LOCK_WIRE_OK {
-                        true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE, src_res.status, index),
+                    match source_result.status != |lockfile_wire|::LOCK_WIRE_OK {
+                        true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE, source_result.status, index),
                         false -> {
                             let occ_end: u64 = target_rec.occurrence_offset + target_rec.occurrence_count;
-                            let occ_res: VerifiedLockOutcome = verify_recovered_occurrence_sections_loop(
+                            let occurrence_verification: VerifiedLockOutcome = verify_recovered_occurrence_sections_loop(
                                 lock_text,
                                 @target_rec,
                                 occurrences,
                                 target_rec.occurrence_offset,
                                 occ_end,
-                                @src_res.header,
+                                @source_result.header,
                                 @exp.expected_source_subject,
                                 @exp.expected_package,
                                 @exp.expected_compiler_identity,
@@ -1879,14 +1893,14 @@ machine verify_recovered_targets_loop(
                                 comp_budget,
                                 dec_limits,
                                 dec_maximum_owned,
-                                acc_rows_out,
+                                output_acceptance_rows,
                                 comp_bindings_out,
                                 comp_perms_out,
                                 comp_native_out,
                                 dec_rows_out
                             );
-                            match !occ_res.ok {
-                                true -> occ_res,
+                            match !occurrence_verification.ok {
+                                true -> occurrence_verification,
                                 false ->
                                     verify_recovered_targets_loop(
                                         lock_text,
@@ -1908,7 +1922,7 @@ machine verify_recovered_targets_loop(
                                         comp_budget,
                                         dec_limits,
                                         dec_maximum_owned,
-                                        acc_rows_out,
+                                        output_acceptance_rows,
                                         comp_bindings_out,
                                         comp_perms_out,
                                         comp_native_out,
@@ -1932,41 +1946,46 @@ machine verify_recovered_targets_loop(
 public machine recover_and_verify_lock_v4_with_scratch(
     lock_text: @[u8],
     expectations: @[VerifiedLockExpectation],
-    wire_limits: |lfw|::LockWireLimits,
-    source_limits: |scw|::WireLimits,
-    targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
-    occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
-    packages_out: @mutable [|scw|::WirePackageEntry],
-    authored_out: @mutable [|scw|::WireAuthoredUse],
-    services_out: @mutable [|scw|::WireSpan],
-    edges_out: @mutable [|scw|::WireEdgeEntry],
-    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    wire_limits: |lockfile_wire|::LockWireLimits,
+    source_limits: |source_closure_wire|::WireLimits,
+    targets_scratch: @mutable [|lockfile_wire|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lockfile_wire|::LockOccurrenceWireRecord],
+    packages_out: @mutable [|source_closure_wire|::WirePackageEntry],
+    authored_out: @mutable [|source_closure_wire|::WireAuthoredUse],
+    services_out: @mutable [|source_closure_wire|::WireSpan],
+    edges_out: @mutable [|source_closure_wire|::WireEdgeEntry],
+    catalogs_out: @mutable [|source_closure_wire|::WireCatalogDependency],
     pool_out: @mutable [u8],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct|::CompBudget,
-    dec_limits: |hd|::PolicyLimits,
+    comp_budget: @mutable |compilation_text|::CompBudget,
+    dec_limits: |historical_decisions|::PolicyLimits,
     dec_maximum_owned: u64,
-    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    output_acceptance_rows: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     comp_native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+    dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord]
 ) -> VerifiedLockOutcome {
     let outcome: VerifiedLockOutcome = match expectations.length == 0u64 || expectations.length > targets_scratch.length {
         true -> verified_lock_err(LOCK_VERIFY_ERR_EMPTY_TARGETS, 0u64, 0u64),
         false -> {
-            let record: |lfw|::LockWireRecoveryResult = |lf|::lockfile_recover_omega_lock_v4(lock_text, wire_limits, targets_scratch, occs_scratch);
+            let record: |lockfile_wire|::LockWireRecoveryResult = |lockfile|::lockfile_recover_omega_lock_v4(
+                lock_text,
+                wire_limits,
+                targets_scratch,
+                occs_scratch
+            );
             match {
-                record.status != |lfw|::LOCK_WIRE_OK -> verified_lock_err(LOCK_VERIFY_ERR_RECOVER, record.status, 0u64),
+                record.status != |lockfile_wire|::LOCK_WIRE_OK -> verified_lock_err(LOCK_VERIFY_ERR_RECOVER, record.status, 0u64),
                 record.target_count != expectations.length -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, record.target_count, 0u64),
                 _ -> {
-                    let same_graph: u64 = |lf|::lockfile_verify_targets_same_source_graph(
+                    let same_graph: u64 = |lockfile|::lockfile_verify_targets_same_source_graph(
                         lock_text,
                         @targets_scratch[0u64..record.target_count],
                         record.target_count
                     );
-                    match same_graph != |lfw|::LOCK_WIRE_OK {
+                    match same_graph != |lockfile_wire|::LOCK_WIRE_OK {
                         true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE_GRAPH_MISMATCH, same_graph, 0u64),
                         false ->
                             verify_recovered_targets_loop(
@@ -1989,7 +2008,7 @@ public machine recover_and_verify_lock_v4_with_scratch(
                                 comp_budget,
                                 dec_limits,
                                 dec_maximum_owned,
-                                acc_rows_out,
+                                output_acceptance_rows,
                                 comp_bindings_out,
                                 comp_perms_out,
                                 comp_native_out,
@@ -2036,27 +2055,27 @@ machine fill_expectations_from_inputs_loop(
 public machine publish_verified_lock_v4_with_scratch(
     inputs: @[VerifiedLockTargetInput],
     payload_pool: @[u8],
-    wire_limits: |lfw|::LockWireLimits,
-    source_limits: |scw|::WireLimits,
-    targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
-    occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
+    wire_limits: |lockfile_wire|::LockWireLimits,
+    source_limits: |source_closure_wire|::WireLimits,
+    targets_scratch: @mutable [|lockfile_wire|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lockfile_wire|::LockOccurrenceWireRecord],
     expectations_scratch: @mutable [VerifiedLockExpectation],
-    packages_out: @mutable [|scw|::WirePackageEntry],
-    authored_out: @mutable [|scw|::WireAuthoredUse],
-    services_out: @mutable [|scw|::WireSpan],
-    edges_out: @mutable [|scw|::WireEdgeEntry],
-    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    packages_out: @mutable [|source_closure_wire|::WirePackageEntry],
+    authored_out: @mutable [|source_closure_wire|::WireAuthoredUse],
+    services_out: @mutable [|source_closure_wire|::WireSpan],
+    edges_out: @mutable [|source_closure_wire|::WireEdgeEntry],
+    catalogs_out: @mutable [|source_closure_wire|::WireCatalogDependency],
     pool_out: @mutable [u8],
     maximum_acceptance_rows: u64,
     maximum_acceptance_owned: u64,
-    comp_budget: @mutable |ct|::CompBudget,
-    dec_limits: |hd|::PolicyLimits,
+    comp_budget: @mutable |compilation_text|::CompBudget,
+    dec_limits: |historical_decisions|::PolicyLimits,
     dec_maximum_owned: u64,
-    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
-    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
-    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    output_acceptance_rows: @mutable [|acceptance_wire|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|compilation_wire|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|compilation_wire|::CanonicalPermissionRecord],
     comp_native_out: @mutable [u8],
-    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
+    dec_rows_out: @mutable [|text_codec|::CanonicalDecisionRecord],
     output: @mutable [u8]
 ) -> VerifiedLockOutcome
     ensures result.written <= output.length
@@ -2069,7 +2088,7 @@ public machine publish_verified_lock_v4_with_scratch(
             match !assembled.ok {
                 true -> assembled,
                 false -> {
-                    let encoded: |lfw|::LockWireEncodeResult = |lf|::lockfile_encode_omega_lock_v4(
+                    let encoded: |lockfile_wire|::LockWireEncodeResult = |lockfile|::lockfile_encode_omega_lock_v4(
                         @targets_scratch[0u64..inputs.length],
                         inputs.length,
                         @occs_scratch[0u64..inputs.length],
@@ -2077,7 +2096,7 @@ public machine publish_verified_lock_v4_with_scratch(
                         wire_limits,
                         output
                     );
-                    match encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
+                    match encoded.status != |lockfile_wire|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
                         true -> verified_lock_err(LOCK_VERIFY_ERR_ENCODE, encoded.status, 0u64),
                         false -> {
                             fill_expectations_from_inputs_loop(inputs, 0u64, expectations_scratch);
@@ -2099,7 +2118,7 @@ public machine publish_verified_lock_v4_with_scratch(
                                 comp_budget,
                                 dec_limits,
                                 dec_maximum_owned,
-                                acc_rows_out,
+                                output_acceptance_rows,
                                 comp_bindings_out,
                                 comp_perms_out,
                                 comp_native_out,

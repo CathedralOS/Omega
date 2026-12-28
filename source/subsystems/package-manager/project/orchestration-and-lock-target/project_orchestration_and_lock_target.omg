@@ -118,7 +118,7 @@ machine find_unique_build_loop(
     source_inputs_id: u64,
     entry_index: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> BuildMatchResult
     requires entry_index <= builds.length, found_count <= 2
     terminates by builds.length - entry_index
@@ -132,12 +132,12 @@ machine find_unique_build_loop(
                         true -> find_unique_build_loop(builds, root_id, source_inputs_id, entry_index + 1, 1, entry_index),
                         false -> BuildMatchResult { status: BUILD_MATCH_MULTIPLE, index: 0 }
                     },
-                false -> find_unique_build_loop(builds, root_id, source_inputs_id, entry_index + 1, found_count, found_idx)
+                false -> find_unique_build_loop(builds, root_id, source_inputs_id, entry_index + 1, found_count, found_index)
             }
         },
         false ->
             match found_count == 1 {
-                true -> BuildMatchResult { status: BUILD_MATCH_OK, index: found_idx },
+                true -> BuildMatchResult { status: BUILD_MATCH_OK, index: found_index },
                 false -> BuildMatchResult { status: BUILD_MATCH_NONE, index: 0 }
             }
     };
@@ -154,12 +154,12 @@ public machine find_unique_settled_build(
 
 public machine admit_root_declaration_kind(
     open_purpose: u8,
-    decl_kind: u8
+    declaration_kind: u8
 ) -> u8 {
-    let outcome: u8 = match open_purpose <= OPEN_MEMBER && decl_kind <= DECL_SHARED_LIBRARY {
+    let outcome: u8 = match open_purpose <= OPEN_MEMBER && declaration_kind <= DECL_SHARED_LIBRARY {
         false -> ROOT_DECL_ERR_INVALID_INPUT,
         true ->
-            match decl_kind == DECL_WORKSPACE {
+            match declaration_kind == DECL_WORKSPACE {
                 true ->
                     match open_purpose == OPEN_CHECK {
                         true -> ROOT_DECL_OK_CATALOG,
@@ -170,7 +170,7 @@ public machine admit_root_declaration_kind(
                             }
                     },
                 false ->
-                    match decl_kind == DECL_NONE && open_purpose == OPEN_MEMBER {
+                    match declaration_kind == DECL_NONE && open_purpose == OPEN_MEMBER {
                         true -> ROOT_DECL_ERR_MEMBER_ANONYMOUS,
                         false -> ROOT_DECL_OK_PRODUCT
                     }
@@ -181,36 +181,36 @@ public machine admit_root_declaration_kind(
 
 public machine can_open_shared_product(
     has_dep_validation: bool8,
-    required_dep_instances_len: u64,
+    required_dep_instances_length: u64,
     all_decisions_none: bool8
 ) -> bool8 {
-    !has_dep_validation && required_dep_instances_len == 0 && all_decisions_none
+    !has_dep_validation && required_dep_instances_length == 0 && all_decisions_none
 }
 
 machine insert_sorted_unique_u64_shift(
-    out: @mutable [u64],
+    output: @mutable [u64],
     value: u64,
     index: u64
 ) -> u64
-    requires index < out.length
+    requires index < output.length
     terminates by index
 {
     let outcome: u64 = match index > 0 {
         true -> {
-            let prev: u64 = out[index - 1];
-            match prev > value {
+            let previous_value: u64 = output[index - 1];
+            match previous_value > value {
                 true -> {
-                    out[index] = prev;
-                    insert_sorted_unique_u64_shift(out, value, index - 1)
+                    output[index] = previous_value;
+                    insert_sorted_unique_u64_shift(output, value, index - 1)
                 },
                 false -> {
-                    out[index] = value;
+                    output[index] = value;
                     index
                 }
             }
         },
         false -> {
-            out[0] = value;
+            output[0] = value;
             0
         }
     };
@@ -297,53 +297,53 @@ machine u64_lookup_sorted(
 machine canonicalize_targets_loop(
     profiles: @[u64],
     index: u64,
-    out: @mutable [u64],
-    out_len: u64
+    output: @mutable [u64],
+    output_length: u64
 ) -> TargetProfileCanonResult
-    requires index <= profiles.length, out_len <= out.length
-    ensures result.count <= out.length
+    requires index <= profiles.length, output_length <= output.length
+    ensures result.count <= output.length
     terminates by profiles.length - index
 {
     let outcome: TargetProfileCanonResult = match index < profiles.length {
         true -> {
             let position: u64 = profiles[index];
-            let lk: LookupResult = u64_lookup_sorted(out, out_len, position);
-            match lk.found {
-                true -> canonicalize_targets_loop(profiles, index + 1, out, out_len),
+            let lookup_result: LookupResult = u64_lookup_sorted(output, output_length, position);
+            match lookup_result.found {
+                true -> canonicalize_targets_loop(profiles, index + 1, output, output_length),
                 false -> {
-                    match out_len < out.length {
+                    match output_length < output.length {
                         true -> {
-                            let _pos: u64 = insert_sorted_unique_u64_shift(out, position, out_len);
-                            canonicalize_targets_loop(profiles, index + 1, out, out_len + 1)
+                            let _pos: u64 = insert_sorted_unique_u64_shift(output, position, output_length);
+                            canonicalize_targets_loop(profiles, index + 1, output, output_length + 1)
                         },
-                        false -> TargetProfileCanonResult { ok: false, count: out_len }
+                        false -> TargetProfileCanonResult { ok: false, count: output_length }
                     }
                 }
             }
         },
-        false -> TargetProfileCanonResult { ok: true, count: out_len }
+        false -> TargetProfileCanonResult { ok: true, count: output_length }
     };
     outcome
 }
 
 public machine canonicalize_target_profiles(
     profiles: @[u64],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> TargetProfileCanonResult {
     let outcome: TargetProfileCanonResult = match profiles.length == 0 {
         true -> TargetProfileCanonResult { ok: true, count: 0 },
         false -> {
             match profiles.length == 1 {
                 true -> {
-                    match out.length >= 1 {
+                    match output.length >= 1 {
                         true -> {
-                            out[0] = profiles[0];
+                            output[0] = profiles[0];
                             TargetProfileCanonResult { ok: true, count: 1 }
                         },
                         false -> TargetProfileCanonResult { ok: false, count: 0 }
                     }
                 },
-                false -> canonicalize_targets_loop(profiles, 0, out, 0)
+                false -> canonicalize_targets_loop(profiles, 0, output, 0)
             }
         }
     };
@@ -487,13 +487,13 @@ public machine validate_lock_target(
 machine is_target_order_bad(
     targets: @[LockTargetSummary],
     index: u64,
-    cur_id: u64
+    current_id: u64
 ) -> bool8
     requires index < targets.length
 {
     let outcome: bool8 = match index > 0 {
         true -> {
-            targets[index - 1].target_id >= cur_id
+            targets[index - 1].target_id >= current_id
         },
         false -> false
     };
@@ -506,11 +506,11 @@ machine validate_lock_targets_loop(
     first_graph_id: u64,
     per_target_requests: u64,
     index: u64,
-    acc_pkgs: u64,
-    acc_reqs: u64,
-    acc_decs: u64
+    accumulator_packages: u64,
+    accumulator_requests: u64,
+    accumulator_decs: u64
 ) -> u8
-    requires index <= targets.length, acc_pkgs <= limits.max_packages, acc_reqs <= limits.max_requests, acc_decs <= limits.max_decisions
+    requires index <= targets.length, accumulator_packages <= limits.max_packages, accumulator_requests <= limits.max_requests, accumulator_decs <= limits.max_decisions
     terminates by targets.length - index
 {
     let outcome: u8 = match index < targets.length {
@@ -522,8 +522,8 @@ machine validate_lock_targets_loop(
                     match index > 0 && target.source_graph_id != first_graph_id {
                         true -> LOCK_ERR_SOURCE_GRAPH_MISMATCH,
                         false -> {
-                            match target.package_count <= limits.max_packages - acc_pkgs && per_target_requests <= limits.max_requests - acc_reqs
-                                    && target.decision_count <= limits.max_decisions - acc_decs {
+                            match target.package_count <= limits.max_packages - accumulator_packages && per_target_requests <= limits.max_requests - accumulator_requests
+                                    && target.decision_count <= limits.max_decisions - accumulator_decs {
                                 true ->
                                     validate_lock_targets_loop(
                                         targets,
@@ -531,9 +531,9 @@ machine validate_lock_targets_loop(
                                         first_graph_id,
                                         per_target_requests,
                                         index + 1,
-                                        acc_pkgs + target.package_count,
-                                        acc_reqs + per_target_requests,
-                                        acc_decs + target.decision_count
+                                        accumulator_packages + target.package_count,
+                                        accumulator_requests + per_target_requests,
+                                        accumulator_decs + target.decision_count
                                     ),
                                 false -> LOCK_ERR_COUNT_LIMIT_EXCEEDED
                             }

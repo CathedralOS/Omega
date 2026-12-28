@@ -299,9 +299,9 @@ pub trait SimdScratchAlloc {
 }
 
 mod float_ops;
-mod helpers;
 mod integer_binary;
 mod integer_unary;
+mod sequence_emitters;
 
 pub use float_ops::{emit_packed_float_binary, emit_packed_float_ternary, emit_packed_float_unary};
 pub use integer_binary::{emit_packed_integer_binary, emit_packed_integer_ternary};
@@ -328,9 +328,9 @@ mod extmul_tests {
     }
 
     fn contains_simd_subop(ops: &[Instruction], subop: u32) -> bool {
-        ops.iter().any(|op| {
+        ops.iter().any(|operation| {
             matches!(
-                op,
+                operation,
                 Instruction::Prefixed {
                     prefix: 0xFD,
                     subopcode,

@@ -1247,7 +1247,7 @@ mod correspondence_and_obligation_tests {
         };
 
         let module = TerminalModule::declarations();
-        let param_order = [BoundaryParameterKind::Scalar];
+        let parameter_order = [BoundaryParameterKind::Scalar];
         let v1 = ValueDeclaration {
             id: ValueId::new(1).unwrap(),
             scalar_type: ScalarType::Boolean,
@@ -1259,11 +1259,11 @@ mod correspondence_and_obligation_tests {
             qualifications: ScalarQualificationSetId::ZERO,
         };
         let proof = MachineContract::empty(ContractId::new(1).unwrap());
-        let selected_params = [v1];
+        let selected_parameters = [v1];
         let selected_result = TerminalMachineResult::Scalar(v2);
         let selected = CallableContractView {
-            parameter_order: &param_order,
-            scalar_parameters: &selected_params,
+            parameter_order: &parameter_order,
+            scalar_parameters: &selected_parameters,
             structural_parameters: &[],
             result: &selected_result,
             proof: &proof,
@@ -1271,11 +1271,11 @@ mod correspondence_and_obligation_tests {
             crash_policy: CallableCrashPolicy::Closed,
         };
 
-        let valid_required_params = [v1];
+        let valid_required_parameters = [v1];
         let valid_required_result = TerminalMachineResult::Scalar(v2);
         let valid_required = CallableContractView {
-            parameter_order: &param_order,
-            scalar_parameters: &valid_required_params,
+            parameter_order: &parameter_order,
+            scalar_parameters: &valid_required_parameters,
             structural_parameters: &[],
             result: &valid_required_result,
             proof: &proof,

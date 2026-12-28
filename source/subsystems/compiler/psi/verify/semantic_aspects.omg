@@ -115,8 +115,8 @@ public machine verify_affine_partial_and_shapes_aspect(
     shape_types: @[|shape_transfers|::ShapeType],
     shape_fields: @[|shape_transfers|::ShapeField],
     shape_state_scratch: @mutable [u8],
-    shape_stack_idx_scratch: @mutable [u64],
-    shape_stack_cur_scratch: @mutable [u64],
+    shape_stack_index_scratch: @mutable [u64],
+    shape_stack_current_scratch: @mutable [u64],
     domains: @[|shape_transfers|::DomainInfo],
     domain_edges: @[|shape_transfers|::DomainReqEdge],
     claimed_domains: @[u64],
@@ -132,8 +132,8 @@ public machine verify_affine_partial_and_shapes_aspect(
         shape_types,
         shape_fields,
         shape_state_scratch,
-        shape_stack_idx_scratch,
-        shape_stack_cur_scratch,
+        shape_stack_index_scratch,
+        shape_stack_current_scratch,
         domains,
         domain_edges,
         claimed_domains,
@@ -182,7 +182,7 @@ public machine verify_linear_sync_aspect(
 
 public machine verify_suspension_loans_and_frontier_aspect(
     config: @|sync_and_borrows_verifier|::SyncSuspensionScalarConfig,
-    loan_arg_path: @[|suspension_loans|::ArgPathSeg],
+    loan_argument_path: @[|suspension_loans|::ArgPathSeg],
     loan_births: @[|suspension_loans|::BirthNode],
     loan_surviving: @mutable [|suspension_loans|::SurvivingEntry],
     materialized_loans_scratch: @mutable [|suspension_loans|::LoanRecord],
@@ -194,7 +194,7 @@ public machine verify_suspension_loans_and_frontier_aspect(
 ) -> |refusals|::AspectVerifyOutcome {
     map_ownership_outcome(|ownership_sync|::verifier_verify_suspension_loans_and_frontier_slices(
         config,
-        loan_arg_path,
+        loan_argument_path,
         loan_births,
         loan_surviving,
         materialized_loans_scratch,
@@ -254,10 +254,10 @@ public machine verify_native_borrows_escape_and_shared_mutation_aspect(
 
 public machine verify_caller_and_layout_aspect(
     config: @|callables_verifier|::CallableCallerAndLayoutScalarConfig,
-    caller_static_args: @[u64],
+    caller_static_arguments: @[u64],
     caller_telescope: @[|caller_matching|::TelescopeParamRow],
     caller_domains: @[|caller_matching|::DomainDeclRow],
-    caller_req_edges: @[u64],
+    caller_requirement_edges: @[u64],
     caller_required_seeds: @[u64],
     caller_delivered_seeds: @[u64],
     caller_required_closure_scratch: @mutable [u64],
@@ -265,10 +265,10 @@ public machine verify_caller_and_layout_aspect(
 ) -> |refusals|::AspectVerifyOutcome {
     map_cpc_outcome(|callables_verifier|::verify_caller_and_layout(
         config,
-        caller_static_args,
+        caller_static_arguments,
         caller_telescope,
         caller_domains,
-        caller_req_edges,
+        caller_requirement_edges,
         caller_required_seeds,
         caller_delivered_seeds,
         caller_required_closure_scratch,
@@ -278,12 +278,12 @@ public machine verify_caller_and_layout_aspect(
 
 public machine verify_boundary_gates_aspect(
     config: @|callables_verifier|::CallableBoundaryGatesScalarConfig,
-    boundary_inline_decls: @[|boundary_access|::InlineTypeDecl],
+    boundary_inline_declarations: @[|boundary_access|::InlineTypeDecl],
     boundary_inline_scheduled_scratch: @mutable [u64],
     boundary_witness_ops: @[|boundary_access|::WitnessOpRow],
-    invocation_completion_args: @[|boundary_invocations|::CompletionArgRow],
+    invocation_completion_arguments: @[|boundary_invocations|::CompletionArgRow],
     invocation_provider_choices: @[|boundary_invocations|::ProviderChoiceRow],
-    result_param_accesses: @[u64],
+    result_parameter_accesses: @[u64],
     result_ref_outputs: @[|boundary_results|::BoundaryRefOutputRow],
     result_deps: @[|boundary_results|::BoundaryDepRow],
     result_provider_anchors: @[|boundary_results|::ProviderAnchorRow],
@@ -291,12 +291,12 @@ public machine verify_boundary_gates_aspect(
 ) -> |refusals|::AspectVerifyOutcome {
     map_cpc_outcome(|callables_verifier|::verify_boundary_gates(
         config,
-        boundary_inline_decls,
+        boundary_inline_declarations,
         boundary_inline_scheduled_scratch,
         boundary_witness_ops,
-        invocation_completion_args,
+        invocation_completion_arguments,
         invocation_provider_choices,
-        result_param_accesses,
+        result_parameter_accesses,
         result_ref_outputs,
         result_deps,
         result_provider_anchors,
@@ -309,7 +309,7 @@ public machine verify_opening_restoration_and_owned_aspect(
     opening_between_ops: @[|package_versions|::BetweenOpRow],
     restoration_storage_uses: @[|restoration_fields|::StorageUseRow],
     restoration_establish_sites: @[|restoration_homes|::EstablishSiteRow],
-    restoration_call_write_args: @[|restoration_homes|::CallWriteArgRow],
+    restoration_call_write_arguments: @[|restoration_homes|::CallWriteArgRow],
     owned_reach_links: @[|package_owned|::ReachLink],
     owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::AspectVerifyOutcome {
@@ -318,7 +318,7 @@ public machine verify_opening_restoration_and_owned_aspect(
         opening_between_ops,
         restoration_storage_uses,
         restoration_establish_sites,
-        restoration_call_write_args,
+        restoration_call_write_arguments,
         owned_reach_links,
         owned_seen_scratch
     ))
@@ -386,7 +386,7 @@ public machine verify_machine_linear_flow_aspect(
     cleanups: @[|sync_flow_state|::FlowCleanupRow],
     callbacks: @[u64],
     boundaries: @[|sync_flow_state|::FlowBoundaryRow],
-    boundary_params: @[u64],
+    boundary_parameters: @[u64],
     pending_bodies: @[u64],
     imported_summaries: @[|sync_flow_state|::FlowSummaryMeta],
     summaries: @[|sync_flow_state|::FlowSummaryMeta],
@@ -430,7 +430,7 @@ public machine verify_machine_linear_flow_aspect(
         cleanups,
         callbacks,
         boundaries,
-        boundary_params,
+        boundary_parameters,
         pending_bodies,
         imported_summaries,
         summaries,
@@ -552,9 +552,9 @@ public machine verify_bounded_integer_bound_rules_aspect(
 public machine verify_mathematical_integer_prefix_aspect(
     arena: @mutable |math_int|::IntegerProofState,
     terms: @[|math_terms|::TermNode],
-    decls: @[|math_terms|::Declaration]
+    declarations: @[|math_terms|::Declaration]
 ) -> |refusals|::AspectVerifyOutcome {
-    let outcome: |refusals|::AspectVerifyOutcome = match |math_int|::valid_prefix(arena, terms, decls) {
+    let outcome: |refusals|::AspectVerifyOutcome = match |math_int|::valid_prefix(arena, terms, declarations) {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::MathematicalProofInvalid { code: arena.status }
@@ -568,10 +568,10 @@ public machine verify_mathematical_integer_core_aspect(
     terms: @mutable [|math_terms|::TermNode],
     memo: @mutable [|math_remap|::RemapSlot],
     work: @mutable [|math_terms|::RemapFrame],
-    decls: @mutable [|math_terms|::Declaration],
+    declarations: @mutable [|math_terms|::Declaration],
     theory: @mutable |math_int|::IntegerTheory
 ) -> |refusals|::AspectVerifyOutcome {
-    let outcome: |refusals|::AspectVerifyOutcome = match |math_int|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
+    let outcome: |refusals|::AspectVerifyOutcome = match |math_int|::ensure_integer_core(arena, terms, memo, work, declarations, theory) {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::MathematicalProofInvalid { code: arena.status }

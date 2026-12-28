@@ -9,23 +9,23 @@ machine append_x86_store_mem_fast(
     text_store: @mutable [u8],
     position: u64,
     rex_w: u8,
-    reg_low: u8,
+    register_low: u8,
     base_low: u8,
-    disp: u32
+    displacement: u32
 ) -> u64
-    requires reg_low < 8u8 && base_low < 8u8
+    requires register_low < 8u8 && base_low < 8u8
 {
-    let outcome: u64 = match disp == 0u32 && base_low != 5u8 {
+    let outcome: u64 = match displacement == 0u32 && base_low != 5u8 {
         true -> {
-            let seq3: [u8; 3] = [rex_w, 137u8, (reg_low << 3u8) | base_low];
+            let seq3: [u8; 3] = [rex_w, 137u8, (register_low << 3u8) | base_low];
             |text|::append_text_slice(@seq3[..], 3u64, position, text_store)
         },
         false -> {
             let seq4: [u8; 4] = [
                 rex_w,
                 137u8,
-                64u8 | (reg_low << 3u8) | base_low,
-                (disp & 255u32) as u8
+                64u8 | (register_low << 3u8) | base_low,
+                (displacement & 255u32) as u8
             ];
             |text|::append_text_slice(@seq4[..], 4u64, position, text_store)
         }
@@ -35,15 +35,15 @@ machine append_x86_store_mem_fast(
 
 machine encode_x86_store_fast(
     text_store: @mutable [u8],
-    fast_lhs: u8,
-    fast_rhs: u8,
+    fast_left_operand: u8,
+    fast_right_operand: u8,
     fast_width_raw: u8,
-    disp: u32,
+    displacement: u32,
     islot: u64,
     cursor: |text|::EncodeCursor,
-    ws: @mutable |pipeline|::EmitScratch
+    scratch: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    let outcome: |text|::EncodeCursor = match fast_lhs >= 16u8 || fast_rhs >= 16u8 {
+    let outcome: |text|::EncodeCursor = match fast_left_operand >= 16u8 || fast_right_operand >= 16u8 {
         true -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: islot,
@@ -56,23 +56,23 @@ machine encode_x86_store_fast(
                 false -> fast_width_raw
             };
             let rex_rb: u8 = 64u8 | (
-                match fast_rhs >= 8u8 {
+                match fast_right_operand >= 8u8 {
                     true -> 4u8,
                     false -> 0u8
                 }
             ) | (
-                match fast_lhs >= 8u8 {
+                match fast_left_operand >= 8u8 {
                     true -> 1u8,
                     false -> 0u8
                 }
             );
-            let base_low: u8 = fast_lhs & 7u8;
-            let reg_low: u8 = fast_rhs & 7u8;
+            let base_low: u8 = fast_left_operand & 7u8;
+            let register_low: u8 = fast_right_operand & 7u8;
             let position: u64 = cursor.text_len;
-            let next_len: u64 = match width == 8u8 && base_low != 4u8 && disp <= 127u32 {
-                true -> append_x86_store_mem_fast(text_store, position, rex_rb | 8u8, reg_low, base_low, disp),
+            let next_length: u64 = match width == 8u8 && base_low != 4u8 && displacement <= 127u32 {
+                true -> append_x86_store_mem_fast(text_store, position, rex_rb | 8u8, register_low, base_low, displacement),
                 false -> {
-                    let after_opc: u64 = match width {
+                    let after_opcode: u64 = match width {
                         8u8 -> {
                             let pre: [u8; 2] = [rex_rb | 8u8, 137u8];
                             |text|::append_text_slice(@pre[..], 2u64, position, text_store)
@@ -100,7 +100,7 @@ machine encode_x86_store_fast(
                                 }
                             },
                         1u8 ->
-                            match fast_rhs < 4u8 && fast_lhs < 8u8 {
+                            match fast_right_operand < 4u8 && fast_left_operand < 8u8 {
                                 true -> {
                                     let pre1: [u8; 1] = [136u8];
                                     |text|::append_text_slice(@pre1[..], 1u64, position, text_store)
@@ -112,13 +112,13 @@ machine encode_x86_store_fast(
                             },
                         _ -> |text|::INVALID_OFFSET
                     };
-                    match after_opc > |text|::REL32_SPAN {
-                        true -> after_opc,
-                        false -> append_x86_mem_modrm_disp32(text_store, fast_rhs, fast_lhs, disp, after_opc, ws)
+                    match after_opcode > |text|::REL32_SPAN {
+                        true -> after_opcode,
+                        false -> append_x86_mem_modrm_disp32(text_store, fast_right_operand, fast_left_operand, displacement, after_opcode, scratch)
                     }
                 }
             };
-            match next_len > |text|::REL32_SPAN {
+            match next_length > |text|::REL32_SPAN {
                 true ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -129,7 +129,7 @@ machine encode_x86_store_fast(
                 false -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_OK,
                         site: 0u64,
-                        text_len: next_len,
+                        text_len: next_length,
                         encoded_count: cursor.encoded_count +% 1u64
                     }
             }
@@ -140,68 +140,68 @@ machine encode_x86_store_fast(
 
 machine append_x86_mem_modrm_disp32(
     text_store: @mutable [u8],
-    reg_field: u8,
-    base_reg: u8,
-    disp: u32,
-    text_len: u64,
+    register_field: u8,
+    base_register: u8,
+    displacement: u32,
+    text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires reg_field < 16u8 && base_reg < 16u8
+    requires register_field < 16u8 && base_register < 16u8
 {
-    let reg_low: u8 = reg_field & 7u8;
-    let base_low: u8 = base_reg & 7u8;
+    let register_low: u8 = register_field & 7u8;
+    let base_low: u8 = base_register & 7u8;
     let needs_sib: bool8 = base_low == 4u8;
     let outcome: u64 = match {
-        disp == 0u32 && base_low != 5u8 -> {
-            let modrm: u8 = (reg_low << 3u8) | base_low;
+        displacement == 0u32 && base_low != 5u8 -> {
+            let modrm: u8 = (register_low << 3u8) | base_low;
             match needs_sib {
                 true -> {
-                    let seq: [u8; 2] = [modrm, 36u8];
-                    |text|::append_text_slice(@seq[..], 2u64, text_len, text_store)
+                    let instruction_bytes: [u8; 2] = [modrm, 36u8];
+                    |text|::append_text_slice(@instruction_bytes[..], 2u64, text_length, text_store)
                 },
                 false -> {
-                    let seq: [u8; 1] = [modrm];
-                    |text|::append_text_slice(@seq[..], 1u64, text_len, text_store)
+                    let instruction_bytes: [u8; 1] = [modrm];
+                    |text|::append_text_slice(@instruction_bytes[..], 1u64, text_length, text_store)
                 }
             }
         },
-        disp <= 127u32 -> {
-            let modrm: u8 = 64u8 | (reg_low << 3u8) | base_low;
-            let disp8: u8 = (disp & 255u32) as u8;
+        displacement <= 127u32 -> {
+            let modrm: u8 = 64u8 | (register_low << 3u8) | base_low;
+            let disp8: u8 = (displacement & 255u32) as u8;
             match needs_sib {
                 true -> {
-                    let seq: [u8; 3] = [modrm, 36u8, disp8];
-                    |text|::append_text_slice(@seq[..], 3u64, text_len, text_store)
+                    let instruction_bytes: [u8; 3] = [modrm, 36u8, disp8];
+                    |text|::append_text_slice(@instruction_bytes[..], 3u64, text_length, text_store)
                 },
                 false -> {
-                    let seq: [u8; 2] = [modrm, disp8];
-                    |text|::append_text_slice(@seq[..], 2u64, text_len, text_store)
+                    let instruction_bytes: [u8; 2] = [modrm, disp8];
+                    |text|::append_text_slice(@instruction_bytes[..], 2u64, text_length, text_store)
                 }
             }
         },
         _ -> {
-            let modrm: u8 = 128u8 | (reg_low << 3u8) | base_low;
+            let modrm: u8 = 128u8 | (register_low << 3u8) | base_low;
             match needs_sib {
                 true -> {
-                    let seq: [u8; 6] = [
+                    let instruction_bytes: [u8; 6] = [
                         modrm,
                         36u8,
-                        (disp & 255u32) as u8,
-                        ((disp >> 8u32) & 255u32) as u8,
-                        ((disp >> 16u32) & 255u32) as u8,
-                        ((disp >> 24u32) & 255u32) as u8
+                        (displacement & 255u32) as u8,
+                        ((displacement >> 8u32) & 255u32) as u8,
+                        ((displacement >> 16u32) & 255u32) as u8,
+                        ((displacement >> 24u32) & 255u32) as u8
                     ];
-                    |text|::append_text_slice(@seq[..], 6u64, text_len, text_store)
+                    |text|::append_text_slice(@instruction_bytes[..], 6u64, text_length, text_store)
                 },
                 false -> {
-                    let seq: [u8; 5] = [
+                    let instruction_bytes: [u8; 5] = [
                         modrm,
-                        (disp & 255u32) as u8,
-                        ((disp >> 8u32) & 255u32) as u8,
-                        ((disp >> 16u32) & 255u32) as u8,
-                        ((disp >> 24u32) & 255u32) as u8
+                        (displacement & 255u32) as u8,
+                        ((displacement >> 8u32) & 255u32) as u8,
+                        ((displacement >> 16u32) & 255u32) as u8,
+                        ((displacement >> 24u32) & 255u32) as u8
                     ];
-                    |text|::append_text_slice(@seq[..], 5u64, text_len, text_store)
+                    |text|::append_text_slice(@instruction_bytes[..], 5u64, text_length, text_store)
                 }
             }
         }
@@ -213,17 +213,17 @@ machine append_x86_copy_i64(
     text_store: @mutable [u8],
     destination: u8,
     source: u8,
-    text_len: u64,
+    text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires destination < 16u8 && source < 16u8
 {
-    let outcome: u64 = match destination == source || text_len > |text|::REL32_SPAN {
-        true -> text_len,
+    let outcome: u64 = match destination == source || text_length > |text|::REL32_SPAN {
+        true -> text_length,
         false -> {
-            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(source, destination, @mutable workspace.instruction_scratch[..]);
-            match enc.ok && enc.next_len <= 64u64 {
-                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, text_len, text_store),
+            let append_result: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(source, destination, @mutable workspace.instruction_scratch[..]);
+            match append_result.ok && append_result.next_len <= 64u64 {
+                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], append_result.next_len, text_length, text_store),
                 false -> |text|::INVALID_OFFSET
             }
         }
@@ -235,16 +235,16 @@ machine append_x86_lea_disp(
     text_store: @mutable [u8],
     destination: u8,
     base: u8,
-    imm_mag: u64,
-    is_neg: bool8,
-    text_len: u64,
+    immediate_mag: u64,
+    is_negative: bool8,
+    text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
-    requires destination < 16u8 && base < 16u8 && imm_mag <= 2147483647u64
+    requires destination < 16u8 && base < 16u8 && immediate_mag <= 2147483647u64
 {
-    let signed_disp: u64 = match is_neg {
-        true -> 0u64 -% imm_mag,
-        false -> imm_mag
+    let signed_displacement: u64 = match is_negative {
+        true -> 0u64 -% immediate_mag,
+        false -> immediate_mag
     };
     let rex: u8 = 72u8 | (
         match destination >= 8u8 {
@@ -257,41 +257,41 @@ machine append_x86_lea_disp(
             false -> 0u8
         }
     );
-    let fits_disp8: bool8 = match is_neg {
-        true -> imm_mag <= 128u64,
-        false -> imm_mag <= 127u64
+    let fits_disp8: bool8 = match is_negative {
+        true -> immediate_mag <= 128u64,
+        false -> immediate_mag <= 127u64
     };
     let needs_sib: bool8 = (base & 7u8) == 4u8;
     let outcome: u64 = match fits_disp8 {
         true -> {
             let modrm: u8 = 64u8 | ((destination & 7u8) << 3u8) | (base & 7u8);
-            let disp8: u8 = (signed_disp & 255u64) as u8;
+            let disp8: u8 = (signed_displacement & 255u64) as u8;
             match needs_sib {
                 true -> {
-                    let seq: [u8; 5] = [rex, 141u8, modrm, 36u8, disp8];
-                    |text|::append_text_slice(@seq[..], 5u64, text_len, text_store)
+                    let instruction_bytes: [u8; 5] = [rex, 141u8, modrm, 36u8, disp8];
+                    |text|::append_text_slice(@instruction_bytes[..], 5u64, text_length, text_store)
                 },
                 false -> {
-                    let seq: [u8; 4] = [rex, 141u8, modrm, disp8];
-                    |text|::append_text_slice(@seq[..], 4u64, text_len, text_store)
+                    let instruction_bytes: [u8; 4] = [rex, 141u8, modrm, disp8];
+                    |text|::append_text_slice(@instruction_bytes[..], 4u64, text_length, text_store)
                 }
             }
         },
         false -> {
             let modrm: u8 = 128u8 | ((destination & 7u8) << 3u8) | (base & 7u8);
-            let disp32: u32 = (signed_disp & 4294967295u64) as u32;
+            let disp32: u32 = (signed_displacement & 4294967295u64) as u32;
             let d0: u8 = (disp32 & 255u32) as u8;
             let d1: u8 = ((disp32 >> 8u32) & 255u32) as u8;
             let d2: u8 = ((disp32 >> 16u32) & 255u32) as u8;
             let d3: u8 = ((disp32 >> 24u32) & 255u32) as u8;
             match needs_sib {
                 true -> {
-                    let seq: [u8; 8] = [rex, 141u8, modrm, 36u8, d0, d1, d2, d3];
-                    |text|::append_text_slice(@seq[..], 8u64, text_len, text_store)
+                    let instruction_bytes: [u8; 8] = [rex, 141u8, modrm, 36u8, d0, d1, d2, d3];
+                    |text|::append_text_slice(@instruction_bytes[..], 8u64, text_length, text_store)
                 },
                 false -> {
-                    let seq: [u8; 7] = [rex, 141u8, modrm, d0, d1, d2, d3];
-                    |text|::append_text_slice(@seq[..], 7u64, text_len, text_store)
+                    let instruction_bytes: [u8; 7] = [rex, 141u8, modrm, d0, d1, d2, d3];
+                    |text|::append_text_slice(@instruction_bytes[..], 7u64, text_length, text_store)
                 }
             }
         }
@@ -303,24 +303,24 @@ machine append_x86_mov_imm64(
     text_store: @mutable [u8],
     flags_dead: bool8,
     destination: u8,
-    imm: u64,
-    text_len: u64,
+    immediate_value: u64,
+    text_length: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires destination < 16u8
 {
-    let outcome: u64 = match text_len > |text|::REL32_SPAN {
-        true -> text_len,
+    let outcome: u64 = match text_length > |text|::REL32_SPAN {
+        true -> text_length,
         false -> {
             let allow_xor_zero: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION) == true;
-            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
+            let append_result: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                 destination,
-                imm,
-                flags_dead && allow_xor_zero && imm == 0u64,
+                immediate_value,
+                flags_dead && allow_xor_zero && immediate_value == 0u64,
                 @mutable workspace.instruction_scratch[..]
             );
-            match enc.ok && enc.next_len <= 64u64 {
-                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], enc.next_len, text_len, text_store),
+            match append_result.ok && append_result.next_len <= 64u64 {
+                true -> |text|::append_text_slice(@workspace.instruction_scratch[..], append_result.next_len, text_length, text_store),
                 false -> |text|::INVALID_OFFSET
             }
         }

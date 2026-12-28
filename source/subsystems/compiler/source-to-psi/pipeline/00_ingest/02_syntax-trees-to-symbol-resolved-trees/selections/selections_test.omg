@@ -1,73 +1,73 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use sorted_handles.omg as seh;
-use member_index.omg as mi;
-use conformance_retention.omg as cr;
-use selections.omg as se;
+use {system}/virtual_memory/virtual_memory.omg;
+use sorted_handles.omg;
+use member_index.omg;
+use conformance_retention.omg;
+use selections.omg;
 
 public data Stage02SelectionsBufs [linear] {
-    handles: |seh|::SortedExpressionHandles;
-    discarded: |seh|::SortedExpressionHandles;
-    members: |mi|::MemberIndex;
-    retention: |cr|::RetentionPlan;
+    handles: |sorted_handles|::SortedExpressionHandles;
+    discarded: |sorted_handles|::SortedExpressionHandles;
+    members: |member_index|::MemberIndex;
+    retention: |conformance_retention|::RetentionPlan;
 }
 
 public trait Stage02SelectionsTests {
     machine run(
         bufs: @mutable Stage02SelectionsBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data Stage02SelectionsTestFn = machine(bufs: @mutable Stage02SelectionsBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data Stage02SelectionsTestFn = machine(bufs: @mutable Stage02SelectionsBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_stage02_selections_bufs<const Test: Stage02SelectionsTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    match |seh|::seh_create() {
-        |seh|::SehCreateOutcome::Failed -> {
+    match |sorted_handles|::seh_create() {
+        |sorted_handles|::SehCreateOutcome::Failed -> {
             crash Trap;
         },
-        |seh|::SehCreateOutcome::Ok { set as handles } ->
-            match |seh|::seh_create() {
-                |seh|::SehCreateOutcome::Failed -> {
-                    |seh|::seh_release(move handles);
+        |sorted_handles|::SehCreateOutcome::Ok { set as handles } ->
+            match |sorted_handles|::seh_create() {
+                |sorted_handles|::SehCreateOutcome::Failed -> {
+                    |sorted_handles|::seh_release(move handles);
                     crash Trap;
                 },
-                |seh|::SehCreateOutcome::Ok { set as discarded } ->
-                    match |mi|::mi_create() {
-                        |mi|::MiCreateOutcome::Failed -> {
-                            |seh|::seh_release(move discarded);
-                            |seh|::seh_release(move handles);
+                |sorted_handles|::SehCreateOutcome::Ok { set as discarded } ->
+                    match |member_index|::mi_create() {
+                        |member_index|::MiCreateOutcome::Failed -> {
+                            |sorted_handles|::seh_release(move discarded);
+                            |sorted_handles|::seh_release(move handles);
                             crash Trap;
                         },
-                        |mi|::MiCreateOutcome::Ok { index as members } ->
-                            match |cr|::cr_create() {
-                                |cr|::CrCreateOutcome::Failed -> {
-                                    |mi|::mi_release(move members);
-                                    |seh|::seh_release(move discarded);
-                                    |seh|::seh_release(move handles);
+                        |member_index|::MiCreateOutcome::Ok { index as members } ->
+                            match |conformance_retention|::cr_create() {
+                                |conformance_retention|::CrCreateOutcome::Failed -> {
+                                    |member_index|::mi_release(move members);
+                                    |sorted_handles|::seh_release(move discarded);
+                                    |sorted_handles|::seh_release(move handles);
                                     crash Trap;
                                 },
-                                |cr|::CrCreateOutcome::Ok { plan as retention } -> {
-                                    mutable bufs: Stage02SelectionsBufs = Stage02SelectionsBufs {
+                                |conformance_retention|::CrCreateOutcome::Ok { plan as retention } -> {
+                                    mutable buffers: Stage02SelectionsBufs = Stage02SelectionsBufs {
                                         handles: move handles,
                                         discarded: move discarded,
                                         members: move members,
                                         retention: move retention
                                     };
-                                    Test(@mutable bufs);
+                                    Test(@mutable buffers);
                                     let Stage02SelectionsBufs {
                                         handles as done_h,
                                         discarded as done_d,
                                         members as done_m,
                                         retention as done_r
-                                    } = move bufs;
-                                    |cr|::cr_release(move done_r);
-                                    |mi|::mi_release(move done_m);
-                                    |seh|::seh_release(move done_d);
-                                    |seh|::seh_release(move done_h);
+                                    } = move buffers;
+                                    |conformance_retention|::cr_release(move done_r);
+                                    |member_index|::mi_release(move done_m);
+                                    |sorted_handles|::seh_release(move done_d);
+                                    |sorted_handles|::seh_release(move done_h);
                                 }
                             }
                     }
@@ -99,42 +99,50 @@ public machine test_sorted_expression_handles_fast_path_and_dedup(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Strictly sorted fast path with invalid handle (generation 0) filtered out.
-    |seh|::seh_reset(@mutable bufs.handles);
-    let first_param: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 });
-    let second_param: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 5u32, generation: 0u32 });
-    let p2: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 7u32, generation: 1u32 });
-    let p3: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 7u32, generation: 2u32 });
-    |seh|::seh_finalize(@mutable bufs.handles);
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
+    let first_push_succeeded: bool8 = |sorted_handles|::seh_push_raw(
+        @mutable bufs.handles,
+        |sorted_handles|::ExprHandleKey { arena_index: 2u32, generation: 1u32 }
+    );
+    let second_push_succeeded: bool8 = |sorted_handles|::seh_push_raw(
+        @mutable bufs.handles,
+        |sorted_handles|::ExprHandleKey { arena_index: 5u32, generation: 0u32 }
+    );
+    let p2: bool8 = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 7u32, generation: 1u32 });
+    let p3: bool8 = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 7u32, generation: 2u32 });
+    |sorted_handles|::seh_finalize(@mutable bufs.handles);
 
-    let sorted_ok: bool8 = first_param && second_param && p2 && p3 && bufs.handles.len == 3u64 && |seh|::seh_contains(
+    let sorted_ok: bool8 = first_push_succeeded && second_push_succeeded && p2 && p3 && bufs.handles.len == 3u64 && |sorted_handles|::seh_contains(
         @bufs.handles,
-        |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 }
-    ) && !|seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 5u32, generation: 0u32 }) && |seh|::seh_contains(
+        |sorted_handles|::ExprHandleKey { arena_index: 2u32, generation: 1u32 }
+    ) && !|sorted_handles|::seh_contains(@bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 5u32, generation: 0u32 }) && |sorted_handles|::seh_contains(
         @bufs.handles,
-        |seh|::ExprHandleKey { arena_index: 7u32, generation: 1u32 }
-    ) && |seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 7u32, generation: 2u32 }) && !|seh|::seh_contains(
+        |sorted_handles|::ExprHandleKey { arena_index: 7u32, generation: 1u32 }
+    ) && |sorted_handles|::seh_contains(@bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 7u32, generation: 2u32 }) && !|sorted_handles|::seh_contains(
         @bufs.handles,
-        |seh|::ExprHandleKey { arena_index: 7u32, generation: 3u32 }
+        |sorted_handles|::ExprHandleKey { arena_index: 7u32, generation: 3u32 }
     );
 
     // Unsorted with duplicates -> insertion sort + in-place dedup.
-    |seh|::seh_reset(@mutable bufs.handles);
-    _ = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 9u32, generation: 1u32 });
-    _ = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 1u32, generation: 2u32 });
-    _ = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 9u32, generation: 1u32 });
-    _ = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 4u32, generation: 1u32 });
-    _ = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 1u32, generation: 2u32 });
-    |seh|::seh_finalize(@mutable bufs.handles);
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
+    _ = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 9u32, generation: 1u32 });
+    _ = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 1u32, generation: 2u32 });
+    _ = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 9u32, generation: 1u32 });
+    _ = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 4u32, generation: 1u32 });
+    _ = |sorted_handles|::seh_push_raw(@mutable bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 1u32, generation: 2u32 });
+    |sorted_handles|::seh_finalize(@mutable bufs.handles);
 
-    let dedup_ok: bool8 = bufs.handles.len == 3u64 && |seh|::seh_key_at(@bufs.handles, 0u64).arena_index == 1u32 && |seh|::seh_key_at(@bufs.handles, 1u64).arena_index == 4u32
-        && |seh|::seh_key_at(@bufs.handles, 2u64).arena_index == 9u32 && |seh|::seh_contains(
+    let dedup_ok: bool8 = bufs.handles.len == 3u64 && |sorted_handles|::seh_key_at(@bufs.handles, 0u64).arena_index == 1u32 && |sorted_handles|::seh_key_at(
         @bufs.handles,
-        |seh|::ExprHandleKey { arena_index: 4u32, generation: 1u32 }
-    ) && !|seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 3u32, generation: 1u32 });
+        1u64
+    ).arena_index == 4u32 && |sorted_handles|::seh_key_at(@bufs.handles, 2u64).arena_index == 9u32 && |sorted_handles|::seh_contains(
+        @bufs.handles,
+        |sorted_handles|::ExprHandleKey { arena_index: 4u32, generation: 1u32 }
+    ) && !|sorted_handles|::seh_contains(@bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 3u32, generation: 1u32 });
 
     require_true(sorted_ok && dedup_ok);
 }
@@ -143,7 +151,7 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Name pool: "run" (0..3), "step" (3..7), "run" (7..10), "drop" (10..14)
@@ -153,9 +161,9 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
     let q_drop: [u8; 4] = "drop";
     let q_miss: [u8; 4] = "miss";
 
-    |mi|::mi_reset(@mutable bufs.members);
+    |member_index|::mi_reset(@mutable bufs.members);
     // Owner (2, 1): "step" -> unique complete (machine 20, entry 21)
-    let m_step: |mi|::MemberRecord = |mi|::MemberRecord {
+    let m_step: |member_index|::MemberRecord = |member_index|::MemberRecord {
         machine_index: 20u32,
         machine_generation: 1u32,
         entry_index: 21u32,
@@ -163,14 +171,14 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         complete: true
     };
     // Owner (1, 1): "run" pushed twice (different pool offsets, equal spelling) -> ambiguous
-    let m_run_a: |mi|::MemberRecord = |mi|::MemberRecord {
+    let m_run_a: |member_index|::MemberRecord = |member_index|::MemberRecord {
         machine_index: 10u32,
         machine_generation: 1u32,
         entry_index: 11u32,
         entry_generation: 1u32,
         complete: true
     };
-    let m_run_b: |mi|::MemberRecord = |mi|::MemberRecord {
+    let m_run_b: |member_index|::MemberRecord = |member_index|::MemberRecord {
         machine_index: 12u32,
         machine_generation: 1u32,
         entry_index: 13u32,
@@ -178,7 +186,7 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         complete: true
     };
     // Owner (1, 1): "drop" -> unique incomplete
-    let m_drop: |mi|::MemberRecord = |mi|::MemberRecord {
+    let m_drop: |member_index|::MemberRecord = |member_index|::MemberRecord {
         machine_index: 30u32,
         machine_generation: 1u32,
         entry_index: 31u32,
@@ -186,9 +194,9 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         complete: false
     };
 
-    let ok0: bool8 = |mi|::mi_push_raw(
+    let ok0: bool8 = |member_index|::mi_push_raw(
         @mutable bufs.members,
-        |mi|::MemberKey {
+        |member_index|::MemberKey {
             owner_index: 2u32,
             owner_generation: 1u32,
             name_start: 3u32,
@@ -196,9 +204,9 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         },
         m_step
     );
-    let ok1: bool8 = |mi|::mi_push_raw(
+    let ok1: bool8 = |member_index|::mi_push_raw(
         @mutable bufs.members,
-        |mi|::MemberKey {
+        |member_index|::MemberKey {
             owner_index: 1u32,
             owner_generation: 1u32,
             name_start: 0u32,
@@ -206,9 +214,9 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         },
         m_run_a
     );
-    let ok2: bool8 = |mi|::mi_push_raw(
+    let ok2: bool8 = |member_index|::mi_push_raw(
         @mutable bufs.members,
-        |mi|::MemberKey {
+        |member_index|::MemberKey {
             owner_index: 1u32,
             owner_generation: 1u32,
             name_start: 10u32,
@@ -216,9 +224,9 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         },
         m_drop
     );
-    let ok3: bool8 = |mi|::mi_push_raw(
+    let ok3: bool8 = |member_index|::mi_push_raw(
         @mutable bufs.members,
-        |mi|::MemberKey {
+        |member_index|::MemberKey {
             owner_index: 1u32,
             owner_generation: 1u32,
             name_start: 7u32,
@@ -227,71 +235,115 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
         m_run_b
     );
 
-    |mi|::mi_finalize(@mutable bufs.members, @pool[..]);
+    |member_index|::mi_finalize(@mutable bufs.members, @pool[..]);
 
-    let r_step: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, @pool[..], 2u32, 1u32, @q_step[..]);
-    let r_drop: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, @pool[..], 1u32, 1u32, @q_drop[..]);
-    let r_run: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, @pool[..], 1u32, 1u32, @q_run[..]);
-    let r_miss_name: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, @pool[..], 1u32, 1u32, @q_miss[..]);
-    let r_miss_owner: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, @pool[..], 9u32, 1u32, @q_step[..]);
+    let r_step: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, @pool[..], 2u32, 1u32, @q_step[..]);
+    let r_drop: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, @pool[..], 1u32, 1u32, @q_drop[..]);
+    let r_run: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, @pool[..], 1u32, 1u32, @q_run[..]);
+    let r_miss_name: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, @pool[..], 1u32, 1u32, @q_miss[..]);
+    let r_miss_owner: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, @pool[..], 9u32, 1u32, @q_step[..]);
 
-    let ok: bool8 = ok0 && ok1 && ok2 && ok3 && bufs.members.len == 3u64 && r_step.status == |mi|::MEMBER_LOOKUP_FOUND && r_step.member.machine_index == 20u32
-        && r_step.member.entry_index == 21u32 && r_drop.status == |mi|::MEMBER_LOOKUP_INCOMPLETE && r_run.status == |mi|::MEMBER_LOOKUP_AMBIGUOUS
-        && r_miss_name.status == |mi|::MEMBER_LOOKUP_NOT_FOUND && r_miss_owner.status == |mi|::MEMBER_LOOKUP_NOT_FOUND;
+    let check_passed: bool8 = ok0 && ok1 && ok2 && ok3 && bufs.members.len == 3u64 && r_step.status == |member_index|::MEMBER_LOOKUP_FOUND && r_step.member.machine_index == 20u32
+        && r_step.member.entry_index == 21u32 && r_drop.status == |member_index|::MEMBER_LOOKUP_INCOMPLETE && r_run.status == |member_index|::MEMBER_LOOKUP_AMBIGUOUS
+        && r_miss_name.status == |member_index|::MEMBER_LOOKUP_NOT_FOUND && r_miss_owner.status == |member_index|::MEMBER_LOOKUP_NOT_FOUND;
 
-    require_true(ok);
+    require_true(check_passed);
 
     let names: @[u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefz0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefa";
-    |mi|::mi_reset(@mutable bufs.members);
-    require_true(|mi|::mi_push_raw(@mutable bufs.members, |mi|::MemberKey { owner_index: 1, owner_generation: 1, name_start: 0, name_len: 65 }, m_step));
-    require_true(|mi|::mi_push_raw(@mutable bufs.members, |mi|::MemberKey { owner_index: 1, owner_generation: 1, name_start: 65, name_len: 65 }, m_run_a));
-    |mi|::mi_finalize(@mutable bufs.members, names);
-    let later: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[..65]);
-    let earlier: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[65..]);
-    let prefix: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[..64]);
-    require_true(later.member.machine_index == 20 && earlier.member.machine_index == 10 && prefix.status == |mi|::MEMBER_LOOKUP_NOT_FOUND);
+    |member_index|::mi_reset(@mutable bufs.members);
+    require_true(|member_index|::mi_push_raw(
+        @mutable bufs.members,
+        |member_index|::MemberKey {
+            owner_index: 1,
+            owner_generation: 1,
+            name_start: 0,
+            name_len: 65
+        },
+        m_step
+    ));
+    require_true(|member_index|::mi_push_raw(
+        @mutable bufs.members,
+        |member_index|::MemberKey {
+            owner_index: 1,
+            owner_generation: 1,
+            name_start: 65,
+            name_len: 65
+        },
+        m_run_a
+    ));
+    |member_index|::mi_finalize(@mutable bufs.members, names);
+    let later: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[..65]);
+    let earlier: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[65..]);
+    let prefix: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, names, 1, 1, @names[..64]);
+    require_true(later.member.machine_index == 20 && earlier.member.machine_index == 10 && prefix.status == |member_index|::MEMBER_LOOKUP_NOT_FOUND);
 }
 
 public machine test_conformance_retention_discards_unselected_subtrees(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let m0: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
-    let m1_root: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 };
-    let m1_child: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 3u32, generation: 1u32 };
-    let m2_selected: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 4u32, generation: 1u32 };
+    let first_expression_handle_key: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
+    let second_expression_handle_key: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 2u32, generation: 1u32 };
+    let third_expression_handle_key: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 3u32, generation: 1u32 };
+    let fourth_expression_handle_key: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 4u32, generation: 1u32 };
 
-    let rows: [|cr|::MachineOwnerRow; 4] = [
-        |cr|::MachineOwnerRow { symbol: m0, lexical_root: m0 },
-        |cr|::MachineOwnerRow { symbol: m1_root, lexical_root: m1_root },
-        |cr|::MachineOwnerRow { symbol: m1_child, lexical_root: m1_root },
-        |cr|::MachineOwnerRow { symbol: m2_selected, lexical_root: m2_selected }
+    let rows: [|conformance_retention|::MachineOwnerRow; 4] = [
+        |conformance_retention|::MachineOwnerRow {
+            symbol: first_expression_handle_key,
+            lexical_root: first_expression_handle_key
+        },
+        |conformance_retention|::MachineOwnerRow {
+            symbol: second_expression_handle_key,
+            lexical_root: second_expression_handle_key
+        },
+        |conformance_retention|::MachineOwnerRow {
+            symbol: third_expression_handle_key,
+            lexical_root: second_expression_handle_key
+        },
+        |conformance_retention|::MachineOwnerRow {
+            symbol: fourth_expression_handle_key,
+            lexical_root: fourth_expression_handle_key
+        }
     ];
 
     // Fast path: no synthesized default candidates -> identity ordinals.
-    let no_cands: [|seh|::ExprHandleKey; 0] = [];
-    |seh|::seh_reset(@mutable bufs.handles);
-    let fast_plan_ok: bool8 = |cr|::cr_plan_retention(@rows[..], @bufs.handles, @no_cands[..], @mutable bufs.discarded, @mutable bufs.retention);
-    let fast_ok: bool8 = fast_plan_ok && bufs.retention.retained_count == 4u32 && bufs.retention.discarded_count == 0u32 && |cr|::cr_ordinal_at(
+    let no_cands: [|sorted_handles|::ExprHandleKey; 0] = [];
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
+    let fast_plan_ok: bool8 = |conformance_retention|::cr_plan_retention(
+        @rows[..],
+        @bufs.handles,
+        @no_cands[..],
+        @mutable bufs.discarded,
+        @mutable bufs.retention
+    );
+    let fast_ok: bool8 = fast_plan_ok && bufs.retention.retained_count == 4u32 && bufs.retention.discarded_count == 0u32 && |conformance_retention|::cr_ordinal_at(
         @bufs.retention,
         0u64
-    ) == 0u32 && |cr|::cr_ordinal_at(@bufs.retention, 3u64) == 3u32;
+    ) == 0u32 && |conformance_retention|::cr_ordinal_at(@bufs.retention, 3u64) == 3u32;
 
     // Synthesized candidates `{m1_root, m2_selected}`, only `m2_selected` is selected:
     // `m1_root` and its nested child `m1_child` must be discarded; `m0 -> 0`, `m2_selected -> 1`.
-    let cands: [|seh|::ExprHandleKey; 2] = [m1_root, m2_selected];
-    |seh|::seh_reset(@mutable bufs.handles);
-    _ = |seh|::seh_push_raw(@mutable bufs.handles, m2_selected);
-    |seh|::seh_finalize(@mutable bufs.handles);
-    let discard_plan_ok: bool8 = |cr|::cr_plan_retention(@rows[..], @bufs.handles, @cands[..], @mutable bufs.discarded, @mutable bufs.retention);
-    let discard_ok: bool8 = discard_plan_ok && bufs.retention.retained_count == 2u32 && bufs.retention.discarded_count == 2u32 && |cr|::cr_ordinal_at(
+    let cands: [|sorted_handles|::ExprHandleKey; 2] = [second_expression_handle_key, fourth_expression_handle_key];
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
+    _ = |sorted_handles|::seh_push_raw(@mutable bufs.handles, fourth_expression_handle_key);
+    |sorted_handles|::seh_finalize(@mutable bufs.handles);
+    let discard_plan_ok: bool8 = |conformance_retention|::cr_plan_retention(
+        @rows[..],
+        @bufs.handles,
+        @cands[..],
+        @mutable bufs.discarded,
+        @mutable bufs.retention
+    );
+    let discard_ok: bool8 = discard_plan_ok && bufs.retention.retained_count == 2u32 && bufs.retention.discarded_count == 2u32 && |conformance_retention|::cr_ordinal_at(
         @bufs.retention,
         0u64
-    ) == 0u32 && |cr|::cr_ordinal_at(@bufs.retention, 1u64) == |cr|::ORDINAL_DISCARDED && |cr|::cr_ordinal_at(@bufs.retention, 2u64) == |cr|::ORDINAL_DISCARDED
-        && |cr|::cr_ordinal_at(@bufs.retention, 3u64) == 1u32;
+    ) == 0u32 && |conformance_retention|::cr_ordinal_at(@bufs.retention, 1u64) == |conformance_retention|::ORDINAL_DISCARDED && |conformance_retention|::cr_ordinal_at(
+        @bufs.retention,
+        2u64
+    ) == |conformance_retention|::ORDINAL_DISCARDED && |conformance_retention|::cr_ordinal_at(@bufs.retention, 3u64) == 1u32;
 
     require_true(fast_ok && discard_ok);
 }
@@ -300,101 +352,110 @@ public machine test_wired_stage02_selections_subpackages(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |seh|::seh_reset(@mutable bufs.handles);
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
 
     // 1. authored_selection_ledger
-    require_true(|se|::sel_validate_conformance_reference_selection(true, true));
-    require_true(!|se|::sel_validate_conformance_reference_selection(true, false));
+    require_true(|selections|::sel_validate_conformance_reference_selection(true, true));
+    require_true(!|selections|::sel_validate_conformance_reference_selection(true, false));
 
     // 2. call_selection_and_inference
-    require_true(|se|::sel_lookup_single_conformance_member_machine(10u32, 100u64, 77u32, 100u64) == 77u32);
-    require_true(|se|::sel_lookup_single_conformance_member_machine(10u32, 100u64, 77u32, 999u64) == 4294967295u32);
+    require_true(|selections|::sel_lookup_single_conformance_member_machine(10u32, 100u64, 77u32, 100u64) == 77u32);
+    require_true(|selections|::sel_lookup_single_conformance_member_machine(10u32, 100u64, 77u32, 999u64) == 4294967295u32);
 
     // 3. conformance_blocks
-    require_true(|se|::sel_conformance_symbol_handle_valid(3u32, 1u32));
-    require_true(!|se|::sel_conformance_symbol_handle_valid(3u32, 0u32));
+    require_true(|selections|::sel_conformance_symbol_handle_valid(3u32, 1u32));
+    require_true(!|selections|::sel_conformance_symbol_handle_valid(3u32, 0u32));
 
     // 4. domain_and_token_selections
     let has_type: [bool8; 2] = [false, true];
     let no_type: [bool8; 2] = [false, false];
-    require_true(|se|::sel_data_needs_carrier_binder_scan(@has_type[..]));
-    require_true(!|se|::sel_data_needs_carrier_binder_scan(@no_type[..]));
+    require_true(|selections|::sel_data_needs_carrier_binder_scan(@has_type[..]));
+    require_true(!|selections|::sel_data_needs_carrier_binder_scan(@no_type[..]));
 
     // 5. service_reaches_and_requirements
-    require_true(|se|::sel_validate_service_application(true, true, false) == 0u32);
-    require_true(|se|::sel_validate_service_application(true, false, false) != 0u32);
-    require_true(|se|::sel_validate_service_application(false, true, false) != 0u32);
+    require_true(|selections|::sel_validate_service_application(true, true, false) == 0u32);
+    require_true(|selections|::sel_validate_service_application(true, false, false) != 0u32);
+    require_true(|selections|::sel_validate_service_application(false, true, false) != 0u32);
 }
 
 public machine test_wired_selections_direct_and_child_entrypoints(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let empty_machines: [|cr|::MachineOwnerRow; 0] = [];
-    let empty_cands: [|seh|::ExprHandleKey; 0] = [];
-    require_true(|se|::sel_plan_conformance_retention(@empty_machines[..], @bufs.handles, @empty_cands[..], @mutable bufs.discarded, @mutable bufs.retention));
-    |se|::sel_member_index_reset(@mutable bufs.members);
+    let empty_machines: [|conformance_retention|::MachineOwnerRow; 0] = [];
+    let empty_cands: [|sorted_handles|::ExprHandleKey; 0] = [];
+    require_true(|selections|::sel_plan_conformance_retention(
+        @empty_machines[..],
+        @bufs.handles,
+        @empty_cands[..],
+        @mutable bufs.discarded,
+        @mutable bufs.retention
+    ));
+    |selections|::sel_member_index_reset(@mutable bufs.members);
     require_true(bufs.members.len == 0u64);
-    let inv_ek: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 0u32, generation: 0u32 };
-    require_true(!|se|::sel_expr_handle_key_is_valid(inv_ek));
-    let ok_ek: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
-    require_true(|se|::sel_expr_handle_key_is_valid(ok_ek));
+    let inv_ek: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 0u32, generation: 0u32 };
+    require_true(!|selections|::sel_expr_handle_key_is_valid(inv_ek));
+    let ok_ek: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
+    require_true(|selections|::sel_expr_handle_key_is_valid(ok_ek));
 }
 
 public machine test_selections_grow_past_128_entries(
     bufs: @mutable Stage02SelectionsBufs
 )
     satisfies Stage02SelectionsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Push 300 reverse-ordered handles (> previous SEH_MAX_KEYS = 128), finalize, verify lookup.
-    |seh|::seh_reset(@mutable bufs.handles);
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
     require_true(push_handles_rev(@mutable bufs.handles, 300u32));
-    |seh|::seh_finalize(@mutable bufs.handles);
+    |sorted_handles|::seh_finalize(@mutable bufs.handles);
     require_true(bufs.handles.len == 300u64);
-    require_true(|seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 }));
-    require_true(|seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 300u32, generation: 1u32 }));
-    require_true(!|seh|::seh_contains(@bufs.handles, |seh|::ExprHandleKey { arena_index: 301u32, generation: 1u32 }));
+    require_true(|sorted_handles|::seh_contains(@bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 1u32, generation: 1u32 }));
+    require_true(|sorted_handles|::seh_contains(@bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 300u32, generation: 1u32 }));
+    require_true(!|sorted_handles|::seh_contains(@bufs.handles, |sorted_handles|::ExprHandleKey { arena_index: 301u32, generation: 1u32 }));
 
     // Push 300 member rows (> previous MI_MAX_ROWS = 128), finalize, verify lookup.
     let pool: [u8; 3] = "mem";
-    |mi|::mi_reset(@mutable bufs.members);
+    |member_index|::mi_reset(@mutable bufs.members);
     require_true(push_members_rev(@mutable bufs.members, 300u32));
-    |mi|::mi_finalize(@mutable bufs.members, @pool[..]);
+    |member_index|::mi_finalize(@mutable bufs.members, @pool[..]);
     require_true(bufs.members.len == 300u64);
-    let hit: |mi|::MemberLookupResult = |mi|::mi_lookup_in_owner(@bufs.members, @pool[..], 250u32, 1u32, @pool[..]);
-    require_true(hit.status == |mi|::MEMBER_LOOKUP_FOUND && hit.member.machine_index == 250u32);
+    let member_lookup_result: |member_index|::MemberLookupResult = |member_index|::mi_lookup_in_owner(@bufs.members, @pool[..], 250u32, 1u32, @pool[..]);
+    require_true(member_lookup_result.status == |member_index|::MEMBER_LOOKUP_FOUND && member_lookup_result.member.machine_index == 250u32);
 
     // Plan retention over 300 machines (> previous CR_MAX_MACHINES = 128), discard machine 150.
-    mutable owners: [|cr|::MachineOwnerRow; 300];
+    mutable owners: [|conformance_retention|::MachineOwnerRow; 300];
     fill_owners(@mutable owners[..], 0u64);
-    let drop_key: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 150u32, generation: 1u32 };
-    let cands: [|seh|::ExprHandleKey; 1] = [drop_key];
-    |seh|::seh_reset(@mutable bufs.handles);
-    require_true(|cr|::cr_plan_retention(@owners[..], @bufs.handles, @cands[..], @mutable bufs.discarded, @mutable bufs.retention));
+    let drop_key: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey { arena_index: 150u32, generation: 1u32 };
+    let cands: [|sorted_handles|::ExprHandleKey; 1] = [drop_key];
+    |sorted_handles|::seh_reset(@mutable bufs.handles);
+    require_true(|conformance_retention|::cr_plan_retention(@owners[..], @bufs.handles, @cands[..], @mutable bufs.discarded, @mutable bufs.retention));
     require_true(bufs.retention.machine_count == 300u64 && bufs.retention.retained_count == 299u32 && bufs.retention.discarded_count == 1u32);
-    require_true(|cr|::cr_ordinal_at(@bufs.retention, 149u64) == |cr|::ORDINAL_DISCARDED);
-    require_true(|cr|::cr_ordinal_at(@bufs.retention, 299u64) == 298u32);
+    require_true(|conformance_retention|::cr_ordinal_at(@bufs.retention, 149u64) == |conformance_retention|::ORDINAL_DISCARDED);
+    require_true(|conformance_retention|::cr_ordinal_at(@bufs.retention, 299u64) == 298u32);
 
     machine push_handles_rev(
-        set: @mutable |seh|::SortedExpressionHandles,
+        set: @mutable |sorted_handles|::SortedExpressionHandles,
         remaining: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match remaining == 0u32 {
             true -> true,
             false -> {
-                let ok: bool8 = |seh|::seh_push_raw(set, |seh|::ExprHandleKey { arena_index: remaining, generation: 1u32 });
-                match ok {
+                let seh_push_raw_succeeded: bool8 = |sorted_handles|::seh_push_raw(
+                    set,
+                    |sorted_handles|::ExprHandleKey { arena_index: remaining, generation: 1u32 }
+                );
+                match seh_push_raw_succeeded {
                     true -> push_handles_rev(set, remaining - 1u32),
                     false -> false
                 }
@@ -404,24 +465,24 @@ public machine test_selections_grow_past_128_entries(
     }
 
     machine push_members_rev(
-        index: @mutable |mi|::MemberIndex,
+        index: @mutable |member_index|::MemberIndex,
         remaining: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by remaining
     {
         let outcome: bool8 = match remaining == 0u32 {
             true -> true,
             false -> {
-                let ok: bool8 = |mi|::mi_push_raw(
+                let mi_push_raw_succeeded: bool8 = |member_index|::mi_push_raw(
                     index,
-                    |mi|::MemberKey {
+                    |member_index|::MemberKey {
                         owner_index: remaining,
                         owner_generation: 1u32,
                         name_start: 0u32,
                         name_len: 3u32
                     },
-                    |mi|::MemberRecord {
+                    |member_index|::MemberRecord {
                         machine_index: remaining,
                         machine_generation: 1u32,
                         entry_index: remaining,
@@ -429,7 +490,7 @@ public machine test_selections_grow_past_128_entries(
                         complete: true
                     }
                 );
-                match ok {
+                match mi_push_raw_succeeded {
                     true -> push_members_rev(index, remaining - 1u32),
                     false -> false
                 }
@@ -439,7 +500,7 @@ public machine test_selections_grow_past_128_entries(
     }
 
     machine fill_owners(
-        rows: @mutable [|cr|::MachineOwnerRow],
+        rows: @mutable [|conformance_retention|::MachineOwnerRow],
         index: u64
     )
         requires index <= rows.length
@@ -448,11 +509,11 @@ public machine test_selections_grow_past_128_entries(
         match index < rows.length {
             false -> {},
             true -> {
-                let key: |seh|::ExprHandleKey = |seh|::ExprHandleKey {
+                let key: |sorted_handles|::ExprHandleKey = |sorted_handles|::ExprHandleKey {
                     arena_index: ((index + 1u64) & 4294967295u64) as u32,
                     generation: 1u32
                 };
-                rows[index] = |cr|::MachineOwnerRow { symbol: key, lexical_root: key };
+                rows[index] = |conformance_retention|::MachineOwnerRow { symbol: key, lexical_root: key };
                 fill_owners(rows, index + 1u64)
             }
         };

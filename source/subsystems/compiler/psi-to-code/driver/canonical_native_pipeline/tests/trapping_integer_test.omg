@@ -30,8 +30,8 @@ public data TrappingIntegerTestFn = machine(bufs: @mutable TrappingIntegerTestBu
 public machine with_integer_bufs<const Test: TrappingIntegerTestFn>()
     crashes? Trap
 {
-    mutable bufs: TrappingIntegerTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: TrappingIntegerTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait TrappingIntegerTests {
@@ -81,31 +81,31 @@ machine text_has_u32(
 }
 
 machine publish_trapping(
-    bufs: @mutable TrappingIntegerTestBufs,
+    buffers: @mutable TrappingIntegerTestBufs,
     sub_tag: u8,
-    result_ty: |scalar_body|::ScalarType,
-    operand_ty: |scalar_body|::ScalarType,
+    result_type: |scalar_body|::ScalarType,
+    operand_type: |scalar_body|::ScalarType,
     value_const: u64,
     operand_const: u64,
     crash_mask: u8
 ) -> u64
     crashes? Trap
 {
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
     let unary: bool8 = sub_tag == |structural|::TRAPPING_CONVERT;
     let count: u64 = match unary {
         true -> 2,
         false -> 3
     };
-    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1,
         result: |scalar_body|::ScalarValue {
             id: 1,
             scalar_type: match unary {
-                true -> operand_ty,
-                false -> result_ty
+                true -> operand_type,
+                false -> result_type
             }
         },
         kind: |scalar_body|::INTEGER_CONSTANT,
@@ -115,16 +115,16 @@ machine publish_trapping(
     match unary {
         true -> {},
         false -> {
-            bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+            buffers.publish_input.ops[1] = |scalar_body|::ScalarOperation {
                 id: 2,
-                result: |scalar_body|::ScalarValue { id: 2, scalar_type: operand_ty },
+                result: |scalar_body|::ScalarValue { id: 2, scalar_type: operand_type },
                 kind: |scalar_body|::INTEGER_CONSTANT,
                 constant: operand_const,
                 ..
             };
         }
     };
-    bufs.publish_input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
+    buffers.publish_input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_TRAPPING_INTEGER,
         result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
         sub_tag: sub_tag,
@@ -135,29 +135,29 @@ machine publish_trapping(
         },
         ..
     };
-    bufs.publish_input.struct_op_count = 1;
+    buffers.publish_input.struct_op_count = 1;
     let slot: u64 = match unary {
         true -> 1,
         false -> 2
     };
-    bufs.publish_input.ops[slot] = |scalar_body|::ScalarOperation {
+    buffers.publish_input.ops[slot] = |scalar_body|::ScalarOperation {
         id: count,
-        result: |scalar_body|::ScalarValue { id: count, scalar_type: result_ty },
+        result: |scalar_body|::ScalarValue { id: count, scalar_type: result_type },
         kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
         constant: 0,
         ..
     };
-    bufs.publish_input.op_count = count;
-    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+    buffers.publish_input.op_count = count;
+    buffers.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
         op_count: count,
         exit: |scalar_body|::ScalarExit::Return { edge: 1, value: count },
         ..
     };
-    bufs.publish_input.blocks.count = 1;
+    buffers.publish_input.blocks.count = 1;
     mutable pkg_key: [u8; 32];
     pkg_key[0] = 3;
-    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+    buffers.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
         package_key: pkg_key,
         promises: |canonical_publish|::ScalarPromises { termination: true, crash_mask: crash_mask, .. },
         id: 1,
@@ -165,17 +165,17 @@ machine publish_trapping(
         name_len: 10,
         block_count: 1,
         entry_block: 1,
-        result: |scalar_body|::ScalarValue { id: count, scalar_type: result_ty },
+        result: |scalar_body|::ScalarValue { id: count, scalar_type: result_type },
         ..
     };
-    bufs.publish_input.machine_count = 1;
-    let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-        @bufs.publish_input,
-        @mutable bufs.publish_scratch,
-        @mutable bufs.psiart_bytes[..]
+    buffers.publish_input.machine_count = 1;
+    let pub_result: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.psiart_bytes[..]
     );
-    require_ok(pub_res.ok == true);
-    pub_res.written
+    require_ok(pub_result.ok == true);
+    pub_result.written
 }
 
 public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping(
@@ -196,7 +196,7 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(length > 0 && length <= 16384);
     let bytes: @[u8] = @bufs.psiart_bytes[..length];
     mutable machines: [|scalar_inspection|::MachineSummary; 4];
-    mutable decl_scratch: [u8; 4096];
+    mutable declaration_scratch: [u8; 4096];
     mutable goals: [|evidence|::GoalLink; 64];
     mutable types: [u32; 64];
     mutable graph_rows: [|scope|::GraphMachine; 16];
@@ -205,25 +205,25 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     mutable rl_keys: [u64; 256];
     mutable rl_domains: [|retained|::DomainRow; 64];
     mutable rl_clauses: [|conditions|::Comparison; 64];
-    mutable params_stack: [|scalar_body|::ScalarValue; 32];
-    mutable ops_stack: [|scalar_body|::ScalarOperation; 32];
-    mutable args_stack: [u64; 64];
+    mutable parameters_stack: [|scalar_body|::ScalarValue; 32];
+    mutable operations_stack: [|scalar_body|::ScalarOperation; 32];
+    mutable arguments_stack: [u64; 64];
     require_ok(
         match |scalar_inspection|::read_program(
                 bytes,
                 |closed_module|::default_load_limits(),
                 "linux_x86_64",
                 @mutable machines[..],
-                @mutable params_stack[..],
-                @mutable ops_stack[..],
-                @mutable args_stack[..]
+                @mutable parameters_stack[..],
+                @mutable operations_stack[..],
+                @mutable arguments_stack[..]
             ) {
             |scalar_inspection|::Inspection::UnsupportedShape -> true,
             _ -> false
         }
     );
     mutable block_rows: [|scalar_body|::ScalarBlock; 32];
-    mutable block_params: [|scalar_body|::ScalarValue; 32];
+    mutable block_parameters: [|scalar_body|::ScalarValue; 32];
     mutable block_literals: [u8; 64];
     mutable record_rows: [|rec_inputs|::Input; 32];
     mutable proof_rows: [[u64; 4]; 16];
@@ -234,11 +234,11 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
         |closed_module|::default_load_limits(),
         "linux_x86_64",
         @mutable machines[..],
-        @mutable params_stack[..],
-        @mutable ops_stack[..],
-        @mutable args_stack[..],
+        @mutable parameters_stack[..],
+        @mutable operations_stack[..],
+        @mutable arguments_stack[..],
         @mutable block_rows[..],
-        @mutable block_params[..],
+        @mutable block_parameters[..],
         @mutable block_literals[..],
         @mutable record_rows[..],
         @mutable proof_rows[..],
@@ -247,7 +247,7 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
         true,
         @mutable bufs.ids[..],
         @mutable bufs.inspection,
-        @mutable decl_scratch[..],
+        @mutable declaration_scratch[..],
         @mutable goals[..],
         @mutable types[..],
         @mutable graph_rows[..],
@@ -327,7 +327,7 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
     crashes? Trap
 {
     // Narrow signed left shift (i16 << u8): count bound check + narrow SXTH overflow check.
-    let narrow_len: u64 = publish_trapping(
+    let narrow_length: u64 = publish_trapping(
         bufs,
         |structural|::TRAPPING_SHIFT_LEFT,
         |scalar_body|::signed_type(16),
@@ -336,26 +336,26 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
         4,
         |scalar_body|::CRASH_MASK_TRAP
     );
-    require_ok(narrow_len > 0 && narrow_len <= 16384);
-    let narrow_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[..narrow_len],
+    require_ok(narrow_length > 0 && narrow_length <= 16384);
+    let narrow_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..narrow_length],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(narrow_res.admitted && narrow_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(narrow_res.text_byte_length > 0u64 && narrow_res.text_byte_length <= 4096u64);
-    require_ok(narrow_res.image_byte_length > 64u64 && narrow_res.image_byte_length <= 131072u64);
+    require_ok(narrow_result.admitted && narrow_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(narrow_result.text_byte_length > 0u64 && narrow_result.text_byte_length <= 4096u64);
+    require_ok(narrow_result.image_byte_length > 64u64 && narrow_result.image_byte_length <= 131072u64);
     // `cmp x15, #16`, `b.lo +2`, `b.eq +2`, `brk #0`.
-    require_ok(text_has_u32(@bufs.image_output[..], narrow_res.image_byte_length, 4043325951u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], narrow_res.image_byte_length, 1409286211u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], narrow_res.image_byte_length, 1409286208u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], narrow_res.image_byte_length, 3558866944u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], narrow_result.image_byte_length, 4043325951u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], narrow_result.image_byte_length, 1409286211u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], narrow_result.image_byte_length, 1409286208u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], narrow_result.image_byte_length, 3558866944u32, 0u64));
 
     // Wide unsigned left shift (u64 << i8): count bound check (`cmp x15, #64`) + round-trip check (`cmp x16, x14`).
-    let wide_len: u64 = publish_trapping(
+    let wide_length: u64 = publish_trapping(
         bufs,
         |structural|::TRAPPING_SHIFT_LEFT,
         |scalar_body|::unsigned_type(64),
@@ -364,24 +364,24 @@ public machine test_trapping_left_shift_aarch64_narrow_and_wide_five_stage_nativ
         2,
         |scalar_body|::CRASH_MASK_TRAP
     );
-    require_ok(wide_len > 0 && wide_len <= 16384);
-    let wide_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-        @bufs.psiart_bytes[..wide_len],
+    require_ok(wide_length > 0 && wide_length <= 16384);
+    let wide_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @bufs.psiart_bytes[..wide_length],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(wide_res.admitted && wide_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(wide_res.text_byte_length > 0u64 && wide_res.text_byte_length <= 4096u64);
-    require_ok(wide_res.image_byte_length > 64u64 && wide_res.image_byte_length <= 131072u64);
+    require_ok(wide_result.admitted && wide_result.failed_stage == |driver|::STAGE_NONE);
+    require_ok(wide_result.text_byte_length > 0u64 && wide_result.text_byte_length <= 4096u64);
+    require_ok(wide_result.image_byte_length > 64u64 && wide_result.image_byte_length <= 131072u64);
     // `cmp x15, #64` (`0xf101_01ff`), `cmp x16, x14` (`0xeb0e_021f`), `b.lo +2`, `b.eq +2`, `brk #0`.
-    require_ok(text_has_u32(@bufs.image_output[..], wide_res.image_byte_length, 4043375103u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], wide_res.image_byte_length, 3943563807u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], wide_res.image_byte_length, 1409286211u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], wide_res.image_byte_length, 1409286208u32, 0u64));
-    require_ok(text_has_u32(@bufs.image_output[..], wide_res.image_byte_length, 3558866944u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], wide_result.image_byte_length, 4043375103u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], wide_result.image_byte_length, 3943563807u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], wide_result.image_byte_length, 1409286211u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], wide_result.image_byte_length, 1409286208u32, 0u64));
+    require_ok(text_has_u32(@bufs.image_output[..], wide_result.image_byte_length, 3558866944u32, 0u64));
 }
 
 public machine test_unrouted_trapping_shift_is_not_admitted(
@@ -392,7 +392,7 @@ public machine test_unrouted_trapping_shift_is_not_admitted(
 {
     let length: u64 = publish_trapping(bufs, |structural|::TRAPPING_SHIFT_RIGHT, |scalar_body|::signed_type(16), |scalar_body|::unsigned_type(64), 2, 16, 0);
     require_ok(length > 0 && length <= 16384);
-    let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+    let x64_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
         @mutable bufs.bridge_workspace,
@@ -400,8 +400,8 @@ public machine test_unrouted_trapping_shift_is_not_admitted(
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(!x64_res.admitted && x64_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && x64_res.image_byte_length == 0);
-    let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+    require_ok(!x64_result.admitted && x64_result.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && x64_result.image_byte_length == 0);
+    let arm_result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         @bufs.psiart_bytes[..length],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
         @mutable bufs.bridge_workspace,
@@ -409,7 +409,7 @@ public machine test_unrouted_trapping_shift_is_not_admitted(
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(!arm_res.admitted && arm_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && arm_res.image_byte_length == 0);
+    require_ok(!arm_result.admitted && arm_result.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && arm_result.image_byte_length == 0);
     let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_wasm(
         @bufs.psiart_bytes[..length],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
@@ -447,7 +447,7 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
     check(bufs, |structural|::TRAPPING_CONVERT, word, byte, 0xffffffffffffffffu64, 0, limit);
 
     machine check(
-        bufs: @mutable TrappingIntegerTestBufs,
+        buffers: @mutable TrappingIntegerTestBufs,
         primitive: u8,
         result: |scalar_body|::ScalarType,
         operand: |scalar_body|::ScalarType,
@@ -457,19 +457,19 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
     )
         crashes? Trap
     {
-        let length: u64 = publish_trapping(bufs, primitive, result, operand, value, other, |scalar_body|::CRASH_MASK_TRAP);
+        let length: u64 = publish_trapping(buffers, primitive, result, operand, value, other, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
         let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_wasm(
-            @bufs.psiart_bytes[..length],
+            @buffers.psiart_bytes[..length],
             |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
-            @mutable bufs.bridge_workspace,
-            @mutable bufs.wasm_workspace,
-            @mutable bufs.image_output[..],
-            @mutable bufs.ids[..],
-            @mutable bufs.inspection
+            @mutable buffers.bridge_workspace,
+            @mutable buffers.wasm_workspace,
+            @mutable buffers.image_output[..],
+            @mutable buffers.ids[..],
+            @mutable buffers.inspection
         );
         require_ok(wasm.admitted && wasm.image_byte_length > 0 && wasm.image_byte_length <= 4096);
-        require_ok(text_has_u32(@bufs.image_output[..], wasm.image_byte_length, guard, 0));
+        require_ok(text_has_u32(@buffers.image_output[..], wasm.image_byte_length, guard, 0));
     }
 }
 
@@ -487,35 +487,35 @@ public machine test_binary_traps_reach_checked_native_forms(
     check_form(bufs, |structural|::TRAPPING_SHIFT_LEFT, |scalar_body|::signed_type(32));
 
     machine check_form(
-        bufs: @mutable TrappingIntegerTestBufs,
+        buffers: @mutable TrappingIntegerTestBufs,
         primitive: u8,
         ty: |scalar_body|::ScalarType
     )
         crashes? Trap
     {
-        let length: u64 = publish_trapping(bufs, primitive, ty, ty, 2, 16, |scalar_body|::CRASH_MASK_TRAP);
+        let length: u64 = publish_trapping(buffers, primitive, ty, ty, 2, 16, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
         let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-            @bufs.psiart_bytes[..length],
+            @buffers.psiart_bytes[..length],
             |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
-            @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..],
-            @mutable bufs.ids[..],
-            @mutable bufs.inspection
+            @mutable buffers.bridge_workspace,
+            @mutable buffers.image_output[..],
+            @mutable buffers.ids[..],
+            @mutable buffers.inspection
         );
         require_ok(result.admitted && result.image_byte_length > 64u64 && result.failed_stage == |driver|::STAGE_NONE);
         require_ok(result.encoded_instruction_count > 0u64 && result.text_byte_length > 0u64);
         let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-            @bufs.psiart_bytes[..length],
+            @buffers.psiart_bytes[..length],
             |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
-            @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..],
-            @mutable bufs.ids[..],
-            @mutable bufs.inspection
+            @mutable buffers.bridge_workspace,
+            @mutable buffers.image_output[..],
+            @mutable buffers.ids[..],
+            @mutable buffers.inspection
         );
         require_ok(arm.admitted && arm.image_byte_length > 64u64 && arm.image_byte_length <= 131072u64 && arm.failed_stage == |driver|::STAGE_NONE);
         require_ok(arm.text_byte_length > 0 && arm.text_byte_length <= 4096);
-        require_ok(text_has_u32(@bufs.image_output[..], arm.image_byte_length, 3558866944u32, 0));
+        require_ok(text_has_u32(@buffers.image_output[..], arm.image_byte_length, 3558866944u32, 0));
     }
 }
 
@@ -529,32 +529,32 @@ public machine test_trapping_conversion_preserves_the_input_carrier(
     check_convert(bufs, |scalar_body|::unsigned_type(32), |scalar_body|::signed_type(8));
 
     machine check_convert(
-        bufs: @mutable TrappingIntegerTestBufs,
+        buffers: @mutable TrappingIntegerTestBufs,
         source: |scalar_body|::ScalarType,
         result: |scalar_body|::ScalarType
     )
         crashes? Trap
     {
-        let length: u64 = publish_trapping(bufs, |structural|::TRAPPING_CONVERT, result, source, 5, 0, |scalar_body|::CRASH_MASK_TRAP);
+        let length: u64 = publish_trapping(buffers, |structural|::TRAPPING_CONVERT, result, source, 5, 0, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
         let x86: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-            @bufs.psiart_bytes[..length],
+            @buffers.psiart_bytes[..length],
             |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
-            @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..],
-            @mutable bufs.ids[..],
-            @mutable bufs.inspection
+            @mutable buffers.bridge_workspace,
+            @mutable buffers.image_output[..],
+            @mutable buffers.ids[..],
+            @mutable buffers.inspection
         );
         require_ok(x86.admitted && x86.image_byte_length > 64u64 && x86.encoded_instruction_count > 0u64 && x86.text_byte_length > 0u64);
         let arm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
-            @bufs.psiart_bytes[..length],
+            @buffers.psiart_bytes[..length],
             |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_ARM64),
-            @mutable bufs.bridge_workspace,
-            @mutable bufs.image_output[..],
-            @mutable bufs.ids[..],
-            @mutable bufs.inspection
+            @mutable buffers.bridge_workspace,
+            @mutable buffers.image_output[..],
+            @mutable buffers.ids[..],
+            @mutable buffers.inspection
         );
         require_ok(arm.admitted && arm.image_byte_length > 64u64 && arm.image_byte_length <= 131072u64 && arm.text_byte_length <= 4096);
-        require_ok(text_has_u32(@bufs.image_output[..], arm.image_byte_length, 3558866944u32, 0));
+        require_ok(text_has_u32(@buffers.image_output[..], arm.image_byte_length, 3558866944u32, 0));
     }
 }

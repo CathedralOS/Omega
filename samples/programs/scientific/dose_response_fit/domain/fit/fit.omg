@@ -53,7 +53,8 @@ machine moments(
         position: u64
     )
         requires position <= 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition position < 32 && position < observations.group_count {
             true -> add(observations, sums, log_half, hill, position),
             _ -> done()
@@ -68,17 +69,18 @@ machine moments(
         position: u64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let value: f64 = fraction(observations.group_role[position], observations.group_logarithm[position], log_half, hill);
         let unit_value: f64 = 1.0 - value;
-        let second_value: f64 = observations.group_mean[position];
+        let observed_group_mean: f64 = observations.group_mean[position];
         let weight: f64 = observations.group_weight[position];
         sums.fractions[position] = value;
         sums.uu = sums.uu + weight * unit_value * unit_value;
         sums.uv = sums.uv + weight * unit_value * value;
         sums.vv = sums.vv + weight * value * value;
-        sums.uy = sums.uy + weight * unit_value * second_value;
-        sums.vy = sums.vy + weight * value * second_value;
+        sums.uy = sums.uy + weight * unit_value * observed_group_mean;
+        sums.vy = sums.vy + weight * value * observed_group_mean;
         transition {
             _ -> scan(observations, sums, log_half, hill, position + 1)
         }
@@ -107,7 +109,8 @@ machine squared_error(
         total: f64
     ) -> f64
         requires position <= 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition position < 32 && position < observations.group_count {
             true -> add(observations, sums, low, high, position, total),
             _ -> total
@@ -123,7 +126,8 @@ machine squared_error(
         total: f64
     ) -> f64
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let value: f64 = sums.fractions[position];
         let residual: f64 = observations.group_mean[position] - (low * (1.0 - value) + high * value);
         transition {
@@ -372,7 +376,8 @@ machine curvature(
         position: u64
     )
         requires position <= 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition position < 32 && position < observations.group_count {
             true -> row(observations, query, candidate, sums, position),
             _ -> project(observations, query, candidate, sums)
@@ -387,7 +392,8 @@ machine curvature(
         position: u64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let high_basis: f64 = fraction(observations.group_role[position], observations.group_logarithm[position], candidate.log_half, candidate.hill);
         let low_basis: f64 = 1.0 - high_basis;
         let residual: f64 = observations.group_mean[position] - candidate.low * low_basis - candidate.high * high_basis;
@@ -408,7 +414,8 @@ machine curvature(
         residual: f64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let derivative: f64 = (candidate.high - candidate.low) * high_basis * low_basis;
         let half_derivative: f64 = 0.0 - candidate.hill * derivative;
         let hill_derivative: f64 = (observations.group_logarithm[position] - candidate.log_half) * derivative;
@@ -430,7 +437,8 @@ machine curvature(
         hill_derivative: f64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let weight: f64 = observations.group_weight[position];
         sums.low_low = sums.low_low + weight * low_basis * low_basis;
         sums.low_high = sums.low_high + weight * low_basis * high_basis;
@@ -609,7 +617,8 @@ machine seed_grid(
     t_count: u64,
     h_count: u64
 )
-    requires t_count <= 8 && h_count <= 8 {
+    requires t_count <= 8 && h_count <= 8
+{
     sample_shape(observations, query, seed.log_half, seed.hill, best);
     transition {
         _ -> grid(observations, query, best, t_count, h_count, 0, 0)
@@ -625,7 +634,8 @@ machine seed_grid(
         h_position: u64
     )
         requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
-        terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
+        terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80)
+    {
         let target: f64 = observations.lower_log_half + (observations.upper_log_half - observations.lower_log_half) * |float_operations|::F64::from_u64(t_position) / |float_operations|::F64::from_u64(t_count);
         let handle: f64 = 0.2 + 4.8 * |float_operations|::F64::from_u64(h_position) / |float_operations|::F64::from_u64(h_count);
         mutable candidate: |model|::Candidate;
@@ -647,7 +657,8 @@ machine seed_grid(
         h_position: u64
     )
         requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
-        terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
+        terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80)
+    {
         copy_candidate(best, @candidate);
         transition {
             _ -> next(observations, query, best, t_count, h_count, t_position, h_position)
@@ -664,7 +675,8 @@ machine seed_grid(
         h_position: u64
     )
         requires t_count <= 8 && h_count <= 8 && t_position <= 8 && h_position <= 8
-        terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80) {
+        terminates by t_position * 9 + h_position -> |nat|::Nat::IncreasingTo(80)
+    {
         transition h_position < h_count {
             true -> grid(observations, query, best, t_count, h_count, t_position, h_position + 1),
             _ -> next_t(observations, query, best, t_count, h_count, t_position)
@@ -680,7 +692,8 @@ machine seed_grid(
         t_position: u64
     )
         requires t_count <= 8 && h_count <= 8 && t_position <= 8
-        terminates by t_position * 9 + 8 -> |nat|::Nat::IncreasingTo(80) {
+        terminates by t_position * 9 + 8 -> |nat|::Nat::IncreasingTo(80)
+    {
         transition t_position < t_count {
             true -> grid(observations, query, best, t_count, h_count, t_position + 1, 0),
             _ -> done()
@@ -710,7 +723,8 @@ machine newton(
         count: u64
     )
         requires count < 100
-        terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000)
+    {
         mutable sums: Curvature;
         curvature(observations, query, best, @mutable sums);
         best.iterations = count + 1;
@@ -732,7 +746,8 @@ machine newton(
         attempt: u64
     )
         requires count < 100 && attempt <= 19
-        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000)
+    {
         let half_diagonal: f64 = sums.half_half + damping * |mathematics|::clamp(sums.half_half, 1.0, 1.0e30);
         let hill_diagonal: f64 = sums.hill_hill + damping * |mathematics|::clamp(sums.hill_hill, 1.0, 1.0e30);
         let determinant: f64 = half_diagonal * hill_diagonal - sums.half_hill * sums.half_hill;
@@ -755,7 +770,8 @@ machine newton(
         attempt: u64
     )
         requires count < 100 && attempt <= 19
-        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000)
+    {
         let half_step: f64 = |mathematics|::clamp((hill_diagonal * sums.half_gradient - sums.half_hill * sums.hill_gradient) / determinant, -1.0, 1.0);
         let hill_step: f64 = |mathematics|::clamp((half_diagonal * sums.hill_gradient - sums.half_hill * sums.half_gradient) / determinant, -1.0, 1.0);
         mutable candidate: |model|::Candidate;
@@ -782,7 +798,8 @@ machine newton(
             half_step: f64
         )
             requires count < 100 && attempt <= 19
-            terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
+            terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000)
+        {
             retry(
                 observations,
                 query,
@@ -806,7 +823,8 @@ machine newton(
         movement: f64
     )
         requires count < 100
-        terminates by count * 20 + 19 -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 + 19 -> |nat|::Nat::IncreasingTo(2000)
+    {
         copy_candidate(best, @candidate);
         budget(observations, query, best, |mathematics|::clamp(damping / 3.0, 0.0000000001, 1.0e30), count + 1)
     }
@@ -822,7 +840,8 @@ machine newton(
         movement: f64
     )
         requires count < 100 && attempt <= 19
-        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000)
+    {
         let selected_branch: bool8 = |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30)
             && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(sums.hill_hill, 0.000000000001, 1.0e30);
         transition selected_branch {
@@ -841,7 +860,8 @@ machine newton(
         attempt: u64
     )
         requires count < 100 && attempt <= 19
-        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000)
+    {
         transition attempt < 19 {
             true -> trial(observations, query, best, sums, damping * 10.0, count, attempt + 1),
             _ -> done()
@@ -856,7 +876,8 @@ machine newton(
         count: u64
     )
         requires count <= 100
-        terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000) {
+        terminates by count * 20 -> |nat|::Nat::IncreasingTo(2000)
+    {
         transition count < 100 {
             true -> iteration(observations, query, best, damping, count),
             _ -> done()
@@ -919,7 +940,8 @@ machine golden(
         best_position: u64
     )
         requires position <= 16
-        terminates by position -> |nat|::Nat::IncreasingTo(16) {
+        terminates by position -> |nat|::Nat::IncreasingTo(16)
+    {
         let axis: f64 = lower + (upper - lower) * |float_operations|::F64::from_u64(position) / 16.0;
         mutable candidate: |model|::Candidate;
         axis_score(observations, query, axis, @mutable candidate);
@@ -939,7 +961,8 @@ machine golden(
         position: u64
     )
         requires position <= 16
-        terminates by position -> |nat|::Nat::IncreasingTo(16) {
+        terminates by position -> |nat|::Nat::IncreasingTo(16)
+    {
         copy_candidate(best, @candidate);
         transition {
             _ -> next(observations, query, best, lower, upper, position, position)
@@ -956,7 +979,8 @@ machine golden(
         best_position: u64
     )
         requires position <= 16
-        terminates by position -> |nat|::Nat::IncreasingTo(16) {
+        terminates by position -> |nat|::Nat::IncreasingTo(16)
+    {
         transition position < 16 {
             true -> scan(observations, query, best, lower, upper, position + 1, best_position),
             _ -> begin(observations, query, best, lower, upper, best_position)
@@ -991,7 +1015,8 @@ machine golden(
         count: u64
     )
         requires count <= 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         transition search.left_value.sse < best.sse {
             true -> accept_left(observations, query, best, search, count),
             _ -> select_right(observations, query, best, search, count)
@@ -1006,7 +1031,8 @@ machine golden(
         count: u64
     )
         requires count <= 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         copy_candidate(best, @search.left_value);
         transition {
             _ -> select_right(observations, query, best, search, count)
@@ -1021,7 +1047,8 @@ machine golden(
         count: u64
     )
         requires count <= 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         transition search.right_value.sse < best.sse {
             true -> accept_right(observations, query, best, search, count),
             _ -> decision(observations, query, best, search, count)
@@ -1036,7 +1063,8 @@ machine golden(
         count: u64
     )
         requires count <= 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         copy_candidate(best, @search.right_value);
         transition {
             _ -> decision(observations, query, best, search, count)
@@ -1051,7 +1079,8 @@ machine golden(
         count: u64
     )
         requires count <= 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         transition count >= 32 {
             true -> finish(best, search, count),
             _ -> narrow(observations, query, best, search, count)
@@ -1066,7 +1095,8 @@ machine golden(
         count: u64
     )
         requires count < 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         transition search.left_value.sse < search.right_value.sse {
             true -> left(observations, query, best, search, count),
             _ -> right(observations, query, best, search, count)
@@ -1081,7 +1111,8 @@ machine golden(
         count: u64
     )
         requires count < 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         search.upper = search.right;
         search.right = search.left;
         copy_candidate(@mutable search.right_value, @search.left_value);
@@ -1100,7 +1131,8 @@ machine golden(
         count: u64
     )
         requires count < 32
-        terminates by count -> |nat|::Nat::IncreasingTo(32) {
+        terminates by count -> |nat|::Nat::IncreasingTo(32)
+    {
         search.lower = search.left;
         search.left = search.right;
         copy_candidate(@mutable search.left_value, @search.right_value);
@@ -1203,7 +1235,8 @@ machine control_bound(
         sum: f64
     ) -> f64
         requires position <= 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition position < 32 && position < observations.count {
             true -> row(observations, parameter, value, position, sum),
             _ -> sum
@@ -1218,7 +1251,8 @@ machine control_bound(
         sum: f64
     ) -> f64
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition (parameter == 0 && observations.role[position] == 1) || (parameter == 1 && observations.role[position] == 2) {
             true -> add(observations, parameter, value, position, sum),
             _ -> scan(observations, parameter, value, position + 1, sum)
@@ -1233,7 +1267,8 @@ machine control_bound(
         sum: f64
     ) -> f64
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let residual: f64 = value - observations.response[position];
         transition {
             _ -> scan(observations, parameter, value, position + 1, sum + residual * residual)
@@ -1255,7 +1290,8 @@ public machine bounds(
         position: u64
     )
         requires position <= 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition position < 32 && position < observations.count {
             true -> row(observations, position),
             _ -> finish(observations)
@@ -1267,7 +1303,8 @@ public machine bounds(
         position: u64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition observations.role[position] == 0 {
             true -> update(observations, position),
             _ -> scan(observations, position + 1)
@@ -1279,7 +1316,8 @@ public machine bounds(
         position: u64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         observations.lower_log_half = |mathematics|::clamp(observations.logarithm[position], 0.0, observations.lower_log_half);
         observations.upper_log_half = |mathematics|::clamp(observations.logarithm[position], observations.upper_log_half, 100.0);
         transition {
@@ -1356,7 +1394,8 @@ machine profile_endpoint(
     position: u64,
     side: u64
 ) -> bool8
-    requires position < 4 && side <= 1 {
+    requires position < 4 && side <= 1
+{
     let edge: f64 = domain_edge(observations, position, side);
     let center: f64 = parameter(@fit.candidate, position);
     let exclusion: f64 = control_bound(observations, position, edge);
@@ -1373,7 +1412,8 @@ machine profile_endpoint(
         center: f64,
         edge: f64
     ) -> bool8
-        requires position < 4 && side <= 1 {
+        requires position < 4 && side <= 1
+    {
         let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: edge };
         mutable candidate: |model|::Candidate;
         optimize(observations, @query, @fit.candidate, @mutable candidate);
@@ -1393,7 +1433,8 @@ machine profile_endpoint(
         iteration: u64
     ) -> bool8
         requires position < 4 && side <= 1 && iteration <= 22
-        terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
+        terminates by iteration -> |nat|::Nat::IncreasingTo(22)
+    {
         let middle: f64 = (inside + outside) / 2.0;
         let exclusion: f64 = control_bound(observations, position, middle);
         transition exclusion > fit.cutoff && iteration < 22 {
@@ -1413,7 +1454,8 @@ machine profile_endpoint(
         iteration: u64
     ) -> bool8
         requires position < 4 && side <= 1 && iteration <= 22
-        terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
+        terminates by iteration -> |nat|::Nat::IncreasingTo(22)
+    {
         let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: middle };
         mutable candidate: |model|::Candidate;
         optimize(observations, @query, @fit.candidate, @mutable candidate);
@@ -1435,7 +1477,8 @@ machine profile_endpoint(
         iteration: u64
     ) -> bool8
         requires position < 4 && side <= 1 && iteration <= 22
-        terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
+        terminates by iteration -> |nat|::Nat::IncreasingTo(22)
+    {
         transition iteration >= 22 {
             true -> capacity(fit, position, side, middle, error),
             _ -> branch(observations, fit, position, side, inside, outside, middle, error, iteration)
@@ -1454,7 +1497,8 @@ machine profile_endpoint(
         iteration: u64
     ) -> bool8
         requires position < 4 && side <= 1 && iteration < 22
-        terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
+        terminates by iteration -> |nat|::Nat::IncreasingTo(22)
+    {
         transition error > fit.cutoff {
             true -> bisect(observations, fit, position, side, inside, middle, iteration + 1),
             _ -> bisect(observations, fit, position, side, middle, outside, iteration + 1)
@@ -1468,7 +1512,8 @@ machine profile_endpoint(
         value: f64,
         error: f64
     ) -> bool8
-        requires position < 4 && side <= 1 {
+        requires position < 4 && side <= 1
+    {
         let slot: u64 = position * 2 + side;
         transition position < 4 && slot < 8 {
             true -> store(fit, position, slot, side, value, error),
@@ -1484,7 +1529,8 @@ machine profile_endpoint(
         value: f64,
         error: f64
     ) -> bool8
-        requires position < 4 && slot < 8 {
+        requires position < 4 && slot < 8
+    {
         fit.endpoint_sse[slot] = error;
         transition side == 0 {
             true -> lower(fit, position, value),
@@ -1497,7 +1543,8 @@ machine profile_endpoint(
         position: u64,
         value: f64
     ) -> bool8
-        requires position < 4 {
+        requires position < 4
+    {
         fit.lower[position] = value;
         true
     }
@@ -1507,7 +1554,8 @@ machine profile_endpoint(
         position: u64,
         value: f64
     ) -> bool8
-        requires position < 4 {
+        requires position < 4
+    {
         fit.upper[position] = value;
         true
     }
@@ -1566,7 +1614,8 @@ public machine fit_curve(
         side: u64
     )
         requires position <= 4 && side <= 1
-        terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
+        terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9)
+    {
         transition position < 4 {
             true -> endpoint(observations, fit, position, side),
             _ -> reconstruct(observations, fit, 0)
@@ -1580,7 +1629,8 @@ public machine fit_curve(
         side: u64
     )
         requires position < 4 && side <= 1
-        terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
+        terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9)
+    {
         let closed: bool8 = profile_endpoint(observations, fit, position, side);
         transition closed {
             true -> next(observations, fit, position, side),
@@ -1595,7 +1645,8 @@ public machine fit_curve(
         side: u64
     )
         requires position < 4 && side <= 1
-        terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
+        terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9)
+    {
         transition side == 0 {
             true -> profiles(observations, fit, position, 1),
             _ -> profiles(observations, fit, position + 1, 0)
@@ -1608,7 +1659,8 @@ public machine fit_curve(
         position: u64
     )
         requires position <= 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         transition position < 32 && position < observations.count {
             true -> row(observations, fit, position),
             _ -> success(fit)
@@ -1621,7 +1673,8 @@ public machine fit_curve(
         position: u64
     )
         requires position < 32
-        terminates by position -> |nat|::Nat::IncreasingTo(32) {
+        terminates by position -> |nat|::Nat::IncreasingTo(32)
+    {
         let value: f64 = fraction(observations.role[position], observations.logarithm[position], fit.candidate.log_half, fit.candidate.hill);
         let predicted: f64 = fit.candidate.low * (1.0 - value) + fit.candidate.high * value;
         fit.reconstruction[position] = predicted;
@@ -1677,7 +1730,8 @@ machine group_replicates(
         position: u64
     )
         requires position <= 32
-        terminates by position * 33 -> |nat|::Nat::IncreasingTo(1056) {
+        terminates by position * 33 -> |nat|::Nat::IncreasingTo(1056)
+    {
         transition position < 32 && position < observations.count {
             true -> search(observations, position, 0),
             _ -> done()
@@ -1690,7 +1744,8 @@ machine group_replicates(
         group: u64
     )
         requires position < 32 && group <= 32
-        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056)
+    {
         transition group < 32 {
             true -> capacity(observations, position, group),
             _ -> done()
@@ -1703,7 +1758,8 @@ machine group_replicates(
         group: u64
     )
         requires position < 32 && group < 32
-        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056)
+    {
         transition group < observations.group_count {
             true -> compare(observations, position, group),
             _ -> initialize(observations, position, group)
@@ -1716,7 +1772,8 @@ machine group_replicates(
         group: u64
     )
         requires position < 32 && group < 32
-        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056)
+    {
         transition observations.group_dose[group] == observations.dose[position] && observations.group_role[group] == observations.role[position] {
             true -> accumulate(observations, position, group),
             _ -> search(observations, position, group + 1)
@@ -1729,7 +1786,8 @@ machine group_replicates(
         group: u64
     )
         requires position < 32 && group < 32
-        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056)
+    {
         observations.group_dose[group] = observations.dose[position];
         observations.group_role[group] = observations.role[position];
         observations.group_logarithm[group] = observations.logarithm[position];
@@ -1748,7 +1806,8 @@ machine group_replicates(
         group: u64
     )
         requires position < 32 && group < 32
-        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056) {
+        terminates by position * 33 + group -> |nat|::Nat::IncreasingTo(1056)
+    {
         let response: f64 = observations.response[position];
         let weight: f64 = observations.group_weight[group] + 1.0;
         let delta: f64 = response - observations.group_mean[group];

@@ -501,15 +501,15 @@ public machine origin_atoms_conflict(
             match left_atom.root_place != right_atom.root_place {
                 true -> ORIGIN_CONFLICT_NONE,
                 false -> {
-                    let common_len: u64 = match left_atom.step_len <= right_atom.step_len {
+                    let common_length: u64 = match left_atom.step_len <= right_atom.step_len {
                         true -> left_atom.step_len,
                         false -> right_atom.step_len
                     };
-                    let bounds_ok: bool8 = left_atom.step_start <= left_steps.length && common_len <= left_steps.length - left_atom.step_start
-                        && right_atom.step_start <= right_steps.length && common_len <= right_steps.length - right_atom.step_start;
+                    let bounds_ok: bool8 = left_atom.step_start <= left_steps.length && common_length <= left_steps.length - left_atom.step_start
+                        && right_atom.step_start <= right_steps.length && common_length <= right_steps.length - right_atom.step_start;
                     let overlaps: bool8 = match bounds_ok {
                         false -> true,
-                        true -> steps_overlap_loop(left_steps, left_atom.step_start, right_steps, right_atom.step_start, common_len, 0u64)
+                        true -> steps_overlap_loop(left_steps, left_atom.step_start, right_steps, right_atom.step_start, common_length, 0u64)
                     };
                     match overlaps {
                         false -> ORIGIN_CONFLICT_NONE,
@@ -889,9 +889,16 @@ machine transfer_single_callee_atom_loop(
                                                 step_len: out_step_count
                                             },
                                         true -> {
-                                            let callee_dest_start: u64 = out_step_count + caller_atom.step_len;
+                                            let callee_destination_start: u64 = out_step_count + caller_atom.step_len;
                                             copy_steps_loop(arg_steps, caller_atom.step_start, caller_atom.step_len, 0u64, out_steps, out_step_count);
-                                            copy_steps_loop(callee_steps, callee_atom.step_start, callee_atom.step_len, 0u64, out_steps, callee_dest_start);
+                                            copy_steps_loop(
+                                                callee_steps,
+                                                callee_atom.step_start,
+                                                callee_atom.step_len,
+                                                0u64,
+                                                out_steps,
+                                                callee_destination_start
+                                            );
                                             out_atoms[out_atom_count] = OriginAtom {
                                                 root_place: caller_atom.root_place,
                                                 root_version: caller_atom.root_version,
@@ -958,8 +965,8 @@ machine origin_call_transfer_loop(
                         step_len: out_step_count
                     },
                 true -> {
-                    let arg_range: OriginSetRange = arg_ranges[callee_atom.root_place];
-                    match arg_range.atom_len > 0u64 && arg_range.atom_start <= arg_atoms.length && arg_range.atom_len <= arg_atoms.length - arg_range.atom_start {
+                    let argument_range: OriginSetRange = arg_ranges[callee_atom.root_place];
+                    match argument_range.atom_len > 0u64 && argument_range.atom_start <= arg_atoms.length && argument_range.atom_len <= arg_atoms.length - argument_range.atom_start {
                         false -> OriginMutationResult {
                                 status: ORIGIN_ERR_MISSING_OWNER,
                                 atom_len: out_atom_count,
@@ -970,8 +977,8 @@ machine origin_call_transfer_loop(
                                 callee_atom,
                                 callee_steps,
                                 arg_atoms,
-                                arg_range.atom_start,
-                                arg_range.atom_len,
+                                argument_range.atom_start,
+                                argument_range.atom_len,
                                 arg_steps,
                                 0u64,
                                 out_atoms,

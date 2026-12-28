@@ -3,12 +3,12 @@ use {omega}/language/core/collections/slice.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {syntax_trees_text}/storage/relocation.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {prepared_source}/prepared_syntax_side_table.omg;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
 use driver/source_batch/support/adapter_requests.omg;
@@ -17,8 +17,8 @@ use source-syntax/scalar_syntax.omg as syntax;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve;
 use driver/source_batch/stages/type_source_batch.omg as typing;
 use {psi_tokens}/compact.omg as tokens;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data Pass [copy] {
     case Declarations;
@@ -43,36 +43,36 @@ machine declares(
 // and machine specs without preparing machine bodies (used by streaming).
 public machine prepare_file_headers(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     requires roots.count <= roots.items.length
 {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-    |pside|::begin_page(prepared, roots.tables.expressions.count);
-    let empty_syms: [u32; 0] = [];
+    |prepared_syntax_side_table|::begin_page(prepared, roots.tables.expressions.count);
+    let empty_symbols: [u32; 0] = [];
     let summary: |typing|::RootSummary = |typing|::scan_root_summary(roots, roots.count);
     mutable progress: |stage04_prepare|::ConstPassOutcome;
-    prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared, @mutable progress);
+    prepare_page(roots, resolved, typed, @empty_symbols[..], Pass::Declarations, prepared, @mutable progress);
     match summary.has_const {
-        true -> prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress),
+        true -> prepare_page(roots, resolved, typed, @empty_symbols[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress),
         false -> {}
     };
-    prepare_non_machine_predicates(roots, resolved, typed, @empty_syms[..], 0, prepared);
+    prepare_non_machine_predicates(roots, resolved, typed, @empty_symbols[..], 0, prepared);
 
     machine prepare_non_machine_predicates(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         symbols: @[u32],
         index: u64,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
         requires index <= roots.count && roots.count <= roots.items.length
         terminates by roots.count - index
     {
-        match index < roots.count && |pside|::is_ok(prepared) {
+        match index < roots.count && |prepared_syntax_side_table|::is_ok(prepared) {
             false -> {},
             true -> {
                 let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -80,19 +80,19 @@ public machine prepare_file_headers(
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } -> {
-                                let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DATA);
-                                |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared);
+                                let symbol_id: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DATA);
+                                |stage04_prepare|::prepare_predicates(symbol_id, @roots.tables, resolved, typed, definition.requires_facts, false, prepared);
                             },
                             |records|::DataItem::Alias { .. } -> {}
                         },
                     |parser|::Root::Measure { declaration } -> {
-                        let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_MEASURE);
+                        let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MEASURE);
                         |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
                     },
                     |parser|::Root::Domain { declaration } -> {
-                        let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_DOMAIN);
+                        let symbol_id: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN);
                         |stage04_prepare|::prepare_predicates(
-                            sym,
+                            symbol_id,
                             @roots.tables,
                             resolved,
                             typed,
@@ -119,22 +119,22 @@ public machine prepare_file_headers(
 // Prepare a single machine body into the reused prepared side-table scratch.
 public machine prepare_single_machine(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     declaration: |machine_decl|::Machine,
     symbol: u32,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, symbol, prepared);
 }
 
 machine prepare_page(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     symbols: @[u32],
     phase: Pass,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     progress: @mutable |stage04_prepare|::ConstPassOutcome
 )
     requires roots.count <= roots.items.length
@@ -152,10 +152,11 @@ machine prepare_page(
                     prepare_constants_with_buffer(roots, resolved, typed, symbols, prepared, progress, allow_wait, @mutable constants[..]);
                 },
                 false ->
-                    match |dyn|::allocate_zeroed::<|stage04_prepare|::ConstDeclEntry>(roots.count) {
-                        |dyn|::CreateOutcome::Failed -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                        |dyn|::CreateOutcome::Ok { buffer as owned_consts } -> {
-                            mutable consts_buf: |dyn|::DynamicBuffer<|stage04_prepare|::ConstDeclEntry> = move owned_consts;
+                    match |dynamic_buffer|::allocate_zeroed::<|stage04_prepare|::ConstDeclEntry>(roots.count) {
+                        |dynamic_buffer|::CreateOutcome::Failed ->
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_consts } -> {
+                            mutable consts_buffer: |dynamic_buffer|::DynamicBuffer<|stage04_prepare|::ConstDeclEntry> = move owned_consts;
                             run_prepare_consts(
                                 roots,
                                 resolved,
@@ -164,22 +165,22 @@ machine prepare_page(
                                 prepared,
                                 progress,
                                 allow_wait,
-                                |dyn|::as_mut_slice::<|stage04_prepare|::ConstDeclEntry>(@mutable consts_buf)
+                                |dynamic_buffer|::as_mut_slice::<|stage04_prepare|::ConstDeclEntry>(@mutable consts_buffer)
                             );
-                            |dyn|::release::<|stage04_prepare|::ConstDeclEntry>(move consts_buf);
+                            |dynamic_buffer|::release::<|stage04_prepare|::ConstDeclEntry>(move consts_buffer);
                         }
                     }
             }
         },
-        _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |pside|::MAX_PREPARED_SYMS)
+        _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |prepared_syntax_side_table|::MAX_PREPARED_SYMS)
     };
 
     machine run_prepare_consts(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         symbols: @[u32],
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         progress: @mutable |stage04_prepare|::ConstPassOutcome,
         allow_wait: bool8,
         consts_mut: @mutable [|stage04_prepare|::ConstDeclEntry]
@@ -188,16 +189,16 @@ machine prepare_page(
     {
         transition roots.count <= consts_mut.length {
             true -> prepare_constants_with_buffer(roots, resolved, typed, symbols, prepared, progress, allow_wait, consts_mut),
-            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+            false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
         }
     }
 
     machine prepare_constants_with_buffer(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         symbols: @[u32],
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         progress: @mutable |stage04_prepare|::ConstPassOutcome,
         allow_wait: bool8,
         constants: @mutable [|stage04_prepare|::ConstDeclEntry]
@@ -221,7 +222,7 @@ machine prepare_page(
                         progress.advanced = progress.advanced +| outcome.advanced;
                         progress.waiting = progress.waiting || outcome.waiting;
                     },
-                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                    false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
                 }
         };
     }
@@ -231,11 +232,11 @@ machine prepare_page(
     // When no local body advances, leave other pages to the batch walk.
     machine prepare_remaining(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         symbols: @[u32],
         phase: Pass,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         fuel: u64
     )
         requires roots.count <= roots.items.length
@@ -243,7 +244,7 @@ machine prepare_page(
     {
         let prior: u64 = prepared.prepared_bodies;
         prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
-        match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
+        match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |prepared_syntax_side_table|::is_ok(prepared) {
             true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, prepared, fuel - 1),
             false -> {}
         };
@@ -251,7 +252,7 @@ machine prepare_page(
 
     machine collect_constants(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         symbols: @[u32],
         index: u64,
         constants: @mutable [|stage04_prepare|::ConstDeclEntry],
@@ -266,7 +267,7 @@ machine prepare_page(
                 let root: |parser|::Root = |parser|::root_items_get(roots, index);
                 match root {
                     |parser|::Root::Constant { declaration } -> {
-                        let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONSTANT);
+                        let symbol: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONSTANT);
                         constants[count] = |stage04_prepare|::ConstDeclEntry { const_symbol: symbol, initializer: declaration.initializer };
                         collect_constants(roots, resolved, symbols, index + 1, constants, count + 1)
                     },
@@ -280,17 +281,17 @@ machine prepare_page(
 
 machine prepare_roots(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     symbols: @[u32],
     phase: Pass,
     index: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
-    match index < roots.count && |pside|::is_ok(prepared) {
+    match index < roots.count && |prepared_syntax_side_table|::is_ok(prepared) {
         false -> {},
         true -> {
             let declarations: bool8 = declares(phase);
@@ -299,10 +300,11 @@ machine prepare_roots(
                 _ if phase in Pass::Machines && !(root in |parser|::Root::Machine) -> {},
                 _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
-                    let sym: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
+                    let sym: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MACHINE, prepared);
                     match {
-                        |rside|::body_deferred(resolved, sym) -> {},
-                        index > 4294967295u64 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym),
+                        |resolved_syntax_side_table|::body_deferred(resolved, sym) -> {},
+                        index > 4294967295u64 ->
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym),
                         declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
                         !take_body(resolved, sym, phase, prepared) -> {},
                         _ -> {
@@ -313,8 +315,8 @@ machine prepare_roots(
                     }
                 },
                 |parser|::Root::Conformance { declaration } -> {
-                    let owner: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_CONFORMANCE, prepared);
-                    match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
+                    let owner: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONFORMANCE, prepared);
+                    match owner != |resolved_syntax_side_table|::SYMBOL_NONE && |prepared_syntax_side_table|::is_ok(prepared) {
                         true -> prepare_conformance_members(roots, resolved, typed, declaration.members, owner, phase, 0, prepared),
                         false -> {}
                     };
@@ -323,12 +325,12 @@ machine prepare_roots(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
-                            let sym: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_DATA, prepared);
+                            let sym: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DATA, prepared);
                             match declarations || phase in Pass::Records {
                                 true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared),
                                 false -> {}
                             };
-                            match !declarations && |pside|::is_ok(prepared) {
+                            match !declarations && |prepared_syntax_side_table|::is_ok(prepared) {
                                 true -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared),
                                 false -> {}
                             };
@@ -339,7 +341,7 @@ machine prepare_roots(
                     // Bind computed calls after every machine header is available.
                     match !declarations {
                         true -> {
-                            let symbol: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
+                            let symbol: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_MEASURE, prepared);
                             |stage04_prepare|::prepare_measure(@roots.tables, resolved, typed, declaration, symbol, prepared);
                         },
                         false -> {}
@@ -350,7 +352,7 @@ machine prepare_roots(
                         true -> {},
                         false ->
                             |stage04_prepare|::prepare_predicates(
-                                lookup(roots, resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
+                                lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_DOMAIN, prepared),
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -360,8 +362,8 @@ machine prepare_roots(
                             )
                     },
                 |parser|::Root::Trait { declaration } -> {
-                    let owner: u32 = lookup(roots, resolved, symbols, index, |rside|::KIND_TRAIT, prepared);
-                    match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
+                    let owner: u32 = lookup(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_TRAIT, prepared);
+                    match owner != |resolved_syntax_side_table|::SYMBOL_NONE && |prepared_syntax_side_table|::is_ok(prepared) {
                         true -> prepare_requirements(roots, resolved, typed, declaration.machines, owner, declaration.is_boundary, phase, 0u32, prepared),
                         false -> {}
                     }
@@ -378,37 +380,37 @@ machine prepare_roots(
 
     machine lookup(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         symbols: @[u32],
         index: u64,
         kind: u8,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     ) -> u32
         requires index < roots.items.length
     {
-        let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, kind);
-        match sym == |rside|::SYMBOL_NONE {
-            true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        let third_symbol_id: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, kind);
+        match third_symbol_id == |resolved_syntax_side_table|::SYMBOL_NONE {
+            true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             false -> {}
         };
-        sym
+        third_symbol_id
     }
 
     machine prepare_non_boundary_requirement(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
         requirement: |machine_decl|::Machine,
         symbol: u32,
         slot: u32,
         owner: u32,
         phase: Pass,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     ) {
         match requirement.bodyless && phase in Pass::Bodies && requirement.clauses.count > 0 {
             true -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, requirement, symbol, prepared),
             false ->
-                match requirement.bodyless || |rside|::body_deferred(resolved, symbol) {
+                match requirement.bodyless || |resolved_syntax_side_table|::body_deferred(resolved, symbol) {
                     true -> {},
                     false ->
                         match declares(phase) {
@@ -416,12 +418,19 @@ machine prepare_roots(
                                 let parent: u64 = owner as u64;
                                 match parent > 0 && parent <= resolved.type_parameters.length {
                                     true ->
-                                        |pside|::set_sym_enclosing_generic_param_count(
+                                        |prepared_syntax_side_table|::set_sym_enclosing_generic_param_count(
                                             prepared,
                                             symbol,
-                                            |rside|::type_parameters_get(resolved, parent - 1).count
+                                            |resolved_syntax_side_table|::type_parameters_get(resolved, parent - 1).count
                                         ),
-                                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
+                                    false ->
+                                        |prepared_syntax_side_table|::record_refusal(
+                                            prepared,
+                                            |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                            0,
+                                            0,
+                                            owner
+                                        )
                                 };
                                 |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, requirement, symbol, slot, prepared);
                             },
@@ -438,38 +447,44 @@ machine prepare_roots(
 
     machine prepare_requirements(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        signatures: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        signatures: |relocation|::PageHandleSpan,
         owner: u32,
         boundary: bool8,
         phase: Pass,
         offset: u32,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
         requires offset <= signatures.count
         terminates by signatures.count - offset
     {
-        let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
-        let slot: u64 = at -| 1;
+        let signatures_index: u64 = (signatures.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = signatures_index -| 1;
         match {
-            offset == signatures.count || !|pside|::is_ok(prepared) -> {},
-            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length || slot > 4294967295u64 ->
-                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            offset == signatures.count || !|prepared_syntax_side_table|::is_ok(prepared) -> {},
+            signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || signatures_index == 0 || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length || slot > 4294967295u64 ->
+                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
-                let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
-                let id: u64 = symbol as u64;
+                let symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                    resolved,
+                    owner,
+                    slot as u32,
+                    |resolved_syntax_side_table|::KIND_STATE
+                );
+                let fourth_symbol_id: u64 = symbol as u64;
                 let requirement: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
-                match id == 0 || id > typed.boundary_owner.length {
-                    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                match fourth_symbol_id == 0 || fourth_symbol_id > typed.boundary_owner.length {
+                    true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     false ->
                         match !boundary {
                             true -> prepare_non_boundary_requirement(roots, resolved, typed, requirement, symbol, slot as u32, owner, phase, prepared),
                             false ->
-                                match declares(phase) && |tside|::boundary_owner_get(typed, id - 1) == 0 {
+                                match declares(phase) && |typed_syntax_side_table|::boundary_owner_get(typed, fourth_symbol_id - 1) == 0 {
                                     true -> |stage04_prepare|::register_boundary_contract(@roots.tables, resolved, requirement, symbol, prepared),
                                     false ->
-                                        match !declares(phase) && |tside|::boundary_owner_get(typed, id - 1) == owner && requirement.clauses.count > 0 {
+                                        match !declares(phase) && |typed_syntax_side_table|::boundary_owner_get(typed, fourth_symbol_id - 1) == owner
+                                                && requirement.clauses.count > 0 {
                                             true ->
                                                 |stage04_prepare|::prepare_machine_body(
                                                     @roots.tables,
@@ -492,35 +507,46 @@ machine prepare_roots(
 
     machine prepare_conformance_members(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        members: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        members: |relocation|::PageHandleSpan,
         owner: u32,
         phase: Pass,
         offset: u32,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
         requires offset <= members.count
         terminates by members.count - offset
     {
-        let at: u64 = (members.start.arena_index as u64) + (offset as u64);
+        let members_index: u64 = (members.start.arena_index as u64) + (offset as u64);
         match {
-            offset == members.count || !|pside|::is_ok(prepared) -> {},
-            members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
-                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            offset == members.count || !|prepared_syntax_side_table|::is_ok(prepared) -> {},
+            members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || members_index == 0 || members_index >(roots.conformances.used as u64) || members_index > roots.conformances.items.length ->
+                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
-                let slot: u64 = at - 1;
+                let slot: u64 = members_index - 1;
                 match slot < roots.conformances.items.length {
-                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     true -> {
                         let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
                         match item {
                             |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
-                                let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                let member_symbol: u32 = |resolved_syntax_side_table|::find_child_by_decl_and_kind(
+                                    resolved,
+                                    owner,
+                                    slot as u32,
+                                    |resolved_syntax_side_table|::KIND_MACHINE
+                                );
                                 match {
-                                    member_symbol == |rside|::SYMBOL_NONE ->
-                                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                                    |rside|::body_deferred(resolved, member_symbol) -> {},
+                                    member_symbol == |resolved_syntax_side_table|::SYMBOL_NONE ->
+                                        |prepared_syntax_side_table|::record_refusal(
+                                            prepared,
+                                            |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                            0,
+                                            0,
+                                            owner
+                                        ),
+                                    |resolved_syntax_side_table|::body_deferred(resolved, member_symbol) -> {},
                                     phase in Pass::Declarations ->
                                         |stage04_prepare|::prepare_machine_spec(
                                             @roots.tables,
@@ -555,24 +581,25 @@ machine prepare_roots(
 }
 
 machine take_body(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     symbol: u32,
     phase: Pass,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> bool8 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: bool8 = match {
-        !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
-        id == 0 || id > prepared.bodies.length || !(|pside|::bodies_get(prepared, id - 1) in |pside|::BodyDemand::Pending) -> false,
+        !|prepared_syntax_side_table|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
+        symbol_id == 0 || symbol_id > prepared.bodies.length || !(|prepared_syntax_side_table|::bodies_get(prepared, symbol_id - 1) in |prepared_syntax_side_table|::BodyDemand::Pending) ->
+            false,
         prepared.pending_bodies == 0 || prepared.prepared_bodies >= prepared.bodies.length -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             false
         },
         _ -> {
             let next_pending: u64 = prepared.pending_bodies - 1;
             let next_prepared: u64 = prepared.prepared_bodies + 1;
-            |pside|::bodies_set(prepared, id - 1, |pside|::BodyDemand::Prepared);
-            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_BODIES;
+            |prepared_syntax_side_table|::bodies_set(prepared, symbol_id - 1, |prepared_syntax_side_table|::BodyDemand::Prepared);
+            prepared.sym_dirty = prepared.sym_dirty | |prepared_syntax_side_table|::SYM_DIRTY_BODIES;
             prepared.pending_bodies = next_pending;
             prepared.prepared_bodies = next_prepared;
             true
@@ -583,34 +610,51 @@ machine take_body(
 
 machine check_callback_premises(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     caller: u32,
-    clauses: |rel|::PageHandleSpan,
+    clauses: |relocation|::PageHandleSpan,
     start: u32,
     remaining: u32,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     terminates by remaining
 {
     match {
-        !|pside|::is_ok(prepared) || remaining <= start -> {},
-        remaining as u64 > prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller),
+        !|prepared_syntax_side_table|::is_ok(prepared) || remaining <= start -> {},
+        remaining as u64 > prepared.open_calls.length ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller),
         _ -> {
-            let row: |pside|::OpenCall = |pside|::open_calls_get(prepared, (remaining - 1) as u64);
+            let row: |prepared_syntax_side_table|::OpenCall = |prepared_syntax_side_table|::open_calls_get(prepared, (remaining - 1) as u64);
             match row.target {
-                |pside|::OpenTarget::Machine { symbol,.. } -> {
+                |prepared_syntax_side_table|::OpenTarget::Machine { symbol,.. } -> {
                     let binder: u64 = (symbol as u64) -| 1;
-                    match row.caller == caller && symbol != 0 && binder < resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, binder) == |rside|::KIND_GENERIC_PARAM {
+                    match row.caller == caller && symbol != 0 && binder < resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                            resolved,
+                            binder
+                        ) == |resolved_syntax_side_table|::KIND_GENERIC_PARAM {
                         true -> {
-                            let requirement: u32 = binder_requirement(roots, resolved, |rside|::symbol_decl_index_get(resolved, binder) as u64);
-                            let id: u64 = requirement as u64;
-                            match id > 0 && id <= resolved.symbol_kind.length && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_STATE {
+                            let requirement: u32 = binder_requirement(
+                                roots,
+                                resolved,
+                                |resolved_syntax_side_table|::symbol_decl_index_get(resolved, binder) as u64
+                            );
+                            let requirement_id: u64 = requirement as u64;
+                            match requirement_id > 0 && requirement_id <= resolved.symbol_kind.length && |resolved_syntax_side_table|::symbol_kind_get(
+                                    resolved,
+                                    requirement_id - 1
+                                ) == |resolved_syntax_side_table|::KIND_STATE {
                                 true -> {
-                                    let slot: u64 = |rside|::symbol_decl_index_get(resolved, id - 1) as u64;
+                                    let slot: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, requirement_id - 1) as u64;
                                     let site: u64 = row.site as u64;
                                     match {
                                         slot >= roots.signatures.items.length || slot >= (roots.signatures.used as u64) || site >= roots.tables.expressions.nodes.length || site >= roots.tables.expressions.count ->
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, requirement),
+                                            |prepared_syntax_side_table|::record_refusal(
+                                                prepared,
+                                                |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE,
+                                                0,
+                                                0,
+                                                requirement
+                                            ),
                                         _ -> {
                                             let declaration: |machine_decl|::Machine = |machine_decl|::mach_items_get(@roots.signatures, slot);
                                             let covered: bool8 = covers_call(
@@ -623,9 +667,9 @@ machine check_callback_premises(
                                             );
                                             match !covered {
                                                 true ->
-                                                    |pside|::record_refusal(
+                                                    |prepared_syntax_side_table|::record_refusal(
                                                         prepared,
-                                                        |pside|::PREP_REFUSAL_BINDER_CONTRACT,
+                                                        |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT,
                                                         |exprs|::expr_spans_get(@roots.tables.expressions, site).span.start as u64,
                                                         |exprs|::expr_spans_get(@roots.tables.expressions, site).span.end as u64,
                                                         requirement
@@ -641,9 +685,9 @@ machine check_callback_premises(
                         false -> {}
                     };
                 },
-                |pside|::OpenTarget::Requirement { .. } -> {},
-                |pside|::OpenTarget::BoundaryContract { .. } -> {},
-                |pside|::OpenTarget::Boundary { .. } -> {}
+                |prepared_syntax_side_table|::OpenTarget::Requirement { .. } -> {},
+                |prepared_syntax_side_table|::OpenTarget::BoundaryContract { .. } -> {},
+                |prepared_syntax_side_table|::OpenTarget::Boundary { .. } -> {}
             };
             check_callback_premises(roots, resolved, caller, clauses, start, remaining - 1, prepared)
         }
@@ -651,10 +695,10 @@ machine check_callback_premises(
 
     machine covers_call(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         requirement: u32,
         declaration: |machine_decl|::Machine,
-        clauses: |rel|::PageHandleSpan,
+        clauses: |relocation|::PageHandleSpan,
         node: |exprs|::ExpressionNode
     ) -> bool8 {
         let outcome: bool8 = match node {
@@ -675,17 +719,17 @@ machine check_callback_premises(
 
     machine binder_requirement(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         index: u64
     ) -> u32 {
         let outcome: u32 = match {
             index >= roots.tables.generics.types.length || index >= (roots.tables.generics.type_count as u64) -> 0,
             _ ->
-                match |decl|::gen_types_get(@roots.tables.generics, index).kind {
-                    |decl|::TypeParameterKind::Const { type_reference } -> {
-                        let at: u64 = type_reference.arena_index as u64;
-                        match at > 0 && at <= resolved.type_syms.length && type_reference.generation == roots.tables.text.sources[0].generation {
-                            true -> |rside|::type_syms_get(resolved, at - 1),
+                match |declarations|::gen_types_get(@roots.tables.generics, index).kind {
+                    |declarations|::TypeParameterKind::Const { type_reference } -> {
+                        let type_reference_index: u64 = type_reference.arena_index as u64;
+                        match type_reference_index > 0 && type_reference_index <= resolved.type_syms.length && type_reference.generation == roots.tables.text.sources[0].generation {
+                            true -> |resolved_syntax_side_table|::type_syms_get(resolved, type_reference_index - 1),
                             false -> 0
                         }
                     },
@@ -701,11 +745,11 @@ machine check_callback_premises(
 // Keep the requirement and caller parameter positions distinct.
 machine covers_memberships(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     requirement: u32,
     declaration: |machine_decl|::Machine,
-    arguments: |rel|::PageHandleSpan,
-    caller: |rel|::PageHandleSpan,
+    arguments: |relocation|::PageHandleSpan,
+    caller: |relocation|::PageHandleSpan,
     remaining: u32
 ) -> bool8
     terminates by remaining
@@ -733,12 +777,12 @@ machine covers_memberships(
 
     machine check_facts(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         requirement: u32,
-        parameters: |rel|::PageHandleSpan,
-        arguments: |rel|::PageHandleSpan,
-        caller: |rel|::PageHandleSpan,
-        facts: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
+        arguments: |relocation|::PageHandleSpan,
+        caller: |relocation|::PageHandleSpan,
+        facts: |relocation|::PageHandleSpan,
         remaining: u32
     ) -> bool8
         terminates by remaining
@@ -755,7 +799,7 @@ machine covers_memberships(
                     parameters,
                     arguments,
                     caller,
-                    |rside|::fact_syms_get(resolved, slot),
+                    |resolved_syntax_side_table|::fact_syms_get(resolved, slot),
                     |machine_decl|::clause_facts_get(@roots.clauses, slot)
                 );
                 match covered {
@@ -769,11 +813,11 @@ machine covers_memberships(
 
     machine covers_fact(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         requirement: u32,
-        parameters: |rel|::PageHandleSpan,
-        arguments: |rel|::PageHandleSpan,
-        caller: |rel|::PageHandleSpan,
+        parameters: |relocation|::PageHandleSpan,
+        arguments: |relocation|::PageHandleSpan,
+        caller: |relocation|::PageHandleSpan,
         domain: u32,
         fact: |machine_decl|::ProofFact
     ) -> bool8 {
@@ -784,10 +828,10 @@ machine covers_memberships(
                 let index: u64 = (subject as u64) -| 1;
 
                 match {
-                    test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || |rside|::symbol_parent_get(resolved, index) != requirement || |rside|::symbol_kind_get(resolved, index) != |rside|::KIND_PARAMETER ->
+                    test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || |resolved_syntax_side_table|::symbol_parent_get(resolved, index) != requirement || |resolved_syntax_side_table|::symbol_kind_get(resolved, index) != |resolved_syntax_side_table|::KIND_PARAMETER ->
                         false,
                     _ -> {
-                        let formal: u64 = (|rside|::symbol_decl_index_get(resolved, index) as u64) + 1;
+                        let formal: u64 = (|resolved_syntax_side_table|::symbol_decl_index_get(resolved, index) as u64) + 1;
                         let first: u64 = parameters.start.arena_index as u64;
                         let offset: u64 = formal -| first;
                         let actual: u64 = ((arguments.start.arena_index as u64) -| 1) + offset;
@@ -808,7 +852,7 @@ machine covers_memberships(
 
     machine same_subject(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         fact: |machine_decl|::ProofFact,
         symbol: u32
     ) -> bool8 {
@@ -821,14 +865,14 @@ machine covers_memberships(
 
     machine direct_name(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        handle: |rel|::PageHandle
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        handle: |relocation|::PageHandle
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
         let outcome: u32 = match {
             handle.generation == roots.tables.text.sources[0].generation && index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= resolved.expr_syms.length ->
                 match |exprs|::expr_nodes_get(@roots.tables.expressions, index - 1) in |exprs|::ExpressionNode::Name {
-                    true -> |rside|::expr_syms_get(resolved, index - 1),
+                    true -> |resolved_syntax_side_table|::expr_syms_get(resolved, index - 1),
                     false -> 0
                 },
             _ -> 0
@@ -838,8 +882,8 @@ machine covers_memberships(
 
     machine declares_membership(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        span: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        span: |relocation|::PageHandleSpan,
         remaining: u32,
         domain: u32,
         symbol: u32
@@ -851,7 +895,7 @@ machine covers_memberships(
             remaining == 0 || index >= roots.clauses.items.length -> false,
             _ -> {
                 let entry: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(@roots.clauses, index);
-                let facts: |rel|::PageHandleSpan = entry.facts;
+                let facts: |relocation|::PageHandleSpan = entry.facts;
                 match entry.kind in |machine_decl|::ClauseKind::Requires && matches_fact(roots, resolved, facts, facts.count, domain, symbol) {
                     true -> true,
                     false -> declares_membership(roots, resolved, span, remaining - 1, domain, symbol)
@@ -863,8 +907,8 @@ machine covers_memberships(
 
     machine matches_fact(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        facts: |rel|::PageHandleSpan,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        facts: |relocation|::PageHandleSpan,
         remaining: u32,
         domain: u32,
         symbol: u32
@@ -875,7 +919,7 @@ machine covers_memberships(
         let outcome: bool8 = match {
             remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
             _ -> {
-                let found: bool8 = |rside|::fact_syms_get(resolved, index) == domain && same_subject(
+                let found: bool8 = |resolved_syntax_side_table|::fact_syms_get(resolved, index) == domain && same_subject(
                     roots,
                     resolved,
                     |machine_decl|::clause_facts_get(@roots.clauses, index),
@@ -893,27 +937,34 @@ machine covers_memberships(
 
 public machine prepare_typed_file(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-    |pside|::begin_page(prepared, roots.tables.expressions.count);
+    |prepared_syntax_side_table|::begin_page(prepared, roots.tables.expressions.count);
     match roots.count <= roots.items.length {
-        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true ->
             match roots.count <= 64u64 {
                 true -> {
-                    mutable root_syms: [u32; 64];
-                    prepare_typed_file_with_root_syms(roots, resolved, typed, @mutable root_syms[..], prepared);
+                    mutable root_symbols: [u32; 64];
+                    prepare_typed_file_with_root_syms(roots, resolved, typed, @mutable root_symbols[..], prepared);
                 },
                 false ->
-                    match |dyn|::allocate_zeroed::<u32>(roots.count) {
-                        |dyn|::CreateOutcome::Failed -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                        |dyn|::CreateOutcome::Ok { buffer as owned_syms } -> {
-                            mutable root_syms_buf: |dyn|::DynamicBuffer<u32> = move owned_syms;
-                            prepare_typed_file_with_root_syms(roots, resolved, typed, |dyn|::as_mut_slice::<u32>(@mutable root_syms_buf), prepared);
-                            |dyn|::release::<u32>(move root_syms_buf);
+                    match |dynamic_buffer|::allocate_zeroed::<u32>(roots.count) {
+                        |dynamic_buffer|::CreateOutcome::Failed ->
+                            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as owned_syms } -> {
+                            mutable root_symbols_buffer: |dynamic_buffer|::DynamicBuffer<u32> = move owned_syms;
+                            prepare_typed_file_with_root_syms(
+                                roots,
+                                resolved,
+                                typed,
+                                |dynamic_buffer|::as_mut_slice::<u32>(@mutable root_symbols_buffer),
+                                prepared
+                            );
+                            |dynamic_buffer|::release::<u32>(move root_symbols_buffer);
                         }
                     }
             }
@@ -921,26 +972,26 @@ public machine prepare_typed_file(
 
     machine prepare_typed_file_with_root_syms(
         roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         root_syms: @mutable [u32],
-        prepared: @mutable |pside|::PreparedSyntaxSideTable
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
     )
         requires roots.count <= roots.items.length
     {
         match roots.count <= root_syms.length {
-            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            false -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             true -> {
                 |typing|::collect_file_root_syms(resolved, root_syms);
-                let syms_view: @[u32] = @root_syms[..roots.count];
+                let symbols_view: @[u32] = @root_syms[..roots.count];
                 let summary: |typing|::RootSummary = |typing|::scan_root_summary(roots, roots.count);
                 mutable progress: |stage04_prepare|::ConstPassOutcome;
-                prepare_page(roots, resolved, typed, syms_view, Pass::Declarations, prepared, @mutable progress);
+                prepare_page(roots, resolved, typed, symbols_view, Pass::Declarations, prepared, @mutable progress);
                 match summary.has_const {
-                    true -> prepare_page(roots, resolved, typed, syms_view, Pass::Constants { allow_wait: false }, prepared, @mutable progress),
+                    true -> prepare_page(roots, resolved, typed, symbols_view, Pass::Constants { allow_wait: false }, prepared, @mutable progress),
                     false -> {}
                 };
-                prepare_page(roots, resolved, typed, syms_view, Pass::Bodies, prepared, @mutable progress);
+                prepare_page(roots, resolved, typed, symbols_view, Pass::Bodies, prepared, @mutable progress);
                 |stage04_prepare|::close_applications(resolved, typed, prepared);
             }
         };
@@ -962,16 +1013,16 @@ public data ModuleResult [copy] {
     case TypingFailed;
     case Capacity;
     case InvalidPage(source_id: u64);
-    case Refused(source_id: u64, refusal: |pside|::PrepareRefusal);
+    case Refused(source_id: u64, refusal: |prepared_syntax_side_table|::PrepareRefusal);
 }
 
 // The batch owns one contiguous column for each expression fact.
 // Pages borrow only their live ranges. The entry has slot zero, followed
 // by the selected files in capture order. No view survives a resize.
 public data PreparedBatch [linear] {
-    ranges: |dyn|::DynamicBuffer<PreparedRange>;
-    expr_const: |dyn|::DynamicBuffer<|pside|::ConstValue>;
-    calls: |dyn|::DynamicBuffer<|pside|::PreparedCall>;
+    ranges: |dynamic_buffer|::DynamicBuffer<PreparedRange>;
+    expr_const: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::ConstValue>;
+    calls: |dynamic_buffer|::DynamicBuffer<|prepared_syntax_side_table|::PreparedCall>;
 }
 
 public data BatchAllocation {
@@ -986,30 +1037,30 @@ public data PreparedPage<'owner> [copy] {
     module_scope: u32;
     start: u64;
     expr_count: u64;
-    expr_const: @'owner [|pside|::ConstValue];
-    calls: @'owner [|pside|::PreparedCall];
+    expr_const: @'owner [|prepared_syntax_side_table|::ConstValue];
+    calls: @'owner [|prepared_syntax_side_table|::PreparedCall];
 }
 
 public machine create_batch(
 ) -> BatchAllocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BatchAllocation = match |dyn|::allocate::<PreparedRange>(0) {
-        |dyn|::CreateOutcome::Failed -> BatchAllocation::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as ranges } ->
-            match |dyn|::allocate::<|pside|::ConstValue>(0) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<PreparedRange>(move ranges);
+    let outcome: BatchAllocation = match |dynamic_buffer|::allocate::<PreparedRange>(0) {
+        |dynamic_buffer|::CreateOutcome::Failed -> BatchAllocation::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ranges } ->
+            match |dynamic_buffer|::allocate::<|prepared_syntax_side_table|::ConstValue>(0) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<PreparedRange>(move ranges);
                     BatchAllocation::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as constants } ->
-                    match |dyn|::allocate::<|pside|::PreparedCall>(0) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|pside|::ConstValue>(move constants);
-                            |dyn|::release::<PreparedRange>(move ranges);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as constants } ->
+                    match |dynamic_buffer|::allocate::<|prepared_syntax_side_table|::PreparedCall>(0) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move constants);
+                            |dynamic_buffer|::release::<PreparedRange>(move ranges);
                             BatchAllocation::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as calls } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as calls } ->
                             BatchAllocation::Ready {
                                 storage: PreparedBatch {
                                     ranges: move ranges,
@@ -1026,22 +1077,22 @@ public machine create_batch(
 public machine release_batch(
     storage: PreparedBatch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { ranges, expr_const, calls } = move storage;
-    |dyn|::release::<|pside|::PreparedCall>(move calls);
-    |dyn|::release::<|pside|::ConstValue>(move expr_const);
-    |dyn|::release::<PreparedRange>(move ranges);
+    |dynamic_buffer|::release::<|prepared_syntax_side_table|::PreparedCall>(move calls);
+    |dynamic_buffer|::release::<|prepared_syntax_side_table|::ConstValue>(move expr_const);
+    |dynamic_buffer|::release::<PreparedRange>(move ranges);
 }
 
 machine begin_batch(
     storage: @mutable PreparedBatch,
     files: u64
 ) -> bool8 {
-    |dyn|::clear::<PreparedRange>(@mutable storage.ranges);
-    |dyn|::clear::<|pside|::ConstValue>(@mutable storage.expr_const);
-    |dyn|::clear::<|pside|::PreparedCall>(@mutable storage.calls);
-    |dyn|::resize_zeroed_in_place::<PreparedRange>(@mutable storage.ranges, files)
+    |dynamic_buffer|::clear::<PreparedRange>(@mutable storage.ranges);
+    |dynamic_buffer|::clear::<|prepared_syntax_side_table|::ConstValue>(@mutable storage.expr_const);
+    |dynamic_buffer|::clear::<|prepared_syntax_side_table|::PreparedCall>(@mutable storage.calls);
+    |dynamic_buffer|::resize_zeroed_in_place::<PreparedRange>(@mutable storage.ranges, files)
 }
 
 machine reserve_page(
@@ -1052,10 +1103,10 @@ machine reserve_page(
     let start: u64 = storage.expr_const.length;
     let outcome: bool8 = match {
         start != storage.calls.length || range.len > 18446744073709551615u64 - start -> false,
-        !|dyn|::resize_zeroed_in_place::<|pside|::ConstValue>(@mutable storage.expr_const, start + range.len) -> false,
-        !|dyn|::resize_zeroed_in_place::<|pside|::PreparedCall>(@mutable storage.calls, start + range.len) -> false,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|prepared_syntax_side_table|::ConstValue>(@mutable storage.expr_const, start + range.len) -> false,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|prepared_syntax_side_table|::PreparedCall>(@mutable storage.calls, start + range.len) -> false,
         _ -> {
-            let ranges: @mutable [PreparedRange] = |dyn|::as_mut_slice::<PreparedRange>(@mutable storage.ranges);
+            let ranges: @mutable [PreparedRange] = |dynamic_buffer|::as_mut_slice::<PreparedRange>(@mutable storage.ranges);
             match index < ranges.length {
                 false -> false,
                 true -> {
@@ -1073,9 +1124,9 @@ public machine page_at<'owner>(
     storage: @'owner PreparedBatch,
     index: u64
 ) -> PreparedPage<'owner> {
-    let ranges: @'owner [PreparedRange] = |dyn|::as_slice::<PreparedRange>(@storage.ranges);
-    let constants: @'owner [|pside|::ConstValue] = |dyn|::as_slice::<|pside|::ConstValue>(@storage.expr_const);
-    let calls: @'owner [|pside|::PreparedCall] = |dyn|::as_slice::<|pside|::PreparedCall>(@storage.calls);
+    let ranges: @'owner [PreparedRange] = |dynamic_buffer|::as_slice::<PreparedRange>(@storage.ranges);
+    let constants: @'owner [|prepared_syntax_side_table|::ConstValue] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::ConstValue>(@storage.expr_const);
+    let calls: @'owner [|prepared_syntax_side_table|::PreparedCall] = |dynamic_buffer|::as_slice::<|prepared_syntax_side_table|::PreparedCall>(@storage.calls);
     let span: PreparedRange = match index < ranges.length {
         true -> ranges[index],
         false -> PreparedRange { .. }
@@ -1124,25 +1175,25 @@ public machine matches_additional(
 }
 
 machine write_expressions(
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     storage: @mutable PreparedBatch,
     index: u64,
     count: u64
 ) -> bool8 {
-    let ranges: @[PreparedRange] = |dyn|::as_slice::<PreparedRange>(@storage.ranges);
+    let ranges: @[PreparedRange] = |dynamic_buffer|::as_slice::<PreparedRange>(@storage.ranges);
     let outcome: bool8 = match {
         index >= ranges.length || count != ranges[index].len -> false,
         _ -> {
             let start: u64 = ranges[index].start;
-            |slice|::copy_range::<|pside|::ConstValue>(
-                |pside|::expr_const_slice(prepared),
-                |dyn|::as_mut_slice::<|pside|::ConstValue>(@mutable storage.expr_const),
+            |slice|::copy_range::<|prepared_syntax_side_table|::ConstValue>(
+                |prepared_syntax_side_table|::expr_const_slice(prepared),
+                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::ConstValue>(@mutable storage.expr_const),
                 0,
                 start,
                 count
-            ) && |slice|::copy_range::<|pside|::PreparedCall>(
-                |pside|::calls_slice(prepared),
-                |dyn|::as_mut_slice::<|pside|::PreparedCall>(@mutable storage.calls),
+            ) && |slice|::copy_range::<|prepared_syntax_side_table|::PreparedCall>(
+                |prepared_syntax_side_table|::calls_slice(prepared),
+                |dynamic_buffer|::as_mut_slice::<|prepared_syntax_side_table|::PreparedCall>(@mutable storage.calls),
                 0,
                 start,
                 count
@@ -1154,7 +1205,7 @@ machine write_expressions(
 
 // A saved active workspace may have facts outside the last file's prefix.
 public machine save_page(
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     storage: @mutable PreparedBatch
 ) -> bool8 {
     let count: u64 = prepared.expr_const.length;
@@ -1168,25 +1219,26 @@ public machine save_page(
 
 public machine load_page(
     page: @PreparedPage,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) {
-    |pside|::clear_expression_columns(prepared);
+    |prepared_syntax_side_table|::clear_expression_columns(prepared);
     prepared.expressions_empty = false;
-    prepared.expression_extent = |pside|::PreparedExtent::Unknown;
+    prepared.expression_extent = |prepared_syntax_side_table|::PreparedExtent::Unknown;
     load_expressions(page, prepared, page.expr_count);
 }
 
 public machine load_expressions(
     page: @PreparedPage,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     count: u64
 ) {
     match {
         !page.valid || count != page.expr_const.length || count != page.calls.length ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !|pside|::ensure_expr_len(prepared, count) -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
-        !|slice|::copy_range::<|pside|::ConstValue>(page.expr_const, |pside|::expr_const_mut_slice(prepared), 0, 0, count) || !|slice|::copy_range::<|pside|::PreparedCall>(page.calls, |pside|::calls_mut_slice(prepared), 0, 0, count) ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !|prepared_syntax_side_table|::ensure_expr_len(prepared, count) ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
+        !|slice|::copy_range::<|prepared_syntax_side_table|::ConstValue>(page.expr_const, |prepared_syntax_side_table|::expr_const_mut_slice(prepared), 0, 0, count) || !|slice|::copy_range::<|prepared_syntax_side_table|::PreparedCall>(page.calls, |prepared_syntax_side_table|::calls_mut_slice(prepared), 0, 0, count) ->
+            |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             prepared.expressions_empty = count == 0;
         }
@@ -1199,7 +1251,7 @@ machine restore_expressions(
     binding: @|resolve|::ResolvedPage,
     count: u64,
     skipped: bool8,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> bool8 {
     let page: PreparedPage = page_at(storage, index);
     let outcome: bool8 = match {
@@ -1208,7 +1260,7 @@ machine restore_expressions(
         skipped -> true,
         _ -> {
             load_expressions(@page, prepared, count);
-            |pside|::is_ok(prepared)
+            |prepared_syntax_side_table|::is_ok(prepared)
         }
     };
     outcome
@@ -1221,32 +1273,32 @@ machine visit(
     phase: Pass,
     requests: @[|adapter_requests|::Request],
     coverage: @mutable |adapter_requests|::Coverage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     progress: @mutable |stage04_prepare|::ConstPassOutcome,
     output: @mutable PreparedBatch,
     index: u64
 ) -> ModuleResult {
-    let id: u64 = binding.source_id;
+    let source_id: u64 = binding.source_id;
     let count: u64 = roots.tables.expressions.count;
     let fresh: bool8 = declares(phase) || phase in Pass::Records;
-    let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
+    let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE;
     let outcome: ModuleResult = match {
-        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
-            ModuleResult::InvalidPage { source_id: id },
-        !skipped && roots.count != |resolve|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: id },
-        !skipped && types.expr_count < count -> ModuleResult::InvalidPage { source_id: id },
-        fresh && !reserve_page(output, index, PreparedRange { source_id: id, generation: binding.generation, module_scope: binding.module_scope, len: count,.. }) ->
+        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != source_id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
+            ModuleResult::InvalidPage { source_id: source_id },
+        !skipped && roots.count != |resolve|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: source_id },
+        !skipped && types.expr_count < count -> ModuleResult::InvalidPage { source_id: source_id },
+        fresh && !reserve_page(output, index, PreparedRange { source_id: source_id, generation: binding.generation, module_scope: binding.module_scope, len: count,.. }) ->
             ModuleResult::Capacity,
-        !fresh && !restore_expressions(output, index, binding, count, skipped, prepared) -> ModuleResult::InvalidPage { source_id: id },
+        !fresh && !restore_expressions(output, index, binding, count, skipped, prepared) -> ModuleResult::InvalidPage { source_id: source_id },
         skipped -> ModuleResult::Complete,
-        !|pside|::ensure_expr_len(prepared, count) -> ModuleResult::Capacity,
+        !|prepared_syntax_side_table|::ensure_expr_len(prepared, count) -> ModuleResult::Capacity,
         _ -> {
             |typing|::load_binding(binding, resolved);
             |typing|::load_expressions(types, typed, count);
-            |pside|::begin_page(prepared, count);
-            match |tside|::is_ok(typed) && |rside|::is_ok(resolved) {
+            |prepared_syntax_side_table|::begin_page(prepared, count);
+            match |typed_syntax_side_table|::is_ok(typed) && |resolved_syntax_side_table|::is_ok(resolved) {
                 false -> ModuleResult::TypingFailed,
                 true -> {
                     match phase in Pass::Bodies && coverage.remaining != 0 {
@@ -1255,12 +1307,12 @@ machine visit(
                     };
                     prepare_page(roots, resolved, typed, |resolve|::symbols(resolved, binding.root_syms), phase, prepared, progress);
                     let written: bool8 = write_expressions(prepared, output, index, count);
-                    |pside|::clear_expression_prefix(prepared, count);
+                    |prepared_syntax_side_table|::clear_expression_prefix(prepared, count);
                     prepared.expressions_empty = true;
                     |typing|::clear_typed_page(typed);
                     match {
                         !written -> ModuleResult::Capacity,
-                        !|pside|::is_ok(prepared) -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal },
+                        !|prepared_syntax_side_table|::is_ok(prepared) -> ModuleResult::Refused { source_id: source_id, refusal: prepared.refusal },
                         _ -> ModuleResult::Complete
                     }
                 }
@@ -1274,20 +1326,20 @@ machine finish(
     result: ModuleResult,
     source_id: u64,
     prior: @|typing|::TypedPage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> ModuleResult {
     |typing|::load_page(prior, typed);
     let outcome: ModuleResult = match {
         !(result in ModuleResult::Complete) -> result,
-        !|tside|::is_ok(typed) || !|rside|::is_ok(resolved) -> ModuleResult::TypingFailed,
+        !|typed_syntax_side_table|::is_ok(typed) || !|resolved_syntax_side_table|::is_ok(resolved) -> ModuleResult::TypingFailed,
         _ -> {
             match prepared.pending_bodies != 0 {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 false -> |stage04_prepare|::close_applications(resolved, typed, prepared)
             };
-            match |pside|::is_ok(prepared) {
+            match |prepared_syntax_side_table|::is_ok(prepared) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: source_id, refusal: prepared.refusal }
             }
@@ -1311,21 +1363,21 @@ public machine prepare_forwarding_call(
     helpers: @|parser|::ParsedRootItems,
     imported: @|resolve|::ResolvedPage,
     helper_types: @|typing|::TypedPage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     provider: u32,
     helper: u32,
-    site: |rel|::PageHandle,
+    site: |relocation|::PageHandle,
     output: @mutable PreparedBatch,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> bool8 {
     let call: u64 = site.arena_index as u64;
     let outcome: bool8 = match {
-        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) -> false,
         imported.source_id <= entry.source_id || imported.generation <= entry.generation -> false,
         vocabulary.count == 0 || vocabulary.count > vocabulary.items.length || vocabulary.tables.text.count != 1 || vocabulary.tables.text.sources[0].generation != entry.generation ->
             false,
-        scope <= |rside|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
+        scope <= |resolved_syntax_side_table|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
         records.source_id != vocabulary_id || records.generation != entry.generation || records.module_scope != scope -> false,
         site.generation != entry.generation || call == 0 || call > roots.tables.expressions.count || !begin_batch(output, 3) -> false,
         _ -> {
@@ -1376,10 +1428,10 @@ public machine prepare_forwarding_call(
             match finish(result, entry.source_id, entry_types, resolved, typed, prepared) {
                 ModuleResult::Complete -> {
                     let page: PreparedPage = page_at(output, 0);
-                    let owner: u32 = |pside|::find_monomorphic_spec(@prepared.specs, provider);
-                    let target: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper);
-                    owner != |pside|::SPEC_NONE && owner != target && target != |pside|::SPEC_NONE && page.valid && call > 0 && call <= page.calls.length
-                        && |pside|::machine_spec(page.calls[call - 1]) == target
+                    let owner: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, provider);
+                    let target: u32 = |prepared_syntax_side_table|::find_monomorphic_spec(@prepared.specs, helper);
+                    owner != |prepared_syntax_side_table|::SPEC_NONE && owner != target && target != |prepared_syntax_side_table|::SPEC_NONE && page.valid
+                        && call > 0 && call <= page.calls.length && |prepared_syntax_side_table|::machine_spec(page.calls[call - 1]) == target
                 },
                 _ -> false
             }
@@ -1396,9 +1448,9 @@ public machine prepare_with_entry(
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     output: @mutable PreparedBatch
 ) -> ModuleResult {
     let empty: [|adapter_requests|::Request; 0] = [];
@@ -1411,13 +1463,13 @@ public machine prepare_with_adapters(
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request]
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ModuleResult = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
@@ -1433,14 +1485,14 @@ machine prepare_with_alloc_prior(
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request],
     created_restored: |syntax|::ParsedText
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ModuleResult = match |typing|::create_batch() {
         |typing|::BatchAllocation::Failed -> {
@@ -1479,9 +1531,9 @@ public machine prepare_with_scratch(
     additional: |packed|::View,
     bindings: @[|resolve|::ResolvedPage],
     pages: @|typing|::TypedBatch,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
     output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request],
     prior: @mutable |typing|::TypedBatch,
@@ -1489,7 +1541,7 @@ public machine prepare_with_scratch(
 ) -> ModuleResult {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     let outcome: ModuleResult = match {
-        !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
+        !|resolved_syntax_side_table|::is_ok(resolved) || !|typed_syntax_side_table|::is_ok(typed) -> ModuleResult::TypingFailed,
         bindings.length != |packed|::length(additional) || pages.ranges.length == 0 || bindings.length == 18446744073709551615u64 || !begin_batch(output, bindings.length + 1) ->
             ModuleResult::Capacity,
         !|typing|::save_page(typed, prior) -> ModuleResult::Capacity,
@@ -1530,9 +1582,9 @@ public machine prepare_with_scratch(
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
         pages: @|typing|::TypedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         output: @mutable PreparedBatch,
         requests: @[|adapter_requests|::Request],
         restored: @mutable |syntax|::ParsedText
@@ -1576,7 +1628,7 @@ public machine prepare_with_scratch(
                     requests,
                     @mutable coverage,
                     restored,
-                    |pside|::MAX_PREPARED_SYMS
+                    |prepared_syntax_side_table|::MAX_PREPARED_SYMS
                 )
         };
         let bodies: ModuleResult = match constants in ModuleResult::Complete {
@@ -1606,13 +1658,14 @@ public machine prepare_with_scratch(
         let result: ModuleResult = match bodies in ModuleResult::Complete && coverage.remaining != 0 {
             false -> bodies,
             true -> {
-                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, 0);
+                |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, 0);
                 ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
             }
         };
         transition result in ModuleResult::Complete && prepared.pending_bodies > 0 {
             false -> result,
-            true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, |pside|::MAX_PREPARED_SYMS)
+            true ->
+                drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, |prepared_syntax_side_table|::MAX_PREPARED_SYMS)
         }
     }
 
@@ -1625,9 +1678,9 @@ public machine prepare_with_scratch(
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
         pages: @|typing|::TypedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         output: @mutable PreparedBatch,
         requests: @[|adapter_requests|::Request],
         coverage: @mutable |adapter_requests|::Coverage,
@@ -1712,9 +1765,9 @@ public machine prepare_with_scratch(
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
         pages: @|typing|::TypedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         output: @mutable PreparedBatch,
         restored: @mutable |syntax|::ParsedText,
         fuel: u64
@@ -1750,7 +1803,7 @@ public machine prepare_with_scratch(
                 match {
                     !(result in ModuleResult::Complete) || prepared.pending_bodies == 0 -> result,
                     prepared.prepared_bodies == prior -> {
-                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                        |prepared_syntax_side_table|::record_refusal(prepared, |prepared_syntax_side_table|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
                         ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
                     },
                     _ -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, fuel - 1)
@@ -1771,7 +1824,7 @@ public machine prepare_with_scratch(
         index: u64,
         start: u64
     ) -> bool8 {
-        let unselected: bool8 = file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
+        let unselected: bool8 = file_selection && binding.module_scope == |resolved_syntax_side_table|::SYMBOL_NONE;
         let vacant: bool8 = match phase {
             Pass::Declarations -> false,
             Pass::Constants { allow_wait as _ } -> unselected || |packed|::lacks_kinds(summary, |packed|::KIND_CONSTANT),
@@ -1796,9 +1849,9 @@ public machine prepare_with_scratch(
         additional: |packed|::View,
         bindings: @[|resolve|::ResolvedPage],
         pages: @|typing|::TypedBatch,
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        resolved: @mutable |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable,
         output: @mutable PreparedBatch,
         phase: Pass,
         requests: @[|adapter_requests|::Request],
@@ -1819,18 +1872,18 @@ public machine prepare_with_scratch(
             quiet -> ModuleResult::Complete,
             _ -> {
                 let prior: u64 = index - 1;
-                let id: u64 = |packed|::source_file(additional, prior).source_id.index;
+                let source_id: u64 = |packed|::source_file(additional, prior).source_id.index;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, prior);
                 match !|packed|::read(additional, prior, restored) || (!(phase in Pass::Declarations) && !matches_additional(
                         output,
                         prior,
                         start,
                         restored.roots.tables.expressions.count
-                    )) || !previous.present || bindings[prior].source_id != id || id <= previous.source_id || bindings[prior].generation <= previous.generation
+                    )) || !previous.present || bindings[prior].source_id != source_id || source_id <= previous.source_id || bindings[prior].generation <= previous.generation
                         || !|typing|::matches_additional(pages, prior, start, restored.roots.tables.expressions.count) {
-                    true -> ModuleResult::InvalidPage { source_id: id },
+                    true -> ModuleResult::InvalidPage { source_id: source_id },
                     false -> {
-                        let page_res: ModuleResult = visit(
+                        let page_result: ModuleResult = visit(
                             @restored.roots,
                             @bindings[prior],
                             @types,
@@ -1844,7 +1897,7 @@ public machine prepare_with_scratch(
                             output,
                             index
                         );
-                        match page_res in ModuleResult::Complete && phase in Pass::Constants {
+                        match page_result in ModuleResult::Complete && phase in Pass::Constants {
                             true ->
                                 materialize_string_constants(
                                     @restored.roots,
@@ -1854,7 +1907,7 @@ public machine prepare_with_scratch(
                                     resolved,
                                     prepared
                                 ),
-                            false -> page_res
+                            false -> page_result
                         }
                     }
                 }
@@ -1904,8 +1957,8 @@ machine materialize_string_constants(
     decoded: @[u8],
     decoded_len: u64,
     symbols: @[u32],
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> ModuleResult {
     transition roots.count > roots.items.length || decoded_len > decoded.length {
         true -> ModuleResult::Complete,
@@ -1919,7 +1972,7 @@ machine copy_string_const_bytes(
     first: u64,
     offset: u64,
     count: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 )
     requires start <= decoded.length && count <= decoded.length - start
     requires first <= prepared.aggregate_operands.length && count <= prepared.aggregate_operands.length - first
@@ -1929,8 +1982,15 @@ machine copy_string_const_bytes(
     match offset < count {
         false -> {},
         true -> {
-            let byte_val: u8 = decoded[start + offset];
-            |pside|::aggregate_operands_set(prepared, first + offset, |pside|::AggregateOperand { field: 0u32, value: |pside|::const_uint(byte_val as u64) });
+            let byte_value: u8 = decoded[start + offset];
+            |prepared_syntax_side_table|::aggregate_operands_set(
+                prepared,
+                first + offset,
+                |prepared_syntax_side_table|::AggregateOperand {
+                    field: 0u32,
+                    value: |prepared_syntax_side_table|::const_uint(byte_value as u64)
+                }
+            );
             copy_string_const_bytes(decoded, start, first, offset + 1u64, count, prepared)
         }
     };
@@ -1941,9 +2001,9 @@ machine scan_const_strings(
     decoded: @[u8],
     decoded_len: u64,
     symbols: @[u32],
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     index: u64,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> ModuleResult
     requires index <= roots.count && roots.count <= roots.items.length && decoded_len <= decoded.length
     terminates by roots.count - index
@@ -1951,14 +2011,14 @@ machine scan_const_strings(
     let outcome: ModuleResult = match index >= roots.count {
         true -> ModuleResult::Complete,
         false -> {
-            let ok: bool8 = match |parser|::root_items_get(roots, index) in |parser|::Root::Constant {
+            let check_passed: bool8 = match |parser|::root_items_get(roots, index) in |parser|::Root::Constant {
                 true -> {
-                    let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |rside|::KIND_CONSTANT);
-                    materialize_one_string_const(roots, decoded, decoded_len, sym, prepared)
+                    let symbol_id: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, |resolved_syntax_side_table|::KIND_CONSTANT);
+                    materialize_one_string_const(roots, decoded, decoded_len, symbol_id, prepared)
                 },
                 false -> true
             };
-            match ok {
+            match check_passed {
                 false -> ModuleResult::Capacity,
                 true -> scan_const_strings(roots, decoded, decoded_len, symbols, resolved, index + 1u64, prepared)
             }
@@ -2009,22 +2069,23 @@ machine materialize_one_string_const(
     decoded: @[u8],
     decoded_len: u64,
     sym: u32,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> bool8
     requires decoded_len <= decoded.length
 {
     let outcome: bool8 = match sym == 0u32 || (sym as u64) > prepared.sym_const.length {
         true -> true,
         false -> {
-            let sym_slot: u64 = (sym - 1u32) as u64;
-            let cv: |pside|::ConstValue = |pside|::sym_const_get(prepared, sym_slot);
-            let expr_id: u64 = cv.source_expression as u64;
-            match cv.kind != |pside|::CONST_AGGREGATE || cv.u64_val != 0u64 || expr_id == 0u64 || expr_id > roots.tables.expressions.nodes.length {
+            let symbol_slot: u64 = (sym - 1u32) as u64;
+            let constant_value: |prepared_syntax_side_table|::ConstValue = |prepared_syntax_side_table|::sym_const_get(prepared, symbol_slot);
+            let expression_id: u64 = constant_value.source_expression as u64;
+            match constant_value.kind != |prepared_syntax_side_table|::CONST_AGGREGATE || constant_value.u64_val != 0u64 || expression_id == 0u64
+                    || expression_id > roots.tables.expressions.nodes.length {
                 true -> true,
                 false ->
-                    match string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expr_id - 1u64)) {
+                    match string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expression_id - 1u64)) {
                         StringInitializer::Literal { byte_start, byte_end } ->
-                            commit_string_const_row(decoded, decoded_len, byte_start as u64, byte_end as u64, sym_slot, cv, prepared),
+                            commit_string_const_row(decoded, decoded_len, byte_start as u64, byte_end as u64, symbol_slot, constant_value, prepared),
                         StringInitializer::Other -> true
                     }
             }
@@ -2039,8 +2100,8 @@ machine commit_string_const_row(
     start: u64,
     end: u64,
     sym_slot: u64,
-    cv: |pside|::ConstValue,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
+    cv: |prepared_syntax_side_table|::ConstValue,
+    prepared: @mutable |prepared_syntax_side_table|::PreparedSyntaxSideTable
 ) -> bool8
     requires decoded_len <= decoded.length && sym_slot < prepared.sym_const.length
 {
@@ -2053,15 +2114,16 @@ machine commit_string_const_row(
                 true -> false,
                 false -> {
                     let next_count: u64 = first + byte_length;
-                    match !|pside|::ensure_aggregate_operands_len(prepared, next_count) || first > prepared.aggregate_operands.length || byte_length > prepared.aggregate_operands.length - first {
+                    match !|prepared_syntax_side_table|::ensure_aggregate_operands_len(prepared, next_count) || first > prepared.aggregate_operands.length
+                            || byte_length > prepared.aggregate_operands.length - first {
                         true -> false,
                         false -> {
                             copy_string_const_bytes(decoded, start, first, 0u64, byte_length, prepared);
                             prepared.aggregate_operand_count = next_count;
-                            |pside|::sym_const_set(
+                            |prepared_syntax_side_table|::sym_const_set(
                                 prepared,
                                 sym_slot,
-                                |pside|::const_row(cv.source_expression, cv.source_module, 0u32, first, byte_length as u32)
+                                |prepared_syntax_side_table|::const_row(cv.source_expression, cv.source_module, 0u32, first, byte_length as u32)
                             );
                             true
                         }

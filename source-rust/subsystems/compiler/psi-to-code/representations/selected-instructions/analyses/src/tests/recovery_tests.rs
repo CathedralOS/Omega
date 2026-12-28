@@ -44,14 +44,14 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
         target,
         NativeCallTarget::Machine(MachineId::new(2).unwrap()),
     );
-    let v0 = VirtualRegisterId(0);
-    let v1 = VirtualRegisterId(1);
+    let virtual_register_0 = VirtualRegisterId(0);
+    let virtual_register_1 = VirtualRegisterId(1);
     let plan = Arc::make_mut(&mut selected.plan);
     let function = &mut plan.functions[0];
     let contracts = Arc::make_mut(&mut function.contracts);
     contracts.virtual_registers = vec![
         VirtualRegister {
-            id: v0,
+            id: virtual_register_0,
             scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
             class: d0.class,
             origin: VirtualRegisterOrigin::EntryParameter {
@@ -62,7 +62,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
             entry_fixed_view: Some(d0.id),
         },
         VirtualRegister {
-            id: v1,
+            id: virtual_register_1,
             scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
             class: d0.class,
             origin: VirtualRegisterOrigin::InstructionResult {
@@ -83,7 +83,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
             operands: (vec![
                 SelectedOperand {
                     operand: 0,
-                    virtual_register: v0,
+                    virtual_register: virtual_register_0,
                     class: d0.class,
                     access: RegisterOperandAccess::Use,
                     fixed_view: None,
@@ -92,7 +92,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
                 },
                 SelectedOperand {
                     operand: 1,
-                    virtual_register: v1,
+                    virtual_register: virtual_register_1,
                     class: d0.class,
                     access: RegisterOperandAccess::Def,
                     fixed_view: None,
@@ -114,7 +114,7 @@ fn aarch64_float64_callee_saved_views_survive_call_upper_half_clobbers() {
             constraint: ret_key,
             operands: (vec![SelectedOperand {
                 operand: 0,
-                virtual_register: v1,
+                virtual_register: virtual_register_1,
                 class: d0.class,
                 access: RegisterOperandAccess::Use,
                 fixed_view: Some(d0.id),

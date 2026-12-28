@@ -162,8 +162,8 @@ machine emit_copy_limbs(
 
 machine fill_limbs_straight_loop(
     state: @mutable |wl_core|::WideState,
-    insts: @mutable [|wl_core|::WideInst],
-    dst_ptr: u64,
+    instructions: @mutable [|wl_core|::WideInst],
+    destination_pointer: u64,
     limb_index: u64,
     end_limb: u64,
     fill_value: u64
@@ -175,8 +175,8 @@ machine fill_limbs_straight_loop(
     match limb_index >= end_limb {
         true -> {},
         false -> {
-            |wl_core|::emit_store_u64(state, insts, dst_ptr, limb_index * 8u64, fill_value);
-            fill_limbs_straight_loop(state, insts, dst_ptr, limb_index + 1u64, end_limb, fill_value)
+            |wl_core|::emit_store_u64(state, instructions, destination_pointer, limb_index * 8u64, fill_value);
+            fill_limbs_straight_loop(state, instructions, destination_pointer, limb_index + 1u64, end_limb, fill_value)
         }
     };
 }
@@ -754,19 +754,19 @@ machine marshal_split_stacks_loop(
 machine copy_u64_slice_loop(
     source: @[u64],
     destination: @mutable [u64],
-    elem_index: u64,
+    element_index: u64,
     count: u64
 )
     requires count <= source.length
     requires count <= destination.length
-    requires elem_index <= count
-    terminates by count - elem_index
+    requires element_index <= count
+    terminates by count - element_index
 {
-    match elem_index >= count {
+    match element_index >= count {
         true -> {},
         false -> {
-            destination[elem_index] = source[elem_index];
-            copy_u64_slice_loop(source, destination, elem_index + 1u64, count)
+            destination[element_index] = source[element_index];
+            copy_u64_slice_loop(source, destination, element_index + 1u64, count)
         }
     };
 }
@@ -783,9 +783,9 @@ machine shift_u64_right_one_loop(
     match cursor <= insert_at {
         true -> {},
         false -> {
-            let prev_index: u64 = cursor - 1u64;
-            buffer[cursor] = buffer[prev_index];
-            shift_u64_right_one_loop(buffer, insert_at, prev_index)
+            let previous_index: u64 = cursor - 1u64;
+            buffer[cursor] = buffer[previous_index];
+            shift_u64_right_one_loop(buffer, insert_at, previous_index)
         }
     };
 }
@@ -826,22 +826,22 @@ machine alloc_call_result_regs_loop(
 
 machine store_call_result_regs_loop(
     state: @mutable |wl_core|::WideState,
-    insts: @mutable [|wl_core|::WideInst],
+    instructions: @mutable [|wl_core|::WideInst],
     locations: @[|wide_abi|::WideLocationSpec],
-    result_regs: @[u64],
-    dst_ptr: u64,
+    result_registers: @[u64],
+    destination_pointer: u64,
     location_index: u64
 )
     requires location_index <= locations.length
-    requires locations.length <= result_regs.length
+    requires locations.length <= result_registers.length
     terminates by locations.length - location_index
 {
     match location_index >= locations.length {
         true -> {},
         false -> {
             let location: |wide_abi|::WideLocationSpec = locations[location_index];
-            |wl_core|::emit_store_u64(state, insts, dst_ptr, location.value_byte_offset, result_regs[location_index]);
-            store_call_result_regs_loop(state, insts, locations, result_regs, dst_ptr, location_index + 1u64)
+            |wl_core|::emit_store_u64(state, instructions, destination_pointer, location.value_byte_offset, result_registers[location_index]);
+            store_call_result_regs_loop(state, instructions, locations, result_registers, destination_pointer, location_index + 1u64)
         }
     };
 }

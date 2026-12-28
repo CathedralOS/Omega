@@ -3,11 +3,11 @@
 // Mirrors `callable_entry.rs`, `native_entry_bridge.rs`, `native_foreign_bridge.rs`,
 // `physical_stack_switch.rs`, and `physical_entry.rs` 1:1.
 
-use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
-use {backend_calling_conventions}/plans/plan_identity.omg as pi;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_calling_conventions}/vocabulary.omg as cc;
-use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg;
+use {backend_calling_conventions}/plans/plan_identity.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_calling_conventions}/vocabulary.omg;
+use {backend_target}/target_profile.omg;
 
 // EntryRequestError codes.
 public const ENTRY_REQ_OK: u8 = 0u8;
@@ -50,16 +50,16 @@ public data EntryScalarCodecOpt [copy] {
 
 // The same entry decision travels through binding and encoding.
 public data CallableContext [copy] {
-    internal: |cp|::CallPlanSummary;
-    inbound: |cp|::CallPlanSummary;
+    internal: |call_plan_evaluation|::CallPlanSummary;
+    inbound: |call_plan_evaluation|::CallPlanSummary;
     is_identity_transport: bool8;
     error: u8;
 }
 
 machine valid_plan(
-    plan: |cp|::CallPlanSummary
+    plan: |call_plan_evaluation|::CallPlanSummary
 ) -> bool8 {
-    plan.error == |cp|::PLAN_OK && |cc|::policy_architecture(plan.policy) != |cc|::ARCH_INVALID && plan.entry_control.kind <= |cc|::ENTRY_CTRL_INTERRUPT_RETURN
+    plan.error == |call_plan_evaluation|::PLAN_OK && |vocabulary|::policy_architecture(plan.policy) != |vocabulary|::ARCH_INVALID && plan.entry_control.kind <= |vocabulary|::ENTRY_CTRL_INTERRUPT_RETURN
 }
 
 public machine valid_context(
@@ -117,7 +117,7 @@ public data StackSwitchSummary [copy] {
 public machine call_stack_bias(
     arch: u8
 ) -> u32 {
-    transition arch == |tp|::ARCH_X86_64 {
+    transition arch == |target_profile|::ARCH_X86_64 {
         true -> 8u32,
         _ -> 0u32
     }
@@ -167,32 +167,37 @@ machine clear_seen_flags(
 }
 
 machine within(
-    range: |pi|::SliceRange,
+    range: |plan_identity|::SliceRange,
     length: u64
 ) -> bool8 {
     range.start <= range.end && range.end <= length
 }
 
 machine valid_placement(
-    placement: |pi|::PlacementRef,
+    placement: |plan_identity|::PlacementRef,
     count: u64
 ) -> bool8 {
-    placement.locations.start <= placement.locations.end && placement.locations.end <= count && ((placement.locations.start == placement.locations.end) == |cp|::is_zst_by_value(placement.shape))
+    placement.locations.start <= placement.locations.end && placement.locations.end <= count && ((placement.locations.start == placement.locations.end) == |call_plan_evaluation|::is_zst_by_value(placement.shape))
 }
 
 machine valid_rows(
-    plan: |cp|::CallPlanSummary,
-    params: @[|pi|::PlacementRef],
-    locs: @[|cc|::ValueLocation],
-    clobbers: @[|na|::MachineRegister],
-    callbacks: @[|pi|::CallbackMatRef],
+    plan: |call_plan_evaluation|::CallPlanSummary,
+    parameters: @[|plan_identity|::PlacementRef],
+    locations: @[|vocabulary|::ValueLocation],
+    clobbers: @[|native_architecture|::MachineRegister],
+    callbacks: @[|plan_identity|::CallbackMatRef],
     fields: @[u64]
 ) -> bool8 {
-    valid_plan(plan) && plan.param_count == params.length && plan.loc_count == locs.length && plan.clobber_count == clobbers.length && (!plan.has_result
-        || valid_placement(plan.result, locs.length)) && placements(params, locs.length, 0) && materializations(callbacks, fields.length, plan.param_count, 0)
+    valid_plan(plan) && plan.param_count == parameters.length && plan.loc_count == locations.length && plan.clobber_count == clobbers.length && (!plan.has_result
+        || valid_placement(plan.result, locations.length)) && placements(parameters, locations.length, 0) && materializations(
+        callbacks,
+        fields.length,
+        plan.param_count,
+        0
+    )
 
     machine placements(
-        rows: @[|pi|::PlacementRef],
+        rows: @[|plan_identity|::PlacementRef],
         count: u64,
         index: u64
     ) -> bool8
@@ -208,7 +213,7 @@ machine valid_rows(
     }
 
     machine materializations(
-        rows: @[|pi|::CallbackMatRef],
+        rows: @[|plan_identity|::CallbackMatRef],
         length: u64,
         count: u64,
         index: u64
@@ -219,8 +224,8 @@ machine valid_rows(
         let outcome: bool8 = match {
             index == rows.length -> true,
             rows[index].parameter >= count -> false,
-            rows[index].place_kind == |pi|::NATIVE_PLACE_PARAM -> materializations(rows, length, count, index + 1),
-            rows[index].place_kind != |pi|::NATIVE_PLACE_FIELD || !within(rows[index].field_path, length) -> false,
+            rows[index].place_kind == |plan_identity|::NATIVE_PLACE_PARAM -> materializations(rows, length, count, index + 1),
+            rows[index].place_kind != |plan_identity|::NATIVE_PLACE_FIELD || !within(rows[index].field_path, length) -> false,
             _ -> materializations(rows, length, count, index + 1)
         };
         outcome
@@ -228,15 +233,16 @@ machine valid_rows(
 }
 
 machine same_control(
-    left: |cc|::EntryControl,
-    right: |cc|::EntryControl
+    left: |vocabulary|::EntryControl,
+    right: |vocabulary|::EntryControl
 ) -> bool8 {
-    left.kind == right.kind && (left.kind != |cc|::ENTRY_CTRL_SUPERVISOR_CALL || (|cc|::reg_eq(left.number_register, right.number_register) && left.immediate == right.immediate))
+    left.kind == right.kind && (left.kind != |vocabulary|::ENTRY_CTRL_SUPERVISOR_CALL || (|vocabulary|::reg_eq(left.number_register, right.number_register)
+        && left.immediate == right.immediate))
 }
 
 machine same_clobbers(
-    left_slice: @[|na|::MachineRegister],
-    bytes: @[|na|::MachineRegister],
+    left_slice: @[|native_architecture|::MachineRegister],
+    bytes: @[|native_architecture|::MachineRegister],
     index: u64
 ) -> bool8
     requires index <= left_slice.length
@@ -245,15 +251,15 @@ machine same_clobbers(
     let outcome: bool8 = match {
         left_slice.length != bytes.length -> false,
         index == left_slice.length -> true,
-        !|cc|::reg_eq(left_slice[index], bytes[index]) -> false,
+        !|vocabulary|::reg_eq(left_slice[index], bytes[index]) -> false,
         _ -> same_clobbers(left_slice, bytes, index + 1)
     };
     outcome
 }
 
 machine same_callbacks(
-    left_slice: @[|pi|::CallbackMatRef],
-    bytes: @[|pi|::CallbackMatRef],
+    left_slice: @[|plan_identity|::CallbackMatRef],
+    bytes: @[|plan_identity|::CallbackMatRef],
     fields: @[u64],
     index: u64
 ) -> bool8
@@ -265,15 +271,15 @@ machine same_callbacks(
         index == left_slice.length -> true,
         left_slice[index].binder != bytes[index].binder || left_slice[index].place_kind != bytes[index].place_kind || left_slice[index].parameter != bytes[index].parameter ->
             false,
-        left_slice[index].place_kind == |pi|::NATIVE_PLACE_FIELD && (left_slice[index].layout != bytes[index].layout || !same_path(left_slice[index].field_path, bytes[index].field_path, fields)) ->
+        left_slice[index].place_kind == |plan_identity|::NATIVE_PLACE_FIELD && (left_slice[index].layout != bytes[index].layout || !same_path(left_slice[index].field_path, bytes[index].field_path, fields)) ->
             false,
         _ -> same_callbacks(left_slice, bytes, fields, index + 1)
     };
     outcome
 
     machine same_path(
-        left: |pi|::SliceRange,
-        right: |pi|::SliceRange,
+        left: |plan_identity|::SliceRange,
+        right: |plan_identity|::SliceRange,
         fields: @[u64]
     ) -> bool8 {
         transition {
@@ -300,16 +306,16 @@ machine same_callbacks(
 }
 
 machine same_transport(
-    first: |pi|::PlacementRef,
-    second: |pi|::PlacementRef,
-    left: @[|cc|::ValueLocation],
-    right: @[|cc|::ValueLocation]
+    first: |plan_identity|::PlacementRef,
+    second: |plan_identity|::PlacementRef,
+    left: @[|vocabulary|::ValueLocation],
+    right: @[|vocabulary|::ValueLocation]
 ) -> bool8 {
     transition {
         first.locations.start > first.locations.end || first.locations.end > left.length -> false,
         second.locations.start > second.locations.end || second.locations.end > right.length -> false,
         _ ->
-            |cc|::placement_has_same_parameter_transport(
+            |vocabulary|::placement_has_same_parameter_transport(
                 first.shape,
                 @left[first.locations.start..first.locations.end],
                 second.shape,
@@ -319,10 +325,10 @@ machine same_transport(
 }
 
 machine same_parameters(
-    left_slice: @[|pi|::PlacementRef],
-    bytes: @[|pi|::PlacementRef],
-    left: @[|cc|::ValueLocation],
-    right: @[|cc|::ValueLocation],
+    left_slice: @[|plan_identity|::PlacementRef],
+    bytes: @[|plan_identity|::PlacementRef],
+    left: @[|vocabulary|::ValueLocation],
+    right: @[|vocabulary|::ValueLocation],
     ordinals: @[u32],
     index: u64
 ) -> bool8
@@ -341,16 +347,16 @@ machine same_parameters(
 // Check the complete mapping before publishing any parameters. Only this
 // validated permutation may decide whether the entry needs a bridge.
 public machine plan_callable_entry(
-    internal: |cp|::CallPlanSummary,
-    internal_params: @[|pi|::PlacementRef],
-    left: @[|cc|::ValueLocation],
-    internal_clobbers: @[|na|::MachineRegister],
-    internal_callbacks: @[|pi|::CallbackMatRef],
-    inbound: |cp|::CallPlanSummary,
-    inbound_params: @[|pi|::PlacementRef],
-    right: @[|cc|::ValueLocation],
-    inbound_clobbers: @[|na|::MachineRegister],
-    inbound_callbacks: @[|pi|::CallbackMatRef],
+    internal: |call_plan_evaluation|::CallPlanSummary,
+    internal_params: @[|plan_identity|::PlacementRef],
+    left: @[|vocabulary|::ValueLocation],
+    internal_clobbers: @[|native_architecture|::MachineRegister],
+    internal_callbacks: @[|plan_identity|::CallbackMatRef],
+    inbound: |call_plan_evaluation|::CallPlanSummary,
+    inbound_params: @[|plan_identity|::PlacementRef],
+    right: @[|vocabulary|::ValueLocation],
+    inbound_clobbers: @[|native_architecture|::MachineRegister],
+    inbound_callbacks: @[|plan_identity|::CallbackMatRef],
     fields: @[u64],
     scalar_count: u64,
     structural_count: u64,
@@ -381,7 +387,7 @@ public machine plan_callable_entry(
             },
         true -> {
             let same: bool8 = internal.policy == inbound.policy && same_control(internal.entry_control, inbound.entry_control) && internal.stack_alignment == inbound.stack_alignment
-                && internal.shadow_bytes == inbound.shadow_bytes && internal.has_result == inbound.has_result && (!internal.has_result || (|cc|::shape_eq(
+                && internal.shadow_bytes == inbound.shadow_bytes && internal.has_result == inbound.has_result && (!internal.has_result || (|vocabulary|::shape_eq(
                 internal.result.shape,
                 inbound.result.shape
             ) && same_transport(internal.result, inbound.result, left, right))) && same_clobbers(internal_clobbers, inbound_clobbers, 0) && same_callbacks(

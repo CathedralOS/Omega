@@ -364,7 +364,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     pub(crate) fn insert_with<Arg, Out, Err>(
         &mut self,
         key: Key,
-        arg: Arg,
+        argument: Arg,
         on_occupied: impl FnOnce(&mut Value, Arg) -> Result<Out, Err>,
         on_vacant: impl FnOnce(Arg) -> Result<(Value, Out), Err>,
         before_insert: impl FnOnce() -> Result<(), Err>,
@@ -374,10 +374,10 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     {
         match self.find_position_by(|existing| existing.cmp(&key)) {
             Ok((chunk_index, entry_index)) => {
-                on_occupied(&mut self.chunks[chunk_index][entry_index].1, arg)
+                on_occupied(&mut self.chunks[chunk_index][entry_index].1, argument)
             }
             Err((chunk_index, entry_index)) => {
-                let (value, output) = on_vacant(arg)?;
+                let (value, output) = on_vacant(argument)?;
                 before_insert()?;
                 self.insert_at(chunk_index, entry_index, key, value);
                 Ok(output)

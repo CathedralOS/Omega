@@ -1,6 +1,6 @@
 use filesystem_test.omg as fstest;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 
 machine build(
     builder: @mutable BuildPlan
@@ -8,12 +8,12 @@ machine build(
     builder.product = BuildProduct::Package { name: "platform_custody" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 6] = [
-        Build::service::<|fsauth|::FilesystemContentRead>(builder),
-        Build::service::<|fsauth|::FilesystemContentWrite>(builder),
-        Build::service::<|fsauth|::FilesystemMetadataQuery>(builder),
-        Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
-        Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder),
-        Build::service::<|fsauth|::DirectoryEnumeration>(builder)
+        Build::service::<|filesystem_authority|::FilesystemContentRead>(builder),
+        Build::service::<|filesystem_authority|::FilesystemContentWrite>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataQuery>(builder),
+        Build::service::<|filesystem_authority|::FilesystemMetadataMutation>(builder),
+        Build::service::<|filesystem_authority|::FilesystemNamespaceMutation>(builder),
+        Build::service::<|filesystem_authority|::DirectoryEnumeration>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../source-text" }));

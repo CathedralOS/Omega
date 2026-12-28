@@ -3,8 +3,8 @@
 // Zero `[T; MAX_*]` fixed-capacity arrays; every slab overflow fails closed with
 // `FLOW_STATUS_CAPACITY_EXHAUSTED`.
 
-use {sync_model}/token_wait.omg as tw;
-use flow_classification.omg as fc;
+use {sync_model}/token_wait.omg;
+use flow_classification.omg;
 
 // Flow analyzer status codes.
 public const FLOW_STATUS_OK: u8 = 0u8;
@@ -185,27 +185,27 @@ public data FlowBoundaryRow [copy] {
 public data FlowLiveToken [copy] {
     place_id: u64;
     kind: u64;
-    resource: |tw|::PlacePath;
+    resource: |token_wait|::PlacePath;
 }
 
 public data FlowOriginEntry [copy] {
     place_id: u64;
-    origin: |tw|::PlacePath;
+    origin: |token_wait|::PlacePath;
 }
 
 public data FlowFieldEntry [copy] {
-    key: |tw|::PlacePath;
-    target: |tw|::PlacePath;
+    key: |token_wait|::PlacePath;
+    target: |token_wait|::PlacePath;
     sequence: u64;
 }
 
 public data FlowTaskPoolEntry [copy] {
-    task_path: |tw|::PlacePath;
-    pool_path: |tw|::PlacePath;
+    task_path: |token_wait|::PlacePath;
+    pool_path: |token_wait|::PlacePath;
 }
 
 public data FlowOccupancyEntry [copy] {
-    path: |tw|::PlacePath;
+    path: |token_wait|::PlacePath;
     state: u8;
 }
 
@@ -214,7 +214,7 @@ public data FlowSite [copy] {
     operation_id: u64;
     action: u8;
     wait_role: u64;
-    wait_target: |tw|::PlacePath;
+    wait_target: |token_wait|::PlacePath;
     live_start: u64;
     live_len: u64;
     spawned: bool8;
@@ -227,9 +227,9 @@ public data FlowSummaryMeta [copy] {
     site_len: u64;
     has_handlers: bool8;
     has_returned_origin: bool8;
-    returned_origin: |tw|::PlacePath;
+    returned_origin: |token_wait|::PlacePath;
     has_returned_task_pool: bool8;
-    returned_task_pool: |tw|::PlacePath;
+    returned_task_pool: |token_wait|::PlacePath;
 }
 
 // Describes the caller-owned working slice window for one CFG block state.
@@ -248,34 +248,34 @@ public data FlowBlockEntryMeta [copy] {
 }
 
 public machine unknown_path(
-) -> |tw|::PlacePath {
-    |tw|::PlacePath { root: |tw|::UNKNOWN_ROOT, start: 0u64, length: 0u64 }
+) -> |token_wait|::PlacePath {
+    |token_wait|::PlacePath { root: |token_wait|::UNKNOWN_ROOT, start: 0u64, length: 0u64 }
 }
 
 public machine root_path(
     root_index: u64
-) -> |tw|::PlacePath {
-    |tw|::PlacePath { root: root_index, start: 0u64, length: 0u64 }
+) -> |token_wait|::PlacePath {
+    |token_wait|::PlacePath { root: root_index, start: 0u64, length: 0u64 }
 }
 
 public machine path_eq(
-    left: |tw|::PlacePath,
-    right: |tw|::PlacePath,
-    projections: @[|tw|::Projection]
+    left: |token_wait|::PlacePath,
+    right: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection]
 ) -> bool8 {
     let outcome: bool8 = match left.root != right.root || left.length != right.length {
         true -> false,
         false ->
             match left.length == 0u64 {
                 true -> true,
-                false -> |tw|::must_equal(left, right, projections)
+                false -> |token_wait|::must_equal(left, right, projections)
             }
     };
     outcome
 }
 
 public machine projections_equal_slice(
-    projections: @[|tw|::Projection],
+    projections: @[|token_wait|::Projection],
     left_start: u64,
     right_start: u64,
     length: u64,
@@ -290,8 +290,8 @@ public machine projections_equal_slice(
             match left_start <= projections.length && cursor < projections.length - left_start && right_start <= projections.length && cursor < projections.length - right_start {
                 false -> false,
                 true -> {
-                    let left_seg: |tw|::Projection = projections[left_start + cursor];
-                    let right_seg: |tw|::Projection = projections[right_start + cursor];
+                    let left_seg: |token_wait|::Projection = projections[left_start + cursor];
+                    let right_seg: |token_wait|::Projection = projections[right_start + cursor];
                     match left_seg.kind == right_seg.kind && left_seg.lower == right_seg.lower && left_seg.upper == right_seg.upper {
                         false -> false,
                         true -> projections_equal_slice(projections, left_start, right_start, length, cursor + 1u64)
@@ -303,9 +303,9 @@ public machine projections_equal_slice(
 }
 
 public machine projections_start_with(
-    projections: @[|tw|::Projection],
-    full: |tw|::PlacePath,
-    prefix: |tw|::PlacePath
+    projections: @[|token_wait|::Projection],
+    full: |token_wait|::PlacePath,
+    prefix: |token_wait|::PlacePath
 ) -> bool8 {
     transition full.root != prefix.root || prefix.length > full.length {
         true -> false,
@@ -314,8 +314,8 @@ public machine projections_start_with(
 }
 
 public machine path_is_portable_fixed_indices(
-    projections: @[|tw|::Projection],
-    path: |tw|::PlacePath,
+    projections: @[|token_wait|::Projection],
+    path: |token_wait|::PlacePath,
     cursor: u64
 ) -> bool8
     requires cursor <= path.length
@@ -327,8 +327,8 @@ public machine path_is_portable_fixed_indices(
             match path.start <= projections.length && cursor < projections.length - path.start {
                 false -> false,
                 true -> {
-                    let seg: |tw|::Projection = projections[path.start + cursor];
-                    match seg.kind == |tw|::INDEX && seg.lower == seg.upper {
+                    let projection: |token_wait|::Projection = projections[path.start + cursor];
+                    match projection.kind == |token_wait|::INDEX && projection.lower == projection.upper {
                         false -> false,
                         true -> path_is_portable_fixed_indices(projections, path, cursor + 1u64)
                     }
@@ -339,9 +339,9 @@ public machine path_is_portable_fixed_indices(
 }
 
 public machine path_exact_equal(
-    left: |tw|::PlacePath,
-    right: |tw|::PlacePath,
-    projections: @[|tw|::Projection]
+    left: |token_wait|::PlacePath,
+    right: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection]
 ) -> bool8 {
     left.root == right.root && left.length == right.length && projections_equal_slice(projections, left.start, right.start, left.length, 0u64)
 }
@@ -444,7 +444,7 @@ public machine first_operation_id(
 public machine live_token_eq(
     left: FlowLiveToken,
     right: FlowLiveToken,
-    projections: @[|tw|::Projection]
+    projections: @[|token_wait|::Projection]
 ) -> bool8 {
     left.place_id == right.place_id && left.kind == right.kind && path_exact_equal(left.resource, right.resource, projections)
 }
@@ -454,7 +454,7 @@ public machine contains_live_token(
     start: u64,
     len: u64,
     needle: FlowLiveToken,
-    projections: @[|tw|::Projection],
+    projections: @[|token_wait|::Projection],
     offset: u64
 ) -> bool8
     requires start <= live.length && len <= live.length - start && offset <= len
@@ -497,8 +497,8 @@ public machine find_occupancy_index(
     occupancy: @[FlowOccupancyEntry],
     start: u64,
     len: u64,
-    target: |tw|::PlacePath,
-    projections: @[|tw|::Projection],
+    target: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection],
     offset: u64
 ) -> u64
     requires start <= occupancy.length && len <= occupancy.length - start && offset <= len
@@ -520,8 +520,8 @@ public machine find_task_pool_index(
     task_pools: @[FlowTaskPoolEntry],
     start: u64,
     len: u64,
-    task_path: |tw|::PlacePath,
-    projections: @[|tw|::Projection],
+    task_path: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection],
     offset: u64
 ) -> u64
     requires start <= task_pools.length && len <= task_pools.length - start && offset <= len
@@ -542,14 +542,14 @@ public machine find_task_pool_index(
 // Appends a segment slice onto `proj_pool` and returns the extended `PlacePath`.
 // Sets `status` to `FLOW_STATUS_CAPACITY_EXHAUSTED` on overflow.
 public machine append_path_segments(
-    proj_pool: @mutable [|tw|::Projection],
+    proj_pool: @mutable [|token_wait|::Projection],
     proj_used: @mutable u64,
-    base: |tw|::PlacePath,
+    base: |token_wait|::PlacePath,
     extra_start: u64,
-    extra_len: u64,
+    extra_length: u64,
     status: @mutable u8
-) -> |tw|::PlacePath {
-    let outcome: |tw|::PlacePath = match base.root == |tw|::UNKNOWN_ROOT || extra_len == 0u64 {
+) -> |token_wait|::PlacePath {
+    let outcome: |token_wait|::PlacePath = match base.root == |token_wait|::UNKNOWN_ROOT || extra_length == 0u64 {
         true -> base,
         false ->
             match $proj_used <= proj_pool.length {
@@ -560,27 +560,27 @@ public machine append_path_segments(
                 true -> {
                     let out_start: u64 = $proj_used;
                     let avail: u64 = proj_pool.length - out_start;
-                    let base_len: u64 = base.length;
-                    match base_len <= avail && extra_len <= avail - base_len && base.start <= proj_pool.length && base_len <= proj_pool.length - base.start
-                            && extra_start <= proj_pool.length && extra_len <= proj_pool.length - extra_start && extra_len <= 18446744073709551615u64 - base_len {
+                    let base_length: u64 = base.length;
+                    match base_length <= avail && extra_length <= avail - base_length && base.start <= proj_pool.length && base_length <= proj_pool.length - base.start
+                            && extra_start <= proj_pool.length && extra_length <= proj_pool.length - extra_start && extra_length <= 18446744073709551615u64 - base_length {
                         false -> {
                             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                             unknown_path()
                         },
                         true -> {
-                            let final_len: u64 = base_len + extra_len;
-                            let mid_end: u64 = out_start + base_len;
-                            match extra_len <= proj_pool.length - mid_end && final_len <= proj_pool.length - out_start && final_len <= 18446744073709551615u64 - out_start {
+                            let final_length: u64 = base_length + extra_length;
+                            let mid_end: u64 = out_start + base_length;
+                            match extra_length <= proj_pool.length - mid_end && final_length <= proj_pool.length - out_start && final_length <= 18446744073709551615u64 - out_start {
                                 false -> {
                                     $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                                     unknown_path()
                                 },
                                 true -> {
-                                    let final_end: u64 = out_start + final_len;
-                                    copy_slice(proj_pool, base.start, out_start, base_len, 0u64);
-                                    copy_slice(proj_pool, extra_start, mid_end, extra_len, 0u64);
+                                    let final_end: u64 = out_start + final_length;
+                                    copy_slice(proj_pool, base.start, out_start, base_length, 0u64);
+                                    copy_slice(proj_pool, extra_start, mid_end, extra_length, 0u64);
                                     $proj_used = final_end;
-                                    |tw|::PlacePath { root: base.root, start: out_start, length: final_len }
+                                    |token_wait|::PlacePath { root: base.root, start: out_start, length: final_length }
                                 }
                             }
                         }
@@ -591,7 +591,7 @@ public machine append_path_segments(
     outcome
 
     machine copy_slice(
-        proj_pool: @mutable [|tw|::Projection],
+        proj_pool: @mutable [|token_wait|::Projection],
         src_start: u64,
         dst_start: u64,
         count: u64,
@@ -613,15 +613,15 @@ public machine append_path_segments(
 }
 
 public machine substitute_flow_path(
-    proj_pool: @mutable [|tw|::Projection],
+    proj_pool: @mutable [|token_wait|::Projection],
     proj_used: @mutable u64,
     summary_inputs: u64,
-    actuals: @[|tw|::PlacePath],
+    actuals: @[|token_wait|::PlacePath],
     imported: bool8,
-    resource: |tw|::PlacePath,
+    resource: |token_wait|::PlacePath,
     status: @mutable u8
-) -> |tw|::PlacePath {
-    let outcome: |tw|::PlacePath = match resource.root == |tw|::UNKNOWN_ROOT {
+) -> |token_wait|::PlacePath {
+    let outcome: |token_wait|::PlacePath = match resource.root == |token_wait|::UNKNOWN_ROOT {
         true -> unknown_path(),
         false ->
             match resource.root >= summary_inputs {
@@ -634,7 +634,7 @@ public machine substitute_flow_path(
                     match resource.root < actuals.length {
                         false -> unknown_path(),
                         true -> {
-                            let actual: |tw|::PlacePath = actuals[resource.root];
+                            let actual: |token_wait|::PlacePath = actuals[resource.root];
                             let allow_extend: bool8 = !imported || path_is_portable_fixed_indices(@proj_pool[..], resource, 0u64);
                             match allow_extend && resource.length > 0u64 {
                                 true -> append_path_segments(proj_pool, proj_used, actual, resource.start, resource.length, status),
@@ -650,37 +650,37 @@ public machine substitute_flow_path(
 public machine resolve_field_binding(
     fields: @[FlowFieldEntry],
     field_len: u64,
-    proj_pool: @mutable [|tw|::Projection],
+    proj_pool: @mutable [|token_wait|::Projection],
     proj_used: @mutable u64,
-    input_path: |tw|::PlacePath,
+    input_path: |token_wait|::PlacePath,
     remaining_steps: u64,
     last_seq: u64,
     status: @mutable u8
-) -> |tw|::PlacePath
+) -> |token_wait|::PlacePath
     requires field_len <= fields.length
     terminates by remaining_steps
 {
-    let outcome: |tw|::PlacePath = match remaining_steps == 0u64 || field_len == 0u64 || input_path.root == |tw|::UNKNOWN_ROOT {
+    let outcome: |token_wait|::PlacePath = match remaining_steps == 0u64 || field_len == 0u64 || input_path.root == |token_wait|::UNKNOWN_ROOT {
         true -> input_path,
         false -> {
-            let best_idx: u64 = find_best_field(fields, field_len, @proj_pool[..], input_path, last_seq, 0u64, field_len);
-            match best_idx >= field_len {
+            let best_index: u64 = find_best_field(fields, field_len, @proj_pool[..], input_path, last_seq, 0u64, field_len);
+            match best_index >= field_len {
                 true -> input_path,
                 false -> {
-                    let matched: FlowFieldEntry = fields[best_idx];
-                    let prefix_len: u64 = matched.key.length;
-                    let next_path: |tw|::PlacePath = match prefix_len == input_path.length {
+                    let matched: FlowFieldEntry = fields[best_index];
+                    let prefix_length: u64 = matched.key.length;
+                    let next_path: |token_wait|::PlacePath = match prefix_length == input_path.length {
                         true -> matched.target,
                         false ->
-                            match input_path.start <= proj_pool.length && prefix_len <= input_path.length && input_path.length <= proj_pool.length - input_path.start {
+                            match input_path.start <= proj_pool.length && prefix_length <= input_path.length && input_path.length <= proj_pool.length - input_path.start {
                                 false -> unknown_path(),
                                 true ->
                                     append_path_segments(
                                         proj_pool,
                                         proj_used,
                                         matched.target,
-                                        input_path.start + prefix_len,
-                                        input_path.length - prefix_len,
+                                        input_path.start + prefix_length,
+                                        input_path.length - prefix_length,
                                         status
                                     )
                             }
@@ -695,8 +695,8 @@ public machine resolve_field_binding(
     machine find_best_field(
         fields: @[FlowFieldEntry],
         field_len: u64,
-        projections: @[|tw|::Projection],
-        input_path: |tw|::PlacePath,
+        projections: @[|token_wait|::Projection],
+        input_path: |token_wait|::PlacePath,
         last_seq: u64,
         cursor: u64,
         best: u64
@@ -725,7 +725,7 @@ public machine site_eq(
     left: FlowSite,
     right: FlowSite,
     live_pool: @[FlowLiveToken],
-    projections: @[|tw|::Projection]
+    projections: @[|token_wait|::Projection]
 ) -> bool8 {
     let header_ok: bool8 = left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.action == right.action && left.wait_role == right.wait_role
         && left.spawned == right.spawned && left.live_len == right.live_len && path_exact_equal(left.wait_target, right.wait_target, projections);
@@ -740,7 +740,7 @@ public machine site_eq(
         left_len: u64,
         right_start: u64,
         right_len: u64,
-        projections: @[|tw|::Projection],
+        projections: @[|token_wait|::Projection],
         offset: u64
     ) -> bool8
         requires offset <= left_len
@@ -768,25 +768,25 @@ public machine append_live_unique(
     len: @mutable u64,
     cap: u64,
     item: FlowLiveToken,
-    projections: @[|tw|::Projection],
+    projections: @[|token_wait|::Projection],
     status: @mutable u8
 ) {
-    let cur_len: u64 = $len;
-    match start <= live_pool.length && cap <= live_pool.length - start && cur_len <= cap && cur_len <= live_pool.length - start {
+    let current_length: u64 = $len;
+    match start <= live_pool.length && cap <= live_pool.length - start && current_length <= cap && current_length <= live_pool.length - start {
         false -> {
             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
         },
         true ->
-            match contains_live_token(@live_pool[..], start, cur_len, item, projections, 0u64) {
+            match contains_live_token(@live_pool[..], start, current_length, item, projections, 0u64) {
                 true -> {},
                 false ->
-                    match cur_len < cap {
+                    match current_length < cap {
                         false -> {
                             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
-                            live_pool[start + cur_len] = item;
-                            $len = cur_len + 1u64;
+                            live_pool[start + current_length] = item;
+                            $len = current_length + 1u64;
                         }
                     }
             }
@@ -799,7 +799,7 @@ public machine site_exists_in_range(
     len: u64,
     candidate: FlowSite,
     live_pool: @[FlowLiveToken],
-    projections: @[|tw|::Projection],
+    projections: @[|token_wait|::Projection],
     offset: u64
 ) -> bool8
     requires start <= sites.length && len <= sites.length - start && offset <= len
@@ -819,28 +819,28 @@ public machine site_exists_in_range(
 public machine push_site_dedup(
     sites: @mutable [FlowSite],
     site_start: u64,
-    site_len: @mutable u64,
+    site_length: @mutable u64,
     candidate: FlowSite,
     live_pool: @[FlowLiveToken],
-    projections: @[|tw|::Projection],
+    projections: @[|token_wait|::Projection],
     status: @mutable u8
 ) {
-    let cur_len: u64 = $site_len;
-    match site_start <= sites.length && cur_len <= sites.length - site_start {
+    let current_length: u64 = $site_length;
+    match site_start <= sites.length && current_length <= sites.length - site_start {
         false -> {
             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
         },
         true ->
-            match site_exists_in_range(@sites[..], site_start, cur_len, candidate, live_pool, projections, 0u64) {
+            match site_exists_in_range(@sites[..], site_start, current_length, candidate, live_pool, projections, 0u64) {
                 true -> {},
                 false ->
-                    match site_start + cur_len < sites.length {
+                    match site_start + current_length < sites.length {
                         false -> {
                             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
-                            sites[site_start + cur_len] = candidate;
-                            $site_len = cur_len + 1u64;
+                            sites[site_start + current_length] = candidate;
+                            $site_length = current_length + 1u64;
                         }
                     }
             }
@@ -891,45 +891,47 @@ public machine push_live_snapshot(
 
 public machine push_tokens_for_owner(
     live: @mutable [FlowLiveToken],
-    live_len: @mutable u64,
-    type_rows: @[|fc|::FlowTypeRow],
+    live_length: @mutable u64,
+    type_rows: @[|flow_classification|::FlowTypeRow],
     type_id: u64,
     place_id: u64,
-    resource: |tw|::PlacePath,
-    projections: @[|tw|::Projection],
+    resource: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection],
     status: @mutable u8
 ) {
     let cap: u64 = live.length;
-    let kinds: |fc|::TokenKindList = |fc|::token_kinds_for_type(type_rows, type_id);
+    let kinds: |flow_classification|::TokenKindList = |flow_classification|::token_kinds_for_type(type_rows, type_id);
     match kinds.count >= 1u8 {
-        true -> append_live_unique(live, 0u64, live_len, cap, FlowLiveToken { place_id: place_id, kind: kinds.first, resource: resource }, projections, status),
+        true ->
+            append_live_unique(live, 0u64, live_length, cap, FlowLiveToken { place_id: place_id, kind: kinds.first, resource: resource }, projections, status),
         false -> {}
     };
     match kinds.count >= 2u8 {
-        true -> append_live_unique(live, 0u64, live_len, cap, FlowLiveToken { place_id: place_id, kind: kinds.second, resource: resource }, projections, status),
+        true ->
+            append_live_unique(live, 0u64, live_length, cap, FlowLiveToken { place_id: place_id, kind: kinds.second, resource: resource }, projections, status),
         false -> {}
     };
 }
 
 public machine retain_live_drop_place(
     live: @mutable [FlowLiveToken],
-    live_len: @mutable u64,
+    live_length: @mutable u64,
     drop_place_id: u64,
     drop_all: bool8,
-    drop_kinds: |fc|::TokenKindList
+    drop_kinds: |flow_classification|::TokenKindList
 ) {
-    let cur_len: u64 = $live_len;
-    match cur_len <= live.length {
+    let current_length: u64 = $live_length;
+    match current_length <= live.length {
         false -> {},
         true -> {
-            let new_len: u64 = compact(live, cur_len, drop_place_id, drop_all, drop_kinds, 0u64, 0u64);
-            $live_len = new_len;
+            let new_length: u64 = compact(live, current_length, drop_place_id, drop_all, drop_kinds, 0u64, 0u64);
+            $live_length = new_length;
         }
     };
 
     machine kind_matches(
         kind: u64,
-        drop_kinds: |fc|::TokenKindList
+        drop_kinds: |flow_classification|::TokenKindList
     ) -> bool8 {
         (drop_kinds.count >= 1u8 && kind == drop_kinds.first) || (drop_kinds.count >= 2u8 && kind == drop_kinds.second)
     }
@@ -939,7 +941,7 @@ public machine retain_live_drop_place(
         len: u64,
         drop_place_id: u64,
         drop_all: bool8,
-        drop_kinds: |fc|::TokenKindList,
+        drop_kinds: |flow_classification|::TokenKindList,
         read_idx: u64,
         write_idx: u64
     ) -> u64
@@ -967,30 +969,30 @@ public machine retain_live_drop_place(
 
 public machine bind_origin(
     origins: @mutable [FlowOriginEntry],
-    origin_len: @mutable u64,
+    origin_length: @mutable u64,
     place_id: u64,
-    origin: |tw|::PlacePath,
+    origin: |token_wait|::PlacePath,
     status: @mutable u8
 ) {
-    let cur_len: u64 = $origin_len;
-    match cur_len <= origins.length {
+    let current_length: u64 = $origin_length;
+    match current_length <= origins.length {
         false -> {
             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
         },
         true -> {
-            let idx: u64 = find_origin_index(@origins[..], 0u64, cur_len, place_id, 0u64);
-            match idx < cur_len {
+            let index: u64 = find_origin_index(@origins[..], 0u64, current_length, place_id, 0u64);
+            match index < current_length {
                 true -> {
-                    origins[idx].origin = origin;
+                    origins[index].origin = origin;
                 },
                 false ->
-                    match cur_len < origins.length {
+                    match current_length < origins.length {
                         false -> {
                             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
-                            origins[cur_len] = FlowOriginEntry { place_id: place_id, origin: origin };
-                            $origin_len = cur_len + 1u64;
+                            origins[current_length] = FlowOriginEntry { place_id: place_id, origin: origin };
+                            $origin_length = current_length + 1u64;
                         }
                     }
             }
@@ -1000,34 +1002,34 @@ public machine bind_origin(
 
 public machine bind_occupancy(
     occupancy: @mutable [FlowOccupancyEntry],
-    occ_len: @mutable u64,
-    path: |tw|::PlacePath,
+    occ_length: @mutable u64,
+    path: |token_wait|::PlacePath,
     state: u8,
-    projections: @[|tw|::Projection],
+    projections: @[|token_wait|::Projection],
     status: @mutable u8
 ) {
-    let cur_len: u64 = $occ_len;
-    match path.root == |tw|::UNKNOWN_ROOT {
+    let current_length: u64 = $occ_length;
+    match path.root == |token_wait|::UNKNOWN_ROOT {
         true -> {},
         false ->
-            match cur_len <= occupancy.length {
+            match current_length <= occupancy.length {
                 false -> {
                     $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                 },
                 true -> {
-                    let idx: u64 = find_occupancy_index(@occupancy[..], 0u64, cur_len, path, projections, 0u64);
-                    match idx < cur_len {
+                    let index: u64 = find_occupancy_index(@occupancy[..], 0u64, current_length, path, projections, 0u64);
+                    match index < current_length {
                         true -> {
-                            occupancy[idx].state = state;
+                            occupancy[index].state = state;
                         },
                         false ->
-                            match cur_len < occupancy.length {
+                            match current_length < occupancy.length {
                                 false -> {
                                     $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                                 },
                                 true -> {
-                                    occupancy[cur_len] = FlowOccupancyEntry { path: path, state: state };
-                                    $occ_len = cur_len + 1u64;
+                                    occupancy[current_length] = FlowOccupancyEntry { path: path, state: state };
+                                    $occ_length = current_length + 1u64;
                                 }
                             }
                     }
@@ -1038,16 +1040,16 @@ public machine bind_occupancy(
 
 public machine get_occupancy(
     occupancy: @[FlowOccupancyEntry],
-    occ_len: u64,
-    path: |tw|::PlacePath,
-    projections: @[|tw|::Projection]
+    occ_length: u64,
+    path: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection]
 ) -> u8 {
-    let outcome: u8 = match path.root == |tw|::UNKNOWN_ROOT || occ_len > occupancy.length {
+    let outcome: u8 = match path.root == |token_wait|::UNKNOWN_ROOT || occ_length > occupancy.length {
         true -> OCC_UNKNOWN,
         false -> {
-            let idx: u64 = find_occupancy_index(occupancy, 0u64, occ_len, path, projections, 0u64);
-            match idx < occ_len {
-                true -> occupancy[idx].state,
+            let index: u64 = find_occupancy_index(occupancy, 0u64, occ_length, path, projections, 0u64);
+            match index < occ_length {
+                true -> occupancy[index].state,
                 false -> OCC_UNKNOWN
             }
         }
@@ -1058,7 +1060,7 @@ public machine get_occupancy(
 public machine degrade_occupancy_for(
     occupancy: @mutable [FlowOccupancyEntry],
     occ_len: u64,
-    path: |tw|::PlacePath
+    path: |token_wait|::PlacePath
 ) {
     transition occ_len <= occupancy.length {
         false -> {},
@@ -1077,7 +1079,7 @@ public machine degrade_occupancy_for(
         match cursor >= occ_len {
             true -> {},
             false -> {
-                match target_root == |tw|::UNKNOWN_ROOT || occupancy[cursor].path.root == target_root {
+                match target_root == |token_wait|::UNKNOWN_ROOT || occupancy[cursor].path.root == target_root {
                     true -> {
                         occupancy[cursor].state = OCC_UNKNOWN;
                     },
@@ -1091,35 +1093,35 @@ public machine degrade_occupancy_for(
 
 public machine bind_field_entry(
     fields: @mutable [FlowFieldEntry],
-    field_len: @mutable u64,
+    field_length: @mutable u64,
     next_seq: @mutable u64,
-    key: |tw|::PlacePath,
-    target: |tw|::PlacePath,
-    projections: @[|tw|::Projection],
+    key: |token_wait|::PlacePath,
+    target: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection],
     status: @mutable u8
 ) {
-    let cur_len: u64 = $field_len;
+    let current_length: u64 = $field_length;
     let seq: u64 = $next_seq;
-    match cur_len <= fields.length && seq < 18446744073709551615u64 {
+    match current_length <= fields.length && seq < 18446744073709551615u64 {
         false -> {
             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
         },
         true -> {
             $next_seq = seq + 1u64;
-            let idx: u64 = find_key(@fields[..], cur_len, key, projections, 0u64);
-            match idx < cur_len {
+            let index: u64 = find_key(@fields[..], current_length, key, projections, 0u64);
+            match index < current_length {
                 true -> {
-                    fields[idx].target = target;
-                    fields[idx].sequence = seq;
+                    fields[index].target = target;
+                    fields[index].sequence = seq;
                 },
                 false ->
-                    match cur_len < fields.length {
+                    match current_length < fields.length {
                         false -> {
                             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
-                            fields[cur_len] = FlowFieldEntry { key: key, target: target, sequence: seq };
-                            $field_len = cur_len + 1u64;
+                            fields[current_length] = FlowFieldEntry { key: key, target: target, sequence: seq };
+                            $field_length = current_length + 1u64;
                         }
                     }
             }
@@ -1129,8 +1131,8 @@ public machine bind_field_entry(
     machine find_key(
         fields: @[FlowFieldEntry],
         len: u64,
-        key: |tw|::PlacePath,
-        projections: @[|tw|::Projection],
+        key: |token_wait|::PlacePath,
+        projections: @[|token_wait|::Projection],
         cursor: u64
     ) -> u64
         requires len <= fields.length && cursor <= len
@@ -1151,31 +1153,31 @@ public machine bind_field_entry(
 
 public machine bind_task_pool_entry(
     task_pools: @mutable [FlowTaskPoolEntry],
-    pool_len: @mutable u64,
-    task_path: |tw|::PlacePath,
-    pool_path: |tw|::PlacePath,
-    projections: @[|tw|::Projection],
+    pool_length: @mutable u64,
+    task_path: |token_wait|::PlacePath,
+    pool_path: |token_wait|::PlacePath,
+    projections: @[|token_wait|::Projection],
     status: @mutable u8
 ) {
-    let cur_len: u64 = $pool_len;
-    match cur_len <= task_pools.length {
+    let current_length: u64 = $pool_length;
+    match current_length <= task_pools.length {
         false -> {
             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
         },
         true -> {
-            let idx: u64 = find_task_pool_index(@task_pools[..], 0u64, cur_len, task_path, projections, 0u64);
-            match idx < cur_len {
+            let index: u64 = find_task_pool_index(@task_pools[..], 0u64, current_length, task_path, projections, 0u64);
+            match index < current_length {
                 true -> {
-                    task_pools[idx].pool_path = pool_path;
+                    task_pools[index].pool_path = pool_path;
                 },
                 false ->
-                    match cur_len < task_pools.length {
+                    match current_length < task_pools.length {
                         false -> {
                             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
                         },
                         true -> {
-                            task_pools[cur_len] = FlowTaskPoolEntry { task_path: task_path, pool_path: pool_path };
-                            $pool_len = cur_len + 1u64;
+                            task_pools[current_length] = FlowTaskPoolEntry { task_path: task_path, pool_path: pool_path };
+                            $pool_length = current_length + 1u64;
                         }
                     }
             }
@@ -1185,10 +1187,10 @@ public machine bind_task_pool_entry(
 
 public machine record_paired_channel_slots_flag(
     held_kind: u64,
-    held_path: |tw|::PlacePath,
+    held_path: |token_wait|::PlacePath,
     target_role: u64,
-    target_path: |tw|::PlacePath
+    target_path: |token_wait|::PlacePath
 ) -> bool8 {
-    |tw|::is_opposite_channel_wait(held_kind, target_role) && held_path.root != |tw|::UNKNOWN_ROOT && held_path.root == target_path.root && held_path.start == target_path.start
-        && held_path.length == target_path.length && held_path.length == 0u64
+    |token_wait|::is_opposite_channel_wait(held_kind, target_role) && held_path.root != |token_wait|::UNKNOWN_ROOT && held_path.root == target_path.root
+        && held_path.start == target_path.start && held_path.length == target_path.length && held_path.length == 0u64
 }

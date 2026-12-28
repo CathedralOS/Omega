@@ -1,4 +1,4 @@
-use static_reach.omg as sr;
+use static_reach.omg;
 
 public trait StaticReachTests {
     machine run()
@@ -32,20 +32,26 @@ public machine test_substitute_reach_and_operational()
     // Machine 0: concrete service bit 0, param 1
     // Machine 1: concrete service bit 1, param 2
     // Machine 2: concrete service bit 2, no params
-    let pub_reach: [|sr|::ReachTerm; 3] = [
-        |sr|::ReachTerm { concrete: |sr|::bit_u64(0u64), params: |sr|::bit_u64(1u64) },
-        |sr|::ReachTerm { concrete: |sr|::bit_u64(1u64), params: |sr|::bit_u64(2u64) },
-        |sr|::ReachTerm { concrete: |sr|::bit_u64(2u64), params: 0u64 }
+    let pub_reach: [|static_reach|::ReachTerm; 3] = [
+        |static_reach|::ReachTerm {
+            concrete: |static_reach|::bit_u64(0u64),
+            params: |static_reach|::bit_u64(1u64)
+        },
+        |static_reach|::ReachTerm {
+            concrete: |static_reach|::bit_u64(1u64),
+            params: |static_reach|::bit_u64(2u64)
+        },
+        |static_reach|::ReachTerm { concrete: |static_reach|::bit_u64(2u64), params: 0u64 }
     ];
     // Binding req 1 -> selected 1 (nested: req 2 -> selected 2)
-    let args: [|sr|::ReachArg; 2] = [
-        |sr|::ReachArg {
+    let arguments: [|static_reach|::ReachArg; 2] = [
+        |static_reach|::ReachArg {
             requirement: 1u64,
             selected: 1u64,
             nested_start: 1u64,
             nested_len: 1u64
         },
-        |sr|::ReachArg {
+        |static_reach|::ReachArg {
             requirement: 2u64,
             selected: 2u64,
             nested_start: 0u64,
@@ -53,53 +59,61 @@ public machine test_substitute_reach_and_operational()
         }
     ];
 
-    mutable rstack: [|sr|::ReachSubFrame; 8];
-    mutable ostack: [|sr|::OpSubFrame; 8];
+    mutable rstack: [|static_reach|::ReachSubFrame; 8];
+    mutable ostack: [|static_reach|::OpSubFrame; 8];
     mutable used: [bool8; 8];
 
-    let full: |sr|::ReachTerm = |sr|::substitute_reach_into(@pub_reach[..], pub_reach[0], @args[..], 0u64, 1u64, @mutable rstack[..], @mutable used[..]);
-    require_true(full.concrete == (|sr|::bit_u64(0u64) | |sr|::bit_u64(1u64) | |sr|::bit_u64(2u64)));
-    require_true(full.params == 0u64);
-
-    // Without nested arg, requirement 2 remains as an open projection.
-    let partial_args: [|sr|::ReachArg; 1] = [|sr|::ReachArg { requirement: 1u64, selected: 1u64, nested_start: 0u64, nested_len: 0u64 }];
-    let partial: |sr|::ReachTerm = |sr|::substitute_reach_into(
+    let full: |static_reach|::ReachTerm = |static_reach|::substitute_reach_into(
         @pub_reach[..],
         pub_reach[0],
-        @partial_args[..],
+        @arguments[..],
         0u64,
         1u64,
         @mutable rstack[..],
         @mutable used[..]
     );
-    require_true(partial.concrete == (|sr|::bit_u64(0u64) | |sr|::bit_u64(1u64)));
-    require_true(partial.params == |sr|::bit_u64(2u64));
+    require_true(full.concrete == (|static_reach|::bit_u64(0u64) | |static_reach|::bit_u64(1u64) | |static_reach|::bit_u64(2u64)));
+    require_true(full.params == 0u64);
+
+    // Without nested arg, requirement 2 remains as an open projection.
+    let partial_arguments: [|static_reach|::ReachArg; 1] = [|static_reach|::ReachArg { requirement: 1u64, selected: 1u64, nested_start: 0u64, nested_len: 0u64 }];
+    let partial: |static_reach|::ReachTerm = |static_reach|::substitute_reach_into(
+        @pub_reach[..],
+        pub_reach[0],
+        @partial_arguments[..],
+        0u64,
+        1u64,
+        @mutable rstack[..],
+        @mutable used[..]
+    );
+    require_true(partial.concrete == (|static_reach|::bit_u64(0u64) | |static_reach|::bit_u64(1u64)));
+    require_true(partial.params == |static_reach|::bit_u64(2u64));
 
     // Operational substitution short-circuits on concrete == true.
-    let pub_ops: [|sr|::OpTerm; 3] = [
-        |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(1u64) },
-        |sr|::OpTerm { concrete: true, params: 0u64 },
-        |sr|::OpTerm { concrete: false, params: 0u64 }
+    let pub_ops: [|static_reach|::OpTerm; 3] = [
+        |static_reach|::OpTerm { concrete: false, params: |static_reach|::bit_u64(1u64) },
+        |static_reach|::OpTerm { concrete: true, params: 0u64 },
+        |static_reach|::OpTerm { concrete: false, params: 0u64 }
     ];
-    let op_res: |sr|::OpTerm = |sr|::substitute_operational_into(
+    let operation_term: |static_reach|::OpTerm = |static_reach|::substitute_operational_into(
         @pub_ops[..],
         pub_ops[0],
-        @partial_args[..],
+        @partial_arguments[..],
         0u64,
         1u64,
         @mutable ostack[..],
         @mutable used[..]
     );
-    require_true(op_res.concrete);
-    require_true(op_res.params == 0u64);
+    require_true(operation_term.concrete);
+    require_true(operation_term.params == 0u64);
 }
 
 public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
     satisfies StaticReachTests::run
     crashes? Trap
 {
-    let zero_r: |sr|::ReachTerm = |sr|::ReachTerm { concrete: 0u64, params: 0u64 };
-    let zero_op: |sr|::OpTerm = |sr|::OpTerm { concrete: false, params: 0u64 };
+    let zero_r: |static_reach|::ReachTerm = |static_reach|::ReachTerm { concrete: 0u64, params: 0u64 };
+    let zero_op: |static_reach|::OpTerm = |static_reach|::OpTerm { concrete: false, params: 0u64 };
 
     // Machines:
     //   0: projection P (fixed: reach={params: bit 0}, suspend={params: bit 0})
@@ -110,42 +124,42 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
     //   5: caller B -> calls W with P=C2 (contrib 2)
     //   6: conservative blocker -> no body effects, authored decl_block=TRUE (phase 2 promotes to concrete true!)
     //   7: caller of blocker -> calls 6 (phase 2 propagates block=true to caller 7!)
-    let machines: [|sr|::MachineStaticDesc; 8] = [
-        |sr|::MachineStaticDesc {
+    let machines: [|static_reach|::MachineStaticDesc; 8] = [
+        |static_reach|::MachineStaticDesc {
             reach_fixed: true,
             op_fixed: true,
-            init_reach: |sr|::ReachTerm { concrete: 0u64, params: |sr|::bit_u64(0u64) },
-            init_suspend: |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(0u64) },
+            init_reach: |static_reach|::ReachTerm { concrete: 0u64, params: |static_reach|::bit_u64(0u64) },
+            init_suspend: |static_reach|::OpTerm { concrete: false, params: |static_reach|::bit_u64(0u64) },
             init_block: zero_op,
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 0u64,
             contrib_len: 0u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: true,
             op_fixed: true,
-            init_reach: |sr|::ReachTerm { concrete: |sr|::bit_u64(1u64), params: 0u64 },
-            init_suspend: |sr|::OpTerm { concrete: true, params: 0u64 },
+            init_reach: |static_reach|::ReachTerm { concrete: |static_reach|::bit_u64(1u64), params: 0u64 },
+            init_suspend: |static_reach|::OpTerm { concrete: true, params: 0u64 },
             init_block: zero_op,
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 0u64,
             contrib_len: 0u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: true,
             op_fixed: true,
             init_reach: zero_r,
@@ -154,15 +168,15 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 0u64,
             contrib_len: 0u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: false,
             op_fixed: false,
             init_reach: zero_r,
@@ -171,15 +185,15 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_TRUE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_TRUE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 0u64,
             contrib_len: 1u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: false,
             op_fixed: false,
             init_reach: zero_r,
@@ -188,15 +202,15 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_FALSE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_FALSE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 1u64,
             contrib_len: 2u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: false,
             op_fixed: false,
             init_reach: zero_r,
@@ -205,15 +219,15 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 3u64,
             contrib_len: 1u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: false,
             op_fixed: false,
             init_reach: zero_r,
@@ -222,15 +236,15 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_TRUE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_TRUE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 0u64,
             contrib_len: 0u64
         },
-        |sr|::MachineStaticDesc {
+        |static_reach|::MachineStaticDesc {
             reach_fixed: false,
             op_fixed: false,
             init_reach: zero_r,
@@ -239,19 +253,19 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             init_trap: zero_op,
             init_abort: zero_op,
             init_diverge: zero_op,
-            decl_suspend: |sr|::DECL_NONE,
-            decl_block: |sr|::DECL_NONE,
-            decl_trap: |sr|::DECL_NONE,
-            decl_abort: |sr|::DECL_NONE,
-            decl_diverge: |sr|::DECL_NONE,
+            decl_suspend: |static_reach|::DECL_NONE,
+            decl_block: |static_reach|::DECL_NONE,
+            decl_trap: |static_reach|::DECL_NONE,
+            decl_abort: |static_reach|::DECL_NONE,
+            decl_diverge: |static_reach|::DECL_NONE,
             contrib_start: 4u64,
             contrib_len: 1u64
         }
     ];
-    let contribs: [|sr|::ContribDesc; 5] = [
+    let contribs: [|static_reach|::ContribDesc; 5] = [
         // 0: W calls P
-        |sr|::ContribDesc {
-            kind: |sr|::CONTRIB_CALL,
+        |static_reach|::ContribDesc {
+            kind: |static_reach|::CONTRIB_CALL,
             callee: 0u64,
             fixed_reach: 0u64,
             fixed_op_mask: 0u32,
@@ -259,8 +273,8 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             args_len: 0u64
         },
         // 1: A calls W with P=C1
-        |sr|::ContribDesc {
-            kind: |sr|::CONTRIB_CALL,
+        |static_reach|::ContribDesc {
+            kind: |static_reach|::CONTRIB_CALL,
             callee: 3u64,
             fixed_reach: 0u64,
             fixed_op_mask: 0u32,
@@ -268,8 +282,8 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             args_len: 1u64
         },
         // 2: A has direct trap (bit 4) cleared by decl_trap=FALSE
-        |sr|::ContribDesc {
-            kind: |sr|::CONTRIB_FIXED,
+        |static_reach|::ContribDesc {
+            kind: |static_reach|::CONTRIB_FIXED,
             callee: 0u64,
             fixed_reach: 0u64,
             fixed_op_mask: 4u32,
@@ -277,8 +291,8 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             args_len: 0u64
         },
         // 3: B calls W with P=C2
-        |sr|::ContribDesc {
-            kind: |sr|::CONTRIB_CALL,
+        |static_reach|::ContribDesc {
+            kind: |static_reach|::CONTRIB_CALL,
             callee: 3u64,
             fixed_reach: 0u64,
             fixed_op_mask: 0u32,
@@ -286,8 +300,8 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             args_len: 1u64
         },
         // 4: machine 7 calls blocker 6
-        |sr|::ContribDesc {
-            kind: |sr|::CONTRIB_OP_CALL,
+        |static_reach|::ContribDesc {
+            kind: |static_reach|::CONTRIB_OP_CALL,
             callee: 6u64,
             fixed_reach: 0u64,
             fixed_op_mask: 0u32,
@@ -295,14 +309,14 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
             args_len: 0u64
         }
     ];
-    let args: [|sr|::ReachArg; 2] = [
-        |sr|::ReachArg {
+    let arguments: [|static_reach|::ReachArg; 2] = [
+        |static_reach|::ReachArg {
             requirement: 0u64,
             selected: 1u64,
             nested_start: 0u64,
             nested_len: 0u64
         },
-        |sr|::ReachArg {
+        |static_reach|::ReachArg {
             requirement: 0u64,
             selected: 2u64,
             nested_start: 0u64,
@@ -310,8 +324,8 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
         }
     ];
 
-    mutable out_reach: [|sr|::ReachTerm; 8] = [zero_r, zero_r, zero_r, zero_r, zero_r, zero_r, zero_r, zero_r];
-    mutable out_suspend: [|sr|::OpTerm; 8] = [
+    mutable out_reach: [|static_reach|::ReachTerm; 8] = [zero_r, zero_r, zero_r, zero_r, zero_r, zero_r, zero_r, zero_r];
+    mutable out_suspend: [|static_reach|::OpTerm; 8] = [
         zero_op,
         zero_op,
         zero_op,
@@ -321,7 +335,7 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
         zero_op,
         zero_op
     ];
-    mutable out_block: [|sr|::OpTerm; 8] = [
+    mutable out_block: [|static_reach|::OpTerm; 8] = [
         zero_op,
         zero_op,
         zero_op,
@@ -331,7 +345,7 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
         zero_op,
         zero_op
     ];
-    mutable out_trap: [|sr|::OpTerm; 8] = [
+    mutable out_trap: [|static_reach|::OpTerm; 8] = [
         zero_op,
         zero_op,
         zero_op,
@@ -341,7 +355,7 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
         zero_op,
         zero_op
     ];
-    mutable out_abort: [|sr|::OpTerm; 8] = [
+    mutable out_abort: [|static_reach|::OpTerm; 8] = [
         zero_op,
         zero_op,
         zero_op,
@@ -351,7 +365,7 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
         zero_op,
         zero_op
     ];
-    mutable out_diverge: [|sr|::OpTerm; 8] = [
+    mutable out_diverge: [|static_reach|::OpTerm; 8] = [
         zero_op,
         zero_op,
         zero_op,
@@ -362,13 +376,13 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
         zero_op
     ];
 
-    mutable rstack: [|sr|::ReachSubFrame; 16];
-    mutable ostack: [|sr|::OpSubFrame; 16];
+    mutable rstack: [|static_reach|::ReachSubFrame; 16];
+    mutable ostack: [|static_reach|::OpSubFrame; 16];
     mutable used: [bool8; 16];
-    require_true(|sr|::derive_static_reach_into(
+    require_true(|static_reach|::derive_static_reach_into(
         @machines[..],
         @contribs[..],
-        @args[..],
+        @arguments[..],
         @mutable out_reach[..],
         @mutable out_suspend[..],
         @mutable out_block[..],
@@ -382,9 +396,9 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
 
     // Wrapper W keeps param 0 (NOT promoted to concrete true despite decl_suspend=TRUE!).
     require_true(!out_suspend[3].concrete);
-    require_true(out_suspend[3].params == |sr|::bit_u64(0u64));
+    require_true(out_suspend[3].params == |static_reach|::bit_u64(0u64));
     // Caller A inherits S1 + suspend=true, while decl_trap=FALSE clears trap!
-    require_true(out_reach[4].concrete == |sr|::bit_u64(1u64));
+    require_true(out_reach[4].concrete == |static_reach|::bit_u64(1u64));
     require_true(out_suspend[4].concrete);
     require_true(!out_trap[4].concrete);
     // Caller B gets pure C2: no service reach, no suspend!
@@ -403,11 +417,11 @@ public machine test_short_union_preserves_output()
     let left: [u64; 3] = [2u64, 5u64, 9u64];
     let right: [u64; 3] = [1u64, 5u64, 12u64];
     mutable output: [u64; 4] = [77u64, 88u64, 99u64, 100u64];
-    let short: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @right[..], 3u64, @mutable output[..]);
+    let short: |static_reach|::UnionResult = |static_reach|::union_sorted_u64(@left[..], 3u64, @right[..], 3u64, @mutable output[..]);
     require_true(short.capacity_error && short.written == 0u64);
     require_true(output[0] == 77u64 && output[1] == 88u64 && output[2] == 99u64 && output[3] == 100u64);
 
-    let undersized: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @right[..], 3u64, @mutable output[0u64..2u64]);
+    let undersized: |static_reach|::UnionResult = |static_reach|::union_sorted_u64(@left[..], 3u64, @right[..], 3u64, @mutable output[0u64..2u64]);
     require_true(undersized.capacity_error && undersized.written == 0u64);
     require_true(output[0] == 77u64 && output[1] == 88u64);
 }
@@ -421,18 +435,18 @@ public machine test_union_sorted_u64()
     let mixed_right: [u64; 3] = [1u64, 5u64, 12u64];
     mutable merged: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let empty: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 0u64, @mixed_right[..], 0u64, @mutable merged[0u64..0u64]);
+    let empty: |static_reach|::UnionResult = |static_reach|::union_sorted_u64(@left[..], 0u64, @mixed_right[..], 0u64, @mutable merged[0u64..0u64]);
     require_true(!empty.capacity_error && empty.written == 0u64);
 
-    let append: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 2u64, @mixed_right[2u64..], 1u64, @mutable merged[..]);
+    let append: |static_reach|::UnionResult = |static_reach|::union_sorted_u64(@left[..], 2u64, @mixed_right[2u64..], 1u64, @mutable merged[..]);
     require_true(!append.capacity_error && append.written == 3u64);
     require_true(merged[0] == 2u64 && merged[1] == 5u64 && merged[2] == 12u64 && merged[3] == 0u64);
 
-    let subset: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @subset_right[..], 2u64, @mutable merged[0u64..3u64]);
+    let subset: |static_reach|::UnionResult = |static_reach|::union_sorted_u64(@left[..], 3u64, @subset_right[..], 2u64, @mutable merged[0u64..3u64]);
     require_true(!subset.capacity_error && subset.written == 3u64);
     require_true(merged[0] == 2u64 && merged[1] == 5u64 && merged[2] == 9u64);
 
-    let mixed: |sr|::UnionResult = |sr|::union_sorted_u64(@left[..], 3u64, @mixed_right[..], 3u64, @mutable merged[..]);
+    let mixed: |static_reach|::UnionResult = |static_reach|::union_sorted_u64(@left[..], 3u64, @mixed_right[..], 3u64, @mutable merged[..]);
     require_true(!mixed.capacity_error && mixed.written == 5u64);
     require_true(merged[0] == 1u64 && merged[1] == 2u64 && merged[2] == 5u64);
     require_true(merged[3] == 9u64 && merged[4] == 12u64);
@@ -444,58 +458,58 @@ public machine test_validate_callback_arguments()
 {
     // Callback actuals validation (dense and sparse machine tables).
     let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
-    let catalog: [|sr|::StaticParamSpec; 2] = [
-        |sr|::StaticParamSpec {
+    let catalog: [|static_reach|::StaticParamSpec; 2] = [
+        |static_reach|::StaticParamSpec {
             owner_machine: 1u64,
             parameter_slot: 0u64,
             requirement_id: 10u64
         },
-        |sr|::StaticParamSpec {
+        |static_reach|::StaticParamSpec {
             owner_machine: 1u64,
             parameter_slot: 1u64,
             requirement_id: 20u64
         }
     ];
-    let valid_actuals: [|sr|::CallbackActualSpec; 2] = [
-        |sr|::CallbackActualSpec {
+    let valid_actuals: [|static_reach|::CallbackActualSpec; 2] = [
+        |static_reach|::CallbackActualSpec {
             owner_machine: 1u64,
             parameter_slot: 0u64,
             requirement_id: 10u64,
             selected_machine: 2u64
         },
-        |sr|::CallbackActualSpec {
+        |static_reach|::CallbackActualSpec {
             owner_machine: 1u64,
             parameter_slot: 1u64,
             requirement_id: 20u64,
             selected_machine: 3u64
         }
     ];
-    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @valid_actuals[..], 2u64) == |sr|::VALIDATE_ARGS_OK);
+    require_true(|static_reach|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @valid_actuals[..], 2u64) == |static_reach|::VALIDATE_ARGS_OK);
 
-    let reordered_actuals: [|sr|::CallbackActualSpec; 2] = [valid_actuals[1u64], valid_actuals[0u64]];
-    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @reordered_actuals[..], 2u64) == |sr|::VALIDATE_ARGS_NON_CANONICAL);
+    let reordered_actuals: [|static_reach|::CallbackActualSpec; 2] = [valid_actuals[1u64], valid_actuals[0u64]];
+    require_true(|static_reach|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @reordered_actuals[..], 2u64) == |static_reach|::VALIDATE_ARGS_NON_CANONICAL);
 
-    let absent_machine_actuals: [|sr|::CallbackActualSpec; 1] = [|sr|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 10u64, selected_machine: 9u64 }];
-    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @absent_machine_actuals[..], 1u64) == |sr|::VALIDATE_ARGS_ABSENT_MACHINE);
+    let absent_machine_actuals: [|static_reach|::CallbackActualSpec; 1] = [|static_reach|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 10u64, selected_machine: 9u64 }];
+    require_true(|static_reach|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @absent_machine_actuals[..], 1u64) == |static_reach|::VALIDATE_ARGS_ABSENT_MACHINE);
 
-    let wrong_req_actuals: [|sr|::CallbackActualSpec; 1] = [|sr|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 99u64, selected_machine: 2u64 }];
-    require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @wrong_req_actuals[..], 1u64) == |sr|::VALIDATE_ARGS_MISMATCHED_REQUIREMENT);
+    let wrong_requirement_actuals: [|static_reach|::CallbackActualSpec; 1] = [|static_reach|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 99u64, selected_machine: 2u64 }];
+    require_true(|static_reach|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @wrong_requirement_actuals[..], 1u64) == |static_reach|::VALIDATE_ARGS_MISMATCHED_REQUIREMENT);
 }
 
 public machine test_substitute_and_derive_fail_closed()
     satisfies StaticReachTests::run
     crashes? Trap
 {
-    let pub_reach: [|sr|::ReachTerm; 1] = [|sr|::ReachTerm { concrete: 0u64, params: |sr|::bit_u64(0u64) }];
-    let pub_ops: [|sr|::OpTerm; 1] = [|sr|::OpTerm { concrete: false, params: |sr|::bit_u64(0u64) }];
-    let bad_selected: [|sr|::ReachArg; 1] = [|sr|::ReachArg { requirement: 0u64, selected: 99u64, nested_start: 0u64, nested_len: 0u64 }];
+    let pub_reach: [|static_reach|::ReachTerm; 1] = [|static_reach|::ReachTerm { concrete: 0u64, params: |static_reach|::bit_u64(0u64) }];
+    let pub_ops: [|static_reach|::OpTerm; 1] = [|static_reach|::OpTerm { concrete: false, params: |static_reach|::bit_u64(0u64) }];
+    let bad_selected: [|static_reach|::ReachArg; 1] = [|static_reach|::ReachArg { requirement: 0u64, selected: 99u64, nested_start: 0u64, nested_len: 0u64 }];
 
-    mutable rstack: [|sr|::ReachSubFrame; 8];
-    mutable ostack: [|sr|::OpSubFrame; 8];
+    mutable rstack: [|static_reach|::ReachSubFrame; 8];
+    mutable ostack: [|static_reach|::OpSubFrame; 8];
     mutable used: [bool8; 8];
 
     // Out-of-bounds arg.selected must widen to maximal ceiling instead of dropping the parameter.
-    let reach_oob: |sr|::ReachTerm = |sr|::substitute_reach_into(
+    let reach_oob: |static_reach|::ReachTerm = |static_reach|::substitute_reach_into(
         @pub_reach[..],
         pub_reach[0],
         @bad_selected[..],
@@ -504,8 +518,8 @@ public machine test_substitute_and_derive_fail_closed()
         @mutable rstack[..],
         @mutable used[..]
     );
-    require_true(reach_oob.concrete == |sr|::REACH_CEILING_MASK && reach_oob.params == |sr|::REACH_CEILING_MASK);
-    let op_oob: |sr|::OpTerm = |sr|::substitute_operational_into(
+    require_true(reach_oob.concrete == |static_reach|::REACH_CEILING_MASK && reach_oob.params == |static_reach|::REACH_CEILING_MASK);
+    let op_oob: |static_reach|::OpTerm = |static_reach|::substitute_operational_into(
         @pub_ops[..],
         pub_ops[0],
         @bad_selected[..],
@@ -517,7 +531,7 @@ public machine test_substitute_and_derive_fail_closed()
     require_true(op_oob.concrete);
 
     // Malformed args slice range must also widen conservatively.
-    let reach_bad_span: |sr|::ReachTerm = |sr|::substitute_reach_into(
+    let reach_bad_span: |static_reach|::ReachTerm = |static_reach|::substitute_reach_into(
         @pub_reach[..],
         pub_reach[0],
         @bad_selected[..],
@@ -526,8 +540,8 @@ public machine test_substitute_and_derive_fail_closed()
         @mutable rstack[..],
         @mutable used[..]
     );
-    require_true(reach_bad_span.concrete == |sr|::REACH_CEILING_MASK && reach_bad_span.params == |sr|::REACH_CEILING_MASK);
-    let op_bad_span: |sr|::OpTerm = |sr|::substitute_operational_into(
+    require_true(reach_bad_span.concrete == |static_reach|::REACH_CEILING_MASK && reach_bad_span.params == |static_reach|::REACH_CEILING_MASK);
+    let op_bad_span: |static_reach|::OpTerm = |static_reach|::substitute_operational_into(
         @pub_ops[..],
         pub_ops[0],
         @bad_selected[..],
@@ -539,17 +553,17 @@ public machine test_substitute_and_derive_fail_closed()
     require_true(op_bad_span.concrete);
 
     // Out-of-bounds callee in derive_static_reach_into must widen reach and operational axes conservatively.
-    let zero_r: |sr|::ReachTerm = |sr|::ReachTerm { concrete: 0u64, params: 0u64 };
-    let zero_op: |sr|::OpTerm = |sr|::OpTerm { concrete: false, params: 0u64 };
-    let machines: [|sr|::MachineStaticDesc; 1] = [|sr|::MachineStaticDesc { reach_fixed: false, op_fixed: false, init_reach: zero_r, init_suspend: zero_op, init_block: zero_op, init_trap: zero_op, init_abort: zero_op, init_diverge: zero_op, decl_suspend: |sr|::DECL_NONE, decl_block: |sr|::DECL_NONE, decl_trap: |sr|::DECL_NONE, decl_abort: |sr|::DECL_NONE, decl_diverge: |sr|::DECL_NONE, contrib_start: 0u64, contrib_len: 1u64 }];
-    let contribs: [|sr|::ContribDesc; 1] = [|sr|::ContribDesc { kind: |sr|::CONTRIB_CALL, callee: 42u64, fixed_reach: 0u64, fixed_op_mask: 0u32, args_start: 0u64, args_len: 0u64 }];
-    mutable out_reach: [|sr|::ReachTerm; 1] = [zero_r];
-    mutable out_suspend: [|sr|::OpTerm; 1] = [zero_op];
-    mutable out_block: [|sr|::OpTerm; 1] = [zero_op];
-    mutable out_trap: [|sr|::OpTerm; 1] = [zero_op];
-    mutable out_abort: [|sr|::OpTerm; 1] = [zero_op];
-    mutable out_diverge: [|sr|::OpTerm; 1] = [zero_op];
-    require_true(|sr|::derive_static_reach_into(
+    let zero_r: |static_reach|::ReachTerm = |static_reach|::ReachTerm { concrete: 0u64, params: 0u64 };
+    let zero_op: |static_reach|::OpTerm = |static_reach|::OpTerm { concrete: false, params: 0u64 };
+    let machines: [|static_reach|::MachineStaticDesc; 1] = [|static_reach|::MachineStaticDesc { reach_fixed: false, op_fixed: false, init_reach: zero_r, init_suspend: zero_op, init_block: zero_op, init_trap: zero_op, init_abort: zero_op, init_diverge: zero_op, decl_suspend: |static_reach|::DECL_NONE, decl_block: |static_reach|::DECL_NONE, decl_trap: |static_reach|::DECL_NONE, decl_abort: |static_reach|::DECL_NONE, decl_diverge: |static_reach|::DECL_NONE, contrib_start: 0u64, contrib_len: 1u64 }];
+    let contribs: [|static_reach|::ContribDesc; 1] = [|static_reach|::ContribDesc { kind: |static_reach|::CONTRIB_CALL, callee: 42u64, fixed_reach: 0u64, fixed_op_mask: 0u32, args_start: 0u64, args_len: 0u64 }];
+    mutable out_reach: [|static_reach|::ReachTerm; 1] = [zero_r];
+    mutable out_suspend: [|static_reach|::OpTerm; 1] = [zero_op];
+    mutable out_block: [|static_reach|::OpTerm; 1] = [zero_op];
+    mutable out_trap: [|static_reach|::OpTerm; 1] = [zero_op];
+    mutable out_abort: [|static_reach|::OpTerm; 1] = [zero_op];
+    mutable out_diverge: [|static_reach|::OpTerm; 1] = [zero_op];
+    require_true(|static_reach|::derive_static_reach_into(
         @machines[..],
         @contribs[..],
         @bad_selected[..],
@@ -563,7 +577,7 @@ public machine test_substitute_and_derive_fail_closed()
         @mutable ostack[..],
         @mutable used[..]
     ));
-    require_true(out_reach[0].concrete == |sr|::REACH_CEILING_MASK && out_suspend[0].concrete && out_block[0].concrete);
+    require_true(out_reach[0].concrete == |static_reach|::REACH_CEILING_MASK && out_suspend[0].concrete && out_block[0].concrete);
 }
 
 public machine test_static_reach_unbounded_slices()
@@ -571,32 +585,32 @@ public machine test_static_reach_unbounded_slices()
     crashes? Trap
 {
     // 1. 70-step nested callback substitution (> 64 MAX_STACK & > 64 used_args bitmask, using req bit 40 > 32 MAX_MACHINES!):
-    mutable pub_reach: [|sr|::ReachTerm; 71] = zero_value::<[|sr|::ReachTerm; 71]>();
-    mutable pub_ops: [|sr|::OpTerm; 71] = zero_value::<[|sr|::OpTerm; 71]>();
-    mutable args_70: [|sr|::ReachArg; 70] = zero_value::<[|sr|::ReachArg; 70]>();
-    init_70_callback_chain(@mutable pub_reach[..], @mutable pub_ops[..], @mutable args_70[..], 0u64);
-    pub_reach[70u64] = |sr|::ReachTerm { concrete: |sr|::bit_u64(7u64), params: 0u64 };
-    pub_ops[70u64] = |sr|::OpTerm { concrete: true, params: 0u64 };
+    mutable pub_reach: [|static_reach|::ReachTerm; 71] = zero_value::<[|static_reach|::ReachTerm; 71]>();
+    mutable pub_ops: [|static_reach|::OpTerm; 71] = zero_value::<[|static_reach|::OpTerm; 71]>();
+    mutable arguments_70: [|static_reach|::ReachArg; 70] = zero_value::<[|static_reach|::ReachArg; 70]>();
+    init_70_callback_chain(@mutable pub_reach[..], @mutable pub_ops[..], @mutable arguments_70[..], 0u64);
+    pub_reach[70u64] = |static_reach|::ReachTerm { concrete: |static_reach|::bit_u64(7u64), params: 0u64 };
+    pub_ops[70u64] = |static_reach|::OpTerm { concrete: true, params: 0u64 };
 
-    mutable rstack: [|sr|::ReachSubFrame; 80] = zero_value::<[|sr|::ReachSubFrame; 80]>();
-    mutable ostack: [|sr|::OpSubFrame; 80] = zero_value::<[|sr|::OpSubFrame; 80]>();
+    mutable rstack: [|static_reach|::ReachSubFrame; 80] = zero_value::<[|static_reach|::ReachSubFrame; 80]>();
+    mutable ostack: [|static_reach|::OpSubFrame; 80] = zero_value::<[|static_reach|::OpSubFrame; 80]>();
     mutable used_80: [bool8; 80] = zero_value::<[bool8; 80]>();
 
-    let sub_r: |sr|::ReachTerm = |sr|::substitute_reach_into(
+    let sub_r: |static_reach|::ReachTerm = |static_reach|::substitute_reach_into(
         @pub_reach[..],
         pub_reach[0u64],
-        @args_70[..],
+        @arguments_70[..],
         0u64,
         1u64,
         @mutable rstack[..],
         @mutable used_80[..]
     );
-    require_true(sub_r.concrete == (|sr|::bit_u64(3u64) | |sr|::bit_u64(7u64)) && sub_r.params == 0u64);
+    require_true(sub_r.concrete == (|static_reach|::bit_u64(3u64) | |static_reach|::bit_u64(7u64)) && sub_r.params == 0u64);
 
-    let sub_op: |sr|::OpTerm = |sr|::substitute_operational_into(
+    let sub_op: |static_reach|::OpTerm = |static_reach|::substitute_operational_into(
         @pub_ops[..],
         pub_ops[0u64],
-        @args_70[..],
+        @arguments_70[..],
         0u64,
         1u64,
         @mutable ostack[..],
@@ -606,20 +620,20 @@ public machine test_static_reach_unbounded_slices()
 
     // Undersized used_args (32 < 70) fails closed to ceiling:
     mutable tiny_used: [bool8; 32] = zero_value::<[bool8; 32]>();
-    let sub_ovf: |sr|::ReachTerm = |sr|::substitute_reach_into(
+    let sub_ovf: |static_reach|::ReachTerm = |static_reach|::substitute_reach_into(
         @pub_reach[..],
         pub_reach[0u64],
-        @args_70[..],
+        @arguments_70[..],
         0u64,
         1u64,
         @mutable rstack[..],
         @mutable tiny_used[..]
     );
-    require_true(sub_ovf.concrete == |sr|::REACH_CEILING_MASK && sub_ovf.params == |sr|::REACH_CEILING_MASK);
-    let op_ovf: |sr|::OpTerm = |sr|::substitute_operational_into(
+    require_true(sub_ovf.concrete == |static_reach|::REACH_CEILING_MASK && sub_ovf.params == |static_reach|::REACH_CEILING_MASK);
+    let op_ovf: |static_reach|::OpTerm = |static_reach|::substitute_operational_into(
         @pub_ops[..],
         pub_ops[0u64],
-        @args_70[..],
+        @arguments_70[..],
         0u64,
         1u64,
         @mutable ostack[..],
@@ -630,21 +644,21 @@ public machine test_static_reach_unbounded_slices()
     // 2. 48-machine propagation chain (> 32 MAX_MACHINES!):
     //    - Machine 0: fixed reach bit 5, decl_block = TRUE (phase-2 conservative ceiling)
     //    - Machines 1..48: each calls machine i - 1
-    mutable machines_48: [|sr|::MachineStaticDesc; 48] = zero_value::<[|sr|::MachineStaticDesc; 48]>();
-    mutable contribs_48: [|sr|::ContribDesc; 48] = zero_value::<[|sr|::ContribDesc; 48]>();
+    mutable machines_48: [|static_reach|::MachineStaticDesc; 48] = zero_value::<[|static_reach|::MachineStaticDesc; 48]>();
+    mutable contribs_48: [|static_reach|::ContribDesc; 48] = zero_value::<[|static_reach|::ContribDesc; 48]>();
     init_48_chain(@mutable machines_48[..], @mutable contribs_48[..], 0u64);
 
-    mutable out_r: [|sr|::ReachTerm; 48] = zero_value::<[|sr|::ReachTerm; 48]>();
-    mutable out_s: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
-    mutable out_b: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
-    mutable out_t: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
-    mutable out_a: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
-    mutable out_d: [|sr|::OpTerm; 48] = zero_value::<[|sr|::OpTerm; 48]>();
+    mutable out_r: [|static_reach|::ReachTerm; 48] = zero_value::<[|static_reach|::ReachTerm; 48]>();
+    mutable out_s: [|static_reach|::OpTerm; 48] = zero_value::<[|static_reach|::OpTerm; 48]>();
+    mutable out_b: [|static_reach|::OpTerm; 48] = zero_value::<[|static_reach|::OpTerm; 48]>();
+    mutable out_t: [|static_reach|::OpTerm; 48] = zero_value::<[|static_reach|::OpTerm; 48]>();
+    mutable out_a: [|static_reach|::OpTerm; 48] = zero_value::<[|static_reach|::OpTerm; 48]>();
+    mutable out_d: [|static_reach|::OpTerm; 48] = zero_value::<[|static_reach|::OpTerm; 48]>();
 
-    let ok: bool8 = |sr|::derive_static_reach_into(
+    let ok: bool8 = |static_reach|::derive_static_reach_into(
         @machines_48[..],
         @contribs_48[..],
-        @args_70[0u64..0u64],
+        @arguments_70[0u64..0u64],
         @mutable out_r[..],
         @mutable out_s[..],
         @mutable out_b[..],
@@ -656,15 +670,15 @@ public machine test_static_reach_unbounded_slices()
         @mutable used_80[..]
     );
     require_true(ok);
-    require_true(out_r[47u64].concrete == |sr|::bit_u64(5u64) && out_r[47u64].params == 0u64);
+    require_true(out_r[47u64].concrete == |static_reach|::bit_u64(5u64) && out_r[47u64].params == 0u64);
     require_true(out_b[0u64].concrete && out_b[47u64].concrete && !out_s[47u64].concrete);
 
     // Undersized output slice (16 < 48) fails closed with false:
-    mutable tiny_r: [|sr|::ReachTerm; 16] = zero_value::<[|sr|::ReachTerm; 16]>();
-    require_true(!|sr|::derive_static_reach_into(
+    mutable tiny_r: [|static_reach|::ReachTerm; 16] = zero_value::<[|static_reach|::ReachTerm; 16]>();
+    require_true(!|static_reach|::derive_static_reach_into(
         @machines_48[..],
         @contribs_48[..],
-        @args_70[0u64..0u64],
+        @arguments_70[0u64..0u64],
         @mutable tiny_r[..],
         @mutable out_s[..],
         @mutable out_b[..],
@@ -677,9 +691,9 @@ public machine test_static_reach_unbounded_slices()
     ));
 
     machine init_70_callback_chain(
-        pr: @mutable [|sr|::ReachTerm],
-        po: @mutable [|sr|::OpTerm],
-        args: @mutable [|sr|::ReachArg],
+        pr: @mutable [|static_reach|::ReachTerm],
+        po: @mutable [|static_reach|::OpTerm],
+        args: @mutable [|static_reach|::ReachArg],
         index: u64
     )
         requires pr.length >= 70u64 && po.length >= 70u64 && args.length >= 70u64 && index <= 70u64
@@ -687,15 +701,21 @@ public machine test_static_reach_unbounded_slices()
     {
         match index < 70u64 {
             true -> {
-                let req_slot: u64 = 40u64 + (index % 10u64);
+                let requirement_slot: u64 = 40u64 + (index % 10u64);
                 let conc: u64 = match index == 0u64 {
-                    true -> |sr|::bit_u64(3u64),
+                    true -> |static_reach|::bit_u64(3u64),
                     false -> 0u64
                 };
-                pr[index] = |sr|::ReachTerm { concrete: conc, params: |sr|::bit_u64(req_slot) };
-                po[index] = |sr|::OpTerm { concrete: false, params: |sr|::bit_u64(req_slot) };
-                args[index] = |sr|::ReachArg {
-                    requirement: req_slot,
+                pr[index] = |static_reach|::ReachTerm {
+                    concrete: conc,
+                    params: |static_reach|::bit_u64(requirement_slot)
+                };
+                po[index] = |static_reach|::OpTerm {
+                    concrete: false,
+                    params: |static_reach|::bit_u64(requirement_slot)
+                };
+                args[index] = |static_reach|::ReachArg {
+                    requirement: requirement_slot,
                     selected: index + 1u64,
                     nested_start: match index + 1u64 < 70u64 {
                         true -> index + 1u64,
@@ -713,8 +733,8 @@ public machine test_static_reach_unbounded_slices()
     }
 
     machine init_48_chain(
-        ms: @mutable [|sr|::MachineStaticDesc],
-        cs: @mutable [|sr|::ContribDesc],
+        ms: @mutable [|static_reach|::MachineStaticDesc],
+        cs: @mutable [|static_reach|::ContribDesc],
         index: u64
     )
         requires ms.length == 48u64 && cs.length == 48u64 && index <= 48u64
@@ -726,13 +746,13 @@ public machine test_static_reach_unbounded_slices()
                     true -> {
                         ms[0u64].reach_fixed = false;
                         ms[0u64].op_fixed = false;
-                        ms[0u64].decl_block = |sr|::DECL_TRUE;
+                        ms[0u64].decl_block = |static_reach|::DECL_TRUE;
                         ms[0u64].contrib_start = 0u64;
                         ms[0u64].contrib_len = 1u64;
-                        cs[0u64] = |sr|::ContribDesc {
-                            kind: |sr|::CONTRIB_FIXED,
+                        cs[0u64] = |static_reach|::ContribDesc {
+                            kind: |static_reach|::CONTRIB_FIXED,
                             callee: 0u64,
-                            fixed_reach: |sr|::bit_u64(5u64),
+                            fixed_reach: |static_reach|::bit_u64(5u64),
                             fixed_op_mask: 0u32,
                             args_start: 0u64,
                             args_len: 0u64
@@ -743,8 +763,8 @@ public machine test_static_reach_unbounded_slices()
                         ms[index].op_fixed = false;
                         ms[index].contrib_start = index;
                         ms[index].contrib_len = 1u64;
-                        cs[index] = |sr|::ContribDesc {
-                            kind: |sr|::CONTRIB_CALL,
+                        cs[index] = |static_reach|::ContribDesc {
+                            kind: |static_reach|::CONTRIB_CALL,
                             callee: index - 1u64,
                             fixed_reach: 0u64,
                             fixed_op_mask: 0u32,

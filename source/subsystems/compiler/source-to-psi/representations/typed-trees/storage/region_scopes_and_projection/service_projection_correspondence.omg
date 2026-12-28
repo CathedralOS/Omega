@@ -125,10 +125,10 @@ machine partition_by_identity_loop(
             match half_span < remaining_span && half_span < rows.length - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match key_less(rows[mid].package_identity, rows[mid].callable_identity, pkg, callable_id) {
+                    let midpoint: u64 = low_index + half_span;
+                    match key_less(rows[midpoint].package_identity, rows[midpoint].callable_identity, pkg, callable_id) {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                 true -> partition_by_identity_loop(rows, pkg, callable_id, next_low, next_span),

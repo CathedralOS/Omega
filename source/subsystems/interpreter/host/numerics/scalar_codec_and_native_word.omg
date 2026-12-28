@@ -374,8 +374,8 @@ public machine encode_scalar_bytes(
     reaches none
 {
     zero_16_bytes(out_bytes, 0u64);
-    let ext: CodecExtentResult = closed_scalar_extent(storage);
-    let outcome: CodecEncodeResult = match ext.ok {
+    let extent: CodecExtentResult = closed_scalar_extent(storage);
+    let outcome: CodecEncodeResult = match extent.ok {
         false -> CodecEncodeResult { ok: false, byte_extent: 0u64 },
         true ->
             match value.kind == CODEC_SCALAR_BOOL && boolean_carriers_match(storage, logical) {
@@ -384,7 +384,7 @@ public machine encode_scalar_bytes(
                         true -> 1u8,
                         false -> 0u8
                     };
-                    CodecEncodeResult { ok: true, byte_extent: ext.byte_extent }
+                    CodecEncodeResult { ok: true, byte_extent: extent.byte_extent }
                 },
                 false ->
                     match value.kind == CODEC_SCALAR_F32 && storage.kind == CODEC_SCALAR_F32 && logical.kind == CODEC_SCALAR_F32 && logical.is_closed {
@@ -426,7 +426,7 @@ public machine encode_scalar_bytes(
                                                 true -> {
                                                     write_u64_le_0(out_bytes, converted.low);
                                                     write_u64_le_8(out_bytes, converted.high);
-                                                    CodecEncodeResult { ok: true, byte_extent: ext.byte_extent }
+                                                    CodecEncodeResult { ok: true, byte_extent: extent.byte_extent }
                                                 }
                                             }
                                         }
@@ -463,19 +463,19 @@ machine sign_extend_128(
                 false ->
                     match bit_width < 64u16 {
                         true -> {
-                            let sign_pos: u64 = (bit_width - 1u16) as u64;
+                            let sign_position: u64 = (bit_width - 1u16) as u64;
                             let width_shift: u64 = bit_width as u64;
                             let upper_mask: u64 = U64_ALL_ONES - ((1u64 << width_shift) - 1u64);
-                            match ((raw_low >> sign_pos) & 1u64) != 0u64 {
+                            match ((raw_low >> sign_position) & 1u64) != 0u64 {
                                 true -> Raw128 { low: raw_low | upper_mask, high: U64_ALL_ONES },
                                 false -> Raw128 { low: raw_low, high: 0u64 }
                             }
                         },
                         false -> {
-                            let sign_pos: u64 = (bit_width - 65u16) as u64;
+                            let sign_position: u64 = (bit_width - 65u16) as u64;
                             let high_shift: u64 = (bit_width - 64u16) as u64;
                             let upper_mask: u64 = U64_ALL_ONES - ((1u64 << high_shift) - 1u64);
-                            match ((raw_high >> sign_pos) & 1u64) != 0u64 {
+                            match ((raw_high >> sign_position) & 1u64) != 0u64 {
                                 true -> Raw128 { low: raw_low, high: raw_high | upper_mask },
                                 false -> Raw128 { low: raw_low, high: raw_high }
                             }
@@ -520,8 +520,8 @@ public machine decode_scalar_bytes(
 ) -> CodecDecodeResult
     reaches none
 {
-    let ext: CodecExtentResult = closed_scalar_extent(storage);
-    let outcome: CodecDecodeResult = match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
+    let extent: CodecExtentResult = closed_scalar_extent(storage);
+    let outcome: CodecDecodeResult = match !extent.ok || !logical.is_closed || bytes.length != extent.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
         true -> invalid_decode_result(),
         false ->
             match boolean_carriers_match(storage, logical) {
@@ -599,21 +599,21 @@ data PayloadDeclLookup [copy] {
 }
 
 machine find_payload_decl_loop(
-    decls: @[NativeWordTypeDecl],
+    declarations: @[NativeWordTypeDecl],
     target_id: u64,
     index: u64
 ) -> PayloadDeclLookup
-    requires index <= decls.length
-    ensures !result.found || result.decl_index < decls.length
-    terminates by decls.length - index
+    requires index <= declarations.length
+    ensures !result.found || result.decl_index < declarations.length
+    terminates by declarations.length - index
     reaches none
 {
-    let outcome: PayloadDeclLookup = match index < decls.length {
+    let outcome: PayloadDeclLookup = match index < declarations.length {
         false -> PayloadDeclLookup { found: false, decl_index: 0u64 },
         true ->
-            match decls[index].type_id == target_id {
+            match declarations[index].type_id == target_id {
                 true -> PayloadDeclLookup { found: true, decl_index: index },
-                false -> find_payload_decl_loop(decls, target_id, index + 1u64)
+                false -> find_payload_decl_loop(declarations, target_id, index + 1u64)
             }
     };
     outcome
@@ -621,19 +621,19 @@ machine find_payload_decl_loop(
 
 machine clear_visited_marks(
     visited_marks: @mutable [u8],
-    decl_count: u64,
-    decl_cursor: u64
+    declaration_count: u64,
+    declaration_cursor: u64
 )
-    requires decl_count <= visited_marks.length
-    requires decl_cursor <= decl_count
-    terminates by decl_count - decl_cursor
+    requires declaration_count <= visited_marks.length
+    requires declaration_cursor <= declaration_count
+    terminates by declaration_count - declaration_cursor
     reaches none
 {
-    match decl_cursor < decl_count {
+    match declaration_cursor < declaration_count {
         false -> {},
         true -> {
-            visited_marks[decl_cursor] = 0u8;
-            clear_visited_marks(visited_marks, decl_count, decl_cursor + 1u64)
+            visited_marks[declaration_cursor] = 0u8;
+            clear_visited_marks(visited_marks, declaration_count, declaration_cursor + 1u64)
         }
     };
 }
@@ -662,12 +662,12 @@ machine find_single_relevant_field_loop(
     let outcome: SingleRelevantFieldResult = match offset < field_count {
         false -> SingleRelevantFieldResult { count: found_count, field_index: found_index },
         true -> {
-            let field_pos: u64 = field_start + offset;
-            match fields[field_pos].is_erased {
+            let field_position: u64 = field_start + offset;
+            match fields[field_position].is_erased {
                 true -> find_single_relevant_field_loop(fields, field_start, field_count, offset + 1u64, found_count, found_index),
                 false ->
                     match found_count == 0u64 {
-                        true -> find_single_relevant_field_loop(fields, field_start, field_count, offset + 1u64, 1u64, field_pos),
+                        true -> find_single_relevant_field_loop(fields, field_start, field_count, offset + 1u64, 1u64, field_position),
                         false -> SingleRelevantFieldResult { count: 2u64, field_index: found_index }
                     }
             }
@@ -677,45 +677,45 @@ machine find_single_relevant_field_loop(
 }
 
 machine resolve_scalar_payload_marked_loop(
-    decls: @[NativeWordTypeDecl],
+    declarations: @[NativeWordTypeDecl],
     fields: @[NativeWordFieldDecl],
     current_type_id: u64,
     expected_scalar_tag: u32,
     visited_marks: @mutable [u8],
-    out_field_ids: @mutable [u64],
-    path_len: u64
+    output_field_ids: @mutable [u64],
+    path_length: u64
 ) -> ScalarPayloadPathResult
-    requires decls.length <= visited_marks.length
-    requires path_len <= decls.length
-    requires path_len <= out_field_ids.length
-    ensures result.status != PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
-    terminates by decls.length - path_len
+    requires declarations.length <= visited_marks.length
+    requires path_length <= declarations.length
+    requires path_length <= output_field_ids.length
+    ensures result.status != PAYLOAD_PATH_OK || result.path_len <= output_field_ids.length
+    terminates by declarations.length - path_length
     reaches none
 {
-    let found: PayloadDeclLookup = find_payload_decl_loop(decls, current_type_id, 0u64);
+    let found: PayloadDeclLookup = find_payload_decl_loop(declarations, current_type_id, 0u64);
     let outcome: ScalarPayloadPathResult = match found.found {
         false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_TYPE_ABSENT, path_len: 0u64 },
         true -> {
-            let decl_pos: u64 = found.decl_index;
-            match path_len == decls.length || visited_marks[decl_pos] != 0u8 {
+            let declaration_position: u64 = found.decl_index;
+            match path_length == declarations.length || visited_marks[declaration_position] != 0u8 {
                 true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CYCLIC, path_len: 0u64 },
                 false -> {
-                    visited_marks[decl_pos] = 1u8;
-                    let decl: NativeWordTypeDecl = decls[decl_pos];
-                    match decl.shape_kind == PAYLOAD_SHAPE_PRIMITIVE_SCALAR {
+                    visited_marks[declaration_position] = 1u8;
+                    let declaration: NativeWordTypeDecl = declarations[declaration_position];
+                    match declaration.shape_kind == PAYLOAD_SHAPE_PRIMITIVE_SCALAR {
                         true ->
-                            match decl.primitive_scalar_tag == expected_scalar_tag {
-                                true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_len },
+                            match declaration.primitive_scalar_tag == expected_scalar_tag {
+                                true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_length },
                                 false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE, path_len: 0u64 }
                             },
                         false ->
-                            match decl.shape_kind == PAYLOAD_SHAPE_RECORD && decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                            match declaration.shape_kind == PAYLOAD_SHAPE_RECORD && declaration.field_start <= fields.length && declaration.field_count <= fields.length - declaration.field_start {
                                 false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE, path_len: 0u64 },
                                 true -> {
                                     let relevant: SingleRelevantFieldResult = find_single_relevant_field_loop(
                                         fields,
-                                        decl.field_start,
-                                        decl.field_count,
+                                        declaration.field_start,
+                                        declaration.field_count,
                                         0u64,
                                         0u64,
                                         0u64
@@ -727,24 +727,25 @@ machine resolve_scalar_payload_marked_loop(
                                             match field.has_authored_storage || field.field_kind == PAYLOAD_FIELD_ATOMIC || field.field_kind == PAYLOAD_FIELD_ATOMIC_BOUNDED_INTEGER {
                                                 true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED, path_len: 0u64 },
                                                 false ->
-                                                    match path_len < out_field_ids.length {
+                                                    match path_length < output_field_ids.length {
                                                         false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CAPACITY, path_len: 0u64 },
                                                         true -> {
-                                                            out_field_ids[path_len] = field.field_id;
+                                                            output_field_ids[path_length] = field.field_id;
                                                             match field.field_kind == PAYLOAD_FIELD_STRUCTURAL {
                                                                 true ->
                                                                     resolve_scalar_payload_marked_loop(
-                                                                        decls,
+                                                                        declarations,
                                                                         fields,
                                                                         field.child_type_id,
                                                                         expected_scalar_tag,
                                                                         visited_marks,
-                                                                        out_field_ids,
-                                                                        path_len + 1u64
+                                                                        output_field_ids,
+                                                                        path_length + 1u64
                                                                     ),
                                                                 false ->
                                                                     match field.field_kind == PAYLOAD_FIELD_SCALAR && field.scalar_type_tag == expected_scalar_tag {
-                                                                        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_len + 1u64 },
+                                                                        true ->
+                                                                            ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_length + 1u64 },
                                                                         false ->
                                                                             ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_SCALAR_MISMATCH, path_len: 0u64 }
                                                                     }

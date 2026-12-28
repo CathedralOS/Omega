@@ -244,8 +244,8 @@ public machine cmp_ne(
     left: @|simd|::Lanes<u8, 16>,
     right: @|simd|::Lanes<u8, 16>
 ) -> |mask|::Mask<u8, 16> {
-    let eq: |mask|::Mask<u8, 16> = cmp_eq(left, right);
-    |mask|::not_u8x16(@eq)
+    let equal_mask: |mask|::Mask<u8, 16> = cmp_eq(left, right);
+    |mask|::not_u8x16(@equal_mask)
 }
 
 public machine cmp_gt(
@@ -332,8 +332,8 @@ public machine clamp(
     lo: @|simd|::Lanes<u8, 16>,
     hi: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    let bounded_lo: |simd|::Lanes<u8, 16> = max(input, lo);
-    min(@bounded_lo, hi)
+    let bounded_low: |simd|::Lanes<u8, 16> = max(input, lo);
+    min(@bounded_low, hi)
 }
 
 public machine swizzle_dyn(
@@ -367,8 +367,8 @@ public machine shift_elements_left(
     let iota: |simd|::Lanes<u8, 16> = lane_indices_u8x16();
     let offset: |simd|::Lanes<u8, 16> = splat(clamped);
     let sum: |simd|::Lanes<u8, 16> = wrapping_add(@iota, @offset);
-    let max_lane: |simd|::Lanes<u8, 16> = splat(15u8);
-    let oob: |mask|::Mask<u8, 16> = cmp_gt(@sum, @max_lane);
+    let maximum_lane: |simd|::Lanes<u8, 16> = splat(15u8);
+    let oob: |mask|::Mask<u8, 16> = cmp_gt(@sum, @maximum_lane);
     let oob_lanes: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: oob.lanes };
     let index: |simd|::Lanes<u8, 16> = bit_or(@sum, @oob_lanes);
     shuffle_bytes(input, @index)
@@ -613,12 +613,12 @@ asm machine vumaxv_u8x16(
 public machine reduce_and(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let s8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
-    let p8: |simd|::Lanes<u8, 16> = bit_and(input, @s8);
-    let s4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@p8);
-    let p4: |simd|::Lanes<u8, 16> = bit_and(@p8, @s4);
-    let second_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@p4);
-    let second_pair: |simd|::Lanes<u8, 16> = bit_and(@p4, @second_shift);
+    let shifted_by_8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
+    let reduced_at_stride_8: |simd|::Lanes<u8, 16> = bit_and(input, @shifted_by_8);
+    let shifted_by_4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@reduced_at_stride_8);
+    let reduced_at_stride_4: |simd|::Lanes<u8, 16> = bit_and(@reduced_at_stride_8, @shifted_by_4);
+    let second_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@reduced_at_stride_4);
+    let second_pair: |simd|::Lanes<u8, 16> = bit_and(@reduced_at_stride_4, @second_shift);
     let first_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<1u64>(@second_pair);
     let first_pair: |simd|::Lanes<u8, 16> = bit_and(@second_pair, @first_shift);
     first_pair.values[0]
@@ -627,12 +627,12 @@ public machine reduce_and(
 public machine reduce_or(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let s8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
-    let p8: |simd|::Lanes<u8, 16> = bit_or(input, @s8);
-    let s4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@p8);
-    let p4: |simd|::Lanes<u8, 16> = bit_or(@p8, @s4);
-    let second_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@p4);
-    let second_pair: |simd|::Lanes<u8, 16> = bit_or(@p4, @second_shift);
+    let shifted_by_8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
+    let reduced_at_stride_8: |simd|::Lanes<u8, 16> = bit_or(input, @shifted_by_8);
+    let shifted_by_4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@reduced_at_stride_8);
+    let reduced_at_stride_4: |simd|::Lanes<u8, 16> = bit_or(@reduced_at_stride_8, @shifted_by_4);
+    let second_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@reduced_at_stride_4);
+    let second_pair: |simd|::Lanes<u8, 16> = bit_or(@reduced_at_stride_4, @second_shift);
     let first_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<1u64>(@second_pair);
     let first_pair: |simd|::Lanes<u8, 16> = bit_or(@second_pair, @first_shift);
     first_pair.values[0]
@@ -641,12 +641,12 @@ public machine reduce_or(
 public machine reduce_xor(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let s8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
-    let p8: |simd|::Lanes<u8, 16> = bit_xor(input, @s8);
-    let s4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@p8);
-    let p4: |simd|::Lanes<u8, 16> = bit_xor(@p8, @s4);
-    let second_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@p4);
-    let second_pair: |simd|::Lanes<u8, 16> = bit_xor(@p4, @second_shift);
+    let shifted_by_8: |simd|::Lanes<u8, 16> = shift_elements_left_const::<8u64>(input);
+    let reduced_at_stride_8: |simd|::Lanes<u8, 16> = bit_xor(input, @shifted_by_8);
+    let shifted_by_4: |simd|::Lanes<u8, 16> = shift_elements_left_const::<4u64>(@reduced_at_stride_8);
+    let reduced_at_stride_4: |simd|::Lanes<u8, 16> = bit_xor(@reduced_at_stride_8, @shifted_by_4);
+    let second_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<2u64>(@reduced_at_stride_4);
+    let second_pair: |simd|::Lanes<u8, 16> = bit_xor(@reduced_at_stride_4, @second_shift);
     let first_shift: |simd|::Lanes<u8, 16> = shift_elements_left_const::<1u64>(@second_pair);
     let first_pair: |simd|::Lanes<u8, 16> = bit_xor(@second_pair, @first_shift);
     first_pair.values[0]

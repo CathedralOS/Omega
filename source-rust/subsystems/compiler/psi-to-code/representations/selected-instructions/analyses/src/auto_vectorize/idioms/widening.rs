@@ -182,23 +182,25 @@ pub(in crate::auto_vectorize) fn normalize(
 fn fused(
     dag: &[VecDagNode],
     binary_op: VectorBinaryOp,
-    lhs: usize,
-    rhs: usize,
+    left_operand: usize,
+    right_operand: usize,
 ) -> Option<Operation> {
     use VecDagNode::Widening;
     use VectorBinaryOp as Binary;
     match binary_op {
         Binary::MulI16x8 | Binary::MulI32x4 => {
-            let Widening(Operation::Extend(first, left)) = dag[lhs] else {
+            let Widening(Operation::Extend(first, left)) = dag[left_operand] else {
                 return None;
             };
-            let Widening(Operation::Extend(second, right)) = dag[rhs] else {
+            let Widening(Operation::Extend(second, right)) = dag[right_operand] else {
                 return None;
             };
             (first == second).then_some(Operation::Product(first, [left, right]))
         }
         Binary::AddI16x8 | Binary::AddU32x4 => {
-            for (product, accumulator) in [(lhs, rhs), (rhs, lhs)] {
+            for (product, accumulator) in
+                [(left_operand, right_operand), (right_operand, left_operand)]
+            {
                 if let Widening(Operation::Product(extension, [left, right])) = dag[product] {
                     return Some(Operation::Accumulate(extension, [left, right, accumulator]));
                 }
@@ -367,12 +369,17 @@ mod select_tests {
     use crate::auto_vectorize::tests::{TestLoopKind, build_loop_fixture};
     use target::NativeTarget;
 
-    fn load_node(base: BasePointerSource, lane_bytes: u8, place: u64, inst: u32) -> VecDagNode {
+    fn load_node(
+        base: BasePointerSource,
+        lane_bytes: u8,
+        place: u64,
+        instruction: u32,
+    ) -> VecDagNode {
         VecDagNode::Load {
             lane_bytes,
             base,
             place: PlaceId::new(place).unwrap(),
-            instruction: SelectedInstructionId(inst),
+            instruction: SelectedInstructionId(instruction),
             tap_elements: 0,
             offset_exact: true,
         }

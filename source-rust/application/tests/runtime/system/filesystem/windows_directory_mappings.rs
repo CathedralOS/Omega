@@ -32,9 +32,9 @@ fn copy_transfer_calling_files(directory: &Path) {
         "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
         "filesystem/platforms/windows/x86_64/filesystem_calling.omg",
     ] {
-        let dest = directory.join(relative);
-        fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        fs::copy(system.join(relative), dest).unwrap();
+        let destination = directory.join(relative);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::copy(system.join(relative), destination).unwrap();
     }
 }
 
@@ -285,10 +285,13 @@ struct SavedWindowsPsi {
 }
 
 impl SavedWindowsPsi {
-    fn publish(name: &str, main: &str, build: &str) -> Self {
+    fn publish(name: &str, main_source: &str, build: &str) -> Self {
         let project = stage(
             name,
-            &[("source/main.omg", main), ("source/build.omg", build)],
+            &[
+                ("source/main.omg", main_source),
+                ("source/build.omg", build),
+            ],
         );
         let source = project.path().join("source");
         copy_transfer_calling_files(&source);
@@ -355,7 +358,7 @@ impl SavedWindowsPsi {
         }
     }
 
-    fn run_in(&self, cwd: &Path, options: &[&str]) -> Output {
+    fn run_in(&self, working_directory: &Path, options: &[&str]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
         command
             .env("OMEGA_LIBRARY_ROOT", self.consumer.join("absent-sdk"))
@@ -365,7 +368,7 @@ impl SavedWindowsPsi {
             .args(options)
             .args(["--target", "windows_x86_64"])
             .arg(self.consumer.join("app.psi"))
-            .current_dir(cwd)
+            .current_dir(working_directory)
             .stdin(Stdio::null());
         command.output().unwrap()
     }
@@ -397,13 +400,13 @@ fn default_working_directory_grant_confines_source_contained_and_trusted_saved_r
     );
     copy_transfer_calling_files(&project.path().join("tool"));
     let caller = project.path().join("caller");
-    let outside_dir = project.path().join("outside_dir");
+    let outside_directory = project.path().join("outside_dir");
     fs::create_dir(&caller).unwrap();
-    fs::create_dir(&outside_dir).unwrap();
+    fs::create_dir(&outside_directory).unwrap();
     fs::write(project.path().join("outside"), b"X").unwrap();
-    fs::write(outside_dir.join("outside"), b"Y").unwrap();
+    fs::write(outside_directory.join("outside"), b"Y").unwrap();
     fs::write(caller.join("in"), b"R").unwrap();
-    create_junction(&caller.join("j"), &outside_dir);
+    create_junction(&caller.join("j"), &outside_directory);
 
     let build_path = project.path().join("tool/build.omg");
     let source_run = omega(&caller, &["run", build_path.to_str().unwrap()]);
@@ -411,29 +414,36 @@ fn default_working_directory_grant_confines_source_contained_and_trusted_saved_r
     assert_eq!(source_run.stdout, b"R1", "{}", report(&source_run));
     assert_eq!(fs::read(caller.join("out")).unwrap(), b"R");
     assert_eq!(fs::read(project.path().join("outside")).unwrap(), b"X");
-    assert_eq!(fs::read(outside_dir.join("outside")).unwrap(), b"Y");
+    assert_eq!(fs::read(outside_directory.join("outside")).unwrap(), b"Y");
 
     // 2. Contained (untrusted) and trusted saved Psi runs share the exact same
     //    default working-directory mount and confinement.
     let saved = SavedWindowsPsi::publish("win-saved-cwd", DEFAULT_FILES_MAIN, WIN_FILES_BUILD);
     let saved_outside = saved.consumer.parent().unwrap().join("outside");
-    let saved_outside_dir = saved.consumer.parent().unwrap().join("outside_dir");
+    let saved_outside_directory = saved.consumer.parent().unwrap().join("outside_dir");
     fs::write(&saved_outside, b"X").unwrap();
-    fs::create_dir(&saved_outside_dir).unwrap();
-    fs::write(saved_outside_dir.join("outside"), b"Y").unwrap();
+    fs::create_dir(&saved_outside_directory).unwrap();
+    fs::write(saved_outside_directory.join("outside"), b"Y").unwrap();
     fs::write(saved.consumer.join("in"), b"W").unwrap();
-    create_junction(&saved.consumer.join("j"), &saved_outside_dir);
+    create_junction(&saved.consumer.join("j"), &saved_outside_directory);
 
     for options in [
         &[][..],
         &["--trusted-artifact", saved.manifest.as_str()][..],
     ] {
-        let out = saved.run_in(&saved.consumer, options);
-        assert!(out.status.success(), "{}", report(&out));
-        assert_eq!(out.stdout, b"W1", "{}", report(&out));
+        let command_output = saved.run_in(&saved.consumer, options);
+        assert!(
+            command_output.status.success(),
+            "{}",
+            report(&command_output)
+        );
+        assert_eq!(command_output.stdout, b"W1", "{}", report(&command_output));
         assert_eq!(fs::read(saved.consumer.join("out")).unwrap(), b"W");
         assert_eq!(fs::read(&saved_outside).unwrap(), b"X");
-        assert_eq!(fs::read(saved_outside_dir.join("outside")).unwrap(), b"Y");
+        assert_eq!(
+            fs::read(saved_outside_directory.join("outside")).unwrap(),
+            b"Y"
+        );
         fs::remove_file(saved.consumer.join("out")).unwrap();
     }
 }
@@ -442,46 +452,50 @@ fn default_working_directory_grant_confines_source_contained_and_trusted_saved_r
 fn mixed_readonly_and_readwrite_mappings_and_fresh_reads_after_host_change() {
     let saved = SavedWindowsPsi::publish("win-mixed-mounts", MIXED_MOUNTS_MAIN, WIN_FILES_BUILD);
     let work = TemporaryDirectory::create("win-mixed-mounts-dirs", false).unwrap();
-    let cwd = work.path().join("cwd");
-    let ro = work.path().join("ro");
-    let rw = work.path().join("rw");
-    for dir in [&cwd, &ro, &rw] {
-        fs::create_dir(dir).unwrap();
+    let working_directory = work.path().join("cwd");
+    let read_only_directory = work.path().join("ro");
+    let read_write_directory = work.path().join("rw");
+    for directory in [
+        &working_directory,
+        &read_only_directory,
+        &read_write_directory,
+    ] {
+        fs::create_dir(directory).unwrap();
     }
-    fs::write(cwd.join("cwd"), b"Z").unwrap();
-    fs::write(ro.join("x"), b"A").unwrap();
+    fs::write(working_directory.join("cwd"), b"Z").unwrap();
+    fs::write(read_only_directory.join("x"), b"A").unwrap();
 
-    let ro_arg = format!("{}::/r", ro.display());
-    let rw_arg = format!("{}::/w", rw.display());
+    let read_only_argument = format!("{}::/r", read_only_directory.display());
+    let read_write_argument = format!("{}::/w", read_write_directory.display());
     let first = saved.run_in(
-        &cwd,
+        &working_directory,
         &[
             "--run-directories-readonly",
-            &ro_arg,
+            &read_only_argument,
             "--run-directories-readwrite",
-            &rw_arg,
+            &read_write_argument,
         ],
     );
     assert!(first.status.success(), "{}", report(&first));
     assert_eq!(first.stdout, b"A", "{}", report(&first));
-    assert_eq!(fs::read(rw.join("y")).unwrap(), b"A");
-    assert_eq!(fs::read(ro.join("x")).unwrap(), b"A");
+    assert_eq!(fs::read(read_write_directory.join("y")).unwrap(), b"A");
+    assert_eq!(fs::read(read_only_directory.join("x")).unwrap(), b"A");
 
     // Host-side update to the read-only mount is observed on the next open.
-    fs::write(ro.join("x"), b"B").unwrap();
+    fs::write(read_only_directory.join("x"), b"B").unwrap();
     let second = saved.run_in(
-        &cwd,
+        &working_directory,
         &[
             "--run-directories-readonly",
-            &ro_arg,
+            &read_only_argument,
             "--run-directories-readwrite",
-            &rw_arg,
+            &read_write_argument,
         ],
     );
     assert!(second.status.success(), "{}", report(&second));
     assert_eq!(second.stdout, b"B", "{}", report(&second));
-    assert_eq!(fs::read(rw.join("y")).unwrap(), b"B");
-    assert_eq!(fs::read(ro.join("x")).unwrap(), b"B");
+    assert_eq!(fs::read(read_write_directory.join("y")).unwrap(), b"B");
+    assert_eq!(fs::read(read_only_directory.join("x")).unwrap(), b"B");
 }
 
 #[test]
@@ -490,9 +504,9 @@ fn a_preparing_build_cannot_read_a_product_only_run_directory_grant() {
     let package = scratch.path().join("package");
     let build_only = scratch.path().join("build-only");
     let product_only = scratch.path().join("product-only");
-    let product_out = scratch.path().join("product-out");
-    for dir in [&package, &build_only, &product_only, &product_out] {
-        fs::create_dir(dir).unwrap();
+    let product_output = scratch.path().join("product-out");
+    for directory in [&package, &build_only, &product_only, &product_output] {
+        fs::create_dir(directory).unwrap();
     }
     copy_transfer_calling_files(&package);
     fs::write(build_only.join("x"), b"B").unwrap();
@@ -610,7 +624,7 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
             .arg("--run-directories-readonly")
             .arg(format!("{}::/r", product_only.display()))
             .arg("--run-directories-readwrite")
-            .arg(format!("{}::/w", product_out.display()))
+            .arg(format!("{}::/w", product_output.display()))
             .arg("build.omg")
             .stdin(Stdio::null())
             .output()
@@ -620,7 +634,7 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let run = invoke();
     assert!(run.status.success(), "{}", report(&run));
     assert_eq!(run.stdout, b"P", "{}", report(&run));
-    assert_eq!(fs::read(product_out.join("y")).unwrap(), b"P");
+    assert_eq!(fs::read(product_output.join("y")).unwrap(), b"P");
     assert_eq!(fs::read(build_only.join("x")).unwrap(), b"B");
 
     // The initial preparing Build itself also cannot forward the Product-only `/r` grant.

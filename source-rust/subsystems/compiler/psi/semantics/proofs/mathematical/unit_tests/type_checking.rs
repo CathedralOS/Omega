@@ -97,15 +97,17 @@ fn pair_eta_converts_a_neutral_with_its_projections() {
     let shared_domain = variable(&mut arena, 1);
     let shared_codomain = variable(&mut arena, 2);
     let shared_type = sigma(&mut arena, shared_domain, shared_codomain);
-    let w = variable(&mut arena, 0);
-    let w_first = fst(&mut arena, w);
-    let w_second = snd(&mut arena, w);
-    let reconstructed = pair(&mut arena, w_first, w_second);
+    let pair_value = variable(&mut arena, 0);
+    let first_projection = fst(&mut arena, pair_value);
+    let second_projection = snd(&mut arena, pair_value);
+    let reconstructed = pair(&mut arena, first_projection, second_projection);
     assert!(
-        conv!(&mut arena => &context => w => reconstructed => shared_type => &mut budget).unwrap()
+        conv!(&mut arena => &context => pair_value => reconstructed => shared_type => &mut budget)
+            .unwrap()
     );
     assert!(
-        conv!(&mut arena => &context => reconstructed => w => shared_type => &mut budget).unwrap()
+        conv!(&mut arena => &context => reconstructed => pair_value => shared_type => &mut budget)
+            .unwrap()
     );
 
     let domain_again = variable(&mut arena, 1);
@@ -160,15 +162,29 @@ fn function_eta_never_deletes_an_untyped_wrapper() {
     let bound = variable(&mut arena, 0);
     let body = apply(&mut arena, f_under, bound);
     let wrapped = lambda(&mut arena, lambda_domain, body);
-    let f = variable(&mut arena, 0);
+    let function_value = variable(&mut arena, 0);
     let neutral_type = variable(&mut arena, 1);
     assert!(matches!(
-        convertible(&mut arena, &context, wrapped, f, neutral_type, &mut budget),
+        convertible(
+            &mut arena,
+            &context,
+            wrapped,
+            function_value,
+            neutral_type,
+            &mut budget
+        ),
         Err(CoreError::TypeMismatch { .. })
     ));
 
     assert!(matches!(
-        convertible(&mut arena, &context, f, wrapped, neutral_type, &mut budget),
+        convertible(
+            &mut arena,
+            &context,
+            function_value,
+            wrapped,
+            neutral_type,
+            &mut budget
+        ),
         Err(CoreError::TypeMismatch { .. })
     ));
 }
@@ -240,8 +256,14 @@ fn case_two_computes_on_each_constructor_and_stays_stuck_on_neutrals() {
     let expected_type = two(&mut arena);
     assert!(arena.structurally_equal(normalized_type, expected_type));
 
-    let t = variable(&mut arena, 1);
-    let stuck = case_two(&mut arena, family, function_witness, one_witness, t);
+    let first_scrutinee = variable(&mut arena, 1);
+    let stuck = case_two(
+        &mut arena,
+        family,
+        function_witness,
+        one_witness,
+        first_scrutinee,
+    );
     let normalized =
         weak_head_normalize(&mut arena, &Signature::new(), stuck, &mut budget).unwrap();
     assert_eq!(normalized, stuck);
@@ -249,11 +271,11 @@ fn case_two_computes_on_each_constructor_and_stays_stuck_on_neutrals() {
     let constant_domain = two(&mut arena);
     let constant_body = two(&mut arena);
     let constant = lambda(&mut arena, constant_domain, constant_body);
-    let t = variable(&mut arena, 1);
-    let u = variable(&mut arena, 0);
-    let left = case_two(&mut arena, constant, zero, one, t);
-    let left_again = case_two(&mut arena, constant, zero, one, t);
-    let right = case_two(&mut arena, constant, zero, one, u);
+    let first_scrutinee = variable(&mut arena, 1);
+    let second_scrutinee = variable(&mut arena, 0);
+    let left = case_two(&mut arena, constant, zero, one, first_scrutinee);
+    let left_again = case_two(&mut arena, constant, zero, one, first_scrutinee);
+    let right = case_two(&mut arena, constant, zero, one, second_scrutinee);
     assert!(
         conv!(&mut arena => &context => left => left_again => two_type => &mut budget).unwrap()
     );
@@ -279,20 +301,32 @@ fn case_two_rejects_motive_and_scrutinee_violations() {
         .extend(type_zero)
         .extend(a_type)
         .extend(two_type);
-    let t = variable(&mut arena, 0);
-    let a = variable(&mut arena, 1);
+    let scrutinee = variable(&mut arena, 0);
+    let branch_value = variable(&mut arena, 1);
 
     let strict_body = variable(&mut arena, 4);
     let strict_motive_domain = two(&mut arena);
     let strict_motive = lambda(&mut arena, strict_motive_domain, strict_body);
-    let elimination = case_two(&mut arena, strict_motive, a, a, t);
+    let elimination = case_two(
+        &mut arena,
+        strict_motive,
+        branch_value,
+        branch_value,
+        scrutinee,
+    );
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::StrictCaseMotiveCodomain { .. }));
 
     let term_body = variable(&mut arena, 2);
     let term_motive_domain = two(&mut arena);
     let term_motive = lambda(&mut arena, term_motive_domain, term_body);
-    let elimination = case_two(&mut arena, term_motive, a, a, t);
+    let elimination = case_two(
+        &mut arena,
+        term_motive,
+        branch_value,
+        branch_value,
+        scrutinee,
+    );
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(
         error,
@@ -302,18 +336,30 @@ fn case_two_rejects_motive_and_scrutinee_violations() {
     let wrong_domain = variable(&mut arena, 2);
     let wrong_body = type_sort(&mut arena, 0);
     let wrong_motive = lambda(&mut arena, wrong_domain, wrong_body);
-    let elimination = case_two(&mut arena, wrong_motive, a, a, t);
+    let elimination = case_two(
+        &mut arena,
+        wrong_motive,
+        branch_value,
+        branch_value,
+        scrutinee,
+    );
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     let not_a_function = two_zero(&mut arena);
-    let elimination = case_two(&mut arena, not_a_function, a, a, t);
+    let elimination = case_two(
+        &mut arena,
+        not_a_function,
+        branch_value,
+        branch_value,
+        scrutinee,
+    );
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::NotAFunction { .. }));
 
     let motive = universe_motive(&mut arena);
     let branch_type = type_sort(&mut arena, 0);
-    let elimination = case_two(&mut arena, motive, branch_type, branch_type, a);
+    let elimination = case_two(&mut arena, motive, branch_type, branch_type, branch_value);
     let error = infer_type(&mut arena, &context, elimination, &mut budget).unwrap_err();
     assert!(matches!(error, CoreError::TypeMismatch { .. }));
 }

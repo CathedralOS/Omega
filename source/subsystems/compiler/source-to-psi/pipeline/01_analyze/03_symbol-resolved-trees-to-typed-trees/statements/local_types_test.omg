@@ -1,4 +1,4 @@
-use local_types.omg as lt;
+use local_types.omg;
 
 public trait Stage03LocalTypesTests {
     machine run()
@@ -22,26 +22,34 @@ public machine test_local_types_tail_append_insert_and_publish()
     satisfies Stage03LocalTypesTests::run
     crashes? Trap
 {
-    mutable rows: [|lt|::LocalTypeRow; 6];
-    let s10: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 10u32, generation: 1u32 };
-    let s20: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 20u32, generation: 1u32 };
-    let s15: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 15u32, generation: 1u32 };
-    let s30: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 30u32, generation: 1u32 };
-    let invalid: |lt|::SymbolKey = |lt|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
+    mutable rows: [|local_types|::LocalTypeRow; 6];
+    let first_symbol_key: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 10u32, generation: 1u32 };
+    let second_symbol_key: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 20u32, generation: 1u32 };
+    let third_symbol_key: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 15u32, generation: 1u32 };
+    let fourth_symbol_key: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 30u32, generation: 1u32 };
+    let invalid: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 };
 
     // Ascending tail-append fast path + out-of-order insertion + invalid no-op.
-    let d1: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], 0u64, s10);
-    let d2: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d1.next_count, s20);
-    let d3: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d2.next_count, s15);
-    let d_inv: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d3.next_count, invalid);
-    let d_dup_tail: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d_inv.next_count, s20);
-    let d_dup_mid: |lt|::DeclareResult = |lt|::declare_block_local(@mutable rows[..], d_inv.next_count, s15);
-    expect_true(d1.status == |lt|::LT_OK && d1.next_count == 1u64);
-    expect_true(d2.status == |lt|::LT_OK && d2.next_count == 2u64);
-    expect_true(d3.status == |lt|::LT_OK && d3.next_count == 3u64);
-    expect_true(d_inv.status == |lt|::LT_OK && d_inv.next_count == 3u64);
-    expect_true(d_dup_tail.status == |lt|::LT_ERR_REPEATED_BINDER);
-    expect_true(d_dup_mid.status == |lt|::LT_ERR_REPEATED_BINDER);
+    let first_declare_result: |local_types|::DeclareResult = |local_types|::declare_block_local(@mutable rows[..], 0u64, first_symbol_key);
+    let second_declare_result: |local_types|::DeclareResult = |local_types|::declare_block_local(
+        @mutable rows[..],
+        first_declare_result.next_count,
+        second_symbol_key
+    );
+    let third_declare_result: |local_types|::DeclareResult = |local_types|::declare_block_local(
+        @mutable rows[..],
+        second_declare_result.next_count,
+        third_symbol_key
+    );
+    let d_inv: |local_types|::DeclareResult = |local_types|::declare_block_local(@mutable rows[..], third_declare_result.next_count, invalid);
+    let d_dup_tail: |local_types|::DeclareResult = |local_types|::declare_block_local(@mutable rows[..], d_inv.next_count, second_symbol_key);
+    let d_dup_mid: |local_types|::DeclareResult = |local_types|::declare_block_local(@mutable rows[..], d_inv.next_count, third_symbol_key);
+    expect_true(first_declare_result.status == |local_types|::LT_OK && first_declare_result.next_count == 1u64);
+    expect_true(second_declare_result.status == |local_types|::LT_OK && second_declare_result.next_count == 2u64);
+    expect_true(third_declare_result.status == |local_types|::LT_OK && third_declare_result.next_count == 3u64);
+    expect_true(d_inv.status == |local_types|::LT_OK && d_inv.next_count == 3u64);
+    expect_true(d_dup_tail.status == |local_types|::LT_ERR_REPEATED_BINDER);
+    expect_true(d_dup_mid.status == |local_types|::LT_ERR_REPEATED_BINDER);
 
     // Order is strictly [10, 15, 20].
     expect_true(rows[0].symbol.arena_index == 10u32);
@@ -49,13 +57,13 @@ public machine test_local_types_tail_append_insert_and_publish()
     expect_true(rows[2].symbol.arena_index == 20u32);
 
     // Single-publication insert + lookup + repeated/undeclared refusals.
-    let second_param: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 400u32);
-    let p_dup: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s15, 401u32);
-    let p_miss: u8 = |lt|::publish_local_type(@mutable rows[..], 3u64, s30, 500u32);
-    let hit: |lt|::LookupTypeResult = |lt|::lookup_local_type(@rows[..], 3u64, s15);
-    let unpub: |lt|::LookupTypeResult = |lt|::lookup_local_type(@rows[..], 3u64, s10);
-    expect_true(second_param == |lt|::LT_OK && p_dup == |lt|::LT_ERR_REPEATED_BINDER && p_miss == |lt|::LT_ERR_UNDECLARED_BINDER);
-    expect_true(hit.found && hit.type_ref == 400u32);
+    let second_publication_status: u8 = |local_types|::publish_local_type(@mutable rows[..], 3u64, third_symbol_key, 400u32);
+    let p_dup: u8 = |local_types|::publish_local_type(@mutable rows[..], 3u64, third_symbol_key, 401u32);
+    let p_miss: u8 = |local_types|::publish_local_type(@mutable rows[..], 3u64, fourth_symbol_key, 500u32);
+    let lookup_type_result: |local_types|::LookupTypeResult = |local_types|::lookup_local_type(@rows[..], 3u64, third_symbol_key);
+    let unpub: |local_types|::LookupTypeResult = |local_types|::lookup_local_type(@rows[..], 3u64, first_symbol_key);
+    expect_true(second_publication_status == |local_types|::LT_OK && p_dup == |local_types|::LT_ERR_REPEATED_BINDER && p_miss == |local_types|::LT_ERR_UNDECLARED_BINDER);
+    expect_true(lookup_type_result.found && lookup_type_result.type_ref == 400u32);
     expect_true(!unpub.found);
 }
 
@@ -63,17 +71,17 @@ public machine test_expression_meaning_site_sorted_fast_path()
     satisfies Stage03LocalTypesTests::run
     crashes? Trap
 {
-    let ordered: [|lt|::MeaningSite; 3] = [
-        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 },
-        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
-        |lt|::MeaningSite { expr_arena_index: 9u32, is_local: false, meaning_kind: 3u8 }
+    let ordered: [|local_types|::MeaningSite; 3] = [
+        |local_types|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 },
+        |local_types|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
+        |local_types|::MeaningSite { expr_arena_index: 9u32, is_local: false, meaning_kind: 3u8 }
     ];
-    let unordered: [|lt|::MeaningSite; 2] = [
-        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
-        |lt|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 }
+    let unordered: [|local_types|::MeaningSite; 2] = [
+        |local_types|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
+        |local_types|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 }
     ];
-    expect_true(|lt|::sites_already_sorted(@ordered[..], 3u64));
-    expect_true(!|lt|::sites_already_sorted(@unordered[..], 2u64));
+    expect_true(|local_types|::sites_already_sorted(@ordered[..], 3u64));
+    expect_true(!|local_types|::sites_already_sorted(@unordered[..], 2u64));
 }
 
 public machine test_expression_meaning_and_result_type_dispatch()
@@ -81,56 +89,56 @@ public machine test_expression_meaning_and_result_type_dispatch()
     crashes? Trap
 {
     // Single-pass expression meaning site classification.
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_BINARY, true, false, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_BINARY, false, false, false, false, false, false) == |lt|::SITE_FLAG_NONE);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_UNARY, false, true, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_INDEXED, false, false, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_INDEXED, false, false, true, true, false, false) == (|lt|::SITE_FLAG_OPERATOR | |lt|::SITE_FLAG_RANGE));
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_INDEXED, false, false, true, false, false, false) == |lt|::SITE_FLAG_RANGE);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_CAST, false, false, false, false, true, false) == |lt|::SITE_FLAG_CAST);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_MEMBER, false, false, false, false, false, true) == |lt|::SITE_FLAG_MEMBER);
-    expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_NAME, true, true, true, true, true, true) == |lt|::SITE_FLAG_NONE);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_BINARY, true, false, false, false, false, false) == |local_types|::SITE_FLAG_OPERATOR);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_BINARY, false, false, false, false, false, false) == |local_types|::SITE_FLAG_NONE);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_UNARY, false, true, false, false, false, false) == |local_types|::SITE_FLAG_OPERATOR);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_INDEXED, false, false, false, false, false, false) == |local_types|::SITE_FLAG_OPERATOR);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_INDEXED, false, false, true, true, false, false) == (|local_types|::SITE_FLAG_OPERATOR | |local_types|::SITE_FLAG_RANGE));
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_INDEXED, false, false, true, false, false, false) == |local_types|::SITE_FLAG_RANGE);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_CAST, false, false, false, false, true, false) == |local_types|::SITE_FLAG_CAST);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_MEMBER, false, false, false, false, false, true) == |local_types|::SITE_FLAG_MEMBER);
+    expect_true(|local_types|::classify_expression_meaning_site(|local_types|::EXPR_NODE_NAME, true, true, true, true, true, true) == |local_types|::SITE_FLAG_NONE);
 
     // Single-match result type inference dispatch.
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_SAVED_SUBJECT, true, false, false, false, false) == |lt|::INFER_SAVED_SUBJECT);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_SAVED_SUBJECT, false, false, false, false, false) == |lt|::INFER_NONE);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BORROW, false, false, false, false, false) == |lt|::INFER_BORROW);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_MEMBER, false, true, false, false, false) == |lt|::INFER_BUILTIN_U64);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_MEMBER, false, false, false, false, false) == |lt|::INFER_PROJECTION);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_CALL, false, false, true, false, false) == |lt|::INFER_BUILTIN_U64);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_CALL, false, false, false, false, false) == |lt|::INFER_CALL_RETURN);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_NAME, false, false, false, false, false) == |lt|::INFER_BINDING_NAME);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_INDEXED, false, false, false, false, false) == |lt|::INFER_PROJECTION);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BOOLEAN, false, false, false, false, false) == |lt|::INFER_BUILTIN_BOOL);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_MEMBERSHIP, false, false, false, false, false) == |lt|::INFER_BUILTIN_BOOL);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_UNARY, false, false, false, true, false) == |lt|::INFER_BUILTIN_BOOL);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BINARY, false, false, false, false, true) == |lt|::INFER_BUILTIN_BOOL);
-    expect_true(|lt|::classify_inferred_result_kind(|lt|::EXPR_NODE_BINARY, false, false, false, false, false) == |lt|::INFER_NONE);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_SAVED_SUBJECT, true, false, false, false, false) == |local_types|::INFER_SAVED_SUBJECT);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_SAVED_SUBJECT, false, false, false, false, false) == |local_types|::INFER_NONE);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_BORROW, false, false, false, false, false) == |local_types|::INFER_BORROW);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_MEMBER, false, true, false, false, false) == |local_types|::INFER_BUILTIN_U64);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_MEMBER, false, false, false, false, false) == |local_types|::INFER_PROJECTION);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_CALL, false, false, true, false, false) == |local_types|::INFER_BUILTIN_U64);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_CALL, false, false, false, false, false) == |local_types|::INFER_CALL_RETURN);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_NAME, false, false, false, false, false) == |local_types|::INFER_BINDING_NAME);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_INDEXED, false, false, false, false, false) == |local_types|::INFER_PROJECTION);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_BOOLEAN, false, false, false, false, false) == |local_types|::INFER_BUILTIN_BOOL);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_MEMBERSHIP, false, false, false, false, false) == |local_types|::INFER_BUILTIN_BOOL);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_UNARY, false, false, false, true, false) == |local_types|::INFER_BUILTIN_BOOL);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_BINARY, false, false, false, false, true) == |local_types|::INFER_BUILTIN_BOOL);
+    expect_true(|local_types|::classify_inferred_result_kind(|local_types|::EXPR_NODE_BINARY, false, false, false, false, false) == |local_types|::INFER_NONE);
 }
 
 public machine test_statement_call_and_proposition_dispatch()
     satisfies Stage03LocalTypesTests::run
     crashes? Trap
 {
-    expect_true(|lt|::classify_call_statement_dispatch(true, true, false) == |lt|::CALL_STMT_DISPATCH_CODE_LAYOUT);
-    expect_true(|lt|::classify_call_statement_dispatch(true, true, true) == |lt|::CALL_STMT_DISPATCH_RUNTIME_VALUE);
-    expect_true(|lt|::classify_call_statement_dispatch(false, true, false) == |lt|::CALL_STMT_DISPATCH_DIRECT);
-    expect_true(|lt|::classify_call_statement_dispatch(true, false, false) == |lt|::CALL_STMT_DISPATCH_DIRECT);
+    expect_true(|local_types|::classify_call_statement_dispatch(true, true, false) == |local_types|::CALL_STMT_DISPATCH_CODE_LAYOUT);
+    expect_true(|local_types|::classify_call_statement_dispatch(true, true, true) == |local_types|::CALL_STMT_DISPATCH_RUNTIME_VALUE);
+    expect_true(|local_types|::classify_call_statement_dispatch(false, true, false) == |local_types|::CALL_STMT_DISPATCH_DIRECT);
+    expect_true(|local_types|::classify_call_statement_dispatch(true, false, false) == |local_types|::CALL_STMT_DISPATCH_DIRECT);
 
-    expect_true(!|lt|::should_allocate_local_pattern_fields(false, 0u64));
-    expect_true(|lt|::should_allocate_local_pattern_fields(false, 2u64));
-    expect_true(|lt|::should_allocate_local_pattern_fields(true, 0u64));
+    expect_true(!|local_types|::should_allocate_local_pattern_fields(false, 0u64));
+    expect_true(|local_types|::should_allocate_local_pattern_fields(false, 2u64));
+    expect_true(|local_types|::should_allocate_local_pattern_fields(true, 0u64));
 
-    expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |lt|::PROPOSITION_TARGET_TABLE_DECLARATIONS);
-    expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_PARAMETER) == |lt|::PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS);
-    expect_true(|lt|::classify_proposition_target_table(true, |lt|::PROPOSITION_SYMBOL_KIND_OTHER) == |lt|::PROPOSITION_TARGET_TABLE_NONE);
-    expect_true(|lt|::classify_proposition_target_table(false, |lt|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |lt|::PROPOSITION_TARGET_TABLE_NONE);
+    expect_true(|local_types|::classify_proposition_target_table(true, |local_types|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |local_types|::PROPOSITION_TARGET_TABLE_DECLARATIONS);
+    expect_true(|local_types|::classify_proposition_target_table(true, |local_types|::PROPOSITION_SYMBOL_KIND_PARAMETER) == |local_types|::PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS);
+    expect_true(|local_types|::classify_proposition_target_table(true, |local_types|::PROPOSITION_SYMBOL_KIND_OTHER) == |local_types|::PROPOSITION_TARGET_TABLE_NONE);
+    expect_true(|local_types|::classify_proposition_target_table(false, |local_types|::PROPOSITION_SYMBOL_KIND_PROPOSITION) == |local_types|::PROPOSITION_TARGET_TABLE_NONE);
 }
 
 machine declare_and_publish_open_loop(
-    table: @mutable |lt|::LocalTypeTable,
-    rows: @mutable [|lt|::LocalTypeRow],
-    slots: @mutable [|lt|::LocalTypeSlot],
+    table: @mutable |local_types|::LocalTypeTable,
+    rows: @mutable [|local_types|::LocalTypeRow],
+    slots: @mutable [|local_types|::LocalTypeSlot],
     remaining: u32
 )
     requires slots.length > 0u64 && remaining <= 100u32
@@ -141,13 +149,13 @@ machine declare_and_publish_open_loop(
         true -> {},
         false -> {
             let arena_index: u32 = remaining - 1u32;
-            let sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: arena_index, generation: 1u32 };
-            expect_true(|lt|::declare_block_local_open(table, rows, slots, sym) == |lt|::LT_OK);
-            expect_true(|lt|::declare_block_local_open(table, rows, slots, sym) == |lt|::LT_ERR_REPEATED_BINDER);
-            expect_true(|lt|::publish_local_type_open(table, rows, slots, sym, arena_index + 500u32) == |lt|::LT_OK);
-            expect_true(|lt|::publish_local_type_open(table, rows, slots, sym, arena_index + 500u32) == |lt|::LT_ERR_REPEATED_BINDER);
-            let hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(table, rows, slots, sym);
-            expect_true(hit.found && hit.type_ref == arena_index + 500u32);
+            let symbol_id: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: arena_index, generation: 1u32 };
+            expect_true(|local_types|::declare_block_local_open(table, rows, slots, symbol_id) == |local_types|::LT_OK);
+            expect_true(|local_types|::declare_block_local_open(table, rows, slots, symbol_id) == |local_types|::LT_ERR_REPEATED_BINDER);
+            expect_true(|local_types|::publish_local_type_open(table, rows, slots, symbol_id, arena_index + 500u32) == |local_types|::LT_OK);
+            expect_true(|local_types|::publish_local_type_open(table, rows, slots, symbol_id, arena_index + 500u32) == |local_types|::LT_ERR_REPEATED_BINDER);
+            let lookup_type_result: |local_types|::LookupTypeResult = |local_types|::lookup_local_type_open(table, rows, slots, symbol_id);
+            expect_true(lookup_type_result.found && lookup_type_result.type_ref == arena_index + 500u32);
             declare_and_publish_open_loop(table, rows, slots, arena_index)
         }
     };
@@ -157,14 +165,14 @@ public machine test_local_types_open_table_inline_and_spill()
     satisfies Stage03LocalTypesTests::run
     crashes? Trap
 {
-    let empty_row: |lt|::LocalTypeRow = |lt|::LocalTypeRow {
-        symbol: |lt|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 },
+    let empty_row: |local_types|::LocalTypeRow = |local_types|::LocalTypeRow {
+        symbol: |local_types|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 },
         has_type: false,
         type_ref: 0u32
     };
-    let empty_slot: |lt|::LocalTypeSlot = |lt|::LocalTypeSlot { epoch: 0u32, value: 0u32, key: 0u64 };
-    mutable table: |lt|::LocalTypeTable = |lt|::local_type_table_new();
-    mutable rows: [|lt|::LocalTypeRow; 24] = [
+    let empty_slot: |local_types|::LocalTypeSlot = |local_types|::LocalTypeSlot { epoch: 0u32, value: 0u32, key: 0u64 };
+    mutable table: |local_types|::LocalTypeTable = |local_types|::local_type_table_new();
+    mutable rows: [|local_types|::LocalTypeRow; 24] = [
         empty_row,
         empty_row,
         empty_row,
@@ -190,7 +198,7 @@ public machine test_local_types_open_table_inline_and_spill()
         empty_row,
         empty_row
     ];
-    mutable slots: [|lt|::LocalTypeSlot; 64] = [
+    mutable slots: [|local_types|::LocalTypeSlot; 64] = [
         empty_slot,
         empty_slot,
         empty_slot,
@@ -262,8 +270,8 @@ public machine test_local_types_open_table_inline_and_spill()
     expect_true(!table.spilled && table.row_count == 16u64);
 
     // Undersized slot table (8 slots for 17 binders) must fail closed without flipping `spilled` or advancing `row_count`.
-    let spill_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 16u32, generation: 1u32 };
-    mutable tiny_slots: [|lt|::LocalTypeSlot; 8] = [
+    let spill_symbol: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 16u32, generation: 1u32 };
+    mutable tiny_slots: [|local_types|::LocalTypeSlot; 8] = [
         empty_slot,
         empty_slot,
         empty_slot,
@@ -273,25 +281,25 @@ public machine test_local_types_open_table_inline_and_spill()
         empty_slot,
         empty_slot
     ];
-    expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable tiny_slots[..], spill_sym) == |lt|::LT_ERR_CAPACITY);
+    expect_true(|local_types|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable tiny_slots[..], spill_symbol) == |local_types|::LT_ERR_CAPACITY);
     expect_true(!table.spilled && table.row_count == 16u64);
 
     // 17th binder spills into open-addressed slots while preserving prior entries.
-    expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], spill_sym) == |lt|::LT_OK);
+    expect_true(|local_types|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], spill_symbol) == |local_types|::LT_OK);
     expect_true(table.spilled && table.row_count == 17u64);
-    expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], spill_sym, 516u32) == |lt|::LT_OK);
+    expect_true(|local_types|::publish_local_type_open(@table, @mutable rows[..], @slots[..], spill_symbol, 516u32) == |local_types|::LT_OK);
 
     // Earlier inline binder and generation-distinct binder resolve cleanly post-spill.
-    let earlier_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 5u32, generation: 1u32 };
-    let earlier_hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(@table, @rows[..], @slots[..], earlier_sym);
+    let earlier_symbol: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 5u32, generation: 1u32 };
+    let earlier_hit: |local_types|::LookupTypeResult = |local_types|::lookup_local_type_open(@table, @rows[..], @slots[..], earlier_symbol);
     expect_true(earlier_hit.found && earlier_hit.type_ref == 505u32);
 
-    let gen2_sym: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 5u32, generation: 2u32 };
-    expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], gen2_sym, 999u32) == |lt|::LT_ERR_UNDECLARED_BINDER);
-    expect_true(|lt|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], gen2_sym) == |lt|::LT_OK);
-    expect_true(|lt|::publish_local_type_open(@table, @mutable rows[..], @slots[..], gen2_sym, 999u32) == |lt|::LT_OK);
-    let gen2_hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(@table, @rows[..], @slots[..], gen2_sym);
-    expect_true(gen2_hit.found && gen2_hit.type_ref == 999u32);
+    let third_symbol_key: |local_types|::SymbolKey = |local_types|::SymbolKey { valid: true, arena_index: 5u32, generation: 2u32 };
+    expect_true(|local_types|::publish_local_type_open(@table, @mutable rows[..], @slots[..], third_symbol_key, 999u32) == |local_types|::LT_ERR_UNDECLARED_BINDER);
+    expect_true(|local_types|::declare_block_local_open(@mutable table, @mutable rows[..], @mutable slots[..], third_symbol_key) == |local_types|::LT_OK);
+    expect_true(|local_types|::publish_local_type_open(@table, @mutable rows[..], @slots[..], third_symbol_key, 999u32) == |local_types|::LT_OK);
+    let lookup_type_result: |local_types|::LookupTypeResult = |local_types|::lookup_local_type_open(@table, @rows[..], @slots[..], third_symbol_key);
+    expect_true(lookup_type_result.found && lookup_type_result.type_ref == 999u32);
 }
 
 // #23958 & #24028: Record pattern header validation and destructured field domain preservation twins.
@@ -299,7 +307,7 @@ public machine test_record_pattern_header_and_destructured_field_domains()
     satisfies Stage03LocalTypesTests::run
     crashes? Trap
 {
-    let valid_positional: |lt|::RecordPatternHeaderInput = |lt|::RecordPatternHeaderInput {
+    let valid_positional: |local_types|::RecordPatternHeaderInput = |local_types|::RecordPatternHeaderInput {
         subject_is_record: true,
         subject_is_sum: false,
         has_explicit_case_head: false,
@@ -312,38 +320,38 @@ public machine test_record_pattern_header_and_destructured_field_domains()
         declared_lifetime_count: 1u64,
         supplied_lifetime_count: 1u64
     };
-    expect_true(|lt|::validate_record_pattern_header(valid_positional) == |lt|::PATTERN_OK);
+    expect_true(|local_types|::validate_record_pattern_header(valid_positional) == |local_types|::PATTERN_OK);
 
     // Sum subject with explicit case head passes; without case head fails.
-    mutable sum_with_case: |lt|::RecordPatternHeaderInput = valid_positional;
+    mutable sum_with_case: |local_types|::RecordPatternHeaderInput = valid_positional;
     sum_with_case.subject_is_sum = true;
     sum_with_case.has_explicit_case_head = true;
-    expect_true(|lt|::validate_record_pattern_header(sum_with_case) == |lt|::PATTERN_OK);
+    expect_true(|local_types|::validate_record_pattern_header(sum_with_case) == |local_types|::PATTERN_OK);
 
-    mutable sum_no_case: |lt|::RecordPatternHeaderInput = sum_with_case;
+    mutable sum_no_case: |local_types|::RecordPatternHeaderInput = sum_with_case;
     sum_no_case.has_explicit_case_head = false;
-    expect_true(|lt|::validate_record_pattern_header(sum_no_case) == |lt|::PATTERN_ERR_NON_RECORD_OR_SUM);
+    expect_true(|local_types|::validate_record_pattern_header(sum_no_case) == |local_types|::PATTERN_ERR_NON_RECORD_OR_SUM);
 
     // Distinct record head fails.
-    mutable wrong_head: |lt|::RecordPatternHeaderInput = valid_positional;
+    mutable wrong_head: |local_types|::RecordPatternHeaderInput = valid_positional;
     wrong_head.pattern_head_symbol = 41u64;
-    expect_true(|lt|::validate_record_pattern_header(wrong_head) == |lt|::PATTERN_ERR_HEAD_MISMATCH);
+    expect_true(|local_types|::validate_record_pattern_header(wrong_head) == |local_types|::PATTERN_ERR_HEAD_MISMATCH);
 
     // Positional arity mismatch fails.
-    mutable wrong_arity: |lt|::RecordPatternHeaderInput = valid_positional;
+    mutable wrong_arity: |local_types|::RecordPatternHeaderInput = valid_positional;
     wrong_arity.pattern_field_count = 1u64;
-    expect_true(|lt|::validate_record_pattern_header(wrong_arity) == |lt|::PATTERN_ERR_POSITIONAL_ARITY);
+    expect_true(|local_types|::validate_record_pattern_header(wrong_arity) == |local_types|::PATTERN_ERR_POSITIONAL_ARITY);
 
     // Borrowed record pattern lifetime mismatch fails.
-    mutable wrong_lifetimes: |lt|::RecordPatternHeaderInput = valid_positional;
+    mutable wrong_lifetimes: |local_types|::RecordPatternHeaderInput = valid_positional;
     wrong_lifetimes.supplied_lifetime_count = 2u64;
-    expect_true(|lt|::validate_record_pattern_header(wrong_lifetimes) == |lt|::PATTERN_ERR_BORROW_LIFETIME);
+    expect_true(|local_types|::validate_record_pattern_header(wrong_lifetimes) == |local_types|::PATTERN_ERR_BORROW_LIFETIME);
 
     // #24028: Destructured non-variant record field bind records valid field type ref.
-    expect_true(|lt|::should_record_destructured_field_type_ref(false, true, true));
-    expect_true(!|lt|::should_record_destructured_field_type_ref(true, true, true));
-    expect_true(!|lt|::should_record_destructured_field_type_ref(false, false, true));
-    expect_true(!|lt|::should_record_destructured_field_type_ref(false, true, false));
+    expect_true(|local_types|::should_record_destructured_field_type_ref(false, true, true));
+    expect_true(!|local_types|::should_record_destructured_field_type_ref(true, true, true));
+    expect_true(!|local_types|::should_record_destructured_field_type_ref(false, false, true));
+    expect_true(!|local_types|::should_record_destructured_field_type_ref(false, true, false));
 }
 
 public machine test_peel_references_generic_instance_binding_domains()
@@ -355,21 +363,21 @@ public machine test_peel_references_generic_instance_binding_domains()
     let inners: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
 
     // Positive twins: single and nested reference wrappers peel down to GenericInstance (0).
-    let peeled_single: u32 = |lt|::peel_reference_type_node(@kinds[..], @inners[..], 1u32, 11u8);
-    let peeled_nested: u32 = |lt|::peel_reference_type_node(@kinds[..], @inners[..], 2u32, 11u8);
+    let peeled_single: u32 = |local_types|::peel_reference_type_node(@kinds[..], @inners[..], 1u32, 11u8);
+    let peeled_nested: u32 = |local_types|::peel_reference_type_node(@kinds[..], @inners[..], 2u32, 11u8);
     expect_true(peeled_single == 0u32 && peeled_nested == 0u32);
-    expect_true(|lt|::should_check_generic_instance_binding_domains(kinds[0u64], 15u8, true));
+    expect_true(|local_types|::should_check_generic_instance_binding_domains(kinds[0u64], 15u8, true));
 
     // Negative twin: non-reference scalar stays scalar and does not trigger generic-instance domain check.
-    let peeled_scalar: u32 = |lt|::peel_reference_type_node(@kinds[..], @inners[..], 3u32, 11u8);
+    let peeled_scalar: u32 = |local_types|::peel_reference_type_node(@kinds[..], @inners[..], 3u32, 11u8);
     expect_true(peeled_scalar == 3u32);
-    expect_true(!|lt|::should_check_generic_instance_binding_domains(kinds[3u64], 15u8, true));
-    expect_true(!|lt|::should_check_generic_instance_binding_domains(kinds[0u64], 15u8, false));
+    expect_true(!|local_types|::should_check_generic_instance_binding_domains(kinds[3u64], 15u8, true));
+    expect_true(!|local_types|::should_check_generic_instance_binding_domains(kinds[0u64], 15u8, false));
 
     // Domain argument comparison twins: matching domains and open params pass; mismatched domains fail.
-    expect_true(|lt|::generic_binding_argument_domains_match(false, false, 100u32, 100u32));
-    expect_true(|lt|::generic_binding_argument_domains_match(true, false, 100u32, 200u32));
-    expect_true(|lt|::generic_binding_argument_domains_match(false, true, 100u32, 200u32));
-    expect_true(!|lt|::generic_binding_argument_domains_match(false, false, 100u32, 200u32));
-    expect_true(!|lt|::generic_binding_argument_domains_match(false, false, 100u32, 0u32));
+    expect_true(|local_types|::generic_binding_argument_domains_match(false, false, 100u32, 100u32));
+    expect_true(|local_types|::generic_binding_argument_domains_match(true, false, 100u32, 200u32));
+    expect_true(|local_types|::generic_binding_argument_domains_match(false, true, 100u32, 200u32));
+    expect_true(!|local_types|::generic_binding_argument_domains_match(false, false, 100u32, 200u32));
+    expect_true(!|local_types|::generic_binding_argument_domains_match(false, false, 100u32, 0u32));
 }

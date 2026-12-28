@@ -160,12 +160,12 @@ fn scalar(
             "content projection has a malformed natural literal",
         ))?,
         Scalar::RuntimeScalarEmbedding(path) => {
-            let (path, ty) =
+            let (path, value_type) =
                 content_scalar_path(scope.type_index, &scope.module.identities, carrier, path)
                     .ok_or(BindingError::Malformed(
                         "content projection lost its exact structural scalar field",
                     ))?;
-            let integer = ty.as_integer().ok_or(BindingError::Malformed(
+            let integer = value_type.as_integer().ok_or(BindingError::Malformed(
                 "content projection embeds a noninteger field",
             ))?;
             if !integer.is_address()
@@ -176,11 +176,10 @@ fn scalar(
                     "content projection embedding needs a u8/u16/u32/u64/address field",
                 ));
             }
-            IntegerMathTerm::embed(scope.field(Version::Current, subject, &path, ty)?).ok_or(
-                BindingError::Malformed(
+            IntegerMathTerm::embed(scope.field(Version::Current, subject, &path, value_type)?)
+                .ok_or(BindingError::Malformed(
                     "content projection field did not form an integer observation",
-                ),
-            )?
+                ))?
         }
         Scalar::SubjectField(_) => {
             return Err(BindingError::Unsupported(

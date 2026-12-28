@@ -199,12 +199,13 @@ fn matches_ordinary_scalar_operand_views(
     arity: usize,
     operand_views: &[RegisterViewId],
 ) -> bool {
-    let args: &[&str] = match abi {
+    let arguments: &[&str] = match abi {
         X86_64SelectedAbi::SystemV => &["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
         X86_64SelectedAbi::Microsoft => &["rcx", "rdx", "r8", "r9"],
     };
     let model = physical.model();
-    args.iter()
+    arguments
+        .iter()
         .copied()
         .take(arity)
         .chain(["rax"])

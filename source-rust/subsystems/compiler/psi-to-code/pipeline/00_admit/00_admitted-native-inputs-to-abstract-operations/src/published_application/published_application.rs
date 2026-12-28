@@ -152,7 +152,7 @@ fn prepare_published_application<Publisher>(
         // explicit anchor, or fall back to a zero-param Unit machine / first machine.
         if export_machines.is_empty() && !shared.exports.is_empty() {
             let mut explicit_anchor = None;
-            let mut unit_zero_param = None;
+            let mut unit_zero_parameter = None;
             for machine in &module.machines {
                 if explicit_anchor.is_none()
                     && provenance
@@ -162,16 +162,16 @@ fn prepare_published_application<Publisher>(
                     explicit_anchor = Some(machine);
                     break;
                 }
-                if unit_zero_param.is_none()
+                if unit_zero_parameter.is_none()
                     && machine.parameters.is_empty()
                     && machine.structural_parameters.is_empty()
                     && machine.result == terminal_psi::TerminalMachineResult::Unit
                 {
-                    unit_zero_param = Some(machine);
+                    unit_zero_parameter = Some(machine);
                 }
             }
             let anchor = explicit_anchor
-                .or(unit_zero_param)
+                .or(unit_zero_parameter)
                 .or_else(|| module.machines.first());
             if let Some(machine) = anchor {
                 register_machine(

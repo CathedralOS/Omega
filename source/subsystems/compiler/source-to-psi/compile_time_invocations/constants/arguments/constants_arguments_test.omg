@@ -1,4 +1,4 @@
-use constants_arguments.omg as ca;
+use constants_arguments.omg;
 
 public trait CompileTimeConstantsArgumentsTests {
     machine run()
@@ -68,9 +68,9 @@ public machine test_carrier_resolution_and_pending_admission()
     // Node 1: Data with requires_facts
     // Node 2: FixedArray of Node 1
     // Node 3: TypeParam T (symbol 50) with closed domain
-    let nodes: [|ca|::CarrierNode; 4] = [
-        |ca|::CarrierNode {
-            kind: |ca|::CARRIER_NAMED,
+    let nodes: [|constants_arguments|::CarrierNode; 4] = [
+        |constants_arguments|::CarrierNode {
+            kind: |constants_arguments|::CARRIER_NAMED,
             has_domains: false,
             domains_closed: true,
             symbol: 10u32,
@@ -84,8 +84,8 @@ public machine test_carrier_resolution_and_pending_admission()
             field_start: 0u64,
             field_end: 0u64
         },
-        |ca|::CarrierNode {
-            kind: |ca|::CARRIER_NAMED,
+        |constants_arguments|::CarrierNode {
+            kind: |constants_arguments|::CARRIER_NAMED,
             has_domains: false,
             domains_closed: true,
             symbol: 20u32,
@@ -99,8 +99,8 @@ public machine test_carrier_resolution_and_pending_admission()
             field_start: 0u64,
             field_end: 0u64
         },
-        |ca|::CarrierNode {
-            kind: |ca|::CARRIER_FIXED_ARRAY,
+        |constants_arguments|::CarrierNode {
+            kind: |constants_arguments|::CARRIER_FIXED_ARRAY,
             has_domains: false,
             domains_closed: true,
             symbol: 0u32,
@@ -114,8 +114,8 @@ public machine test_carrier_resolution_and_pending_admission()
             field_start: 0u64,
             field_end: 0u64
         },
-        |ca|::CarrierNode {
-            kind: |ca|::CARRIER_NAMED,
+        |constants_arguments|::CarrierNode {
+            kind: |constants_arguments|::CARRIER_NAMED,
             has_domains: true,
             domains_closed: true,
             symbol: 50u32,
@@ -131,14 +131,14 @@ public machine test_carrier_resolution_and_pending_admission()
         }
     ];
     let fields: [u64; 1] = [0u64];
-    let subs: [|ca|::CarrierSubRow; 1] = [|ca|::CarrierSubRow { param_symbol: 50u32, binding_kind: |ca|::SUB_TYPE_REF, target_ref: 0u64, target_symbol: 0u32, target_valid_non_tparam: true, target_is_builtin_int: false, target_is_builtin_bool: false, target_has_named_ref: false, target_named_ref: 0u64 }];
+    let subs: [|constants_arguments|::CarrierSubRow; 1] = [|constants_arguments|::CarrierSubRow { param_symbol: 50u32, binding_kind: |constants_arguments|::SUB_TYPE_REF, target_ref: 0u64, target_symbol: 0u32, target_valid_non_tparam: true, target_is_builtin_int: false, target_is_builtin_bool: false, target_has_named_ref: false, target_named_ref: 0u64 }];
 
     mutable stack: [u64; 64];
     mutable visited: [u8; 64];
-    assert_true(!|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @fields[..], 0u64, @mutable stack[..], @mutable visited[..]));
-    assert_true(|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @fields[..], 2u64, @mutable stack[..], @mutable visited[..]));
+    assert_true(!|constants_arguments|::carrier_requires_predicate_check_with_scratch(@nodes[..], @fields[..], 0u64, @mutable stack[..], @mutable visited[..]));
+    assert_true(|constants_arguments|::carrier_requires_predicate_check_with_scratch(@nodes[..], @fields[..], 2u64, @mutable stack[..], @mutable visited[..]));
 
-    let first_value: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    let first_carrier_resolution: |constants_arguments|::CarrierResolution = |constants_arguments|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @fields[..],
         @subs[..],
@@ -147,10 +147,10 @@ public machine test_carrier_resolution_and_pending_admission()
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(first_value.supported && !first_value.requires_checked_eval);
+    assert_true(first_carrier_resolution.supported && !first_carrier_resolution.requires_checked_eval);
 
     // Dependent parameter T substituted to u64, with declared domain -> requires checked eval.
-    let r3: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    let second_carrier_resolution: |constants_arguments|::CarrierResolution = |constants_arguments|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @fields[..],
         @subs[..],
@@ -159,10 +159,10 @@ public machine test_carrier_resolution_and_pending_admission()
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(r3.supported && r3.requires_checked_eval);
+    assert_true(second_carrier_resolution.supported && second_carrier_resolution.requires_checked_eval);
 
     // FixedArray of Data with requires_facts -> aggregate allowed, requires checked eval.
-    let r2: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    let third_carrier_resolution: |constants_arguments|::CarrierResolution = |constants_arguments|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @fields[..],
         @subs[..],
@@ -171,8 +171,8 @@ public machine test_carrier_resolution_and_pending_admission()
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(r2.supported && r2.requires_checked_eval);
-    let r2_no_agg: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    assert_true(third_carrier_resolution.supported && third_carrier_resolution.requires_checked_eval);
+    let fourth_carrier_resolution: |constants_arguments|::CarrierResolution = |constants_arguments|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @fields[..],
         @subs[..],
@@ -181,11 +181,11 @@ public machine test_carrier_resolution_and_pending_admission()
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(!r2_no_agg.supported);
+    assert_true(!fourth_carrier_resolution.supported);
 
     // Bare literal admitted only when carrier requires checked evaluation.
     let known: [u64; 1] = [99u64];
-    let lit_info: |ca|::PendingArgInfo = |ca|::PendingArgInfo {
+    let literal_information: |constants_arguments|::PendingArgInfo = |constants_arguments|::PendingArgInfo {
         argument_id: 42u64,
         type_ref_valid: true,
         is_unevaluated: false,
@@ -195,8 +195,8 @@ public machine test_carrier_resolution_and_pending_admission()
         is_pending_range_endpoint: false,
         has_existing_recipe: false
     };
-    assert_true(!|ca|::admit_pending_argument(lit_info, first_value, @known[..]));
-    assert_true(|ca|::admit_pending_argument(lit_info, r3, @known[..]));
+    assert_true(!|constants_arguments|::admit_pending_argument(literal_information, first_carrier_resolution, @known[..]));
+    assert_true(|constants_arguments|::admit_pending_argument(literal_information, second_carrier_resolution, @known[..]));
 }
 
 public machine test_extent_carrier_holders_and_deferral()
@@ -204,25 +204,25 @@ public machine test_extent_carrier_holders_and_deferral()
     crashes? Trap
 {
     // Binary(u32_lit, untyped_lit) -> infers u32 carrier.
-    let exprs_ok: [|ca|::ExtentExprNode; 3] = [
-        |ca|::ExtentExprNode {
-            kind: |ca|::EXTENT_BINARY,
+    let expressions_valid: [|constants_arguments|::ExtentExprNode; 3] = [
+        |constants_arguments|::ExtentExprNode {
+            kind: |constants_arguments|::EXTENT_BINARY,
             left_child: 1u64,
             right_child: 2u64,
             has_landing: false,
             carrier_symbol: 0u32,
             carrier_domain: 0u32
         },
-        |ca|::ExtentExprNode {
-            kind: |ca|::EXTENT_INTEGER,
+        |constants_arguments|::ExtentExprNode {
+            kind: |constants_arguments|::EXTENT_INTEGER,
             left_child: 0u64,
             right_child: 0u64,
             has_landing: true,
             carrier_symbol: 32u32,
             carrier_domain: 1u32
         },
-        |ca|::ExtentExprNode {
-            kind: |ca|::EXTENT_INTEGER,
+        |constants_arguments|::ExtentExprNode {
+            kind: |constants_arguments|::EXTENT_INTEGER,
             left_child: 0u64,
             right_child: 0u64,
             has_landing: false,
@@ -232,39 +232,39 @@ public machine test_extent_carrier_holders_and_deferral()
     ];
     mutable stack: [u64; 64];
     mutable visited: [u8; 64];
-    let r_inf: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+    let r_inf: |constants_arguments|::ExtentCarrierResult = |constants_arguments|::infer_array_extent_carrier_with_scratch(
         false,
         0u32,
         0u32,
-        @exprs_ok[..],
+        @expressions_valid[..],
         0u64,
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_eq_u8(r_inf.status, |ca|::EXTENT_OK_INFERRED);
+    assert_eq_u8(r_inf.status, |constants_arguments|::EXTENT_OK_INFERRED);
     assert_eq_u32(r_inf.carrier_symbol, 32u32);
     assert_eq_u32(r_inf.carrier_domain, 1u32);
 
     // Mixed carriers (u32 + u64) -> unsupported.
-    let exprs_mix: [|ca|::ExtentExprNode; 3] = [
-        |ca|::ExtentExprNode {
-            kind: |ca|::EXTENT_BINARY,
+    let expressions_mix: [|constants_arguments|::ExtentExprNode; 3] = [
+        |constants_arguments|::ExtentExprNode {
+            kind: |constants_arguments|::EXTENT_BINARY,
             left_child: 1u64,
             right_child: 2u64,
             has_landing: false,
             carrier_symbol: 0u32,
             carrier_domain: 0u32
         },
-        |ca|::ExtentExprNode {
-            kind: |ca|::EXTENT_INTEGER,
+        |constants_arguments|::ExtentExprNode {
+            kind: |constants_arguments|::EXTENT_INTEGER,
             left_child: 0u64,
             right_child: 0u64,
             has_landing: true,
             carrier_symbol: 32u32,
             carrier_domain: 1u32
         },
-        |ca|::ExtentExprNode {
-            kind: |ca|::EXTENT_CONST_NAME,
+        |constants_arguments|::ExtentExprNode {
+            kind: |constants_arguments|::EXTENT_CONST_NAME,
             left_child: 0u64,
             right_child: 0u64,
             has_landing: true,
@@ -272,36 +272,36 @@ public machine test_extent_carrier_holders_and_deferral()
             carrier_domain: 1u32
         }
     ];
-    let r_mix: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+    let r_mix: |constants_arguments|::ExtentCarrierResult = |constants_arguments|::infer_array_extent_carrier_with_scratch(
         false,
         0u32,
         0u32,
-        @exprs_mix[..],
+        @expressions_mix[..],
         0u64,
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_eq_u8(r_mix.status, |ca|::EXTENT_UNSUPPORTED);
+    assert_eq_u8(r_mix.status, |constants_arguments|::EXTENT_UNSUPPORTED);
 
     // Single-pass owner and sorted-holder collection.
-    let owner_rows: [|ca|::OwnerDeclRow; 4] = [
-        |ca|::OwnerDeclRow { is_valid: true, refusal_decl: 30u32, is_demanded: false },
-        |ca|::OwnerDeclRow { is_valid: true, refusal_decl: 10u32, is_demanded: true },
-        |ca|::OwnerDeclRow { is_valid: true, refusal_decl: 30u32, is_demanded: true },
-        |ca|::OwnerDeclRow { is_valid: false, refusal_decl: 5u32, is_demanded: true }
+    let owner_rows: [|constants_arguments|::OwnerDeclRow; 4] = [
+        |constants_arguments|::OwnerDeclRow { is_valid: true, refusal_decl: 30u32, is_demanded: false },
+        |constants_arguments|::OwnerDeclRow { is_valid: true, refusal_decl: 10u32, is_demanded: true },
+        |constants_arguments|::OwnerDeclRow { is_valid: true, refusal_decl: 30u32, is_demanded: true },
+        |constants_arguments|::OwnerDeclRow { is_valid: false, refusal_decl: 5u32, is_demanded: true }
     ];
     mutable holders: [u32; 8];
-    let collected: |ca|::OwnerCollectResult = |ca|::collect_job_holders_and_owner(@owner_rows[..], @mutable holders[..]);
+    let collected: |constants_arguments|::OwnerCollectResult = |constants_arguments|::collect_job_holders_and_owner(@owner_rows[..], @mutable holders[..]);
     assert_true(collected.found_owner);
     assert_eq_u32(collected.owner, 10u32);
     assert_eq_u64(collected.holder_count, 2u64);
     assert_eq_u32(holders[0u64], 10u32);
     assert_eq_u32(holders[1u64], 30u32);
 
-    assert_true(|ca|::should_defer_array_extent(true, true, true));
-    assert_true(|ca|::should_defer_array_extent(true, false, false));
-    assert_true(!|ca|::should_defer_array_extent(true, false, true));
-    assert_true(!|ca|::should_defer_array_extent(false, true, false));
+    assert_true(|constants_arguments|::should_defer_array_extent(true, true, true));
+    assert_true(|constants_arguments|::should_defer_array_extent(true, false, false));
+    assert_true(!|constants_arguments|::should_defer_array_extent(true, false, true));
+    assert_true(!|constants_arguments|::should_defer_array_extent(false, true, false));
 }
 
 public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_nodes()
@@ -309,15 +309,15 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
     crashes? Trap
 {
     // 72-node CarrierNode chain (> 64-node cap): node i references field i+1 up to leaf 71.
-    mutable nodes: [|ca|::CarrierNode; 72];
+    mutable nodes: [|constants_arguments|::CarrierNode; 72];
     mutable field_refs: [u64; 71];
     mutable stack: [u64; 72];
     mutable visited: [u8; 72];
-    let no_subs: [|ca|::CarrierSubRow; 0] = [];
+    let no_subs: [|constants_arguments|::CarrierSubRow; 0] = [];
     init_carriers(@mutable nodes[..], @mutable field_refs[..], 0u64);
 
     // Positive 1: leaf 71 has no predicates -> supported, requires_checked_eval == false.
-    let res_clean: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    let result_clean: |constants_arguments|::CarrierResolution = |constants_arguments|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @field_refs[..],
         @no_subs[..],
@@ -326,11 +326,11 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(res_clean.supported && !res_clean.requires_checked_eval);
+    assert_true(result_clean.supported && !result_clean.requires_checked_eval);
 
     // Positive 2: leaf 71 requires facts -> detected past node 64, requires_checked_eval == true.
     nodes[71u64].has_requires_facts = true;
-    let res_pred: |ca|::CarrierResolution = |ca|::resolve_const_carrier_with_scratch(
+    let predicate_resolution: |constants_arguments|::CarrierResolution = |constants_arguments|::resolve_const_carrier_with_scratch(
         @nodes[..],
         @field_refs[..],
         @no_subs[..],
@@ -339,34 +339,46 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_true(res_pred.supported && res_pred.requires_checked_eval);
+    assert_true(predicate_resolution.supported && predicate_resolution.requires_checked_eval);
     nodes[71u64].has_requires_facts = false;
 
     // Negative twin 1: malformed field span (start > end) fails closed as requiring predicate check.
     nodes[70u64].field_start = 10u64;
     nodes[70u64].field_end = 5u64;
-    assert_true(|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @field_refs[..], 0u64, @mutable stack[..], @mutable visited[..]));
+    assert_true(|constants_arguments|::carrier_requires_predicate_check_with_scratch(
+        @nodes[..],
+        @field_refs[..],
+        0u64,
+        @mutable stack[..],
+        @mutable visited[..]
+    ));
     nodes[70u64].field_start = 70u64;
     nodes[70u64].field_end = 71u64;
 
     // Negative twin 2: undersized scratch (64 < 72) fails closed as requiring predicate check.
     mutable short_stack: [u64; 64];
     mutable short_visited: [u8; 64];
-    assert_true(|ca|::carrier_requires_predicate_check_with_scratch(@nodes[..], @field_refs[..], 0u64, @mutable short_stack[..], @mutable short_visited[..]));
+    assert_true(|constants_arguments|::carrier_requires_predicate_check_with_scratch(
+        @nodes[..],
+        @field_refs[..],
+        0u64,
+        @mutable short_stack[..],
+        @mutable short_visited[..]
+    ));
 
     // 72-node ExtentExprNode DAG (> 64-node cap) with 70 shared edges to leaf 71 (tests push-time visited dedup).
-    mutable exprs: [|ca|::ExtentExprNode; 72];
-    init_exprs(@mutable exprs[..], 0u64);
-    exprs[70u64] = |ca|::ExtentExprNode {
-        kind: |ca|::EXTENT_CONST_NAME,
+    mutable expressions: [|constants_arguments|::ExtentExprNode; 72];
+    init_exprs(@mutable expressions[..], 0u64);
+    expressions[70u64] = |constants_arguments|::ExtentExprNode {
+        kind: |constants_arguments|::EXTENT_CONST_NAME,
         left_child: 0u64,
         right_child: 0u64,
         has_landing: true,
         carrier_symbol: 32u32,
         carrier_domain: 7u32
     };
-    exprs[71u64] = |ca|::ExtentExprNode {
-        kind: |ca|::EXTENT_INTEGER,
+    expressions[71u64] = |constants_arguments|::ExtentExprNode {
+        kind: |constants_arguments|::EXTENT_INTEGER,
         left_child: 0u64,
         right_child: 0u64,
         has_landing: false,
@@ -374,49 +386,49 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         carrier_domain: 0u32
     };
 
-    let ext_ok: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+    let ext_ok: |constants_arguments|::ExtentCarrierResult = |constants_arguments|::infer_array_extent_carrier_with_scratch(
         false,
         0u32,
         0u32,
-        @exprs[..],
+        @expressions[..],
         0u64,
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_eq_u8(ext_ok.status, |ca|::EXTENT_OK_INFERRED);
+    assert_eq_u8(ext_ok.status, |constants_arguments|::EXTENT_OK_INFERRED);
     assert_eq_u32(ext_ok.carrier_symbol, 32u32);
     assert_eq_u32(ext_ok.carrier_domain, 7u32);
 
     // Negative twin 3: conflicting carrier on leaf 71 -> EXTENT_UNSUPPORTED.
-    exprs[71u64].has_landing = true;
-    exprs[71u64].carrier_symbol = 64u32;
-    exprs[71u64].carrier_domain = 7u32;
-    let ext_conflict: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+    expressions[71u64].has_landing = true;
+    expressions[71u64].carrier_symbol = 64u32;
+    expressions[71u64].carrier_domain = 7u32;
+    let ext_conflict: |constants_arguments|::ExtentCarrierResult = |constants_arguments|::infer_array_extent_carrier_with_scratch(
         false,
         0u32,
         0u32,
-        @exprs[..],
+        @expressions[..],
         0u64,
         @mutable stack[..],
         @mutable visited[..]
     );
-    assert_eq_u8(ext_conflict.status, |ca|::EXTENT_UNSUPPORTED);
-    exprs[71u64].has_landing = false;
+    assert_eq_u8(ext_conflict.status, |constants_arguments|::EXTENT_UNSUPPORTED);
+    expressions[71u64].has_landing = false;
 
     // Negative twin 4: undersized scratch (64 < 72) -> EXTENT_UNSUPPORTED.
-    let ext_ov: |ca|::ExtentCarrierResult = |ca|::infer_array_extent_carrier_with_scratch(
+    let ext_ov: |constants_arguments|::ExtentCarrierResult = |constants_arguments|::infer_array_extent_carrier_with_scratch(
         false,
         0u32,
         0u32,
-        @exprs[..],
+        @expressions[..],
         0u64,
         @mutable short_stack[..],
         @mutable short_visited[..]
     );
-    assert_eq_u8(ext_ov.status, |ca|::EXTENT_UNSUPPORTED);
+    assert_eq_u8(ext_ov.status, |constants_arguments|::EXTENT_UNSUPPORTED);
 
     machine init_carriers(
-        nodes: @mutable [|ca|::CarrierNode],
+        nodes: @mutable [|constants_arguments|::CarrierNode],
         field_refs: @mutable [u64],
         index: u64
     )
@@ -437,8 +449,8 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
                     },
                     false -> {}
                 };
-                nodes[index] = |ca|::CarrierNode {
-                    kind: |ca|::CARRIER_NAMED,
+                nodes[index] = |constants_arguments|::CarrierNode {
+                    kind: |constants_arguments|::CARRIER_NAMED,
                     has_domains: false,
                     domains_closed: true,
                     symbol: (100u64 + index) as u32,
@@ -458,7 +470,7 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
     }
 
     machine init_exprs(
-        exprs: @mutable [|ca|::ExtentExprNode],
+        exprs: @mutable [|constants_arguments|::ExtentExprNode],
         index: u64
     )
         requires exprs.length == 72u64 && index <= 70u64
@@ -467,8 +479,8 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         match index < 70u64 {
             false -> {},
             true -> {
-                exprs[index] = |ca|::ExtentExprNode {
-                    kind: |ca|::EXTENT_BINARY,
+                exprs[index] = |constants_arguments|::ExtentExprNode {
+                    kind: |constants_arguments|::EXTENT_BINARY,
                     left_child: index + 1u64,
                     right_child: 71u64,
                     has_landing: false,
@@ -487,22 +499,25 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
 {
     // 160 reverse-ordered owner rows (two interleaved waves of 80 distinct holders, 1080..1001)
     // into an exact-capacity 80-slot `out_holders` slice exercises mid-stream heapsort compaction + dedup.
-    mutable owners: [|ca|::OwnerDeclRow; 161];
+    mutable owners: [|constants_arguments|::OwnerDeclRow; 161];
     fill_owner_waves(@mutable owners[..], 0u64, 80u32);
     mutable out_holders: [u32; 80];
 
-    let ok_res: |ca|::OwnerCollectResult = |ca|::collect_job_holders_and_owner(@owners[..160u64], @mutable out_holders[..]);
-    assert_true(ok_res.found_owner && ok_res.owner == 1042u32 && ok_res.holder_count == 80u64);
+    let valid_result: |constants_arguments|::OwnerCollectResult = |constants_arguments|::collect_job_holders_and_owner(
+        @owners[..160u64],
+        @mutable out_holders[..]
+    );
+    assert_true(valid_result.found_owner && valid_result.owner == 1042u32 && valid_result.holder_count == 80u64);
     verify_sorted_holders(@out_holders[..], 0u64, 1u32);
 
     // Capacity boundary: an 81st distinct holder does not overflow or corrupt the 80 sorted holders.
-    owners[160u64] = |ca|::OwnerDeclRow { is_valid: true, is_demanded: false, refusal_decl: 9999u32 };
-    let cap_res: |ca|::OwnerCollectResult = |ca|::collect_job_holders_and_owner(@owners[..], @mutable out_holders[..]);
-    assert_true(cap_res.found_owner && cap_res.owner == 1042u32 && cap_res.holder_count == 80u64);
+    owners[160u64] = |constants_arguments|::OwnerDeclRow { is_valid: true, is_demanded: false, refusal_decl: 9999u32 };
+    let capacity_result: |constants_arguments|::OwnerCollectResult = |constants_arguments|::collect_job_holders_and_owner(@owners[..], @mutable out_holders[..]);
+    assert_true(capacity_result.found_owner && capacity_result.owner == 1042u32 && capacity_result.holder_count == 80u64);
     verify_sorted_holders(@out_holders[..], 0u64, 1u32);
 
     machine fill_owner_waves(
-        buffer: @mutable [|ca|::OwnerDeclRow],
+        buffer: @mutable [|constants_arguments|::OwnerDeclRow],
         index: u64,
         desc: u32
     )
@@ -512,11 +527,11 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
         match index < 80u64 && desc > 0u32 {
             false -> {},
             true -> {
-                let decl_id: u32 = 1000u32 + desc;
-                let row: |ca|::OwnerDeclRow = |ca|::OwnerDeclRow {
+                let declaration_id: u32 = 1000u32 + desc;
+                let row: |constants_arguments|::OwnerDeclRow = |constants_arguments|::OwnerDeclRow {
                     is_valid: true,
-                    is_demanded: decl_id == 1042u32,
-                    refusal_decl: decl_id
+                    is_demanded: declaration_id == 1042u32,
+                    refusal_decl: declaration_id
                 };
                 buffer[index] = row;
                 buffer[80u64 + index] = row;

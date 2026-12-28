@@ -284,15 +284,15 @@ public machine argument_disjoint(
         left: Input,
         right: Input
     ) -> bool8 {
-        let left_pos: u64 = left.projection.position;
-        let right_pos: u64 = right.projection.position;
+        let left_position: u64 = left.projection.position;
+        let right_position: u64 = right.projection.position;
         let left_width: u64 = projected_width(left);
         let right_width: u64 = projected_width(right);
-        let outcome: bool8 = match left_pos == 0 || right_pos == 0 || left_width == 0 || right_width == 0 {
+        let outcome: bool8 = match left_position == 0 || right_position == 0 || left_width == 0 || right_width == 0 {
             true -> false,
             false -> {
-                let left_start: u64 = left_pos - 1;
-                let right_start: u64 = right_pos - 1;
+                let left_start: u64 = left_position - 1;
+                let right_start: u64 = right_position - 1;
                 (left_start +| left_width) <= right_start || (right_start +| right_width) <= left_start
             }
         };
@@ -534,11 +534,11 @@ public machine link_loans(
             match {
                 slot >= links.length || slot >= record_rows.length || target > table.count || target > record_rows.length -> false,
                 _ -> {
-                    let arg: Input = record_rows[slot];
-                    match arg.access == |tags|::ACCESS_SHARED_BORROW {
+                    let input: Input = record_rows[slot];
+                    match input.access == |tags|::ACCESS_SHARED_BORROW {
                         true -> {
-                            let source: u64 = match arg.place > 0 && arg.place <= (caller.count as u64) {
-                                true -> (caller.first as u64) + arg.place,
+                            let source: u64 = match input.place > 0 && input.place <= (caller.count as u64) {
+                                true -> (caller.first as u64) + input.place,
                                 false -> 0
                             };
                             links[slot] = Loan { formal: target, forwarded: source };

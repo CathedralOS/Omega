@@ -2,12 +2,12 @@
 // and target-validated foreign imports, syscalls, and function fields.
 // Mirrors `source-rust/subsystems/compiler/build/providers/plans/evaluated_bindings.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as dde;
-use validation/acceptance.omg as acc;
+use {wire}/hashes/digest_encoder.omg;
+use validation/acceptance.omg;
 use {omega_source_text}/source_text.omg as text;
 
-use {backend_target}/target_profile.omg as tp;
-use {backend_target}/image/foreign_locator.omg as fl;
+use {backend_target}/target_profile.omg;
+use {backend_target}/image/foreign_locator.omg;
 
 public const EVAL_BIND_OK: u8 = 0u8;
 public const EVAL_BIND_ERR_ZERO_DIGEST: u8 = 1u8;
@@ -83,14 +83,14 @@ public machine evaluated_binding_usage_validate(
 public machine evaluated_binding_receipt_from_evaluation(
     inputs: EvaluatedBindingInputs,
     producer_callable: @[u8],
-    table: @mutable |acc|::IdentityCursor,
+    table: @mutable |acceptance|::IdentityCursor,
     bytes: @mutable [u8],
-    identities: @mutable [|acc|::TextSpan],
-    enc: @mutable |dde|::DomainDigestEncoder,
-    out: @mutable EvaluatedBindingReceipt
+    identities: @mutable [|acceptance|::TextSpan],
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    output: @mutable EvaluatedBindingReceipt
 ) -> u8 {
     let outcome: u8 = match {
-        |acc|::digest32_is_zero(@inputs.producer_closure_digest[..]) || |acc|::digest32_is_zero(@inputs.evaluation_digest[..]) || |acc|::digest32_is_zero(@inputs.materialization_digest[..]) ->
+        |acceptance|::digest32_is_zero(@inputs.producer_closure_digest[..]) || |acceptance|::digest32_is_zero(@inputs.evaluation_digest[..]) || |acceptance|::digest32_is_zero(@inputs.materialization_digest[..]) ->
             EVAL_BIND_ERR_ZERO_DIGEST,
         evaluated_binding_usage_validate(@inputs.evaluation_usage) != EVAL_BIND_OK -> EVAL_BIND_ERR_ZERO_SCHEMA_OR_SCHEDULE,
         producer_callable.length == 0 || !|text|::is_valid_utf8_range(producer_callable, 0, producer_callable.length) -> EVAL_BIND_ERR_INVALID_PRODUCER,
@@ -98,45 +98,51 @@ public machine evaluated_binding_receipt_from_evaluation(
         table.entries_len == 0 || identities.length == 0 || identities[0].len != 0 || table.entries_len > identities.length || table.text_len > bytes.length ->
             EVAL_BIND_ERR_INVALID_TABLE,
         _ -> {
-            let intern: |acc|::IdentitySliceInternResult = |acc|::id_slice_intern(bytes, table.text_len, identities, table.entries_len, producer_callable);
+            let intern: |acceptance|::IdentitySliceInternResult = |acceptance|::id_slice_intern(
+                bytes,
+                table.text_len,
+                identities,
+                table.entries_len,
+                producer_callable
+            );
             match !intern.ok {
                 true -> EVAL_BIND_ERR_CAPACITY,
                 false -> {
-                    |dde|::dde_init(enc, @DOMAIN_EVAL_RECEIPT_V1[..]);
-                    |dde|::dde_byte(enc, 0u8);
+                    |digest_encoder|::dde_init(domain_digest_encoder, @DOMAIN_EVAL_RECEIPT_V1[..]);
+                    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
                     match inputs.has_producer_package {
                         true -> {
-                            |dde|::dde_byte(enc, 1u8);
-                            |dde|::dde_bytes(enc, @inputs.producer_package[..]);
+                            |digest_encoder|::dde_byte(domain_digest_encoder, 1u8);
+                            |digest_encoder|::dde_bytes(domain_digest_encoder, @inputs.producer_package[..]);
                         },
                         false -> {
-                            |dde|::dde_byte(enc, 0u8);
+                            |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
                         }
                     };
-                    |dde|::dde_bytes(enc, producer_callable);
-                    |dde|::dde_bytes(enc, @inputs.producer_closure_digest[..]);
-                    |dde|::dde_u32(enc, inputs.evaluator_semantics_marker);
-                    |dde|::dde_u32(enc, inputs.evaluation_usage.usage_schema_version);
-                    |dde|::dde_u32(enc, inputs.evaluation_usage.step_schedule_marker);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.work_units);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.work_budget);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.build_log_bytes);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.filesystem_operation_attempts);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.peak_live_cells);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.peak_live_text_bytes);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.result_cells);
-                    |dde|::dde_u64(enc, inputs.evaluation_usage.result_text_bytes);
-                    |dde|::dde_bytes(enc, @inputs.evaluation_digest[..]);
-                    |dde|::dde_u32(enc, inputs.materializer_schema_version);
-                    |dde|::dde_bytes(enc, @inputs.materialization_digest[..]);
-                    |dde|::dde_bytes(enc, @inputs.locator_identity_digest[..]);
+                    |digest_encoder|::dde_bytes(domain_digest_encoder, producer_callable);
+                    |digest_encoder|::dde_bytes(domain_digest_encoder, @inputs.producer_closure_digest[..]);
+                    |digest_encoder|::dde_u32(domain_digest_encoder, inputs.evaluator_semantics_marker);
+                    |digest_encoder|::dde_u32(domain_digest_encoder, inputs.evaluation_usage.usage_schema_version);
+                    |digest_encoder|::dde_u32(domain_digest_encoder, inputs.evaluation_usage.step_schedule_marker);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.work_units);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.work_budget);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.build_log_bytes);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.filesystem_operation_attempts);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.peak_live_cells);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.peak_live_text_bytes);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.result_cells);
+                    |digest_encoder|::dde_u64(domain_digest_encoder, inputs.evaluation_usage.result_text_bytes);
+                    |digest_encoder|::dde_bytes(domain_digest_encoder, @inputs.evaluation_digest[..]);
+                    |digest_encoder|::dde_u32(domain_digest_encoder, inputs.materializer_schema_version);
+                    |digest_encoder|::dde_bytes(domain_digest_encoder, @inputs.materialization_digest[..]);
+                    |digest_encoder|::dde_bytes(domain_digest_encoder, @inputs.locator_identity_digest[..]);
 
                     table.entries_len = intern.new_count;
                     table.text_len = intern.new_byte_len;
-                    $out = EvaluatedBindingReceipt {
+                    $output = EvaluatedBindingReceipt {
                         inputs: inputs,
                         producer_callable_identity: intern.id,
-                        identity: |dde|::dde_finish(enc),
+                        identity: |digest_encoder|::dde_finish(domain_digest_encoder),
                         ..
                     };
                     EVAL_BIND_OK
@@ -150,14 +156,14 @@ public machine evaluated_binding_receipt_from_evaluation(
 public machine evaluated_binding_receipt_with_build_origin(
     receipt: @mutable EvaluatedBindingReceipt,
     origin: BuildNativeBindingOrigin,
-    table: |acc|::IdentityCursor,
+    table: |acceptance|::IdentityCursor,
     bytes: @[u8],
-    identities: @[|acc|::TextSpan],
-    enc: @mutable |dde|::DomainDigestEncoder
+    identities: @[|acceptance|::TextSpan],
+    enc: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> u8 {
     let index: u64 = origin.requirement_identity as u64;
     let outcome: u8 = match {
-        index == 0 || index >= table.entries_len || table.entries_len > identities.length || index >= identities.length || identities[0].len != 0 || table.text_len > bytes.length || |acc|::digest32_is_zero(@origin.source_occurrence_digest[..]) || origin.vocabulary_marker == 0 || |acc|::digest32_is_zero(@origin.program_fingerprint[..]) || origin.work_schedule == 0 || origin.storage_schedule == 0 || |acc|::digest32_is_zero(@origin.observation_digest[..]) ->
+        index == 0 || index >= table.entries_len || table.entries_len > identities.length || index >= identities.length || identities[0].len != 0 || table.text_len > bytes.length || |acceptance|::digest32_is_zero(@origin.source_occurrence_digest[..]) || origin.vocabulary_marker == 0 || |acceptance|::digest32_is_zero(@origin.program_fingerprint[..]) || origin.work_schedule == 0 || origin.storage_schedule == 0 || |acceptance|::digest32_is_zero(@origin.observation_digest[..]) ->
             EVAL_BIND_ERR_INVALID_ORIGIN,
         _ -> resolve(receipt, origin, @bytes[..table.text_len], identities[index].start as u64, identities[index].len as u64, enc)
     };
@@ -169,7 +175,7 @@ public machine evaluated_binding_receipt_with_build_origin(
         pool: @[u8],
         start: u64,
         length: u64,
-        enc: @mutable |dde|::DomainDigestEncoder
+        enc: @mutable |digest_encoder|::DomainDigestEncoder
     ) -> u8 {
         let outcome: u8 = match start < pool.length && length > 0 {
             false -> EVAL_BIND_ERR_INVALID_ORIGIN,
@@ -188,23 +194,23 @@ public machine evaluated_binding_receipt_with_build_origin(
         receipt: @mutable EvaluatedBindingReceipt,
         origin: BuildNativeBindingOrigin,
         requirement_text: @[u8],
-        enc: @mutable |dde|::DomainDigestEncoder
+        enc: @mutable |digest_encoder|::DomainDigestEncoder
     ) -> u8 {
         let outcome: u8 = match {
             !|text|::is_valid_utf8_range(requirement_text, 0, requirement_text.length) -> EVAL_BIND_ERR_INVALID_ORIGIN,
             receipt.has_build_origin || !receipt.inputs.has_producer_package -> EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN,
             _ -> {
-                |dde|::dde_init(enc, @DOMAIN_BUILD_ORIGIN_RECEIPT_V1[..]);
-                |dde|::dde_byte(enc, 0u8);
-                |dde|::dde_raw(enc, @receipt.identity[..]);
-                |dde|::dde_bytes(enc, requirement_text);
-                |dde|::dde_raw(enc, @origin.source_occurrence_digest[..]);
-                |dde|::dde_u32(enc, origin.vocabulary_marker);
-                |dde|::dde_raw(enc, @origin.program_fingerprint[..]);
-                |dde|::dde_u32(enc, origin.work_schedule);
-                |dde|::dde_u32(enc, origin.storage_schedule);
-                |dde|::dde_raw(enc, @origin.observation_digest[..]);
-                receipt.identity = |dde|::dde_finish(enc);
+                |digest_encoder|::dde_init(enc, @DOMAIN_BUILD_ORIGIN_RECEIPT_V1[..]);
+                |digest_encoder|::dde_byte(enc, 0u8);
+                |digest_encoder|::dde_raw(enc, @receipt.identity[..]);
+                |digest_encoder|::dde_bytes(enc, requirement_text);
+                |digest_encoder|::dde_raw(enc, @origin.source_occurrence_digest[..]);
+                |digest_encoder|::dde_u32(enc, origin.vocabulary_marker);
+                |digest_encoder|::dde_raw(enc, @origin.program_fingerprint[..]);
+                |digest_encoder|::dde_u32(enc, origin.work_schedule);
+                |digest_encoder|::dde_u32(enc, origin.storage_schedule);
+                |digest_encoder|::dde_raw(enc, @origin.observation_digest[..]);
+                receipt.identity = |digest_encoder|::dde_finish(enc);
                 receipt.has_build_origin = true;
                 receipt.build_origin = origin;
                 EVAL_BIND_OK
@@ -217,20 +223,20 @@ public machine evaluated_binding_receipt_with_build_origin(
 public machine evaluated_function_field_identity(
     target_name: @[u8],
     selector_digest: [u8; 32],
-    enc: @mutable |dde|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> [u8; 32] {
-    |dde|::dde_init(enc, @DOMAIN_EVAL_FUNC_FIELD_V1[..]);
-    |dde|::dde_byte(enc, 0u8);
-    |dde|::dde_bytes(enc, target_name);
-    |dde|::dde_raw(enc, @selector_digest[..]);
-    |dde|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @DOMAIN_EVAL_FUNC_FIELD_V1[..]);
+    |digest_encoder|::dde_byte(domain_digest_encoder, 0u8);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, target_name);
+    |digest_encoder|::dde_raw(domain_digest_encoder, @selector_digest[..]);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }
 
 public machine validate_evaluated_foreign_import(
     locator_digest: [u8; 32],
     receipt: @EvaluatedBindingReceipt
 ) -> u8 {
-    let outcome: u8 = match |acc|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator_digest[..]) {
+    let outcome: u8 = match |acceptance|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator_digest[..]) {
         true -> EVAL_BIND_OK,
         false -> EVAL_BIND_ERR_LOCATOR_MISMATCH
     };
@@ -241,14 +247,15 @@ public machine validate_evaluated_foreign_syscall(
     target: u8,
     number: u64,
     receipt: @EvaluatedBindingReceipt,
-    enc: @mutable |dde|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> u8 {
     let outcome: u8 = match {
-        !|tp|::profile_is_valid(target) || |tp|::profile_platform_family(target) != |tp|::FAMILY_LINUX -> EVAL_BIND_ERR_INVALID_SYSCALL_TARGET,
+        !|target_profile|::profile_is_valid(target) || |target_profile|::profile_platform_family(target) != |target_profile|::FAMILY_LINUX ->
+            EVAL_BIND_ERR_INVALID_SYSCALL_TARGET,
         number > 4294967295u64 -> EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE,
         _ -> {
-            let locator: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(enc, target, number as u32);
-            match locator.ok && |acc|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator.digest[..]) {
+            let locator: |foreign_locator|::Digest32Result = |foreign_locator|::evaluated_syscall_identity_digest(domain_digest_encoder, target, number as u32);
+            match locator.ok && |acceptance|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator.digest[..]) {
                 true -> EVAL_BIND_OK,
                 false -> EVAL_BIND_ERR_LOCATOR_MISMATCH
             }

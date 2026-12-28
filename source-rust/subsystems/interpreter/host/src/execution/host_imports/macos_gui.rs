@@ -892,7 +892,7 @@ mod tests {
     fn macos_gui_scalar_extractors_require_exact_carrier_and_bounds() {
         let u32_t = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let args = [
+        let arguments = [
             TerminalScalarValue::Integer {
                 scalar_type: u32_t,
                 value: IntegerValue::Unsigned(7),
@@ -906,10 +906,10 @@ mod tests {
                 value: IntegerValue::Unsigned(u128::from(u32::MAX) + 1),
             },
         ];
-        assert_eq!(scalar_u32(&args, 0).unwrap(), 7);
-        assert!(scalar_u32(&args, 1).is_err());
-        assert!(scalar_u32(&args, 2).is_err());
-        assert_eq!(scalar_u64(&args, 1).unwrap(), 7);
-        assert!(scalar_u64(&args, 0).is_err());
+        assert_eq!(scalar_u32(&arguments, 0).unwrap(), 7);
+        assert!(scalar_u32(&arguments, 1).is_err());
+        assert!(scalar_u32(&arguments, 2).is_err());
+        assert_eq!(scalar_u64(&arguments, 1).unwrap(), 7);
+        assert!(scalar_u64(&arguments, 0).is_err());
     }
 }

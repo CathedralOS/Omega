@@ -9,7 +9,7 @@ use group_streams.omg;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {build_host_requests}/dependency_options.omg as options;
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Owner [copy] {
     invocation: u64;
@@ -122,7 +122,7 @@ public machine allocate_dynamic_group_tags(
     initial_rows: u64,
     initial_bytes: u64
 ) -> DynamicGroupTagsOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: DynamicGroupTagsOutcome = match |dynamic_buffer|::allocate::<GroupTag>(initial_rows) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicGroupTagsOutcome::Failed,
@@ -144,7 +144,7 @@ public machine allocate_dynamic_group_tags(
 public machine release_dynamic_group_tags(
     tags: DynamicGroupTags
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows, bytes } = move tags;
     |dynamic_buffer|::release::<GroupTag>(move rows);
@@ -170,7 +170,7 @@ public data ActivationBuffersOutcome {
 
 public machine allocate_activation_buffers(
 ) -> ActivationBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<Pair>(0u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> ActivationBuffersOutcome::Failed,
@@ -181,7 +181,7 @@ public machine allocate_activation_buffers(
     machine allocate_pending(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>
     ) -> ActivationBuffersOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -197,7 +197,7 @@ public machine allocate_activation_buffers(
         pairs: |dynamic_buffer|::DynamicBuffer<Pair>,
         pending: |dynamic_buffer|::DynamicBuffer<u64>
     ) -> ActivationBuffersOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<Native>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -215,7 +215,7 @@ public machine allocate_activation_buffers(
         pending: |dynamic_buffer|::DynamicBuffer<u64>,
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>
     ) -> ActivationBuffersOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<|paths|::PathSpan>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -235,7 +235,7 @@ public machine allocate_activation_buffers(
         native_rows: |dynamic_buffer|::DynamicBuffer<Native>,
         service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>
     ) -> ActivationBuffersOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate::<|paths|::PathSpan>(0u64) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -258,7 +258,7 @@ public machine allocate_activation_buffers(
         service_audit_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
         service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>
     ) -> ActivationBuffersOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |group_streams|::allocate(16u64, 64u64) {
             |group_streams|::ExpectationsOutcome::Failed -> {
@@ -283,7 +283,7 @@ public machine allocate_activation_buffers(
         service_exclusion_paths: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
         expectations: |group_streams|::Expectations
     ) -> ActivationBuffersOutcome
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: ActivationBuffersOutcome = match |dynamic_buffer|::allocate_zeroed::<u32>(INITIAL_SITE_SLOTS) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
@@ -315,7 +315,7 @@ public machine allocate_activation_buffers(
 public machine release_activation_buffers(
     buffers: ActivationBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         pairs,
@@ -404,7 +404,7 @@ public data DynamicActivationBuffers [linear] {
 public machine release_dynamic_activation_buffers(
     buffers: DynamicActivationBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         pairs,
@@ -564,12 +564,12 @@ machine zero_u32_slice(
 
 machine site_hash_slot(
     site: Site,
-    table_len: u64
+    table_length: u64
 ) -> u64
-    requires table_len > 0u64
-    ensures result < table_len
+    requires table_length > 0u64
+    ensures result < table_length
 {
-    ((site.operation_id *% 2654435761u64) +% site.machine_id) % table_len
+    ((site.operation_id *% 2654435761u64) +% site.machine_id) % table_length
 }
 
 // Clears one registered operation's hash slot without touching unused slots.
@@ -688,9 +688,9 @@ public machine begin(
 ) {
     host.owner = owner;
     host.original = original;
-    let pair_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
-    let sites_len: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
-    match host.count <= pair_len && sites_len > 0u64 {
+    let pair_length: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
+    let sites_length: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
+    match host.count <= pair_length && sites_length > 0u64 {
         true -> clear_registered_sites_reverse(@($host), buffers, 0u64),
         false -> {
             let sites_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.sites);
@@ -890,23 +890,23 @@ machine ensure_site_capacity(
     pair_count: u64
 ) -> bool8
     requires pair_count < MAX_BINDING_PAIRS
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let old_len: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
+    let old_length: u64 = |dynamic_buffer|::len::<u32>(@buffers.sites);
     let min_needed: u64 = (pair_count + 1u64) * 4u64;
-    let outcome: bool8 = match old_len >= INITIAL_SITE_SLOTS && old_len > min_needed {
+    let outcome: bool8 = match old_length >= INITIAL_SITE_SLOTS && old_length > min_needed {
         true -> true,
         false -> {
-            let next_len: u64 = next_site_capacity(old_len, min_needed);
-            match next_len == 0u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.sites, next_len) {
+            let next_length: u64 = next_site_capacity(old_length, min_needed);
+            match next_length == 0u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable buffers.sites, next_length) {
                 true -> false,
                 false -> {
                     let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
                     let sites_mut: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable buffers.sites);
-                    match pair_count <= pairs_view.length && old_len <= sites_mut.length {
+                    match pair_count <= pairs_view.length && old_length <= sites_mut.length {
                         false -> false,
                         true -> {
-                            zero_u32_slice(sites_mut, 0u64, old_len);
+                            zero_u32_slice(sites_mut, 0u64, old_length);
                             rehash_existing_pairs(pairs_view, sites_mut, 0u64, pair_count)
                         }
                     }
@@ -947,7 +947,7 @@ machine register(
     buffers: @mutable ActivationBuffers,
     pair: Pair
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = host.count;
     let first: Site = pair.prepare;
@@ -961,11 +961,11 @@ machine register(
         _ -> {
             let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
             let sites_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@buffers.sites);
-            let table_len: u64 = sites_view.length;
-            let left: u64 = locate(@($host), pairs_view, sites_view, first, table_len);
+            let table_length: u64 = sites_view.length;
+            let left: u64 = locate(@($host), pairs_view, sites_view, first, table_length);
             let right: u64 = locate(@($host), pairs_view, sites_view, last, left);
             match {
-                left >= table_len || right >= table_len -> false,
+                left >= table_length || right >= table_length -> false,
                 sites_view[left] != 0u32 || sites_view[right] != 0u32 -> false,
                 _ -> {
                     let row: u64 = index + 1u64;
@@ -998,8 +998,8 @@ public machine discard_unissued_pairs(
     buffers: @mutable ActivationBuffers,
     retained: u64
 ) {
-    let pair_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
-    match host.active && host.issued == 0 && retained < host.count && host.count <= pair_len {
+    let pair_length: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
+    match host.active && host.issued == 0 && retained < host.count && host.count <= pair_length {
         true -> {
             clear_registered_sites_reverse(@($host), buffers, retained);
             |dynamic_buffer|::truncate::<Pair>(@mutable buffers.pairs, retained);
@@ -1014,7 +1014,7 @@ public machine install(
     buffers: @mutable ActivationBuffers,
     binding: Binding
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = host.root_count;
     let outcome: bool8 = match {
@@ -1040,7 +1040,7 @@ public machine install_service(
     occurrence: u32,
     service: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let identity: u32 = |reflection|::identity(@host.catalog, service);
     occurrence != 0 && identity != 0 && register(
@@ -1065,7 +1065,7 @@ public machine install_product_service(
     occurrence: u32,
     path: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
@@ -1112,7 +1112,7 @@ public machine install_unsafe(
     occurrence: u32,
     atom: u8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     occurrence != 0 && (atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT && register(
         host,
@@ -1154,7 +1154,7 @@ public machine install_boundary_acceptance(
     occurrence: u32,
     path: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
@@ -1180,7 +1180,7 @@ public machine install_representation_selection(
     occurrence: u32,
     path: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
@@ -1206,7 +1206,7 @@ public machine install_service_audit(
     occurrence: u32,
     path: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
@@ -1231,7 +1231,7 @@ public machine install_service_exclusion(
     occurrence: u32,
     path: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let start: u64 = host.service_bytes;
     let span: |paths|::PathSpan = |paths|::PathSpan { offset: start, len: path.length };
@@ -1257,7 +1257,7 @@ public machine install_provider(
     index: u64,
     form: ProviderForm
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         index != host.provider_sites || index >= host.providers.length -> false,
@@ -1278,7 +1278,7 @@ public machine install_native(
     index: u64,
     kind: u8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         index != host.native_sites || index >= 65534u64 || prepare.operation_id >= commit_site.operation_id -> false,
@@ -1300,7 +1300,7 @@ public machine install_group(
     index: u64,
     layout: GroupLayout
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match {
         index != host.group_sites || index >= host.groups.length -> false,
@@ -1360,10 +1360,10 @@ public machine dispatch(
     site: Site,
     arguments: Arguments
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let pairs_len: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
-    let outcome: Result = match !host.active || host.count > pairs_len || !matches_owner(host, owner) {
+    let pairs_length: u64 = |dynamic_buffer|::len::<Pair>(@buffers.pairs);
+    let outcome: Result = match !host.active || host.count > pairs_length || !matches_owner(host, owner) {
         true -> Result::Refused,
         false -> {
             let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
@@ -1387,7 +1387,7 @@ public machine dispatch(
         arguments: Arguments,
         end: u64
     ) -> Result
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
         let outcome: Result = match {
@@ -1436,7 +1436,7 @@ machine consume(
     ticket: u64,
     arguments: Arguments
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let pending_view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@buffers.pending);
     let pairs_view: @[Pair] = |dynamic_buffer|::as_slice::<Pair>(@buffers.pairs);
@@ -1484,7 +1484,7 @@ machine commit(
     pending: Selection,
     arguments: Arguments
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: Result = match selection {
         Selection::Native { index, kind } ->
@@ -1702,7 +1702,7 @@ machine record_native(
     kind: u8,
     arguments: Arguments
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: Result = match arguments {
         Arguments::Native { code, kind as actual, locator_id,.. } -> {

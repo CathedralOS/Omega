@@ -1,10 +1,10 @@
-use analysis/call_boundary.omg as cb;
-use runtime_spill_uses.omg as u;
-use uses/structural_uses.omg as su;
-use uses/victim_uses.omg as vu;
-use analysis/dominance.omg as dom;
-use uses/snapshot_and_case_payload.omg as scp;
-use analysis/unit_effects_and_constraints.omg as uec;
+use analysis/call_boundary.omg;
+use runtime_spill_uses.omg;
+use uses/structural_uses.omg;
+use uses/victim_uses.omg;
+use analysis/dominance.omg;
+use uses/snapshot_and_case_payload.omg;
+use analysis/unit_effects_and_constraints.omg;
 
 public trait RuntimeSpillUsesTests {
     machine run()
@@ -20,11 +20,11 @@ public machine run_runtime_spill_uses_test<const Test: RuntimeSpillUsesTestFn>()
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -37,20 +37,20 @@ public machine test_operand_scan_usedef_conflict_and_established_store()
     crashes? Trap
 {
     // Valid UseDef followed by no duplicate Def succeeds and records both redef and usedef.
-    let ok_usedef: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 3u64, operand_idx: 0u16, access: |u|::ACCESS_USE_DEF, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
-    let second_value: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@ok_usedef[..], true);
-    require_ok(second_value.verdict == |u|::SCAN_OK);
-    require_ok(second_value.redef_added);
-    require_ok(second_value.usedef_added);
-    require_ok(second_value.reloaded_use_count == 1u64);
+    let ok_usedef: [|runtime_spill_uses|::OperandEvent; 1] = [|runtime_spill_uses|::OperandEvent { inst_idx: 3u64, operand_idx: 0u16, access: |runtime_spill_uses|::ACCESS_USE_DEF, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
+    let second_instruction_scan_summary: |runtime_spill_uses|::InstScanSummary = |runtime_spill_uses|::scan_instruction_victim_operands(@ok_usedef[..], true);
+    require_ok(second_instruction_scan_summary.verdict == |runtime_spill_uses|::SCAN_OK);
+    require_ok(second_instruction_scan_summary.redef_added);
+    require_ok(second_instruction_scan_summary.usedef_added);
+    require_ok(second_instruction_scan_summary.reloaded_use_count == 1u64);
 
     // UseDef followed by Def on the SAME instruction must fail closed (caught by stack bool).
-    let conflict_usedef_def: [|u|::OperandEvent; 2] = [
+    let conflict_usedef_definition: [|runtime_spill_uses|::OperandEvent; 2] = [
         ok_usedef[0u64],
-        |u|::OperandEvent {
+        |runtime_spill_uses|::OperandEvent {
             inst_idx: 3u64,
             operand_idx: 1u16,
-            access: |u|::ACCESS_DEF,
+            access: |runtime_spill_uses|::ACCESS_DEF,
             matches_victim_class: true,
             is_primary_def: false,
             is_established_store: false,
@@ -62,26 +62,29 @@ public machine test_operand_scan_usedef_conflict_and_established_store()
             has_invalid_tied_def: false
         }
     ];
-    let r2: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@conflict_usedef_def[..], true);
-    require_ok(r2.verdict == |u|::SCAN_UNSUPPORTED_USE);
+    let instruction_scan_summary_2: |runtime_spill_uses|::InstScanSummary = |runtime_spill_uses|::scan_instruction_victim_operands(
+        @conflict_usedef_definition[..],
+        true
+    );
+    require_ok(instruction_scan_summary_2.verdict == |runtime_spill_uses|::SCAN_UNSUPPORTED_USE);
 
     // Valid established-store base address operand 0 is retained without incrementing reloaded uses.
-    let est_store: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 4u64, operand_idx: 0u16, access: |u|::ACCESS_USE, matches_victim_class: true, is_primary_def: false, is_established_store: true, is_valid_established_store_kind: true, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
-    let r3: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@est_store[..], true);
-    require_ok(r3.verdict == |u|::SCAN_OK);
-    require_ok(r3.retained_count == 1u64);
-    require_ok(r3.reloaded_use_count == 0u64);
+    let est_store: [|runtime_spill_uses|::OperandEvent; 1] = [|runtime_spill_uses|::OperandEvent { inst_idx: 4u64, operand_idx: 0u16, access: |runtime_spill_uses|::ACCESS_USE, matches_victim_class: true, is_primary_def: false, is_established_store: true, is_valid_established_store_kind: true, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
+    let instruction_scan_summary_3: |runtime_spill_uses|::InstScanSummary = |runtime_spill_uses|::scan_instruction_victim_operands(@est_store[..], true);
+    require_ok(instruction_scan_summary_3.verdict == |runtime_spill_uses|::SCAN_OK);
+    require_ok(instruction_scan_summary_3.retained_count == 1u64);
+    require_ok(instruction_scan_summary_3.reloaded_use_count == 0u64);
 }
 
 public machine test_dedicated_early_clobber_tie_detection()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap
 {
-    let tied_use: [|u|::OperandEvent; 2] = [
-        |u|::OperandEvent {
+    let tied_use: [|runtime_spill_uses|::OperandEvent; 2] = [
+        |runtime_spill_uses|::OperandEvent {
             inst_idx: 5u64,
             operand_idx: 0u16,
-            access: |u|::ACCESS_USE,
+            access: |runtime_spill_uses|::ACCESS_USE,
             matches_victim_class: true,
             is_primary_def: false,
             is_established_store: false,
@@ -92,10 +95,10 @@ public machine test_dedicated_early_clobber_tie_detection()
             has_tied_def_early_clobber_with_co_use: true,
             has_invalid_tied_def: false
         },
-        |u|::OperandEvent {
+        |runtime_spill_uses|::OperandEvent {
             inst_idx: 5u64,
             operand_idx: 1u16,
-            access: |u|::ACCESS_USE,
+            access: |runtime_spill_uses|::ACCESS_USE,
             matches_victim_class: true,
             is_primary_def: false,
             is_established_store: false,
@@ -107,8 +110,8 @@ public machine test_dedicated_early_clobber_tie_detection()
             has_invalid_tied_def: false
         }
     ];
-    let outcome: |u|::InstScanSummary = |u|::scan_instruction_victim_operands(@tied_use[..], true);
-    require_ok(outcome.verdict == |u|::SCAN_OK);
+    let outcome: |runtime_spill_uses|::InstScanSummary = |runtime_spill_uses|::scan_instruction_victim_operands(@tied_use[..], true);
+    require_ok(outcome.verdict == |runtime_spill_uses|::SCAN_OK);
     require_ok(outcome.dedicated_tie_count == 1u64);
     require_ok(outcome.reloaded_use_count == 2u64);
 }
@@ -119,35 +122,65 @@ public machine test_post_def_use_retention_along_shared_span()
 {
     // Def at 0, immediate use at 1 (1 op), subsequent unpinned uses at 3 (1 op), 5 (1 op), 8 (1 op).
     // Span close at 6 blocks inst 8, and total_reloaded_uses = 4 leaves 1 reloaded use!
-    let unpinned: [|u|::RetainableUseRow; 4] = [
-        |u|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
-        |u|::RetainableUseRow { inst_idx: 3u64, op_count: 1u64, retainable: true },
-        |u|::RetainableUseRow { inst_idx: 5u64, op_count: 1u64, retainable: true },
-        |u|::RetainableUseRow { inst_idx: 8u64, op_count: 1u64, retainable: true }
+    let unpinned: [|runtime_spill_uses|::RetainableUseRow; 4] = [
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 3u64, op_count: 1u64, retainable: true },
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 5u64, op_count: 1u64, retainable: true },
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 8u64, op_count: 1u64, retainable: true }
     ];
     let closes: [u64; 1] = [6u64];
     let empty_pins: [u64; 0] = [];
-    let second_value: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, false, true, @unpinned[..], @closes[..], @empty_pins[..], 4u64);
+    let second_post_definition_retain_result: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
+        1u64,
+        true,
+        1u64,
+        false,
+        true,
+        @unpinned[..],
+        @closes[..],
+        @empty_pins[..],
+        4u64
+    );
     // Retains inst 1, 3, 5 (3 insts), leaving 1 reloaded use at inst 8.
-    require_ok(second_value.retained_inst_count == 3u64);
-    require_ok(second_value.remaining_reloaded == 1u64);
+    require_ok(second_post_definition_retain_result.retained_inst_count == 3u64);
+    require_ok(second_post_definition_retain_result.remaining_reloaded == 1u64);
 
     // If total_reloaded_uses is only 3 (no extra use beyond 5), retention stops at 2 to keep >= 1 reloaded use.
-    let r2: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, false, true, @unpinned[..], @closes[..], @empty_pins[..], 3u64);
-    require_ok(r2.retained_inst_count == 2u64);
-    require_ok(r2.remaining_reloaded == 1u64);
+    let post_definition_retention_result_2: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
+        1u64,
+        true,
+        1u64,
+        false,
+        true,
+        @unpinned[..],
+        @closes[..],
+        @empty_pins[..],
+        3u64
+    );
+    require_ok(post_definition_retention_result_2.retained_inst_count == 2u64);
+    require_ok(post_definition_retention_result_2.remaining_reloaded == 1u64);
 
     // Fixed definition retains ONLY the immediate post-def instruction (no span tail extension).
-    let r3: |u|::PostDefRetainResult = |u|::plan_post_def_retention(1u64, true, 1u64, true, true, @unpinned[..], @closes[..], @empty_pins[..], 4u64);
-    require_ok(r3.retained_inst_count == 1u64);
-    require_ok(r3.remaining_reloaded == 3u64);
+    let post_definition_retention_result_3: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
+        1u64,
+        true,
+        1u64,
+        true,
+        true,
+        @unpinned[..],
+        @closes[..],
+        @empty_pins[..],
+        4u64
+    );
+    require_ok(post_definition_retention_result_3.retained_inst_count == 1u64);
+    require_ok(post_definition_retention_result_3.remaining_reloaded == 3u64);
 }
 
 public machine test_block_dominance_tree_and_require_dominated_uses()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap
 {
-    mutable header: |dom|::BlockDominanceHeader;
+    mutable header: |dominance|::BlockDominanceHeader;
     mutable enter: [u32; 8];
     mutable exit: [u32; 8];
     mutable rank: [u32; 8];
@@ -161,8 +194,8 @@ public machine test_block_dominance_tree_and_require_dominated_uses()
     mutable next_sibling: [u32; 8];
 
     // 1. Single-block fast path (`dominance.rs::tests`).
-    let single: [|dom|::DomBlockSuccs; 1] = [|dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }];
-    require_ok(|dom|::build_block_dominance_with_scratch(
+    let single: [|dominance|::DomBlockSuccs; 1] = [|dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }];
+    require_ok(|dominance|::build_block_dominance_with_scratch(
         0u64,
         0u64,
         1u64,
@@ -179,20 +212,20 @@ public machine test_block_dominance_tree_and_require_dominated_uses()
         @mutable immediate[..],
         @mutable first_child[..],
         @mutable next_sibling[..]
-    ) == |dom|::DOM_STATUS_OK);
-    require_ok(|dom|::dominance_is_reachable_from(header.block_count, @enter[..], 0u64));
-    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 0u64));
+    ) == |dominance|::DOM_STATUS_OK);
+    require_ok(|dominance|::dominance_is_reachable_from(header.block_count, @enter[..], 0u64));
+    require_ok(|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 0u64));
 
     // 2. Diamond + loop back-edge + unreachable block 4:
     //    b0 -> {b1, b2}, b1 -> b3, b2 -> b3, b3 -> {b0, b3}, b4 unreachable.
-    let cfg: [|dom|::DomBlockSuccs; 5] = [
-        |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 1u32, succ1: 2u32 },
-        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
-        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
-        |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 0u32, succ1: 3u32 },
-        |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+    let cfg: [|dominance|::DomBlockSuccs; 5] = [
+        |dominance|::DomBlockSuccs { succ_count: 2u8, succ0: 1u32, succ1: 2u32 },
+        |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: 3u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 2u8, succ0: 0u32, succ1: 3u32 },
+        |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
     ];
-    require_ok(|dom|::build_block_dominance_with_scratch(
+    require_ok(|dominance|::build_block_dominance_with_scratch(
         2u64,
         0u64,
         5u64,
@@ -209,29 +242,29 @@ public machine test_block_dominance_tree_and_require_dominated_uses()
         @mutable immediate[..],
         @mutable first_child[..],
         @mutable next_sibling[..]
-    ) == |dom|::DOM_STATUS_OK);
+    ) == |dominance|::DOM_STATUS_OK);
     require_ok(header.function_index == 2u64);
-    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 1u64));
-    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 2u64));
-    require_ok(|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 3u64));
-    require_ok(!|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 1u64, 3u64));
-    require_ok(!|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 2u64, 3u64));
-    require_ok(!|dom|::dominance_is_reachable_from(header.block_count, @enter[..], 4u64));
-    require_ok(!|dom|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 4u64));
+    require_ok(|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 1u64));
+    require_ok(|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 2u64));
+    require_ok(|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 3u64));
+    require_ok(!|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 1u64, 3u64));
+    require_ok(!|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 2u64, 3u64));
+    require_ok(!|dominance|::dominance_is_reachable_from(header.block_count, @enter[..], 4u64));
+    require_ok(!|dominance|::dominance_dominates_from(header.block_count, @enter[..], @exit[..], 0u64, 4u64));
 
     // Unreachable block 4 is admitted by require_dominated_uses_from; b1 does not dominate b3.
     let ok_uses: [u64; 3] = [1u64, 3u64, 4u64];
-    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 2u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_OK);
+    require_ok(|dominance|::require_dominated_uses_from(header, @enter[..], @exit[..], 2u64, 5u64, 0u64, @ok_uses[..]) == |dominance|::DOM_STATUS_OK);
     let bad_uses: [u64; 1] = [3u64];
-    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 2u64, 5u64, 1u64, @bad_uses[..]) == |dom|::DOM_STATUS_UNSUPPORTED_USE);
+    require_ok(|dominance|::require_dominated_uses_from(header, @enter[..], @exit[..], 2u64, 5u64, 1u64, @bad_uses[..]) == |dominance|::DOM_STATUS_UNSUPPORTED_USE);
     // Function mismatch rejected.
-    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 5u64, 0u64, @ok_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    require_ok(|dominance|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 5u64, 0u64, @ok_uses[..]) == |dominance|::DOM_STATUS_SOURCE_MISMATCH);
     // Out-of-bounds successor rejected during build.
-    let bad_cfg: [|dom|::DomBlockSuccs; 2] = [
-        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 9u32, succ1: 0u32 },
-        |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+    let bad_cfg: [|dominance|::DomBlockSuccs; 2] = [
+        |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: 9u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
     ];
-    require_ok(|dom|::build_block_dominance_with_scratch(
+    require_ok(|dominance|::build_block_dominance_with_scratch(
         3u64,
         0u64,
         2u64,
@@ -248,7 +281,7 @@ public machine test_block_dominance_tree_and_require_dominated_uses()
         @mutable immediate[..],
         @mutable first_child[..],
         @mutable next_sibling[..]
-    ) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    ) == |dominance|::DOM_STATUS_SOURCE_MISMATCH);
 }
 
 public machine test_snapshot_copy_source_use_and_case_payload_address()
@@ -256,42 +289,42 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
     crashes? Trap
 {
     // 1. Direct snapshot copy (offset == 0): inst[0] = MaterializeI64(8192) -> v2, inst[1] = CopyBytes(v0, v1, v2, v3, v4).
-    let ops_direct: [|scp|::SpillInstOperand; 6] = [
-        |scp|::SpillInstOperand {
+    let operands_direct: [|snapshot_and_case_payload|::SpillInstOperand; 6] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 0u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 1u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 2u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 3u16,
             virtual_register: 3u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 4u16,
             virtual_register: 4u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let insts_direct: [|scp|::SpillBlockInst; 2] = [
-        |scp|::SpillBlockInst {
+    let instructions_direct: [|snapshot_and_case_payload|::SpillBlockInst; 2] = [
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 1u32,
-            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -304,9 +337,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
             operands_start: 0u32,
             operands_len: 1u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 2u32,
-            kind: |scp|::SNAP_KIND_COPY_BYTES,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_COPY_BYTES,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -321,9 +354,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         }
     ];
     mutable steps: u64 = 0u64;
-    let r_direct: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
-        @insts_direct[..],
-        @ops_direct[..],
+    let r_direct: |snapshot_and_case_payload|::SnapshotSourceUseResult = |snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_direct[..],
+        @operands_direct[..],
         1u64,
         0u32,
         0u32,
@@ -331,13 +364,13 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         @mutable steps,
         100u64
     );
-    require_ok(r_direct.status == |scp|::SNAP_STATUS_OK && r_direct.use_index == 1u64);
+    require_ok(r_direct.status == |snapshot_and_case_payload|::SNAP_STATUS_OK && r_direct.use_index == 1u64);
 
     // Wrong byte size refused.
     steps = 0u64;
-    let r_wrong_size: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
-        @insts_direct[..],
-        @ops_direct[..],
+    let r_wrong_size: |snapshot_and_case_payload|::SnapshotSourceUseResult = |snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_direct[..],
+        @operands_direct[..],
         1u64,
         0u32,
         0u32,
@@ -345,56 +378,56 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         @mutable steps,
         100u64
     );
-    require_ok(r_wrong_size.status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    require_ok(r_wrong_size.status == |snapshot_and_case_payload|::SNAP_STATUS_UNSUPPORTED_USE);
 
     // 2. Displaced snapshot copy (offset == 17):
     //    inst[0] = AddressOffset(17) v0 -> v5, inst[1] = MaterializeI64(8192) -> v2, inst[2] = CopyBytes(v5, v1, v2, v3, v4).
-    let ops_disp: [|scp|::SpillInstOperand; 8] = [
-        |scp|::SpillInstOperand {
+    let operands_displacement: [|snapshot_and_case_payload|::SpillInstOperand; 8] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 0u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 5u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 5u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 1u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 2u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 3u16,
             virtual_register: 3u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 4u16,
             virtual_register: 4u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let insts_disp: [|scp|::SpillBlockInst; 3] = [
-        |scp|::SpillBlockInst {
+    let instructions_displacement: [|snapshot_and_case_payload|::SpillBlockInst; 3] = [
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 0u32,
-            kind: |scp|::SNAP_KIND_ADDRESS_OFFSET,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_ADDRESS_OFFSET,
             constraint_key: 0u32,
             byte_offset: 17u32,
             slot_id: 0u32,
@@ -407,9 +440,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
             operands_start: 0u32,
             operands_len: 2u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 1u32,
-            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -422,9 +455,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
             operands_start: 2u32,
             operands_len: 1u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 2u32,
-            kind: |scp|::SNAP_KIND_COPY_BYTES,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_COPY_BYTES,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -439,9 +472,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         }
     ];
     steps = 0u64;
-    let r_disp: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
-        @insts_disp[..],
-        @ops_disp[..],
+    let r_disp: |snapshot_and_case_payload|::SnapshotSourceUseResult = |snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_displacement[..],
+        @operands_displacement[..],
         2u64,
         0u32,
         17u32,
@@ -449,13 +482,13 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         @mutable steps,
         100u64
     );
-    require_ok(r_disp.status == |scp|::SNAP_STATUS_OK && r_disp.use_index == 0u64);
+    require_ok(r_disp.status == |snapshot_and_case_payload|::SNAP_STATUS_OK && r_disp.use_index == 0u64);
 
     // Wrong offset (18 != 17) -> UNSUPPORTED_USE; unrelated target reg (6) -> NONE; budget 0 -> WORK_BUDGET.
     steps = 0u64;
-    let r_bad_off: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
-        @insts_disp[..],
-        @ops_disp[..],
+    let r_bad_offset: |snapshot_and_case_payload|::SnapshotSourceUseResult = |snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_displacement[..],
+        @operands_displacement[..],
         2u64,
         0u32,
         18u32,
@@ -463,11 +496,11 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         @mutable steps,
         100u64
     );
-    require_ok(r_bad_off.status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    require_ok(r_bad_offset.status == |snapshot_and_case_payload|::SNAP_STATUS_UNSUPPORTED_USE);
     steps = 0u64;
-    let r_unrel: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
-        @insts_disp[..],
-        @ops_disp[..],
+    let r_unrel: |snapshot_and_case_payload|::SnapshotSourceUseResult = |snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_displacement[..],
+        @operands_displacement[..],
         2u64,
         6u32,
         17u32,
@@ -475,11 +508,11 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         @mutable steps,
         100u64
     );
-    require_ok(r_unrel.status == |scp|::SNAP_STATUS_NONE);
+    require_ok(r_unrel.status == |snapshot_and_case_payload|::SNAP_STATUS_NONE);
     steps = 0u64;
-    let r_budget: |scp|::SnapshotSourceUseResult = |scp|::snapshot_copy_source_use(
-        @insts_disp[..],
-        @ops_disp[..],
+    let r_budget: |snapshot_and_case_payload|::SnapshotSourceUseResult = |snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_displacement[..],
+        @operands_displacement[..],
         2u64,
         0u32,
         17u32,
@@ -487,42 +520,42 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         @mutable steps,
         0u64
     );
-    require_ok(r_budget.status == |scp|::SNAP_STATUS_WORK_BUDGET && steps == 1u64);
+    require_ok(r_budget.status == |snapshot_and_case_payload|::SNAP_STATUS_WORK_BUDGET && steps == 1u64);
 
     // 3. Case payload address correspondence (`case_payload_address.rs`):
     //    Local slot 7 (size 32): inst[0] FrameAddress(slot=7, off=0)->v10, inst[1] AddressOffset(+8) v10->v11,
     //    inst[2] Load(v11, disp=8)->v12 (total offset = 16, byte_count = 8).
-    let ops_case: [|scp|::SpillInstOperand; 5] = [
-        |scp|::SpillInstOperand {
+    let operands_case: [|snapshot_and_case_payload|::SpillInstOperand; 5] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 10u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 10u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 11u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 11u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 12u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let insts_case: [|scp|::SpillBlockInst; 3] = [
-        |scp|::SpillBlockInst {
+    let instructions_case: [|snapshot_and_case_payload|::SpillBlockInst; 3] = [
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 100u32,
-            kind: |scp|::SNAP_KIND_FRAME_ADDRESS,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_FRAME_ADDRESS,
             constraint_key: 55u32,
             byte_offset: 0u32,
             slot_id: 7u32,
@@ -535,9 +568,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
             operands_start: 0u32,
             operands_len: 1u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 101u32,
-            kind: |scp|::SNAP_KIND_ADDRESS_OFFSET,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_ADDRESS_OFFSET,
             constraint_key: 0u32,
             byte_offset: 8u32,
             slot_id: 0u32,
@@ -550,9 +583,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
             operands_start: 1u32,
             operands_len: 2u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 102u32,
-            kind: |scp|::SNAP_KIND_LOAD,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_LOAD,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -566,9 +599,9 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
             operands_len: 2u32
         }
     ];
-    let accs_case: [|scp|::CaseMemoryAccess; 1] = [|scp|::CaseMemoryAccess { inst_id: 102u32, origin_edge: 99u64, is_read_place: true, place_id: 40u32, byte_offset: 16u32, byte_count: 8u32 }];
-    let src_local: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
-        source_kind: |scp|::CASE_SRC_LOCAL,
+    let accs_case: [|snapshot_and_case_payload|::CaseMemoryAccess; 1] = [|snapshot_and_case_payload|::CaseMemoryAccess { inst_id: 102u32, origin_edge: 99u64, is_read_place: true, place_id: 40u32, byte_offset: 16u32, byte_count: 8u32 }];
+    let source_local: |snapshot_and_case_payload|::CaseDispatchSourceSpec = |snapshot_and_case_payload|::CaseDispatchSourceSpec {
+        source_kind: |snapshot_and_case_payload|::CASE_SRC_LOCAL,
         has_place: true,
         place_id: 40u32,
         local_slot_id: 7u32,
@@ -576,29 +609,62 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         borrowed_pointer: 0u32,
         byte_size: 32u32
     };
-    let fa_spec: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+    let fa_spec: |snapshot_and_case_payload|::FrameAddressConstraintSpec = |snapshot_and_case_payload|::FrameAddressConstraintSpec {
         valid: true,
         constraint_key: 55u32,
         implicit_uses_mask: 4u64,
         implicit_defs_mask: 0u64,
         clobbers_mask: 1u64
     };
-    require_ok(|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_local, fa_spec, 99u64, 16u32, 8u32, 8u32));
+    require_ok(|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_case[..],
+        @operands_case[..],
+        @accs_case[..],
+        2u64,
+        source_local,
+        fa_spec,
+        99u64,
+        16u32,
+        8u32,
+        8u32
+    ));
     // Wrong displacement (4 + 8 = 12 != 16) rejected.
-    require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_local, fa_spec, 99u64, 16u32, 8u32, 4u32));
+    require_ok(!|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_case[..],
+        @operands_case[..],
+        @accs_case[..],
+        2u64,
+        source_local,
+        fa_spec,
+        99u64,
+        16u32,
+        8u32,
+        4u32
+    ));
     // Wrong FrameAddress constraint key rejected.
-    let bad_fa: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+    let bad_fa: |snapshot_and_case_payload|::FrameAddressConstraintSpec = |snapshot_and_case_payload|::FrameAddressConstraintSpec {
         valid: true,
         constraint_key: 56u32,
         implicit_uses_mask: 4u64,
         implicit_defs_mask: 0u64,
         clobbers_mask: 1u64
     };
-    require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_local, bad_fa, 99u64, 16u32, 8u32, 8u32));
+    require_ok(!|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_case[..],
+        @operands_case[..],
+        @accs_case[..],
+        2u64,
+        source_local,
+        bad_fa,
+        99u64,
+        16u32,
+        8u32,
+        8u32
+    ));
 
     // Borrowed root pointer (v10 NOT defined in block): inst[0] AddressOffset(+8) v10->v11, inst[1] Load(v11, disp=8)->v12.
-    let src_borrowed: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
-        source_kind: |scp|::CASE_SRC_BORROWED,
+    let source_borrowed: |snapshot_and_case_payload|::CaseDispatchSourceSpec = |snapshot_and_case_payload|::CaseDispatchSourceSpec {
+        source_kind: |snapshot_and_case_payload|::CASE_SRC_BORROWED,
         has_place: true,
         place_id: 40u32,
         local_slot_id: 0u32,
@@ -606,12 +672,12 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         borrowed_pointer: 10u32,
         byte_size: 32u32
     };
-    require_ok(|scp|::case_payload_address_corresponds(
-        @insts_case[1u64..3u64],
-        @ops_case[..],
+    require_ok(|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_case[1u64..3u64],
+        @operands_case[..],
         @accs_case[..],
         1u64,
-        src_borrowed,
+        source_borrowed,
         fa_spec,
         99u64,
         16u32,
@@ -619,7 +685,18 @@ public machine test_snapshot_copy_source_use_and_case_payload_address()
         8u32
     ));
     // If borrowed root pointer v10 IS redefined inside the block (full slice starting at 0), must reject!
-    require_ok(!|scp|::case_payload_address_corresponds(@insts_case[..], @ops_case[..], @accs_case[..], 2u64, src_borrowed, fa_spec, 99u64, 16u32, 8u32, 8u32));
+    require_ok(!|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_case[..],
+        @operands_case[..],
+        @accs_case[..],
+        2u64,
+        source_borrowed,
+        fa_spec,
+        99u64,
+        16u32,
+        8u32,
+        8u32
+    ));
 }
 
 public machine test_unit_effects_deferral_and_spill_constraints()
@@ -630,46 +707,46 @@ public machine test_unit_effects_deferral_and_spill_constraints()
     //    Block 0 has 3 insts: inst 0 defines victim while flags (bit 0) are live out,
     //    inst 1 (SelectI64) keeps flags live out and does not touch victim,
     //    inst 2 (last SelectI64) ends the flag span (live_out == 0) and does not touch victim.
-    let blocks: [|uec|::UnitBlockLiveness; 1] = [|uec|::UnitBlockLiveness { inst_start: 0u32, inst_len: 3u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 0u64, term_live_out_mask: 0u64 }];
-    let insts_defer_ok: [|uec|::UnitInstLiveness; 3] = [
-        |uec|::UnitInstLiveness {
+    let blocks: [|unit_effects_and_constraints|::UnitBlockLiveness; 1] = [|unit_effects_and_constraints|::UnitBlockLiveness { inst_start: 0u32, inst_len: 3u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 0u64, term_live_out_mask: 0u64 }];
+    let instructions_defer_ok: [|unit_effects_and_constraints|::UnitInstLiveness; 3] = [
+        |unit_effects_and_constraints|::UnitInstLiveness {
             inst_id: 10u32,
             unit_live_in_mask: 1u64,
             unit_live_out_mask: 1u64,
             touches_victim_reg: true
         },
-        |uec|::UnitInstLiveness {
+        |unit_effects_and_constraints|::UnitInstLiveness {
             inst_id: 11u32,
             unit_live_in_mask: 1u64,
             unit_live_out_mask: 1u64,
             touches_victim_reg: false
         },
-        |uec|::UnitInstLiveness {
+        |unit_effects_and_constraints|::UnitInstLiveness {
             inst_id: 12u32,
             unit_live_in_mask: 1u64,
             unit_live_out_mask: 0u64,
             touches_victim_reg: false
         }
     ];
-    let defs: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: |uec|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
-    let uses_ok: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
-    mutable defers: [|uec|::DeferredDefUpdate; 4] = [
-        |uec|::DeferredDefUpdate {
+    let definitions: [|unit_effects_and_constraints|::UnitDefSpec; 1] = [|unit_effects_and_constraints|::UnitDefSpec { block_index: 0u64, position_kind: |unit_effects_and_constraints|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
+    let uses_ok: [|unit_effects_and_constraints|::UnitUseSite; 1] = [|unit_effects_and_constraints|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
+    mutable defers: [|unit_effects_and_constraints|::DeferredDefUpdate; 4] = [
+        |unit_effects_and_constraints|::DeferredDefUpdate {
             def_ordinal: 0u64,
             deferred_inst_id: 0u32,
             anchor_index: 0u64
         },
-        |uec|::DeferredDefUpdate {
+        |unit_effects_and_constraints|::DeferredDefUpdate {
             def_ordinal: 0u64,
             deferred_inst_id: 0u32,
             anchor_index: 0u64
         },
-        |uec|::DeferredDefUpdate {
+        |unit_effects_and_constraints|::DeferredDefUpdate {
             def_ordinal: 0u64,
             deferred_inst_id: 0u32,
             anchor_index: 0u64
         },
-        |uec|::DeferredDefUpdate {
+        |unit_effects_and_constraints|::DeferredDefUpdate {
             def_ordinal: 0u64,
             deferred_inst_id: 0u32,
             anchor_index: 0u64
@@ -678,72 +755,72 @@ public machine test_unit_effects_deferral_and_spill_constraints()
     mutable defer_count: u64 = 0u64;
 
     // Without deferral -> UNSUPPORTED_USE; with deferral -> defers to inst 12 (anchor 2).
-    require_ok(|uec|::preserve_or_defer_live_units(
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         false,
         @blocks[..],
-        @insts_defer_ok[..],
-        @defs[..],
+        @instructions_defer_ok[..],
+        @definitions[..],
         @uses_ok[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE);
-    require_ok(|uec|::preserve_or_defer_live_units(
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_UNSUPPORTED_USE);
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         true,
         @blocks[..],
-        @insts_defer_ok[..],
-        @defs[..],
+        @instructions_defer_ok[..],
+        @definitions[..],
         @uses_ok[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_OK);
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_OK);
     require_ok(defer_count == 1u64 && defers[0u64].def_ordinal == 0u64 && defers[0u64].deferred_inst_id == 12u32 && defers[0u64].anchor_index == 2u64);
 
     // Intervening instruction touching victim register blocks deferral -> UNSUPPORTED_USE.
-    let insts_touch_victim: [|uec|::UnitInstLiveness; 3] = [
-        insts_defer_ok[0u64],
-        |uec|::UnitInstLiveness {
+    let instructions_touch_victim: [|unit_effects_and_constraints|::UnitInstLiveness; 3] = [
+        instructions_defer_ok[0u64],
+        |unit_effects_and_constraints|::UnitInstLiveness {
             inst_id: 11u32,
             unit_live_in_mask: 1u64,
             unit_live_out_mask: 1u64,
             touches_victim_reg: true
         },
-        insts_defer_ok[2u64]
+        instructions_defer_ok[2u64]
     ];
-    require_ok(|uec|::preserve_or_defer_live_units(
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         true,
         @blocks[..],
-        @insts_touch_victim[..],
-        @defs[..],
+        @instructions_touch_victim[..],
+        @definitions[..],
         @uses_ok[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE);
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_UNSUPPORTED_USE);
 
     // Reload clobber at a use where flags are live in -> UNSUPPORTED_USE.
-    let uses_clob: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 1u64, is_end_of_block: false }];
-    require_ok(|uec|::preserve_or_defer_live_units(
+    let uses_clob: [|unit_effects_and_constraints|::UnitUseSite; 1] = [|unit_effects_and_constraints|::UnitUseSite { block_index: 0u64, inst_index: 1u64, is_end_of_block: false }];
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         true,
         @blocks[..],
-        @insts_defer_ok[..],
-        @defs[..],
+        @instructions_defer_ok[..],
+        @definitions[..],
         @uses_clob[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE);
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_UNSUPPORTED_USE);
 
     // 2. Spill transfer kind, descriptor, x86_64 flags elision, and store cost (`derivation/constraints.rs`):
     //    x86_64 GPR Word direct frame: flags-only clobber (bit 0) elided when alignment <= 16.
-    let plan_x86: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_X86_64,
-        |uec|::SPILL_WIDTH_WORD,
+    let plan_x86: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_X86_64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         0u16,
         false,
         0u16,
@@ -761,13 +838,13 @@ public machine test_unit_effects_deferral_and_spill_constraints()
         1u64,
         1u64
     );
-    require_ok(plan_x86.status == |uec|::CONSTRAINT_STATUS_OK && plan_x86.transfer_kind == |uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME && plan_x86.descriptor.byte_size == 8u32
-        && plan_x86.descriptor.alignment == 8u16 && !plan_x86.has_access_clobbers && plan_x86.store_cost == 1u64);
+    require_ok(plan_x86.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_OK && plan_x86.transfer_kind == |unit_effects_and_constraints|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME
+        && plan_x86.descriptor.byte_size == 8u32 && plan_x86.descriptor.alignment == 8u16 && !plan_x86.has_access_clobbers && plan_x86.store_cost == 1u64);
 
     //    AArch64 indirect Packed128: keeps flags clobber from FrameAddress and store_cost == 3.
-    let plan_arm_p128: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_PACKED128,
+    let plan_arm_p128: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_PACKED128,
         2u16,
         false,
         0u16,
@@ -785,14 +862,14 @@ public machine test_unit_effects_deferral_and_spill_constraints()
         2u64,
         1u64
     );
-    require_ok(plan_arm_p128.status == |uec|::CONSTRAINT_STATUS_OK && plan_arm_p128.transfer_kind == |uec|::SPILL_TRANSFER_PACKED128_INDIRECT
+    require_ok(plan_arm_p128.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_OK && plan_arm_p128.transfer_kind == |unit_effects_and_constraints|::SPILL_TRANSFER_PACKED128_INDIRECT
         && plan_arm_p128.descriptor.byte_size == 16u32 && plan_arm_p128.descriptor.alignment == 16u16 && plan_arm_p128.reload_clobbers_mask == 1u64
         && plan_arm_p128.store_clobbers_mask == 1u64 && plan_arm_p128.has_access_clobbers && plan_arm_p128.store_cost == 3u64);
 
     //    Float via GPR carrier direct frame: needs_bits_conversion == true, store_cost == 3 + (2 - 1) = 4.
-    let plan_float_carrier: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_WORD,
+    let plan_float_carrier: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         1u16,
         true,
         0u16,
@@ -810,13 +887,13 @@ public machine test_unit_effects_deferral_and_spill_constraints()
         2u64,
         1u64
     );
-    require_ok(plan_float_carrier.status == |uec|::CONSTRAINT_STATUS_OK && plan_float_carrier.transfer_kind == |uec|::SPILL_TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME
+    require_ok(plan_float_carrier.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_OK && plan_float_carrier.transfer_kind == |unit_effects_and_constraints|::SPILL_TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME
         && plan_float_carrier.needs_bits_conversion && plan_float_carrier.store_cost == 4u64);
 
     //    Clobber colliding with implicit use (both bit 2 = mask 4) -> CONSTRAINT_STATUS_MISMATCH.
-    let plan_bad: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_X86_64,
-        |uec|::SPILL_WIDTH_WORD,
+    let plan_bad: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_X86_64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         0u16,
         false,
         0u16,
@@ -834,7 +911,7 @@ public machine test_unit_effects_deferral_and_spill_constraints()
         1u64,
         1u64
     );
-    require_ok(plan_bad.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    require_ok(plan_bad.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
 }
 
 public machine test_runtime_spill_uses_fail_closed_guards()
@@ -843,7 +920,7 @@ public machine test_runtime_spill_uses_fail_closed_guards()
 {
     // 1. Failed build_block_dominance_with_scratch leaves header.block_count == 0 so require_dominated_uses_from refuses
     //    with DOM_STATUS_SOURCE_MISMATCH instead of seeing stale function_index/block_count.
-    mutable header: |dom|::BlockDominanceHeader;
+    mutable header: |dominance|::BlockDominanceHeader;
     mutable enter: [u32; 4];
     mutable exit: [u32; 4];
     mutable rank: [u32; 4];
@@ -855,11 +932,11 @@ public machine test_runtime_spill_uses_fail_closed_guards()
     mutable immediate: [u32; 4];
     mutable first_child: [u32; 4];
     mutable next_sibling: [u32; 4];
-    let bad_blocks: [|dom|::DomBlockSuccs; 2] = [
-        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 1u32, succ1: 0u32 },
-        |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 99u32, succ1: 0u32 }
+    let bad_blocks: [|dominance|::DomBlockSuccs; 2] = [
+        |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: 1u32, succ1: 0u32 },
+        |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: 99u32, succ1: 0u32 }
     ];
-    require_ok(|dom|::build_block_dominance_with_scratch(
+    require_ok(|dominance|::build_block_dominance_with_scratch(
         7u64,
         0u64,
         2u64,
@@ -876,46 +953,46 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         @mutable immediate[..],
         @mutable first_child[..],
         @mutable next_sibling[..]
-    ) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    ) == |dominance|::DOM_STATUS_SOURCE_MISMATCH);
     let check_uses: [u64; 1] = [1u64];
-    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 7u64, 2u64, 0u64, @check_uses[..]) == |dom|::DOM_STATUS_SOURCE_MISMATCH);
+    require_ok(|dominance|::require_dominated_uses_from(header, @enter[..], @exit[..], 7u64, 2u64, 0u64, @check_uses[..]) == |dominance|::DOM_STATUS_SOURCE_MISMATCH);
 
     // 2. Unknown OperandEvent.access (99u8) refuses instead of matching ACCESS_USE_DEF.
-    let bad_access_op: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 1u64, operand_idx: 0u16, access: 99u8, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
-    require_ok(|u|::scan_instruction_victim_operands(@bad_access_op[..], true).verdict == |u|::SCAN_UNSUPPORTED_USE);
+    let bad_access_operand: [|runtime_spill_uses|::OperandEvent; 1] = [|runtime_spill_uses|::OperandEvent { inst_idx: 1u64, operand_idx: 0u16, access: 99u8, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
+    require_ok(|runtime_spill_uses|::scan_instruction_victim_operands(@bad_access_operand[..], true).verdict == |runtime_spill_uses|::SCAN_UNSUPPORTED_USE);
 
     // 3. snapshot_copy_source_use rejects non-SNAP_KIND_COPY_BYTES instruction and truncated 5-operand slice.
-    let snap_ops: [|scp|::SpillInstOperand; 5] = [
-        |scp|::SpillInstOperand {
+    let snap_operands: [|snapshot_and_case_payload|::SpillInstOperand; 5] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 1u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 2u16,
             virtual_register: 3u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 3u16,
             virtual_register: 4u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 4u16,
             virtual_register: 5u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let wrong_copy_kind: [|scp|::SpillBlockInst; 2] = [
-        |scp|::SpillBlockInst {
+    let wrong_copy_kind: [|snapshot_and_case_payload|::SpillBlockInst; 2] = [
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 1u32,
-            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -928,9 +1005,9 @@ public machine test_runtime_spill_uses_fail_closed_guards()
             operands_start: 2u32,
             operands_len: 1u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 2u32,
-            kind: |scp|::SNAP_KIND_OTHER,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_OTHER,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -945,27 +1022,36 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         }
     ];
     mutable steps: u64 = 0u64;
-    require_ok(|scp|::snapshot_copy_source_use(@wrong_copy_kind[..], @snap_ops[..], 1u64, 1u32, 0u32, 16u32, @mutable steps, 64u64).status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
-    let truncated_copy: [|scp|::SpillBlockInst; 1] = [|scp|::SpillBlockInst { inst_id: 2u32, kind: |scp|::SNAP_KIND_COPY_BYTES, constraint_key: 0u32, byte_offset: 0u32, slot_id: 0u32, imm_u64: 0u64, edge_count: 0u8, edge0: 0u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64, operands_start: 0u32, operands_len: 5u32 }];
-    require_ok(|scp|::snapshot_copy_source_use(@truncated_copy[..], @snap_ops[0u64..3u64], 0u64, 1u32, 0u32, 16u32, @mutable steps, 64u64).status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    require_ok(|snapshot_and_case_payload|::snapshot_copy_source_use(@wrong_copy_kind[..], @snap_operands[..], 1u64, 1u32, 0u32, 16u32, @mutable steps, 64u64).status == |snapshot_and_case_payload|::SNAP_STATUS_UNSUPPORTED_USE);
+    let truncated_copy: [|snapshot_and_case_payload|::SpillBlockInst; 1] = [|snapshot_and_case_payload|::SpillBlockInst { inst_id: 2u32, kind: |snapshot_and_case_payload|::SNAP_KIND_COPY_BYTES, constraint_key: 0u32, byte_offset: 0u32, slot_id: 0u32, imm_u64: 0u64, edge_count: 0u8, edge0: 0u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64, operands_start: 0u32, operands_len: 5u32 }];
+    require_ok(|snapshot_and_case_payload|::snapshot_copy_source_use(
+        @truncated_copy[..],
+        @snap_operands[0u64..3u64],
+        0u64,
+        1u32,
+        0u32,
+        16u32,
+        @mutable steps,
+        64u64
+    ).status == |snapshot_and_case_payload|::SNAP_STATUS_UNSUPPORTED_USE);
 
     // 4. case_payload_address_corresponds rejects non-SNAP_KIND_LOAD instruction.
-    let load_ops: [|scp|::SpillInstOperand; 2] = [
-        |scp|::SpillInstOperand {
+    let load_operands: [|snapshot_and_case_payload|::SpillInstOperand; 2] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 10u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 11u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let bad_load_insts: [|scp|::SpillBlockInst; 1] = [|scp|::SpillBlockInst { inst_id: 5u32, kind: |scp|::SNAP_KIND_OTHER, constraint_key: 0u32, byte_offset: 0u32, slot_id: 0u32, imm_u64: 0u64, edge_count: 1u8, edge0: 42u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64, operands_start: 0u32, operands_len: 2u32 }];
-    let load_accs: [|scp|::CaseMemoryAccess; 1] = [|scp|::CaseMemoryAccess { inst_id: 5u32, origin_edge: 42u64, is_read_place: true, place_id: 7u32, byte_offset: 8u32, byte_count: 8u32 }];
-    let borrowed_src: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
-        source_kind: |scp|::CASE_SRC_BORROWED,
+    let bad_load_instructions: [|snapshot_and_case_payload|::SpillBlockInst; 1] = [|snapshot_and_case_payload|::SpillBlockInst { inst_id: 5u32, kind: |snapshot_and_case_payload|::SNAP_KIND_OTHER, constraint_key: 0u32, byte_offset: 0u32, slot_id: 0u32, imm_u64: 0u64, edge_count: 1u8, edge0: 42u64, implicit_uses_mask: 0u64, implicit_defs_mask: 0u64, clobbers_mask: 0u64, operands_start: 0u32, operands_len: 2u32 }];
+    let load_accs: [|snapshot_and_case_payload|::CaseMemoryAccess; 1] = [|snapshot_and_case_payload|::CaseMemoryAccess { inst_id: 5u32, origin_edge: 42u64, is_read_place: true, place_id: 7u32, byte_offset: 8u32, byte_count: 8u32 }];
+    let borrowed_source: |snapshot_and_case_payload|::CaseDispatchSourceSpec = |snapshot_and_case_payload|::CaseDispatchSourceSpec {
+        source_kind: |snapshot_and_case_payload|::CASE_SRC_BORROWED,
         has_place: true,
         place_id: 7u32,
         local_slot_id: 0u32,
@@ -973,76 +1059,87 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         borrowed_pointer: 10u32,
         byte_size: 16u32
     };
-    let no_fc: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+    let no_fc: |snapshot_and_case_payload|::FrameAddressConstraintSpec = |snapshot_and_case_payload|::FrameAddressConstraintSpec {
         valid: false,
         constraint_key: 0u32,
         implicit_uses_mask: 0u64,
         implicit_defs_mask: 0u64,
         clobbers_mask: 0u64
     };
-    require_ok(!|scp|::case_payload_address_corresponds(@bad_load_insts[..], @load_ops[..], @load_accs[..], 0u64, borrowed_src, no_fc, 42u64, 8u32, 8u32, 8u32));
+    require_ok(!|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @bad_load_instructions[..],
+        @load_operands[..],
+        @load_accs[..],
+        0u64,
+        borrowed_source,
+        no_fc,
+        42u64,
+        8u32,
+        8u32,
+        8u32
+    ));
 
     // 5. preserve_or_defer_live_units rejects unknown position_kind and zeroes defer_count when uses fail.
-    let blocks: [|uec|::UnitBlockLiveness; 1] = [|uec|::UnitBlockLiveness { inst_start: 0u32, inst_len: 2u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 1u64, term_live_out_mask: 0u64 }];
-    let u_insts: [|uec|::UnitInstLiveness; 2] = [
-        |uec|::UnitInstLiveness {
+    let blocks: [|unit_effects_and_constraints|::UnitBlockLiveness; 1] = [|unit_effects_and_constraints|::UnitBlockLiveness { inst_start: 0u32, inst_len: 2u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 1u64, term_live_out_mask: 0u64 }];
+    let u_insts: [|unit_effects_and_constraints|::UnitInstLiveness; 2] = [
+        |unit_effects_and_constraints|::UnitInstLiveness {
             inst_id: 1u32,
             unit_live_in_mask: 1u64,
             unit_live_out_mask: 1u64,
             touches_victim_reg: true
         },
-        |uec|::UnitInstLiveness {
+        |unit_effects_and_constraints|::UnitInstLiveness {
             inst_id: 2u32,
             unit_live_in_mask: 1u64,
             unit_live_out_mask: 0u64,
             touches_victim_reg: false
         }
     ];
-    let bad_pos_def: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: 99u8, inst_index: 0u64, register: 7u32 }];
-    let defer_def: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: |uec|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
-    let bad_use: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
-    mutable defers: [|uec|::DeferredDefUpdate; 2] = [
-        |uec|::DeferredDefUpdate {
+    let bad_position_definition: [|unit_effects_and_constraints|::UnitDefSpec; 1] = [|unit_effects_and_constraints|::UnitDefSpec { block_index: 0u64, position_kind: 99u8, inst_index: 0u64, register: 7u32 }];
+    let defer_definition: [|unit_effects_and_constraints|::UnitDefSpec; 1] = [|unit_effects_and_constraints|::UnitDefSpec { block_index: 0u64, position_kind: |unit_effects_and_constraints|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
+    let bad_use: [|unit_effects_and_constraints|::UnitUseSite; 1] = [|unit_effects_and_constraints|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
+    mutable defers: [|unit_effects_and_constraints|::DeferredDefUpdate; 2] = [
+        |unit_effects_and_constraints|::DeferredDefUpdate {
             def_ordinal: 0u64,
             deferred_inst_id: 0u32,
             anchor_index: 0u64
         },
-        |uec|::DeferredDefUpdate {
+        |unit_effects_and_constraints|::DeferredDefUpdate {
             def_ordinal: 0u64,
             deferred_inst_id: 0u32,
             anchor_index: 0u64
         }
     ];
     mutable defer_count: u64 = 0u64;
-    require_ok(|uec|::preserve_or_defer_live_units(
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         true,
         @blocks[..],
         @u_insts[..],
-        @bad_pos_def[..],
+        @bad_position_definition[..],
         @bad_use[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_SOURCE_MISMATCH && defer_count == 0u64);
-    require_ok(|uec|::preserve_or_defer_live_units(
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_SOURCE_MISMATCH && defer_count == 0u64);
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         true,
         @blocks[..],
         @u_insts[..],
-        @defer_def[..],
+        @defer_definition[..],
         @bad_use[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_UNSUPPORTED_USE && defer_count == 0u64);
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_UNSUPPORTED_USE && defer_count == 0u64);
 
     // 6. Unknown transfer_kind returns zero descriptor and unknown arch refuses in derive_spill_access_plan.
-    let unk_desc: |uec|::SpillSlotDescriptor = |uec|::spill_slot_descriptor(99u8);
-    require_ok(unk_desc.byte_size == 0u32 && unk_desc.alignment == 0u16);
-    let bad_arch_plan: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+    let unk_descriptor: |unit_effects_and_constraints|::SpillSlotDescriptor = |unit_effects_and_constraints|::spill_slot_descriptor(99u8);
+    require_ok(unk_descriptor.byte_size == 0u32 && unk_descriptor.alignment == 0u16);
+    let bad_arch_plan: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
         99u8,
-        |uec|::SPILL_WIDTH_WORD,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         0u16,
         false,
         0u16,
@@ -1060,12 +1157,12 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         1u64,
         1u64
     );
-    require_ok(bad_arch_plan.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    require_ok(bad_arch_plan.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
 
     // 7. Invalid load_operand_count (0 or 3) and word store_operand_count (> 2) fail closed.
-    let bad_load_cnt: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_X86_64,
-        |uec|::SPILL_WIDTH_WORD,
+    let bad_load_count: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_X86_64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         0u16,
         false,
         0u16,
@@ -1083,10 +1180,10 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         1u64,
         1u64
     );
-    require_ok(bad_load_cnt.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
-    let bad_word_store_cnt: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_X86_64,
-        |uec|::SPILL_WIDTH_WORD,
+    require_ok(bad_load_count.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
+    let bad_word_store_count: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_X86_64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         0u16,
         false,
         0u16,
@@ -1104,13 +1201,13 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         3u64,
         1u64
     );
-    require_ok(bad_word_store_cnt.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    require_ok(bad_word_store_count.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
 
     // 8. scan_instruction_victim_operands refuses mixed inst_idx and duplicate operand_idx.
-    let op_a: |u|::OperandEvent = |u|::OperandEvent {
+    let operand_a: |runtime_spill_uses|::OperandEvent = |runtime_spill_uses|::OperandEvent {
         inst_idx: 3u64,
         operand_idx: 0u16,
-        access: |u|::ACCESS_USE,
+        access: |runtime_spill_uses|::ACCESS_USE,
         matches_victim_class: true,
         is_primary_def: false,
         is_established_store: false,
@@ -1121,12 +1218,12 @@ public machine test_runtime_spill_uses_fail_closed_guards()
         has_tied_def_early_clobber_with_co_use: false,
         has_invalid_tied_def: false
     };
-    let mixed_inst_ops: [|u|::OperandEvent; 2] = [
-        op_a,
-        |u|::OperandEvent {
+    let mixed_instruction_operands: [|runtime_spill_uses|::OperandEvent; 2] = [
+        operand_a,
+        |runtime_spill_uses|::OperandEvent {
             inst_idx: 4u64,
             operand_idx: 1u16,
-            access: |u|::ACCESS_USE,
+            access: |runtime_spill_uses|::ACCESS_USE,
             matches_victim_class: true,
             is_primary_def: false,
             is_established_store: false,
@@ -1138,18 +1235,18 @@ public machine test_runtime_spill_uses_fail_closed_guards()
             has_invalid_tied_def: false
         }
     ];
-    require_ok(|u|::scan_instruction_victim_operands(@mixed_inst_ops[..], true).verdict == |u|::SCAN_UNSUPPORTED_USE);
-    let dup_operand_ops: [|u|::OperandEvent; 2] = [op_a, op_a];
-    require_ok(|u|::scan_instruction_victim_operands(@dup_operand_ops[..], true).verdict == |u|::SCAN_UNSUPPORTED_USE);
+    require_ok(|runtime_spill_uses|::scan_instruction_victim_operands(@mixed_instruction_operands[..], true).verdict == |runtime_spill_uses|::SCAN_UNSUPPORTED_USE);
+    let duplicate_operands: [|runtime_spill_uses|::OperandEvent; 2] = [operand_a, operand_a];
+    require_ok(|runtime_spill_uses|::scan_instruction_victim_operands(@duplicate_operands[..], true).verdict == |runtime_spill_uses|::SCAN_UNSUPPORTED_USE);
 
     // 9. plan_post_def_retention fails closed on unsorted unpinned rows and zero op_count rows.
-    let unsorted_unpinned: [|u|::RetainableUseRow; 3] = [
-        |u|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
-        |u|::RetainableUseRow { inst_idx: 5u64, op_count: 1u64, retainable: true },
-        |u|::RetainableUseRow { inst_idx: 3u64, op_count: 1u64, retainable: false }
+    let unsorted_unpinned: [|runtime_spill_uses|::RetainableUseRow; 3] = [
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 5u64, op_count: 1u64, retainable: true },
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 3u64, op_count: 1u64, retainable: false }
     ];
     let no_u64: [u64; 0] = [];
-    let r_unsorted_ret: |u|::PostDefRetainResult = |u|::plan_post_def_retention(
+    let r_unsorted_ret: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
         1u64,
         true,
         1u64,
@@ -1162,29 +1259,29 @@ public machine test_runtime_spill_uses_fail_closed_guards()
     );
     require_ok(r_unsorted_ret.retained_inst_count == 0u64 && r_unsorted_ret.remaining_reloaded == 4u64);
 
-    let zero_op_unpinned: [|u|::RetainableUseRow; 2] = [
-        |u|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
-        |u|::RetainableUseRow { inst_idx: 3u64, op_count: 0u64, retainable: true }
+    let zero_operation_unpinned: [|runtime_spill_uses|::RetainableUseRow; 2] = [
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 1u64, op_count: 1u64, retainable: true },
+        |runtime_spill_uses|::RetainableUseRow { inst_idx: 3u64, op_count: 0u64, retainable: true }
     ];
-    let r_zero_first: |u|::PostDefRetainResult = |u|::plan_post_def_retention(
+    let r_zero_first: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
         1u64,
         true,
         0u64,
         false,
         true,
-        @zero_op_unpinned[..],
+        @zero_operation_unpinned[..],
         @no_u64[..],
         @no_u64[..],
         4u64
     );
     require_ok(r_zero_first.retained_inst_count == 0u64 && r_zero_first.remaining_reloaded == 4u64);
-    let r_zero_tail: |u|::PostDefRetainResult = |u|::plan_post_def_retention(
+    let r_zero_tail: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
         1u64,
         true,
         1u64,
         false,
         true,
-        @zero_op_unpinned[..],
+        @zero_operation_unpinned[..],
         @no_u64[..],
         @no_u64[..],
         4u64
@@ -1197,42 +1294,42 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
     crashes? Trap
 {
     // 1. snapshot_copy_source_use fails closed when an intervening instruction has an OOB operand span.
-    let ops_snap: [|scp|::SpillInstOperand; 6] = [
-        |scp|::SpillInstOperand {
+    let operands_snap: [|snapshot_and_case_payload|::SpillInstOperand; 6] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 0u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 1u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 2u16,
             virtual_register: 2u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 3u16,
             virtual_register: 3u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 4u16,
             virtual_register: 4u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let insts_oob_snap: [|scp|::SpillBlockInst; 3] = [
-        |scp|::SpillBlockInst {
+    let instructions_oob_snap: [|snapshot_and_case_payload|::SpillBlockInst; 3] = [
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 1u32,
-            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -1245,9 +1342,9 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
             operands_start: 0u32,
             operands_len: 1u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 2u32,
-            kind: |scp|::SNAP_KIND_OTHER,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_OTHER,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -1260,9 +1357,9 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
             operands_start: 5u32,
             operands_len: 3u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 3u32,
-            kind: |scp|::SNAP_KIND_COPY_BYTES,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_COPY_BYTES,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -1277,26 +1374,35 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         }
     ];
     mutable steps: u64 = 0u64;
-    require_ok(|scp|::snapshot_copy_source_use(@insts_oob_snap[..], @ops_snap[..], 2u64, 0u32, 0u32, 64u32, @mutable steps, 64u64).status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    require_ok(|snapshot_and_case_payload|::snapshot_copy_source_use(
+        @instructions_oob_snap[..],
+        @operands_snap[..],
+        2u64,
+        0u32,
+        0u32,
+        64u32,
+        @mutable steps,
+        64u64
+    ).status == |snapshot_and_case_payload|::SNAP_STATUS_UNSUPPORTED_USE);
 
     // 2. case_payload_address_corresponds fails closed for CASE_SRC_BORROWED when an earlier instruction
     //    has an OOB operand span (could hide a redefinition of borrowed_pointer).
-    let ops_case: [|scp|::SpillInstOperand; 2] = [
-        |scp|::SpillInstOperand {
+    let operands_case: [|snapshot_and_case_payload|::SpillInstOperand; 2] = [
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 0u16,
             virtual_register: 10u32,
-            access: |scp|::SNAP_ACCESS_USE
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_USE
         },
-        |scp|::SpillInstOperand {
+        |snapshot_and_case_payload|::SpillInstOperand {
             operand_ordinal: 1u16,
             virtual_register: 11u32,
-            access: |scp|::SNAP_ACCESS_DEF
+            access: |snapshot_and_case_payload|::SNAP_ACCESS_DEF
         }
     ];
-    let insts_oob_case: [|scp|::SpillBlockInst; 2] = [
-        |scp|::SpillBlockInst {
+    let instructions_oob_case: [|snapshot_and_case_payload|::SpillBlockInst; 2] = [
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 1u32,
-            kind: |scp|::SNAP_KIND_OTHER,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_OTHER,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -1309,9 +1415,9 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
             operands_start: 1u32,
             operands_len: 2u32
         },
-        |scp|::SpillBlockInst {
+        |snapshot_and_case_payload|::SpillBlockInst {
             inst_id: 2u32,
-            kind: |scp|::SNAP_KIND_LOAD,
+            kind: |snapshot_and_case_payload|::SNAP_KIND_LOAD,
             constraint_key: 0u32,
             byte_offset: 0u32,
             slot_id: 0u32,
@@ -1325,9 +1431,9 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
             operands_len: 2u32
         }
     ];
-    let accs_case: [|scp|::CaseMemoryAccess; 1] = [|scp|::CaseMemoryAccess { inst_id: 2u32, origin_edge: 77u64, is_read_place: true, place_id: 9u32, byte_offset: 8u32, byte_count: 8u32 }];
-    let borrowed_src: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
-        source_kind: |scp|::CASE_SRC_BORROWED,
+    let accs_case: [|snapshot_and_case_payload|::CaseMemoryAccess; 1] = [|snapshot_and_case_payload|::CaseMemoryAccess { inst_id: 2u32, origin_edge: 77u64, is_read_place: true, place_id: 9u32, byte_offset: 8u32, byte_count: 8u32 }];
+    let borrowed_source: |snapshot_and_case_payload|::CaseDispatchSourceSpec = |snapshot_and_case_payload|::CaseDispatchSourceSpec {
+        source_kind: |snapshot_and_case_payload|::CASE_SRC_BORROWED,
         has_place: true,
         place_id: 9u32,
         local_slot_id: 0u32,
@@ -1335,7 +1441,7 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         borrowed_pointer: 10u32,
         byte_size: 16u32
     };
-    let no_fc: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+    let no_fc: |snapshot_and_case_payload|::FrameAddressConstraintSpec = |snapshot_and_case_payload|::FrameAddressConstraintSpec {
         valid: false,
         constraint_key: 0u32,
         implicit_uses_mask: 0u64,
@@ -1343,12 +1449,12 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         clobbers_mask: 0u64
     };
     // Positive control without the corrupted prefix instruction succeeds.
-    require_ok(|scp|::case_payload_address_corresponds(
-        @insts_oob_case[1u64..2u64],
-        @ops_case[..],
+    require_ok(|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_oob_case[1u64..2u64],
+        @operands_case[..],
         @accs_case[..],
         0u64,
-        borrowed_src,
+        borrowed_source,
         no_fc,
         77u64,
         8u32,
@@ -1356,33 +1462,44 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         8u32
     ));
     // With corrupted prefix instruction, fails closed.
-    require_ok(!|scp|::case_payload_address_corresponds(@insts_oob_case[..], @ops_case[..], @accs_case[..], 1u64, borrowed_src, no_fc, 77u64, 8u32, 8u32, 8u32));
+    require_ok(!|snapshot_and_case_payload|::case_payload_address_corresponds(
+        @instructions_oob_case[..],
+        @operands_case[..],
+        @accs_case[..],
+        1u64,
+        borrowed_source,
+        no_fc,
+        77u64,
+        8u32,
+        8u32,
+        8u32
+    ));
 
     // 3. preserve_or_defer_live_units rejects truncated UnitBlockLiveness instruction span.
-    let trunc_blocks: [|uec|::UnitBlockLiveness; 1] = [|uec|::UnitBlockLiveness { inst_start: 0u32, inst_len: 3u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 0u64, term_live_out_mask: 0u64 }];
-    let short_insts: [|uec|::UnitInstLiveness; 1] = [|uec|::UnitInstLiveness { inst_id: 1u32, unit_live_in_mask: 1u64, unit_live_out_mask: 1u64, touches_victim_reg: true }];
-    let one_def: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: |uec|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
-    let one_use: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
-    mutable defers: [|uec|::DeferredDefUpdate; 1] = [|uec|::DeferredDefUpdate { def_ordinal: 0u64, deferred_inst_id: 0u32, anchor_index: 0u64 }];
+    let trunc_blocks: [|unit_effects_and_constraints|::UnitBlockLiveness; 1] = [|unit_effects_and_constraints|::UnitBlockLiveness { inst_start: 0u32, inst_len: 3u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 0u64, term_live_out_mask: 0u64 }];
+    let short_instructions: [|unit_effects_and_constraints|::UnitInstLiveness; 1] = [|unit_effects_and_constraints|::UnitInstLiveness { inst_id: 1u32, unit_live_in_mask: 1u64, unit_live_out_mask: 1u64, touches_victim_reg: true }];
+    let one_definition: [|unit_effects_and_constraints|::UnitDefSpec; 1] = [|unit_effects_and_constraints|::UnitDefSpec { block_index: 0u64, position_kind: |unit_effects_and_constraints|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
+    let one_use: [|unit_effects_and_constraints|::UnitUseSite; 1] = [|unit_effects_and_constraints|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
+    mutable defers: [|unit_effects_and_constraints|::DeferredDefUpdate; 1] = [|unit_effects_and_constraints|::DeferredDefUpdate { def_ordinal: 0u64, deferred_inst_id: 0u32, anchor_index: 0u64 }];
     mutable defer_count: u64 = 0u64;
-    require_ok(|uec|::preserve_or_defer_live_units(
+    require_ok(|unit_effects_and_constraints|::preserve_or_defer_live_units(
         true,
         @trunc_blocks[..],
-        @short_insts[..],
-        @one_def[..],
+        @short_instructions[..],
+        @one_definition[..],
         @one_use[..],
         1u64,
         1u64,
         @mutable defers[..],
         @mutable defer_count
-    ) == |uec|::UNIT_STATUS_SOURCE_MISMATCH);
+    ) == |unit_effects_and_constraints|::UNIT_STATUS_SOURCE_MISMATCH);
 
     // 4. derive_spill_access_plan matches Rust constraints.rs operand counts:
     //    Direct float frame and Packed128 direct frame allow 1 or 2 load/store operands (optional scratch),
     //    while store_operand_count == 3 and indirect packed store_operand_count == 1 fail closed.
-    let ok_direct_float_2op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_WORD,
+    let ok_direct_float_2op: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         1u16,
         true,
         0u16,
@@ -1400,12 +1517,12 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         2u64,
         1u64
     );
-    require_ok(ok_direct_float_2op.status == |uec|::CONSTRAINT_STATUS_OK && ok_direct_float_2op.transfer_kind == |uec|::SPILL_TRANSFER_FLOAT_WORD_DIRECT_FRAME
+    require_ok(ok_direct_float_2op.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_OK && ok_direct_float_2op.transfer_kind == |unit_effects_and_constraints|::SPILL_TRANSFER_FLOAT_WORD_DIRECT_FRAME
         && ok_direct_float_2op.store_cost == 2u64);
 
-    let ok_direct_p128_2op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_PACKED128,
+    let ok_direct_p128_2op: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_PACKED128,
         2u16,
         false,
         0u16,
@@ -1423,12 +1540,12 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         2u64,
         1u64
     );
-    require_ok(ok_direct_p128_2op.status == |uec|::CONSTRAINT_STATUS_OK && ok_direct_p128_2op.transfer_kind == |uec|::SPILL_TRANSFER_PACKED128_DIRECT_FRAME
+    require_ok(ok_direct_p128_2op.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_OK && ok_direct_p128_2op.transfer_kind == |unit_effects_and_constraints|::SPILL_TRANSFER_PACKED128_DIRECT_FRAME
         && ok_direct_p128_2op.store_cost == 2u64);
 
-    let bad_direct_float_3op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_WORD,
+    let bad_direct_float_3op: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_WORD,
         1u16,
         true,
         0u16,
@@ -1446,11 +1563,11 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         3u64,
         1u64
     );
-    require_ok(bad_direct_float_3op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    require_ok(bad_direct_float_3op.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
 
-    let bad_direct_p128_3op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_PACKED128,
+    let bad_direct_p128_3op: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_PACKED128,
         2u16,
         false,
         0u16,
@@ -1468,11 +1585,11 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         3u64,
         1u64
     );
-    require_ok(bad_direct_p128_3op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    require_ok(bad_direct_p128_3op.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
 
-    let bad_indirect_p128_1op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
-        |uec|::SPILL_ARCH_AARCH64,
-        |uec|::SPILL_WIDTH_PACKED128,
+    let bad_indirect_p128_1op: |unit_effects_and_constraints|::SpillAccessPlan = |unit_effects_and_constraints|::derive_spill_access_plan(
+        |unit_effects_and_constraints|::SPILL_ARCH_AARCH64,
+        |unit_effects_and_constraints|::SPILL_WIDTH_PACKED128,
         2u16,
         false,
         0u16,
@@ -1490,28 +1607,28 @@ public machine test_oob_operands_and_spill_constraint_operand_counts()
         1u64,
         1u64
     );
-    require_ok(bad_indirect_p128_1op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+    require_ok(bad_indirect_p128_1op.status == |unit_effects_and_constraints|::CONSTRAINT_STATUS_MISMATCH);
 }
 
 public machine test_call_boundary_reachability_and_retention()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap
 {
-    require_ok(|cb|::is_call_or_heavy_clobber(true, false, 0u64));
-    require_ok(|cb|::is_call_or_heavy_clobber(false, true, 0u64));
-    require_ok(|cb|::is_call_or_heavy_clobber(false, false, 4u64));
-    require_ok(!|cb|::is_call_or_heavy_clobber(false, false, 3u64));
-    require_ok(|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, true));
-    require_ok(!|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, false));
-    require_ok(!|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_OTHER, |cb|::CB_INST_LOAD64_FRAME, true));
+    require_ok(|call_boundary|::is_call_or_heavy_clobber(true, false, 0u64));
+    require_ok(|call_boundary|::is_call_or_heavy_clobber(false, true, 0u64));
+    require_ok(|call_boundary|::is_call_or_heavy_clobber(false, false, 4u64));
+    require_ok(!|call_boundary|::is_call_or_heavy_clobber(false, false, 3u64));
+    require_ok(|call_boundary|::is_spill_slot_reload_def(|call_boundary|::CB_ORIGIN_INST_RESULT, |call_boundary|::CB_INST_LOAD64_FRAME, true));
+    require_ok(!|call_boundary|::is_spill_slot_reload_def(|call_boundary|::CB_ORIGIN_INST_RESULT, |call_boundary|::CB_INST_LOAD64_FRAME, false));
+    require_ok(!|call_boundary|::is_spill_slot_reload_def(|call_boundary|::CB_ORIGIN_OTHER, |call_boundary|::CB_INST_LOAD64_FRAME, true));
 
     // Diamond CFG: B0 (def, no clobber) -> {B1 (call-free), B2 (clobber at inst 1)} -> B3 (join, post-clobber).
     let block_has_clobber: [bool8; 4] = [false, false, true, false];
     let first_clobber: [u32; 4] = [
-        |cb|::CB_NO_CLOBBER,
-        |cb|::CB_NO_CLOBBER,
+        |call_boundary|::CB_NO_CLOBBER,
+        |call_boundary|::CB_NO_CLOBBER,
         1u32,
-        |cb|::CB_NO_CLOBBER
+        |call_boundary|::CB_NO_CLOBBER
     ];
     let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
     let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
@@ -1519,7 +1636,7 @@ public machine test_call_boundary_reachability_and_retention()
     mutable via_clobber: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    require_ok(|cb|::compute_call_boundary_reachability(
+    require_ok(|call_boundary|::compute_call_boundary_reachability(
         4u64,
         0u64,
         false,
@@ -1535,14 +1652,14 @@ public machine test_call_boundary_reachability_and_retention()
     require_ok(!via_clobber[0u64] && !via_clobber[1u64] && !via_clobber[2u64] && via_clobber[3u64]);
 
     // Uses: B1 has 1 unpinned use (site 0) + end_of_block; B2 has pre-clobber site 1 (inst 0) & post-clobber site 2 (inst 2); B3 has site 3.
-    let sites: [|cb|::UnpinnedUseSite; 4] = [
-        |cb|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true },
-        |cb|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true },
-        |cb|::UnpinnedUseSite { inst_idx: 2u32, can_retain: true },
-        |cb|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true }
+    let sites: [|call_boundary|::UnpinnedUseSite; 4] = [
+        |call_boundary|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true },
+        |call_boundary|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true },
+        |call_boundary|::UnpinnedUseSite { inst_idx: 2u32, can_retain: true },
+        |call_boundary|::UnpinnedUseSite { inst_idx: 0u32, can_retain: true }
     ];
-    let summaries: [|cb|::BlockUseSummary; 4] = [
-        |cb|::BlockUseSummary {
+    let summaries: [|call_boundary|::BlockUseSummary; 4] = [
+        |call_boundary|::BlockUseSummary {
             has_any_use: false,
             has_max_inst_use: false,
             max_inst_use_pos: 0u32,
@@ -1551,7 +1668,7 @@ public machine test_call_boundary_reachability_and_retention()
             unpinned_start: 0u64,
             unpinned_len: 0u64
         },
-        |cb|::BlockUseSummary {
+        |call_boundary|::BlockUseSummary {
             has_any_use: true,
             has_max_inst_use: true,
             max_inst_use_pos: 0u32,
@@ -1560,7 +1677,7 @@ public machine test_call_boundary_reachability_and_retention()
             unpinned_start: 0u64,
             unpinned_len: 1u64
         },
-        |cb|::BlockUseSummary {
+        |call_boundary|::BlockUseSummary {
             has_any_use: true,
             has_max_inst_use: true,
             max_inst_use_pos: 2u32,
@@ -1569,7 +1686,7 @@ public machine test_call_boundary_reachability_and_retention()
             unpinned_start: 1u64,
             unpinned_len: 2u64
         },
-        |cb|::BlockUseSummary {
+        |call_boundary|::BlockUseSummary {
             has_any_use: true,
             has_max_inst_use: true,
             max_inst_use_pos: 0u32,
@@ -1579,11 +1696,11 @@ public machine test_call_boundary_reachability_and_retention()
             unpinned_len: 1u64
         }
     ];
-    require_ok(|cb|::any_post_clobber_use(4u64, 0u64, false, 0u32, false, @first_clobber[..], @call_free[..], @via_clobber[..], @summaries[..]));
+    require_ok(|call_boundary|::any_post_clobber_use(4u64, 0u64, false, 0u32, false, @first_clobber[..], @call_free[..], @via_clobber[..], @summaries[..]));
 
     mutable site_ret: [bool8; 4] = [false, false, false, false];
     mutable end_ret: [bool8; 4] = [false, false, false, false];
-    let plan: |cb|::RetentionPlanSummary = |cb|::plan_call_boundary_retentions(
+    let plan: |call_boundary|::RetentionPlanSummary = |call_boundary|::plan_call_boundary_retentions(
         4u64,
         0u64,
         0u32,
@@ -1634,7 +1751,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     ];
     mutable members: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    require_ok(|cb|::compute_natural_loop_depths(
+    require_ok(|call_boundary|::compute_natural_loop_depths(
         5u64,
         @latch_offsets[..],
         @latch_sources[..],
@@ -1646,7 +1763,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     ));
     require_ok(depths[0u64] == 0u32 && depths[1u64] == 0u32 && depths[2u64] == 0u32 && depths[3u64] == 1u32 && depths[4u64] == 1u32);
 
-    let loop_col: |cb|::LoopCollectOutcome = |cb|::collect_call_free_natural_loop(
+    let loop_col: |call_boundary|::LoopCollectOutcome = |call_boundary|::collect_call_free_natural_loop(
         3u64,
         5u64,
         0u64,
@@ -1664,7 +1781,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     require_ok(loop_col.valid && loop_col.member_count == 2u64 && members[0u64] == 3u64 && members[1u64] == 4u64);
 
     // Multi-predecessor header B3 selects idom = B0 when intermediate paths B1, B2 are call-free.
-    let ph_ok: |cb|::PreheaderOutcome = |cb|::select_call_free_loop_preheader(
+    let ph_ok: |call_boundary|::PreheaderOutcome = |call_boundary|::select_call_free_loop_preheader(
         3u64,
         5u64,
         0u64,
@@ -1682,7 +1799,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     require_ok(ph_ok.found && ph_ok.preheader_block == 0u64);
 
     // Intermediate clobber on B2 blocks idom hoisting.
-    let ph_bad: |cb|::PreheaderOutcome = |cb|::select_call_free_loop_preheader(
+    let ph_bad: |call_boundary|::PreheaderOutcome = |call_boundary|::select_call_free_loop_preheader(
         3u64,
         5u64,
         0u64,
@@ -1700,13 +1817,13 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     require_ok(!ph_bad.found);
 
     // Disjoint loop claiming: outer candidate {3, 4} (preheader 0) claimed, inner {4} (preheader 3) skipped.
-    let cands: [|cb|::CandidateLoopSpan; 2] = [
-        |cb|::CandidateLoopSpan {
+    let cands: [|call_boundary|::CandidateLoopSpan; 2] = [
+        |call_boundary|::CandidateLoopSpan {
             preheader_block: 0u64,
             members_start: 0u64,
             members_len: 2u64
         },
-        |cb|::CandidateLoopSpan {
+        |call_boundary|::CandidateLoopSpan {
             preheader_block: 3u64,
             members_start: 1u64,
             members_len: 1u64
@@ -1718,7 +1835,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     mutable end_of_block: [bool8; 5] = [false, false, false, false, false];
     let can_ret_end: [bool8; 5] = [false, false, false, true, true];
     mutable accepted: [bool8; 2] = [false, false];
-    let acc_count: u64 = |cb|::claim_disjoint_hoisted_loops(
+    let acc_count: u64 = |call_boundary|::claim_disjoint_hoisted_loops(
         5u64,
         @cands[..],
         @pool[..],
@@ -1737,33 +1854,53 @@ public machine test_derivation_anchors_spans_work_budget_and_store_writes()
     crashes? Trap
 {
     // 1. `is_byte_copy`, `encode_definition_anchor`/`decode_definition_anchor`, `RegisterInstSpan`.
-    require_ok(|su|::is_byte_copy(|su|::SU_INST_COPY_BYTES));
-    require_ok(|su|::is_byte_copy(|su|::SU_INST_VECTOR_COPY_BYTES));
-    require_ok(|su|::is_byte_copy(|su|::SU_INST_STREAMING_COPY));
-    require_ok(!|su|::is_byte_copy(|su|::SU_INST_LOAD64));
+    require_ok(|structural_uses|::is_byte_copy(|structural_uses|::SU_INST_COPY_BYTES));
+    require_ok(|structural_uses|::is_byte_copy(|structural_uses|::SU_INST_VECTOR_COPY_BYTES));
+    require_ok(|structural_uses|::is_byte_copy(|structural_uses|::SU_INST_STREAMING_COPY));
+    require_ok(!|structural_uses|::is_byte_copy(|structural_uses|::SU_INST_LOAD64));
 
-    let a_none: |su|::AnchorEncodeOutcome = |su|::encode_definition_anchor(false, 0u64);
-    let a_ok: |su|::AnchorEncodeOutcome = |su|::encode_definition_anchor(true, 17u64);
-    let a_ovf: |su|::AnchorEncodeOutcome = |su|::encode_definition_anchor(true, 4294967295u64);
-    require_ok(a_none.status == |su|::SU_OK && !|su|::decode_definition_anchor(a_none.encoded).present);
-    require_ok(a_ok.status == |su|::SU_OK && |su|::decode_definition_anchor(a_ok.encoded).present && |su|::decode_definition_anchor(a_ok.encoded).index == 17u64);
-    require_ok(a_ovf.status == |su|::SU_ERR_IDENTITY_OVERFLOW);
+    let a_none: |structural_uses|::AnchorEncodeOutcome = |structural_uses|::encode_definition_anchor(false, 0u64);
+    let a_ok: |structural_uses|::AnchorEncodeOutcome = |structural_uses|::encode_definition_anchor(true, 17u64);
+    let a_ovf: |structural_uses|::AnchorEncodeOutcome = |structural_uses|::encode_definition_anchor(true, 4294967295u64);
+    require_ok(a_none.status == |structural_uses|::SU_OK && !|structural_uses|::decode_definition_anchor(a_none.encoded).present);
+    require_ok(a_ok.status == |structural_uses|::SU_OK && |structural_uses|::decode_definition_anchor(a_ok.encoded).present && |structural_uses|::decode_definition_anchor(a_ok.encoded).index == 17u64);
+    require_ok(a_ovf.status == |structural_uses|::SU_ERR_IDENTITY_OVERFLOW);
 
-    let sp_ok: |su|::SpanEncodeOutcome = |su|::register_inst_span_from_detail(true, 3u64, 9u64, true);
-    let sp_none: |su|::SpanEncodeOutcome = |su|::register_inst_span_from_detail(false, 0u64, 0u64, false);
-    let sp_ovf: |su|::SpanEncodeOutcome = |su|::register_inst_span_from_detail(true, 4294967295u64, 4294967295u64, false);
-    require_ok(sp_ok.status == |su|::SU_OK && |su|::register_inst_span_is_present(sp_ok.span) && sp_ok.span.start == 3u32 && sp_ok.span.end == 9u32
-        && sp_ok.span.has_interior);
-    require_ok(sp_none.status == |su|::SU_OK && !|su|::register_inst_span_is_present(sp_none.span));
-    require_ok(sp_ovf.status == |su|::SU_ERR_IDENTITY_OVERFLOW);
+    let sp_ok: |structural_uses|::SpanEncodeOutcome = |structural_uses|::register_inst_span_from_detail(true, 3u64, 9u64, true);
+    let sp_none: |structural_uses|::SpanEncodeOutcome = |structural_uses|::register_inst_span_from_detail(false, 0u64, 0u64, false);
+    let sp_ovf: |structural_uses|::SpanEncodeOutcome = |structural_uses|::register_inst_span_from_detail(true, 4294967295u64, 4294967295u64, false);
+    require_ok(sp_ok.status == |structural_uses|::SU_OK && |structural_uses|::register_inst_span_is_present(sp_ok.span) && sp_ok.span.start == 3u32
+        && sp_ok.span.end == 9u32 && sp_ok.span.has_interior);
+    require_ok(sp_none.status == |structural_uses|::SU_OK && !|structural_uses|::register_inst_span_is_present(sp_none.span));
+    require_ok(sp_ovf.status == |structural_uses|::SU_ERR_IDENTITY_OVERFLOW);
 
     // 2. `can_run_call_boundary_split` & `compute_derivation_work_steps`.
-    require_ok(|su|::can_run_call_boundary_split(|su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED, false, false, true, true, false, true, true, true));
-    require_ok(!|su|::can_run_call_boundary_split(|su|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
-    require_ok(!|su|::can_run_call_boundary_split(|su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED, true, false, true, true, false, true, true, true));
+    require_ok(|structural_uses|::can_run_call_boundary_split(
+        |structural_uses|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+    ));
+    require_ok(!|structural_uses|::can_run_call_boundary_split(|structural_uses|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
+    require_ok(!|structural_uses|::can_run_call_boundary_split(
+        |structural_uses|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED,
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+    ));
 
     // steps = 10 + 3*4 + 1*4 + 2*2 + 4*2 + 20 + 0 + 5*3 = 73; slot_scan = 2*20 = 40 -> total 113 <= 120 -> reuse_slots = true.
-    let wb_ok: |su|::WorkBudgetOutcome = |su|::compute_derivation_work_steps(
+    let wb_ok: |structural_uses|::WorkBudgetOutcome = |structural_uses|::compute_derivation_work_steps(
         10u64,
         3u64,
         1u64,
@@ -1778,9 +1915,9 @@ public machine test_derivation_anchors_spans_work_budget_and_store_writes()
         2u64,
         120u64
     );
-    require_ok(wb_ok.status == |su|::SU_OK && wb_ok.steps == 73u64 && wb_ok.reuse_slots);
+    require_ok(wb_ok.status == |structural_uses|::SU_OK && wb_ok.steps == 73u64 && wb_ok.reuse_slots);
     // Packed vector disables slot reuse even within budget.
-    let wb_packed: |su|::WorkBudgetOutcome = |su|::compute_derivation_work_steps(
+    let wb_packed: |structural_uses|::WorkBudgetOutcome = |structural_uses|::compute_derivation_work_steps(
         10u64,
         3u64,
         1u64,
@@ -1795,13 +1932,13 @@ public machine test_derivation_anchors_spans_work_budget_and_store_writes()
         2u64,
         120u64
     );
-    require_ok(wb_packed.status == |su|::SU_OK && !wb_packed.reuse_slots);
+    require_ok(wb_packed.status == |structural_uses|::SU_OK && !wb_packed.reuse_slots);
     // Tight ceiling fails with SU_ERR_WORK_BUDGET.
-    require_ok(|su|::compute_derivation_work_steps(10u64, 3u64, 1u64, 2u64, 2u64, 4u64, 20u64, false, 5u64, false, false, 2u64, 70u64).status == |su|::SU_ERR_WORK_BUDGET);
+    require_ok(|structural_uses|::compute_derivation_work_steps(10u64, 3u64, 1u64, 2u64, 2u64, 4u64, 20u64, false, 5u64, false, false, 2u64, 70u64).status == |structural_uses|::SU_ERR_WORK_BUDGET);
 
     // 3. `store_writes_victim_class` (fast 128-bit mask + >=128 fallback + missing class fail-closed).
-    let views: [|su|::ClassViewRow; 2] = [
-        |su|::ClassViewRow {
+    let views: [|structural_uses|::ClassViewRow; 2] = [
+        |structural_uses|::ClassViewRow {
             view_id: 0u32,
             allocatable: true,
             units_start: 0u64,
@@ -1809,7 +1946,7 @@ public machine test_derivation_anchors_spans_work_budget_and_store_writes()
             write_units_start: 0u64,
             write_units_len: 0u64
         },
-        |su|::ClassViewRow {
+        |structural_uses|::ClassViewRow {
             view_id: 1u32,
             allocatable: true,
             units_start: 1u64,
@@ -1825,11 +1962,61 @@ public machine test_derivation_anchors_spans_work_budget_and_store_writes()
     let clob_70: [u32; 1] = [70u32];
     let clob_200: [u32; 1] = [200u32];
     let clob_9: [u32; 1] = [9u32];
-    require_ok(!|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @empty_u[..], @empty_u[..], @empty_u[..], @empty_u[..]));
-    require_ok(!|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @clob_9[..], @empty_u[..], @empty_u[..], @empty_u[..]));
-    require_ok(|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @clob_70[..], @empty_u[..], @empty_u[..], @empty_u[..]));
-    require_ok(|su|::store_writes_victim_class(true, @cviews[..], @views[..], @upool[..], @wpool[..], @empty_u[..], @empty_u[..], @empty_u[..], @clob_200[..]));
-    require_ok(|su|::store_writes_victim_class(false, @cviews[..], @views[..], @upool[..], @wpool[..], @empty_u[..], @empty_u[..], @empty_u[..], @empty_u[..]));
+    require_ok(!|structural_uses|::store_writes_victim_class(
+        true,
+        @cviews[..],
+        @views[..],
+        @upool[..],
+        @wpool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..]
+    ));
+    require_ok(!|structural_uses|::store_writes_victim_class(
+        true,
+        @cviews[..],
+        @views[..],
+        @upool[..],
+        @wpool[..],
+        @clob_9[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..]
+    ));
+    require_ok(|structural_uses|::store_writes_victim_class(
+        true,
+        @cviews[..],
+        @views[..],
+        @upool[..],
+        @wpool[..],
+        @clob_70[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..]
+    ));
+    require_ok(|structural_uses|::store_writes_victim_class(
+        true,
+        @cviews[..],
+        @views[..],
+        @upool[..],
+        @wpool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @clob_200[..]
+    ));
+    require_ok(|structural_uses|::store_writes_victim_class(
+        false,
+        @cviews[..],
+        @views[..],
+        @upool[..],
+        @wpool[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..],
+        @empty_u[..]
+    ));
 }
 
 public machine test_structural_use_chunk_load_and_byte_copy_resolution()
@@ -1837,7 +2024,7 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
     crashes? Trap
 {
     // 1. 12-byte transfer starting at source_byte_offset = 4: Load64@4 + Load32@12.
-    let req12: |su|::StructuralUseRequest = |su|::StructuralUseRequest {
+    let req12: |structural_uses|::StructuralUseRequest = |structural_uses|::StructuralUseRequest {
         edge_id: 10u64,
         slot_id: 2u64,
         source_byte_offset: 4u32,
@@ -1846,8 +2033,8 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
         has_last_span_close: false,
         last_span_close: 0u64
     };
-    let accs_12: [|su|::EdgeChunkAccessRow; 3] = [
-        |su|::EdgeChunkAccessRow {
+    let accs_12: [|structural_uses|::EdgeChunkAccessRow; 3] = [
+        |structural_uses|::EdgeChunkAccessRow {
             edge_id: 10u64,
             slot_id: 2u64,
             role_matches: true,
@@ -1856,7 +2043,7 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
             inst_id: 101u32,
             in_block: true,
             inst_pos: 5u64,
-            inst_kind: |su|::SU_INST_LOAD64,
+            inst_kind: |structural_uses|::SU_INST_LOAD64,
             inst_byte_offset: 4u32,
             op0_is_victim: true,
             op0_is_use: true,
@@ -1867,7 +2054,7 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
             snapshot_op0_fixed: false
         },
         // Duplicate of inst 101 is deduplicated cleanly.
-        |su|::EdgeChunkAccessRow {
+        |structural_uses|::EdgeChunkAccessRow {
             edge_id: 10u64,
             slot_id: 2u64,
             role_matches: true,
@@ -1876,7 +2063,7 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
             inst_id: 101u32,
             in_block: true,
             inst_pos: 5u64,
-            inst_kind: |su|::SU_INST_LOAD64,
+            inst_kind: |structural_uses|::SU_INST_LOAD64,
             inst_byte_offset: 4u32,
             op0_is_victim: true,
             op0_is_use: true,
@@ -1886,7 +2073,7 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
             snapshot_use_inst_id: 0u32,
             snapshot_op0_fixed: false
         },
-        |su|::EdgeChunkAccessRow {
+        |structural_uses|::EdgeChunkAccessRow {
             edge_id: 10u64,
             slot_id: 2u64,
             role_matches: true,
@@ -1895,7 +2082,7 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
             inst_id: 102u32,
             in_block: true,
             inst_pos: 7u64,
-            inst_kind: |su|::SU_INST_LOAD32,
+            inst_kind: |structural_uses|::SU_INST_LOAD32,
             inst_byte_offset: 12u32,
             op0_is_victim: true,
             op0_is_use: true,
@@ -1908,31 +2095,57 @@ public machine test_structural_use_chunk_load_and_byte_copy_resolution()
     ];
     mutable loads: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable seen: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let r_ok: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @accs_12[..], @mutable loads[..], @mutable seen[..]);
-    require_ok(r_ok.status == |su|::SU_OK && r_ok.loads_len == 2u64 && loads[0u64] == 101u32 && loads[1u64] == 102u32);
+    let r_ok: |structural_uses|::StructuralUseOutcome = |structural_uses|::resolve_structural_use_chunks(
+        req12,
+        @accs_12[..],
+        @mutable loads[..],
+        @mutable seen[..]
+    );
+    require_ok(r_ok.status == |structural_uses|::SU_OK && r_ok.loads_len == 2u64 && loads[0u64] == 101u32 && loads[1u64] == 102u32);
     require_ok(r_ok.first_pos == 5u64 && !r_ok.dedicated_reload);
 
     // Span close at pos 6 (>= first_pos 5) forces dedicated_reload + end_of_block.
-    mutable req_close: |su|::StructuralUseRequest = req12;
+    mutable req_close: |structural_uses|::StructuralUseRequest = req12;
     req_close.has_last_span_close = true;
     req_close.last_span_close = 6u64;
-    let r_close: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req_close, @accs_12[..], @mutable loads[..], @mutable seen[..]);
-    require_ok(r_close.status == |su|::SU_OK && r_close.dedicated_reload && r_close.sets_end_of_block);
+    let r_close: |structural_uses|::StructuralUseOutcome = |structural_uses|::resolve_structural_use_chunks(
+        req_close,
+        @accs_12[..],
+        @mutable loads[..],
+        @mutable seen[..]
+    );
+    require_ok(r_close.status == |structural_uses|::SU_OK && r_close.dedicated_reload && r_close.sets_end_of_block);
 
     // 2. Zero-byte structural use immediately forces dedicated_reload + end_of_block.
-    mutable req0: |su|::StructuralUseRequest = req12;
+    mutable req0: |structural_uses|::StructuralUseRequest = req12;
     req0.byte_size = 0u32;
-    let first_value: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req0, @accs_12[..], @mutable loads[..], @mutable seen[..]);
-    require_ok(first_value.status == |su|::SU_OK && first_value.loads_len == 0u64 && first_value.dedicated_reload && first_value.sets_end_of_block);
+    let first_structural_use_outcome: |structural_uses|::StructuralUseOutcome = |structural_uses|::resolve_structural_use_chunks(
+        req0,
+        @accs_12[..],
+        @mutable loads[..],
+        @mutable seen[..]
+    );
+    require_ok(first_structural_use_outcome.status == |structural_uses|::SU_OK && first_structural_use_outcome.loads_len == 0u64 && first_structural_use_outcome.dedicated_reload
+        && first_structural_use_outcome.sets_end_of_block);
 
     // 3. Snapshot CopyBytes resolves full byte_size in one chunk and records snapshot_use_inst_id.
-    let copy_acc: [|su|::EdgeChunkAccessRow; 1] = [|su|::EdgeChunkAccessRow { edge_id: 10u64, slot_id: 2u64, role_matches: true, byte_offset: 4u32, byte_count: 12u32, inst_id: 200u32, in_block: true, inst_pos: 9u64, inst_kind: |su|::SU_INST_VECTOR_COPY_BYTES, inst_byte_offset: 0u32, op0_is_victim: false, op0_is_use: false, op0_fixed_view: false, snapshot_matched: true, snapshot_use_pos: 8u64, snapshot_use_inst_id: 199u32, snapshot_op0_fixed: false }];
-    let r_cp: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @copy_acc[..], @mutable loads[..], @mutable seen[..]);
-    require_ok(r_cp.status == |su|::SU_OK && r_cp.loads_len == 1u64 && loads[0u64] == 199u32 && r_cp.first_pos == 8u64 && !r_cp.dedicated_reload);
+    let copy_acc: [|structural_uses|::EdgeChunkAccessRow; 1] = [|structural_uses|::EdgeChunkAccessRow { edge_id: 10u64, slot_id: 2u64, role_matches: true, byte_offset: 4u32, byte_count: 12u32, inst_id: 200u32, in_block: true, inst_pos: 9u64, inst_kind: |structural_uses|::SU_INST_VECTOR_COPY_BYTES, inst_byte_offset: 0u32, op0_is_victim: false, op0_is_use: false, op0_fixed_view: false, snapshot_matched: true, snapshot_use_pos: 8u64, snapshot_use_inst_id: 199u32, snapshot_op0_fixed: false }];
+    let r_cp: |structural_uses|::StructuralUseOutcome = |structural_uses|::resolve_structural_use_chunks(
+        req12,
+        @copy_acc[..],
+        @mutable loads[..],
+        @mutable seen[..]
+    );
+    require_ok(r_cp.status == |structural_uses|::SU_OK && r_cp.loads_len == 1u64 && loads[0u64] == 199u32 && r_cp.first_pos == 8u64 && !r_cp.dedicated_reload);
 
     // 4. Truncated transfer (missing second chunk) fails closed.
-    let r_trunc: |su|::StructuralUseOutcome = |su|::resolve_structural_use_chunks(req12, @accs_12[0u64..1u64], @mutable loads[..], @mutable seen[..]);
-    require_ok(r_trunc.status == |su|::SU_ERR_UNSUPPORTED_USE);
+    let r_trunc: |structural_uses|::StructuralUseOutcome = |structural_uses|::resolve_structural_use_chunks(
+        req12,
+        @accs_12[0u64..1u64],
+        @mutable loads[..],
+        @mutable seen[..]
+    );
+    require_ok(r_trunc.status == |structural_uses|::SU_ERR_UNSUPPORTED_USE);
 }
 
 public machine test_victim_uses_foreign_transport_lineage_and_case_payloads()
@@ -1940,8 +2153,8 @@ public machine test_victim_uses_foreign_transport_lineage_and_case_payloads()
     crashes? Trap
 {
     // 1. Foreign-call return transport exclusion.
-    let calls: [|vu|::ForeignCallReturnRow; 2] = [
-        |vu|::ForeignCallReturnRow {
+    let calls: [|victim_uses|::ForeignCallReturnRow; 2] = [
+        |victim_uses|::ForeignCallReturnRow {
             call_inst_id: 50u32,
             has_structural_home: true,
             structural_home_id: 900u64,
@@ -1951,7 +2164,7 @@ public machine test_victim_uses_foreign_transport_lineage_and_case_payloads()
             transport_resolved: true,
             inst_in_pre_norm_window: false
         },
-        |vu|::ForeignCallReturnRow {
+        |victim_uses|::ForeignCallReturnRow {
             call_inst_id: 60u32,
             has_structural_home: false,
             structural_home_id: 0u64,
@@ -1962,16 +2175,16 @@ public machine test_victim_uses_foreign_transport_lineage_and_case_payloads()
             inst_in_pre_norm_window: true
         }
     ];
-    require_ok(|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_ABI_TRANSPORT, 51u32, 0u64, 900u64, @calls[..]));
-    require_ok(!|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_ABI_TRANSPORT, 51u32, 0u64, 901u64, @calls[..]));
-    require_ok(|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_INSTRUCTION_RESULT, 61u32, 777u64, 0u64, @calls[..]));
+    require_ok(|victim_uses|::is_foreign_call_return_transport(|victim_uses|::ORIGIN_ABI_TRANSPORT, 51u32, 0u64, 900u64, @calls[..]));
+    require_ok(!|victim_uses|::is_foreign_call_return_transport(|victim_uses|::ORIGIN_ABI_TRANSPORT, 51u32, 0u64, 901u64, @calls[..]));
+    require_ok(|victim_uses|::is_foreign_call_return_transport(|victim_uses|::ORIGIN_INSTRUCTION_RESULT, 61u32, 777u64, 0u64, @calls[..]));
     // Normalized result outside pre-normalization window remains spillable.
-    let calls_post_norm: [|vu|::ForeignCallReturnRow; 1] = [|vu|::ForeignCallReturnRow { call_inst_id: 60u32, has_structural_home: false, structural_home_id: 0u64, has_scalar_home: true, scalar_source_value: 777u64, block_resolved: true, transport_resolved: true, inst_in_pre_norm_window: false }];
-    require_ok(!|vu|::is_foreign_call_return_transport(|vu|::ORIGIN_INSTRUCTION_RESULT, 65u32, 777u64, 0u64, @calls_post_norm[..]));
+    let calls_post_norm: [|victim_uses|::ForeignCallReturnRow; 1] = [|victim_uses|::ForeignCallReturnRow { call_inst_id: 60u32, has_structural_home: false, structural_home_id: 0u64, has_scalar_home: true, scalar_source_value: 777u64, block_resolved: true, transport_resolved: true, inst_in_pre_norm_window: false }];
+    require_ok(!|victim_uses|::is_foreign_call_return_transport(|victim_uses|::ORIGIN_INSTRUCTION_RESULT, 65u32, 777u64, 0u64, @calls_post_norm[..]));
 
     // 2. Victim lineage + spill width + scratch/private-slot checks.
-    let inp_ok: |vu|::VictimAdmissionInput = |vu|::VictimAdmissionInput {
-        origin_kind: |vu|::ORIGIN_INSTRUCTION_SCRATCH,
+    let inp_ok: |victim_uses|::VictimAdmissionInput = |victim_uses|::VictimAdmissionInput {
+        origin_kind: |victim_uses|::ORIGIN_INSTRUCTION_SCRATCH,
         origin_inst_id: 12u32,
         origin_inst_block_found: true,
         origin_inst_block: 2u64,
@@ -1985,38 +2198,43 @@ public machine test_victim_uses_foreign_transport_lineage_and_case_payloads()
         entry_block_found: true,
         entry_boundary: false,
         has_entry_fixed_view: false,
-        def_site_kind: |vu|::DEF_SITE_NONE,
+        def_site_kind: |victim_uses|::DEF_SITE_NONE,
         def_site_matches_block_and_pos: false,
         def_site_matches_func_pos: false,
         struct_param_matches_contract: false,
-        scalar_kind: |vu|::SCALAR_KIND_FLOAT64,
+        scalar_kind: |victim_uses|::SCALAR_KIND_FLOAT64,
         integer_bits: 0u16,
         class_fits_word: false,
         scalar_float_scratch_def: true,
         private_slot_already_exists: false,
         is_foreign_return_transport: false
     };
-    let adm: |vu|::VictimAdmissionOutcome = |vu|::admit_victim_lineage_and_width(inp_ok);
-    require_ok(adm.status == |vu|::VU_OK && adm.lineage_kind == |vu|::LINEAGE_SCRATCH && adm.width == |vu|::WIDTH_WORD && adm.has_definition_inst
-        && adm.definition_inst_id == 12u32);
+    let adm: |victim_uses|::VictimAdmissionOutcome = |victim_uses|::admit_victim_lineage_and_width(inp_ok);
+    require_ok(adm.status == |victim_uses|::VU_OK && adm.lineage_kind == |victim_uses|::LINEAGE_SCRATCH && adm.width == |victim_uses|::WIDTH_WORD
+        && adm.has_definition_inst && adm.definition_inst_id == 12u32);
 
     // Float scratch without class_fits_word or scalar_float_scratch_def rejected.
-    mutable inp_bad_scratch: |vu|::VictimAdmissionInput = inp_ok;
+    mutable inp_bad_scratch: |victim_uses|::VictimAdmissionInput = inp_ok;
     inp_bad_scratch.scalar_float_scratch_def = false;
-    require_ok(|vu|::admit_victim_lineage_and_width(inp_bad_scratch).status == |vu|::VU_ERR_UNSUPPORTED_VALUE);
+    require_ok(|victim_uses|::admit_victim_lineage_and_width(inp_bad_scratch).status == |victim_uses|::VU_ERR_UNSUPPORTED_VALUE);
 
     // Already-spilled private slot rejected with VU_ERR_UNSUPPORTED_USE.
-    mutable inp_dup_slot: |vu|::VictimAdmissionInput = inp_ok;
+    mutable inp_dup_slot: |victim_uses|::VictimAdmissionInput = inp_ok;
     inp_dup_slot.private_slot_already_exists = true;
-    require_ok(|vu|::admit_victim_lineage_and_width(inp_dup_slot).status == |vu|::VU_ERR_UNSUPPORTED_USE);
+    require_ok(|victim_uses|::admit_victim_lineage_and_width(inp_dup_slot).status == |victim_uses|::VU_ERR_UNSUPPORTED_USE);
 
     // 3. Case payload sign extension and load width checks.
-    require_ok(|vu|::case_payload_sign_extension(|vu|::SCALAR_KIND_SIGNED_INT, 8u16) == |vu|::SIGN_EXT_I8);
-    require_ok(|vu|::case_payload_sign_extension(|vu|::SCALAR_KIND_SIGNED_INT, 32u16) == |vu|::SIGN_EXT_I32);
-    require_ok(|vu|::case_payload_sign_extension(|vu|::SCALAR_KIND_UNSIGNED_INT, 16u16) == |vu|::SIGN_EXT_NONE);
-    let lw4: |vu|::CasePayloadLoadOutcome = |vu|::case_payload_load_width(|vu|::SCALAR_KIND_FLOAT32, 0u16, |vu|::INST_LOAD32, 12u32);
-    require_ok(lw4.valid && lw4.expected_bytes == 4u32 && lw4.byte_offset == 12u32);
-    require_ok(!|vu|::case_payload_load_width(|vu|::SCALAR_KIND_FLOAT32, 0u16, |vu|::INST_LOAD64, 12u32).valid);
+    require_ok(|victim_uses|::case_payload_sign_extension(|victim_uses|::SCALAR_KIND_SIGNED_INT, 8u16) == |victim_uses|::SIGN_EXT_I8);
+    require_ok(|victim_uses|::case_payload_sign_extension(|victim_uses|::SCALAR_KIND_SIGNED_INT, 32u16) == |victim_uses|::SIGN_EXT_I32);
+    require_ok(|victim_uses|::case_payload_sign_extension(|victim_uses|::SCALAR_KIND_UNSIGNED_INT, 16u16) == |victim_uses|::SIGN_EXT_NONE);
+    let case_payload_load_outcome_4: |victim_uses|::CasePayloadLoadOutcome = |victim_uses|::case_payload_load_width(
+        |victim_uses|::SCALAR_KIND_FLOAT32,
+        0u16,
+        |victim_uses|::INST_LOAD32,
+        12u32
+    );
+    require_ok(case_payload_load_outcome_4.valid && case_payload_load_outcome_4.expected_bytes == 4u32 && case_payload_load_outcome_4.byte_offset == 12u32);
+    require_ok(!|victim_uses|::case_payload_load_width(|victim_uses|::SCALAR_KIND_FLOAT32, 0u16, |victim_uses|::INST_LOAD64, 12u32).valid);
 }
 
 public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
@@ -2024,11 +2242,11 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
     crashes? Trap
 {
     // 1. 2-step pure self-copy chain: v_snap(11) = Copy(victim 10) at pos 2; arg(12) = Copy(11) at pos 4.
-    let step0: |vu|::SelfCopyStepRow = |vu|::SelfCopyStepRow {
+    let step0: |victim_uses|::SelfCopyStepRow = |victim_uses|::SelfCopyStepRow {
         found_in_block: true,
         def_pos: 4u64,
         inst_id: 204u32,
-        inst_kind: |vu|::INST_COPY_I64,
+        inst_kind: |victim_uses|::INST_COPY_I64,
         clean_effects_and_prov: true,
         no_mem_or_call: true,
         exact_two_ops_pure_copy: true,
@@ -2038,11 +2256,11 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
         extra_use_in_block_or_succ: false,
         other_live_origin_anchored: false
     };
-    let step1: |vu|::SelfCopyStepRow = |vu|::SelfCopyStepRow {
+    let step1: |victim_uses|::SelfCopyStepRow = |victim_uses|::SelfCopyStepRow {
         found_in_block: true,
         def_pos: 2u64,
         inst_id: 202u32,
-        inst_kind: |vu|::INST_COPY_I64,
+        inst_kind: |victim_uses|::INST_COPY_I64,
         clean_effects_and_prov: true,
         no_mem_or_call: true,
         exact_two_ops_pure_copy: true,
@@ -2052,13 +2270,14 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
         extra_use_in_block_or_succ: false,
         other_live_origin_anchored: false
     };
-    let ch2: |vu|::SelfCopyChainOutcome = |vu|::verify_pure_self_copy_chain(12u32, 10u32, step0, step1);
-    require_ok(ch2.ok && ch2.elided_count == 2u8 && ch2.elided0 == 204u32 && ch2.elided1 == 202u32);
+    let pure_self_copy_chain_verify_result_2: |victim_uses|::SelfCopyChainOutcome = |victim_uses|::verify_pure_self_copy_chain(12u32, 10u32, step0, step1);
+    require_ok(pure_self_copy_chain_verify_result_2.ok && pure_self_copy_chain_verify_result_2.elided_count == 2u8 && pure_self_copy_chain_verify_result_2.elided0 == 204u32
+        && pure_self_copy_chain_verify_result_2.elided1 == 202u32);
 
     // Out-of-order step1 (def_pos >= step0.def_pos) fails closed.
-    mutable step1_bad: |vu|::SelfCopyStepRow = step1;
+    mutable step1_bad: |victim_uses|::SelfCopyStepRow = step1;
     step1_bad.def_pos = 5u64;
-    require_ok(!|vu|::verify_pure_self_copy_chain(12u32, 10u32, step0, step1_bad).ok);
+    require_ok(!|victim_uses|::verify_pure_self_copy_chain(12u32, 10u32, step0, step1_bad).ok);
 
     // 2. Multi-step `unwrap_local_spill_reload`:
     //   pos 0: Store64(slot 1, reg 5)
@@ -2068,10 +2287,10 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
     //   pos 4: Store64(slot 3, reg 21)
     //   pos 5: Load64Frame(slot 3) -> reg 22
     // Unwrapping reg 22 -> 21 -> 5!
-    let insts: [|vu|::SpillUnwrapInstRow; 6] = [
-        |vu|::SpillUnwrapInstRow {
+    let instructions: [|victim_uses|::SpillUnwrapInstRow; 6] = [
+        |victim_uses|::SpillUnwrapInstRow {
             inst_id: 1u32,
-            kind: |vu|::INST_STORE64,
+            kind: |victim_uses|::INST_STORE64,
             constraint_and_effects_ok: true,
             no_edges_or_mem_access: true,
             is_local_spill_slot: true,
@@ -2086,9 +2305,9 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
             op1_reg: 0u32,
             operand_count: 1u8
         },
-        |vu|::SpillUnwrapInstRow {
+        |victim_uses|::SpillUnwrapInstRow {
             inst_id: 2u32,
-            kind: |vu|::INST_STORE64,
+            kind: |victim_uses|::INST_STORE64,
             constraint_and_effects_ok: true,
             no_edges_or_mem_access: true,
             is_local_spill_slot: true,
@@ -2103,9 +2322,9 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
             op1_reg: 0u32,
             operand_count: 1u8
         },
-        |vu|::SpillUnwrapInstRow {
+        |victim_uses|::SpillUnwrapInstRow {
             inst_id: 3u32,
-            kind: |vu|::INST_FRAME_ADDRESS,
+            kind: |victim_uses|::INST_FRAME_ADDRESS,
             constraint_and_effects_ok: true,
             no_edges_or_mem_access: true,
             is_local_spill_slot: true,
@@ -2120,9 +2339,9 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
             op1_reg: 0u32,
             operand_count: 1u8
         },
-        |vu|::SpillUnwrapInstRow {
+        |victim_uses|::SpillUnwrapInstRow {
             inst_id: 4u32,
-            kind: |vu|::INST_LOAD64,
+            kind: |victim_uses|::INST_LOAD64,
             constraint_and_effects_ok: true,
             no_edges_or_mem_access: true,
             is_local_spill_slot: false,
@@ -2137,9 +2356,9 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
             op1_reg: 21u32,
             operand_count: 2u8
         },
-        |vu|::SpillUnwrapInstRow {
+        |victim_uses|::SpillUnwrapInstRow {
             inst_id: 5u32,
-            kind: |vu|::INST_STORE64,
+            kind: |victim_uses|::INST_STORE64,
             constraint_and_effects_ok: true,
             no_edges_or_mem_access: true,
             is_local_spill_slot: true,
@@ -2154,9 +2373,9 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
             op1_reg: 0u32,
             operand_count: 1u8
         },
-        |vu|::SpillUnwrapInstRow {
+        |victim_uses|::SpillUnwrapInstRow {
             inst_id: 6u32,
-            kind: |vu|::INST_LOAD64_FRAME,
+            kind: |victim_uses|::INST_LOAD64_FRAME,
             constraint_and_effects_ok: true,
             no_edges_or_mem_access: true,
             is_local_spill_slot: true,
@@ -2172,12 +2391,12 @@ public machine test_victim_uses_self_copy_chain_and_spill_reload_unwrap()
             operand_count: 1u8
         }
     ];
-    require_ok(|vu|::unwrap_local_spill_reload(@insts[..], 22u32) == 5u32);
+    require_ok(|victim_uses|::unwrap_local_spill_reload(@instructions[..], 22u32) == 5u32);
 
     // Intervening unknown/effectful instruction blocks unwrapping past pos 1 -> stops at 21!
-    mutable blocked: [|vu|::SpillUnwrapInstRow; 6] = insts;
-    blocked[1u64].kind = |vu|::INST_OTHER;
-    require_ok(|vu|::unwrap_local_spill_reload(@blocked[..], 22u32) == 21u32);
+    mutable blocked: [|victim_uses|::SpillUnwrapInstRow; 6] = instructions;
+    blocked[1u64].kind = |victim_uses|::INST_OTHER;
+    require_ok(|victim_uses|::unwrap_local_spill_reload(@blocked[..], 22u32) == 21u32);
 }
 
 public machine test_wired_all_runtime_spill_uses_entrypoints()
@@ -2185,53 +2404,102 @@ public machine test_wired_all_runtime_spill_uses_entrypoints()
     crashes? Trap
 {
     // 1. call_boundary: heavy clobber and spill-slot reload detection positive/negative twins.
-    require_ok(|u|::rsu_is_call_or_heavy_clobber(true, false, 0u64));
-    require_ok(|u|::rsu_is_call_or_heavy_clobber(false, false, 4u64));
-    require_ok(!|u|::rsu_is_call_or_heavy_clobber(false, false, 3u64));
-    require_ok(|u|::rsu_is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, true));
-    require_ok(!|u|::rsu_is_spill_slot_reload_def(|cb|::CB_ORIGIN_INST_RESULT, |cb|::CB_INST_LOAD64_FRAME, false));
+    require_ok(|runtime_spill_uses|::rsu_is_call_or_heavy_clobber(true, false, 0u64));
+    require_ok(|runtime_spill_uses|::rsu_is_call_or_heavy_clobber(false, false, 4u64));
+    require_ok(!|runtime_spill_uses|::rsu_is_call_or_heavy_clobber(false, false, 3u64));
+    require_ok(|runtime_spill_uses|::rsu_is_spill_slot_reload_def(|call_boundary|::CB_ORIGIN_INST_RESULT, |call_boundary|::CB_INST_LOAD64_FRAME, true));
+    require_ok(!|runtime_spill_uses|::rsu_is_spill_slot_reload_def(|call_boundary|::CB_ORIGIN_INST_RESULT, |call_boundary|::CB_INST_LOAD64_FRAME, false));
 
     // 2. dominance: self-dominance on reachable block; out-of-range block fails closed.
     let dom_enter: [u32; 1] = [1u32];
     let dom_exit: [u32; 1] = [2u32];
-    require_ok(|u|::rsu_dominance_is_reachable_from(1u64, @dom_enter[..], 0u64));
-    require_ok(!|u|::rsu_dominance_is_reachable_from(1u64, @dom_enter[..], 1u64));
-    require_ok(|u|::rsu_dominance_dominates_from(1u64, @dom_enter[..], @dom_exit[..], 0u64, 0u64));
-    require_ok(!|u|::rsu_dominance_dominates_from(1u64, @dom_enter[..], @dom_exit[..], 0u64, 1u64));
+    require_ok(|runtime_spill_uses|::rsu_dominance_is_reachable_from(1u64, @dom_enter[..], 0u64));
+    require_ok(!|runtime_spill_uses|::rsu_dominance_is_reachable_from(1u64, @dom_enter[..], 1u64));
+    require_ok(|runtime_spill_uses|::rsu_dominance_dominates_from(1u64, @dom_enter[..], @dom_exit[..], 0u64, 0u64));
+    require_ok(!|runtime_spill_uses|::rsu_dominance_dominates_from(1u64, @dom_enter[..], @dom_exit[..], 0u64, 1u64));
 
     // 3. runtime_spill_uses: post-def retention retains fixed first use and skips unretainable use.
-    let no_unpinned: [|u|::RetainableUseRow; 0] = [];
+    let no_unpinned: [|runtime_spill_uses|::RetainableUseRow; 0] = [];
     let no_u64: [u64; 0] = [];
-    let ret_ok: |u|::PostDefRetainResult = |u|::plan_post_def_retention(0u64, true, 1u64, true, false, @no_unpinned[..], @no_u64[..], @no_u64[..], 3u64);
+    let ret_ok: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
+        0u64,
+        true,
+        1u64,
+        true,
+        false,
+        @no_unpinned[..],
+        @no_u64[..],
+        @no_u64[..],
+        3u64
+    );
     require_ok(ret_ok.retained_inst_count == 1u64 && ret_ok.remaining_reloaded == 2u64);
-    let ret_no: |u|::PostDefRetainResult = |u|::plan_post_def_retention(0u64, false, 1u64, true, false, @no_unpinned[..], @no_u64[..], @no_u64[..], 3u64);
+    let ret_no: |runtime_spill_uses|::PostDefRetainResult = |runtime_spill_uses|::plan_post_def_retention(
+        0u64,
+        false,
+        1u64,
+        true,
+        false,
+        @no_unpinned[..],
+        @no_u64[..],
+        @no_u64[..],
+        3u64
+    );
     require_ok(ret_no.retained_inst_count == 0u64 && ret_no.remaining_reloaded == 3u64);
 
     // 4. snapshot_and_case_payload: out-of-range copy_index fails closed with unsupported use.
-    let no_insts: [|scp|::SpillBlockInst; 0] = [];
-    let no_ops: [|scp|::SpillInstOperand; 0] = [];
+    let no_instructions: [|snapshot_and_case_payload|::SpillBlockInst; 0] = [];
+    let no_operands: [|snapshot_and_case_payload|::SpillInstOperand; 0] = [];
     mutable steps: u64 = 0u64;
-    let snap_bad: |scp|::SnapshotSourceUseResult = |u|::rsu_snapshot_copy_source_use(@no_insts[..], @no_ops[..], 0u64, 1u32, 0u32, 8u32, @mutable steps, 16u64);
-    require_ok(snap_bad.status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+    let snap_bad: |snapshot_and_case_payload|::SnapshotSourceUseResult = |runtime_spill_uses|::rsu_snapshot_copy_source_use(
+        @no_instructions[..],
+        @no_operands[..],
+        0u64,
+        1u32,
+        0u32,
+        8u32,
+        @mutable steps,
+        16u64
+    );
+    require_ok(snap_bad.status == |snapshot_and_case_payload|::SNAP_STATUS_UNSUPPORTED_USE);
 
     // 5. structural_uses: call-boundary split admission positive and negative twins.
-    require_ok(|u|::rsu_can_run_call_boundary_split(|su|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED, false, false, true, true, false, true, true, true));
-    require_ok(!|u|::rsu_can_run_call_boundary_split(|su|::SU_SPAN_POLICY_PER_USE, false, false, true, true, false, true, true, true));
+    require_ok(|runtime_spill_uses|::rsu_can_run_call_boundary_split(
+        |structural_uses|::SU_SPAN_POLICY_UNIT_WRITE_BOUNDED,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+    ));
+    require_ok(!|runtime_spill_uses|::rsu_can_run_call_boundary_split(
+        |structural_uses|::SU_SPAN_POLICY_PER_USE,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true
+    ));
 
     // 6. unit_effects_and_constraints: direct frame vs indirect load spill slot descriptors.
-    let desc_direct: |uec|::SpillSlotDescriptor = |u|::rsu_spill_slot_descriptor(|uec|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME);
-    let desc_indirect: |uec|::SpillSlotDescriptor = |u|::rsu_spill_slot_descriptor(|uec|::SPILL_TRANSFER_GPR_WORD_INDIRECT_LOAD);
-    require_ok(desc_direct.byte_size == 8u32 && desc_direct.direct_frame_load && desc_direct.direct_frame_store);
-    require_ok(desc_indirect.byte_size == 8u32 && !desc_indirect.direct_frame_load && desc_indirect.direct_frame_store);
+    let descriptor_direct: |unit_effects_and_constraints|::SpillSlotDescriptor = |runtime_spill_uses|::rsu_spill_slot_descriptor(|unit_effects_and_constraints|::SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME);
+    let descriptor_indirect: |unit_effects_and_constraints|::SpillSlotDescriptor = |runtime_spill_uses|::rsu_spill_slot_descriptor(|unit_effects_and_constraints|::SPILL_TRANSFER_GPR_WORD_INDIRECT_LOAD);
+    require_ok(descriptor_direct.byte_size == 8u32 && descriptor_direct.direct_frame_load && descriptor_direct.direct_frame_store);
+    require_ok(descriptor_indirect.byte_size == 8u32 && !descriptor_indirect.direct_frame_load && descriptor_indirect.direct_frame_store);
 
     // 7. victim_uses: scalar spill width mapping positive and fail-closed negative twins.
-    require_ok(|u|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 64u16) == |vu|::WIDTH_WORD);
-    require_ok(|u|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 128u16) == |vu|::WIDTH_PACKED128);
-    require_ok(|u|::rsu_spill_width_for_scalar_type(|vu|::SCALAR_KIND_UNSIGNED_INT, 0u16) == |vu|::WIDTH_INVALID);
+    require_ok(|runtime_spill_uses|::rsu_spill_width_for_scalar_type(|victim_uses|::SCALAR_KIND_UNSIGNED_INT, 64u16) == |victim_uses|::WIDTH_WORD);
+    require_ok(|runtime_spill_uses|::rsu_spill_width_for_scalar_type(|victim_uses|::SCALAR_KIND_UNSIGNED_INT, 128u16) == |victim_uses|::WIDTH_PACKED128);
+    require_ok(|runtime_spill_uses|::rsu_spill_width_for_scalar_type(|victim_uses|::SCALAR_KIND_UNSIGNED_INT, 0u16) == |victim_uses|::WIDTH_INVALID);
 }
 
 machine fill_72_dom_chain_with_diamond(
-    blocks: @mutable [|dom|::DomBlockSuccs],
+    blocks: @mutable [|dominance|::DomBlockSuccs],
     index: u64
 )
     requires
@@ -2242,14 +2510,14 @@ machine fill_72_dom_chain_with_diamond(
         false -> {},
         true -> {
             blocks[index] = match index == 35u64 {
-                true -> |dom|::DomBlockSuccs { succ_count: 2u8, succ0: 36u32, succ1: 37u32 },
+                true -> |dominance|::DomBlockSuccs { succ_count: 2u8, succ0: 36u32, succ1: 37u32 },
                 false ->
                     match index == 36u64 || index == 37u64 {
-                        true -> |dom|::DomBlockSuccs { succ_count: 1u8, succ0: 38u32, succ1: 0u32 },
+                        true -> |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: 38u32, succ1: 0u32 },
                         false ->
                             match index + 1u64 < 72u64 {
-                                true -> |dom|::DomBlockSuccs { succ_count: 1u8, succ0: (index + 1u64) as u32, succ1: 0u32 },
-                                false -> |dom|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
+                                true -> |dominance|::DomBlockSuccs { succ_count: 1u8, succ0: (index + 1u64) as u32, succ1: 0u32 },
+                                false -> |dominance|::DomBlockSuccs { succ_count: 0u8, succ0: 0u32, succ1: 0u32 }
                             }
                     }
             };
@@ -2263,9 +2531,9 @@ public machine test_block_dominance_with_scratch_beyond_64()
     crashes? Trap
 {
     // 72-block CFG (exceeding old 64-block DOM_MAX_BLOCKS cap) with a diamond 35 -> {36, 37} -> 38 -> ... -> 71.
-    mutable blocks: [|dom|::DomBlockSuccs; 72];
+    mutable blocks: [|dominance|::DomBlockSuccs; 72];
     fill_72_dom_chain_with_diamond(@mutable blocks[..], 0u64);
-    mutable header: |dom|::BlockDominanceHeader;
+    mutable header: |dominance|::BlockDominanceHeader;
     mutable enter: [u32; 72];
     mutable exit: [u32; 72];
     mutable rank: [u32; 72];
@@ -2278,7 +2546,7 @@ public machine test_block_dominance_with_scratch_beyond_64()
     mutable first_child: [u32; 72];
     mutable next_sibling: [u32; 72];
 
-    let st: u8 = |dom|::build_block_dominance_with_scratch(
+    let status: u8 = |dominance|::build_block_dominance_with_scratch(
         9u64,
         0u64,
         72u64,
@@ -2296,22 +2564,22 @@ public machine test_block_dominance_with_scratch_beyond_64()
         @mutable first_child[..],
         @mutable next_sibling[..]
     );
-    require_ok(st == |dom|::DOM_STATUS_OK && header.function_index == 9u64 && header.block_count == 72u64);
-    require_ok(|dom|::dominance_is_reachable_from(72u64, @enter[..], 0u64));
-    require_ok(|dom|::dominance_is_reachable_from(72u64, @enter[..], 71u64));
-    require_ok(|dom|::dominance_dominates_from(72u64, @enter[..], @exit[..], 0u64, 71u64));
-    require_ok(|dom|::dominance_dominates_from(72u64, @enter[..], @exit[..], 35u64, 38u64));
-    require_ok(!|dom|::dominance_dominates_from(72u64, @enter[..], @exit[..], 36u64, 38u64));
+    require_ok(status == |dominance|::DOM_STATUS_OK && header.function_index == 9u64 && header.block_count == 72u64);
+    require_ok(|dominance|::dominance_is_reachable_from(72u64, @enter[..], 0u64));
+    require_ok(|dominance|::dominance_is_reachable_from(72u64, @enter[..], 71u64));
+    require_ok(|dominance|::dominance_dominates_from(72u64, @enter[..], @exit[..], 0u64, 71u64));
+    require_ok(|dominance|::dominance_dominates_from(72u64, @enter[..], @exit[..], 35u64, 38u64));
+    require_ok(!|dominance|::dominance_dominates_from(72u64, @enter[..], @exit[..], 36u64, 38u64));
 
     let uses_ok: [u64; 4] = [36u64, 37u64, 38u64, 71u64];
-    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 72u64, 35u64, @uses_ok[..]) == |dom|::DOM_STATUS_OK);
+    require_ok(|dominance|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 72u64, 35u64, @uses_ok[..]) == |dominance|::DOM_STATUS_OK);
     // Negative twin: branch block 36 does not dominate merge block 38.
     let uses_bad: [u64; 1] = [38u64];
-    require_ok(|dom|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 72u64, 36u64, @uses_bad[..]) == |dom|::DOM_STATUS_UNSUPPORTED_USE);
+    require_ok(|dominance|::require_dominated_uses_from(header, @enter[..], @exit[..], 9u64, 72u64, 36u64, @uses_bad[..]) == |dominance|::DOM_STATUS_UNSUPPORTED_USE);
 
     // Negative twin: undersized pred_offsets slice fails closed with DOM_STATUS_SOURCE_MISMATCH.
     mutable tiny_offsets: [u32; 72];
-    let st_bad: u8 = |dom|::build_block_dominance_with_scratch(
+    let st_bad: u8 = |dominance|::build_block_dominance_with_scratch(
         9u64,
         0u64,
         72u64,
@@ -2329,5 +2597,5 @@ public machine test_block_dominance_with_scratch_beyond_64()
         @mutable first_child[..],
         @mutable next_sibling[..]
     );
-    require_ok(st_bad == |dom|::DOM_STATUS_SOURCE_MISMATCH && header.block_count == 0u64);
+    require_ok(st_bad == |dominance|::DOM_STATUS_SOURCE_MISMATCH && header.block_count == 0u64);
 }

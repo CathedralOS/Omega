@@ -13,19 +13,19 @@
 // - `memory/`                 — memory custody, extents, materialization, primitives, providers, references, and storage access
 // - `numeric-imports/`        — numeric host import bindings
 
-use boundaries.omg as bnd;
+use boundaries.omg;
 use callable_dispatch.omg as dispatch;
-use engine.omg as eng;
-use record_requests.omg as req;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use engine.omg;
+use record_requests.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_declaration_encoding}/declarations/places.omg;
 
 public machine find_boundary_row(
     boundaries: @[|access_calling|::BoundaryMachineRow],
     boundary_id: u64
-) -> |bnd|::BoundaryLookup {
-    |bnd|::find_boundary_row(boundaries, boundary_id)
+) -> |boundaries|::BoundaryLookup {
+    |boundaries|::find_boundary_row(boundaries, boundary_id)
 }
 
 public machine callable_scalar_payload(
@@ -38,15 +38,16 @@ public machine callable_scalar_payload(
 
 public machine verify_trusted_manifest(
     artifact: @[u8],
-    summary: @|mi|::ModuleSummary,
+    summary: @|module_inspection|::ModuleSummary,
     hex: @[u8]
 ) -> bool8
-    requires hex.length == 64u64 {
-    |eng|::verify_trusted_manifest(artifact, summary, hex)
+    requires hex.length == 64u64
+{
+    |engine|::verify_trusted_manifest(artifact, summary, hex)
 }
 
 public machine record_request_is_unsigned_word(
     ty: |places|::ScalarTypeWire
 ) -> bool8 {
-    |req|::is_unsigned_word(ty)
+    |record_requests|::is_unsigned_word(ty)
 }

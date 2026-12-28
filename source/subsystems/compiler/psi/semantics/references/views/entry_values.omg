@@ -154,20 +154,20 @@ public machine selected_callable_machine(
     descriptor_id: u32,
     expected_contract_id: u32,
     known_contracts: @[u32],
-    known_contracts_len: u64,
+    known_contracts_length: u64,
     descriptors: @[CallableDescriptorRow],
-    descriptors_len: u64
+    descriptors_length: u64
 ) -> SelectedMachineResult
-    requires known_contracts_len <= known_contracts.length
-    requires descriptors_len <= descriptors.length
+    requires known_contracts_length <= known_contracts.length
+    requires descriptors_length <= descriptors.length
 {
     let outcome: SelectedMachineResult = match !is_callable || held_contract_id != expected_contract_id {
         true -> SelectedMachineResult { found: false, machine_id: 0u32 },
         false -> {
-            match !slice_contains_u32_step(known_contracts, 0u64, known_contracts_len, expected_contract_id) {
+            match !slice_contains_u32_step(known_contracts, 0u64, known_contracts_length, expected_contract_id) {
                 true -> SelectedMachineResult { found: false, machine_id: 0u32 },
                 false -> {
-                    let position: u64 = find_descriptor_step(descriptors, 0u64, descriptors_len, descriptor_id);
+                    let position: u64 = find_descriptor_step(descriptors, 0u64, descriptors_length, descriptor_id);
                     match position < descriptors.length {
                         false -> SelectedMachineResult { found: false, machine_id: 0u32 },
                         true -> {
@@ -218,11 +218,11 @@ machine sift_down_qual(
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - remaining_after_left;
+            let best_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                     match quals[left_child] < quals[right_child] {
                         true -> right_child,
                         false -> left_child
@@ -303,22 +303,22 @@ machine sort_quals_heapsort(
 
 machine copy_quals_into(
     target: @mutable [u32],
-    base_len: u64,
+    base_length: u64,
     source: @[u32],
     index: u64,
-    source_len: u64
+    source_length: u64
 )
-    requires source_len <= source.length
-    requires base_len <= target.length
-    requires source_len <= target.length - base_len
-    requires index <= source_len
-    terminates by source_len - index
+    requires source_length <= source.length
+    requires base_length <= target.length
+    requires source_length <= target.length - base_length
+    requires index <= source_length
+    terminates by source_length - index
 {
-    match index == source_len {
+    match index == source_length {
         true -> {},
         false -> {
-            target [base_len + index] = source[index];
-            copy_quals_into(target, base_len, source, index + 1u64, source_len)
+            target [base_length + index] = source[index];
+            copy_quals_into(target, base_length, source, index + 1u64, source_length)
         }
     };
 }
@@ -326,22 +326,22 @@ machine copy_quals_into(
 machine dedup_sorted_quals(
     quals: @mutable [u32],
     count: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires count <= quals.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    requires count <= quals.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_idx
+    terminates by count - read_index
 {
-    let outcome: u64 = match read_idx >= count {
-        true -> write_idx,
+    let outcome: u64 = match read_index >= count {
+        true -> write_index,
         false -> {
-            let candidate: u32 = quals[read_idx];
-            match candidate == quals[write_idx - 1u64] {
-                true -> dedup_sorted_quals(quals, count, read_idx + 1u64, write_idx),
+            let candidate: u32 = quals[read_index];
+            match candidate == quals[write_index - 1u64] {
+                true -> dedup_sorted_quals(quals, count, read_index + 1u64, write_index),
                 false -> {
-                    quals[write_idx] = candidate;
-                    dedup_sorted_quals(quals, count, read_idx + 1u64, write_idx + 1u64)
+                    quals[write_index] = candidate;
+                    dedup_sorted_quals(quals, count, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -351,28 +351,28 @@ machine dedup_sorted_quals(
 
 machine absorb_loop_step(
     target: @mutable [u32],
-    target_len: u64,
+    target_length: u64,
     source: @[u32],
     index: u64,
-    source_len: u64
+    source_length: u64
 ) -> u64
-    requires target_len <= target.length
-    requires index <= source_len
-    requires source_len <= source.length
-    terminates by source_len - index
+    requires target_length <= target.length
+    requires index <= source_length
+    requires source_length <= source.length
+    terminates by source_length - index
 {
-    let outcome: u64 = match index == source_len {
-        true -> target_len,
+    let outcome: u64 = match index == source_length {
+        true -> target_length,
         false -> {
             let dom: u32 = source[index];
-            match slice_contains_u32_step(target, 0u64, target_len, dom) {
-                true -> absorb_loop_step(target, target_len, source, index + 1u64, source_len),
+            match slice_contains_u32_step(target, 0u64, target_length, dom) {
+                true -> absorb_loop_step(target, target_length, source, index + 1u64, source_length),
                 false -> {
-                    match target_len < target.length {
-                        false -> target_len,
+                    match target_length < target.length {
+                        false -> target_length,
                         true -> {
-                            target [target_len] = dom;
-                            absorb_loop_step(target, target_len + 1u64, source, index + 1u64, source_len)
+                            target [target_length] = dom;
+                            absorb_loop_step(target, target_length + 1u64, source, index + 1u64, source_length)
                         }
                     }
                 }
@@ -576,34 +576,34 @@ machine absorb_loop_with_slots(
 
 machine absorb_loop_wide(
     target: @mutable [u32],
-    target_len: u64,
+    target_length: u64,
     source: @[u32],
-    source_len: u64
+    source_length: u64
 ) -> u64
-    requires target_len <= target.length && target.length <= EV_PROBE_WIDE_CAP && source_len <= source.length
+    requires target_length <= target.length && target.length <= EV_PROBE_WIDE_CAP && source_length <= source.length
     ensures result <= target.length
 {
     mutable slots: [u16; 4096];
-    absorb_loop_with_slots(target, target_len, source, source_len, @mutable slots[..], EV_PROBE_WIDE_MASK)
+    absorb_loop_with_slots(target, target_length, source, source_length, @mutable slots[..], EV_PROBE_WIDE_MASK)
 }
 
 machine absorb_loop_fast(
     target: @mutable [u32],
-    target_len: u64,
+    target_length: u64,
     source: @[u32],
-    source_len: u64
+    source_length: u64
 ) -> u64
-    requires target_len <= target.length && source_len <= source.length
+    requires target_length <= target.length && source_length <= source.length
 {
-    let outcome: u64 = match source_len > EV_PROBE_LINEAR && target.length > EV_PROBE_LINEAR && target.length <= EV_PROBE_SMALL_CAP {
+    let outcome: u64 = match source_length > EV_PROBE_LINEAR && target.length > EV_PROBE_LINEAR && target.length <= EV_PROBE_SMALL_CAP {
         true -> {
             mutable slots: [u16; 512];
-            absorb_loop_with_slots(target, target_len, source, source_len, @mutable slots[..], EV_PROBE_SMALL_MASK)
+            absorb_loop_with_slots(target, target_length, source, source_length, @mutable slots[..], EV_PROBE_SMALL_MASK)
         },
         false ->
-            match source_len > EV_PROBE_LINEAR && target.length > EV_PROBE_SMALL_CAP && target.length <= EV_PROBE_WIDE_CAP {
-                true -> absorb_loop_wide(target, target_len, source, source_len),
-                false -> absorb_loop_step(target, target_len, source, 0u64, source_len)
+            match source_length > EV_PROBE_LINEAR && target.length > EV_PROBE_SMALL_CAP && target.length <= EV_PROBE_WIDE_CAP {
+                true -> absorb_loop_wide(target, target_length, source, source_length),
+                false -> absorb_loop_step(target, target_length, source, 0u64, source_length)
             }
     };
     outcome
@@ -612,33 +612,33 @@ machine absorb_loop_fast(
 // Mirrors `TerminalStructuralValue::absorb_qualifications`.
 public machine absorb_qualifications(
     target: @mutable [u32],
-    target_len: u64,
+    target_length: u64,
     source: @[u32],
-    source_len: u64
+    source_length: u64
 ) -> u64
-    requires target_len <= target.length
-    requires source_len <= source.length
+    requires target_length <= target.length
+    requires source_length <= source.length
 {
-    let outcome: u64 = match source_len <= target.length - target_len {
+    let outcome: u64 = match source_length <= target.length - target_length {
         true -> {
-            copy_quals_into(target, target_len, source, 0u64, source_len);
-            let combined_len: u64 = target_len + source_len;
-            match combined_len <= 1u64 {
-                true -> combined_len,
+            copy_quals_into(target, target_length, source, 0u64, source_length);
+            let combined_length: u64 = target_length + source_length;
+            match combined_length <= 1u64 {
+                true -> combined_length,
                 false -> {
-                    sort_quals_heapsort(target, combined_len);
-                    dedup_sorted_quals(target, combined_len, 1u64, 1u64)
+                    sort_quals_heapsort(target, combined_length);
+                    dedup_sorted_quals(target, combined_length, 1u64, 1u64)
                 }
             }
         },
         false -> {
-            let new_len: u64 = absorb_loop_fast(target, target_len, source, source_len);
-            match new_len > 1u64 && new_len <= target.length {
+            let new_length: u64 = absorb_loop_fast(target, target_length, source, source_length);
+            match new_length > 1u64 && new_length <= target.length {
                 true -> {
-                    sort_quals_heapsort(target, new_len);
-                    new_len
+                    sort_quals_heapsort(target, new_length);
+                    new_length
                 },
-                false -> new_len
+                false -> new_length
             }
         }
     };

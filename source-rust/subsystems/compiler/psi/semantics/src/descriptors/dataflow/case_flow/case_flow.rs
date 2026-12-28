@@ -423,7 +423,7 @@ fn valid_subject(
     machine: &DescriptorMachine,
     predicate: &DescriptorCasePredicate,
 ) -> Option<StructuralTypeId> {
-    let ty = match &predicate.subject {
+    let value_type = match &predicate.subject {
         DescriptorFlowSource::Location(location) => {
             machine.location_type_indexed(&dataflow.type_index, location, None)?
         }
@@ -452,11 +452,12 @@ fn valid_subject(
         }
         DescriptorFlowSource::Unavailable(_) => return None,
     };
-    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &dataflow.type_index.find(ty)?.shape
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) =
+        &dataflow.type_index.find(value_type)?.shape
     else {
         return None;
     };
-    terminal_psi::find_structural_case(cases, predicate.case).map(|_| ty)
+    terminal_psi::find_structural_case(cases, predicate.case).map(|_| value_type)
 }
 
 /// Record a fresh `EstablishZeroedStructural` root symbolically in O(1)
@@ -659,7 +660,7 @@ fn selection(
     predicate: &DescriptorCasePredicate,
     truth: bool,
 ) -> Option<Selection> {
-    let ty = valid_subject(dataflow, machine, predicate)?;
+    let value_type = valid_subject(dataflow, machine, predicate)?;
     // A nonsingular query validates the selected carrier but cannot name
     // one cell whose case can be narrowed. Keep every branch feasible.
     let Some(subject) = predicate.subject.exact_location() else {
@@ -702,7 +703,8 @@ fn selection(
             },
         });
     }
-    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) = &dataflow.type_index.find(ty)?.shape
+    let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) =
+        &dataflow.type_index.find(value_type)?.shape
     else {
         return None;
     };
@@ -801,7 +803,7 @@ pub(crate) fn assume(
     truth: bool,
     case_storage: &Storage,
 ) -> Option<()> {
-    let ty = valid_subject(dataflow, machine, predicate)?;
+    let value_type = valid_subject(dataflow, machine, predicate)?;
     let Some(subject) = predicate.subject.exact_location() else {
         return Some(());
     };
@@ -812,7 +814,7 @@ pub(crate) fn assume(
         Some(CaseSet::singleton(predicate.case))
     } else {
         let (terminal_psi::sum_or_mixed_shape_pattern!(cases)) =
-            &dataflow.type_index.find(ty)?.shape
+            &dataflow.type_index.find(value_type)?.shape
         else {
             return None;
         };
@@ -1391,19 +1393,19 @@ struct DestinationOverlapIndex {
 
 impl DestinationOverlapIndex {
     fn new(derivations: &[(&DescriptorLocation, &DescriptorLocation)]) -> Self {
-        let len = derivations.len();
-        let mut has_overlap = vec![false; len];
-        if len <= 1 {
+        let derivation_count = derivations.len();
+        let mut has_overlap = vec![false; derivation_count];
+        if derivation_count <= 1 {
             return Self { has_overlap };
         }
-        let mut order: Vec<usize> = (0..len).collect();
+        let mut order: Vec<usize> = (0..derivation_count).collect();
         order.sort_unstable_by(|&a, &b| derivations[a].1.cmp(derivations[b].1));
 
         let mut group_start = 0usize;
-        while group_start < len {
+        while group_start < derivation_count {
             let root = derivations[order[group_start]].1.root;
             let mut group_end = group_start + 1;
-            while group_end < len && derivations[order[group_end]].1.root == root {
+            while group_end < derivation_count && derivations[order[group_end]].1.root == root {
                 group_end += 1;
             }
             let group = &order[group_start..group_end];
@@ -1454,9 +1456,9 @@ impl DestinationOverlapIndex {
             let mut ancestors: Vec<(usize, usize, bool)> = Vec::new();
             let mut run_start = 0usize;
             while run_start < group.len() {
-                let dest = derivations[group[run_start]].1;
+                let destination = derivations[group[run_start]].1;
                 let mut run_end = run_start + 1;
-                while run_end < group.len() && derivations[group[run_end]].1 == dest {
+                while run_end < group.len() && derivations[group[run_end]].1 == destination {
                     run_end += 1;
                 }
                 if run_end - run_start > 1 {
@@ -1471,7 +1473,7 @@ impl DestinationOverlapIndex {
                     }
                 }
                 while let Some(&(anc_start, _, _)) = ancestors.last() {
-                    if derivations[group[anc_start]].1.contains(dest) {
+                    if derivations[group[anc_start]].1.contains(destination) {
                         break;
                     }
                     ancestors.pop();

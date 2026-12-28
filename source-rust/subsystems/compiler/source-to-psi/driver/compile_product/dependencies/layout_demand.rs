@@ -246,8 +246,9 @@ impl<'syntax> LayoutDemandShared<'syntax> {
                 *word |= 1u64 << (symbol % 64);
             }
         }
-        let decl_count = index.declarations.len();
-        let machine_summaries: Box<[std::cell::OnceCell<MachineAstSummary>]> = (0..decl_count)
+        let declaration_count = index.declarations.len();
+        let machine_summaries: Box<[std::cell::OnceCell<MachineAstSummary>]> = (0
+            ..declaration_count)
             .map(|_| std::cell::OnceCell::new())
             .collect();
         Self {
@@ -317,14 +318,14 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     let layout_storage_symbols_sorted = shared.layout_storage_symbols_sorted.as_ref();
     let spec_count = prepared.specs.len();
     let type_row_count = typed.typed.type_pool.rows.len();
-    let decl_count = index.declarations.len();
+    let declaration_count = index.declarations.len();
     let mut visited_specs = vec![0u64; spec_count.div_ceil(64)];
     let mut spec_worklist: Vec<SpecId> = Vec::new();
     let mut visited_types = vec![0u64; type_row_count.div_ceil(64)];
     let mut type_worklist: Vec<TypeId> = Vec::new();
-    let mut visited_data_symbols = vec![0u64; decl_count.div_ceil(64)];
+    let mut visited_data_symbols = vec![0u64; declaration_count.div_ceil(64)];
     let mut visited_symbols = LayoutVisits {
-        declarations: vec![0u64; decl_count.div_ceil(64)],
+        declarations: vec![0u64; declaration_count.div_ceil(64)],
         pending_references: shared.base_reference_filter.to_vec(),
     };
     // Only these symbols can add a declaration, specialization or provider.
@@ -552,27 +553,30 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
         |call: &syntax_trees::expression::TableCallExpression| -> Vec<(usize, u64)> {
             let static_args = static_arguments(typed, call);
             let mut const_args = Vec::new();
-            for (arg_index, arg) in static_args.iter().enumerate() {
-                if let Some(lit) = &arg.const_literal {
+            for (argument_index, argument) in static_args.iter().enumerate() {
+                if let Some(lit) = &argument.const_literal {
                     if let Some(const_value) = lit.value_u64() {
-                        const_args.push((arg_index, const_value));
+                        const_args.push((argument_index, const_value));
                     }
-                } else if arg.type_reference.is_valid()
+                } else if argument.type_reference.is_valid()
                     && let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
-                        *typed.ast.type_references.type_reference(arg.type_reference)
+                        *typed
+                            .ast
+                            .type_references
+                            .type_reference(argument.type_reference)
                 {
                     if let ExpressionNode::Integer(lit) =
                         typed.ast.expressions.expression(expr_handle)
                     {
                         if let Some(const_value) = lit.value_u64() {
-                            const_args.push((arg_index, const_value));
+                            const_args.push((argument_index, const_value));
                         }
                     } else if let Some(slot) = typed.dense_index.expression_slot(expr_handle)
                         && let Some(prepared_source::side_table::PreparedConstValue::Uint(
                             const_value,
                         )) = prepared.expression_const_value(slot)
                     {
-                        const_args.push((arg_index, const_value));
+                        const_args.push((argument_index, const_value));
                     }
                 }
             }
@@ -584,12 +588,12 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
          const_args: &[(usize, u64)],
          demanded: &mut Vec<DemandedLayoutStorage>| {
             let member_tparams = typed.ast.items.type_parameters(machine.type_parameters);
-            let mut param_sym_to_val: Vec<(u32, u64)> = Vec::new();
+            let mut constant_value_by_parameter_symbol: Vec<(u32, u64)> = Vec::new();
             for &(arg_idx, const_value) in const_args {
                 if let Some(tp) = member_tparams.get(arg_idx)
                     && let Some(tp_sym) = typed.resolved.parameter_symbol(tp.name.source_span())
                 {
-                    param_sym_to_val.push((tp_sym.raw(), const_value));
+                    constant_value_by_parameter_symbol.push((tp_sym.raw(), const_value));
                 }
             }
             let mut inspect_ty = |ty: TypeId| {
@@ -619,17 +623,17 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 if policy_row.kind != TypeKind::GenericInstance {
                     return;
                 }
-                let policy_args = typed
+                let policy_arguments = typed
                     .typed
                     .type_pool
                     .arguments_slice(policy_row.data_second, policy_row.data_third);
                 let mut overrides = Vec::new();
-                for (p_idx, &p_raw) in policy_args.iter().enumerate() {
+                for (p_idx, &p_raw) in policy_arguments.iter().enumerate() {
                     if let Some(p_ty) = TypeId::new(p_raw)
                         && let Some(p_row) = typed.typed.type_pool.row(p_ty)
                         && matches!(p_row.kind, TypeKind::GenericParam | TypeKind::Data)
                     {
-                        if let Some(&(_, const_value)) = param_sym_to_val
+                        if let Some(&(_, const_value)) = constant_value_by_parameter_symbol
                             .iter()
                             .find(|&&(sym_raw, _)| sym_raw == p_row.data_first)
                         {
@@ -656,8 +660,10 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
             for &state_handle in typed.ast.items.state_handles(machine.states) {
                 let state = typed.ast.items.state(state_handle);
                 for &param_handle in typed.ast.items.state_parameters(state.parameters) {
-                    let param = typed.ast.items.state_parameter(param_handle);
-                    if let Some(slot) = typed.dense_index.type_reference_slot(param.type_reference)
+                    let parameter = typed.ast.items.state_parameter(param_handle);
+                    if let Some(slot) = typed
+                        .dense_index
+                        .type_reference_slot(parameter.type_reference)
                         && let Some(ty) = typed.typed.type_reference_type(slot)
                     {
                         inspect_ty(ty);
@@ -755,7 +761,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
     // and alternate-target provider defaults still contribute their full layout demand.
     // Each walk drains these stacks, so retain their capacity across declarations.
     let mut stmt_stack: Vec<StatementHandle> = Vec::new();
-    let mut expr_stack: Vec<ExpressionHandle> = Vec::new();
+    let mut expression_stack: Vec<ExpressionHandle> = Vec::new();
     let mut visit_machine_ast =
         |machine: &Machine,
          visited_syms: &mut LayoutVisits,
@@ -771,9 +777,10 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 for &state_handle in typed.ast.items.state_handles(cur_machine.states) {
                     let state = typed.ast.items.state(state_handle);
                     for &param_handle in typed.ast.items.state_parameters(state.parameters) {
-                        let param = typed.ast.items.state_parameter(param_handle);
-                        if let Some(slot) =
-                            typed.dense_index.type_reference_slot(param.type_reference)
+                        let parameter = typed.ast.items.state_parameter(param_handle);
+                        if let Some(slot) = typed
+                            .dense_index
+                            .type_reference_slot(parameter.type_reference)
                             && let Some(ty) = typed.typed.type_reference_type(slot)
                         {
                             seed_type(ty, visited_types, type_worklist);
@@ -796,7 +803,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 }
             }
 
-            while !stmt_stack.is_empty() || !expr_stack.is_empty() {
+            while !stmt_stack.is_empty() || !expression_stack.is_empty() {
                 while let Some(stmt_handle) = stmt_stack.pop() {
                     match typed.ast.statements.statement(stmt_handle) {
                         StatementNode::LocalData(local_handle) => {
@@ -809,37 +816,37 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 seed_type(ty, visited_types, type_worklist);
                             }
                             if local.initial_value.is_valid() {
-                                expr_stack.push(local.initial_value);
+                                expression_stack.push(local.initial_value);
                             }
                         }
                         StatementNode::Assignment(assign) => {
                             if assign.target.is_valid() {
-                                expr_stack.push(assign.target);
+                                expression_stack.push(assign.target);
                             }
                             if assign.value.is_valid() {
-                                expr_stack.push(assign.value);
+                                expression_stack.push(assign.value);
                             }
                         }
                         StatementNode::Call(call_stmt) => {
                             if call_stmt.expression.is_valid() {
-                                expr_stack.push(call_stmt.expression);
+                                expression_stack.push(call_stmt.expression);
                             }
                         }
                         StatementNode::Expression(expr) => {
                             if expr.is_valid() {
-                                expr_stack.push(*expr);
+                                expression_stack.push(*expr);
                             }
                         }
                         StatementNode::ProofOutputBindingStatement(binding) => {
                             if binding.call.is_valid() {
-                                expr_stack.push(binding.call);
+                                expression_stack.push(binding.call);
                             }
                         }
                         StatementNode::Dispatch(dispatch_handle) => {
                             let dispatch = typed.ast.statements.dispatch(*dispatch_handle);
                             dispatch.visit_operands(&typed.ast, |expr| {
                                 if expr.is_valid() {
-                                    expr_stack.push(expr);
+                                    expression_stack.push(expr);
                                 }
                             });
                         }
@@ -851,14 +858,14 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 .transition_patterns(transition.patterns)
                             {
                                 if pat.subject.is_valid() {
-                                    expr_stack.push(pat.subject);
+                                    expression_stack.push(pat.subject);
                                 }
                             }
                             if let syntax_trees::statement::TransitionGuardNode::When(guard) =
                                 transition.guard
                                 && guard.is_valid()
                             {
-                                expr_stack.push(guard);
+                                expression_stack.push(guard);
                             }
                             if let Some(expr) = typed
                                 .ast
@@ -867,7 +874,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 .expression()
                                 && expr.is_valid()
                             {
-                                expr_stack.push(expr);
+                                expression_stack.push(expr);
                             }
                         }
                         StatementNode::Assembly(_)
@@ -876,7 +883,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                         | StatementNode::AuthoredAssembly(_) => {}
                     }
                 }
-                while let Some(expr_handle) = expr_stack.pop() {
+                while let Some(expr_handle) = expression_stack.pop() {
                     if !expr_handle.is_valid() {
                         continue;
                     }
@@ -902,13 +909,15 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 collect_generic_provider_call_layouts(expr_handle, demanded);
                             }
                             if call.callee.is_valid() {
-                                expr_stack.push(call.callee);
+                                expression_stack.push(call.callee);
                             }
                             if call.receiver.is_valid() {
-                                expr_stack.push(call.receiver);
+                                expression_stack.push(call.receiver);
                             }
-                            for &arg in typed.ast.expressions.expression_handles(call.arguments) {
-                                expr_stack.push(arg);
+                            for &argument in
+                                typed.ast.expressions.expression_handles(call.arguments)
+                            {
+                                expression_stack.push(argument);
                             }
                         }
                         ExpressionNode::Block(block) => {
@@ -916,7 +925,7 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 stmt_stack.push(stmt);
                             }
                             if block.tail.is_valid() {
-                                expr_stack.push(block.tail);
+                                expression_stack.push(block.tail);
                             }
                         }
                         ExpressionNode::Match(match_expr) => {
@@ -927,26 +936,26 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                             {
                                 let cap = typed.ast.expressions.match_subject(cap_handle);
                                 if cap.subject.is_valid() {
-                                    expr_stack.push(cap.subject);
+                                    expression_stack.push(cap.subject);
                                 }
                             }
                             for arm in typed.ast.expressions.match_arms(match_expr.arms) {
                                 if arm.guard.is_valid() {
-                                    expr_stack.push(arm.guard);
+                                    expression_stack.push(arm.guard);
                                 }
                                 if arm.value.is_valid() {
-                                    expr_stack.push(arm.value);
+                                    expression_stack.push(arm.value);
                                 }
                             }
                         }
                         ExpressionNode::Binary(bin) => {
-                            expr_stack.push(bin.left);
-                            expr_stack.push(bin.right);
+                            expression_stack.push(bin.left);
+                            expression_stack.push(bin.right);
                         }
-                        ExpressionNode::Unary(un) => expr_stack.push(un.operand),
+                        ExpressionNode::Unary(un) => expression_stack.push(un.operand),
                         ExpressionNode::Cast(cast_handle) => {
                             let cast = typed.ast.expressions.cast(*cast_handle);
-                            expr_stack.push(cast.value);
+                            expression_stack.push(cast.value);
                             // Only a reached storage recast needs both exact
                             // representations during declaration inspection.
                             if recasts_only && cast.form.recast_access().is_some() {
@@ -967,36 +976,34 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                             }
                         }
                         ExpressionNode::Indexed(indexed) => {
-                            expr_stack.push(indexed.collection);
-                            expr_stack.push(indexed.index);
+                            expression_stack.push(indexed.collection);
+                            expression_stack.push(indexed.index);
                         }
-                        ExpressionNode::Member(mem_handle) => {
-                            expr_stack.push(typed.ast.expressions.member(*mem_handle).receiver)
-                        }
-                        ExpressionNode::Borrow(borrow) => expr_stack.push(borrow.target),
+                        ExpressionNode::Member(mem_handle) => expression_stack
+                            .push(typed.ast.expressions.member(*mem_handle).receiver),
+                        ExpressionNode::Borrow(borrow) => expression_stack.push(borrow.target),
                         ExpressionNode::ArrayLiteral(span) => {
                             for &elem in typed.ast.expressions.expression_handles(*span) {
-                                expr_stack.push(elem);
+                                expression_stack.push(elem);
                             }
                         }
                         ExpressionNode::StructLiteral(lit_handle) => {
                             let lit = typed.ast.expressions.struct_literal(*lit_handle);
                             for field in typed.ast.expressions.struct_fields(lit.fields) {
-                                expr_stack.push(field.value);
+                                expression_stack.push(field.value);
                             }
                         }
                         ExpressionNode::Range(range) => {
-                            expr_stack.push(range.start);
-                            expr_stack.push(range.end);
+                            expression_stack.push(range.start);
+                            expression_stack.push(range.end);
                         }
-                        ExpressionNode::Membership(mem_handle) => {
-                            expr_stack.push(typed.ast.expressions.membership(*mem_handle).value)
-                        }
+                        ExpressionNode::Membership(mem_handle) => expression_stack
+                            .push(typed.ast.expressions.membership(*mem_handle).value),
                         ExpressionNode::Atomic(atomic) => {
-                            expr_stack.push(atomic.value);
-                            expr_stack.push(atomic.result);
+                            expression_stack.push(atomic.value);
+                            expression_stack.push(atomic.result);
                         }
-                        ExpressionNode::RequirementBinding(rb) => expr_stack.push(rb.machine),
+                        ExpressionNode::RequirementBinding(rb) => expression_stack.push(rb.machine),
                         ExpressionNode::TypeExpression(tref) | ExpressionNode::ZeroValue(tref) => {
                             if tref.is_valid()
                                 && let Some(slot) = typed.dense_index.type_reference_slot(*tref)
@@ -1059,9 +1066,10 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                 for &param_handle in
                                     typed.ast.items.state_parameters(state.parameters)
                                 {
-                                    let param = typed.ast.items.state_parameter(param_handle);
-                                    if let Some(t_slot) =
-                                        typed.dense_index.type_reference_slot(param.type_reference)
+                                    let parameter = typed.ast.items.state_parameter(param_handle);
+                                    if let Some(t_slot) = typed
+                                        .dense_index
+                                        .type_reference_slot(parameter.type_reference)
                                         && let Some(ty) = typed.typed.type_reference_type(t_slot)
                                         && carries_layout(ty)
                                     {
@@ -1203,10 +1211,10 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                                         if call.receiver.is_valid() {
                                             summary_expr_stack.push(call.receiver);
                                         }
-                                        for &arg in
+                                        for &argument in
                                             typed.ast.expressions.expression_handles(call.arguments)
                                         {
-                                            summary_expr_stack.push(arg);
+                                            summary_expr_stack.push(argument);
                                         }
                                     }
                                     ExpressionNode::Block(block) => {
@@ -1441,9 +1449,9 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 &mut spec_worklist,
             );
 
-            let arg_start = entry.type_args.offset as usize;
-            let arg_end = arg_start + entry.type_args.length as usize;
-            for &raw_type in &prepared.spec_type_args[arg_start..arg_end] {
+            let argument_start = entry.type_args.offset as usize;
+            let argument_end = argument_start + entry.type_args.length as usize;
+            for &raw_type in &prepared.spec_type_args[argument_start..argument_end] {
                 if let Some(type_id) = TypeId::new(raw_type) {
                     seed_type(type_id, &mut visited_types, &mut type_worklist);
                 }
@@ -1457,9 +1465,9 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 }
             }
 
-            let sym_start = entry.specialized_symbols.offset as usize;
-            let sym_end = sym_start + entry.specialized_symbols.length as usize;
-            for &symbol_raw in &prepared.spec_expr_symbols[sym_start..sym_end] {
+            let symbol_start = entry.specialized_symbols.offset as usize;
+            let symbol_end = symbol_start + entry.specialized_symbols.length as usize;
+            for &symbol_raw in &prepared.spec_expr_symbols[symbol_start..symbol_end] {
                 if symbol_raw != 0 {
                     enqueue_reference(
                         symbol_raw,
@@ -1471,9 +1479,9 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 }
             }
 
-            let expr_base = entry.body_expression_base;
-            let expr_end = expr_base.saturating_add(entry.body_expression_count);
-            for expr_slot in expr_base..expr_end {
+            let expression_base = entry.body_expression_base;
+            let expression_end = expression_base.saturating_add(entry.body_expression_count);
+            for expr_slot in expression_base..expression_end {
                 if let Some(type_id) = typed.typed.expression_type(expr_slot) {
                     seed_type(type_id, &mut visited_types, &mut type_worklist);
                 }
@@ -1591,12 +1599,12 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                 }
             }
             TypeKind::Tuple => {
-                for &arg in typed
+                for &argument in typed
                     .typed
                     .type_pool
                     .arguments_slice(row.data_first, row.data_second)
                 {
-                    if let Some(arg_type) = TypeId::new(arg) {
+                    if let Some(arg_type) = TypeId::new(argument) {
                         enqueue_type(arg_type, &mut visited_types, &mut type_worklist);
                     }
                 }
@@ -1624,12 +1632,12 @@ pub(in super::super) fn collect_demanded_layout_storage_types_with_shared(
                         }
                     }
                 }
-                for &arg in typed
+                for &argument in typed
                     .typed
                     .type_pool
                     .arguments_slice(row.data_second, row.data_third)
                 {
-                    if let Some(arg_type) = TypeId::new(arg) {
+                    if let Some(arg_type) = TypeId::new(argument) {
                         enqueue_type(arg_type, &mut visited_types, &mut type_worklist);
                     }
                 }

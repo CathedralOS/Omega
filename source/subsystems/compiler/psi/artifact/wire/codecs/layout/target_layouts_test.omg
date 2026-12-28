@@ -1,29 +1,29 @@
 // Unit & parity tests for `target_layouts.omg`.
 
-use codecs/layout/target_layouts.omg as tl;
+use codecs/layout/target_layouts.omg;
 
 data TargetLayoutsFixture {
     identities_valid: [bool8; 8];
     identities_len: u64;
-    types: [|tl|::TlTypeDecl; 8];
+    types: [|target_layouts|::TlTypeDecl; 8];
     types_len: u64;
-    fields: [|tl|::TlFieldDecl; 8];
+    fields: [|target_layouts|::TlFieldDecl; 8];
     fields_len: u64;
-    cases: [|tl|::TlCaseDecl; 8];
+    cases: [|target_layouts|::TlCaseDecl; 8];
     cases_len: u64;
-    apps: [|tl|::TlApplicationSpec; 4];
+    apps: [|target_layouts|::TlApplicationSpec; 4];
     apps_len: u64;
-    target_inputs: [|tl|::TlTargetInput; 8];
+    target_inputs: [|target_layouts|::TlTargetInput; 8];
     target_inputs_len: u64;
-    realizations: [|tl|::TlRealizationSpec; 8];
+    realizations: [|target_layouts|::TlRealizationSpec; 8];
     realizations_len: u64;
-    schema_fields: [|tl|::TlSchemaFieldInput; 8];
+    schema_fields: [|target_layouts|::TlSchemaFieldInput; 8];
     schema_fields_len: u64;
     retired: [u64; 8];
     retired_len: u64;
     stored_fields: [u32; 8];
     stored_fields_len: u64;
-    tagged_cases: [|tl|::TlTaggedCaseInput; 8];
+    tagged_cases: [|target_layouts|::TlTaggedCaseInput; 8];
     tagged_cases_len: u64;
     overlay_fields: [u32; 8];
     overlay_fields_len: u64;
@@ -61,9 +61,9 @@ machine validate_fixture(
     transition mask.identities_len > 8u64 || mask.types_len > 8u64 || mask.fields_len > 8u64 || mask.cases_len > 8u64 || mask.apps_len > 4u64
             || mask.target_inputs_len > 8u64 || mask.realizations_len > 8u64 || mask.schema_fields_len > 8u64 || mask.retired_len > 8u64 || mask.stored_fields_len > 8u64
             || mask.tagged_cases_len > 8u64 || mask.overlay_fields_len > 8u64 {
-        true -> |tl|::TL_ERR_SPAN,
+        true -> |target_layouts|::TL_ERR_SPAN,
         _ ->
-            |tl|::tl_validate_module_slice(
+            |target_layouts|::tl_validate_module_slice(
                 @mask.identities_valid[..mask.identities_len],
                 @mask.types[..mask.types_len],
                 @mask.fields[..mask.fields_len],
@@ -96,7 +96,7 @@ machine setup_valid_record_and_overlay(
 
     // Represented fields [0..3]: field 10 (live), field 11 (erased), field 12 (live).
     // Schema fields [3..6]: field 20 (live), field 21 (erased), field 22 (live).
-    mask.fields[0] = |tl|::TlFieldDecl {
+    mask.fields[0] = |target_layouts|::TlFieldDecl {
         field_id: 10u32,
         declaration_identity: 1u32,
         erased: false,
@@ -107,7 +107,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    mask.fields[1] = |tl|::TlFieldDecl {
+    mask.fields[1] = |target_layouts|::TlFieldDecl {
         field_id: 11u32,
         declaration_identity: 2u32,
         erased: true,
@@ -118,7 +118,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 0u8,
         expected_layout_source: 0u8
     };
-    mask.fields[2] = |tl|::TlFieldDecl {
+    mask.fields[2] = |target_layouts|::TlFieldDecl {
         field_id: 12u32,
         declaration_identity: 3u32,
         erased: false,
@@ -129,7 +129,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    mask.fields[3] = |tl|::TlFieldDecl {
+    mask.fields[3] = |target_layouts|::TlFieldDecl {
         field_id: 20u32,
         declaration_identity: 1u32,
         erased: false,
@@ -140,7 +140,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 1u8,
         expected_layout_source: 2u8
     };
-    mask.fields[4] = |tl|::TlFieldDecl {
+    mask.fields[4] = |target_layouts|::TlFieldDecl {
         field_id: 21u32,
         declaration_identity: 2u32,
         erased: true,
@@ -151,7 +151,7 @@ machine setup_valid_record_and_overlay(
         expected_kind: 0u8,
         expected_layout_source: 0u8
     };
-    mask.fields[5] = |tl|::TlFieldDecl {
+    mask.fields[5] = |target_layouts|::TlFieldDecl {
         field_id: 22u32,
         declaration_identity: 3u32,
         erased: false,
@@ -164,9 +164,9 @@ machine setup_valid_record_and_overlay(
     };
     mask.fields_len = 6u64;
 
-    mask.types[0] = |tl|::TlTypeDecl {
+    mask.types[0] = |target_layouts|::TlTypeDecl {
         type_id: 1u32,
-        shape_kind: |tl|::TL_SHAPE_TARGET_RECORD,
+        shape_kind: |target_layouts|::TL_SHAPE_TARGET_RECORD,
         target_app_id: 1u32,
         owns_linear_claim: false,
         multiplicity: 1u8,
@@ -175,9 +175,9 @@ machine setup_valid_record_and_overlay(
         cases_start: 0u32,
         cases_len: 0u32
     };
-    mask.types[1] = |tl|::TlTypeDecl {
+    mask.types[1] = |target_layouts|::TlTypeDecl {
         type_id: 2u32,
-        shape_kind: |tl|::TL_SHAPE_RECORD,
+        shape_kind: |target_layouts|::TL_SHAPE_RECORD,
         target_app_id: 0u32,
         owns_linear_claim: false,
         multiplicity: 1u8,
@@ -189,7 +189,7 @@ machine setup_valid_record_and_overlay(
     mask.types_len = 2u64;
     mask.cases_len = 0u64;
 
-    mask.target_inputs[0] = |tl|::TlTargetInput {
+    mask.target_inputs[0] = |target_layouts|::TlTargetInput {
         target_id: 1u32,
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -200,7 +200,7 @@ machine setup_valid_record_and_overlay(
     mask.target_inputs_len = 1u64;
 
     // Numbered fields in canonical ascending identity order [10, 20], retired [30].
-    mask.schema_fields[0] = |tl|::TlSchemaFieldInput {
+    mask.schema_fields[0] = |target_layouts|::TlSchemaFieldInput {
         record_field: 10u32,
         schema_field: 20u32,
         key: 500u64,
@@ -211,7 +211,7 @@ machine setup_valid_record_and_overlay(
         kind: 1u8,
         layout_source: 2u8
     };
-    mask.schema_fields[1] = |tl|::TlSchemaFieldInput {
+    mask.schema_fields[1] = |target_layouts|::TlSchemaFieldInput {
         record_field: 12u32,
         schema_field: 22u32,
         key: 501u64,
@@ -236,7 +236,7 @@ machine setup_valid_record_and_overlay(
     mask.overlay_fields_len = 2u64;
     mask.tagged_cases_len = 0u64;
 
-    mask.realizations[0] = |tl|::TlRealizationSpec {
+    mask.realizations[0] = |target_layouts|::TlRealizationSpec {
         target_id: 1u32,
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -258,7 +258,7 @@ machine setup_valid_record_and_overlay(
     };
     mask.realizations_len = 1u64;
 
-    mask.apps[0] = |tl|::TlApplicationSpec {
+    mask.apps[0] = |target_layouts|::TlApplicationSpec {
         app_id: 1u32,
         policy_identity: 1u32,
         plan_identity: 2u32,
@@ -278,23 +278,23 @@ public machine test_target_layouts_record_and_overlay_contracts()
 {
     mutable model: TargetLayoutsFixture = zero_value::<TargetLayoutsFixture>();
     setup_valid_record_and_overlay(@mutable model);
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_OK);
 
     // Negative 1: retired identity collides with active field identity 10.
     model.retired[0] = 10u64;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_RETIRED_CONFLICT);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_RETIRED_CONFLICT);
     model.retired[0] = 30u64;
 
     // Negative 2: captured_mask rejects duplicate record_field (10 repeated twice).
     model.schema_fields[1].record_field = 10u32;
     model.schema_fields[1].schema_field = 20u32;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_FIELD_CORRESPONDENCE);
     model.schema_fields[1].record_field = 12u32;
     model.schema_fields[1].schema_field = 22u32;
 
     // Negative 3: duplicate field key 500 refused.
     model.schema_fields[1].key = 500u64;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_FIELD_CORRESPONDENCE);
     model.schema_fields[1].key = 501u64;
 
     // Negative 4: non-power-of-two pointer alignment refused.
@@ -302,7 +302,7 @@ public machine test_target_layouts_record_and_overlay_contracts()
     model.target_inputs[0].pointer_size = 6u64;
     model.realizations[0].pointer_alignment = 3u64;
     model.realizations[0].pointer_size = 6u64;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_REALIZATION_SHAPE);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_REALIZATION_SHAPE);
     model.target_inputs[0].pointer_alignment = 8u64;
     model.target_inputs[0].pointer_size = 8u64;
     model.realizations[0].pointer_alignment = 8u64;
@@ -311,17 +311,17 @@ public machine test_target_layouts_record_and_overlay_contracts()
     // Positive 2: ABI 6 overlay with valid live members passes.
     model.realizations[0].abi_version = 6u32;
     model.realizations[0].overlay_len = 2u32;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_OK);
 
     // Negative 5: ABI 6 overlay naming non-live field 11 refused.
     model.overlay_fields[1] = 11u32;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_OVERLAY_MEMBERS);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_OVERLAY_MEMBERS);
     model.overlay_fields[1] = 12u32;
 
     // Negative 6: orphan TargetRecord without a matching layout application refused.
-    model.types[2] = |tl|::TlTypeDecl {
+    model.types[2] = |target_layouts|::TlTypeDecl {
         type_id: 99u32,
-        shape_kind: |tl|::TL_SHAPE_TARGET_RECORD,
+        shape_kind: |target_layouts|::TL_SHAPE_TARGET_RECORD,
         target_app_id: 99u32,
         owns_linear_claim: false,
         multiplicity: 1u8,
@@ -331,10 +331,10 @@ public machine test_target_layouts_record_and_overlay_contracts()
         cases_len: 0u32
     };
     model.types_len = 3u64;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_ORPHAN_PENDING);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_ORPHAN_PENDING);
     model.types_len = 2u64;
 
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_OK);
 }
 
 public machine test_target_layouts_tagged_sum_contracts()
@@ -345,23 +345,23 @@ public machine test_target_layouts_tagged_sum_contracts()
     setup_valid_record_and_overlay(@mutable model);
 
     // Convert record 1 / schema 2 into TargetSum / Sum with 1 payload case (case 7 / schema case 8).
-    model.types[0].shape_kind = |tl|::TL_SHAPE_TARGET_SUM;
+    model.types[0].shape_kind = |target_layouts|::TL_SHAPE_TARGET_SUM;
     model.types[0].fields_len = 0u32;
     model.types[0].cases_start = 0u32;
     model.types[0].cases_len = 1u32;
 
-    model.types[1].shape_kind = |tl|::TL_SHAPE_SUM;
+    model.types[1].shape_kind = |target_layouts|::TL_SHAPE_SUM;
     model.types[1].fields_len = 0u32;
     model.types[1].cases_start = 1u32;
     model.types[1].cases_len = 1u32;
 
-    model.cases[0] = |tl|::TlCaseDecl {
+    model.cases[0] = |target_layouts|::TlCaseDecl {
         case_id: 7u32,
         declaration_identity: 10u32,
         fields_start: 0u32,
         fields_len: 3u32
     };
-    model.cases[1] = |tl|::TlCaseDecl {
+    model.cases[1] = |target_layouts|::TlCaseDecl {
         case_id: 8u32,
         declaration_identity: 10u32,
         fields_start: 3u32,
@@ -369,7 +369,7 @@ public machine test_target_layouts_tagged_sum_contracts()
     };
     model.cases_len = 2u64;
 
-    model.tagged_cases[0] = |tl|::TlTaggedCaseInput {
+    model.tagged_cases[0] = |target_layouts|::TlTaggedCaseInput {
         ordinal: 0u32,
         key: 900u64,
         has_identity: true,
@@ -391,24 +391,24 @@ public machine test_target_layouts_tagged_sum_contracts()
     model.realizations[0].tagged_cases_len = 1u32;
 
     // Positive: ABI 5 tagged sum with valid case and payload scope passes.
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_OK);
 
     // Negative 1: case key collides with payload field key 500 across shared key table.
     model.tagged_cases[0].key = 500u64;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_FIELD_CORRESPONDENCE);
     model.tagged_cases[0].key = 900u64;
 
     // Negative 2: case identity collides with top-level retired identity 30.
     model.tagged_cases[0].identity = 30u64;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_TAGGED_CASES);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_TAGGED_CASES);
     model.tagged_cases[0].identity = 5u64;
 
     // Negative 3: wrong ABI version 4 on TargetSum refused.
     model.realizations[0].abi_version = 4u32;
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_ERR_ABI_MISMATCH);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_ERR_ABI_MISMATCH);
     model.realizations[0].abi_version = 5u32;
 
-    assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
+    assert_ok(validate_fixture(@mutable model) == |target_layouts|::TL_OK);
 }
 
 public machine test_target_layouts_unbounded_slices()
@@ -420,16 +420,16 @@ public machine test_target_layouts_unbounded_slices()
     // - 40 target inputs + 40 realizations (> 32)
     // - App 0 has 40 live fields (> 32 fields, schema_fields, stored_fields, overlay_fields, keys, AND > 32-bit captured_mask!)
     mutable identities: [bool8; 40] = zero_value::<[bool8; 40]>();
-    mutable types: [|tl|::TlTypeDecl; 80] = zero_value::<[|tl|::TlTypeDecl; 80]>();
-    mutable fields: [|tl|::TlFieldDecl; 80] = zero_value::<[|tl|::TlFieldDecl; 80]>();
-    mutable cases: [|tl|::TlCaseDecl; 0] = [];
-    mutable apps: [|tl|::TlApplicationSpec; 40] = zero_value::<[|tl|::TlApplicationSpec; 40]>();
-    mutable target_inputs: [|tl|::TlTargetInput; 40] = zero_value::<[|tl|::TlTargetInput; 40]>();
-    mutable realizations: [|tl|::TlRealizationSpec; 40] = zero_value::<[|tl|::TlRealizationSpec; 40]>();
-    mutable schema_fields: [|tl|::TlSchemaFieldInput; 40] = zero_value::<[|tl|::TlSchemaFieldInput; 40]>();
+    mutable types: [|target_layouts|::TlTypeDecl; 80] = zero_value::<[|target_layouts|::TlTypeDecl; 80]>();
+    mutable fields: [|target_layouts|::TlFieldDecl; 80] = zero_value::<[|target_layouts|::TlFieldDecl; 80]>();
+    mutable cases: [|target_layouts|::TlCaseDecl; 0] = [];
+    mutable apps: [|target_layouts|::TlApplicationSpec; 40] = zero_value::<[|target_layouts|::TlApplicationSpec; 40]>();
+    mutable target_inputs: [|target_layouts|::TlTargetInput; 40] = zero_value::<[|target_layouts|::TlTargetInput; 40]>();
+    mutable realizations: [|target_layouts|::TlRealizationSpec; 40] = zero_value::<[|target_layouts|::TlRealizationSpec; 40]>();
+    mutable schema_fields: [|target_layouts|::TlSchemaFieldInput; 40] = zero_value::<[|target_layouts|::TlSchemaFieldInput; 40]>();
     mutable retired: [u64; 0] = [];
     mutable stored_fields: [u32; 40] = zero_value::<[u32; 40]>();
-    mutable tagged_cases: [|tl|::TlTaggedCaseInput; 0] = [];
+    mutable tagged_cases: [|target_layouts|::TlTaggedCaseInput; 0] = [];
     mutable overlay_fields: [u32; 40] = zero_value::<[u32; 40]>();
 
     init_40_fields(@mutable fields[..], @mutable schema_fields[..], @mutable stored_fields[..], @mutable overlay_fields[..], 0u64);
@@ -443,7 +443,7 @@ public machine test_target_layouts_unbounded_slices()
     fill_bool_true(@mutable captured[..], 0u64);
 
     // Positive: 40 apps + 40-live-field ABI 6 overlay passes cleanly with dirty captured buffer.
-    assert_ok(|tl|::tl_validate_module_slice(
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -461,10 +461,10 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..],
         @mutable live_sem[..],
         @mutable captured[..]
-    ) == |tl|::TL_OK);
+    ) == |target_layouts|::TL_OK);
 
     // Fail-closed on undersized records, keys, live_rep, live_sem, and captured slices.
-    assert_ok(|tl|::tl_validate_module_slice(
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -482,8 +482,8 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..],
         @mutable live_sem[..],
         @mutable captured[..]
-    ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|tl|::tl_validate_module_slice(
+    ) == |target_layouts|::TL_ERR_SPAN);
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -501,8 +501,8 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..],
         @mutable live_sem[..],
         @mutable captured[..]
-    ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|tl|::tl_validate_module_slice(
+    ) == |target_layouts|::TL_ERR_SPAN);
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -520,8 +520,8 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..39u64],
         @mutable live_sem[..],
         @mutable captured[..]
-    ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|tl|::tl_validate_module_slice(
+    ) == |target_layouts|::TL_ERR_SPAN);
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -539,8 +539,8 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..],
         @mutable live_sem[..39u64],
         @mutable captured[..]
-    ) == |tl|::TL_ERR_SPAN);
-    assert_ok(|tl|::tl_validate_module_slice(
+    ) == |target_layouts|::TL_ERR_SPAN);
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -558,12 +558,12 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..],
         @mutable live_sem[..],
         @mutable captured[..39u64]
-    ) == |tl|::TL_ERR_SPAN);
+    ) == |target_layouts|::TL_ERR_SPAN);
 
     // Negative: duplicate record_field beyond index 32 (captured[38] set twice, lifting 32-bit mask!) rejected.
     schema_fields[39u64].record_field = schema_fields[38u64].record_field;
     schema_fields[39u64].schema_field = schema_fields[38u64].schema_field;
-    assert_ok(|tl|::tl_validate_module_slice(
+    assert_ok(|target_layouts|::tl_validate_module_slice(
         @identities[..],
         @types[..],
         @fields[..],
@@ -581,7 +581,7 @@ public machine test_target_layouts_unbounded_slices()
         @mutable live_rep[..],
         @mutable live_sem[..],
         @mutable captured[..]
-    ) == |tl|::TL_ERR_FIELD_CORRESPONDENCE);
+    ) == |target_layouts|::TL_ERR_FIELD_CORRESPONDENCE);
 
     machine fill_bool_true(
         array: @mutable [bool8],
@@ -600,8 +600,8 @@ public machine test_target_layouts_unbounded_slices()
     }
 
     machine init_40_fields(
-        fields: @mutable [|tl|::TlFieldDecl],
-        schema_fields: @mutable [|tl|::TlSchemaFieldInput],
+        fields: @mutable [|target_layouts|::TlFieldDecl],
+        schema_fields: @mutable [|target_layouts|::TlSchemaFieldInput],
         stored_fields: @mutable [u32],
         overlay_fields: @mutable [u32],
         index: u64
@@ -614,7 +614,7 @@ public machine test_target_layouts_unbounded_slices()
             false -> {
                 let rf_id: u32 = (100u64 + index) as u32;
                 let sf_id: u32 = (200u64 + index) as u32;
-                fields[index] = |tl|::TlFieldDecl {
+                fields[index] = |target_layouts|::TlFieldDecl {
                     field_id: rf_id,
                     declaration_identity: (index + 1u64) as u32,
                     erased: false,
@@ -625,7 +625,7 @@ public machine test_target_layouts_unbounded_slices()
                     expected_kind: 1u8,
                     expected_layout_source: 2u8
                 };
-                fields[40u64 + index] = |tl|::TlFieldDecl {
+                fields[40u64 + index] = |target_layouts|::TlFieldDecl {
                     field_id: sf_id,
                     declaration_identity: (index + 1u64) as u32,
                     erased: false,
@@ -636,7 +636,7 @@ public machine test_target_layouts_unbounded_slices()
                     expected_kind: 1u8,
                     expected_layout_source: 2u8
                 };
-                schema_fields[index] = |tl|::TlSchemaFieldInput {
+                schema_fields[index] = |target_layouts|::TlSchemaFieldInput {
                     record_field: rf_id,
                     schema_field: sf_id,
                     key: 9000u64 - index,
@@ -656,10 +656,10 @@ public machine test_target_layouts_unbounded_slices()
 
     machine init_40_apps(
         identities: @mutable [bool8],
-        types: @mutable [|tl|::TlTypeDecl],
-        apps: @mutable [|tl|::TlApplicationSpec],
-        target_inputs: @mutable [|tl|::TlTargetInput],
-        realizations: @mutable [|tl|::TlRealizationSpec],
+        types: @mutable [|target_layouts|::TlTypeDecl],
+        apps: @mutable [|target_layouts|::TlApplicationSpec],
+        target_inputs: @mutable [|target_layouts|::TlTargetInput],
+        realizations: @mutable [|target_layouts|::TlRealizationSpec],
         index: u64
     )
         requires index <= 40u64
@@ -678,9 +678,9 @@ public machine test_target_layouts_unbounded_slices()
                 let rec_id: u32 = (1000u64 - index) as u32;
                 let sem_id: u32 = (2000u64 + index) as u32;
                 identities[index] = true;
-                types[index] = |tl|::TlTypeDecl {
+                types[index] = |target_layouts|::TlTypeDecl {
                     type_id: rec_id,
-                    shape_kind: |tl|::TL_SHAPE_TARGET_RECORD,
+                    shape_kind: |target_layouts|::TL_SHAPE_TARGET_RECORD,
                     target_app_id: app_id,
                     owns_linear_claim: false,
                     multiplicity: 1u8,
@@ -692,9 +692,9 @@ public machine test_target_layouts_unbounded_slices()
                     cases_start: 0u32,
                     cases_len: 0u32
                 };
-                types[40u64 + index] = |tl|::TlTypeDecl {
+                types[40u64 + index] = |target_layouts|::TlTypeDecl {
                     type_id: sem_id,
-                    shape_kind: |tl|::TL_SHAPE_RECORD,
+                    shape_kind: |target_layouts|::TL_SHAPE_RECORD,
                     target_app_id: 0u32,
                     owns_linear_claim: false,
                     multiplicity: 1u8,
@@ -709,7 +709,7 @@ public machine test_target_layouts_unbounded_slices()
                     cases_start: 0u32,
                     cases_len: 0u32
                 };
-                target_inputs[index] = |tl|::TlTargetInput {
+                target_inputs[index] = |target_layouts|::TlTargetInput {
                     target_id: app_id,
                     pointer_size: 8u64,
                     pointer_alignment: 8u64,
@@ -717,7 +717,7 @@ public machine test_target_layouts_unbounded_slices()
                     case_tag_alignment: 4u64,
                     little_endian: true
                 };
-                realizations[index] = |tl|::TlRealizationSpec {
+                realizations[index] = |target_layouts|::TlRealizationSpec {
                     target_id: app_id,
                     pointer_size: 8u64,
                     pointer_alignment: 8u64,
@@ -749,7 +749,7 @@ public machine test_target_layouts_unbounded_slices()
                         false -> 0u32
                     }
                 };
-                apps[index] = |tl|::TlApplicationSpec {
+                apps[index] = |target_layouts|::TlApplicationSpec {
                     app_id: app_id,
                     policy_identity: app_id,
                     plan_identity: app_id,

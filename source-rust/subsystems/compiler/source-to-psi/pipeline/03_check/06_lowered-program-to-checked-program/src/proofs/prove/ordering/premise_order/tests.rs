@@ -162,13 +162,13 @@ fn carrier_bounds_refute_only_paths_outside_the_type() {
 
 fn integer_parameters(
     count: u64,
-    ty: IntegerType,
+    value_type: IntegerType,
 ) -> (IdTable<ValueId, ValueRow>, PropositionContext) {
     let values = IdTable::from_rows((1..=count).map(|position| {
         (
             ValueId::new(position).unwrap(),
             ValueRow {
-                scalar_type: ScalarType::Integer(ty),
+                scalar_type: ScalarType::Integer(value_type),
                 origin: ValueOrigin::MachineParameter {
                     position: (position - 1) as u32,
                 },
@@ -186,10 +186,13 @@ fn integer_parameters(
 #[test]
 fn a_long_nondecreasing_chain_has_an_all_equal_counterexample_to_strict_order() {
     let count = 514;
-    let ty = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
-    let (values, context) = integer_parameters(count, ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let (values, context) = integer_parameters(count, integer_type);
     let var = |id| {
-        semantic_vocabulary::ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(ty))
+        semantic_vocabulary::ScalarTerm::value(
+            ValueId::new(id).unwrap(),
+            ScalarType::Integer(integer_type),
+        )
     };
     let mut facts = Vec::new();
     for left in 1..count {
@@ -210,11 +213,11 @@ fn a_long_nondecreasing_chain_has_an_all_equal_counterexample_to_strict_order() 
 
 #[test]
 fn weighted_order_counterexamples_still_satisfy_the_unprojected_premises() {
-    let ty = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
-    let (values, context) = integer_parameters(2, ty);
+    let integer_type = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let (values, context) = integer_parameters(2, integer_type);
     let variable = |id| Term::MathValue {
         value: ValueId::new(id).unwrap(),
-        source_type: ty,
+        source_type: integer_type,
     };
     let literal = |n| Term::literal(IntegerValue::Unsigned(n));
     let product = Term::Multiply(Box::new(literal(3)), Box::new(variable(2)));
@@ -460,12 +463,12 @@ fn order_counterexample_refutes_missing_link_and_strict_gap_but_skips_halves() {
 #[test]
 fn cancel_addend_proves_in_default_mode_and_refuses_under_floor_only() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-    let scalar_ty = ScalarType::Integer(u64_ty);
+    let scalar_type = ScalarType::Integer(u64_ty);
     let values = IdTable::from_rows((1..=4).map(|position| {
         (
             ValueId::new(position).unwrap(),
             ValueRow {
-                scalar_type: scalar_ty,
+                scalar_type,
                 origin: ValueOrigin::MachineParameter {
                     position: (position - 1) as u32,
                 },
@@ -478,7 +481,7 @@ fn cancel_addend_proves_in_default_mode_and_refuses_under_floor_only() {
         PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
             .unwrap();
     let var = |position: u64| {
-        semantic_vocabulary::ScalarTerm::value(ValueId::new(position).unwrap(), scalar_ty)
+        semantic_vocabulary::ScalarTerm::value(ValueId::new(position).unwrap(), scalar_type)
     };
     let lit = |value: u128| {
         semantic_vocabulary::ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(value)).unwrap()

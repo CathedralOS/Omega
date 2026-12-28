@@ -7,7 +7,7 @@ use publication_inputs.omg as retained_inputs;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
 use {build_inputs}/package_construction.omg as bytes;
 use {checked_program_to_psi}/production/product_queries.omg as queries;
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
@@ -253,7 +253,7 @@ machine construct(
     let subject: Declaration = member.selected;
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     mutable cursor: Cursor;
-    let revision: |records|::ByteSpan = match operation == |ops|::BUILD_OP_CASE_DESCRIPTION {
+    let revision: |records|::ByteSpan = match operation == |build_operations|::BUILD_OP_CASE_DESCRIPTION {
         true -> empty,
         false -> {
             mutable encoder: |digest|::DomainDigestEncoder;
@@ -276,7 +276,7 @@ machine construct(
     let owner: |records|::ByteSpan = append(@mutable cursor, output, identities, member.owner.identity);
     let application: |records|::ByteSpan = append(@mutable cursor, output, identities, member.owner.application);
     let identity: |records|::ByteSpan = append(@mutable cursor, output, identities, subject.identity);
-    let qualified: |records|::ByteSpan = match operation == |ops|::BUILD_OP_CASE_DESCRIPTION {
+    let qualified: |records|::ByteSpan = match operation == |build_operations|::BUILD_OP_CASE_DESCRIPTION {
         true -> empty,
         false -> append(@mutable cursor, output, identities, subject.qualified_type)
     };
@@ -284,7 +284,7 @@ machine construct(
         true -> empty,
         false -> append(@mutable cursor, output, identities, member.variant.identity)
     };
-    let name: |records|::ByteSpan = match operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION {
+    let name: |records|::ByteSpan = match operation == |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION {
         true -> empty,
         false ->
             append(
@@ -299,7 +299,7 @@ machine construct(
     };
     transition {
         cursor.failed -> Answer::Refused,
-        operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
+        operation == |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION ->
             Answer::Described {
                 written: cursor.used,
                 record: |contents|::Description::Parameter {
@@ -313,7 +313,7 @@ machine construct(
                     }
                 }
             },
-        operation == |ops|::BUILD_OP_FIELD_DESCRIPTION ->
+        operation == |build_operations|::BUILD_OP_FIELD_DESCRIPTION ->
             Answer::Described {
                 written: cursor.used,
                 record: |contents|::Description::Field {
@@ -332,7 +332,7 @@ machine construct(
                     }
                 }
             },
-        operation == |ops|::BUILD_OP_CASE_DESCRIPTION ->
+        operation == |build_operations|::BUILD_OP_CASE_DESCRIPTION ->
             Answer::Described {
                 written: cursor.used,
                 record: |contents|::Description::Case {
@@ -372,9 +372,9 @@ public machine selected_in_scope(
     let path: @[u8] = |companion_names|::path(names, query.operand.subject.name);
     let local: @[u8] = |imports|::text(path, |imports|::member(path, alias));
     let kind: u8 = match query.operation {
-        |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
-        |ops|::BUILD_OP_FIELD_DESCRIPTION -> |symbols|::KIND_FIELD,
-        |ops|::BUILD_OP_CASE_DESCRIPTION -> |symbols|::KIND_VARIANT,
+        |build_operations|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
+        |build_operations|::BUILD_OP_FIELD_DESCRIPTION -> |symbols|::KIND_FIELD,
+        |build_operations|::BUILD_OP_CASE_DESCRIPTION -> |symbols|::KIND_VARIANT,
         _ -> 0
     };
     let outcome: u32 = match {

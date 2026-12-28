@@ -73,10 +73,10 @@ mod tests {
 
     #[test]
     fn vacant_structural_local_accepts_target_sum_qualifications_and_rejects_custody() {
-        let ty = StructuralTypeId::new(1).unwrap();
-        let decl = StructuralTypeDeclaration {
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
+        let declaration = StructuralTypeDeclaration {
             declaration_identity: Default::default(),
-            id: ty,
+            id: structural_type_id,
             identity: TerminalIdentityIndex(1),
             quotient_carrier: None,
             owns_linear_claim: false,
@@ -96,7 +96,7 @@ mod tests {
         let domain = StructuralDomainId::new(1).unwrap();
         let mut result = StructuralOperationResult {
             place: PlaceId::new(1).unwrap(),
-            structural_type: ty,
+            structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Affine,
             qualifications: vec![domain],
             projected_qualifications: vec![StructuralPathQualification {
@@ -108,7 +108,7 @@ mod tests {
             claims: Vec::new(),
         };
         assert_eq!(
-            validate_vacant_structural_local_declaration(&decl, &result),
+            validate_vacant_structural_local_declaration(&declaration, &result),
             Ok(())
         );
         result
@@ -117,6 +117,6 @@ mod tests {
                 claim: semantic_vocabulary::ClaimId::new(1).unwrap(),
                 path: Vec::new(),
             });
-        assert!(validate_vacant_structural_local_declaration(&decl, &result).is_err());
+        assert!(validate_vacant_structural_local_declaration(&declaration, &result).is_err());
     }
 }

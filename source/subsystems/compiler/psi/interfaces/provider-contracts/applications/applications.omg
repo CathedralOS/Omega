@@ -15,9 +15,9 @@ public data BoundaryOperatorRequirement [copy] {
 }
 
 public machine operator_requirement_valid(
-    req: BoundaryOperatorRequirement
+    boundary_operator_requirement: BoundaryOperatorRequirement
 ) -> bool8 {
-    req.overload_len > 0u64
+    boundary_operator_requirement.overload_len > 0u64
 }
 
 public data BoundaryApplicationArg [copy] {
@@ -42,37 +42,37 @@ public machine arg_type(
 }
 
 public machine arg_const_valid(
-    arg: BoundaryApplicationArg
+    boundary_application_argument: BoundaryApplicationArg
 ) -> bool8 {
-    arg.kind == ARG_KIND_CONST && arg.value_type_len > 0u64 && arg.value_encoding_len > 0u64
+    boundary_application_argument.kind == ARG_KIND_CONST && boundary_application_argument.value_type_len > 0u64 && boundary_application_argument.value_encoding_len > 0u64
 }
 
 public machine arg_valid(
-    arg: BoundaryApplicationArg
+    boundary_application_argument: BoundaryApplicationArg
 ) -> bool8 {
-    transition arg.kind == ARG_KIND_TYPE {
+    transition boundary_application_argument.kind == ARG_KIND_TYPE {
         true -> true,
-        false -> arg_const_valid(arg)
+        false -> arg_const_valid(boundary_application_argument)
     }
 }
 
 machine exact_args_step(
-    args: @[BoundaryApplicationArg],
+    arguments: @[BoundaryApplicationArg],
     argument_index: u64,
     length: u64
 ) -> bool8
     requires argument_index <= length
-    requires length <= args.length
+    requires length <= arguments.length
     terminates by length - argument_index
 {
     let outcome: bool8 = match argument_index == length {
         true -> true,
         false -> {
-            let argument: BoundaryApplicationArg = args[argument_index];
+            let argument: BoundaryApplicationArg = arguments[argument_index];
             let ordinal: u64 = argument.binder_ordinal as u64;
             match ordinal == argument_index && arg_valid(argument) {
                 false -> false,
-                true -> exact_args_step(args, argument_index + 1u64, length)
+                true -> exact_args_step(arguments, argument_index + 1u64, length)
             }
         }
     };
@@ -81,14 +81,14 @@ machine exact_args_step(
 
 // Mirrors `BoundaryApplication::exact`: non-empty, valid arguments in exact contiguous 0..len binder order.
 public machine boundary_application_exact_valid(
-    args: @[BoundaryApplicationArg],
+    arguments: @[BoundaryApplicationArg],
     length: u64
 ) -> bool8
-    requires length <= args.length
+    requires length <= arguments.length
 {
     transition length == 0u64 {
         true -> false,
-        false -> exact_args_step(args, 0u64, length)
+        false -> exact_args_step(arguments, 0u64, length)
     }
 }
 
@@ -185,8 +185,8 @@ public machine find_demand_by_operation(
         true -> length,
         false -> {
             let min_op: u64 = demands[0u64].terminal_operation;
-            let last_idx: u64 = length - 1u64;
-            let max_op: u64 = demands[last_idx].terminal_operation;
+            let last_index: u64 = length - 1u64;
+            let max_op: u64 = demands[last_index].terminal_operation;
             match op_id < min_op || op_id > max_op {
                 true -> length,
                 false ->
@@ -194,9 +194,9 @@ public machine find_demand_by_operation(
                         true -> 0u64,
                         false ->
                             match op_id == max_op {
-                                true -> last_idx,
+                                true -> last_index,
                                 false ->
-                                    match last_idx <= 1u64 {
+                                    match last_index <= 1u64 {
                                         true -> length,
                                         false -> {
                                             let probe: u64 = op_id - min_op;
@@ -204,9 +204,9 @@ public machine find_demand_by_operation(
                                                 true ->
                                                     match demands[probe].terminal_operation == op_id {
                                                         true -> probe,
-                                                        false -> bsearch(demands, op_id, length, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(demands, op_id, length, 1u64, last_index - 1u64)
                                                     },
-                                                false -> bsearch(demands, op_id, length, 1u64, last_idx - 1u64)
+                                                false -> bsearch(demands, op_id, length, 1u64, last_index - 1u64)
                                             }
                                         }
                                     }
@@ -272,15 +272,15 @@ public machine machine_roster_contains(
                     match owner == first {
                         true -> true,
                         false -> {
-                            let last_idx: u64 = length - 1u64;
-                            let last: u64 = machines[last_idx];
+                            let last_index: u64 = length - 1u64;
+                            let last: u64 = machines[last_index];
                             match owner > last {
                                 true -> false,
                                 false ->
                                     match owner == last {
                                         true -> true,
                                         false ->
-                                            match last_idx <= 1u64 {
+                                            match last_index <= 1u64 {
                                                 true -> false,
                                                 false -> {
                                                     let probe: u64 = owner - 1u64;
@@ -288,9 +288,9 @@ public machine machine_roster_contains(
                                                         true ->
                                                             match machines[probe] == owner {
                                                                 true -> true,
-                                                                false -> bsearch(machines, owner, 1u64, last_idx - 1u64)
+                                                                false -> bsearch(machines, owner, 1u64, last_index - 1u64)
                                                             },
-                                                        false -> bsearch(machines, owner, 1u64, last_idx - 1u64)
+                                                        false -> bsearch(machines, owner, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }

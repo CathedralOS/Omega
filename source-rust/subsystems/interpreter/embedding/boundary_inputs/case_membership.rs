@@ -264,11 +264,11 @@ impl TerminalExecution<'_> {
                             "reference storage owner needs its exact whole backing geometry",
                         ));
                     }
-                    let ty = self.actual_storage_type(candidate, target)?;
-                    if actual.is_some_and(|previous| previous != ty) {
+                    let value_type = self.actual_storage_type(candidate, target)?;
+                    if actual.is_some_and(|previous| previous != value_type) {
                         return Err(malformed());
                     }
-                    actual = Some(ty);
+                    actual = Some(value_type);
                     if !selected.is_some_and(|previous| candidate.path.len() >= previous.path.len())
                     {
                         selected = Some(candidate);

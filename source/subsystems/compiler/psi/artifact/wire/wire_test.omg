@@ -5,7 +5,7 @@ use codecs/sections/calling/access_and_calling_catalog.omg as access;
 use codecs/sections/calling/callable_and_contract_catalog.omg as ccat;
 use verification/operation_evidence.omg as seals;
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/cursor.omg;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
@@ -20,8 +20,8 @@ use codecs/sections/structure/layout_catalog.omg as layout_cat;
 use codecs/sections/structure/module_catalog.omg as catalog;
 use codecs/scalars/scalar_module_declarations.omg as scalar_scope;
 use codecs/machines/scalar_machine_body.omg as scalar_values;
-use observation_profile.omg as obs;
-use verification.omg as ver;
+use observation_profile.omg;
+use verification.omg;
 
 public trait PsiArtifactWireTests {
     machine run()
@@ -87,18 +87,18 @@ public machine test_load_account_and_preparation_units()
     let opened: |wire|::LoadAccountOpenResult = |wire|::load_account_open(capped, 1024u64);
     require_true(opened.status == |wire|::LOAD_OK && opened.account.limit == 500u64 && opened.account.used == 0u64);
 
-    let c1: |wire|::LoadChargeResult = |wire|::load_account_charge(opened.account, 300u64);
-    require_true(c1.status == |wire|::LOAD_OK && c1.account.used == 300u64);
+    let load_charge_result: |wire|::LoadChargeResult = |wire|::load_account_charge(opened.account, 300u64);
+    require_true(load_charge_result.status == |wire|::LOAD_OK && load_charge_result.account.used == 300u64);
 
     // Overflowing or over-limit charge refuses without mutating used.
-    let c2: |wire|::LoadChargeResult = |wire|::load_account_charge(c1.account, 201u64);
-    require_true(c2.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && c2.account.used == 300u64);
+    let load_charge_result_2: |wire|::LoadChargeResult = |wire|::load_account_charge(load_charge_result.account, 201u64);
+    require_true(load_charge_result_2.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && load_charge_result_2.account.used == 300u64);
 
-    let c3: |wire|::LoadChargeResult = |wire|::load_account_charge(c1.account, |wire|::U64_MAX);
-    require_true(c3.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && c3.account.used == 300u64);
+    let load_charge_result_3: |wire|::LoadChargeResult = |wire|::load_account_charge(load_charge_result.account, |wire|::U64_MAX);
+    require_true(load_charge_result_3.status == |wire|::LOAD_ERR_WORK_EXHAUSTED && load_charge_result_3.account.used == 300u64);
 
-    let c4: |wire|::LoadChargeResult = |wire|::load_account_charge(c1.account, 200u64);
-    require_true(c4.status == |wire|::LOAD_OK && c4.account.used == 500u64);
+    let load_charge_result_4: |wire|::LoadChargeResult = |wire|::load_account_charge(load_charge_result.account, 200u64);
+    require_true(load_charge_result_4.status == |wire|::LOAD_OK && load_charge_result_4.account.used == 500u64);
 
     require_true(|wire|::load_preparation_units(10u64) == 40960u64);
     require_true(|wire|::load_preparation_units(|wire|::U64_MAX) == |wire|::U64_MAX);
@@ -108,7 +108,7 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem_a: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: make_fp(10u8)
@@ -119,7 +119,7 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     };
 
     // Empty selections must preserve semantic identity.
-    let bad_empty: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), sem_a, sem_b);
+    let bad_empty: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable domain_digest_encoder, |optsel|::psi_opt_sel_empty(), sem_a, sem_b);
     require_true(bad_empty.status == |wire|::OPT_EXEC_ERR_IDENTITY_STAGE_CHANGED);
 
     // Non-current vocabulary markers must be refused on construction with the rejected marker preserved.
@@ -127,7 +127,12 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
         vocabulary_marker: 142u16,
         program_fingerprint: make_fp(10u8)
     };
-    let bad_vocab_new: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), stale_sem, stale_sem);
+    let bad_vocab_new: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(
+        @mutable domain_digest_encoder,
+        |optsel|::psi_opt_sel_empty(),
+        stale_sem,
+        stale_sem
+    );
     require_true(bad_vocab_new.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && bad_vocab_new.detail_u16 == 142u16);
 
     // Non-empty selections permit input != output and round-trip identically.
@@ -135,59 +140,59 @@ public machine test_optimization_execution_record_roundtrip_and_errors()
     let built_sel: |optsel|::PsiOptBuildResult = |optsel|::psi_opt_sel_new(@tags[..]);
     require_true(built_sel.ok);
 
-    let rec_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, built_sel.selections, sem_a, sem_b);
-    require_true(rec_res.status == |wire|::OPT_EXEC_OK);
-    require_true(|wire|::opt_exec_record_validate_output(rec_res.record, sem_b) == |wire|::OPT_EXEC_OK);
-    require_true(|wire|::opt_exec_record_validate_output(rec_res.record, sem_a) == |wire|::OPT_EXEC_ERR_OUTPUT_MISMATCH);
+    let rec_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable domain_digest_encoder, built_sel.selections, sem_a, sem_b);
+    require_true(rec_result.status == |wire|::OPT_EXEC_OK);
+    require_true(|wire|::opt_exec_record_validate_output(rec_result.record, sem_b) == |wire|::OPT_EXEC_OK);
+    require_true(|wire|::opt_exec_record_validate_output(rec_result.record, sem_a) == |wire|::OPT_EXEC_ERR_OUTPUT_MISMATCH);
 
-    let encoded: |wire|::OptExecEncodeResult = |wire|::opt_exec_record_encode(rec_res.record);
+    let encoded: |wire|::OptExecEncodeResult = |wire|::opt_exec_record_encode(rec_result.record);
     // 18 header + (16 + 2) selections + 68 identities = 104 bytes.
     require_true(encoded.len == 104u64);
 
-    let decoded: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..104u64]);
+    let decoded: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..104u64]);
     require_true(decoded.status == |wire|::OPT_EXEC_OK);
-    require_true(|wire|::bytes32_eq(decoded.record.identity, rec_res.record.identity));
+    require_true(|wire|::bytes32_eq(decoded.record.identity, rec_result.record.identity));
     require_true(|wire|::terminal_psi_identity_eq(decoded.record.input_semantic, sem_a));
     require_true(|wire|::terminal_psi_identity_eq(decoded.record.output_semantic, sem_b));
 
     // Trailing byte must be refused.
-    let trailing_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..105u64]);
-    require_true(trailing_res.status == |wire|::OPT_EXEC_ERR_TRAILING_BYTES && trailing_res.trailing == 1u64);
+    let trailing_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..105u64]);
+    require_true(trailing_result.status == |wire|::OPT_EXEC_ERR_TRAILING_BYTES && trailing_result.trailing == 1u64);
 
     // Truncation must be refused.
-    let trunc_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @encoded.bytes[0u64..103u64]);
-    require_true(trunc_res.status == |wire|::OPT_EXEC_ERR_UNEXPECTED_END);
+    let trunc_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @encoded.bytes[0u64..103u64]);
+    require_true(trunc_result.status == |wire|::OPT_EXEC_ERR_UNEXPECTED_END);
 
     // Corrupt magic and non-current vocabulary markers must be refused with exact marker detail.
     mutable bad_magic: [u8; 111] = encoded.bytes;
     bad_magic[0] = 0u8;
-    let bad_magic_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @bad_magic[0u64..104u64]);
-    require_true(bad_magic_res.status == |wire|::OPT_EXEC_ERR_INVALID_MAGIC);
+    let bad_magic_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @bad_magic[0u64..104u64]);
+    require_true(bad_magic_result.status == |wire|::OPT_EXEC_ERR_INVALID_MAGIC);
 
     mutable zero_vocab: [u8; 111] = encoded.bytes;
     zero_vocab[36] = 0u8;
     zero_vocab[37] = 0u8;
-    let zero_vocab_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @zero_vocab[0u64..104u64]);
-    require_true(zero_vocab_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && zero_vocab_res.detail_u16 == 0u16);
+    let zero_vocab_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @zero_vocab[0u64..104u64]);
+    require_true(zero_vocab_result.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && zero_vocab_result.detail_u16 == 0u16);
 
     mutable stale_in_vocab: [u8; 111] = encoded.bytes;
     stale_in_vocab[36] = 142u8;
     stale_in_vocab[37] = 0u8;
-    let stale_in_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @stale_in_vocab[0u64..104u64]);
-    require_true(stale_in_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_in_res.detail_u16 == 142u16);
+    let stale_in_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @stale_in_vocab[0u64..104u64]);
+    require_true(stale_in_result.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_in_result.detail_u16 == 142u16);
 
     mutable stale_out_vocab: [u8; 111] = encoded.bytes;
     stale_out_vocab[70] = 144u8;
     stale_out_vocab[71] = 0u8;
-    let stale_out_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable enc, @stale_out_vocab[0u64..104u64]);
-    require_true(stale_out_res.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_out_res.detail_u16 == 144u16);
+    let stale_output_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_decode(@mutable domain_digest_encoder, @stale_out_vocab[0u64..104u64]);
+    require_true(stale_output_result.status == |wire|::OPT_EXEC_ERR_UNSUPPORTED_VOCABULARY && stale_output_result.detail_u16 == 144u16);
 }
 
 public machine test_artifact_manifest_and_publication_sensitivity()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
     let sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: make_fp(30u8)
@@ -199,14 +204,30 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     let pub_a: [u8; 2] = [11u8, 22u8];
     let pub_b: [u8; 2] = [11u8, 23u8];
 
-    let m_base: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(@mutable enc, sem, opt_id, false, @empty_slice[..], false, @empty_slice[..]);
-    let m_with_inst: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(@mutable enc, sem, opt_id, true, @inst_bytes[..], true, @dbg_bytes[..]);
+    let m_base: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(
+        @mutable domain_digest_encoder,
+        sem,
+        opt_id,
+        false,
+        @empty_slice[..],
+        false,
+        @empty_slice[..]
+    );
+    let m_with_inst: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_build(
+        @mutable domain_digest_encoder,
+        sem,
+        opt_id,
+        true,
+        @inst_bytes[..],
+        true,
+        @dbg_bytes[..]
+    );
     require_true(!|wire|::bytes32_eq(m_base.identity, m_with_inst.identity));
 
     // Replacing publication re-derives from base manifest identity rather than chaining.
-    let m_pub_a: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_with_inst, @pub_a[..]);
-    let m_pub_b_direct: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_with_inst, @pub_b[..]);
-    let m_pub_b_replaced: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_pub_a, @pub_b[..]);
+    let m_pub_a: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable domain_digest_encoder, m_with_inst, @pub_a[..]);
+    let m_pub_b_direct: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable domain_digest_encoder, m_with_inst, @pub_b[..]);
+    let m_pub_b_replaced: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable domain_digest_encoder, m_pub_a, @pub_b[..]);
     require_true(!|wire|::bytes32_eq(m_pub_a.identity, m_pub_b_direct.identity));
     require_true(|wire|::artifact_manifest_eq(@m_pub_b_direct, @m_pub_b_replaced));
     // Independent BLAKE3 vectors for the format-4 Rust manifest framing.
@@ -218,16 +239,16 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     require_true(|wire|::bytes32_eq(m_pub_b_direct.identity, published));
 
     // Validate `artifact_manifest_for_semantic` and `artifact_manifest_validate_with_publication`.
-    let opt_res: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable enc, |optsel|::psi_opt_sel_empty(), sem, sem);
-    require_true(opt_res.status == |wire|::OPT_EXEC_OK);
+    let opt_result: |wire|::OptExecRecordResult = |wire|::opt_exec_record_new(@mutable domain_digest_encoder, |optsel|::psi_opt_sel_empty(), sem, sem);
+    require_true(opt_result.status == |wire|::OPT_EXEC_OK);
     let other_sem: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: |wire|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: make_fp(31u8)
     };
     let bad_opt: |wire|::ArtifactManifestResult = |wire|::artifact_manifest_for_semantic(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         other_sem,
-        opt_res.record,
+        opt_result.record,
         false,
         @empty_slice[..],
         false,
@@ -236,20 +257,24 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     require_true(bad_opt.status == |wire|::MANIFEST_ERR_OPTIMIZATION_OUTPUT);
 
     let good_manifest: |wire|::ArtifactManifestResult = |wire|::artifact_manifest_for_semantic(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         sem,
-        opt_res.record,
+        opt_result.record,
         false,
         @empty_slice[..],
         false,
         @empty_slice[..]
     );
     require_true(good_manifest.status == |wire|::MANIFEST_OK);
-    let published_manifest: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, good_manifest.manifest, @pub_a[..]);
+    let published_manifest: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(
+        @mutable domain_digest_encoder,
+        good_manifest.manifest,
+        @pub_a[..]
+    );
     require_true(|wire|::artifact_manifest_validate_with_publication(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         sem,
-        opt_res.record,
+        opt_result.record,
         false,
         @empty_slice[..],
         false,
@@ -259,9 +284,9 @@ public machine test_artifact_manifest_and_publication_sensitivity()
         @published_manifest
     ) == |wire|::MANIFEST_OK);
     require_true(|wire|::artifact_manifest_validate_with_publication(
-        @mutable enc,
+        @mutable domain_digest_encoder,
         sem,
-        opt_res.record,
+        opt_result.record,
         false,
         @empty_slice[..],
         false,
@@ -276,11 +301,11 @@ public machine test_debug_map_validation_and_package_event_tags()
     satisfies PsiArtifactWireTests::run
     crashes? Trap
 {
-    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
-    let src_a: [u8; 5] = "alpha";
-    let src_b: [u8; 5] = "alphb";
-    let d_a: [u8; 32] = |wire|::debug_source_digest(@mutable enc, @src_a[..]);
-    let d_b: [u8; 32] = |wire|::debug_source_digest(@mutable enc, @src_b[..]);
+    mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
+    let source_a: [u8; 5] = "alpha";
+    let source_b: [u8; 5] = "alphb";
+    let d_a: [u8; 32] = |wire|::debug_source_digest(@mutable domain_digest_encoder, @source_a[..]);
+    let d_b: [u8; 32] = |wire|::debug_source_digest(@mutable domain_digest_encoder, @source_b[..]);
     require_true(!|wire|::bytes32_eq(d_a, d_b));
 
     let files: [|wire|::DebugSourceFileEntry; 3] = [
@@ -329,104 +354,110 @@ public machine test_observation_profile_header_ordering_and_validation()
     crashes? Trap
 {
     let id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |obs|::OBS_VOCABULARY_MARKER_CURRENT,
+        vocabulary_marker: |observation_profile|::OBS_VOCABULARY_MARKER_CURRENT,
         program_fingerprint: make_fp(30u8)
     };
     mutable buffer: [u8; 73];
-    require_true(|obs|::obs_encode_header(id, @mutable buffer[..]) == |obs|::OBS_OK);
+    require_true(|observation_profile|::obs_encode_header(id, @mutable buffer[..]) == |observation_profile|::OBS_OK);
 
-    let dec: |obs|::ObservationHeaderDecode = |obs|::obs_decode_header(@buffer[..]);
-    require_true(dec.status == |obs|::OBS_OK && dec.schema_version == |obs|::OBS_SCHEMA_VERSION);
-    require_true(|obs|::obs_compare_identities(dec.identity, id) == |obs|::OBS_OK);
-    require_true(|obs|::obs_check_expected_commitment(dec.identity, true, id.program_fingerprint) == |obs|::OBS_OK);
-    require_true(|obs|::obs_check_expected_commitment(dec.identity, true, make_fp(40u8)) == |obs|::OBS_ERR_COMMITMENT_MISMATCH);
+    let observation_header_decode: |observation_profile|::ObservationHeaderDecode = |observation_profile|::obs_decode_header(@buffer[..]);
+    require_true(observation_header_decode.status == |observation_profile|::OBS_OK && observation_header_decode.schema_version == |observation_profile|::OBS_SCHEMA_VERSION);
+    require_true(|observation_profile|::obs_compare_identities(observation_header_decode.identity, id) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_check_expected_commitment(observation_header_decode.identity, true, id.program_fingerprint) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_check_expected_commitment(observation_header_decode.identity, true, make_fp(40u8)) == |observation_profile|::OBS_ERR_COMMITMENT_MISMATCH);
 
     // Non-current vocabulary markers (142, 144) are refused on both encode and decode.
     let stale_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
         vocabulary_marker: 142u16,
         program_fingerprint: make_fp(30u8)
     };
-    require_true(|obs|::obs_encode_header(stale_id, @mutable buffer[..]) == |obs|::OBS_ERR_INVALID_VOCABULARY);
-    mutable bad_vocab_buf: [u8; 73] = buffer;
-    bad_vocab_buf[39] = 142u8;
-    bad_vocab_buf[40] = 0u8;
-    require_true(|obs|::obs_decode_header(@bad_vocab_buf[..]).status == |obs|::OBS_ERR_INVALID_VOCABULARY);
-    bad_vocab_buf[39] = 144u8;
-    require_true(|obs|::obs_decode_header(@bad_vocab_buf[..]).status == |obs|::OBS_ERR_INVALID_VOCABULARY);
+    require_true(|observation_profile|::obs_encode_header(stale_id, @mutable buffer[..]) == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
+    mutable bad_vocab_buffer: [u8; 73] = buffer;
+    bad_vocab_buffer[39] = 142u8;
+    bad_vocab_buffer[40] = 0u8;
+    require_true(|observation_profile|::obs_decode_header(@bad_vocab_buffer[..]).status == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
+    bad_vocab_buffer[39] = 144u8;
+    require_true(|observation_profile|::obs_decode_header(@bad_vocab_buffer[..]).status == |observation_profile|::OBS_ERR_INVALID_VOCABULARY);
 
     // Empty input, zero commitment, and wrong schema version are refused.
     let empty: [u8; 0] = [];
-    require_true(|obs|::obs_decode_header(@empty[..]).status == |obs|::OBS_ERR_EMPTY);
+    require_true(|observation_profile|::obs_decode_header(@empty[..]).status == |observation_profile|::OBS_ERR_EMPTY);
     let zero_id: |wire|::TerminalPsiIdentity = |wire|::TerminalPsiIdentity {
-        vocabulary_marker: |obs|::OBS_VOCABULARY_MARKER_CURRENT,
+        vocabulary_marker: |observation_profile|::OBS_VOCABULARY_MARKER_CURRENT,
         program_fingerprint: |wire|::bytes32_zero()
     };
-    require_true(|obs|::obs_encode_header(zero_id, @mutable buffer[..]) == |obs|::OBS_ERR_ZERO_COMMITMENT);
+    require_true(|observation_profile|::obs_encode_header(zero_id, @mutable buffer[..]) == |observation_profile|::OBS_ERR_ZERO_COMMITMENT);
     buffer[37] = 9u8;
-    require_true(|obs|::obs_decode_header(@buffer[..]).status == |obs|::OBS_ERR_UNSUPPORTED_VERSION);
+    require_true(|observation_profile|::obs_decode_header(@buffer[..]).status == |observation_profile|::OBS_ERR_UNSUPPORTED_VERSION);
 
     // Scalar schema and zero-alloc port-write argument check.
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_BOOL, 0u16) == |obs|::OBS_OK);
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 16u16) == |obs|::OBS_OK);
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_SIGNED, 4096u16) == |obs|::OBS_OK);
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_SIGNED, 4097u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_ADDRESS, 64u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
-    require_true(|obs|::obs_validate_scalar_schema(|obs|::OBS_SCALAR_CALLABLE, 0u16) == |obs|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_BOOL, 0u16) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_UNSIGNED, 16u16) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_SIGNED, 4096u16) == |observation_profile|::OBS_OK);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_SIGNED, 4097u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_FIXED_UNSIGNED, 0u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_ADDRESS, 64u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
+    require_true(|observation_profile|::obs_validate_scalar_schema(|observation_profile|::OBS_SCALAR_CALLABLE, 0u16) == |observation_profile|::OBS_ERR_INVALID_SCALAR_SCHEMA);
 
-    let pw_ok: [|obs|::ObservationInputArg; 2] = [
-        |obs|::ObservationInputArg {
+    let pw_ok: [|observation_profile|::ObservationInputArg; 2] = [
+        |observation_profile|::ObservationInputArg {
             is_scalar: true,
-            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
             bits: 16u16
         },
-        |obs|::ObservationInputArg {
+        |observation_profile|::ObservationInputArg {
             is_scalar: true,
-            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
             bits: 8u16
         }
     ];
-    let pw_bad: [|obs|::ObservationInputArg; 2] = [
-        |obs|::ObservationInputArg {
+    let pw_bad: [|observation_profile|::ObservationInputArg; 2] = [
+        |observation_profile|::ObservationInputArg {
             is_scalar: true,
-            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
             bits: 32u16
         },
-        |obs|::ObservationInputArg {
+        |observation_profile|::ObservationInputArg {
             is_scalar: true,
-            scalar_kind: |obs|::OBS_SCALAR_FIXED_UNSIGNED,
+            scalar_kind: |observation_profile|::OBS_SCALAR_FIXED_UNSIGNED,
             bits: 8u16
         }
     ];
-    require_true(|obs|::obs_is_port_write_arguments(@pw_ok[..]));
-    require_true(!|obs|::obs_is_port_write_arguments(@pw_bad[..]));
+    require_true(|observation_profile|::obs_is_port_write_arguments(@pw_ok[..]));
+    require_true(!|observation_profile|::obs_is_port_write_arguments(@pw_bad[..]));
 
     // Crash-site and boundary-crash strict ordering.
-    let s1: |obs|::ObservationCrashSite = |obs|::ObservationCrashSite {
-        site: |obs|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 3u64 },
-        cause: |obs|::OBS_CAUSE_TRAP
+    let observation_crash_site: |observation_profile|::ObservationCrashSite = |observation_profile|::ObservationCrashSite {
+        site: |observation_profile|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 3u64 },
+        cause: |observation_profile|::OBS_CAUSE_TRAP
     };
-    let s2: |obs|::ObservationCrashSite = |obs|::ObservationCrashSite {
-        site: |obs|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 4u64 },
-        cause: |obs|::OBS_CAUSE_ABORT
+    let observation_crash_site_2: |observation_profile|::ObservationCrashSite = |observation_profile|::ObservationCrashSite {
+        site: |observation_profile|::ObservationEdgeSite { machine_id: 1u64, block_id: 2u64, edge_id: 4u64 },
+        cause: |observation_profile|::OBS_CAUSE_ABORT
     };
-    let ordered_crashes: [|obs|::ObservationCrashSite; 2] = [s1, s2];
-    let dup_crashes: [|obs|::ObservationCrashSite; 2] = [s1, s1];
-    require_true(|obs|::crash_sites_strictly_increasing(@ordered_crashes[..]));
-    require_true(!|obs|::crash_sites_strictly_increasing(@dup_crashes[..]));
+    let ordered_crashes: [|observation_profile|::ObservationCrashSite; 2] = [observation_crash_site, observation_crash_site_2];
+    let dup_crashes: [|observation_profile|::ObservationCrashSite; 2] = [observation_crash_site, observation_crash_site];
+    require_true(|observation_profile|::crash_sites_strictly_increasing(@ordered_crashes[..]));
+    require_true(!|observation_profile|::crash_sites_strictly_increasing(@dup_crashes[..]));
 
-    let bk1: |obs|::ObservationBoundaryCrashKey = |obs|::ObservationBoundaryCrashKey {
-        site: |obs|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
-        cause: |obs|::OBS_CAUSE_TRAP
+    let observation_boundary_crash_key: |observation_profile|::ObservationBoundaryCrashKey = |observation_profile|::ObservationBoundaryCrashKey {
+        site: |observation_profile|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
+        cause: |observation_profile|::OBS_CAUSE_TRAP
     };
-    let bk2: |obs|::ObservationBoundaryCrashKey = |obs|::ObservationBoundaryCrashKey {
-        site: |obs|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
-        cause: |obs|::OBS_CAUSE_ABORT
+    let observation_boundary_crash_key_2: |observation_profile|::ObservationBoundaryCrashKey = |observation_profile|::ObservationBoundaryCrashKey {
+        site: |observation_profile|::ObservationOperationSite { machine_id: 1u64, block_id: 1u64, operation_id: 5u64 },
+        cause: |observation_profile|::OBS_CAUSE_ABORT
     };
-    let ok_bk: [|obs|::ObservationBoundaryCrashKey; 2] = [bk1, bk2];
-    let bad_bk: [|obs|::ObservationBoundaryCrashKey; 2] = [bk2, bk1];
-    require_true(|obs|::boundary_crash_keys_strictly_increasing(@ok_bk[..]));
-    require_true(!|obs|::boundary_crash_keys_strictly_increasing(@bad_bk[..]));
+    let ok_bk: [|observation_profile|::ObservationBoundaryCrashKey; 2] = [
+        observation_boundary_crash_key,
+        observation_boundary_crash_key_2
+    ];
+    let bad_bk: [|observation_profile|::ObservationBoundaryCrashKey; 2] = [
+        observation_boundary_crash_key_2,
+        observation_boundary_crash_key
+    ];
+    require_true(|observation_profile|::boundary_crash_keys_strictly_increasing(@ok_bk[..]));
+    require_true(!|observation_profile|::boundary_crash_keys_strictly_increasing(@bad_bk[..]));
 }
 
 public machine test_wire_verification_seals_citations_and_identity_rows()
@@ -434,26 +465,26 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
     crashes? Trap
 {
     // Obligation evidence seal fingerprinting and tamper sensitivity.
-    mutable enc: |de|::DomainDigestEncoder = |de|::DomainDigestEncoder { hasher: |blake3|::init() };
+    mutable domain_digest_encoder: |digest_encoder|::DomainDigestEncoder = |digest_encoder|::DomainDigestEncoder { hasher: |blake3|::init() };
     let parts_a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let parts_b: [u8; 4] = [1u8, 2u8, 3u8, 5u8];
-    let fp_a: [u8; 32] = |ver|::evidence_seal_fingerprint(@mutable enc, @parts_a[..]);
-    require_true(|ver|::evidence_seal_intact(@mutable enc, @parts_a[..], fp_a));
-    require_true(!|ver|::evidence_seal_intact(@mutable enc, @parts_b[..], fp_a));
+    let fp_a: [u8; 32] = |verification|::evidence_seal_fingerprint(@mutable domain_digest_encoder, @parts_a[..]);
+    require_true(|verification|::evidence_seal_intact(@mutable domain_digest_encoder, @parts_a[..], fp_a));
+    require_true(!|verification|::evidence_seal_intact(@mutable domain_digest_encoder, @parts_b[..], fp_a));
 
     // Identity formation catalog validation & suffix contiguity.
-    let no_rows: [|ver|::IdentityFormationRow; 0] = [];
-    let no_spans: [|ver|::OriginSpan; 0] = [];
-    require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], false, 0u64) == |ver|::VERIFY_OK);
-    require_true(|ver|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], true, 0u64) == |ver|::VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE);
+    let no_rows: [|verification|::IdentityFormationRow; 0] = [];
+    let no_spans: [|verification|::OriginSpan; 0] = [];
+    require_true(|verification|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], false, 0u64) == |verification|::VERIFY_OK);
+    require_true(|verification|::validate_identity_formation_rows(@no_rows[..], @no_spans[..], true, 0u64) == |verification|::VERIFY_ERR_EMPTY_WITH_PROOF_EVIDENCE);
 
-    let spans_ok: [|ver|::OriginSpan; 2] = [
-        |ver|::OriginSpan { start: 10u32, end: 20u32 },
-        |ver|::OriginSpan { start: 25u32, end: 25u32 }
+    let spans_ok: [|verification|::OriginSpan; 2] = [
+        |verification|::OriginSpan { start: 10u32, end: 20u32 },
+        |verification|::OriginSpan { start: 25u32, end: 25u32 }
     ];
-    let spans_bad: [|ver|::OriginSpan; 1] = [|ver|::OriginSpan { start: 30u32, end: 20u32 }];
-    let rows_ok: [|ver|::IdentityFormationRow; 2] = [
-        |ver|::IdentityFormationRow {
+    let spans_bad: [|verification|::OriginSpan; 1] = [|verification|::OriginSpan { start: 30u32, end: 20u32 }];
+    let rows_ok: [|verification|::IdentityFormationRow; 2] = [
+        |verification|::IdentityFormationRow {
             declaration: 3u32,
             has_owner_identity: true,
             has_carrier_identity: true,
@@ -461,7 +492,7 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
             origins_len: 1u32,
             carriers_len: 1u32
         },
-        |ver|::IdentityFormationRow {
+        |verification|::IdentityFormationRow {
             declaration: 4u32,
             has_owner_identity: true,
             has_carrier_identity: true,
@@ -470,69 +501,69 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
             carriers_len: 1u32
         }
     ];
-    require_true(|ver|::validate_identity_formation_rows(@rows_ok[..], @spans_ok[..], true, 5u64) == |ver|::VERIFY_OK);
-    require_true(|ver|::verify_identity_formation_suffix(@rows_ok[..], 5u64) == |ver|::VERIFY_OK);
-    require_true(|ver|::verify_identity_formation_suffix(@rows_ok[..], 6u64) == |ver|::VERIFY_ERR_UNASSOCIATED_DECLARATIONS);
+    require_true(|verification|::validate_identity_formation_rows(@rows_ok[..], @spans_ok[..], true, 5u64) == |verification|::VERIFY_OK);
+    require_true(|verification|::verify_identity_formation_suffix(@rows_ok[..], 5u64) == |verification|::VERIFY_OK);
+    require_true(|verification|::verify_identity_formation_suffix(@rows_ok[..], 6u64) == |verification|::VERIFY_ERR_UNASSOCIATED_DECLARATIONS);
 
-    let row_inv: [|ver|::IdentityFormationRow; 1] = [|ver|::IdentityFormationRow { declaration: 0u32, has_owner_identity: true, has_carrier_identity: true, origins_start: 0u32, origins_len: 1u32, carriers_len: 1u32 }];
-    require_true(|ver|::validate_identity_formation_rows(@row_inv[..], @spans_bad[..], true, 1u64) == |ver|::VERIFY_ERR_INVALID_ORIGINS);
+    let row_inv: [|verification|::IdentityFormationRow; 1] = [|verification|::IdentityFormationRow { declaration: 0u32, has_owner_identity: true, has_carrier_identity: true, origins_start: 0u32, origins_len: 1u32, carriers_len: 1u32 }];
+    require_true(|verification|::validate_identity_formation_rows(@row_inv[..], @spans_bad[..], true, 1u64) == |verification|::VERIFY_ERR_INVALID_ORIGINS);
 
     // Theorem citation strict ordering and O(1)/O(log N) site range partition points.
-    let no_cits: [|ver|::TheoremCitationKey; 0] = [];
-    let r_empty: |ver|::CitationRange = |ver|::citation_range_for_site(@no_cits[..], 1u64, 1u64);
+    let no_cits: [|verification|::TheoremCitationKey; 0] = [];
+    let r_empty: |verification|::CitationRange = |verification|::citation_range_for_site(@no_cits[..], 1u64, 1u64);
     require_true(r_empty.start == 0u64 && r_empty.end == 0u64);
 
-    let one_cit: [|ver|::TheoremCitationKey; 1] = [|ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 }];
-    let r_one_hit: |ver|::CitationRange = |ver|::citation_range_for_site(@one_cit[..], 2u64, 5u64);
+    let one_cit: [|verification|::TheoremCitationKey; 1] = [|verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 }];
+    let r_one_hit: |verification|::CitationRange = |verification|::citation_range_for_site(@one_cit[..], 2u64, 5u64);
     require_true(r_one_hit.start == 0u64 && r_one_hit.end == 1u64);
-    let r_one_lo: |ver|::CitationRange = |ver|::citation_range_for_site(@one_cit[..], 2u64, 4u64);
+    let r_one_lo: |verification|::CitationRange = |verification|::citation_range_for_site(@one_cit[..], 2u64, 4u64);
     require_true(r_one_lo.start == 0u64 && r_one_lo.end == 0u64);
-    let r_one_hi: |ver|::CitationRange = |ver|::citation_range_for_site(@one_cit[..], 2u64, 6u64);
+    let r_one_hi: |verification|::CitationRange = |verification|::citation_range_for_site(@one_cit[..], 2u64, 6u64);
     require_true(r_one_hi.start == 1u64 && r_one_hi.end == 1u64);
 
-    let all_same_cits: [|ver|::TheoremCitationKey; 3] = [
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 2u32 }
+    let all_same_cits: [|verification|::TheoremCitationKey; 3] = [
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 2u32 }
     ];
-    let r_all: |ver|::CitationRange = |ver|::citation_range_for_site(@all_same_cits[..], 2u64, 5u64);
+    let r_all: |verification|::CitationRange = |verification|::citation_range_for_site(@all_same_cits[..], 2u64, 5u64);
     require_true(r_all.start == 0u64 && r_all.end == 3u64);
 
-    let two_cits: [|ver|::TheoremCitationKey; 2] = [
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 }
+    let two_cits: [|verification|::TheoremCitationKey; 2] = [
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 }
     ];
-    let r_two_first: |ver|::CitationRange = |ver|::citation_range_for_site(@two_cits[..], 1u64, 10u64);
+    let r_two_first: |verification|::CitationRange = |verification|::citation_range_for_site(@two_cits[..], 1u64, 10u64);
     require_true(r_two_first.start == 0u64 && r_two_first.end == 1u64);
-    let r_two_second: |ver|::CitationRange = |ver|::citation_range_for_site(@two_cits[..], 2u64, 9u64);
+    let r_two_second: |verification|::CitationRange = |verification|::citation_range_for_site(@two_cits[..], 2u64, 9u64);
     require_true(r_two_second.start == 1u64 && r_two_second.end == 2u64);
-    let r_two_gap: |ver|::CitationRange = |ver|::citation_range_for_site(@two_cits[..], 2u64, 5u64);
+    let r_two_gap: |verification|::CitationRange = |verification|::citation_range_for_site(@two_cits[..], 2u64, 5u64);
     require_true(r_two_gap.start == r_two_gap.end);
 
-    let cits: [|ver|::TheoremCitationKey; 6] = [
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 1u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 1u32 }
+    let cits: [|verification|::TheoremCitationKey; 6] = [
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 1u64, site_op_id: 10u64, proof_position: 1u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 5u64, proof_position: 1u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 9u64, proof_position: 1u32 }
     ];
-    require_true(|ver|::validate_citation_order(@cits[..]) == |ver|::VERIFY_OK);
-    let r_prefix: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 1u64, 10u64);
+    require_true(|verification|::validate_citation_order(@cits[..]) == |verification|::VERIFY_OK);
+    let r_prefix: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 1u64, 10u64);
     require_true(r_prefix.start == 0u64 && r_prefix.end == 2u64);
-    let r25: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 5u64);
-    require_true(r25.start == 2u64 && r25.end == 4u64);
-    let r_suffix: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 9u64);
+    let citation_range: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 2u64, 5u64);
+    require_true(citation_range.start == 2u64 && citation_range.end == 4u64);
+    let r_suffix: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 2u64, 9u64);
     require_true(r_suffix.start == 4u64 && r_suffix.end == 6u64);
-    let r_miss: |ver|::CitationRange = |ver|::citation_range_for_site(@cits[..], 2u64, 7u64);
+    let r_miss: |verification|::CitationRange = |verification|::citation_range_for_site(@cits[..], 2u64, 7u64);
     require_true(r_miss.start == r_miss.end);
 
     // Closed callable catalog binary search.
     let callables: [u64; 3] = [10u64, 42u64, 99u64];
-    require_true(|ver|::closed_callable_contains(@callables[..], 10u64));
-    require_true(|ver|::closed_callable_contains(@callables[..], 42u64));
-    require_true(|ver|::closed_callable_contains(@callables[..], 99u64));
-    require_true(!|ver|::closed_callable_contains(@callables[..], 41u64));
+    require_true(|verification|::closed_callable_contains(@callables[..], 10u64));
+    require_true(|verification|::closed_callable_contains(@callables[..], 42u64));
+    require_true(|verification|::closed_callable_contains(@callables[..], 99u64));
+    require_true(!|verification|::closed_callable_contains(@callables[..], 41u64));
 }
 
 public machine test_semantic_prefix()
@@ -842,100 +873,100 @@ public machine test_declaration_graph_obligation_owners()
     mutable graph_rows: [|scalar_scope|::GraphMachine; 32];
     mutable data: [u8; 349];
     // Empty identity sentinel, "x", empty prelude and one checked declaration.
-    data[4] = 1;
-    data[8] = 120;
-    data[102] = 1;
-    data[106] = 2;
-    data[107] = 1;
-    data[111] = 1;
-    data[115] = 1;
-    data[123] = 1;
-    data[127] = 1;
-    data[131] = 7;
+    data [4] = 1;
+    data [8] = 120;
+    data [102] = 1;
+    data [106] = 2;
+    data [107] = 1;
+    data [111] = 1;
+    data [115] = 1;
+    data [123] = 1;
+    data [127] = 1;
+    data [131] = 7;
     // One toolchain contract with an entry requirement.
-    data[166] = 1;
-    data[170] = 1;
-    data[174] = 1;
-    data[175] = 1;
-    data[180] = 1;
-    data[181] = 1;
-    data[186] = 1;
-    data[187] = 1;
-    data[191] = 120;
-    data[192] = 5;
-    data[199] = 1;
-    data[200] = 1;
-    data[203] = 1;
-    data[208] = 1;
+    data [166] = 1;
+    data [170] = 1;
+    data [174] = 1;
+    data [175] = 1;
+    data [180] = 1;
+    data [181] = 1;
+    data [186] = 1;
+    data [187] = 1;
+    data [191] = 120;
+    data [192] = 5;
+    data [199] = 1;
+    data [200] = 1;
+    data [203] = 1;
+    data [208] = 1;
     // Callable association, obligation flag and selected machine plan.
-    data[213] = 1;
-    data[217] = 1;
-    data[221] = 1;
-    data[222] = 1;
-    data[230] = 1;
-    data[232] = 1;
-    data[236] = 1;
-    data[252] = 1;
+    data [213] = 1;
+    data [217] = 1;
+    data [221] = 1;
+    data [222] = 1;
+    data [230] = 1;
+    data [232] = 1;
+    data [236] = 1;
+    data [252] = 1;
     // Declaration and owner lists both contain machine 1. No outgoing calls.
-    data[257] = 1;
-    data[261] = 1;
-    data[265] = 1;
-    data[269] = 1;
-    data[277] = 1;
-    data[281] = 1;
+    data [257] = 1;
+    data [261] = 1;
+    data [265] = 1;
+    data [269] = 1;
+    data [277] = 1;
+    data [281] = 1;
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
-    require_true(read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    require_true(read_scope(@data [..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
     require_true(graph_rows[0].owns_obligations && graph_rows[0].entry_requires && graph.has_entry_requirements);
-    check_boundary_scope(@data[..301], @mutable graph, @mutable graph_rows[..]);
-    require_true(!read_scope(@data[0..272], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[269] = 2;
-    require_true(!read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[269] = 0;
-    require_true(!read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[269] = 1;
-    data[230] = 0;
-    require_true(!read_scope(@data[..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    check_boundary_scope(@data [..301], @mutable graph, @mutable graph_rows[..]);
+    require_true(!read_scope(@data [0..272], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [269] = 2;
+    require_true(!read_scope(@data [..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [269] = 0;
+    require_true(!read_scope(@data [..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [269] = 1;
+    data [230] = 0;
+    require_true(!read_scope(@data [..301], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     // Reuse the graph without the owner or entry requirement. Shift the
     // summary up one word after removing the owner's declaration id.
-    data[200] = 0;
-    data[265] = 0;
-    data[269] = 0;
-    data[273] = 1;
-    data[281] = 0;
-    require_true(read_scope(@data[0..297], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [200] = 0;
+    data [265] = 0;
+    data [269] = 0;
+    data [273] = 1;
+    data [281] = 0;
+    require_true(read_scope(@data [0..297], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     require_true(!graph_rows[0].owns_obligations && !graph_rows[0].entry_requires && !graph.has_entry_requirements && graph.obligation_owner_count == 0);
 
     // Add one direct self-call and a checked component for its ordinal.
-    data[281] = 1;
-    data[289] = 1;
-    data[309] = 1;
-    data[317] = 1;
-    data[321] = 1;
-    data[325] = 1;
-    data[329] = 1;
-    data[337] = 1;
-    require_true(read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && progress[0]);
-    require_true(!read_scope(@data[..340], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[333] = 1;
-    require_true(!read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[333] = 0;
-    data[337] = 2;
-    require_true(!read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[337] = 1;
-    data[313] = 1;
-    require_true(!read_scope(@data[..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
-    data[313] = 0;
-    data[309] = 2;
-    data[341] = 1;
-    data[345] = 1;
-    require_true(!read_scope(@data[..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [281] = 1;
+    data [289] = 1;
+    data [309] = 1;
+    data [317] = 1;
+    data [321] = 1;
+    data [325] = 1;
+    data [329] = 1;
+    data [337] = 1;
+    require_true(read_scope(@data [..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && progress[0]);
+    require_true(!read_scope(@data [..340], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [333] = 1;
+    require_true(!read_scope(@data [..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [333] = 0;
+    data [337] = 2;
+    require_true(!read_scope(@data [..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [337] = 1;
+    data [313] = 1;
+    require_true(!read_scope(@data [..341], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
+    data [313] = 0;
+    data [309] = 2;
+    data [341] = 1;
+    data [345] = 1;
+    require_true(!read_scope(@data [..], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]));
     // Reusing the same site without a component must drop its evidence.
-    data[309] = 0;
-    require_true(read_scope(@data[..317], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && !progress[0]);
+    data [309] = 0;
+    require_true(read_scope(@data [..317], @mutable graph, @mutable graph_rows[..], @mutable sites[..], @mutable progress[..]) && !progress[0]);
 
-    check_call_location(@data[..317], @mutable graph, @mutable graph_rows[..]);
+    check_call_location(@data [..317], @mutable graph, @mutable graph_rows[..]);
 
     machine read_scope(
         input: @[u8],
@@ -1266,29 +1297,29 @@ machine check_boundary_scope(
     mutable data: [u8; 417];
     mutable sites: [|scalar_values|::CallSite; 4];
     mutable progress: [bool8; 4];
-    require_true(|bytes|::write_bytes(@mutable data[..], 0, @source[..166]).ok);
-    require_true(|bytes|::write_bytes(@mutable data[..], 166, @source[106..166]).ok);
-    data[102] = 2;
-    data[183] = 2;
-    require_true(|bytes|::write_bytes(@mutable data[..], 226, @source[166..213]).ok);
-    require_true(|bytes|::write_bytes(@mutable data[..], 273, @source[170..213]).ok);
-    data[226] = 2;
-    data[273] = 2;
-    data[278] = 2;
-    data[284] = 0; // supplies_body
-    data[294] = 121; // y
-    data[303] = 0;
-    require_true(|bytes|::write_bytes(@mutable data[..], 316, @source[213..230]).ok);
-    data[316] = 2;
-    data[320] = 2;
-    data[324] = 2; // BoundaryId(1)
-    require_true(|bytes|::write_bytes(@mutable data[..], 333, @source[217..]).ok);
-    require_true(read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, @source[..166]).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 166, @source[106..166]).ok);
+    data [102] = 2;
+    data [183] = 2;
+    require_true(|bytes|::write_bytes(@mutable data [..], 226, @source[166..213]).ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 273, @source[170..213]).ok);
+    data [226] = 2;
+    data [273] = 2;
+    data [278] = 2;
+    data [284] = 0; // supplies_body
+    data [294] = 121; // y
+    data [303] = 0;
+    require_true(|bytes|::write_bytes(@mutable data [..], 316, @source[213..230]).ok);
+    data [316] = 2;
+    data [320] = 2;
+    data [324] = 2; // BoundaryId(1)
+    require_true(|bytes|::write_bytes(@mutable data [..], 333, @source[217..]).ok);
+    require_true(read(@data [..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     require_true(graph.count == 1 && graph_rows[0].decl.machine == 1 && graph_rows[0].owns_obligations);
     // Proof ordinal 2 names boundary 1, not machine 1. Reusing the
     // graph for a direct call must also discard the previous binding.
     mutable calls: [u8; 437];
-    require_true(|bytes|::write_bytes(@mutable calls[..], 0, @data[..]).ok);
+    require_true(|bytes|::write_bytes(@mutable calls[..], 0, @data [..]).ok);
     calls[401] = 1;
     calls[409] = 2;
     require_true(read(@calls[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]) && graph.call_count == 1 && sites[0].boundary == 1
@@ -1297,17 +1328,17 @@ machine check_boundary_scope(
     require_true(!read(@calls[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
     calls[409] = 1;
     require_true(read(@calls[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]) && sites[0].boundary == 0 && sites[0].callee == 1);
-    data[325] = 2; // Missing boundary.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
-    data[325] = 1;
-    data[324] = 1; // Boundary presented as a machine.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
-    data[324] = 2;
-    data[333] = 2; // Repeated declaration ordinal.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
-    data[333] = 1;
-    data[284] = 1; // A boundary cannot supply a body.
-    require_true(!read(@data[..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    data [325] = 2; // Missing boundary.
+    require_true(!read(@data [..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    data [325] = 1;
+    data [324] = 1; // Boundary presented as a machine.
+    require_true(!read(@data [..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    data [324] = 2;
+    data [333] = 2; // Repeated declaration ordinal.
+    require_true(!read(@data [..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
+    data [333] = 1;
+    data [284] = 1; // A boundary cannot supply a body.
+    require_true(!read(@data [..], graph, graph_rows, @mutable sites[..], @mutable progress[..]));
 
     machine read(
         input: @[u8],
@@ -1430,26 +1461,26 @@ public machine test_dense_and_sparse_wire_lookups()
     crashes? Trap
 {
     let dense_callables: [u64; 3] = [1u64, 2u64, 3u64];
-    require_true(|ver|::closed_callable_contains(@dense_callables[..], 1u64));
-    require_true(|ver|::closed_callable_contains(@dense_callables[..], 2u64));
-    require_true(|ver|::closed_callable_contains(@dense_callables[..], 3u64));
-    require_true(!|ver|::closed_callable_contains(@dense_callables[..], 0u64));
-    require_true(!|ver|::closed_callable_contains(@dense_callables[..], 4u64));
-    require_true(!|ver|::closed_callable_contains(@dense_callables[0..0], 1u64));
+    require_true(|verification|::closed_callable_contains(@dense_callables[..], 1u64));
+    require_true(|verification|::closed_callable_contains(@dense_callables[..], 2u64));
+    require_true(|verification|::closed_callable_contains(@dense_callables[..], 3u64));
+    require_true(!|verification|::closed_callable_contains(@dense_callables[..], 0u64));
+    require_true(!|verification|::closed_callable_contains(@dense_callables[..], 4u64));
+    require_true(!|verification|::closed_callable_contains(@dense_callables[0..0], 1u64));
 
     let sparse_callables: [u64; 3] = [2u64, 5u64, 9u64];
-    require_true(|ver|::closed_callable_contains(@sparse_callables[..], 2u64));
-    require_true(|ver|::closed_callable_contains(@sparse_callables[..], 5u64));
-    require_true(|ver|::closed_callable_contains(@sparse_callables[..], 9u64));
-    require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 1u64));
-    require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 3u64));
-    require_true(!|ver|::closed_callable_contains(@sparse_callables[..], 10u64));
+    require_true(|verification|::closed_callable_contains(@sparse_callables[..], 2u64));
+    require_true(|verification|::closed_callable_contains(@sparse_callables[..], 5u64));
+    require_true(|verification|::closed_callable_contains(@sparse_callables[..], 9u64));
+    require_true(!|verification|::closed_callable_contains(@sparse_callables[..], 1u64));
+    require_true(!|verification|::closed_callable_contains(@sparse_callables[..], 3u64));
+    require_true(!|verification|::closed_callable_contains(@sparse_callables[..], 10u64));
     let shifted_callables: [u64; 4] = [10u64, 11u64, 12u64, 20u64];
-    require_true(|ver|::closed_callable_contains(@shifted_callables[..], 11u64));
-    require_true(|ver|::closed_callable_contains(@shifted_callables[..], 12u64));
-    require_true(!|ver|::closed_callable_contains(@shifted_callables[..], 15u64));
-    require_true(!|ver|::closed_callable_contains(@shifted_callables[0..2], 12u64));
-    require_true(!|ver|::closed_callable_contains(@sparse_callables[0..2], 3u64));
+    require_true(|verification|::closed_callable_contains(@shifted_callables[..], 11u64));
+    require_true(|verification|::closed_callable_contains(@shifted_callables[..], 12u64));
+    require_true(!|verification|::closed_callable_contains(@shifted_callables[..], 15u64));
+    require_true(!|verification|::closed_callable_contains(@shifted_callables[0..2], 12u64));
+    require_true(!|verification|::closed_callable_contains(@sparse_callables[0..2], 3u64));
 
     let dense_files: [|wire|::DebugSourceFileEntry; 3] = [
         |wire|::DebugSourceFileEntry { id: 1u32, origin: |wire|::DEBUG_ORIGIN_USER, byte_len: 10u64 },
@@ -1460,14 +1491,14 @@ public machine test_dense_and_sparse_wire_lookups()
             byte_len: 30u64
         }
     ];
-    let df1: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 1u32);
-    require_true(df1.found && df1.index == 0u64);
-    let df3: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 3u32);
-    require_true(df3.found && df3.index == 2u64);
-    let df0: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 0u32);
-    require_true(!df0.found);
-    let df4: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 4u32);
-    require_true(!df4.found);
+    let debug_file_lookup_result: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 1u32);
+    require_true(debug_file_lookup_result.found && debug_file_lookup_result.index == 0u64);
+    let debug_file_lookup_result_2: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 3u32);
+    require_true(debug_file_lookup_result_2.found && debug_file_lookup_result_2.index == 2u64);
+    let debug_file_lookup_result_3: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 0u32);
+    require_true(!debug_file_lookup_result_3.found);
+    let debug_file_lookup_result_4: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[..], 4u32);
+    require_true(!debug_file_lookup_result_4.found);
     let dfe: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@dense_files[0..0], 1u32);
     require_true(!dfe.found);
 
@@ -1480,33 +1511,33 @@ public machine test_dense_and_sparse_wire_lookups()
             byte_len: 39u64
         }
     ];
-    let sf2: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 2u32);
-    require_true(sf2.found && sf2.index == 0u64);
-    let sf5: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 5u32);
-    require_true(sf5.found && sf5.index == 1u64);
-    let sf9: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 9u32);
-    require_true(sf9.found && sf9.index == 2u64);
-    let sf1: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 1u32);
-    require_true(!sf1.found);
-    let sf6: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 6u32);
-    require_true(!sf6.found);
+    let debug_file_lookup_result_5: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 2u32);
+    require_true(debug_file_lookup_result_5.found && debug_file_lookup_result_5.index == 0u64);
+    let debug_file_lookup_result_6: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 5u32);
+    require_true(debug_file_lookup_result_6.found && debug_file_lookup_result_6.index == 1u64);
+    let debug_file_lookup_result_7: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 9u32);
+    require_true(debug_file_lookup_result_7.found && debug_file_lookup_result_7.index == 2u64);
+    let debug_file_lookup_result_8: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 1u32);
+    require_true(!debug_file_lookup_result_8.found);
+    let debug_file_lookup_result_9: |wire|::DebugFileLookupResult = |wire|::debug_find_file_binary(@sparse_files[..], 6u32);
+    require_true(!debug_file_lookup_result_9.found);
 
-    let citations: [|ver|::TheoremCitationKey; 3] = [
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 0u32 },
-        |ver|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 1u32 },
-        |ver|::TheoremCitationKey { machine_id: 4u64, site_op_id: 20u64, proof_position: 0u32 }
+    let citations: [|verification|::TheoremCitationKey; 3] = [
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 0u32 },
+        |verification|::TheoremCitationKey { machine_id: 2u64, site_op_id: 10u64, proof_position: 1u32 },
+        |verification|::TheoremCitationKey { machine_id: 4u64, site_op_id: 20u64, proof_position: 0u32 }
     ];
-    let c_empty: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[0..0], 2u64, 10u64);
+    let c_empty: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[0..0], 2u64, 10u64);
     require_true(c_empty.start == 0u64 && c_empty.end == 0u64);
-    let c_below: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 1u64, 99u64);
+    let c_below: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 1u64, 99u64);
     require_true(c_below.start == 0u64 && c_below.end == 0u64);
-    let c_above: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 5u64, 1u64);
+    let c_above: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 5u64, 1u64);
     require_true(c_above.start == 3u64 && c_above.end == 3u64);
-    let c_gap: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 3u64, 1u64);
+    let c_gap: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 3u64, 1u64);
     require_true(c_gap.start == 2u64 && c_gap.end == 2u64);
-    let c_multi: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 2u64, 10u64);
+    let c_multi: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 2u64, 10u64);
     require_true(c_multi.start == 0u64 && c_multi.end == 2u64);
-    let c_single: |ver|::CitationRange = |ver|::citation_range_for_site(@citations[..], 4u64, 20u64);
+    let c_single: |verification|::CitationRange = |verification|::citation_range_for_site(@citations[..], 4u64, 20u64);
     require_true(c_single.start == 2u64 && c_single.end == 3u64);
 }
 

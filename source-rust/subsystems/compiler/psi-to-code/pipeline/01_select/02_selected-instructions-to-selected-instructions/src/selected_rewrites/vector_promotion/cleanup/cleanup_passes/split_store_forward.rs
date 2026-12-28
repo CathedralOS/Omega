@@ -115,14 +115,23 @@ impl SplitStoreScratch {
                 && row
                     .operands
                     .iter()
-                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                    .all(|operand| operand.fixed_view.is_none() && operand.tied_to.is_none())
         };
         let gpr_combine_ok = is_untied(copy_row, 2)
             && is_untied(ext_row, 2)
             && is_untied(or_row, 3)
-            && copy_row.operands.iter().all(|o| o.class == gpr64_class)
-            && ext_row.operands.iter().all(|o| o.class == gpr64_class)
-            && or_row.operands.iter().all(|o| o.class == gpr64_class);
+            && copy_row
+                .operands
+                .iter()
+                .all(|operand| operand.class == gpr64_class)
+            && ext_row
+                .operands
+                .iter()
+                .all(|operand| operand.class == gpr64_class)
+            && or_row
+                .operands
+                .iter()
+                .all(|operand| operand.class == gpr64_class);
         let vec_to_gpr64 = (|| {
             let candidates = [
                 (keys.packed_to_gpr64, SelectedInstructionKind::PackedToGpr64),
@@ -168,7 +177,11 @@ impl SplitStoreScratch {
             if !is_untied(shuf_row, 3) {
                 return None;
             }
-            if !shuf_row.operands.iter().all(|o| o.class == vec128_class) {
+            if !shuf_row
+                .operands
+                .iter()
+                .all(|operand| operand.class == vec128_class)
+            {
                 return None;
             }
             Some((
@@ -253,28 +266,31 @@ impl SplitStoreScratch {
                 } = inst.kind
                     && !inst.operands.is_empty()
                 {
-                    let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst) {
-                        if frame_ptr.insert(dst.0, (slot, byte_offset)).is_none() {
+                    let destination_register = inst.operands[0].virtual_register;
+                    if !is_multi_def(destination_register) {
+                        if frame_ptr
+                            .insert(destination_register.0, (slot, byte_offset))
+                            .is_none()
+                        {
                             frame_ptr_count += 1;
                         }
-                        fptr_worklist.push(dst);
+                        fptr_worklist.push(destination_register);
                     }
                 } else if let SelectedInstructionKind::CopyI64 = inst.kind
                     && inst.operands.len() == 2
                 {
                     let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst) {
-                        fptr_edges.push((src, dst, 0));
+                    let destination_register = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination_register) {
+                        fptr_edges.push((src, destination_register, 0));
                     }
                 } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
                     && inst.operands.len() == 2
                 {
                     let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst) {
-                        fptr_edges.push((src, dst, byte_offset));
+                    let destination_register = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination_register) {
+                        fptr_edges.push((src, destination_register, byte_offset));
                     }
                 }
             }
@@ -291,15 +307,15 @@ impl SplitStoreScratch {
                     continue;
                 };
                 let start = fptr_edges.partition_point(|&(edge_src, _, _)| edge_src < src);
-                for &(edge_src, dst, delta) in &fptr_edges[start..] {
+                for &(edge_src, destination_register, delta) in &fptr_edges[start..] {
                     if edge_src != src {
                         break;
                     }
                     if let Some(sum) = off.checked_add(delta)
-                        && !frame_ptr.contains_key(dst.0)
+                        && !frame_ptr.contains_key(destination_register.0)
                     {
-                        frame_ptr.insert(dst.0, (slot, sum));
-                        fptr_worklist.push(dst);
+                        frame_ptr.insert(destination_register.0, (slot, sum));
+                        fptr_worklist.push(destination_register);
                     }
                 }
             }
@@ -329,11 +345,11 @@ impl SplitStoreScratch {
                 {
                     escaped_local.insert(slot);
                 }
-                for (pos, op) in inst.operands.iter().enumerate() {
-                    if matches!(op.access, RegisterOperandAccess::Def) {
+                for (pos, operand) in inst.operands.iter().enumerate() {
+                    if matches!(operand.access, RegisterOperandAccess::Def) {
                         continue;
                     }
-                    let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) else {
+                    let Some(&(slot, _)) = frame_ptr.get(operand.virtual_register.0) else {
                         continue;
                     };
                     let safe_propagated_ptr = pos == 0
@@ -362,8 +378,8 @@ impl SplitStoreScratch {
             if let Some(slot) = term.kind.local_slot() {
                 edge_only_escaped.insert(slot);
             }
-            for op in &term.operands {
-                if let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) {
+            for operand in &term.operands {
+                if let Some(&(slot, _)) = frame_ptr.get(operand.virtual_register.0) {
                     edge_only_escaped.insert(slot);
                 }
             }
@@ -500,9 +516,9 @@ impl SplitStoreScratch {
                     && inst.operands.len() == 1
                     && !is_multi_def(inst.operands[0].virtual_register)
                 {
-                    let dst = inst.operands[0].virtual_register;
-                    zero_vec_vregs.insert(dst.0);
-                    zero_high64_vec_vregs.insert(dst.0);
+                    let destination_register = inst.operands[0].virtual_register;
+                    zero_vec_vregs.insert(destination_register.0);
+                    zero_high64_vec_vregs.insert(destination_register.0);
                     has_zero_init = true;
                 } else if let SelectedInstructionKind::PackedFromGpr64ZeroExtend
                 | SelectedInstructionKind::PackedLoad32ZeroExtend { .. }
@@ -586,10 +602,10 @@ impl SplitStoreScratch {
             queue.push(0);
             let mut head = 0usize;
             while head < queue.len() {
-                let cur = queue[head];
+                let current_block = queue[head];
                 head += 1;
-                visit_order.push(cur);
-                for succ in terminator_successors(&function.blocks[cur].terminator) {
+                visit_order.push(current_block);
+                for succ in terminator_successors(&function.blocks[current_block].terminator) {
                     if let Some(&next) = block_idx_by_id.get(succ.block.0)
                         && !visited[next]
                     {
@@ -711,7 +727,7 @@ impl SplitStoreScratch {
                     }
                     _ => None,
                 };
-                if let Some((slot, off, dst)) = load32_target
+                if let Some((slot, off, destination_register)) = load32_target
                     && inst.implicit_uses.is_empty()
                     && inst.implicit_defs.is_empty()
                     && !inst.provenance.has_any_obligations()
@@ -746,7 +762,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ZeroExtendU32,
                                 constraint: keys.copy_i64,
-                                operands: make_operands(copy_row, &[g_val, dst]).into(),
+                                operands: make_operands(copy_row, &[g_val, destination_register])
+                                    .into(),
                                 implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                                 clobbers: (copy_row.clobbers.as_slice()).into(),
@@ -757,7 +774,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -790,7 +809,7 @@ impl SplitStoreScratch {
                                     value: IntegerValue::Unsigned(0),
                                 },
                                 constraint: keys.materialize_i64,
-                                operands: make_operands(zero_row, &[dst]).into(),
+                                operands: make_operands(zero_row, &[destination_register]).into(),
                                 implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
                                 clobbers: (zero_row.clobbers.as_slice()).into(),
@@ -801,7 +820,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -832,7 +853,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::Float32ToBits,
                                 constraint: f2b_key,
-                                operands: make_operands(f2b_row, &[x_val, dst]).into(),
+                                operands: make_operands(f2b_row, &[x_val, destination_register])
+                                    .into(),
                                 implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
                                 clobbers: (f2b_row.clobbers.as_slice()).into(),
@@ -843,7 +865,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -900,7 +924,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ZeroExtendU32,
                                 constraint: keys.copy_i64,
-                                operands: make_operands(copy_row, &[raw_reg, dst]).into(),
+                                operands: make_operands(copy_row, &[raw_reg, destination_register])
+                                    .into(),
                                 implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                                 clobbers: (copy_row.clobbers.as_slice()).into(),
@@ -911,7 +936,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -956,7 +983,7 @@ impl SplitStoreScratch {
                         &mut flags_live_on_entry,
                     )
                 {
-                    let dst = inst.operands[1].virtual_register;
+                    let destination_register = inst.operands[1].virtual_register;
                     let buf = out.get_or_insert_with(|| {
                         let mut buffer = Vec::with_capacity(block_len);
                         buffer.extend(
@@ -970,7 +997,7 @@ impl SplitStoreScratch {
                         id: inst.id,
                         kind: SelectedInstructionKind::PackedCopy128Reg,
                         constraint: copy_key,
-                        operands: make_operands(copy_row, &[v_src, dst]).into(),
+                        operands: make_operands(copy_row, &[v_src, destination_register]).into(),
                         implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                         implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                         clobbers: (copy_row.clobbers.as_slice()).into(),
@@ -981,11 +1008,13 @@ impl SplitStoreScratch {
                         forwarded_slots.push(slot);
                     }
                     stores32.retain(|_, v| match *v {
-                        SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                        SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                            r != destination_register
+                        }
                         SplitStore32Val::Zero => true,
                     });
                     stores64_vec.retain(|_, v| match *v {
-                        StoredVec64::Low(r) | StoredVec64::High(r) => r != dst,
+                        StoredVec64::Low(r) | StoredVec64::High(r) => r != destination_register,
                     });
                     inst_idx += 1;
                     continue;
@@ -1030,7 +1059,7 @@ impl SplitStoreScratch {
                     }
                     _ => None,
                 };
-                if let Some((slot, off, dst)) = load64_target
+                if let Some((slot, off, destination_register)) = load64_target
                     && inst.implicit_uses.is_empty()
                     && inst.implicit_defs.is_empty()
                     && !inst.provenance.has_any_obligations()
@@ -1073,7 +1102,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind,
                                 constraint: move_key,
-                                operands: make_operands(move_row, &[v_src, dst]).into(),
+                                operands: make_operands(move_row, &[v_src, destination_register])
+                                    .into(),
                                 implicit_uses: (move_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (move_row.implicit_defs.as_slice()).into(),
                                 clobbers: (move_row.clobbers.as_slice()).into(),
@@ -1084,7 +1114,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -1092,7 +1124,7 @@ impl SplitStoreScratch {
                         }
                     }
                 }
-                if let Some((slot, off, dst)) = load64_target
+                if let Some((slot, off, destination_register)) = load64_target
                     && inst.implicit_uses.is_empty()
                     && inst.implicit_defs.is_empty()
                     && !inst.provenance.has_any_obligations()
@@ -1131,7 +1163,7 @@ impl SplitStoreScratch {
                                     value: IntegerValue::Unsigned(0),
                                 },
                                 constraint: keys.materialize_i64,
-                                operands: make_operands(zero_row, &[dst]).into(),
+                                operands: make_operands(zero_row, &[destination_register]).into(),
                                 implicit_uses: (zero_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (zero_row.implicit_defs.as_slice()).into(),
                                 clobbers: (zero_row.clobbers.as_slice()).into(),
@@ -1144,7 +1176,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -1175,7 +1209,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ZeroExtendU32,
                                 constraint: keys.copy_i64,
-                                operands: make_operands(copy_row, &[g_lo, dst]).into(),
+                                operands: make_operands(copy_row, &[g_lo, destination_register])
+                                    .into(),
                                 implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                                 clobbers: (copy_row.clobbers.as_slice()).into(),
@@ -1188,7 +1223,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -1219,7 +1256,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: 32 },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(ext_row, &[g_hi, dst]).into(),
+                                operands: make_operands(ext_row, &[g_hi, destination_register])
+                                    .into(),
                                 implicit_uses: (ext_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (ext_row.implicit_defs.as_slice()).into(),
                                 clobbers: (ext_row.clobbers.as_slice()).into(),
@@ -1232,7 +1270,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -1291,7 +1331,8 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: f2b_kind,
                                 constraint: f2b_key,
-                                operands: make_operands(f2b_row, &[v_pair, dst]).into(),
+                                operands: make_operands(f2b_row, &[v_pair, destination_register])
+                                    .into(),
                                 implicit_uses: (f2b_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (f2b_row.implicit_defs.as_slice()).into(),
                                 clobbers: (f2b_row.clobbers.as_slice()).into(),
@@ -1304,7 +1345,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -1385,7 +1428,11 @@ impl SplitStoreScratch {
                                 id: inst.id,
                                 kind: SelectedInstructionKind::BitwiseOrI64,
                                 constraint: keys.subtract_i64,
-                                operands: make_operands(or_row, &[t_lo, t_hi, dst]).into(),
+                                operands: make_operands(
+                                    or_row,
+                                    &[t_lo, t_hi, destination_register],
+                                )
+                                .into(),
                                 implicit_uses: (or_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (or_row.implicit_defs.as_slice()).into(),
                                 clobbers: (or_row.clobbers.as_slice()).into(),
@@ -1398,7 +1445,9 @@ impl SplitStoreScratch {
                                 forwarded_slots.push(slot);
                             }
                             stores32.retain(|_, v| match *v {
-                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != dst,
+                                SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => {
+                                    r != destination_register
+                                }
                                 SplitStore32Val::Zero => true,
                             });
                             inst_idx += 1;
@@ -1417,7 +1466,7 @@ impl SplitStoreScratch {
                     if let Some(&(slot, base_off)) = inst
                         .operands
                         .first()
-                        .and_then(|o| frame_ptr.get(o.virtual_register.0))
+                        .and_then(|operand| frame_ptr.get(operand.virtual_register.0))
                     {
                         if let Some(off) = base_off.checked_add(byte_offset) {
                             stores32.retain(|&(s, s_off), _| {
@@ -1592,7 +1641,7 @@ impl SplitStoreScratch {
                     if let Some(&(slot, _)) = inst
                         .operands
                         .get(dst_idx)
-                        .and_then(|o| frame_ptr.get(o.virtual_register.0))
+                        .and_then(|operand| frame_ptr.get(operand.virtual_register.0))
                     {
                         stores32.retain(|&(s, _), _| s != slot);
                         stores64_vec.retain(|&(s, _), _| s != slot);
@@ -1601,7 +1650,7 @@ impl SplitStoreScratch {
                     if let Some(&(slot, _)) = inst
                         .operands
                         .get(spec.in_count)
-                        .and_then(|o| frame_ptr.get(o.virtual_register.0))
+                        .and_then(|operand| frame_ptr.get(operand.virtual_register.0))
                     {
                         stores32.retain(|&(s, _), _| s != slot);
                         stores64_vec.retain(|&(s, _), _| s != slot);
@@ -1614,12 +1663,12 @@ impl SplitStoreScratch {
                 }
 
                 // Invalidate any stored value whose virtual register is redefined.
-                for op in &inst.operands {
+                for operand in &inst.operands {
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
-                        let def_reg = op.virtual_register;
+                        let def_reg = operand.virtual_register;
                         stores32.retain(|_, v| match *v {
                             SplitStore32Val::Gpr(r) | SplitStore32Val::Xmm(r) => r != def_reg,
                             SplitStore32Val::Zero => true,

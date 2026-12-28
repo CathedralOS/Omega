@@ -458,12 +458,12 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
             let ImportDesc::Func(tidx) = imp.desc else {
                 unreachable!()
             };
-            let sig = &types[tidx as usize];
+            let signature = &types[tidx as usize];
             ExpectedWasmImport {
                 module: imp.module.clone(),
                 name: imp.name.clone(),
-                params: sig.params.clone(),
-                results: sig.results.clone(),
+                params: signature.params.clone(),
+                results: signature.results.clone(),
             }
         })
         .collect();
@@ -586,7 +586,7 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
     };
     let core_bytes = core_module.encode();
 
-    let point_ty = WitType::Record {
+    let point_type = WitType::Record {
         name: "point".into(),
         fields: vec![
             WitRecordField {
@@ -652,7 +652,7 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
             core_func_idx: 2,
             params: vec![WitParamSpec {
                 name: "p".into(),
-                ty: point_ty,
+                ty: point_type,
                 is_structural: false,
                 structural_type: None,
                 group_index: 0,
@@ -862,7 +862,7 @@ fn component_validator_rejects_corrupt_header_truncated_and_ambient_imports() {
     )
     .expect("emit component");
 
-    let err = validate_wasm_component_binary(
+    let error = validate_wasm_component_binary(
         &emitted.component_bytes,
         &ComponentValidationContract {
             expect_memory64: false,
@@ -872,5 +872,5 @@ fn component_validator_rejects_corrupt_header_truncated_and_ambient_imports() {
         },
     )
     .expect_err("ambient component import must be rejected");
-    assert!(err.message.contains("zero-ambient-import"));
+    assert!(error.message.contains("zero-ambient-import"));
 }

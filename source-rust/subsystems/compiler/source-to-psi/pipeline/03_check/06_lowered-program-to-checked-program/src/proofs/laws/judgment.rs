@@ -65,7 +65,7 @@ pub(super) fn carriers(
         else {
             continue;
         };
-        let ty = constant(arena, position as u32);
+        let value_type = constant(arena, position as u32);
         let prefix_end = match declarations
             .get(position)
             .map(|declaration| &declaration.kind)
@@ -87,8 +87,8 @@ pub(super) fn carriers(
         let proof_evidence = MathematicalProofEvidence::with_signature(
             declarations[..prefix_end].to_vec(),
             Vec::new(),
-            ty,
-            ty,
+            value_type,
+            value_type,
         );
         carriers.push(DataCarrier {
             type_identity: std::sync::Arc::from(type_identity.as_ref()),

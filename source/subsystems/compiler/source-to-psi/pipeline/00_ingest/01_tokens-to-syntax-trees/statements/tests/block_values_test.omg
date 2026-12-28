@@ -11,8 +11,8 @@ use {syntax_trees_text}/types/types.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Workspace [linear] {
     stream: |tokens|::CompactTokenStream;
@@ -23,14 +23,14 @@ public trait ParserTests {
     machine run(
         workspace: @mutable Workspace
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data ParserTest = machine(workspace: @mutable Workspace) reaches |vm|::OsPageMemory crashes? Trap;
+public data ParserTest = machine(workspace: @mutable Workspace) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_workspace<const Test: ParserTest>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |tokens|::compact_token_stream_create() {
@@ -170,7 +170,7 @@ public machine test_terminal_arms_admit_unit_and_direct_crash(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check(parse(workspace, "transition done { true -> {}, false -> { crash Trap; } } }") in |sequence|::Result::Parsed);
@@ -191,7 +191,7 @@ public machine test_block_refusals_point_to_the_opening_and_rewind(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     refused(workspace, "transition flag { true -> { false }, false -> {} } }");
@@ -226,7 +226,7 @@ public machine test_local_match_block_still_checks_retired_root_binding(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match parse(workspace, "let ok: bool8 = match flag { true -> false, false -> { builder.roots.bind(slot, entry); true } }; }") {
@@ -249,13 +249,13 @@ public machine test_integer_and_lifetime_pages_grow_during_parsing(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |dyn|::clear::<|values|::TableIntegerExpression>(@mutable workspace.tables.expressions.integer_expressions);
+    |dynamic_buffer|::clear::<|values|::TableIntegerExpression>(@mutable workspace.tables.expressions.integer_expressions);
     check(parse(workspace, "[1, -2, 3] }") in |sequence|::Result::Parsed);
     check(workspace.tables.expressions.integer_count >= 3 && workspace.tables.expressions.integer_count <= workspace.tables.expressions.integer_expressions.length);
-    |dyn|::clear::<|identifiers|::Identifier>(@mutable workspace.tables.generics.lifetimes);
+    |dynamic_buffer|::clear::<|identifiers|::Identifier>(@mutable workspace.tables.generics.lifetimes);
     let source: @[u8] = "<'left, 'right>()";
     let cursor: |input|::ParserCursor = prepare(workspace, source);
     check(|generics|::parse_generic_parameters(source, @workspace.stream, cursor, 1u32, |generics|::Syntax::MachineDeclaration, @mutable workspace.tables) in |generics|::Result::Parsed);
@@ -266,13 +266,13 @@ public machine test_statement_pages_grow_during_parsing(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |dyn|::clear::<|flow|::StatementNode>(@mutable workspace.tables.statements.statements);
-    |dyn|::clear::<|spans|::PageHandle>(@mutable workspace.tables.statements.handles);
-    |dyn|::clear::<|spans|::PageHandle>(@mutable workspace.tables.statements.block_statements);
-    |dyn|::clear::<|flow|::TableLocalData>(@mutable workspace.tables.statements.local_data);
+    |dynamic_buffer|::clear::<|flow|::StatementNode>(@mutable workspace.tables.statements.statements);
+    |dynamic_buffer|::clear::<|spans|::PageHandle>(@mutable workspace.tables.statements.handles);
+    |dynamic_buffer|::clear::<|spans|::PageHandle>(@mutable workspace.tables.statements.block_statements);
+    |dynamic_buffer|::clear::<|flow|::TableLocalData>(@mutable workspace.tables.statements.local_data);
     check(parse(workspace, "let a: u64 = match flag { true -> 1, false -> { let b: u64 = 1; b } }; }") in |sequence|::Result::Parsed);
     check(workspace.tables.statements.count >= 2u32 && workspace.tables.statements.statements.length >= 2u64);
     check(workspace.tables.statements.handle_count >= 1u32 && workspace.tables.statements.handles.length >= 1u64);
@@ -284,12 +284,12 @@ public machine test_type_reference_pages_grow_during_parsing(
     workspace: @mutable Workspace
 )
     satisfies ParserTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    |dyn|::clear::<|types|::TypeReferenceNode>(@mutable workspace.tables.type_references.nodes);
-    |dyn|::clear::<|identifiers|::Identifier>(@mutable workspace.tables.type_references.names);
-    |dyn|::clear::<|spans|::PageHandle>(@mutable workspace.tables.type_references.arguments);
+    |dynamic_buffer|::clear::<|types|::TypeReferenceNode>(@mutable workspace.tables.type_references.nodes);
+    |dynamic_buffer|::clear::<|identifiers|::Identifier>(@mutable workspace.tables.type_references.names);
+    |dynamic_buffer|::clear::<|spans|::PageHandle>(@mutable workspace.tables.type_references.arguments);
     check(parse(workspace, "let a: Vec<u64> = x; }") in |sequence|::Result::Parsed);
     check(workspace.tables.type_references.count >= 2u64 && workspace.tables.type_references.nodes.length >= 2u64);
     check(workspace.tables.type_references.used >= 2u64 && workspace.tables.type_references.names.length >= 2u64);

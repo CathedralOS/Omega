@@ -118,36 +118,36 @@ public machine identity_to_bytes(
 
     machine copy_fp(
         fp: @[u8],
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         index: u64
     )
-        requires index <= 32u64, fp.length == 32u64, out.length == 42u64
+        requires index <= 32u64, fp.length == 32u64, output_bytes.length == 42u64
         reaches none
         terminates by 32u64 - index
     {
         match index < 32u64 {
             true -> {
-                out[2u64 + index] = fp[index];
-                copy_fp(fp, out, index + 1u64)
+                output_bytes[2u64 + index] = fp[index];
+                copy_fp(fp, output_bytes, index + 1u64)
             },
             false -> {}
         };
     }
 
     machine write_le_u64(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         value: u64,
         index: u64
     )
-        requires index <= 8u64, out.length == 42u64
+        requires index <= 8u64, output_bytes.length == 42u64
         reaches none
         terminates by 8u64 - index
     {
         match index < 8u64 {
             true -> {
                 let shift: u64 = index * 8u64;
-                out[34u64 + index] = ((value >> shift) & 255u64) as u8;
-                write_le_u64(out, value, index + 1u64)
+                output_bytes[34u64 + index] = ((value >> shift) & 255u64) as u8;
+                write_le_u64(output_bytes, value, index + 1u64)
             },
             false -> {}
         };

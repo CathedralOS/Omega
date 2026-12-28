@@ -1,7 +1,7 @@
 // Independent PE exception-directory unwind record decoders for x86-64 and ARM64.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/src/unwind_records.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public data X64SavedRegister [copy] {
     is_xmm: bool8;
@@ -34,16 +34,16 @@ public data Arm64DecodeResult [copy] {
 machine read_u16_checked(
     buffer: @[u8],
     position: u64
-) -> |cb|::OptU16 {
-    let outcome: |cb|::OptU16 = match position > 18446744073709551613u64 {
-        true -> |cb|::OptU16 { some: false, value: 0u16 },
+) -> |codec_bytes|::OptU16 {
+    let outcome: |codec_bytes|::OptU16 = match position > 18446744073709551613u64 {
+        true -> |codec_bytes|::OptU16 { some: false, value: 0u16 },
         false -> {
             match position + 1u64 < buffer.length {
-                true -> |cb|::OptU16 {
+                true -> |codec_bytes|::OptU16 {
                         some: true,
-                        value: |cb|::u16_from_le_bytes(buffer[position], buffer[position + 1u64])
+                        value: |codec_bytes|::u16_from_le_bytes(buffer[position], buffer[position + 1u64])
                     },
-                false -> |cb|::OptU16 { some: false, value: 0u16 }
+                false -> |codec_bytes|::OptU16 { some: false, value: 0u16 }
             }
         }
     };
@@ -53,17 +53,17 @@ machine read_u16_checked(
 machine read_u32_checked(
     buffer: @[u8],
     position: u64
-) -> |cb|::OptU32 {
-    let outcome: |cb|::OptU32 = match position > 18446744073709551611u64 {
-        true -> |cb|::OptU32 { some: false, value: 0u32 },
+) -> |codec_bytes|::OptU32 {
+    let outcome: |codec_bytes|::OptU32 = match position > 18446744073709551611u64 {
+        true -> |codec_bytes|::OptU32 { some: false, value: 0u32 },
         false -> {
             match position + 3u64 < buffer.length {
                 true ->
-                    |cb|::OptU32 {
+                    |codec_bytes|::OptU32 {
                         some: true,
-                        value: |cb|::u32_from_le_bytes(buffer[position], buffer[position + 1u64], buffer[position + 2u64], buffer[position + 3u64])
+                        value: |codec_bytes|::u32_from_le_bytes(buffer[position], buffer[position + 1u64], buffer[position + 2u64], buffer[position + 3u64])
                     },
-                false -> |cb|::OptU32 { some: false, value: 0u32 }
+                false -> |codec_bytes|::OptU32 { some: false, value: 0u32 }
             }
         }
     };
@@ -87,10 +87,10 @@ data Arm64CodeStep [copy] {
 machine add_u64_checked(
     left: u64,
     right: u64
-) -> |cb|::OptU64 {
+) -> |codec_bytes|::OptU64 {
     transition right > 18446744073709551615u64 - left {
-        true -> |cb|::OptU64 { some: false, value: 0u64 },
-        false -> |cb|::OptU64 { some: true, value: left + right }
+        true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
+        false -> |codec_bytes|::OptU64 { some: true, value: left + right }
     }
 }
 
@@ -100,7 +100,7 @@ machine decode_x64_unwind_info_impl(
     record_saved: bool8,
     saved_out: @mutable [X64SavedRegister]
 ) -> X64DecodeResult {
-    let fail_res: X64DecodeResult = X64DecodeResult {
+    let fail_result: X64DecodeResult = X64DecodeResult {
         ok: false,
         frame_bytes: 0u64,
         saved_count: 0u64,
@@ -109,11 +109,11 @@ machine decode_x64_unwind_info_impl(
         parent_end: 0u32
     };
     let outcome: X64DecodeResult = match position > 18446744073709551000u64 {
-        true -> fail_res,
+        true -> fail_result,
         false -> {
             match position + 3u64 >= buffer.length {
-                true -> fail_res,
-                false -> decode_hdr(buffer, position, record_saved, saved_out, fail_res)
+                true -> fail_result,
+                false -> decode_hdr(buffer, position, record_saved, saved_out, fail_result)
             }
         }
     };
@@ -123,8 +123,8 @@ machine decode_x64_unwind_info_impl(
         buffer: @[u8],
         position: u64,
         record_saved: bool8,
-        saved_out: @mutable [X64SavedRegister],
-        fail_res: X64DecodeResult
+        saved_output: @mutable [X64SavedRegister],
+        failure_result: X64DecodeResult
     ) -> X64DecodeResult
         requires position <= 18446744073709551000u64 && position + 3u64 < buffer.length
     {
@@ -133,10 +133,11 @@ machine decode_x64_unwind_info_impl(
         let flags: u8 = h0 >> 3u8;
         let prolog: u8 = buffer[position + 1u64];
         let count: u64 = buffer[position + 2u64] as u64;
-        let frame_reg: u8 = buffer[position + 3u64];
-        transition version != 1u8 || frame_reg != 0u8 || (flags & 251u8) != 0u8 || buffer.length - (position + 4u64) < count + count {
-            true -> fail_res,
-            false -> walk_slots(buffer, position + 4u64, count, 0u64, prolog, 255u8, 0u64, 0u64, (flags & 4u8) != 0u8, record_saved, saved_out, fail_res)
+        let frame_register: u8 = buffer[position + 3u64];
+        transition version != 1u8 || frame_register != 0u8 || (flags & 251u8) != 0u8 || buffer.length - (position + 4u64) < count + count {
+            true -> failure_result,
+            false ->
+                walk_slots(buffer, position + 4u64, count, 0u64, prolog, 255u8, 0u64, 0u64, (flags & 4u8) != 0u8, record_saved, saved_output, failure_result)
         }
     }
 
@@ -144,7 +145,7 @@ machine decode_x64_unwind_info_impl(
         buffer: @[u8],
         slots_base: u64,
         slot_index: u64
-    ) -> |cb|::OptU16
+    ) -> |codec_bytes|::OptU16
         requires slots_base <= 18446744073709551004u64 && slot_index <= 255u64
     {
         read_u16_checked(buffer, slots_base + slot_index + slot_index)
@@ -152,25 +153,25 @@ machine decode_x64_unwind_info_impl(
 
     machine record_saved_reg(
         record_saved: bool8,
-        saved_out: @mutable [X64SavedRegister],
+        saved_output: @mutable [X64SavedRegister],
         saved_count: u64,
         is_xmm: bool8,
-        reg_num: u8,
+        register_num: u8,
         offset: u64
-    ) -> |cb|::OptU64 {
-        let next_cnt: |cb|::OptU64 = add_u64_checked(saved_count, 1u64);
-        let outcome: |cb|::OptU64 = match !next_cnt.some {
-            true -> |cb|::OptU64 { some: false, value: 0u64 },
+    ) -> |codec_bytes|::OptU64 {
+        let next_count: |codec_bytes|::OptU64 = add_u64_checked(saved_count, 1u64);
+        let outcome: |codec_bytes|::OptU64 = match !next_count.some {
+            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
             false -> {
                 match !record_saved {
-                    true -> next_cnt,
+                    true -> next_count,
                     false -> {
-                        match saved_count < saved_out.length {
+                        match saved_count < saved_output.length {
                             true -> {
-                                saved_out[saved_count] = X64SavedRegister { is_xmm: is_xmm, reg_num: reg_num, offset: offset };
-                                next_cnt
+                                saved_output[saved_count] = X64SavedRegister { is_xmm: is_xmm, reg_num: register_num, offset: offset };
+                                next_count
                             },
-                            false -> |cb|::OptU64 { some: false, value: 0u64 }
+                            false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                         }
                     }
                 }
@@ -185,29 +186,29 @@ machine decode_x64_unwind_info_impl(
         count: u64,
         slot_index: u64,
         prolog: u8,
-        prev_off: u8,
+        previous_offset: u8,
         frame_bytes: u64,
         saved_count: u64,
         chained: bool8,
         record_saved: bool8,
-        saved_out: @mutable [X64SavedRegister],
-        fail_res: X64DecodeResult
+        saved_output: @mutable [X64SavedRegister],
+        failure_result: X64DecodeResult
     ) -> X64DecodeResult
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index <= count
         terminates by count - slot_index
     {
         let outcome: X64DecodeResult = match slot_index < count {
             true -> {
-                let s0: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index);
+                let s0: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index);
                 match s0.some {
-                    false -> fail_res,
+                    false -> failure_result,
                     true -> {
                         let code: u16 = s0.value;
                         let offset: u8 = (code & 255u16) as u8;
                         let operation: u8 = ((code >> 8u16) & 15u16) as u8;
                         let info: u8 = ((code >> 12u16) & 15u16) as u8;
-                        match offset > prolog || offset > prev_off {
-                            true -> fail_res,
+                        match offset > prolog || offset > previous_offset {
+                            true -> failure_result,
                             false -> {
                                 let step: X64SlotStep = step_op(
                                     buffer,
@@ -219,7 +220,7 @@ machine decode_x64_unwind_info_impl(
                                     frame_bytes,
                                     saved_count,
                                     record_saved,
-                                    saved_out
+                                    saved_output
                                 );
                                 let next_slot: u64 = step.next_index;
                                 match step.ok && next_slot <= count {
@@ -237,20 +238,20 @@ machine decode_x64_unwind_info_impl(
                                                     step.saved_count,
                                                     chained,
                                                     record_saved,
-                                                    saved_out,
-                                                    fail_res
+                                                    saved_output,
+                                                    failure_result
                                                 ),
-                                            false -> fail_res
+                                            false -> failure_result
                                         }
                                     },
-                                    false -> fail_res
+                                    false -> failure_result
                                 }
                             }
                         }
                     }
                 }
             },
-            false -> finish_x64(buffer, slots_base, count, frame_bytes, saved_count, chained, fail_res)
+            false -> finish_x64(buffer, slots_base, count, frame_bytes, saved_count, chained, failure_result)
         };
         outcome
     }
@@ -265,7 +266,7 @@ machine decode_x64_unwind_info_impl(
         frame_bytes: u64,
         saved_count: u64,
         record_saved: bool8,
-        saved_out: @mutable [X64SavedRegister]
+        saved_output: @mutable [X64SavedRegister]
     ) -> X64SlotStep
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index < count
     {
@@ -281,8 +282,8 @@ machine decode_x64_unwind_info_impl(
                 match info == 4u8 {
                     true -> fail_step,
                     false -> {
-                        let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, 8u64);
-                        let ns: |cb|::OptU64 = record_saved_reg(record_saved, saved_out, saved_count, false, info, frame_bytes);
+                        let nf: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, 8u64);
+                        let ns: |codec_bytes|::OptU64 = record_saved_reg(record_saved, saved_output, saved_count, false, info, frame_bytes);
                         match nf.some && ns.some {
                             true -> X64SlotStep {
                                     ok: true,
@@ -300,7 +301,7 @@ machine decode_x64_unwind_info_impl(
                 match operation == 2u8 {
                     true -> {
                         let delta: u64 = ((info as u64) + 1u64) << 3u64;
-                        let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
+                        let nf: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, delta);
                         match nf.some {
                             true -> X64SlotStep {
                                     ok: true,
@@ -318,12 +319,12 @@ machine decode_x64_unwind_info_impl(
                                 match slot_index + 1u64 >= count {
                                     true -> fail_step,
                                     false -> {
-                                        let s1: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
+                                        let s1: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
                                         match s1.some {
                                             false -> fail_step,
                                             true -> {
                                                 let delta: u64 = (s1.value as u64) << 3u64;
-                                                let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
+                                                let nf: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, delta);
                                                 match nf.some {
                                                     true ->
                                                         X64SlotStep {
@@ -345,13 +346,13 @@ machine decode_x64_unwind_info_impl(
                                         match slot_index + 2u64 >= count {
                                             true -> fail_step,
                                             false -> {
-                                                let s1: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
-                                                let s2: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index + 2u64);
+                                                let s1: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
+                                                let s2: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index + 2u64);
                                                 match !s1.some || !s2.some {
                                                     true -> fail_step,
                                                     false -> {
                                                         let delta: u64 = (s1.value as u64) | ((s2.value as u64) << 16u64);
-                                                        let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
+                                                        let nf: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, delta);
                                                         match nf.some {
                                                             true ->
                                                                 X64SlotStep {
@@ -378,7 +379,7 @@ machine decode_x64_unwind_info_impl(
                                             frame_bytes,
                                             saved_count,
                                             record_saved,
-                                            saved_out,
+                                            saved_output,
                                             fail_step
                                         )
                                 }
@@ -401,7 +402,7 @@ machine decode_x64_unwind_info_impl(
         frame_bytes: u64,
         saved_count: u64,
         record_saved: bool8,
-        saved_out: @mutable [X64SavedRegister],
+        saved_output: @mutable [X64SavedRegister],
         fail_step: X64SlotStep
     ) -> X64SlotStep
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index < count
@@ -416,25 +417,25 @@ machine decode_x64_unwind_info_impl(
                         match slot_index + 1u64 >= count {
                             true -> fail_step,
                             false -> {
-                                let s1: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
+                                let s1: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
                                 match !s1.some {
                                     true -> fail_step,
                                     false -> {
-                                        let rel_off: u64 = match operation == 8u8 {
+                                        let rel_offset: u64 = match operation == 8u8 {
                                             true -> (s1.value as u64) << 4u64,
                                             false -> (s1.value as u64) << 3u64
                                         };
-                                        let abs_off: |cb|::OptU64 = add_u64_checked(frame_bytes, rel_off);
-                                        match !abs_off.some {
+                                        let abs_offset: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, rel_offset);
+                                        match !abs_offset.some {
                                             true -> fail_step,
                                             false -> {
-                                                let ns: |cb|::OptU64 = record_saved_reg(
+                                                let ns: |codec_bytes|::OptU64 = record_saved_reg(
                                                     record_saved,
-                                                    saved_out,
+                                                    saved_output,
                                                     saved_count,
                                                     operation == 8u8,
                                                     info,
-                                                    abs_off.value
+                                                    abs_offset.value
                                                 );
                                                 match ns.some {
                                                     true ->
@@ -460,23 +461,23 @@ machine decode_x64_unwind_info_impl(
                                 match slot_index + 2u64 >= count {
                                     true -> fail_step,
                                     false -> {
-                                        let s1: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
-                                        let s2: |cb|::OptU16 = slot_at(buffer, slots_base, slot_index + 2u64);
+                                        let s1: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index + 1u64);
+                                        let s2: |codec_bytes|::OptU16 = slot_at(buffer, slots_base, slot_index + 2u64);
                                         match !s1.some || !s2.some {
                                             true -> fail_step,
                                             false -> {
-                                                let rel_off: u64 = (s1.value as u64) | ((s2.value as u64) << 16u64);
-                                                let abs_off: |cb|::OptU64 = add_u64_checked(frame_bytes, rel_off);
-                                                match !abs_off.some {
+                                                let rel_offset: u64 = (s1.value as u64) | ((s2.value as u64) << 16u64);
+                                                let abs_offset: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, rel_offset);
+                                                match !abs_offset.some {
                                                     true -> fail_step,
                                                     false -> {
-                                                        let ns: |cb|::OptU64 = record_saved_reg(
+                                                        let ns: |codec_bytes|::OptU64 = record_saved_reg(
                                                             record_saved,
-                                                            saved_out,
+                                                            saved_output,
                                                             saved_count,
                                                             operation == 9u8,
                                                             info,
-                                                            abs_off.value
+                                                            abs_offset.value
                                                         );
                                                         match ns.some {
                                                             true ->
@@ -511,7 +512,7 @@ machine decode_x64_unwind_info_impl(
         frame_bytes: u64,
         saved_count: u64,
         chained: bool8,
-        fail_res: X64DecodeResult
+        failure_result: X64DecodeResult
     ) -> X64DecodeResult
         requires slots_base <= 18446744073709551004u64 && count <= 255u64
     {
@@ -529,12 +530,12 @@ machine decode_x64_unwind_info_impl(
                     true -> count + 1u64,
                     false -> count
                 };
-                let parent_pos: u64 = slots_base + padded_slots + padded_slots;
-                let pb: |cb|::OptU32 = read_u32_checked(buffer, parent_pos);
-                let pe: |cb|::OptU32 = read_u32_checked(buffer, parent_pos + 4u64);
-                let pi: |cb|::OptU32 = read_u32_checked(buffer, parent_pos + 8u64);
+                let parent_position: u64 = slots_base + padded_slots + padded_slots;
+                let pb: |codec_bytes|::OptU32 = read_u32_checked(buffer, parent_position);
+                let pe: |codec_bytes|::OptU32 = read_u32_checked(buffer, parent_position + 4u64);
+                let pi: |codec_bytes|::OptU32 = read_u32_checked(buffer, parent_position + 8u64);
                 match !pb.some || !pe.some || !pi.some || pb.value >= pe.value {
-                    true -> fail_res,
+                    true -> failure_result,
                     false ->
                         X64DecodeResult {
                             ok: true,
@@ -582,7 +583,7 @@ machine shift_saved_offsets_loop(
     let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
-            let shifted: |cb|::OptU64 = add_u64_checked(saved[index].offset, delta);
+            let shifted: |codec_bytes|::OptU64 = add_u64_checked(saved[index].offset, delta);
             match !shifted.some {
                 true -> false,
                 false -> {
@@ -625,14 +626,14 @@ public machine merge_x64_chained_row(
     child_saved: @[X64SavedRegister],
     child_saved_count: u64
 ) -> X64ChainMergeResult {
-    let fail_res: X64ChainMergeResult = X64ChainMergeResult { ok: false, frame_bytes: 0u64, saved_count: 0u64 };
-    let next_frame: |cb|::OptU64 = add_u64_checked(parent_frame_bytes, child_frame_bytes);
+    let failure_result: X64ChainMergeResult = X64ChainMergeResult { ok: false, frame_bytes: 0u64, saved_count: 0u64 };
+    let next_frame: |codec_bytes|::OptU64 = add_u64_checked(parent_frame_bytes, child_frame_bytes);
     let outcome: X64ChainMergeResult = match !next_frame.some || parent_saved_count > saved_buf.length || child_saved_count > child_saved.length
             || child_saved_count > saved_buf.length - parent_saved_count {
-        true -> fail_res,
+        true -> failure_result,
         false -> {
             match !shift_saved_offsets_loop(saved_buf, parent_saved_count, 0u64, child_frame_bytes) {
-                true -> fail_res,
+                true -> failure_result,
                 false -> {
                     append_child_saved_loop(saved_buf, parent_saved_count, child_saved, child_saved_count, 0u64);
                     X64ChainMergeResult {
@@ -659,10 +660,10 @@ public machine decode_arm64_codes(
     machine add_u64(
         left: u64,
         right: u64
-    ) -> |cb|::OptU64 {
+    ) -> |codec_bytes|::OptU64 {
         transition right > 18446744073709551615u64 - left {
-            true -> |cb|::OptU64 { some: false, value: 0u64 },
-            false -> |cb|::OptU64 { some: true, value: left + right }
+            true -> |codec_bytes|::OptU64 { some: false, value: 0u64 },
+            false -> |codec_bytes|::OptU64 { some: true, value: left + right }
         }
     }
 
@@ -675,14 +676,14 @@ public machine decode_arm64_codes(
         requires code_index <= codes.length
         terminates by codes.length - code_index
     {
-        let fail_res: Arm64DecodeResult = Arm64DecodeResult {
+        let failure_result: Arm64DecodeResult = Arm64DecodeResult {
             ok: false,
             frame_bytes: 0u64,
             saved_count: 0u64,
             end_index: code_index
         };
         let outcome: Arm64DecodeResult = match code_index < codes.length {
-            false -> fail_res,
+            false -> failure_result,
             true -> {
                 let byte: u8 = codes[code_index];
                 // END (0xe4 = 228)
@@ -701,20 +702,20 @@ public machine decode_arm64_codes(
                                 // alloc_s: 0x00..=0x1f (0..=31)
                                 match byte <= 31u8 {
                                     true -> {
-                                        let nf: |cb|::OptU64 = add_u64(frame_bytes, (byte as u64) << 4u64);
+                                        let nf: |codec_bytes|::OptU64 = add_u64(frame_bytes, (byte as u64) << 4u64);
                                         match nf.some {
                                             true -> walk(codes, code_index + 1u64, nf.value, saved_count),
-                                            false -> fail_res
+                                            false -> failure_result
                                         }
                                     },
                                     false -> {
                                         // save_fplr: 0x40..=0x7f (64..=127)
                                         match byte >= 64u8 && byte <= 127u8 {
                                             true -> {
-                                                let ns: |cb|::OptU64 = add_u64(saved_count, 2u64);
+                                                let ns: |codec_bytes|::OptU64 = add_u64(saved_count, 2u64);
                                                 match ns.some {
                                                     true -> walk(codes, code_index + 1u64, frame_bytes, ns.value),
-                                                    false -> fail_res
+                                                    false -> failure_result
                                                 }
                                             },
                                             false -> {
@@ -724,10 +725,10 @@ public machine decode_arm64_codes(
                                                     true -> {
                                                         match codes.length - next_code < codes.length - code_index {
                                                             true -> walk(codes, next_code, step.frame_bytes, step.saved_count),
-                                                            false -> fail_res
+                                                            false -> failure_result
                                                         }
                                                     },
-                                                    false -> fail_res
+                                                    false -> failure_result
                                                 }
                                             }
                                         }
@@ -782,7 +783,7 @@ public machine decode_arm64_codes(
                         let low: u64 = codes[code_index + 1u64] as u64;
                         let hi_bytes: u64 = ((byte & 7u8) as u64) << 12u64;
                         let lo_bytes: u64 = low << 4u64;
-                        let nf: |cb|::OptU64 = add_u64(frame_bytes, hi_bytes | lo_bytes);
+                        let nf: |codec_bytes|::OptU64 = add_u64(frame_bytes, hi_bytes | lo_bytes);
                         match nf.some {
                             true -> Arm64CodeStep {
                                     ok: true,
@@ -805,7 +806,7 @@ public machine decode_arm64_codes(
                                 let u2: u64 = (codes[code_index + 1u64] as u64) << 20u64;
                                 let u1: u64 = (codes[code_index + 2u64] as u64) << 12u64;
                                 let u0: u64 = (codes[code_index + 3u64] as u64) << 4u64;
-                                let nf: |cb|::OptU64 = add_u64(frame_bytes, u2 | u1 | u0);
+                                let nf: |codec_bytes|::OptU64 = add_u64(frame_bytes, u2 | u1 | u0);
                                 match nf.some {
                                     true -> Arm64CodeStep {
                                             ok: true,
@@ -823,8 +824,8 @@ public machine decode_arm64_codes(
                         let is_lrpair: bool8 = byte >= 214u8 && byte <= 215u8;
                         let is_fregp: bool8 = byte >= 216u8 && byte <= 217u8;
                         let is_pair: bool8 = is_regp || is_lrpair || is_fregp;
-                        let is_reg_single: bool8 = byte >= 208u8 && byte <= 211u8;
-                        let is_single: bool8 = is_reg_single || (byte >= 220u8 && byte <= 221u8);
+                        let is_register_single: bool8 = byte >= 208u8 && byte <= 211u8;
+                        let is_single: bool8 = is_register_single || (byte >= 220u8 && byte <= 221u8);
                         match !is_pair && !is_single {
                             true -> fail_step,
                             false -> {
@@ -832,7 +833,7 @@ public machine decode_arm64_codes(
                                     false -> fail_step,
                                     true -> {
                                         let low: u8 = codes[code_index + 1u64];
-                                        let reg_ok: bool8 = match is_regp {
+                                        let register_ok: bool8 = match is_regp {
                                             true -> (((byte & 3u8) << 2u8) | (low >> 6u8)) <= 9u8,
                                             false ->
                                                 match is_lrpair {
@@ -841,21 +842,21 @@ public machine decode_arm64_codes(
                                                         match is_fregp {
                                                             true -> (((byte & 1u8) << 2u8) | (low >> 6u8)) <= 6u8,
                                                             false ->
-                                                                match is_reg_single {
+                                                                match is_register_single {
                                                                     true -> (((byte & 3u8) << 2u8) | (low >> 6u8)) <= 11u8,
                                                                     false -> true
                                                                 }
                                                         }
                                                 }
                                         };
-                                        match reg_ok {
+                                        match register_ok {
                                             false -> fail_step,
                                             true -> {
                                                 let inc: u64 = match is_pair {
                                                     true -> 2u64,
                                                     false -> 1u64
                                                 };
-                                                let ns: |cb|::OptU64 = add_u64(saved_count, inc);
+                                                let ns: |codec_bytes|::OptU64 = add_u64(saved_count, inc);
                                                 match ns.some {
                                                     true ->
                                                         Arm64CodeStep {
@@ -994,7 +995,7 @@ public machine sort_and_has_duplicate_saved(
     let outcome: bool8 = match count <= 1u64 {
         true -> false,
         false -> {
-            let end_opt: |cb|::OptU64 = add_u64_checked(start, count);
+            let end_opt: |codec_bytes|::OptU64 = add_u64_checked(start, count);
             match end_opt.some && start < end_opt.value && end_opt.value <= saved.length {
                 false -> true,
                 true -> {
@@ -1009,17 +1010,17 @@ public machine sort_and_has_duplicate_saved(
     machine insertion_sort(
         entries: @mutable [PeSavedRegister],
         base: u64,
-        end_idx: u64,
+        end_index: u64,
         index: u64
     )
-        requires base <= index && index <= end_idx && end_idx <= entries.length
-        terminates by end_idx - index
+        requires base <= index && index <= end_index && end_index <= entries.length
+        terminates by end_index - index
     {
-        match index < end_idx {
+        match index < end_index {
             false -> {},
             true -> {
                 shift_left(entries, base, index, entries[index]);
-                insertion_sort(entries, base, end_idx, index + 1u64)
+                insertion_sort(entries, base, end_index, index + 1u64)
             }
         };
     }
@@ -1027,19 +1028,19 @@ public machine sort_and_has_duplicate_saved(
     machine shift_left(
         entries: @mutable [PeSavedRegister],
         base: u64,
-        pos: u64,
+        position: u64,
         item: PeSavedRegister
     )
-        requires base <= pos && pos < entries.length
-        terminates by pos - base
+        requires base <= position && position < entries.length
+        terminates by position - base
     {
-        match pos > base && pe_saved_before(item, entries[pos - 1u64]) {
+        match position > base && pe_saved_before(item, entries[position - 1u64]) {
             true -> {
-                entries[pos] = entries[pos - 1u64];
-                shift_left(entries, base, pos - 1u64, item)
+                entries[position] = entries[position - 1u64];
+                shift_left(entries, base, position - 1u64, item)
             },
             false -> {
-                entries[pos] = item;
+                entries[position] = item;
             }
         };
     }
@@ -1047,17 +1048,17 @@ public machine sort_and_has_duplicate_saved(
     machine has_dup(
         entries: @mutable [PeSavedRegister],
         index: u64,
-        end_idx: u64
+        end_index: u64
     ) -> bool8
-        requires index <= end_idx && end_idx <= entries.length
-        terminates by end_idx - index
+        requires index <= end_index && end_index <= entries.length
+        terminates by end_index - index
     {
-        let outcome: bool8 = match end_idx >= 2u64 && index < end_idx - 1u64 {
+        let outcome: bool8 = match end_index >= 2u64 && index < end_index - 1u64 {
             false -> false,
             true -> {
                 match pe_saved_same_reg(entries[index], entries[index + 1u64]) {
                     true -> true,
-                    false -> has_dup(entries, index + 1u64, end_idx)
+                    false -> has_dup(entries, index + 1u64, end_index)
                 }
             }
         };
@@ -1066,19 +1067,23 @@ public machine sort_and_has_duplicate_saved(
 }
 
 machine arm64_push_saved(
-    saved_out: @mutable [PeSavedRegister],
+    saved_output: @mutable [PeSavedRegister],
     saved_count: u64,
-    reg_class: u8,
-    reg_num: u8,
+    register_class: u8,
+    register_num: u8,
     offset: u64
-) -> |cb|::OptU64 {
-    let next_count: |cb|::OptU64 = add_u64_checked(saved_count, 1u64);
-    let outcome: |cb|::OptU64 = match next_count.some && saved_count < saved_out.length {
+) -> |codec_bytes|::OptU64 {
+    let next_count: |codec_bytes|::OptU64 = add_u64_checked(saved_count, 1u64);
+    let outcome: |codec_bytes|::OptU64 = match next_count.some && saved_count < saved_output.length {
         true -> {
-            saved_out[saved_count] = PeSavedRegister { reg_class: reg_class, reg_num: reg_num, offset: offset };
+            saved_output[saved_count] = PeSavedRegister {
+                reg_class: register_class,
+                reg_num: register_num,
+                offset: offset
+            };
             next_count
         },
-        false -> |cb|::OptU64 { some: false, value: 0u64 }
+        false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
     };
     outcome
 }
@@ -1095,25 +1100,25 @@ public machine decode_arm64_codes_into(
     walk_into(codes, start, 0u64, 0u64, saved_out)
 
     machine walk_into(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister]
+        output: @mutable [PeSavedRegister]
     ) -> Arm64DecodeResult
-        requires code_index <= buf.length
-        terminates by buf.length - code_index
+        requires code_index <= buffer.length
+        terminates by buffer.length - code_index
     {
-        let fail_res: Arm64DecodeResult = Arm64DecodeResult {
+        let failure_result: Arm64DecodeResult = Arm64DecodeResult {
             ok: false,
             frame_bytes: 0u64,
             saved_count: 0u64,
             end_index: code_index
         };
-        let outcome: Arm64DecodeResult = match code_index < buf.length {
-            false -> fail_res,
+        let outcome: Arm64DecodeResult = match code_index < buffer.length {
+            false -> failure_result,
             true -> {
-                let byte: u8 = buf[code_index];
+                let byte: u8 = buffer[code_index];
                 match {
                     byte == 228u8 -> Arm64DecodeResult {
                             ok: true,
@@ -1121,10 +1126,10 @@ public machine decode_arm64_codes_into(
                             saved_count: saved_count,
                             end_index: code_index + 1u64
                         },
-                    byte == 227u8 -> walk_into(buf, code_index + 1u64, frame_bytes, saved_count, out),
-                    byte <= 31u8 -> step_alloc_s(buf, code_index, byte, frame_bytes, saved_count, out, fail_res),
-                    byte >= 64u8 && byte <= 127u8 -> step_save_fplr(buf, code_index, byte, frame_bytes, saved_count, out, fail_res),
-                    _ -> step_wide_into(buf, code_index, byte, frame_bytes, saved_count, out, fail_res)
+                    byte == 227u8 -> walk_into(buffer, code_index + 1u64, frame_bytes, saved_count, output),
+                    byte <= 31u8 -> step_alloc_s(buffer, code_index, byte, frame_bytes, saved_count, output, failure_result),
+                    byte >= 64u8 && byte <= 127u8 -> step_save_fplr(buffer, code_index, byte, frame_bytes, saved_count, output, failure_result),
+                    _ -> step_wide_into(buffer, code_index, byte, frame_bytes, saved_count, output, failure_result)
                 }
             }
         };
@@ -1132,50 +1137,50 @@ public machine decode_arm64_codes_into(
     }
 
     machine step_alloc_s(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister],
-        fail_res: Arm64DecodeResult
+        output: @mutable [PeSavedRegister],
+        failure_result: Arm64DecodeResult
     ) -> Arm64DecodeResult
-        requires code_index < buf.length
-        terminates by buf.length - (code_index + 1u64)
+        requires code_index < buffer.length
+        terminates by buffer.length - (code_index + 1u64)
     {
-        let next_frame: |cb|::OptU64 = add_u64_checked(frame_bytes, (byte as u64) << 4u64);
+        let next_frame: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, (byte as u64) << 4u64);
         transition next_frame.some {
-            true -> walk_into(buf, code_index + 1u64, next_frame.value, saved_count, out),
-            false -> fail_res
+            true -> walk_into(buffer, code_index + 1u64, next_frame.value, saved_count, output),
+            false -> failure_result
         }
     }
 
     machine step_save_fplr(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister],
-        fail_res: Arm64DecodeResult
+        output: @mutable [PeSavedRegister],
+        failure_result: Arm64DecodeResult
     ) -> Arm64DecodeResult
-        requires code_index < buf.length
-        terminates by buf.length - (code_index + 1u64)
+        requires code_index < buffer.length
+        terminates by buffer.length - (code_index + 1u64)
     {
-        let rel_off: u64 = ((byte & 63u8) as u64) << 3u64;
-        let off0: |cb|::OptU64 = add_u64_checked(frame_bytes, rel_off);
-        let off1: |cb|::OptU64 = add_u64_checked(off0.value, 8u64);
+        let rel_offset: u64 = ((byte & 63u8) as u64) << 3u64;
+        let off0: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, rel_offset);
+        let off1: |codec_bytes|::OptU64 = add_u64_checked(off0.value, 8u64);
         let outcome: Arm64DecodeResult = match off0.some && off1.some {
-            false -> fail_res,
+            false -> failure_result,
             true -> {
-                let s1: |cb|::OptU64 = arm64_push_saved(out, saved_count, PE_REG_AARCH64_X, 29u8, off0.value);
-                let s2: |cb|::OptU64 = match s1.some {
-                    true -> arm64_push_saved(out, s1.value, PE_REG_AARCH64_X, 30u8, off1.value),
-                    false -> |cb|::OptU64 { some: false, value: 0u64 }
+                let s1: |codec_bytes|::OptU64 = arm64_push_saved(output, saved_count, PE_REG_AARCH64_X, 29u8, off0.value);
+                let s2: |codec_bytes|::OptU64 = match s1.some {
+                    true -> arm64_push_saved(output, s1.value, PE_REG_AARCH64_X, 30u8, off1.value),
+                    false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                 };
                 match s2.some {
-                    true -> walk_into(buf, code_index + 1u64, frame_bytes, s2.value, out),
-                    false -> fail_res
+                    true -> walk_into(buffer, code_index + 1u64, frame_bytes, s2.value, output),
+                    false -> failure_result
                 }
             }
         };
@@ -1183,33 +1188,33 @@ public machine decode_arm64_codes_into(
     }
 
     machine step_wide_into(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister],
-        fail_res: Arm64DecodeResult
+        output: @mutable [PeSavedRegister],
+        failure_result: Arm64DecodeResult
     ) -> Arm64DecodeResult
-        requires code_index < buf.length
+        requires code_index < buffer.length
     {
-        let step: Arm64IntoStep = decode_wide_op(buf, code_index, byte, frame_bytes, saved_count, out);
-        let next_idx: u64 = step.next_index;
-        transition step.ok && next_idx <= buf.length && buf.length - next_idx < buf.length - code_index {
-            true -> walk_into(buf, next_idx, step.frame_bytes, step.saved_count, out),
-            false -> fail_res
+        let step: Arm64IntoStep = decode_wide_op(buffer, code_index, byte, frame_bytes, saved_count, output);
+        let next_index: u64 = step.next_index;
+        transition step.ok && next_index <= buffer.length && buffer.length - next_index < buffer.length - code_index {
+            true -> walk_into(buffer, next_index, step.frame_bytes, step.saved_count, output),
+            false -> failure_result
         }
     }
 
     machine decode_wide_op(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister]
+        output: @mutable [PeSavedRegister]
     ) -> Arm64IntoStep
-        requires code_index < buf.length
+        requires code_index < buffer.length
     {
         let fail_step: Arm64IntoStep = Arm64IntoStep {
             ok: false,
@@ -1219,32 +1224,32 @@ public machine decode_arm64_codes_into(
         };
         transition {
             code_index > 18446744073709551610u64 -> fail_step,
-            byte >= 192u8 && byte <= 199u8 -> decode_alloc_m(buf, code_index, byte, frame_bytes, saved_count, fail_step),
-            byte == 224u8 -> decode_alloc_l(buf, code_index, frame_bytes, saved_count, fail_step),
-            byte >= 200u8 && byte <= 203u8 -> decode_save_pair(buf, code_index, byte, frame_bytes, saved_count, out, 0u8, fail_step),
-            byte >= 214u8 && byte <= 215u8 -> decode_save_pair(buf, code_index, byte, frame_bytes, saved_count, out, 1u8, fail_step),
-            byte >= 216u8 && byte <= 217u8 -> decode_save_pair(buf, code_index, byte, frame_bytes, saved_count, out, 2u8, fail_step),
-            byte >= 208u8 && byte <= 211u8 -> decode_save_single(buf, code_index, byte, frame_bytes, saved_count, out, false, fail_step),
-            byte >= 220u8 && byte <= 221u8 -> decode_save_single(buf, code_index, byte, frame_bytes, saved_count, out, true, fail_step),
+            byte >= 192u8 && byte <= 199u8 -> decode_alloc_m(buffer, code_index, byte, frame_bytes, saved_count, fail_step),
+            byte == 224u8 -> decode_alloc_l(buffer, code_index, frame_bytes, saved_count, fail_step),
+            byte >= 200u8 && byte <= 203u8 -> decode_save_pair(buffer, code_index, byte, frame_bytes, saved_count, output, 0u8, fail_step),
+            byte >= 214u8 && byte <= 215u8 -> decode_save_pair(buffer, code_index, byte, frame_bytes, saved_count, output, 1u8, fail_step),
+            byte >= 216u8 && byte <= 217u8 -> decode_save_pair(buffer, code_index, byte, frame_bytes, saved_count, output, 2u8, fail_step),
+            byte >= 208u8 && byte <= 211u8 -> decode_save_single(buffer, code_index, byte, frame_bytes, saved_count, output, false, fail_step),
+            byte >= 220u8 && byte <= 221u8 -> decode_save_single(buffer, code_index, byte, frame_bytes, saved_count, output, true, fail_step),
             _ -> fail_step
         }
     }
 
     machine decode_alloc_m(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
         fail_step: Arm64IntoStep
     ) -> Arm64IntoStep
-        requires code_index < buf.length && code_index <= 18446744073709551610u64
+        requires code_index < buffer.length && code_index <= 18446744073709551610u64
     {
-        let outcome: Arm64IntoStep = match code_index + 1u64 < buf.length {
+        let outcome: Arm64IntoStep = match code_index + 1u64 < buffer.length {
             false -> fail_step,
             true -> {
-                let delta: u64 = (((byte & 7u8) as u64) << 12u64) | ((buf[code_index + 1u64] as u64) << 4u64);
-                let next_frame: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
+                let delta: u64 = (((byte & 7u8) as u64) << 12u64) | ((buffer[code_index + 1u64] as u64) << 4u64);
+                let next_frame: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, delta);
                 match next_frame.some {
                     true -> Arm64IntoStep {
                             ok: true,
@@ -1260,21 +1265,21 @@ public machine decode_arm64_codes_into(
     }
 
     machine decode_alloc_l(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         frame_bytes: u64,
         saved_count: u64,
         fail_step: Arm64IntoStep
     ) -> Arm64IntoStep
-        requires code_index < buf.length && code_index <= 18446744073709551610u64
+        requires code_index < buffer.length && code_index <= 18446744073709551610u64
     {
-        let outcome: Arm64IntoStep = match code_index + 3u64 < buf.length {
+        let outcome: Arm64IntoStep = match code_index + 3u64 < buffer.length {
             false -> fail_step,
             true -> {
-                let u2: u64 = (buf[code_index + 1u64] as u64) << 20u64;
-                let u1: u64 = (buf[code_index + 2u64] as u64) << 12u64;
-                let u0: u64 = (buf[code_index + 3u64] as u64) << 4u64;
-                let next_frame: |cb|::OptU64 = add_u64_checked(frame_bytes, u2 | u1 | u0);
+                let u2: u64 = (buffer[code_index + 1u64] as u64) << 20u64;
+                let u1: u64 = (buffer[code_index + 2u64] as u64) << 12u64;
+                let u0: u64 = (buffer[code_index + 3u64] as u64) << 4u64;
+                let next_frame: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, u2 | u1 | u0);
                 match next_frame.some {
                     true -> Arm64IntoStep {
                             ok: true,
@@ -1290,36 +1295,36 @@ public machine decode_arm64_codes_into(
     }
 
     machine decode_save_pair(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister],
+        output: @mutable [PeSavedRegister],
         pair_kind: u8,
         fail_step: Arm64IntoStep
     ) -> Arm64IntoStep
-        requires code_index < buf.length && code_index <= 18446744073709551610u64
+        requires code_index < buffer.length && code_index <= 18446744073709551610u64
     {
-        let outcome: Arm64IntoStep = match code_index + 1u64 < buf.length {
+        let outcome: Arm64IntoStep = match code_index + 1u64 < buffer.length {
             false -> fail_step,
             true -> {
-                let low: u8 = buf[code_index + 1u64];
-                let reg_idx: u8 = match pair_kind == 0u8 {
+                let low: u8 = buffer[code_index + 1u64];
+                let register_index: u8 = match pair_kind == 0u8 {
                     true -> ((byte & 3u8) << 2u8) | (low >> 6u8),
                     false -> ((byte & 1u8) << 2u8) | (low >> 6u8)
                 };
-                let valid_idx: bool8 = match pair_kind == 0u8 {
-                    true -> reg_idx <= 9u8,
+                let valid_index: bool8 = match pair_kind == 0u8 {
+                    true -> register_index <= 9u8,
                     false ->
                         match pair_kind == 1u8 {
-                            true -> reg_idx <= 5u8,
-                            false -> reg_idx <= 6u8
+                            true -> register_index <= 5u8,
+                            false -> register_index <= 6u8
                         }
                 };
-                let off0: |cb|::OptU64 = add_u64_checked(frame_bytes, ((low & 63u8) as u64) << 3u64);
-                let off1: |cb|::OptU64 = add_u64_checked(off0.value, 8u64);
-                match valid_idx && off0.some && off1.some {
+                let off0: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, ((low & 63u8) as u64) << 3u64);
+                let off1: |codec_bytes|::OptU64 = add_u64_checked(off0.value, 8u64);
+                match valid_index && off0.some && off1.some {
                     false -> fail_step,
                     true -> {
                         let class0: u8 = match pair_kind == 2u8 {
@@ -1327,21 +1332,21 @@ public machine decode_arm64_codes_into(
                             false -> PE_REG_AARCH64_X
                         };
                         let r0: u8 = match pair_kind == 0u8 {
-                            true -> 19u8 + reg_idx,
+                            true -> 19u8 + register_index,
                             false ->
                                 match pair_kind == 1u8 {
-                                    true -> 19u8 + reg_idx + reg_idx,
-                                    false -> 8u8 + reg_idx
+                                    true -> 19u8 + register_index + register_index,
+                                    false -> 8u8 + register_index
                                 }
                         };
                         let r1: u8 = match pair_kind == 1u8 {
                             true -> 30u8,
                             false -> r0 + 1u8
                         };
-                        let s1: |cb|::OptU64 = arm64_push_saved(out, saved_count, class0, r0, off0.value);
-                        let s2: |cb|::OptU64 = match s1.some {
-                            true -> arm64_push_saved(out, s1.value, class0, r1, off1.value),
-                            false -> |cb|::OptU64 { some: false, value: 0u64 }
+                        let s1: |codec_bytes|::OptU64 = arm64_push_saved(output, saved_count, class0, r0, off0.value);
+                        let s2: |codec_bytes|::OptU64 = match s1.some {
+                            true -> arm64_push_saved(output, s1.value, class0, r1, off1.value),
+                            false -> |codec_bytes|::OptU64 { some: false, value: 0u64 }
                         };
                         match s2.some {
                             true -> Arm64IntoStep {
@@ -1360,42 +1365,42 @@ public machine decode_arm64_codes_into(
     }
 
     machine decode_save_single(
-        buf: @[u8],
+        buffer: @[u8],
         code_index: u64,
         byte: u8,
         frame_bytes: u64,
         saved_count: u64,
-        out: @mutable [PeSavedRegister],
+        output: @mutable [PeSavedRegister],
         is_vec: bool8,
         fail_step: Arm64IntoStep
     ) -> Arm64IntoStep
-        requires code_index < buf.length && code_index <= 18446744073709551610u64
+        requires code_index < buffer.length && code_index <= 18446744073709551610u64
     {
-        let outcome: Arm64IntoStep = match code_index + 1u64 < buf.length {
+        let outcome: Arm64IntoStep = match code_index + 1u64 < buffer.length {
             false -> fail_step,
             true -> {
-                let low: u8 = buf[code_index + 1u64];
-                let reg_idx: u8 = match is_vec {
+                let low: u8 = buffer[code_index + 1u64];
+                let register_index: u8 = match is_vec {
                     true -> ((byte & 1u8) << 2u8) | (low >> 6u8),
                     false -> ((byte & 3u8) << 2u8) | (low >> 6u8)
                 };
-                let valid_idx: bool8 = match is_vec {
-                    true -> reg_idx <= 7u8,
-                    false -> reg_idx <= 11u8
+                let valid_index: bool8 = match is_vec {
+                    true -> register_index <= 7u8,
+                    false -> register_index <= 11u8
                 };
-                let off0: |cb|::OptU64 = add_u64_checked(frame_bytes, ((low & 63u8) as u64) << 3u64);
-                match valid_idx && off0.some {
+                let off0: |codec_bytes|::OptU64 = add_u64_checked(frame_bytes, ((low & 63u8) as u64) << 3u64);
+                match valid_index && off0.some {
                     false -> fail_step,
                     true -> {
-                        let reg_class: u8 = match is_vec {
+                        let register_class: u8 = match is_vec {
                             true -> PE_REG_AARCH64_V,
                             false -> PE_REG_AARCH64_X
                         };
-                        let reg_num: u8 = match is_vec {
-                            true -> 8u8 + reg_idx,
-                            false -> 19u8 + reg_idx
+                        let register_num: u8 = match is_vec {
+                            true -> 8u8 + register_index,
+                            false -> 19u8 + register_index
                         };
-                        let s1: |cb|::OptU64 = arm64_push_saved(out, saved_count, reg_class, reg_num, off0.value);
+                        let s1: |codec_bytes|::OptU64 = arm64_push_saved(output, saved_count, register_class, register_num, off0.value);
                         match s1.some {
                             true -> Arm64IntoStep {
                                     ok: true,
@@ -1432,9 +1437,9 @@ machine pe_rva_to_file_offset(
                 false -> pe_rva_to_file_offset(image, sections, section_count, rva, length, index + 1u64),
                 true -> {
                     let rel: u64 = (rva - sec.virtual_address) as u64;
-                    let rel_end: |cb|::OptU64 = add_u64_checked(rel, length);
-                    let file_start: |cb|::OptU64 = add_u64_checked(sec.raw_pointer, rel);
-                    let file_end: |cb|::OptU64 = add_u64_checked(file_start.value, length);
+                    let rel_end: |codec_bytes|::OptU64 = add_u64_checked(rel, length);
+                    let file_start: |codec_bytes|::OptU64 = add_u64_checked(sec.raw_pointer, rel);
+                    let file_end: |codec_bytes|::OptU64 = add_u64_checked(file_start.value, length);
                     match rel_end.some && file_start.some && file_end.some && rel_end.value <= (sec.virtual_size as u64) && rel_end.value <= sec.raw_size
                             && file_end.value <= image.length {
                         true -> PeOffsetResult { ok: true, offset: file_start.value },
@@ -1452,13 +1457,13 @@ machine pe_read_u32_at_rva(
     sections: @[PeSectionSpan],
     section_count: u64,
     rva: u32
-) -> |cb|::OptU32
+) -> |codec_bytes|::OptU32
     requires section_count <= sections.length
 {
     let loc: PeOffsetResult = pe_rva_to_file_offset(image, sections, section_count, rva, 4u64, 0u64);
     transition loc.ok {
         true -> read_u32_checked(image, loc.offset),
-        false -> |cb|::OptU32 { some: false, value: 0u32 }
+        false -> |codec_bytes|::OptU32 { some: false, value: 0u32 }
     }
 }
 
@@ -1477,13 +1482,13 @@ machine pe_read_x64_parent_info(
         parent_end: 0u32,
         parent_info: 0u32
     };
-    let hdr_loc: PeOffsetResult = pe_rva_to_file_offset(image, sections, section_count, info_rva, 4u64, 0u64);
-    let outcome: PeX64ParentInfo = match hdr_loc.ok && hdr_loc.offset <= 18446744073709551612u64 && hdr_loc.offset + 3u64 < image.length {
+    let header_location: PeOffsetResult = pe_rva_to_file_offset(image, sections, section_count, info_rva, 4u64, 0u64);
+    let outcome: PeX64ParentInfo = match header_location.ok && header_location.offset <= 18446744073709551612u64 && header_location.offset + 3u64 < image.length {
         false -> fail_info,
         true -> {
-            let h0: u8 = image[hdr_loc.offset];
+            let h0: u8 = image[header_location.offset];
             let flags: u8 = h0 >> 3u8;
-            let count: u64 = image[hdr_loc.offset + 2u64] as u64;
+            let count: u64 = image[header_location.offset + 2u64] as u64;
             match (flags & 4u8) == 0u8 {
                 true -> PeX64ParentInfo {
                         ok: true,
@@ -1503,9 +1508,9 @@ machine pe_read_x64_parent_info(
                         false -> fail_info,
                         true -> {
                             let parent_rva: u32 = parent_rva_u64 as u32;
-                            let pb: |cb|::OptU32 = pe_read_u32_at_rva(image, sections, section_count, parent_rva);
-                            let pe: |cb|::OptU32 = pe_read_u32_at_rva(image, sections, section_count, parent_rva + 4u32);
-                            let pi: |cb|::OptU32 = pe_read_u32_at_rva(image, sections, section_count, parent_rva + 8u32);
+                            let pb: |codec_bytes|::OptU32 = pe_read_u32_at_rva(image, sections, section_count, parent_rva);
+                            let pe: |codec_bytes|::OptU32 = pe_read_u32_at_rva(image, sections, section_count, parent_rva + 4u32);
+                            let pi: |codec_bytes|::OptU32 = pe_read_u32_at_rva(image, sections, section_count, parent_rva + 8u32);
                             match pb.some && pe.some && pi.some && pb.value < pe.value {
                                 true -> PeX64ParentInfo {
                                         ok: true,
@@ -1537,10 +1542,10 @@ public machine read_pe_function_frames_into(
     child_saved_scratch: @mutable [X64SavedRegister],
     epi_saved_scratch: @mutable [PeSavedRegister]
 ) -> PeReadFramesResult {
-    let pe_off: |cb|::OptU32 = read_u32_checked(image, 60u64);
-    transition !pe_off.some {
+    let pe_offset: |codec_bytes|::OptU32 = read_u32_checked(image, 60u64);
+    transition !pe_offset.some {
         true -> pe_err(PE_UW_ERR_BAD_SIG, 0u16),
-        false -> parse_pe_header(image, pe_off.value as u64, sections_scratch, frames_out, saved_out, epilogues_out, child_saved_scratch, epi_saved_scratch)
+        false -> parse_pe_header(image, pe_offset.value as u64, sections_scratch, frames_out, saved_out, epilogues_out, child_saved_scratch, epi_saved_scratch)
     }
 
     machine pe_err(
@@ -1564,37 +1569,37 @@ public machine read_pe_function_frames_into(
         saved: @mutable [PeSavedRegister],
         epis: @mutable [u32],
         child_x64: @mutable [X64SavedRegister],
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult {
         let outcome: PeReadFramesResult = match pe > 18446744073709551000u64 || pe + 24u64 > img.length {
             true -> pe_err(PE_UW_ERR_BAD_SIG, 0u16),
             false -> {
                 let sig_ok: bool8 = img[pe] == 80u8 && img[pe + 1u64] == 69u8 && img[pe + 2u64] == 0u8 && img[pe + 3u64] == 0u8;
-                let mach: |cb|::OptU16 = read_u16_checked(img, pe + 4u64);
-                let sec_cnt: |cb|::OptU16 = read_u16_checked(img, pe + 6u64);
-                let opt_sz: |cb|::OptU16 = read_u16_checked(img, pe + 20u64);
-                let opt_off_opt: |cb|::OptU64 = add_u64_checked(pe, 24u64);
-                match !opt_off_opt.some || opt_off_opt.value > 18446744073709551000u64 {
+                let mach: |codec_bytes|::OptU16 = read_u16_checked(img, pe + 4u64);
+                let sec_cnt: |codec_bytes|::OptU16 = read_u16_checked(img, pe + 6u64);
+                let opt_sz: |codec_bytes|::OptU16 = read_u16_checked(img, pe + 20u64);
+                let opt_offset_opt: |codec_bytes|::OptU64 = add_u64_checked(pe, 24u64);
+                match !opt_offset_opt.some || opt_offset_opt.value > 18446744073709551000u64 {
                     true -> pe_err(PE_UW_ERR_BAD_OPT_HEADER, 0u16),
                     false -> {
-                        let opt_off: u64 = opt_off_opt.value;
-                        let magic: |cb|::OptU16 = read_u16_checked(img, opt_off);
-                        let dir_cnt: |cb|::OptU32 = read_u32_checked(img, opt_off + 108u64);
+                        let opt_offset: u64 = opt_offset_opt.value;
+                        let magic: |codec_bytes|::OptU16 = read_u16_checked(img, opt_offset);
+                        let dir_count: |codec_bytes|::OptU32 = read_u32_checked(img, opt_offset + 108u64);
                         match {
                             !sig_ok -> pe_err(PE_UW_ERR_BAD_SIG, 0u16),
-                            !mach.some || !sec_cnt.some || !opt_sz.some || !magic.some || !dir_cnt.some -> pe_err(PE_UW_ERR_BAD_OPT_HEADER, 0u16),
+                            !mach.some || !sec_cnt.some || !opt_sz.some || !magic.some || !dir_count.some -> pe_err(PE_UW_ERR_BAD_OPT_HEADER, 0u16),
                             opt_sz.value < 112u16 || magic.value != 0x020bu16 -> pe_err(PE_UW_ERR_BAD_OPT_HEADER, mach.value),
-                            dir_cnt.value <= 3u32 || (opt_sz.value as u64) < 144u64 -> pe_err(PE_UW_ERR_MISSING_DIR, mach.value),
+                            dir_count.value <= 3u32 || (opt_sz.value as u64) < 144u64 -> pe_err(PE_UW_ERR_MISSING_DIR, mach.value),
                             (sec_cnt.value as u64) > secs.length -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, mach.value),
                             _ -> {
-                                let sec_table_opt: |cb|::OptU64 = add_u64_checked(opt_off, opt_sz.value as u64);
+                                let sec_table_opt: |codec_bytes|::OptU64 = add_u64_checked(opt_offset, opt_sz.value as u64);
                                 match sec_table_opt.some {
                                     false -> pe_err(PE_UW_ERR_BAD_OPT_HEADER, mach.value),
                                     true ->
                                         parse_sections_and_dir(
                                             img,
                                             mach.value,
-                                            opt_off,
+                                            opt_offset,
                                             sec_table_opt.value,
                                             sec_cnt.value as u64,
                                             secs,
@@ -1602,7 +1607,7 @@ public machine read_pe_function_frames_into(
                                             saved,
                                             epis,
                                             child_x64,
-                                            epi_tmp
+                                            epilogue_register_scratch
                                         )
                                 }
                             }
@@ -1617,7 +1622,7 @@ public machine read_pe_function_frames_into(
     machine parse_sections_and_dir(
         img: @[u8],
         mach: u16,
-        opt_off: u64,
+        opt_offset: u64,
         sec_table: u64,
         sec_count: u64,
         secs: @mutable [PeSectionSpan],
@@ -1625,13 +1630,13 @@ public machine read_pe_function_frames_into(
         saved: @mutable [PeSavedRegister],
         epis: @mutable [u32],
         child_x64: @mutable [X64SavedRegister],
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
-        requires opt_off <= 18446744073709551000u64 && sec_count <= 65535u64 && sec_count <= secs.length
+        requires opt_offset <= 18446744073709551000u64 && sec_count <= 65535u64 && sec_count <= secs.length
     {
         let secs_ok: bool8 = load_sections(img, sec_table, sec_count, 0u64, secs);
-        let dir_rva: |cb|::OptU32 = read_u32_checked(img, opt_off + 136u64);
-        let dir_size: |cb|::OptU32 = read_u32_checked(img, opt_off + 140u64);
+        let dir_rva: |codec_bytes|::OptU32 = read_u32_checked(img, opt_offset + 136u64);
+        let dir_size: |codec_bytes|::OptU32 = read_u32_checked(img, opt_offset + 140u64);
         transition {
             !secs_ok -> pe_err(PE_UW_ERR_BAD_SECTION, mach),
             !dir_rva.some || !dir_size.some -> pe_err(PE_UW_ERR_MISSING_DIR, mach),
@@ -1643,7 +1648,8 @@ public machine read_pe_function_frames_into(
                     epilogue_count: 0u64
                 },
             mach == PE_MACHINE_X64 -> read_x64_table(img, @secs[..], sec_count, dir_rva.value, dir_size.value, frames, saved, child_x64),
-            mach == PE_MACHINE_ARM64 -> read_arm64_table(img, @secs[..], sec_count, dir_rva.value, dir_size.value, frames, saved, epis, epi_tmp),
+            mach == PE_MACHINE_ARM64 ->
+                read_arm64_table(img, @secs[..], sec_count, dir_rva.value, dir_size.value, frames, saved, epis, epilogue_register_scratch),
             _ -> pe_err(PE_UW_ERR_UNKNOWN_MACHINE, mach)
         }
     }
@@ -1674,20 +1680,20 @@ public machine read_pe_function_frames_into(
         requires sec_count <= 65535u64 && sec_count <= secs.length && index < sec_count
         terminates by sec_count - (index + 1u64)
     {
-        let off_delta: u64 = index * 40u64;
-        let hdr_opt: |cb|::OptU64 = add_u64_checked(table_base, off_delta);
-        let outcome: bool8 = match !hdr_opt.some || hdr_opt.value > 18446744073709551500u64 {
+        let offset_delta: u64 = index * 40u64;
+        let header_opt: |codec_bytes|::OptU64 = add_u64_checked(table_base, offset_delta);
+        let outcome: bool8 = match !header_opt.some || header_opt.value > 18446744073709551500u64 {
             true -> false,
             false -> {
-                let hdr: u64 = hdr_opt.value;
-                let vsize: |cb|::OptU32 = read_u32_checked(img, hdr + 8u64);
-                let vaddr: |cb|::OptU32 = read_u32_checked(img, hdr + 12u64);
-                let rsize: |cb|::OptU32 = read_u32_checked(img, hdr + 16u64);
-                let rptr: |cb|::OptU32 = read_u32_checked(img, hdr + 20u64);
+                let hdr: u64 = header_opt.value;
+                let vsize: |codec_bytes|::OptU32 = read_u32_checked(img, hdr + 8u64);
+                let vaddr: |codec_bytes|::OptU32 = read_u32_checked(img, hdr + 12u64);
+                let rsize: |codec_bytes|::OptU32 = read_u32_checked(img, hdr + 16u64);
+                let rptr: |codec_bytes|::OptU32 = read_u32_checked(img, hdr + 20u64);
                 match !vsize.some || !vaddr.some || !rsize.some || !rptr.some {
                     true -> false,
                     false -> {
-                        let raw_end: |cb|::OptU64 = add_u64_checked(rptr.value as u64, rsize.value as u64);
+                        let raw_end: |codec_bytes|::OptU64 = add_u64_checked(rptr.value as u64, rsize.value as u64);
                         match rsize.value > 0u32 && (!raw_end.some || raw_end.value > img.length) {
                             true -> false,
                             false -> {
@@ -1723,7 +1729,7 @@ public machine read_pe_function_frames_into(
             true -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_X64),
             false -> {
                 let row_count: u64 = (dir_size / 12u32) as u64;
-                let res: PeReadFramesResult = walk_x64_rows(
+                let pe_read_frames_result: PeReadFramesResult = walk_x64_rows(
                     img,
                     secs,
                     sec_count,
@@ -1741,16 +1747,16 @@ public machine read_pe_function_frames_into(
                     0u64,
                     child_x64
                 );
-                match res.status != PE_UW_OK {
-                    true -> res,
+                match pe_read_frames_result.status != PE_UW_OK {
+                    true -> pe_read_frames_result,
                     false -> {
-                        match res.frame_count <= frames.length {
+                        match pe_read_frames_result.frame_count <= frames.length {
                             false -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, PE_MACHINE_X64),
                             true -> {
-                                let dup_found: bool8 = check_all_frame_dups(frames, res.frame_count, saved, 0u64);
+                                let dup_found: bool8 = check_all_frame_dups(frames, pe_read_frames_result.frame_count, saved, 0u64);
                                 match dup_found {
                                     true -> pe_err(PE_UW_ERR_DUPLICATE_REG, PE_MACHINE_X64),
-                                    false -> res
+                                    false -> pe_read_frames_result
                                 }
                             }
                         }
@@ -1789,28 +1795,28 @@ public machine read_pe_function_frames_into(
     }
 
     machine copy_x64_saved_to_pe(
-        src: @[X64SavedRegister],
+        source: @[X64SavedRegister],
         count: u64,
-        dest: @mutable [PeSavedRegister],
-        dest_base: u64,
+        destination: @mutable [PeSavedRegister],
+        destination_base: u64,
         index: u64
     ) -> bool8
-        requires count <= src.length && index <= count
+        requires count <= source.length && index <= count
         terminates by count - index
     {
         let outcome: bool8 = match index < count {
             false -> true,
             true -> {
-                match dest_base <= dest.length && index < dest.length - dest_base {
+                match destination_base <= destination.length && index < destination.length - destination_base {
                     false -> false,
                     true -> {
-                        let entry: X64SavedRegister = src[index];
+                        let entry: X64SavedRegister = source[index];
                         let cls: u8 = match entry.is_xmm {
                             true -> PE_REG_X86_XMM,
                             false -> PE_REG_X86_GPR
                         };
-                        dest[dest_base + index] = PeSavedRegister { reg_class: cls, reg_num: entry.reg_num, offset: entry.offset };
-                        copy_x64_saved_to_pe(src, count, dest, dest_base, index + 1u64)
+                        destination[destination_base + index] = PeSavedRegister { reg_class: cls, reg_num: entry.reg_num, offset: entry.offset };
+                        copy_x64_saved_to_pe(source, count, destination, destination_base, index + 1u64)
                     }
                 }
             }
@@ -1821,21 +1827,21 @@ public machine read_pe_function_frames_into(
     machine shift_pe_saved_offsets(
         entries: @mutable [PeSavedRegister],
         index: u64,
-        end_idx: u64,
+        end_index: u64,
         delta: u64
     ) -> bool8
-        requires index <= end_idx && end_idx <= entries.length
-        terminates by end_idx - index
+        requires index <= end_index && end_index <= entries.length
+        terminates by end_index - index
     {
-        let outcome: bool8 = match index < end_idx {
+        let outcome: bool8 = match index < end_index {
             false -> true,
             true -> {
-                let shifted: |cb|::OptU64 = add_u64_checked(entries[index].offset, delta);
+                let shifted: |codec_bytes|::OptU64 = add_u64_checked(entries[index].offset, delta);
                 match shifted.some {
                     false -> false,
                     true -> {
                         entries[index].offset = shifted.value;
-                        shift_pe_saved_offsets(entries, index + 1u64, end_idx, delta)
+                        shift_pe_saved_offsets(entries, index + 1u64, end_index, delta)
                     }
                 }
             }
@@ -1850,11 +1856,11 @@ public machine read_pe_function_frames_into(
         dir_rva: u32,
         row_count: u64,
         row_index: u64,
-        prev_end: u32,
-        has_prev_row: bool8,
-        prev_begin: u32,
-        prev_row_end: u32,
-        prev_info: u32,
+        previous_end: u32,
+        has_previous_row: bool8,
+        previous_begin: u32,
+        previous_row_end: u32,
+        previous_info: u32,
         frames: @mutable [PeFunctionFrame],
         frame_count: u64,
         saved: @mutable [PeSavedRegister],
@@ -1875,18 +1881,18 @@ public machine read_pe_function_frames_into(
                 },
             true -> {
                 let delta_u64: u64 = row_index * 12u64;
-                let row_rva_opt: |cb|::OptU64 = add_u64_checked(dir_rva as u64, delta_u64);
+                let row_rva_opt: |codec_bytes|::OptU64 = add_u64_checked(dir_rva as u64, delta_u64);
                 match row_rva_opt.some && row_rva_opt.value <= 4294967283u64 {
                     false -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_X64),
                     true -> {
                         let row_rva: u32 = row_rva_opt.value as u32;
-                        let beg: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva);
-                        let end: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva + 4u32);
-                        let inf: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva + 8u32);
+                        let beg: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva);
+                        let end: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva + 4u32);
+                        let inf: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva + 8u32);
                         match {
                             !beg.some || !end.some || !inf.some -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_X64),
-                            has_prev_row && beg.value <= prev_begin -> pe_err(PE_UW_ERR_UNSORTED_ROWS, PE_MACHINE_X64),
-                            end.value <= beg.value || beg.value < prev_end -> pe_err(PE_UW_ERR_OVERLAP, PE_MACHINE_X64),
+                            has_previous_row && beg.value <= previous_begin -> pe_err(PE_UW_ERR_UNSORTED_ROWS, PE_MACHINE_X64),
+                            end.value <= beg.value || beg.value < previous_end -> pe_err(PE_UW_ERR_OVERLAP, PE_MACHINE_X64),
                             _ ->
                                 step_x64_row(
                                     img,
@@ -1898,10 +1904,10 @@ public machine read_pe_function_frames_into(
                                     beg.value,
                                     end.value,
                                     inf.value,
-                                    has_prev_row,
-                                    prev_begin,
-                                    prev_row_end,
-                                    prev_info,
+                                    has_previous_row,
+                                    previous_begin,
+                                    previous_row_end,
+                                    previous_info,
                                     frames,
                                     frame_count,
                                     saved,
@@ -1926,10 +1932,10 @@ public machine read_pe_function_frames_into(
         beg: u32,
         end: u32,
         inf: u32,
-        has_prev_row: bool8,
-        prev_begin: u32,
-        prev_row_end: u32,
-        prev_info: u32,
+        has_previous_row: bool8,
+        previous_begin: u32,
+        previous_row_end: u32,
+        previous_info: u32,
         frames: @mutable [PeFunctionFrame],
         frame_count: u64,
         saved: @mutable [PeSavedRegister],
@@ -1939,11 +1945,11 @@ public machine read_pe_function_frames_into(
         requires sec_count <= secs.length && row_count <= 357913941u64 && row_index < row_count && frame_count <= frames.length && saved_count <= saved.length
         terminates by row_count - (row_index + 1u64)
     {
-        let info_loc: PeOffsetResult = pe_rva_to_file_offset(img, secs, sec_count, inf, 4u64, 0u64);
-        let outcome: PeReadFramesResult = match info_loc.ok {
+        let info_location: PeOffsetResult = pe_rva_to_file_offset(img, secs, sec_count, inf, 4u64, 0u64);
+        let outcome: PeReadFramesResult = match info_location.ok {
             false -> pe_err(PE_UW_ERR_BAD_INFO, PE_MACHINE_X64),
             true -> {
-                let decoded: X64DecodeResult = decode_x64_unwind_info_into(img, info_loc.offset, child_x64);
+                let decoded: X64DecodeResult = decode_x64_unwind_info_into(img, info_location.offset, child_x64);
                 let parent: PeX64ParentInfo = pe_read_x64_parent_info(img, secs, sec_count, inf);
                 match !decoded.ok || !parent.ok || decoded.saved_count > child_x64.length {
                     true -> pe_err(PE_UW_ERR_BAD_INFO, PE_MACHINE_X64),
@@ -1978,10 +1984,10 @@ public machine read_pe_function_frames_into(
                                     beg,
                                     end,
                                     inf,
-                                    has_prev_row,
-                                    prev_begin,
-                                    prev_row_end,
-                                    prev_info,
+                                    has_previous_row,
+                                    previous_begin,
+                                    previous_row_end,
+                                    previous_info,
                                     decoded,
                                     parent,
                                     frames,
@@ -2023,7 +2029,7 @@ public machine read_pe_function_frames_into(
             && decoded.saved_count <= child_x64.length
         terminates by row_count - (row_index + 1u64)
     {
-        let next_saved_opt: |cb|::OptU64 = add_u64_checked(saved_count, decoded.saved_count);
+        let next_saved_opt: |codec_bytes|::OptU64 = add_u64_checked(saved_count, decoded.saved_count);
         let outcome: PeReadFramesResult = match frame_count < frames.length && next_saved_opt.some && next_saved_opt.value <= saved.length {
             false -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, PE_MACHINE_X64),
             true -> {
@@ -2075,10 +2081,10 @@ public machine read_pe_function_frames_into(
         beg: u32,
         end: u32,
         inf: u32,
-        has_prev_row: bool8,
-        prev_begin: u32,
-        prev_row_end: u32,
-        prev_info: u32,
+        has_previous_row: bool8,
+        previous_begin: u32,
+        previous_row_end: u32,
+        previous_info: u32,
         decoded: X64DecodeResult,
         parent: PeX64ParentInfo,
         frames: @mutable [PeFunctionFrame],
@@ -2095,18 +2101,18 @@ public machine read_pe_function_frames_into(
             && decoded.saved_count <= child_x64.length
         terminates by row_count - (row_index + 1u64)
     {
-        let outcome: PeReadFramesResult = match frame_count == 0u64 || !has_prev_row || prev_begin != parent.parent_begin || prev_row_end != parent.parent_end
-                || prev_info != parent.parent_info {
+        let outcome: PeReadFramesResult = match frame_count == 0u64 || !has_previous_row || previous_begin != parent.parent_begin || previous_row_end != parent.parent_end
+                || previous_info != parent.parent_info {
             true -> pe_err(PE_UW_ERR_BAD_CHAIN, PE_MACHINE_X64),
             false -> {
-                let parent_idx: u64 = frame_count - 1u64;
-                let pframe: PeFunctionFrame = frames[parent_idx];
-                let next_frame_sz: |cb|::OptU64 = add_u64_checked(pframe.frame_bytes, decoded.frame_bytes);
-                let parent_end_opt: |cb|::OptU64 = add_u64_checked(pframe.saved_start, pframe.saved_count);
-                let next_saved_opt: |cb|::OptU64 = add_u64_checked(saved_count, decoded.saved_count);
-                let merged_cnt_opt: |cb|::OptU64 = add_u64_checked(pframe.saved_count, decoded.saved_count);
+                let parent_index: u64 = frame_count - 1u64;
+                let pframe: PeFunctionFrame = frames[parent_index];
+                let next_frame_sz: |codec_bytes|::OptU64 = add_u64_checked(pframe.frame_bytes, decoded.frame_bytes);
+                let parent_end_opt: |codec_bytes|::OptU64 = add_u64_checked(pframe.saved_start, pframe.saved_count);
+                let next_saved_opt: |codec_bytes|::OptU64 = add_u64_checked(saved_count, decoded.saved_count);
+                let merged_count_opt: |codec_bytes|::OptU64 = add_u64_checked(pframe.saved_count, decoded.saved_count);
                 match pframe.end_rva != parent.parent_end || parent.parent_end != beg || pframe.begin_rva > parent.parent_begin || !next_frame_sz.some
-                        || !merged_cnt_opt.some {
+                        || !merged_count_opt.some {
                     true -> pe_err(PE_UW_ERR_BAD_CHAIN, PE_MACHINE_X64),
                     false -> {
                         match !parent_end_opt.some || pframe.saved_start > parent_end_opt.value || parent_end_opt.value > saved.length || !next_saved_opt.some
@@ -2118,12 +2124,12 @@ public machine read_pe_function_frames_into(
                                 match shifted && copied {
                                     false -> pe_err(PE_UW_ERR_BAD_CHAIN, PE_MACHINE_X64),
                                     true -> {
-                                        frames[parent_idx] = PeFunctionFrame {
+                                        frames[parent_index] = PeFunctionFrame {
                                             begin_rva: pframe.begin_rva,
                                             end_rva: end,
                                             frame_bytes: next_frame_sz.value,
                                             saved_start: pframe.saved_start,
-                                            saved_count: merged_cnt_opt.value,
+                                            saved_count: merged_count_opt.value,
                                             epilogue_start: 0u64,
                                             epilogue_count: 0u64
                                         };
@@ -2165,7 +2171,7 @@ public machine read_pe_function_frames_into(
         frames: @mutable [PeFunctionFrame],
         saved: @mutable [PeSavedRegister],
         epis: @mutable [u32],
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
     {
@@ -2173,7 +2179,24 @@ public machine read_pe_function_frames_into(
             true -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_ARM64),
             false -> {
                 let row_count: u64 = (dir_size / 8u32) as u64;
-                walk_arm64_rows(img, secs, sec_count, dir_rva, row_count, 0u64, false, 0u32, 0u32, frames, 0u64, saved, 0u64, epis, 0u64, epi_tmp)
+                walk_arm64_rows(
+                    img,
+                    secs,
+                    sec_count,
+                    dir_rva,
+                    row_count,
+                    0u64,
+                    false,
+                    0u32,
+                    0u32,
+                    frames,
+                    0u64,
+                    saved,
+                    0u64,
+                    epis,
+                    0u64,
+                    epilogue_register_scratch
+                )
             }
         };
         outcome
@@ -2208,26 +2231,26 @@ public machine read_pe_function_frames_into(
         scope_cursor: u32,
         epi_count: u64,
         epi_index: u64,
-        has_prev_off: bool8,
-        prev_off: u32,
-        func_len: u32,
-        codes_off: u64,
+        has_previous_offset: bool8,
+        previous_offset: u32,
+        function_length: u32,
+        codes_offset: u64,
         codes_end: u64,
         prolog_frame_bytes: u64,
         saved: @mutable [PeSavedRegister],
         prolog_saved_start: u64,
         prolog_saved_count: u64,
         epis: @mutable [u32],
-        epi_out_count: u64,
-        epi_tmp: @mutable [PeSavedRegister]
+        epi_output_count: u64,
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
             && epi_index <= epi_count
-            && codes_off <= codes_end
+            && codes_offset <= codes_end
             && codes_end <= img.length
             && prolog_saved_start <= saved.length
             && prolog_saved_count <= saved.length - prolog_saved_start
-            && epi_out_count <= epis.length
+            && epi_output_count <= epis.length
         terminates by epi_count - epi_index
     {
         transition epi_index < epi_count {
@@ -2237,7 +2260,7 @@ public machine read_pe_function_frames_into(
                     machine_code: PE_MACHINE_ARM64,
                     frame_count: 0u64,
                     saved_count: 0u64,
-                    epilogue_count: epi_out_count
+                    epilogue_count: epi_output_count
                 },
             true ->
                 step_arm64_epilogue(
@@ -2247,18 +2270,18 @@ public machine read_pe_function_frames_into(
                     scope_cursor,
                     epi_count,
                     epi_index,
-                    has_prev_off,
-                    prev_off,
-                    func_len,
-                    codes_off,
+                    has_previous_offset,
+                    previous_offset,
+                    function_length,
+                    codes_offset,
                     codes_end,
                     prolog_frame_bytes,
                     saved,
                     prolog_saved_start,
                     prolog_saved_count,
                     epis,
-                    epi_out_count,
-                    epi_tmp
+                    epi_output_count,
+                    epilogue_register_scratch
                 )
         }
     }
@@ -2270,57 +2293,57 @@ public machine read_pe_function_frames_into(
         scope_cursor: u32,
         epi_count: u64,
         epi_index: u64,
-        has_prev_off: bool8,
-        prev_off: u32,
-        func_len: u32,
-        codes_off: u64,
+        has_previous_offset: bool8,
+        previous_offset: u32,
+        function_length: u32,
+        codes_offset: u64,
         codes_end: u64,
         prolog_frame_bytes: u64,
         saved: @mutable [PeSavedRegister],
         prolog_saved_start: u64,
         prolog_saved_count: u64,
         epis: @mutable [u32],
-        epi_out_count: u64,
-        epi_tmp: @mutable [PeSavedRegister]
+        epi_output_count: u64,
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
             && epi_index < epi_count
-            && codes_off <= codes_end
+            && codes_offset <= codes_end
             && codes_end <= img.length
             && prolog_saved_start <= saved.length
             && prolog_saved_count <= saved.length - prolog_saved_start
-            && epi_out_count <= epis.length
+            && epi_output_count <= epis.length
         terminates by epi_count - (epi_index + 1u64)
     {
-        let scope: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, scope_cursor);
-        let codes_len: u64 = codes_end - codes_off;
+        let scope: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, scope_cursor);
+        let codes_length: u64 = codes_end - codes_offset;
         let outcome: PeReadFramesResult = match !scope.some || ((scope.value >> 18u32) & 15u32) != 0u32 {
             true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
             false -> {
-                let rel_off: u32 = (scope.value & 0x3ffffu32) * 4u32;
-                let code_idx: u64 = (scope.value >> 22u32) as u64;
+                let rel_offset: u32 = (scope.value & 0x3ffffu32) * 4u32;
+                let code_index: u64 = (scope.value >> 22u32) as u64;
                 match {
-                    has_prev_off && rel_off <= prev_off -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
-                    rel_off >= func_len -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
-                    code_idx > codes_len -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
-                    epi_out_count >= epis.length -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, PE_MACHINE_ARM64),
+                    has_previous_offset && rel_offset <= previous_offset -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
+                    rel_offset >= function_length -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
+                    code_index > codes_length -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
+                    epi_output_count >= epis.length -> pe_err(PE_UW_ERR_BUFFER_TOO_SMALL, PE_MACHINE_ARM64),
                     _ -> {
-                        let edec: Arm64DecodeResult = decode_arm64_codes_into(@img[codes_off..codes_end], code_idx, epi_tmp);
-                        match !edec.ok || edec.saved_count > epi_tmp.length {
+                        let edec: Arm64DecodeResult = decode_arm64_codes_into(@img[codes_offset..codes_end], code_index, epilogue_register_scratch);
+                        match !edec.ok || edec.saved_count > epilogue_register_scratch.length {
                             true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
                             false -> {
-                                let _edup: bool8 = sort_and_has_duplicate_saved(epi_tmp, 0u64, edec.saved_count);
+                                let _edup: bool8 = sort_and_has_duplicate_saved(epilogue_register_scratch, 0u64, edec.saved_count);
                                 let match_ok: bool8 = edec.frame_bytes == prolog_frame_bytes && edec.saved_count == prolog_saved_count && pe_saved_slices_eq(
                                     @saved[..],
                                     prolog_saved_start,
-                                    @epi_tmp[..],
+                                    @epilogue_register_scratch[..],
                                     edec.saved_count,
                                     0u64
                                 );
                                 match match_ok && (scope_cursor as u64) <= 4294967291u64 {
                                     false -> pe_err(PE_UW_ERR_EPILOGUE_MISMATCH, PE_MACHINE_ARM64),
                                     true -> {
-                                        epis[epi_out_count] = rel_off;
+                                        epis[epi_output_count] = rel_offset;
                                         walk_arm64_epilogues(
                                             img,
                                             secs,
@@ -2329,17 +2352,17 @@ public machine read_pe_function_frames_into(
                                             epi_count,
                                             epi_index + 1u64,
                                             true,
-                                            rel_off,
-                                            func_len,
-                                            codes_off,
+                                            rel_offset,
+                                            function_length,
+                                            codes_offset,
                                             codes_end,
                                             prolog_frame_bytes,
                                             saved,
                                             prolog_saved_start,
                                             prolog_saved_count,
                                             epis,
-                                            epi_out_count + 1u64,
-                                            epi_tmp
+                                            epi_output_count + 1u64,
+                                            epilogue_register_scratch
                                         )
                                     }
                                 }
@@ -2359,16 +2382,16 @@ public machine read_pe_function_frames_into(
         dir_rva: u32,
         row_count: u64,
         row_index: u64,
-        has_prev: bool8,
-        prev_begin: u32,
-        prev_end: u32,
+        has_previous: bool8,
+        previous_begin: u32,
+        previous_end: u32,
         frames: @mutable [PeFunctionFrame],
         frame_count: u64,
         saved: @mutable [PeSavedRegister],
         saved_count: u64,
         epis: @mutable [u32],
         epi_count: u64,
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
             && row_count <= 536870911u64
@@ -2389,18 +2412,18 @@ public machine read_pe_function_frames_into(
                 },
             true -> {
                 let row_delta: u64 = row_index * 8u64;
-                let row_rva_opt: |cb|::OptU64 = add_u64_checked(dir_rva as u64, row_delta);
+                let row_rva_opt: |codec_bytes|::OptU64 = add_u64_checked(dir_rva as u64, row_delta);
                 match row_rva_opt.some && row_rva_opt.value <= 4294967287u64 {
                     false -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_ARM64),
                     true -> {
                         let row_rva: u32 = row_rva_opt.value as u32;
-                        let beg: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva);
-                        let data: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva + 4u32);
+                        let beg: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva);
+                        let data: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, row_rva + 4u32);
                         match {
                             !beg.some || !data.some -> pe_err(PE_UW_ERR_BAD_RVA, PE_MACHINE_ARM64),
-                            has_prev && beg.value <= prev_begin -> pe_err(PE_UW_ERR_UNSORTED_ROWS, PE_MACHINE_ARM64),
+                            has_previous && beg.value <= previous_begin -> pe_err(PE_UW_ERR_UNSORTED_ROWS, PE_MACHINE_ARM64),
                             (beg.value & 3u32) != 0u32 || (data.value & 3u32) != 0u32 -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
-                            has_prev && beg.value < prev_end -> pe_err(PE_UW_ERR_OVERLAP, PE_MACHINE_ARM64),
+                            has_previous && beg.value < previous_end -> pe_err(PE_UW_ERR_OVERLAP, PE_MACHINE_ARM64),
                             _ ->
                                 step_arm64_row(
                                     img,
@@ -2417,7 +2440,7 @@ public machine read_pe_function_frames_into(
                                     saved_count,
                                     epis,
                                     epi_count,
-                                    epi_tmp
+                                    epilogue_register_scratch
                                 )
                         }
                     }
@@ -2442,7 +2465,7 @@ public machine read_pe_function_frames_into(
         saved_count: u64,
         epis: @mutable [u32],
         epi_count: u64,
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
             && row_count <= 536870911u64
@@ -2452,15 +2475,15 @@ public machine read_pe_function_frames_into(
             && epi_count <= epis.length
         terminates by row_count - (row_index + 1u64)
     {
-        let header: |cb|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, data_rva);
+        let header: |codec_bytes|::OptU32 = pe_read_u32_at_rva(img, secs, sec_count, data_rva);
         let outcome: PeReadFramesResult = match !header.some || (data_rva as u64) > 4294967291u64 {
             true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
             false -> {
-                let hdr_word: u32 = header.value;
-                let func_len: u32 = (hdr_word & 0x3ffffu32) * 4u32;
-                let reserved_bad: bool8 = func_len == 0u32 || ((hdr_word >> 18u32) & 3u32) != 0u32 || ((hdr_word >> 20u32) & 3u32) != 0u32;
-                let raw_epi: u32 = (hdr_word >> 22u32) & 31u32;
-                let raw_words: u32 = (hdr_word >> 27u32) & 31u32;
+                let header_word: u32 = header.value;
+                let function_length: u32 = (header_word & 0x3ffffu32) * 4u32;
+                let reserved_bad: bool8 = function_length == 0u32 || ((header_word >> 18u32) & 3u32) != 0u32 || ((header_word >> 20u32) & 3u32) != 0u32;
+                let raw_epi: u32 = (header_word >> 22u32) & 31u32;
+                let raw_words: u32 = (header_word >> 27u32) & 31u32;
                 let is_ext: bool8 = raw_epi == 0u32 && raw_words == 0u32;
                 match reserved_bad || (is_ext && (data_rva as u64) > 4294967287u64) {
                     true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
@@ -2474,7 +2497,7 @@ public machine read_pe_function_frames_into(
                             row_index,
                             beg,
                             data_rva,
-                            func_len,
+                            function_length,
                             raw_epi,
                             raw_words,
                             is_ext,
@@ -2484,7 +2507,7 @@ public machine read_pe_function_frames_into(
                             saved_count,
                             epis,
                             epi_count,
-                            epi_tmp
+                            epilogue_register_scratch
                         )
                 }
             }
@@ -2501,7 +2524,7 @@ public machine read_pe_function_frames_into(
         row_index: u64,
         beg: u32,
         data_rva: u32,
-        func_len: u32,
+        function_length: u32,
         raw_epi: u32,
         raw_words: u32,
         is_ext: bool8,
@@ -2511,7 +2534,7 @@ public machine read_pe_function_frames_into(
         saved_count: u64,
         epis: @mutable [u32],
         epi_count: u64,
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
             && row_count <= 536870911u64
@@ -2525,9 +2548,9 @@ public machine read_pe_function_frames_into(
         let outcome: PeReadFramesResult = match ext_ok_rva {
             false -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
             true -> {
-                let ext: |cb|::OptU32 = match is_ext {
+                let ext: |codec_bytes|::OptU32 = match is_ext {
                     true -> pe_read_u32_at_rva(img, secs, sec_count, data_rva + 4u32),
-                    false -> |cb|::OptU32 { some: true, value: 0u32 }
+                    false -> |codec_bytes|::OptU32 { some: true, value: 0u32 }
                 };
                 match !ext.some || (is_ext && (ext.value >> 24u32) != 0u32) {
                     true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
@@ -2536,19 +2559,19 @@ public machine read_pe_function_frames_into(
                             true -> (ext.value & 0xffffu32) as u64,
                             false -> raw_epi as u64
                         };
-                        let word_cnt: u64 = match is_ext {
+                        let word_count: u64 = match is_ext {
                             true -> ((ext.value >> 16u32) & 0xffu32) as u64,
                             false -> raw_words as u64
                         };
-                        let hdr_bytes: u64 = match is_ext {
+                        let header_bytes: u64 = match is_ext {
                             true -> 8u64,
                             false -> 4u64
                         };
-                        let scope_cursor_opt: |cb|::OptU64 = add_u64_checked(data_rva as u64, hdr_bytes);
+                        let scope_cursor_opt: |codec_bytes|::OptU64 = add_u64_checked(data_rva as u64, header_bytes);
                         let codes_delta: u64 = epi_cnt * 4u64;
-                        let codes_rva_opt: |cb|::OptU64 = add_u64_checked(scope_cursor_opt.value, codes_delta);
-                        let codes_len: u64 = word_cnt * 4u64;
-                        let end_opt: |cb|::OptU64 = add_u64_checked(beg as u64, func_len as u64);
+                        let codes_rva_opt: |codec_bytes|::OptU64 = add_u64_checked(scope_cursor_opt.value, codes_delta);
+                        let codes_length: u64 = word_count * 4u64;
+                        let end_opt: |codec_bytes|::OptU64 = add_u64_checked(beg as u64, function_length as u64);
                         match !scope_cursor_opt.some || !codes_rva_opt.some || !end_opt.some || scope_cursor_opt.value > 4294967295u64 || codes_rva_opt.value > 4294967295u64
                                 || end_opt.value > 4294967295u64 {
                             true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
@@ -2562,18 +2585,18 @@ public machine read_pe_function_frames_into(
                                     row_index,
                                     beg,
                                     end_opt.value as u32,
-                                    func_len,
+                                    function_length,
                                     scope_cursor_opt.value as u32,
                                     epi_cnt,
                                     codes_rva_opt.value as u32,
-                                    codes_len,
+                                    codes_length,
                                     frames,
                                     frame_count,
                                     saved,
                                     saved_count,
                                     epis,
                                     epi_count,
-                                    epi_tmp
+                                    epilogue_register_scratch
                                 )
                         }
                     }
@@ -2592,18 +2615,18 @@ public machine read_pe_function_frames_into(
         row_index: u64,
         beg: u32,
         end_rva: u32,
-        func_len: u32,
+        function_length: u32,
         scope_cursor: u32,
         epi_cnt: u64,
         codes_rva: u32,
-        codes_len: u64,
+        codes_length: u64,
         frames: @mutable [PeFunctionFrame],
         frame_count: u64,
         saved: @mutable [PeSavedRegister],
         saved_count: u64,
         epis: @mutable [u32],
         epi_count: u64,
-        epi_tmp: @mutable [PeSavedRegister]
+        epilogue_register_scratch: @mutable [PeSavedRegister]
     ) -> PeReadFramesResult
         requires sec_count <= secs.length
             && row_count <= 536870911u64
@@ -2613,14 +2636,14 @@ public machine read_pe_function_frames_into(
             && epi_count <= epis.length
         terminates by row_count - (row_index + 1u64)
     {
-        let codes_loc: PeOffsetResult = pe_rva_to_file_offset(img, secs, sec_count, codes_rva, codes_len, 0u64);
-        let codes_end_opt: |cb|::OptU64 = add_u64_checked(codes_loc.offset, codes_len);
-        let outcome: PeReadFramesResult = match !codes_loc.ok || !codes_end_opt.some || codes_loc.offset > codes_end_opt.value || codes_end_opt.value > img.length
+        let codes_location: PeOffsetResult = pe_rva_to_file_offset(img, secs, sec_count, codes_rva, codes_length, 0u64);
+        let codes_end_opt: |codec_bytes|::OptU64 = add_u64_checked(codes_location.offset, codes_length);
+        let outcome: PeReadFramesResult = match !codes_location.ok || !codes_end_opt.some || codes_location.offset > codes_end_opt.value || codes_end_opt.value > img.length
                 || frame_count >= frames.length {
             true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
             false -> {
-                let pdec: Arm64DecodeResult = decode_arm64_codes_into(@img[codes_loc.offset..codes_end_opt.value], 0u64, @mutable saved[saved_count..]);
-                let next_saved_opt: |cb|::OptU64 = add_u64_checked(saved_count, pdec.saved_count);
+                let pdec: Arm64DecodeResult = decode_arm64_codes_into(@img[codes_location.offset..codes_end_opt.value], 0u64, @mutable saved[saved_count..]);
+                let next_saved_opt: |codec_bytes|::OptU64 = add_u64_checked(saved_count, pdec.saved_count);
                 match !pdec.ok || !next_saved_opt.some || next_saved_opt.value > saved.length || pdec.saved_count > saved.length - saved_count {
                     true -> pe_err(PE_UW_ERR_BAD_ARM64, PE_MACHINE_ARM64),
                     false -> {
@@ -2628,7 +2651,7 @@ public machine read_pe_function_frames_into(
                         match dup_found {
                             true -> pe_err(PE_UW_ERR_DUPLICATE_REG, PE_MACHINE_ARM64),
                             false -> {
-                                let epi_res: PeReadFramesResult = walk_arm64_epilogues(
+                                let epi_result: PeReadFramesResult = walk_arm64_epilogues(
                                     img,
                                     secs,
                                     sec_count,
@@ -2637,8 +2660,8 @@ public machine read_pe_function_frames_into(
                                     0u64,
                                     false,
                                     0u32,
-                                    func_len,
-                                    codes_loc.offset,
+                                    function_length,
+                                    codes_location.offset,
                                     codes_end_opt.value,
                                     pdec.frame_bytes,
                                     saved,
@@ -2646,10 +2669,10 @@ public machine read_pe_function_frames_into(
                                     pdec.saved_count,
                                     epis,
                                     epi_count,
-                                    epi_tmp
+                                    epilogue_register_scratch
                                 );
-                                match epi_res.status != PE_UW_OK || epi_res.epilogue_count < epi_count || epi_res.epilogue_count > epis.length {
-                                    true -> epi_res,
+                                match epi_result.status != PE_UW_OK || epi_result.epilogue_count < epi_count || epi_result.epilogue_count > epis.length {
+                                    true -> epi_result,
                                     false -> {
                                         frames[frame_count] = PeFunctionFrame {
                                             begin_rva: beg,
@@ -2658,7 +2681,7 @@ public machine read_pe_function_frames_into(
                                             saved_start: saved_count,
                                             saved_count: pdec.saved_count,
                                             epilogue_start: epi_count,
-                                            epilogue_count: epi_res.epilogue_count - epi_count
+                                            epilogue_count: epi_result.epilogue_count - epi_count
                                         };
                                         walk_arm64_rows(
                                             img,
@@ -2675,8 +2698,8 @@ public machine read_pe_function_frames_into(
                                             saved,
                                             next_saved_opt.value,
                                             epis,
-                                            epi_res.epilogue_count,
-                                            epi_tmp
+                                            epi_result.epilogue_count,
+                                            epilogue_register_scratch
                                         )
                                     }
                                 }

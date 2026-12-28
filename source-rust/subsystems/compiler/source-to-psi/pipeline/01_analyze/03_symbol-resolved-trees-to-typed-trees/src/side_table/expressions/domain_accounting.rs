@@ -27,11 +27,11 @@ impl<'input> SideTableTyper<'input> {
         let first_entry = entries[0].1;
 
         if first_entry.slice_element {
-            let base_ty = self
+            let base_type = self
                 .dense_index
                 .expression_slot(base)
                 .and_then(|slot| self.read_expression_type(slot));
-            let is_borrowed_slice = base_ty.is_some_and(|ty| {
+            let is_borrowed_slice = base_type.is_some_and(|ty| {
                 self.typed.type_pool.row(ty).is_some_and(|row| {
                     row.kind == TypeKind::Reference
                         && TypeId::new(row.data_first)
@@ -44,7 +44,7 @@ impl<'input> SideTableTyper<'input> {
                     TypeRefusalKind::InvalidCast,
                     self.ast.expressions.source_span(handle),
                     None,
-                    base_ty,
+                    base_type,
                     "slice-element domain cast requires a borrowed slice".to_owned(),
                 );
                 return;
@@ -392,14 +392,14 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn eval_canonical_const_expr(
         &self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         expected_type: Option<TypeId>,
         depth: usize,
     ) -> Option<application_identity::const_value::DecodedCanonicalConstValue> {
         use application_identity::const_value::DecodedCanonicalConstValue;
         use numeric_literals::LandedIntegerType;
         use numerics::integer_carrier::FixedInteger;
-        if depth >= 16 || !expr.is_valid() {
+        if depth >= 16 || !expression.is_valid() {
             return None;
         }
         let int_ty = |ty: Option<TypeId>| -> LandedIntegerType {
@@ -411,26 +411,28 @@ impl<'input> SideTableTyper<'input> {
             }
             LandedIntegerType::Fixed(FixedInteger::from_decimal_spelling("i32").expect("i32"))
         };
-        match self.ast.expressions.expression(expr) {
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::Integer(lit) => {
                 let value = lit.decimal_value_i128()?;
-                let expr_ty = self
+                let expression_type = self
                     .dense_index
-                    .expression_slot(expr)
+                    .expression_slot(expression)
                     .and_then(|slot| self.read_expression_type(slot))
                     .or(expected_type);
                 Some(DecodedCanonicalConstValue::Integer {
-                    integer_type: int_ty(expr_ty),
+                    integer_type: int_ty(expression_type),
                     value: value.into(),
                 })
             }
             ExpressionNode::Boolean(flag) => Some(DecodedCanonicalConstValue::Boolean(*flag)),
             ExpressionNode::Name { .. } => {
-                let sym = self.resolved.expression_symbol(self.dense_index, expr)?;
-                let Item::Const(const_def) = self.root_declaration(sym)? else {
+                let symbol = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expression)?;
+                let Item::Const(const_def) = self.root_declaration(symbol)? else {
                     return None;
                 };
-                let const_ty = const_def
+                let const_type = const_def
                     .type_reference
                     .is_valid()
                     .then(|| {
@@ -440,11 +442,13 @@ impl<'input> SideTableTyper<'input> {
                     })
                     .flatten()
                     .or(expected_type);
-                self.eval_canonical_const_expr(const_def.value(), const_ty, depth + 1)
+                self.eval_canonical_const_expr(const_def.value(), const_type, depth + 1)
             }
             ExpressionNode::StructLiteral(lit_handle) => {
                 let lit = self.ast.expressions.struct_literal(*lit_handle);
-                let data_sym = self.resolved.expression_symbol(self.dense_index, expr)?;
+                let data_sym = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expression)?;
                 let Item::Data(data) = self.root_declaration(data_sym)? else {
                     return None;
                 };
@@ -518,25 +522,26 @@ impl<'input> SideTableTyper<'input> {
                             ordinal,
                         )?;
                         let domain_name = self.domain_short_name(domain_sym);
-                        let args = self
+                        let arguments = self
                             .ast
                             .type_references
                             .type_reference_handles(constraint.arguments);
-                        if args.is_empty() {
+                        if arguments.is_empty() {
                             entries.push(format!("{domain_name}#{}", domain_sym.raw()));
                             continue;
                         }
                         saw_parameterized = true;
-                        let mut encoded_args = Vec::with_capacity(args.len());
-                        for &arg_ref in args {
+                        let mut encoded_arguments = Vec::with_capacity(arguments.len());
+                        for &arg_ref in arguments {
                             let decoded = match self.ast.type_references.type_reference(arg_ref) {
                                 TypeReferenceNode::ConstExpression(expr) => {
                                     self.eval_canonical_const_expr(*expr, None, 0)?
                                 }
                                 TypeReferenceNode::Named(_) => {
-                                    let sym =
+                                    let symbol =
                                         self.resolved.type_symbol(self.dense_index, arg_ref)?;
-                                    let Item::Const(const_def) = self.root_declaration(sym)? else {
+                                    let Item::Const(const_def) = self.root_declaration(symbol)?
+                                    else {
                                         return None;
                                     };
                                     self.eval_canonical_const_expr(const_def.value(), None, 0)?
@@ -556,12 +561,12 @@ impl<'input> SideTableTyper<'input> {
                                 &decoded,
                                 "",
                             )?;
-                            encoded_args.push(canonical.encoding);
+                            encoded_arguments.push(canonical.encoding);
                         }
                         entries.push(format!(
                             "{domain_name}#{}<{}>",
                             domain_sym.raw(),
-                            encoded_args.join(",")
+                            encoded_arguments.join(",")
                         ));
                     }
                     entries.sort();

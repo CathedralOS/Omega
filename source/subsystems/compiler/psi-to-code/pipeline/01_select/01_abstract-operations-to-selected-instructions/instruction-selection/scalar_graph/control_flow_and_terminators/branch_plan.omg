@@ -6,7 +6,7 @@
 //   - `materialized_branch_compare_index` (reusable flags from preceding `<=`)
 //   - `select_live_flag_predicate` (reusing live flags from `MaterializeBoolean*`)
 
-use control_flow_and_terminators.omg as cft;
+use control_flow_and_terminators.omg;
 
 public const INST_USE_NONE: u8 = 0u8;
 public const INST_USE_ONE: u8 = 1u8;
@@ -426,19 +426,19 @@ machine classify_branch_row_step(
 }
 
 machine maybe_push_absorbed_constant(
-    absorbed_constants_out: @mutable [u64],
+    absorbed_constants_output: @mutable [u64],
     absorbed_count: u64,
     max_absorbed_count: u64,
     should_push: bool8,
     operation_id: u64
 ) -> u64
-    requires max_absorbed_count == absorbed_constants_out.length
+    requires max_absorbed_count == absorbed_constants_output.length
     requires absorbed_count <= max_absorbed_count
     ensures result <= max_absorbed_count
 {
     let outcome: u64 = match (should_push && absorbed_count < max_absorbed_count) {
         true -> {
-            absorbed_constants_out[absorbed_count] = operation_id;
+            absorbed_constants_output[absorbed_count] = operation_id;
             absorbed_count + 1u64
         },
         false -> absorbed_count
@@ -451,7 +451,7 @@ machine walk_branch_suffix(
     instructions: @[BranchInstructionRow],
     summaries: @[ValueUseSummary],
     float_branch_fusion_enabled: bool8,
-    absorbed_constants_out: @mutable [u64],
+    absorbed_constants_output: @mutable [u64],
     max_absorbed_count: u64,
     remaining: u64,
     plan_start: u64,
@@ -461,7 +461,7 @@ machine walk_branch_suffix(
     guard_count: u64,
     absorbed_count: u64
 ) -> BranchPlanResult
-    requires max_absorbed_count == absorbed_constants_out.length
+    requires max_absorbed_count == absorbed_constants_output.length
     requires remaining <= instructions.length
     requires plan_start <= instructions.length
     requires absorbed_count <= max_absorbed_count
@@ -505,7 +505,7 @@ machine walk_branch_suffix(
                     match (row.result_value_id != required_value_id) {
                         true -> {
                             let skip_row: bool8 = row.is_dead_elidable_scalar || operation_in_absorbed_prefix(
-                                @absorbed_constants_out[..],
+                                @absorbed_constants_output[..],
                                 absorbed_count,
                                 row.operation_id
                             );
@@ -516,7 +516,7 @@ machine walk_branch_suffix(
                                         instructions,
                                         summaries,
                                         float_branch_fusion_enabled,
-                                        absorbed_constants_out,
+                                        absorbed_constants_output,
                                         max_absorbed_count,
                                         instruction_position,
                                         plan_start,
@@ -572,7 +572,7 @@ machine walk_branch_suffix(
                                         step.literal_value_id
                                     );
                                     let next_absorbed: u64 = maybe_push_absorbed_constant(
-                                        absorbed_constants_out,
+                                        absorbed_constants_output,
                                         absorbed_count,
                                         max_absorbed_count,
                                         can_absorb_literal,
@@ -603,7 +603,7 @@ machine walk_branch_suffix(
                                                 instructions,
                                                 summaries,
                                                 float_branch_fusion_enabled,
-                                                absorbed_constants_out,
+                                                absorbed_constants_output,
                                                 max_absorbed_count,
                                                 instruction_position,
                                                 instruction_position,
@@ -741,23 +741,25 @@ public machine select_live_flag_predicate(
             match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_EQ {
                 true -> LiveFlagDecision {
                         reuses_live_flags: true,
-                        predicate: |cft|::BPRED_EQUAL,
+                        predicate: |control_flow_and_terminators|::BPRED_EQUAL,
                         signed: false,
                         flip_invert: false
                     },
                 false ->
                     match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_U64_LT {
-                        true -> LiveFlagDecision {
+                        true ->
+                            LiveFlagDecision {
                                 reuses_live_flags: true,
-                                predicate: |cft|::BPRED_LESS_THAN,
+                                predicate: |control_flow_and_terminators|::BPRED_LESS_THAN,
                                 signed: false,
                                 flip_invert: false
                             },
                         false ->
                             match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_I64_LT {
-                                true -> LiveFlagDecision {
+                                true ->
+                                    LiveFlagDecision {
                                         reuses_live_flags: true,
-                                        predicate: |cft|::BPRED_LESS_THAN,
+                                        predicate: |control_flow_and_terminators|::BPRED_LESS_THAN,
                                         signed: true,
                                         flip_invert: false
                                     },
@@ -766,13 +768,14 @@ public machine select_live_flag_predicate(
                                         true ->
                                             LiveFlagDecision {
                                                 reuses_live_flags: true,
-                                                predicate: |cft|::BPRED_U64_LESS_OR_EQUAL,
+                                                predicate: |control_flow_and_terminators|::BPRED_U64_LESS_OR_EQUAL,
                                                 signed: false,
                                                 flip_invert: false
                                             },
-                                        false -> LiveFlagDecision {
+                                        false ->
+                                            LiveFlagDecision {
                                                 reuses_live_flags: false,
-                                                predicate: |cft|::BPRED_EQUAL,
+                                                predicate: |control_flow_and_terminators|::BPRED_EQUAL,
                                                 signed: false,
                                                 flip_invert: true
                                             }
@@ -782,7 +785,7 @@ public machine select_live_flag_predicate(
             },
         false -> LiveFlagDecision {
                 reuses_live_flags: false,
-                predicate: |cft|::BPRED_EQUAL,
+                predicate: |control_flow_and_terminators|::BPRED_EQUAL,
                 signed: false,
                 flip_invert: true
             }

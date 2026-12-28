@@ -1,7 +1,7 @@
 // 1:1 port of transport_authority (may/must) and backward liveness reachability
 // from descriptors/descriptor_lifetimes/{transport,live_positions}.rs
 
-use loc_set_and_arrivals.omg as lsa;
+use loc_set_and_arrivals.omg;
 
 // Root-bit bloom filter (mirrors lifetimes::root_bit).
 public machine root_bit(
@@ -12,13 +12,13 @@ public machine root_bit(
 
 // Occurrence key/hash (mirrors live_positions::{occ_key, occ_hash}).
 public machine occ_key(
-    pos_idx: u64,
-    loc_idx: u64
+    position_index: u64,
+    location_index: u64
 ) -> u64
-    requires pos_idx < 4294967296u64
-    requires loc_idx < 4294967296u64
+    requires position_index < 4294967296u64
+    requires location_index < 4294967296u64
 {
-    (loc_idx << 32u64) | pos_idx
+    (location_index << 32u64) | position_index
 }
 
 // Compact 2-level location identity: root place + optional single field segment (0 = whole).
@@ -101,21 +101,21 @@ machine deriv_at(
 
 machine filter_defs_loop(
     locs: LocTable4,
-    before: |lsa|::LocSet128,
+    before: |loc_set_and_arrivals|::LocSet128,
     def_loc: SimpleLoc,
     has_def: bool8,
     invalidate_containers: bool8,
     index: u64,
-    accumulator: |lsa|::LocSet128
-) -> |lsa|::LocSet128
+    accumulator: |loc_set_and_arrivals|::LocSet128
+) -> |loc_set_and_arrivals|::LocSet128
     requires locs.len <= 4u64
     requires index <= locs.len
     terminates by locs.len - index
 {
-    let outcome: |lsa|::LocSet128 = match (index >= locs.len) {
+    let outcome: |loc_set_and_arrivals|::LocSet128 = match (index >= locs.len) {
         true -> accumulator,
         false -> {
-            match (!|lsa|::loc_set_contains(before, index)) {
+            match (!|loc_set_and_arrivals|::loc_set_contains(before, index)) {
                 true -> filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, index + 1u64, accumulator),
                 false -> {
                     let loc: SimpleLoc = loc_at(locs, index);
@@ -123,7 +123,7 @@ machine filter_defs_loop(
                     match (killed) {
                         true -> filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, index + 1u64, accumulator),
                         false -> {
-                            let next: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(accumulator, index);
+                            let next: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(accumulator, index);
                             filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, index + 1u64, next.set)
                         }
                     }
@@ -137,22 +137,22 @@ machine filter_defs_loop(
 // Existential (`may == true`) derivation pass: every derivation whose src is in `before`
 // immediately establishes `dst` without re-scanning derivations.
 machine apply_may_derivs_loop(
-    before: |lsa|::LocSet128,
+    before: |loc_set_and_arrivals|::LocSet128,
     derivs: DerivTable4,
     index: u64,
-    accumulator: |lsa|::LocSet128
-) -> |lsa|::LocSet128
+    accumulator: |loc_set_and_arrivals|::LocSet128
+) -> |loc_set_and_arrivals|::LocSet128
     requires derivs.len <= 4u64
     requires index <= derivs.len
     terminates by derivs.len - index
 {
-    let outcome: |lsa|::LocSet128 = match (index >= derivs.len) {
+    let outcome: |loc_set_and_arrivals|::LocSet128 = match (index >= derivs.len) {
         true -> accumulator,
         false -> {
             let edge: DerivEdge = deriv_at(derivs, index);
-            match (edge.src_id < 128u64 && edge.dst_id < 128u64 && |lsa|::loc_set_contains(before, edge.src_id)) {
+            match (edge.src_id < 128u64 && edge.dst_id < 128u64 && |loc_set_and_arrivals|::loc_set_contains(before, edge.src_id)) {
                 true -> {
-                    let next: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(accumulator, edge.dst_id);
+                    let next: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(accumulator, edge.dst_id);
                     apply_may_derivs_loop(before, derivs, index + 1u64, next.set)
                 },
                 false -> apply_may_derivs_loop(before, derivs, index + 1u64, accumulator)
@@ -165,9 +165,9 @@ machine apply_may_derivs_loop(
 // Universal (`may == false`) source verification for a single candidate `dst_id`
 // without allocating a sources list.
 machine all_sources_present_loop(
-    before: |lsa|::LocSet128,
+    before: |loc_set_and_arrivals|::LocSet128,
     derivs: DerivTable4,
-    dst_id: u64,
+    destination_id: u64,
     index: u64,
     any_source: bool8
 ) -> bool8
@@ -179,14 +179,14 @@ machine all_sources_present_loop(
         true -> any_source,
         false -> {
             let edge: DerivEdge = deriv_at(derivs, index);
-            match (edge.dst_id == dst_id) {
+            match (edge.dst_id == destination_id) {
                 true -> {
-                    match (edge.src_id < 128u64 && |lsa|::loc_set_contains(before, edge.src_id)) {
-                        true -> all_sources_present_loop(before, derivs, dst_id, index + 1u64, true),
+                    match (edge.src_id < 128u64 && |loc_set_and_arrivals|::loc_set_contains(before, edge.src_id)) {
+                        true -> all_sources_present_loop(before, derivs, destination_id, index + 1u64, true),
                         false -> false
                     }
                 },
-                false -> all_sources_present_loop(before, derivs, dst_id, index + 1u64, any_source)
+                false -> all_sources_present_loop(before, derivs, destination_id, index + 1u64, any_source)
             }
         }
     };
@@ -194,22 +194,22 @@ machine all_sources_present_loop(
 }
 
 machine apply_must_derivs_loop(
-    before: |lsa|::LocSet128,
+    before: |loc_set_and_arrivals|::LocSet128,
     derivs: DerivTable4,
     index: u64,
-    accumulator: |lsa|::LocSet128
-) -> |lsa|::LocSet128
+    accumulator: |loc_set_and_arrivals|::LocSet128
+) -> |loc_set_and_arrivals|::LocSet128
     requires derivs.len <= 4u64
     requires index <= derivs.len
     terminates by derivs.len - index
 {
-    let outcome: |lsa|::LocSet128 = match (index >= derivs.len) {
+    let outcome: |loc_set_and_arrivals|::LocSet128 = match (index >= derivs.len) {
         true -> accumulator,
         false -> {
             let edge: DerivEdge = deriv_at(derivs, index);
             match (edge.dst_id < 128u64 && all_sources_present_loop(before, derivs, edge.dst_id, 0u64, false)) {
                 true -> {
-                    let next: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(accumulator, edge.dst_id);
+                    let next: |loc_set_and_arrivals|::LocSetInsertResult = |loc_set_and_arrivals|::loc_set_insert(accumulator, edge.dst_id);
                     apply_must_derivs_loop(before, derivs, index + 1u64, next.set)
                 },
                 false -> apply_must_derivs_loop(before, derivs, index + 1u64, accumulator)
@@ -221,17 +221,25 @@ machine apply_must_derivs_loop(
 
 public machine transport_authority_step(
     locs: LocTable4,
-    before: |lsa|::LocSet128,
+    before: |loc_set_and_arrivals|::LocSet128,
     def_loc: SimpleLoc,
     has_def: bool8,
     derivs: DerivTable4,
     invalidate_containers: bool8,
     may: bool8
-) -> |lsa|::LocSet128
+) -> |loc_set_and_arrivals|::LocSet128
     requires locs.len <= 4u64
     requires derivs.len <= 4u64
 {
-    let after_defs: |lsa|::LocSet128 = filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, 0u64, |lsa|::loc_set_empty());
+    let after_defs: |loc_set_and_arrivals|::LocSet128 = filter_defs_loop(
+        locs,
+        before,
+        def_loc,
+        has_def,
+        invalidate_containers,
+        0u64,
+        |loc_set_and_arrivals|::loc_set_empty()
+    );
     transition (may) {
         true -> apply_may_derivs_loop(before, derivs, 0u64, after_defs),
         false -> apply_must_derivs_loop(before, derivs, 0u64, after_defs)
@@ -308,17 +316,17 @@ machine popcount_mask4(
 machine backward_liveness_fixpoint(
     group: PredGraph4,
     live: u64,
-    prev_bits: u64
+    previous_bits: u64
 ) -> u64
-    requires prev_bits <= 64u64
-    terminates by 64u64 - prev_bits
+    requires previous_bits <= 64u64
+    terminates by 64u64 - previous_bits
 {
     let expanded: u64 = live | expand_preds_once(group, live, 0u64, 0u64);
     let outcome: u64 = match (expanded == live) {
         true -> live,
         false -> {
             let next_bits: u64 = popcount_mask4(expanded, 0u64, 0u64);
-            match (next_bits > prev_bits && 64u64 - next_bits < 64u64 - prev_bits) {
+            match (next_bits > previous_bits && 64u64 - next_bits < 64u64 - previous_bits) {
                 true -> backward_liveness_fixpoint(group, expanded, next_bits),
                 false -> expanded
             }

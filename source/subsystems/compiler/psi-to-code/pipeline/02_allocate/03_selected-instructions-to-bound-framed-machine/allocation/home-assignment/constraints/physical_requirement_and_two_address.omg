@@ -115,12 +115,12 @@ public machine validate_physical_requirement(
                         true -> REQ_ERR_UNRESOLVED_ENTRY_TRANSITIONS,
                         false -> {
                             let word: u64 = (facts.legality_vreg >> 6u32) as u64;
-                            let is_ref: bool8 = has_referenced_table && (word >= referenced_words.length || referenced_contains(
+                            let is_reference: bool8 = has_referenced_table && (word >= referenced_words.length || referenced_contains(
                                 referenced_words,
                                 facts.legality_vreg
                             ));
                             let live_evidence: bool8 = facts.early_clobber_point_count != 0u32 || facts.occurrence_count != 0u32 || facts.fragment_count != 0u32
-                                || facts.edge_connector_count != 0u32 || facts.fixed_constraint_count != 0u32 || is_ref;
+                                || facts.edge_connector_count != 0u32 || facts.fixed_constraint_count != 0u32 || is_reference;
                             match live_evidence {
                                 true -> REQ_ERR_NO_LIVE_POINTS,
                                 false -> REQ_OK
@@ -217,14 +217,14 @@ machine count_raw_edges_loop(
 machine maybe_add_offset(
     offsets: @mutable [u32],
     slot: u64,
-    prev: u32
+    previous: u32
 )
     requires slot < offsets.length
 {
     let current: u32 = offsets[slot];
-    match current <= 4294967295u32 - prev {
+    match current <= 4294967295u32 - previous {
         true -> {
-            offsets[slot] = current + prev;
+            offsets[slot] = current + previous;
         },
         false -> {}
     };
@@ -240,8 +240,8 @@ machine prefix_sum_offsets_loop(
 {
     match index < domain_count {
         true -> {
-            let prev: u32 = offsets[index];
-            maybe_add_offset(offsets, index + 1u64, prev);
+            let previous: u32 = offsets[index];
+            maybe_add_offset(offsets, index + 1u64, previous);
             prefix_sum_offsets_loop(offsets, domain_count, index + 1u64)
         },
         false -> {}
@@ -474,12 +474,12 @@ machine prepare_hints_loop(
     active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
-    out_buf: @mutable [PreparedHint],
-    out_len: u64,
+    output_buffer: @mutable [PreparedHint],
+    output_length: u64,
     affected: u64
 ) -> PreparedHintsSummary
-    requires index <= hints.length && out_len <= out_buf.length
-    ensures result.count <= out_buf.length
+    requires index <= hints.length && output_length <= output_buffer.length
+    ensures result.count <= output_buffer.length
     terminates by hints.length - index
 {
     let outcome: PreparedHintsSummary = match index < hints.length {
@@ -493,11 +493,11 @@ machine prepare_hints_loop(
                 true ->
                     match active[pd] {
                         true -> {
-                            let cand: u64 = viable_masks[pd] & search_mask & (target_mask ^ U64_ALL_ONES);
-                            match cand != 0u64 {
+                            let candidate: u64 = viable_masks[pd] & search_mask & (target_mask ^ U64_ALL_ONES);
+                            match candidate != 0u64 {
                                 true -> {
                                     let av: u64 = domain_avoid_mask(offsets, entries, pd, viable_masks, active, homes, assigned_partner_mask);
-                                    cand & (av ^ U64_ALL_ONES)
+                                    candidate & (av ^ U64_ALL_ONES)
                                 },
                                 false -> 0u64
                             }
@@ -508,9 +508,9 @@ machine prepare_hints_loop(
             };
             match target_mask != 0u64 || compat_mask != 0u64 {
                 true ->
-                    match out_len < out_buf.length {
+                    match output_length < output_buffer.length {
                         true -> {
-                            out_buf[out_len] = PreparedHint {
+                            output_buffer[output_length] = PreparedHint {
                                 target_mask: target_mask,
                                 compat_mask: compat_mask,
                                 weight: handle.weight
@@ -525,12 +525,12 @@ machine prepare_hints_loop(
                                 active,
                                 homes,
                                 assigned_partner_mask,
-                                out_buf,
-                                out_len + 1u64,
+                                output_buffer,
+                                output_length + 1u64,
                                 affected | target_mask | compat_mask
                             )
                         },
-                        false -> PreparedHintsSummary { count: out_len, affected: affected, overflowed: true }
+                        false -> PreparedHintsSummary { count: output_length, affected: affected, overflowed: true }
                     },
                 false ->
                     prepare_hints_loop(
@@ -543,13 +543,13 @@ machine prepare_hints_loop(
                         active,
                         homes,
                         assigned_partner_mask,
-                        out_buf,
-                        out_len,
+                        output_buffer,
+                        output_length,
                         affected
                     )
             }
         },
-        false -> PreparedHintsSummary { count: out_len, affected: affected, overflowed: false }
+        false -> PreparedHintsSummary { count: output_length, affected: affected, overflowed: false }
     };
     outcome
 }
@@ -612,29 +612,29 @@ machine score_bit_loop(
 machine score_affected_bits_loop(
     prepared: @[PreparedHint],
     affected: u64,
-    bit_idx: u64,
+    bit_index: u64,
     best_direct: i32,
     best_compat: u32,
     best_mask: u64
 ) -> u64
-    requires bit_idx <= 64u64
-    terminates by 64u64 - bit_idx
+    requires bit_index <= 64u64
+    terminates by 64u64 - bit_index
 {
-    let outcome: u64 = match bit_idx < 64u64 {
+    let outcome: u64 = match bit_index < 64u64 {
         true -> {
-            let bit: u64 = BIT64[bit_idx];
+            let bit: u64 = BIT64[bit_index];
             match (affected & bit) == 0u64 {
-                true -> score_affected_bits_loop(prepared, affected, bit_idx + 1u64, best_direct, best_compat, best_mask),
+                true -> score_affected_bits_loop(prepared, affected, bit_index + 1u64, best_direct, best_compat, best_mask),
                 false -> {
                     let sc: BitScore = score_bit_loop(prepared, bit, 0u64, 0i32, 0u32);
                     let strictly_better: bool8 = sc.direct > best_direct || (sc.direct == best_direct && sc.compat > best_compat);
                     let tied: bool8 = sc.direct == best_direct && sc.compat == best_compat;
                     match strictly_better {
-                        true -> score_affected_bits_loop(prepared, affected, bit_idx + 1u64, sc.direct, sc.compat, bit),
+                        true -> score_affected_bits_loop(prepared, affected, bit_index + 1u64, sc.direct, sc.compat, bit),
                         false ->
                             match tied {
-                                true -> score_affected_bits_loop(prepared, affected, bit_idx + 1u64, best_direct, best_compat, best_mask | bit),
-                                false -> score_affected_bits_loop(prepared, affected, bit_idx + 1u64, best_direct, best_compat, best_mask)
+                                true -> score_affected_bits_loop(prepared, affected, bit_index + 1u64, best_direct, best_compat, best_mask | bit),
+                                false -> score_affected_bits_loop(prepared, affected, bit_index + 1u64, best_direct, best_compat, best_mask)
                             }
                     }
                 }

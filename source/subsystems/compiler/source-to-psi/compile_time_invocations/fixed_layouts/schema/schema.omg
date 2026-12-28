@@ -173,21 +173,21 @@ machine fill_field_list_loop(
     let outcome: u8 = match index < capacity {
         false -> SCHEMA_OK,
         true -> {
-            let dst_idx: u64 = dst_start + index;
+            let destination_index: u64 = dst_start + index;
             match index < src_len {
                 true -> {
-                    let src_idx: u64 = src_start + index;
-                    let entry: InputSchemaField = source[src_idx];
+                    let source_index: u64 = src_start + index;
+                    let entry: InputSchemaField = source[source_index];
                     match entry.kind <= FIELD_KIND_REPEATED && entry.layout_source <= LAYOUT_SOURCE_EXPLICIT {
                         false -> SCHEMA_ERR_INVALID_TAG,
                         true -> {
-                            destination[dst_idx] = encode_schema_field(entry);
+                            destination[destination_index] = encode_schema_field(entry);
                             fill_field_list_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                         }
                     }
                 },
                 false -> {
-                    destination[dst_idx] = placeholder_schema_field();
+                    destination[destination_index] = placeholder_schema_field();
                     fill_field_list_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                 }
             }
@@ -235,15 +235,15 @@ machine fill_retirements_loop(
     let outcome: u8 = match index < capacity {
         false -> SCHEMA_OK,
         true -> {
-            let dst_idx: u64 = dst_start + index;
+            let destination_index: u64 = dst_start + index;
             match index < src_len {
                 true -> {
-                    let src_idx: u64 = src_start + index;
-                    destination[dst_idx] = source[src_idx];
+                    let source_index: u64 = src_start + index;
+                    destination[destination_index] = source[source_index];
                     fill_retirements_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                 },
                 false -> {
-                    destination[dst_idx] = 0u64;
+                    destination[destination_index] = 0u64;
                     fill_retirements_loop(source, src_start, src_len, destination, dst_start, capacity, index + 1u64)
                 }
             }
@@ -434,15 +434,15 @@ public machine build_checked_schema(
                 false -> {
                     let route_to_fields: bool8 = fields.length > 0u64 || cases.length == 0u64;
                     let route_to_cases: bool8 = cases.length > 0u64;
-                    let field_ret_len: u64 = match route_to_fields {
+                    let field_return_length: u64 = match route_to_fields {
                         true -> top_retired.length,
                         false -> 0u64
                     };
-                    let case_ret_len: u64 = match route_to_cases {
+                    let case_return_length: u64 = match route_to_cases {
                         true -> top_retired.length,
                         false -> 0u64
                     };
-                    match field_ret_len > FIELD_CAPACITY || case_ret_len > CASE_CAPACITY {
+                    match field_return_length > FIELD_CAPACITY || case_return_length > CASE_CAPACITY {
                         true ->
                             CheckedSchemaSummary {
                                 status: SCHEMA_ERR_RETIREMENT_CAPACITY,
@@ -482,7 +482,14 @@ public machine build_checked_schema(
                                                 retired_case_identity_count: 0u64
                                             },
                                         true -> {
-                                            let fr_status: u8 = fill_retirements(top_retired, 0u64, field_ret_len, out_field_retirements, 0u64, FIELD_CAPACITY);
+                                            let fr_status: u8 = fill_retirements(
+                                                top_retired,
+                                                0u64,
+                                                field_return_length,
+                                                out_field_retirements,
+                                                0u64,
+                                                FIELD_CAPACITY
+                                            );
                                             match fr_status == SCHEMA_OK {
                                                 false ->
                                                     CheckedSchemaSummary {
@@ -496,7 +503,7 @@ public machine build_checked_schema(
                                                     let cr_status: u8 = fill_retirements(
                                                         top_retired,
                                                         0u64,
-                                                        case_ret_len,
+                                                        case_return_length,
                                                         out_top_case_retirements,
                                                         0u64,
                                                         CASE_CAPACITY
@@ -514,9 +521,9 @@ public machine build_checked_schema(
                                                             CheckedSchemaSummary {
                                                                 status: SCHEMA_OK,
                                                                 field_count: fields.length,
-                                                                retired_field_identity_count: field_ret_len,
+                                                                retired_field_identity_count: field_return_length,
                                                                 case_count: cases.length,
-                                                                retired_case_identity_count: case_ret_len
+                                                                retired_case_identity_count: case_return_length
                                                             }
                                                     }
                                                 }
@@ -636,8 +643,8 @@ machine push_non_erased_members_loop(
     let outcome: PushMembersOutcome = match rel < byte_length {
         false -> PushMembersOutcome { ok: true, pending_len: pending_len },
         true -> {
-            let abs_idx: u64 = start + rel;
-            let mask: DataMemberRef = members[abs_idx];
+            let absolute_index: u64 = start + rel;
+            let mask: DataMemberRef = members[absolute_index];
             match mask.is_erased {
                 true -> push_non_erased_members_loop(members, start, byte_length, rel + 1u64, pending, pending_len),
                 false ->
@@ -677,11 +684,11 @@ machine recast_storage_dfs_loop(
                 false -> {
                     let next_steps: u64 = remaining_steps - 1u64;
                     let next_pending: u64 = pending_len - 1u64;
-                    let raw_ref: u64 = pending[next_pending];
-                    match raw_ref < nodes.length {
+                    let raw_reference: u64 = pending[next_pending];
+                    match raw_reference < nodes.length {
                         false -> RecastStorageOutcome { ok: false, count: out_len },
                         true -> {
-                            let canonical: u64 = nodes[raw_ref].canonical_id;
+                            let canonical: u64 = nodes[raw_reference].canonical_id;
                             match canonical < nodes.length {
                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                 true -> {
@@ -834,11 +841,11 @@ machine hash_visited_key_slot(
     reaches none
     ensures result <= mask
 {
-    let first_arg: u64 = (arena_index as u64) & 65535u64;
-    let second_arg: u64 = ((arena_index as u64) >> 16u64) & 65535u64;
+    let first_index_word: u64 = (arena_index as u64) & 65535u64;
+    let second_index_word: u64 = ((arena_index as u64) >> 16u64) & 65535u64;
     let g0: u64 = (generation as u64) & 65535u64;
     let g1: u64 = ((generation as u64) >> 16u64) & 65535u64;
-    let folded: u64 = (first_arg + (second_arg * 37u64) + (g0 * 131u64) + (g1 * 257u64)) & 65535u64;
+    let folded: u64 = (first_index_word + (second_index_word * 37u64) + (g0 * 131u64) + (g1 * 257u64)) & 65535u64;
     let mixed: u64 = folded * 40503u64;
     (mixed ^ (mixed >> 16u64)) & mask
 }
@@ -871,11 +878,11 @@ machine visited_probe_contains(
     {
         let outcome: bool8 = match probes < slots.length {
             true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
+                let encoded_slot: u16 = slots[slot];
+                match encoded_slot > 0u16 {
                     false -> false,
                     true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
+                        let stored: u64 = (encoded_slot - 1u16) as u64;
                         match stored < count && visited[stored].arena_index == arena_index && visited[stored].generation == generation {
                             true -> true,
                             false -> step(visited, count, slots, mask, arena_index, generation, (slot + 1u64) & mask, probes + 1u64)
@@ -922,13 +929,13 @@ machine visited_probe_insert(
     {
         match probes < slots.length {
             true -> {
-                let enc: u16 = slots[slot];
-                match enc > 0u16 {
+                let encoded_slot: u16 = slots[slot];
+                match encoded_slot > 0u16 {
                     false -> {
                         slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
-                        let stored: u64 = (enc - 1u16) as u64;
+                        let stored: u64 = (encoded_slot - 1u16) as u64;
                         match stored < index && visited[stored].arena_index == arena_index && visited[stored].generation == generation {
                             true -> {},
                             false -> step(visited, index, arena_index, generation, slots, mask, (slot + 1u64) & mask, probes + 1u64)
@@ -966,11 +973,11 @@ machine recast_storage_dfs_probe_loop(
                 false -> {
                     let next_steps: u64 = remaining_steps - 1u64;
                     let next_pending: u64 = pending_len - 1u64;
-                    let raw_ref: u64 = pending[next_pending];
-                    match raw_ref < nodes.length {
+                    let raw_reference: u64 = pending[next_pending];
+                    match raw_reference < nodes.length {
                         false -> RecastStorageOutcome { ok: false, count: out_len },
                         true -> {
-                            let canonical: u64 = nodes[raw_ref].canonical_id;
+                            let canonical: u64 = nodes[raw_reference].canonical_id;
                             match canonical < nodes.length {
                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                 true -> {
@@ -1180,11 +1187,11 @@ machine recast_storage_dfs_indexed_loop(
                 false -> {
                     let next_steps: u64 = remaining_steps - 1u64;
                     let next_pending: u64 = pending_len - 1u64;
-                    let raw_ref: u64 = pending[next_pending];
-                    match raw_ref < nodes.length {
+                    let raw_reference: u64 = pending[next_pending];
+                    match raw_reference < nodes.length {
                         false -> RecastStorageOutcome { ok: false, count: out_len },
                         true -> {
-                            let canonical: u64 = nodes[raw_ref].canonical_id;
+                            let canonical: u64 = nodes[raw_reference].canonical_id;
                             match canonical < nodes.length {
                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                 true ->

@@ -154,15 +154,15 @@ pub(super) fn mark_ptr_escaped(
 #[cfg(test)]
 pub(super) fn analyze_function(
     function: &SelectedFunction,
-    machine_to_idx: &FlatMap<MachineId, usize>,
+    machine_to_index: &FlatMap<MachineId, usize>,
 ) -> FuncAnalysis {
     let mut scratch = AnalyzeScratch::default();
-    analyze_function_with_scratch(function, machine_to_idx, &mut scratch)
+    analyze_function_with_scratch(function, machine_to_index, &mut scratch)
 }
 
 pub(super) fn analyze_function_with_scratch(
     function: &SelectedFunction,
-    machine_to_idx: &FlatMap<MachineId, usize>,
+    machine_to_index: &FlatMap<MachineId, usize>,
     scratch: &mut AnalyzeScratch,
 ) -> FuncAnalysis {
     scratch.def_count.clear();
@@ -816,7 +816,7 @@ pub(super) fn analyze_function_with_scratch(
                             .map(semantic_vocabulary::InvocationSite::InvokeNoNormal),
                     )
                     .collect();
-                let Some(&callee_idx) = machine_to_idx.get(&callee_machine) else {
+                let Some(&callee_idx) = machine_to_index.get(&callee_machine) else {
                     // Unknown callee: conservatively mark all operand pointer origins escaped.
                     for &site in &invocation_sites {
                         unknown_call_sites_buf.push(site);
@@ -833,7 +833,7 @@ pub(super) fn analyze_function_with_scratch(
                     continue;
                 };
                 let mut reg_args = Vec::new();
-                let mut has_unfixed_arg = false;
+                let mut has_unfixed_argument = false;
                 for operand in &inst.operands {
                     if matches!(
                         operand.access,
@@ -853,7 +853,7 @@ pub(super) fn analyze_function_with_scratch(
                                 );
                             }
                         } else {
-                            has_unfixed_arg = true;
+                            has_unfixed_argument = true;
                             if let Some(&orig) = ptr_origin.get(&operand.virtual_register) {
                                 mark_ptr_escaped(
                                     orig,
@@ -864,7 +864,7 @@ pub(super) fn analyze_function_with_scratch(
                         }
                     }
                 }
-                if has_unfixed_arg && !untracked_direct_callees.contains(&callee_idx) {
+                if has_unfixed_argument && !untracked_direct_callees.contains(&callee_idx) {
                     untracked_direct_callees.push(callee_idx);
                 }
                 direct_calls.push(DirectCallInfo {
@@ -929,14 +929,15 @@ pub(super) fn analyze_function_with_scratch(
                                 );
                             }
                             if byte_offset == 0 {
-                                let cur_ptr = ptr_origin.get(&value_register).copied();
+                                let current_pointer_origin =
+                                    ptr_origin.get(&value_register).copied();
                                 let ptr_entry = outgoing_ptrs
                                     .entry((out_slot.invocation_site, out_slot.argument_index))
-                                    .or_insert(cur_ptr);
-                                if *ptr_entry != cur_ptr {
+                                    .or_insert(current_pointer_origin);
+                                if *ptr_entry != current_pointer_origin {
                                     *ptr_entry = None;
                                 }
-                                if let Some(orig) = cur_ptr {
+                                if let Some(orig) = current_pointer_origin {
                                     outgoing_ptr_passes.push((
                                         out_slot.invocation_site,
                                         out_slot.argument_index,
@@ -1270,7 +1271,7 @@ pub(super) fn analyze_function_with_scratch(
                         if let Some(selected_instructions::SelectedCallTarget::Machine(
                             callee_machine,
                         )) = inst.kind.call_target()
-                            && let Some(&callee_idx) = machine_to_idx.get(&callee_machine)
+                            && let Some(&callee_idx) = machine_to_index.get(&callee_machine)
                             && !untracked_direct_callees.contains(&callee_idx)
                         {
                             untracked_direct_callees.push(callee_idx);
@@ -1325,7 +1326,7 @@ pub(super) fn analyze_function_with_scratch(
         let term = selected_instructions::terminator_instruction(&block.terminator);
         if let Some(selected_instructions::SelectedCallTarget::Machine(callee_machine)) =
             term.kind.call_target()
-            && let Some(&callee_idx) = machine_to_idx.get(&callee_machine)
+            && let Some(&callee_idx) = machine_to_index.get(&callee_machine)
             && !untracked_direct_callees.contains(&callee_idx)
         {
             untracked_direct_callees.push(callee_idx);

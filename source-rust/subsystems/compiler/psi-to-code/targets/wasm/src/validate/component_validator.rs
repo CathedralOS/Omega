@@ -152,8 +152,8 @@ pub fn validate_wasm_component_binary(
                 }
                 let argc = sr.read_u32_leb()?;
                 for _ in 0..argc {
-                    let val_idx = sr.read_u32_leb()?;
-                    if val_idx >= spaces.comp_values {
+                    let value_index = sr.read_u32_leb()?;
+                    if value_index >= spaces.comp_values {
                         return Err(ValidationError::new(
                             sr.position,
                             "component start arg value out of bounds",
@@ -186,8 +186,8 @@ pub fn validate_wasm_component_binary(
                 for _ in 0..count {
                     let _exp_name = sr.read_extern_name()?;
                     let kind = validate_extern_kind_index(&mut sr, &spaces)?;
-                    let has_opt_ty = sr.read_u8()?;
-                    match has_opt_ty {
+                    let has_opt_type = sr.read_u8()?;
+                    match has_opt_type {
                         0x00 => {}
                         0x01 => {
                             validate_extern_desc_no_inc(&mut sr, &spaces)?;
@@ -513,8 +513,8 @@ fn validate_core_type(sr: &mut Reader<'_>) -> Result<(), ValidationError> {
             // Core module type declaration list:
             let count = sr.read_u32_leb()?;
             for _ in 0..count {
-                let decl_tag = sr.read_u8()?;
-                match decl_tag {
+                let declaration_tag = sr.read_u8()?;
+                match declaration_tag {
                     0x00 => {
                         // Import decl:
                         let _m = sr.read_name()?;
@@ -591,8 +591,8 @@ fn validate_comp_instance(
     let tag = sr.read_u8()?;
     match tag {
         0x00 => {
-            let comp_idx = sr.read_u32_leb()?;
-            if comp_idx >= spaces.components {
+            let comp_index = sr.read_u32_leb()?;
+            if comp_index >= spaces.components {
                 return Err(ValidationError::new(
                     sr.position,
                     "component index out of bounds",
@@ -787,8 +787,8 @@ fn validate_comp_type(
             let mut local_types = 0u32;
             let count = sr.read_u32_leb()?;
             for _ in 0..count {
-                let decl = sr.read_u8()?;
-                match decl {
+                let declaration = sr.read_u8()?;
+                match declaration {
                     0x00 => validate_core_type(sr)?,
                     0x01 => {
                         let sub = ComponentIndexSpaces {
@@ -973,8 +973,8 @@ fn validate_canon_opt(
     match sr.read_u8()? {
         0x00..=0x02 | 0x06 => Ok(()),
         0x03 => {
-            let mem = sr.read_u32_leb()?;
-            if mem >= spaces.core_memories {
+            let memory = sr.read_u32_leb()?;
+            if memory >= spaces.core_memories {
                 return Err(ValidationError::new(
                     sr.position,
                     "canon opt memory out of bounds",
@@ -1271,7 +1271,7 @@ mod tests {
     #[test]
     fn component_validator_enforces_zero_ambient_imports_and_core_module_presence() {
         let mut comp = ComponentBuilder::new();
-        let fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
+        let function_type = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
             params: vec![(
                 std::sync::Arc::from("code"),
                 ComponentValType::Primitive(ComponentPrimType::U32),
@@ -1280,7 +1280,7 @@ mod tests {
         }));
         comp.push_import(ComponentImportDef {
             name: ExternName::kebab("log"),
-            desc: ExternDesc::Func(fn_ty),
+            desc: ExternDesc::Func(function_type),
         });
         comp.push_core_module(WasmModule::default().encode());
         let bytes = comp.encode();
@@ -1300,9 +1300,9 @@ mod tests {
             allowed_component_imports: Vec::new(),
             require_exact_component_imports: true,
         };
-        let err = validate_wasm_component_binary(&bytes, &ambient_rejected)
+        let error = validate_wasm_component_binary(&bytes, &ambient_rejected)
             .expect_err("un-admitted component import must fail");
-        assert!(err.message.contains("zero-ambient-import contract"));
+        assert!(error.message.contains("zero-ambient-import contract"));
 
         let missing_rejected = ComponentValidationContract {
             expect_memory64: false,

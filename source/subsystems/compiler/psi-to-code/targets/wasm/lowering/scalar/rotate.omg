@@ -4,7 +4,7 @@
 // policy helper calls while preserving checked subtraction guards and
 // rejecting unsafe matches.
 
-use lowering/atomics_and_memory64.omg as am;
+use lowering/atomics_and_memory64.omg;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // Rotate operation kinds matching `rotate.rs::Kind`.
@@ -65,7 +65,7 @@ public machine classify_rotate_primitive(
 
 // 1:1 port of `rotate.rs::helper`.
 public machine classify_rotate_policy_helper(
-    ops: @[|am|::WasmOp],
+    ops: @[|atomics_and_memory64|::WasmOp],
     op_count: u64,
     param0_ty: u8,
     param1_ty: u8,
@@ -79,14 +79,15 @@ public machine classify_rotate_policy_helper(
         true -> rotate_op_none(),
         false -> {
             let operation: RotateOp = classify_rotate_primitive(ops[6u64].kind);
-            let expected_ty: u8 = match operation.width == 32u32 {
-                true -> |am|::VALTYPE_I32,
-                false -> |am|::VALTYPE_I64
+            let expected_type: u8 = match operation.width == 32u32 {
+                true -> |atomics_and_memory64|::VALTYPE_I32,
+                false -> |atomics_and_memory64|::VALTYPE_I64
             };
-            let ok_sig: bool8 = operation.kind != ROT_KIND_NONE && param0_ty == expected_ty && param1_ty == expected_ty && result_ty == expected_ty;
-            let ok_kinds: bool8 = ops[0u64].kind == |am|::OP_LOCAL_GET && ops[1u64].kind == |am|::OP_LOCAL_SET && ops[2u64].kind == |am|::OP_LOCAL_GET
-                && ops[3u64].kind == |am|::OP_LOCAL_SET && ops[4u64].kind == |am|::OP_LOCAL_GET && ops[5u64].kind == |am|::OP_LOCAL_GET && ops[7u64].kind == |am|::OP_LOCAL_SET
-                && ops[8u64].kind == |am|::OP_LOCAL_GET && ops[9u64].kind == |am|::OP_LOCAL_SET && ops[10u64].kind == |am|::OP_LOCAL_GET && ops[11u64].kind == |am|::OP_RETURN;
+            let ok_sig: bool8 = operation.kind != ROT_KIND_NONE && param0_ty == expected_type && param1_ty == expected_type && result_ty == expected_type;
+            let ok_kinds: bool8 = ops[0u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && ops[1u64].kind == |atomics_and_memory64|::OP_LOCAL_SET
+                && ops[2u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && ops[3u64].kind == |atomics_and_memory64|::OP_LOCAL_SET && ops[4u64].kind == |atomics_and_memory64|::OP_LOCAL_GET
+                && ops[5u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && ops[7u64].kind == |atomics_and_memory64|::OP_LOCAL_SET && ops[8u64].kind == |atomics_and_memory64|::OP_LOCAL_GET
+                && ops[9u64].kind == |atomics_and_memory64|::OP_LOCAL_SET && ops[10u64].kind == |atomics_and_memory64|::OP_LOCAL_GET && ops[11u64].kind == |atomics_and_memory64|::OP_RETURN;
             let left: u32 = ops[1u64].imm_u32;
             let right: u32 = ops[3u64].imm_u32;
             let ok_locals: bool8 = ops[0u64].imm_u32 == 0u32 && ops[2u64].imm_u32 == 1u32 && left >= 2u32 && right >= 2u32 && left != right && left == ops[4u64].imm_u32
@@ -102,14 +103,14 @@ public machine classify_rotate_policy_helper(
 
 // 1:1 port of `rotate.rs::Operations::lookup`.
 public machine lookup_rotate_op(
-    operation: |am|::WasmOp,
+    operation: |atomics_and_memory64|::WasmOp,
     imported: u32,
     helpers: @[RotateOp],
     helper_count: u64
 ) -> RotateOp
     requires helper_count <= helpers.length
 {
-    let outcome: RotateOp = match operation.kind == |am|::OP_CALL {
+    let outcome: RotateOp = match operation.kind == |atomics_and_memory64|::OP_CALL {
         true -> {
             match operation.imm_u32 >= imported {
                 true -> {
@@ -128,7 +129,7 @@ public machine lookup_rotate_op(
 }
 
 machine find_local_def_loop(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     position: u64,
     local: u32
 ) -> u64
@@ -140,8 +141,8 @@ machine find_local_def_loop(
         true -> 0u64,
         false -> {
             let index: u64 = position - 1u64;
-            let current: |am|::WasmOp = region[index];
-            match (current.kind == |am|::OP_LOCAL_SET || current.kind == |am|::OP_LOCAL_TEE) && current.imm_u32 == local {
+            let current: |atomics_and_memory64|::WasmOp = region[index];
+            match (current.kind == |atomics_and_memory64|::OP_LOCAL_SET || current.kind == |atomics_and_memory64|::OP_LOCAL_TEE) && current.imm_u32 == local {
                 true -> position,
                 false -> find_local_def_loop(region, index, local)
             }
@@ -151,37 +152,37 @@ machine find_local_def_loop(
 }
 
 machine find_local_def(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     end: u64,
     local: u32
 ) -> LocalValue
     requires end <= region.length
     ensures result.definition <= end
 {
-    let def_pos: u64 = find_local_def_loop(region, end, local);
-    LocalValue { local: local, definition: def_pos }
+    let definition_position: u64 = find_local_def_loop(region, end, local);
+    LocalValue { local: local, definition: definition_position }
 }
 
 machine trace_copy_origin(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     local: u32,
-    def_pos: u64
+    definition_position: u64
 ) -> LocalValue
-    requires def_pos <= region.length
+    requires definition_position <= region.length
     ensures result.definition <= region.length
-    terminates by def_pos
+    terminates by definition_position
 {
-    let outcome: LocalValue = match def_pos < 2u64 {
-        true -> LocalValue { local: local, definition: def_pos },
+    let outcome: LocalValue = match definition_position < 2u64 {
+        true -> LocalValue { local: local, definition: definition_position },
         false -> {
-            let set_idx: u64 = def_pos - 1u64;
-            let get_idx: u64 = def_pos - 2u64;
-            match region[get_idx].kind == |am|::OP_LOCAL_GET && region[set_idx].kind == |am|::OP_LOCAL_SET {
+            let set_index: u64 = definition_position - 1u64;
+            let get_index: u64 = definition_position - 2u64;
+            match region[get_index].kind == |atomics_and_memory64|::OP_LOCAL_GET && region[set_index].kind == |atomics_and_memory64|::OP_LOCAL_SET {
                 true -> {
-                    let next_def: u64 = find_local_def_loop(region, get_idx, region[get_idx].imm_u32);
-                    trace_copy_origin(region, region[get_idx].imm_u32, next_def)
+                    let next_definition: u64 = find_local_def_loop(region, get_index, region[get_index].imm_u32);
+                    trace_copy_origin(region, region[get_index].imm_u32, next_definition)
                 },
-                false -> LocalValue { local: local, definition: def_pos }
+                false -> LocalValue { local: local, definition: definition_position }
             }
         }
     };
@@ -189,24 +190,24 @@ machine trace_copy_origin(
 }
 
 machine resolve_local_literal(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     local: u32,
-    def_pos: u64
+    definition_position: u64
 ) -> OptLiteral
-    requires def_pos <= region.length
+    requires definition_position <= region.length
 {
-    let orig: LocalValue = trace_copy_origin(region, local, def_pos);
+    let orig: LocalValue = trace_copy_origin(region, local, definition_position);
     let outcome: OptLiteral = match orig.definition < 2u64 || orig.definition > region.length {
         true -> OptLiteral { found: false, value: 0u64 },
         false -> {
-            let set_idx: u64 = orig.definition - 1u64;
-            let val_idx: u64 = orig.definition - 2u64;
-            match region[set_idx].kind != |am|::OP_LOCAL_SET {
+            let set_index: u64 = orig.definition - 1u64;
+            let value_index: u64 = orig.definition - 2u64;
+            match region[set_index].kind != |atomics_and_memory64|::OP_LOCAL_SET {
                 true -> OptLiteral { found: false, value: 0u64 },
                 false ->
-                    match region[val_idx].kind {
-                        14u8 -> OptLiteral { found: true, value: region[val_idx].imm_u32 as u64 },
-                        15u8 -> OptLiteral { found: true, value: region[val_idx].imm_u64 },
+                    match region[value_index].kind {
+                        14u8 -> OptLiteral { found: true, value: region[value_index].imm_u32 as u64 },
+                        15u8 -> OptLiteral { found: true, value: region[value_index].imm_u64 },
                         _ -> OptLiteral { found: false, value: 0u64 }
                     }
             }
@@ -223,7 +224,7 @@ machine local_value_eq(
 }
 
 machine are_complementary_counts(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     width: u32,
     count: LocalValue,
     other: LocalValue
@@ -236,23 +237,24 @@ machine are_complementary_counts(
     let outcome: bool8 = match first_lit.found && second_lit.found {
         true -> first_lit.value >= 1u64 && first_lit.value < limit && second_lit.value == limit - first_lit.value,
         false -> {
-            let orig_other: LocalValue = trace_copy_origin(region, other.local, other.definition);
-            match orig_other.definition < 4u64 || orig_other.definition > region.length {
+            let original_other: LocalValue = trace_copy_origin(region, other.local, other.definition);
+            match original_other.definition < 4u64 || original_other.definition > region.length {
                 true -> false,
                 false -> {
-                    let i0: u64 = orig_other.definition - 4u64;
+                    let i0: u64 = original_other.definition - 4u64;
                     let i1: u64 = i0 + 1u64;
                     let i2: u64 = i0 + 2u64;
                     let i3: u64 = i0 + 3u64;
-                    let is_sub: bool8 = region[i2].kind == |am|::OP_I32_SUB || region[i2].kind == |am|::OP_I64_SUB;
-                    match region[i0].kind == |am|::OP_LOCAL_GET && region[i1].kind == |am|::OP_LOCAL_GET && is_sub && region[i3].kind == |am|::OP_LOCAL_SET {
+                    let is_sub: bool8 = region[i2].kind == |atomics_and_memory64|::OP_I32_SUB || region[i2].kind == |atomics_and_memory64|::OP_I64_SUB;
+                    match region[i0].kind == |atomics_and_memory64|::OP_LOCAL_GET && region[i1].kind == |atomics_and_memory64|::OP_LOCAL_GET && is_sub
+                            && region[i3].kind == |atomics_and_memory64|::OP_LOCAL_SET {
                         true -> {
-                            let base_def: u64 = find_local_def_loop(region, i0, region[i0].imm_u32);
-                            let base_lit: OptLiteral = resolve_local_literal(region, region[i0].imm_u32, base_def);
-                            let amt_def: u64 = find_local_def_loop(region, i0, region[i1].imm_u32);
-                            let amt_orig: LocalValue = trace_copy_origin(region, region[i1].imm_u32, amt_def);
-                            let cnt_orig: LocalValue = trace_copy_origin(region, count.local, count.definition);
-                            base_lit.found && base_lit.value == limit && local_value_eq(amt_orig, cnt_orig)
+                            let base_definition: u64 = find_local_def_loop(region, i0, region[i0].imm_u32);
+                            let base_lit: OptLiteral = resolve_local_literal(region, region[i0].imm_u32, base_definition);
+                            let amt_definition: u64 = find_local_def_loop(region, i0, region[i1].imm_u32);
+                            let amt_original: LocalValue = trace_copy_origin(region, region[i1].imm_u32, amt_definition);
+                            let count_original: LocalValue = trace_copy_origin(region, count.local, count.definition);
+                            base_lit.found && base_lit.value == limit && local_value_eq(amt_original, count_original)
                         },
                         false -> false
                     }
@@ -264,7 +266,7 @@ machine are_complementary_counts(
 }
 
 machine match_shift(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     result_local: u32,
     width: u32,
     imported: u32,
@@ -275,23 +277,23 @@ machine match_shift(
     ensures !result.found
         || (region.length >= 4u64 && result.start <= region.length - 4u64 && result.source.definition <= region.length && result.count.definition <= region.length)
 {
-    let empty_val: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
+    let empty_value: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
     let none_shift: MatchedShift = MatchedShift {
         found: false,
         start: 0u64,
-        source: empty_val,
-        count: empty_val,
+        source: empty_value,
+        count: empty_value,
         kind: ROT_KIND_NONE
     };
-    let res_def: u64 = find_local_def_loop(region, region.length, result_local);
-    let outcome: MatchedShift = match res_def < 4u64 {
+    let result_definition_index: u64 = find_local_def_loop(region, region.length, result_local);
+    let outcome: MatchedShift = match result_definition_index < 4u64 {
         true -> none_shift,
         false -> {
-            let i0: u64 = res_def - 4u64;
+            let i0: u64 = result_definition_index - 4u64;
             let i1: u64 = i0 + 1u64;
             let i2: u64 = i0 + 2u64;
             let i3: u64 = i0 + 3u64;
-            match region[i0].kind == |am|::OP_LOCAL_GET && region[i1].kind == |am|::OP_LOCAL_GET && region[i3].kind == |am|::OP_LOCAL_SET {
+            match region[i0].kind == |atomics_and_memory64|::OP_LOCAL_GET && region[i1].kind == |atomics_and_memory64|::OP_LOCAL_GET && region[i3].kind == |atomics_and_memory64|::OP_LOCAL_SET {
                 true -> {
                     let operation: RotateOp = lookup_rotate_op(region[i2], imported, helpers, helper_count);
                     match operation.kind != ROT_KIND_NONE && operation.kind != ROT_KIND_UNION && operation.width == width {
@@ -316,29 +318,30 @@ machine match_shift(
 machine is_control_barrier(
     kind: u8
 ) -> bool8 {
-    kind == |am|::OP_BLOCK || kind == |am|::OP_LOOP || kind == |am|::OP_IF || kind == |am|::OP_ELSE || kind == |am|::OP_END || kind == |am|::OP_BR
-        || kind == |am|::OP_BR_IF || kind == |am|::OP_BR_TABLE_RANGE || kind == |am|::OP_RETURN || kind == |am|::OP_UNREACHABLE
+    kind == |atomics_and_memory64|::OP_BLOCK || kind == |atomics_and_memory64|::OP_LOOP || kind == |atomics_and_memory64|::OP_IF || kind == |atomics_and_memory64|::OP_ELSE
+        || kind == |atomics_and_memory64|::OP_END || kind == |atomics_and_memory64|::OP_BR || kind == |atomics_and_memory64|::OP_BR_IF || kind == |atomics_and_memory64|::OP_BR_TABLE_RANGE
+        || kind == |atomics_and_memory64|::OP_RETURN || kind == |atomics_and_memory64|::OP_UNREACHABLE
 }
 
 machine straight_line_loop(
-    ops: @[|am|::WasmOp],
+    operations: @[|atomics_and_memory64|::WasmOp],
     start: u64,
     lower: u64
 ) -> u64
-    requires lower <= start && start <= ops.length
+    requires lower <= start && start <= operations.length
     ensures result >= lower && result <= start
     terminates by start - lower
 {
     let outcome: u64 = match start <= lower {
         true -> start,
         false -> {
-            match start - lower >= 3u64 && ops[start - 3u64].kind == |am|::OP_IF && ops[start - 3u64].block_type == |am|::BLOCK_EMPTY && ops[start - 2u64].kind == |am|::OP_UNREACHABLE
-                    && ops[start - 1u64].kind == |am|::OP_END {
-                true -> straight_line_loop(ops, start - 3u64, lower),
+            match start - lower >= 3u64 && operations[start - 3u64].kind == |atomics_and_memory64|::OP_IF && operations[start - 3u64].block_type == |atomics_and_memory64|::BLOCK_EMPTY
+                    && operations[start - 2u64].kind == |atomics_and_memory64|::OP_UNREACHABLE && operations[start - 1u64].kind == |atomics_and_memory64|::OP_END {
+                true -> straight_line_loop(operations, start - 3u64, lower),
                 false -> {
-                    match is_control_barrier(ops[start - 1u64].kind) {
+                    match is_control_barrier(operations[start - 1u64].kind) {
                         true -> start,
-                        false -> straight_line_loop(ops, start - 1u64, lower)
+                        false -> straight_line_loop(operations, start - 1u64, lower)
                     }
                 }
             }
@@ -349,7 +352,7 @@ machine straight_line_loop(
 
 // 1:1 port of `rotate.rs::straight_line`: returns the start offset of the straight-line prefix ending at `end`.
 public machine straight_line_start(
-    ops: @[|am|::WasmOp],
+    ops: @[|atomics_and_memory64|::WasmOp],
     end: u64
 ) -> u64
     requires end <= ops.length
@@ -369,20 +372,20 @@ machine rotate_opcode_for(
     let outcome: u8 = match width {
         32u32 ->
             match direct_kind == ROT_KIND_LEFT {
-                true -> |am|::OP_I32_ROTL,
-                false -> |am|::OP_I32_ROTR
+                true -> |atomics_and_memory64|::OP_I32_ROTL,
+                false -> |atomics_and_memory64|::OP_I32_ROTR
             },
         _ ->
             match direct_kind == ROT_KIND_LEFT {
-                true -> |am|::OP_I64_ROTL,
-                false -> |am|::OP_I64_ROTR
+                true -> |atomics_and_memory64|::OP_I64_ROTL,
+                false -> |atomics_and_memory64|::OP_I64_ROTR
             }
     };
     outcome
 }
 
 machine select_rotate_pair(
-    region: @[|am|::WasmOp],
+    region: @[|atomics_and_memory64|::WasmOp],
     width: u32,
     first_local: u32,
     second_local: u32,
@@ -393,12 +396,12 @@ machine select_rotate_pair(
     requires helper_count <= helpers.length && (width == 32u32 || width == 64u32)
     ensures !result.found || (region.length >= 4u64 && result.direct.start <= region.length - 4u64 && result.other.start <= region.length - 4u64)
 {
-    let empty_val: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
+    let empty_value: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
     let none_shift: MatchedShift = MatchedShift {
         found: false,
         start: 0u64,
-        source: empty_val,
-        count: empty_val,
+        source: empty_value,
+        count: empty_value,
         kind: ROT_KIND_NONE
     };
     let none_rot: MatchedRotate = MatchedRotate {
@@ -413,12 +416,12 @@ machine select_rotate_pair(
             || left.start > region.length - 4u64 || right.start > region.length - 4u64 || left.count.definition > region.length || right.count.definition > region.length {
         true -> none_rot,
         false -> {
-            let live_src: LocalValue = find_local_def(region, region.length, left.source.local);
-            match !local_value_eq(live_src, left.source) {
+            let live_source: LocalValue = find_local_def(region, region.length, left.source.local);
+            match !local_value_eq(live_source, left.source) {
                 true -> none_rot,
                 false -> {
-                    let left_cnt_live: LocalValue = find_local_def(region, region.length, left.count.local);
-                    match local_value_eq(left_cnt_live, left.count) && are_complementary_counts(region, width, left.count, right.count) {
+                    let left_count_live: LocalValue = find_local_def(region, region.length, left.count.local);
+                    match local_value_eq(left_count_live, left.count) && are_complementary_counts(region, width, left.count, right.count) {
                         true -> MatchedRotate {
                                 found: true,
                                 direct: left,
@@ -426,8 +429,8 @@ machine select_rotate_pair(
                                 rot_op_kind: rotate_opcode_for(width, left.kind)
                             },
                         false -> {
-                            let right_cnt_live: LocalValue = find_local_def(region, region.length, right.count.local);
-                            match local_value_eq(right_cnt_live, right.count) && are_complementary_counts(region, width, right.count, left.count) {
+                            let right_count_live: LocalValue = find_local_def(region, region.length, right.count.local);
+                            match local_value_eq(right_count_live, right.count) && are_complementary_counts(region, width, right.count, left.count) {
                                 true -> MatchedRotate {
                                         found: true,
                                         direct: right,
@@ -487,31 +490,31 @@ machine zero_bool_loop(
 }
 
 machine count_reads_loop(
-    ops: @[|am|::WasmOp],
+    operations: @[|atomics_and_memory64|::WasmOp],
     index: u64,
-    op_count: u64,
+    operation_count: u64,
     local_count: u32,
     read_counts: @mutable [u8]
 )
-    requires op_count <= ops.length && index <= op_count && (local_count as u64) <= read_counts.length
-    terminates by op_count - index
+    requires operation_count <= operations.length && index <= operation_count && (local_count as u64) <= read_counts.length
+    terminates by operation_count - index
 {
-    match index >= op_count {
+    match index >= operation_count {
         true -> {},
         false -> {
-            let current: |am|::WasmOp = ops[index];
-            match current.kind == |am|::OP_LOCAL_GET && current.imm_u32 < local_count {
+            let current: |atomics_and_memory64|::WasmOp = operations[index];
+            match current.kind == |atomics_and_memory64|::OP_LOCAL_GET && current.imm_u32 < local_count {
                 true -> {
                     let loc: u64 = current.imm_u32 as u64;
-                    let prev: u8 = read_counts[loc];
-                    read_counts[loc] = match prev < 255u8 {
-                        true -> prev + 1u8,
+                    let previous: u8 = read_counts[loc];
+                    read_counts[loc] = match previous < 255u8 {
+                        true -> previous + 1u8,
                         false -> 255u8
                     };
                 },
                 false -> {}
             };
-            count_reads_loop(ops, index + 1u64, op_count, local_count, read_counts)
+            count_reads_loop(operations, index + 1u64, operation_count, local_count, read_counts)
         }
     };
 }
@@ -529,9 +532,9 @@ machine mark_four_removed(
 }
 
 machine rewrite_rotates_loop(
-    ops: @mutable [|am|::WasmOp],
+    operations: @mutable [|atomics_and_memory64|::WasmOp],
     index: u64,
-    op_count: u64,
+    operation_count: u64,
     local_count: u32,
     imported: u32,
     helpers: @[RotateOp],
@@ -540,32 +543,44 @@ machine rewrite_rotates_loop(
     removed_mask: @mutable [bool8],
     any_removed: bool8
 ) -> bool8
-    requires op_count <= ops.length
-        && op_count <= removed_mask.length
-        && index <= op_count
+    requires operation_count <= operations.length
+        && operation_count <= removed_mask.length
+        && index <= operation_count
         && (local_count as u64) <= read_counts.length
         && helper_count <= helpers.length
-    terminates by op_count - index
+    terminates by operation_count - index
 {
-    let outcome: bool8 = match index >= op_count {
+    let outcome: bool8 = match index >= operation_count {
         true -> any_removed,
         false -> {
             match index < 2u64 {
-                true -> rewrite_rotates_loop(ops, index + 1u64, op_count, local_count, imported, helpers, helper_count, read_counts, removed_mask, any_removed),
+                true ->
+                    rewrite_rotates_loop(
+                        operations,
+                        index + 1u64,
+                        operation_count,
+                        local_count,
+                        imported,
+                        helpers,
+                        helper_count,
+                        read_counts,
+                        removed_mask,
+                        any_removed
+                    ),
                 false -> {
-                    let operation: RotateOp = lookup_rotate_op(ops[index], imported, helpers, helper_count);
-                    let prev2: |am|::WasmOp = ops[index - 2u64];
-                    let prev1: |am|::WasmOp = ops[index - 1u64];
-                    let first_loc: u32 = prev2.imm_u32;
-                    let second_loc: u32 = prev1.imm_u32;
-                    let first_idx: u64 = first_loc as u64;
-                    let second_idx: u64 = second_loc as u64;
-                    match operation.kind != ROT_KIND_UNION || prev2.kind != |am|::OP_LOCAL_GET || prev1.kind != |am|::OP_LOCAL_GET {
+                    let operation: RotateOp = lookup_rotate_op(operations[index], imported, helpers, helper_count);
+                    let prev2: |atomics_and_memory64|::WasmOp = operations[index - 2u64];
+                    let prev1: |atomics_and_memory64|::WasmOp = operations[index - 1u64];
+                    let first_location: u32 = prev2.imm_u32;
+                    let second_location: u32 = prev1.imm_u32;
+                    let first_index: u64 = first_location as u64;
+                    let second_index: u64 = second_location as u64;
+                    match operation.kind != ROT_KIND_UNION || prev2.kind != |atomics_and_memory64|::OP_LOCAL_GET || prev1.kind != |atomics_and_memory64|::OP_LOCAL_GET {
                         true ->
                             rewrite_rotates_loop(
-                                ops,
+                                operations,
                                 index + 1u64,
-                                op_count,
+                                operation_count,
                                 local_count,
                                 imported,
                                 helpers,
@@ -578,9 +593,9 @@ machine rewrite_rotates_loop(
                             match operation.width != 32u32 && operation.width != 64u32 {
                                 true ->
                                     rewrite_rotates_loop(
-                                        ops,
+                                        operations,
                                         index + 1u64,
-                                        op_count,
+                                        operation_count,
                                         local_count,
                                         imported,
                                         helpers,
@@ -590,12 +605,13 @@ machine rewrite_rotates_loop(
                                         any_removed
                                     ),
                                 false -> {
-                                    match first_idx >= read_counts.length || second_idx >= read_counts.length || first_loc >= local_count || second_loc >= local_count {
+                                    match first_index >= read_counts.length || second_index >= read_counts.length || first_location >= local_count
+                                            || second_location >= local_count {
                                         true ->
                                             rewrite_rotates_loop(
-                                                ops,
+                                                operations,
                                                 index + 1u64,
-                                                op_count,
+                                                operation_count,
                                                 local_count,
                                                 imported,
                                                 helpers,
@@ -605,12 +621,12 @@ machine rewrite_rotates_loop(
                                                 any_removed
                                             ),
                                         false -> {
-                                            match read_counts[first_idx] != 1u8 || read_counts[second_idx] != 1u8 {
+                                            match read_counts[first_index] != 1u8 || read_counts[second_index] != 1u8 {
                                                 true ->
                                                     rewrite_rotates_loop(
-                                                        ops,
+                                                        operations,
                                                         index + 1u64,
-                                                        op_count,
+                                                        operation_count,
                                                         local_count,
                                                         imported,
                                                         helpers,
@@ -621,23 +637,24 @@ machine rewrite_rotates_loop(
                                                     ),
                                                 false -> {
                                                     let region_end: u64 = index - 2u64;
-                                                    let region_start: u64 = straight_line_start(@ops[..], region_end);
-                                                    let region_len: u64 = region_end - region_start;
+                                                    let region_start: u64 = straight_line_start(@operations[..], region_end);
+                                                    let region_length: u64 = region_end - region_start;
                                                     let matched: MatchedRotate = select_rotate_pair(
-                                                        @ops[region_start..region_end],
+                                                        @operations[region_start..region_end],
                                                         operation.width,
-                                                        first_loc,
-                                                        second_loc,
+                                                        first_location,
+                                                        second_location,
                                                         imported,
                                                         helpers,
                                                         helper_count
                                                     );
-                                                    match !matched.found || region_len < 4u64 || matched.direct.start > region_len - 4u64 || matched.other.start > region_len - 4u64 {
+                                                    match !matched.found || region_length < 4u64 || matched.direct.start > region_length - 4u64
+                                                            || matched.other.start > region_length - 4u64 {
                                                         true ->
                                                             rewrite_rotates_loop(
-                                                                ops,
+                                                                operations,
                                                                 index + 1u64,
-                                                                op_count,
+                                                                operation_count,
                                                                 local_count,
                                                                 imported,
                                                                 helpers,
@@ -649,13 +666,19 @@ machine rewrite_rotates_loop(
                                                         false -> {
                                                             mark_four_removed(@mutable removed_mask[region_start..region_end], matched.direct.start);
                                                             mark_four_removed(@mutable removed_mask[region_start..region_end], matched.other.start);
-                                                            ops[index - 2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, matched.direct.source.local);
-                                                            ops[index - 1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, matched.direct.count.local);
-                                                            ops[index] = |am|::wasm_op_simple(matched.rot_op_kind);
+                                                            operations[index - 2u64] = |atomics_and_memory64|::wasm_op_u32(
+                                                                |atomics_and_memory64|::OP_LOCAL_GET,
+                                                                matched.direct.source.local
+                                                            );
+                                                            operations[index - 1u64] = |atomics_and_memory64|::wasm_op_u32(
+                                                                |atomics_and_memory64|::OP_LOCAL_GET,
+                                                                matched.direct.count.local
+                                                            );
+                                                            operations[index] = |atomics_and_memory64|::wasm_op_simple(matched.rot_op_kind);
                                                             rewrite_rotates_loop(
-                                                                ops,
+                                                                operations,
                                                                 index + 1u64,
-                                                                op_count,
+                                                                operation_count,
                                                                 local_count,
                                                                 imported,
                                                                 helpers,
@@ -682,24 +705,24 @@ machine rewrite_rotates_loop(
 }
 
 machine compact_unmasked_loop(
-    ops: @mutable [|am|::WasmOp],
+    operations: @mutable [|atomics_and_memory64|::WasmOp],
     removed_mask: @[bool8],
-    op_count: u64,
-    read_idx: u64,
+    operation_count: u64,
+    read_index: u64,
     written: u64
 ) -> u64
-    requires op_count <= ops.length && op_count <= removed_mask.length && read_idx <= op_count && written <= read_idx
-    ensures result <= op_count
-    terminates by op_count - read_idx
+    requires operation_count <= operations.length && operation_count <= removed_mask.length && read_index <= operation_count && written <= read_index
+    ensures result <= operation_count
+    terminates by operation_count - read_index
 {
-    let outcome: u64 = match read_idx >= op_count {
+    let outcome: u64 = match read_index >= operation_count {
         true -> written,
         false -> {
-            match removed_mask[read_idx] {
-                true -> compact_unmasked_loop(ops, removed_mask, op_count, read_idx + 1u64, written),
+            match removed_mask[read_index] {
+                true -> compact_unmasked_loop(operations, removed_mask, operation_count, read_index + 1u64, written),
                 false -> {
-                    ops[written] = ops[read_idx];
-                    compact_unmasked_loop(ops, removed_mask, op_count, read_idx + 1u64, written + 1u64)
+                    operations[written] = operations[read_index];
+                    compact_unmasked_loop(operations, removed_mask, operation_count, read_index + 1u64, written + 1u64)
                 }
             }
         }
@@ -710,7 +733,7 @@ machine compact_unmasked_loop(
 // 1:1 port of `rotate.rs::select_rotates` for a function body `ops[0..op_count)`.
 // Returns the new compacted op count after rewriting matched shift+OR pairs into rotates.
 public machine select_rotates_in_place(
-    ops: @mutable [|am|::WasmOp],
+    ops: @mutable [|atomics_and_memory64|::WasmOp],
     op_count: u64,
     local_count: u32,
     imported: u32,

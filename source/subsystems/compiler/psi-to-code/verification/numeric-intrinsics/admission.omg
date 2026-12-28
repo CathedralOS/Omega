@@ -75,19 +75,19 @@ public machine operations_are_sorted(
     }
 
     machine check(
-        ops: @[AdmittedOperation],
+        operations: @[AdmittedOperation],
         count: u64,
         operation_index: u64
     ) -> bool8
-        requires count <= ops.length
+        requires count <= operations.length
         requires 1u64 <= operation_index && operation_index <= count
         terminates by count - operation_index
     {
         let outcome: bool8 = match operation_index < count {
             true ->
-                match ops[operation_index].boundary_id <= ops[operation_index - 1u64].boundary_id {
+                match operations[operation_index].boundary_id <= operations[operation_index - 1u64].boundary_id {
                     true -> false,
-                    false -> check(ops, count, operation_index + 1u64)
+                    false -> check(operations, count, operation_index + 1u64)
                 },
             false -> true
         };
@@ -96,21 +96,21 @@ public machine operations_are_sorted(
 }
 
 machine find_slot_linear(
-    ops: @[AdmittedOperation],
+    operations: @[AdmittedOperation],
     operation_count: u64,
     boundary_id: u64,
     operation_index: u64
 ) -> u64
-    requires operation_count <= ops.length
+    requires operation_count <= operations.length
     requires operation_index <= operation_count
     ensures result <= operation_count
     terminates by operation_count - operation_index
 {
     let outcome: u64 = match operation_index < operation_count {
         true -> {
-            match ops[operation_index].boundary_id == boundary_id {
+            match operations[operation_index].boundary_id == boundary_id {
                 true -> operation_index,
-                false -> find_slot_linear(ops, operation_count, boundary_id, operation_index + 1u64)
+                false -> find_slot_linear(operations, operation_count, boundary_id, operation_index + 1u64)
             }
         },
         false -> operation_count
@@ -129,13 +129,13 @@ machine find_slot_sorted(
     bsearch(ops, operation_count, boundary_id, 0u64, operation_count)
 
     machine bsearch(
-        ops: @[AdmittedOperation],
+        operations: @[AdmittedOperation],
         operation_count: u64,
         target_boundary: u64,
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        requires operation_count <= ops.length
+        requires operation_count <= operations.length
         requires low_index <= operation_count && remaining_span <= operation_count - low_index
         ensures result <= operation_count
         terminates by remaining_span
@@ -146,21 +146,21 @@ machine find_slot_sorted(
                 match half_span < remaining_span && half_span < operation_count - low_index {
                     false -> operation_count,
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let current_boundary: u64 = ops[mid].boundary_id;
+                        let midpoint: u64 = low_index + half_span;
+                        let current_boundary: u64 = operations[midpoint].boundary_id;
                         match current_boundary == target_boundary {
-                            true -> mid,
+                            true -> midpoint,
                             false ->
                                 match current_boundary < target_boundary {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= operation_count && next_span <= operation_count - next_low && next_span < remaining_span {
-                                            true -> bsearch(ops, operation_count, target_boundary, next_low, next_span),
+                                            true -> bsearch(operations, operation_count, target_boundary, next_low, next_span),
                                             false -> operation_count
                                         }
                                     },
-                                    false -> bsearch(ops, operation_count, target_boundary, low_index, half_span)
+                                    false -> bsearch(operations, operation_count, target_boundary, low_index, half_span)
                                 }
                         }
                     }

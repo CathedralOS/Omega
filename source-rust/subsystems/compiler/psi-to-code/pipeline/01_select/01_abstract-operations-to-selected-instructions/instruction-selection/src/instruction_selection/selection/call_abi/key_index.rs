@@ -249,9 +249,9 @@ impl CallKeyIndex {
         views: &[RegisterViewId],
         require_no_normal: bool,
     ) -> Option<RegisterConstraintKey> {
-        let target_ptr = keys as *const SelectedConstraintKeys as usize;
+        let target_pointer = keys as *const SelectedConstraintKeys as usize;
         for bank in self.banks.iter().flatten() {
-            if bank.bank_ptr == target_ptr {
+            if bank.bank_ptr == target_pointer {
                 return bank.lookup(family, inputs, views, require_no_normal);
             }
         }

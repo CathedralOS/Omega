@@ -160,8 +160,8 @@ public machine should_record_projected_alias_expression(
             match expr_kind == EXPR_KIND_CALL {
                 true -> in_alias_def_refs,
                 false -> {
-                    let is_op: bool8 = expr_kind == EXPR_KIND_BINARY || expr_kind == EXPR_KIND_UNARY || expr_kind == EXPR_KIND_INDEXED;
-                    is_op && alias_expansion_depth > 0u32
+                    let is_operator: bool8 = expr_kind == EXPR_KIND_BINARY || expr_kind == EXPR_KIND_UNARY || expr_kind == EXPR_KIND_INDEXED;
+                    is_operator && alias_expansion_depth > 0u32
                 }
             }
     };

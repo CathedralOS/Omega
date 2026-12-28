@@ -131,23 +131,23 @@ public machine stable_perms_operation_count(
 ) -> u64
     reaches none
 {
-    let c0: u64 = match perms.read {
+    let read_count: u64 = match perms.read {
         true -> 1u64,
         _ -> 0u64
     };
-    let c1: u64 = match perms.take {
+    let take_count: u64 = match perms.take {
         true -> 1u64,
         _ -> 0u64
     };
-    let c2: u64 = match perms.write {
+    let write_count: u64 = match perms.write {
         true -> 1u64,
         _ -> 0u64
     };
-    let c3: u64 = match perms.swap {
+    let swap_count: u64 = match perms.swap {
         true -> 1u64,
         _ -> 0u64
     };
-    c0 + c1 + c2 + c3
+    read_count + take_count + write_count + swap_count
 }
 
 // --- AccessPermissions ------------------------------------------------------

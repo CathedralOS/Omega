@@ -78,33 +78,33 @@ public machine region_peak_live_regs(
         cap: u64,
         rem: @mutable [u32],
         live_flags: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires cap <= rem.length && cap <= live_flags.length && idx <= cap
-        terminates by cap - idx
+        requires cap <= rem.length && cap <= live_flags.length && index <= cap
+        terminates by cap - index
     {
-        match idx >= cap {
+        match index >= cap {
             true -> {},
             false -> {
-                rem[idx] = 0u32;
-                live_flags[idx] = false;
-                clear_scratch(cap, rem, live_flags, idx + 1u64)
+                rem[index] = 0u32;
+                live_flags[index] = false;
+                clear_scratch(cap, rem, live_flags, index + 1u64)
             }
         };
     }
 
     machine bump_def_use(
-        vreg: u32,
+        virtual_register: u32,
         defined: @[bool8],
         cap: u64,
         rem: @mutable [u32]
     )
         requires cap <= defined.length && cap <= rem.length
     {
-        let pos: u64 = vreg as u64;
-        match pos < cap && defined[pos] {
+        let position: u64 = virtual_register as u64;
+        match position < cap && defined[position] {
             true -> {
-                rem[pos] = rem[pos] +| 1u32;
+                rem[position] = rem[position] +| 1u32;
             },
             false -> {}
         };
@@ -115,15 +115,15 @@ public machine region_peak_live_regs(
         defined: @[bool8],
         cap: u64,
         rem: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires cap <= defined.length && cap <= rem.length && idx <= rows.length
-        terminates by rows.length - idx
+        requires cap <= defined.length && cap <= rem.length && index <= rows.length
+        terminates by rows.length - index
     {
-        match idx >= rows.length {
+        match index >= rows.length {
             true -> {},
             false -> {
-                let row: RegionInstOperands = rows[idx];
+                let row: RegionInstOperands = rows[index];
                 match row.operand_count >= 1u8 {
                     true -> {
                         bump_def_use(row.use0, defined, cap, rem);
@@ -142,7 +142,7 @@ public machine region_peak_live_regs(
                     },
                     false -> {}
                 };
-                count_region_uses(rows, defined, cap, rem, idx + 1u64)
+                count_region_uses(rows, defined, cap, rem, index + 1u64)
             }
         };
     }
@@ -151,50 +151,50 @@ public machine region_peak_live_regs(
         outs: @[u32],
         cap: u64,
         rem: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires cap <= rem.length && idx <= outs.length
-        terminates by outs.length - idx
+        requires cap <= rem.length && index <= outs.length
+        terminates by outs.length - index
     {
-        match idx >= outs.length {
+        match index >= outs.length {
             true -> {},
             false -> {
-                let pos: u64 = outs[idx] as u64;
-                match pos < cap {
+                let position: u64 = outs[index] as u64;
+                match position < cap {
                     true -> {
-                        rem[pos] = rem[pos] +| 1u32;
+                        rem[position] = rem[position] +| 1u32;
                     },
                     false -> {}
                 };
-                count_live_outs(outs, cap, rem, idx + 1u64)
+                count_live_outs(outs, cap, rem, index + 1u64)
             }
         };
     }
 
     machine release_use(
-        vreg: u32,
+        virtual_register: u32,
         cap: u64,
         rem: @mutable [u32],
         live_flags: @mutable [bool8],
-        cur_live: u64
+        current_live: u64
     ) -> u64
         requires cap <= rem.length && cap <= live_flags.length
     {
-        let pos: u64 = vreg as u64;
-        let outcome: u64 = match pos < cap && live_flags[pos] && rem[pos] > 0u32 {
-            false -> cur_live,
+        let position: u64 = virtual_register as u64;
+        let outcome: u64 = match position < cap && live_flags[position] && rem[position] > 0u32 {
+            false -> current_live,
             true -> {
-                let next_rem: u32 = rem[pos] - 1u32;
-                rem[pos] = next_rem;
-                match next_rem == 0u32 {
+                let next_remaining: u32 = rem[position] - 1u32;
+                rem[position] = next_remaining;
+                match next_remaining == 0u32 {
                     true -> {
-                        live_flags[pos] = false;
-                        match cur_live > 0u64 {
-                            true -> cur_live - 1u64,
+                        live_flags[position] = false;
+                        match current_live > 0u64 {
+                            true -> current_live - 1u64,
                             false -> 0u64
                         }
                     },
-                    false -> cur_live
+                    false -> current_live
                 }
             }
         };
@@ -206,20 +206,20 @@ public machine region_peak_live_regs(
         cap: u64,
         rem: @mutable [u32],
         live_flags: @mutable [bool8],
-        idx: u64,
-        cur_live: u64,
+        index: u64,
+        current_live: u64,
         peak: u64
     ) -> u64
-        requires cap <= rem.length && cap <= live_flags.length && idx <= rows.length
-        terminates by rows.length - idx
+        requires cap <= rem.length && cap <= live_flags.length && index <= rows.length
+        terminates by rows.length - index
     {
-        let outcome: u64 = match idx >= rows.length {
+        let outcome: u64 = match index >= rows.length {
             true -> peak,
             false -> {
-                let row: RegionInstOperands = rows[idx];
+                let row: RegionInstOperands = rows[index];
                 let after0: u64 = match row.operand_count >= 1u8 {
-                    true -> release_use(row.use0, cap, rem, live_flags, cur_live),
-                    false -> cur_live
+                    true -> release_use(row.use0, cap, rem, live_flags, current_live),
+                    false -> current_live
                 };
                 let after1: u64 = match row.operand_count >= 2u8 {
                     true -> release_use(row.use1, cap, rem, live_flags, after0),
@@ -229,11 +229,11 @@ public machine region_peak_live_regs(
                     true -> release_use(row.use2, cap, rem, live_flags, after1),
                     false -> after1
                 };
-                let dest_pos: u64 = row.dest_vreg as u64;
-                let dest_born: bool8 = dest_pos < cap && rem[dest_pos] > 0u32 && !live_flags[dest_pos];
-                let next_live: u64 = match dest_born {
+                let destination_position: u64 = row.dest_vreg as u64;
+                let destination_born: bool8 = destination_position < cap && rem[destination_position] > 0u32 && !live_flags[destination_position];
+                let next_live: u64 = match destination_born {
                     true -> {
-                        live_flags[dest_pos] = true;
+                        live_flags[destination_position] = true;
                         after2 +| 1u64
                     },
                     false -> after2
@@ -242,7 +242,7 @@ public machine region_peak_live_regs(
                     true -> next_live,
                     false -> peak
                 };
-                scan_peak(rows, cap, rem, live_flags, idx + 1u64, next_live, next_peak)
+                scan_peak(rows, cap, rem, live_flags, index + 1u64, next_live, next_peak)
             }
         };
         outcome
@@ -278,18 +278,18 @@ public machine schedule_peak_live_regs(
         computed: @mutable [bool8],
         rem: @mutable [u32],
         live_flags: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires cap <= computed.length && cap <= rem.length && cap <= live_flags.length && idx <= cap
-        terminates by cap - idx
+        requires cap <= computed.length && cap <= rem.length && cap <= live_flags.length && index <= cap
+        terminates by cap - index
     {
-        match idx >= cap {
+        match index >= cap {
             true -> {},
             false -> {
-                computed[idx] = false;
-                rem[idx] = 0u32;
-                live_flags[idx] = false;
-                clear_class_arrays(cap, computed, rem, live_flags, idx + 1u64)
+                computed[index] = false;
+                rem[index] = 0u32;
+                live_flags[index] = false;
+                clear_class_arrays(cap, computed, rem, live_flags, index + 1u64)
             }
         };
     }
@@ -298,23 +298,23 @@ public machine schedule_peak_live_regs(
         sched: @[ScheduleNodeSpec],
         cap: u64,
         computed: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires cap <= computed.length && idx <= sched.length
-        terminates by sched.length - idx
+        requires cap <= computed.length && index <= sched.length
+        terminates by sched.length - index
     {
-        match idx >= sched.length {
+        match index >= sched.length {
             true -> {},
             false -> {
-                let node: ScheduleNodeSpec = sched[idx];
-                let pos: u64 = node.class_id as u64;
-                match !node.is_external && pos < cap {
+                let node: ScheduleNodeSpec = sched[index];
+                let position: u64 = node.class_id as u64;
+                match !node.is_external && position < cap {
                     true -> {
-                        computed[pos] = true;
+                        computed[position] = true;
                     },
                     false -> {}
                 };
-                mark_computed(sched, cap, computed, idx + 1u64)
+                mark_computed(sched, cap, computed, index + 1u64)
             }
         };
     }
@@ -327,10 +327,10 @@ public machine schedule_peak_live_regs(
     )
         requires cap <= computed.length && cap <= rem.length
     {
-        let pos: u64 = child as u64;
-        match pos < cap && computed[pos] {
+        let position: u64 = child as u64;
+        match position < cap && computed[position] {
             true -> {
-                rem[pos] = rem[pos] +| 1u32;
+                rem[position] = rem[position] +| 1u32;
             },
             false -> {}
         };
@@ -341,15 +341,15 @@ public machine schedule_peak_live_regs(
         cap: u64,
         computed: @[bool8],
         rem: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires cap <= computed.length && cap <= rem.length && idx <= sched.length
-        terminates by sched.length - idx
+        requires cap <= computed.length && cap <= rem.length && index <= sched.length
+        terminates by sched.length - index
     {
-        match idx >= sched.length {
+        match index >= sched.length {
             true -> {},
             false -> {
-                let node: ScheduleNodeSpec = sched[idx];
+                let node: ScheduleNodeSpec = sched[index];
                 match node.arity >= 1u8 {
                     true -> {
                         bump_child_use(node.child0, cap, computed, rem);
@@ -370,7 +370,7 @@ public machine schedule_peak_live_regs(
                     },
                     false -> {}
                 };
-                count_schedule_uses(sched, cap, computed, rem, idx + 1u64)
+                count_schedule_uses(sched, cap, computed, rem, index + 1u64)
             }
         };
     }
@@ -380,16 +380,16 @@ public machine schedule_peak_live_regs(
         cap: u64,
         computed: @[bool8],
         rem: @mutable [u32],
-        idx: u64
+        index: u64
     )
-        requires cap <= computed.length && cap <= rem.length && idx <= root_ids.length
-        terminates by root_ids.length - idx
+        requires cap <= computed.length && cap <= rem.length && index <= root_ids.length
+        terminates by root_ids.length - index
     {
-        match idx >= root_ids.length {
+        match index >= root_ids.length {
             true -> {},
             false -> {
-                bump_child_use(root_ids[idx], cap, computed, rem);
-                count_root_uses(root_ids, cap, computed, rem, idx + 1u64)
+                bump_child_use(root_ids[index], cap, computed, rem);
+                count_root_uses(root_ids, cap, computed, rem, index + 1u64)
             }
         };
     }
@@ -399,25 +399,25 @@ public machine schedule_peak_live_regs(
         cap: u64,
         rem: @mutable [u32],
         live_flags: @mutable [bool8],
-        cur_live: u64
+        current_live: u64
     ) -> u64
         requires cap <= rem.length && cap <= live_flags.length
     {
-        let pos: u64 = child as u64;
-        let outcome: u64 = match pos < cap && live_flags[pos] && rem[pos] > 0u32 {
-            false -> cur_live,
+        let position: u64 = child as u64;
+        let outcome: u64 = match position < cap && live_flags[position] && rem[position] > 0u32 {
+            false -> current_live,
             true -> {
-                let next_rem: u32 = rem[pos] - 1u32;
-                rem[pos] = next_rem;
-                match next_rem == 0u32 {
+                let next_remaining: u32 = rem[position] - 1u32;
+                rem[position] = next_remaining;
+                match next_remaining == 0u32 {
                     true -> {
-                        live_flags[pos] = false;
-                        match cur_live > 0u64 {
-                            true -> cur_live - 1u64,
+                        live_flags[position] = false;
+                        match current_live > 0u64 {
+                            true -> current_live - 1u64,
                             false -> 0u64
                         }
                     },
-                    false -> cur_live
+                    false -> current_live
                 }
             }
         };
@@ -430,25 +430,25 @@ public machine schedule_peak_live_regs(
         computed: @[bool8],
         rem: @mutable [u32],
         live_flags: @mutable [bool8],
-        idx: u64,
-        cur_live: u64,
+        index: u64,
+        current_live: u64,
         peak: u64
     ) -> u64
-        requires cap <= computed.length && cap <= rem.length && cap <= live_flags.length && idx <= sched.length
-        terminates by sched.length - idx
+        requires cap <= computed.length && cap <= rem.length && cap <= live_flags.length && index <= sched.length
+        terminates by sched.length - index
     {
-        let outcome: u64 = match idx >= sched.length {
+        let outcome: u64 = match index >= sched.length {
             true -> peak,
             false -> {
-                let node: ScheduleNodeSpec = sched[idx];
-                let class_pos: u64 = node.class_id as u64;
-                let active: bool8 = class_pos < cap && computed[class_pos];
+                let node: ScheduleNodeSpec = sched[index];
+                let class_position: u64 = node.class_id as u64;
+                let active: bool8 = class_position < cap && computed[class_position];
                 match !active {
-                    true -> walk_schedule(sched, cap, computed, rem, live_flags, idx + 1u64, cur_live, peak),
+                    true -> walk_schedule(sched, cap, computed, rem, live_flags, index + 1u64, current_live, peak),
                     false -> {
                         let a0: u64 = match node.arity >= 1u8 {
-                            true -> release_class_use(node.child0, cap, rem, live_flags, cur_live),
-                            false -> cur_live
+                            true -> release_class_use(node.child0, cap, rem, live_flags, current_live),
+                            false -> current_live
                         };
                         let c1_new: bool8 = node.arity >= 2u8 && node.child1 != node.child0;
                         let a1: u64 = match c1_new {
@@ -460,10 +460,10 @@ public machine schedule_peak_live_regs(
                             true -> release_class_use(node.child2, cap, rem, live_flags, a1),
                             false -> a1
                         };
-                        let born: bool8 = rem[class_pos] > 0u32 && !live_flags[class_pos];
+                        let born: bool8 = rem[class_position] > 0u32 && !live_flags[class_position];
                         let next_live: u64 = match born {
                             true -> {
-                                live_flags[class_pos] = true;
+                                live_flags[class_position] = true;
                                 a2 +| 1u64
                             },
                             false -> a2
@@ -472,7 +472,7 @@ public machine schedule_peak_live_regs(
                             true -> next_live,
                             false -> peak
                         };
-                        walk_schedule(sched, cap, computed, rem, live_flags, idx + 1u64, next_live, next_peak)
+                        walk_schedule(sched, cap, computed, rem, live_flags, index + 1u64, next_live, next_peak)
                     }
                 }
             }

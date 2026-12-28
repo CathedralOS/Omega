@@ -2,7 +2,7 @@
 // Interns physical terms via an open-addressed FNV-1a hash table and appends
 // authored proof rows; no rule inference.
 
-use {proofs_support}/wire.omg as wire_mod;
+use {proofs_support}/wire.omg;
 
 public const LIT_MAX_TERMS: u64 = 4096;
 public const LIT_MAX_TERM_WORDS: u64 = 32768;
@@ -41,19 +41,24 @@ public machine reset_literal_rows(
         index: u64
     )
         requires index <= LIT_HASH_CAP
-        terminates by LIT_HASH_CAP - index {
+        terminates by LIT_HASH_CAP - index
+    {
         transition index < LIT_HASH_CAP {
             false -> {},
             true -> clear_hash_advance(rows, index)
         }
 
-        machine clear_hash_advance(rows: @mutable LiteralRows, index: u64)
-        requires index <= LIT_HASH_CAP
-        terminates by LIT_HASH_CAP - index
-            requires index < LIT_HASH_CAP {
-                rows.hash_slots[index] = 0u32;
-                clear_hash(rows, index + 1)
-            }
+        machine clear_hash_advance(
+            rows: @mutable LiteralRows,
+            index: u64
+        )
+            requires index <= LIT_HASH_CAP
+            terminates by LIT_HASH_CAP - index
+            requires index < LIT_HASH_CAP
+        {
+            rows.hash_slots[index] = 0u32;
+            clear_hash(rows, index + 1)
+        }
     }
 }
 
@@ -84,16 +89,24 @@ machine fnv1a_term_hash(
         index: u64
     ) -> u64
         requires index <= children.length
-        terminates by children.length - index {
+        terminates by children.length - index
+    {
         transition index < children.length {
             false -> state,
             true -> loop_children_advance(state, children, index)
         }
 
-        machine loop_children_advance(state: u64, children: @[u32], index: u64) -> u64
-        requires index <= children.length
-        terminates by children.length - index
-            requires index < children.length { loop_children(mix_u32(state, children[index]), children, index + 1) }
+        machine loop_children_advance(
+            state: u64,
+            children: @[u32],
+            index: u64
+        ) -> u64
+            requires index <= children.length
+            terminates by children.length - index
+            requires index < children.length
+        {
+            loop_children(mix_u32(state, children[index]), children, index + 1)
+        }
     }
 }
 
@@ -131,21 +144,28 @@ machine term_matches(
         index: u64
     ) -> bool8
         requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
-        terminates by children.length - index {
+        terminates by children.length - index
+    {
         transition index < children.length {
             false -> true,
             true -> compare_children_advance(rows, base, children, index)
         }
 
-        machine compare_children_advance(rows: @LiteralRows, base: u64, children: @[u32], index: u64) -> bool8
-        requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
-        terminates by children.length - index
-            requires index < children.length {
-                transition rows.term_words[base + index] == children[index] {
-                    false -> false,
-                    true -> compare_children(rows, base, children, index + 1)
-                }
+        machine compare_children_advance(
+            rows: @LiteralRows,
+            base: u64,
+            children: @[u32],
+            index: u64
+        ) -> bool8
+            requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
+            terminates by children.length - index
+            requires index < children.length
+        {
+            transition rows.term_words[base + index] == children[index] {
+                false -> false,
+                true -> compare_children(rows, base, children, index + 1)
             }
+        }
     }
 }
 
@@ -177,52 +197,86 @@ public machine intern_term(
         steps: u64
     ) -> u32
         requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
-        terminates by LIT_HASH_CAP - steps {
+        terminates by LIT_HASH_CAP - steps
+    {
         transition steps < LIT_HASH_CAP {
             false -> probe_finish(rows, children, slot, steps),
             true -> probe_advance(rows, tag, symbol, children, slot, steps)
         }
 
-        machine probe_finish(rows: @mutable LiteralRows, children: @[u32], slot: u64, steps: u64) -> u32
-        requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
-        terminates by LIT_HASH_CAP - steps
-            requires steps >= LIT_HASH_CAP {
-                rows.overflow = true;
-                0u32
+        machine probe_finish(
+            rows: @mutable LiteralRows,
+            children: @[u32],
+            slot: u64,
+            steps: u64
+        ) -> u32
+            requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
+            terminates by LIT_HASH_CAP - steps
+            requires steps >= LIT_HASH_CAP
+        {
+            rows.overflow = true;
+            0u32
+        }
+
+        machine probe_advance(
+            rows: @mutable LiteralRows,
+            tag: u32,
+            symbol: u32,
+            children: @[u32],
+            slot: u64,
+            steps: u64
+        ) -> u32
+            requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
+            terminates by LIT_HASH_CAP - steps
+            requires steps < LIT_HASH_CAP
+        {
+            let existing: u32 = rows.hash_slots[slot];
+            transition existing == 0u32 {
+                true -> insert_new(rows, tag, symbol, children, slot),
+                false -> probe_step_2(rows, tag, symbol, children, slot, steps, existing)
             }
 
-        machine probe_advance(rows: @mutable LiteralRows, tag: u32, symbol: u32, children: @[u32], slot: u64, steps: u64) -> u32
-        requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
-        terminates by LIT_HASH_CAP - steps
-            requires steps < LIT_HASH_CAP {
-                let existing: u32 = rows.hash_slots[slot];
-                transition existing == 0u32 {
-                    true -> insert_new(rows, tag, symbol, children, slot),
-                    false -> probe_step_2(rows, tag, symbol, children, slot, steps, existing)
+            machine probe_step_2(
+                rows: @mutable LiteralRows,
+                tag: u32,
+                symbol: u32,
+                children: @[u32],
+                slot: u64,
+                steps: u64,
+                existing: u32
+            ) -> u32
+                requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
+                terminates by LIT_HASH_CAP - steps
+                requires steps < LIT_HASH_CAP
+                requires existing > 0u32
+            {
+                let selected_branch: bool8 = term_matches(rows, existing, tag, symbol, children);
+                transition selected_branch {
+                    true -> existing,
+                    false -> probe_step_3(rows, tag, symbol, children, slot, steps, existing, selected_branch)
                 }
 
-                machine probe_step_2(rows: @mutable LiteralRows, tag: u32, symbol: u32, children: @[u32], slot: u64, steps: u64, existing: u32) -> u32
-        requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
-        terminates by LIT_HASH_CAP - steps
-            requires steps < LIT_HASH_CAP
-                    requires existing > 0u32 {
-                        let selected_branch: bool8 = term_matches(rows, existing, tag, symbol, children);
-                        transition selected_branch {
-                            true -> existing,
-                            false -> probe_step_3(rows, tag, symbol, children, slot, steps, existing, selected_branch)
-                        }
-
-                        machine probe_step_3(rows: @mutable LiteralRows, tag: u32, symbol: u32, children: @[u32], slot: u64, steps: u64, existing: u32, selected_branch: bool8) -> u32
-        requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
-        terminates by LIT_HASH_CAP - steps
-            requires steps < LIT_HASH_CAP
+                machine probe_step_3(
+                    rows: @mutable LiteralRows,
+                    tag: u32,
+                    symbol: u32,
+                    children: @[u32],
+                    slot: u64,
+                    steps: u64,
+                    existing: u32,
+                    selected_branch: bool8
+                ) -> u32
+                    requires slot < LIT_HASH_CAP && steps <= LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
+                    terminates by LIT_HASH_CAP - steps
+                    requires steps < LIT_HASH_CAP
                     requires existing > 0u32
-                            requires !(selected_branch) {
-                                let next_slot: u64 = (slot + 1) & (LIT_HASH_CAP - 1);
-                                probe(rows, tag, symbol, children, next_slot, steps + 1)
-                            }
-                    }
+                    requires !(selected_branch)
+                {
+                    let next_slot: u64 = (slot + 1) & (LIT_HASH_CAP - 1);
+                    probe(rows, tag, symbol, children, next_slot, steps + 1)
+                }
             }
+        }
     }
 
     machine insert_new(
@@ -232,7 +286,8 @@ public machine intern_term(
         children: @[u32],
         slot: u64
     ) -> u32
-        requires slot < LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS {
+        requires slot < LIT_HASH_CAP && children.length <= 1024 && rows.term_count < LIT_MAX_TERMS
+    {
         let word_len: u64 = 3 + children.length;
         let outcome: u32 = match rows.term_words_used <= LIT_MAX_TERM_WORDS - 3 && children.length <= LIT_MAX_TERM_WORDS - (rows.term_words_used + 3) {
             false -> {
@@ -265,19 +320,26 @@ public machine intern_term(
         index: u64
     )
         requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
-        terminates by children.length - index {
+        terminates by children.length - index
+    {
         transition index < children.length {
             false -> {},
             true -> copy_children_advance(rows, base, children, index)
         }
 
-        machine copy_children_advance(rows: @mutable LiteralRows, base: u64, children: @[u32], index: u64)
-        requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
-        terminates by children.length - index
-            requires index < children.length {
-                rows.term_words[base + index] = children[index];
-                copy_children(rows, base, children, index + 1)
-            }
+        machine copy_children_advance(
+            rows: @mutable LiteralRows,
+            base: u64,
+            children: @[u32],
+            index: u64
+        )
+            requires base <= LIT_MAX_TERM_WORDS && children.length <= LIT_MAX_TERM_WORDS - base && index <= children.length
+            terminates by children.length - index
+            requires index < children.length
+        {
+            rows.term_words[base + index] = children[index];
+            copy_children(rows, base, children, index + 1)
+        }
     }
 }
 
@@ -367,19 +429,26 @@ public machine append_proof(
         index: u64
     )
         requires base <= LIT_MAX_PROOF_WORDS && fields.length <= LIT_MAX_PROOF_WORDS - base && index <= fields.length
-        terminates by fields.length - index {
+        terminates by fields.length - index
+    {
         transition index < fields.length {
             false -> {},
             true -> copy_fields_advance(rows, base, fields, index)
         }
 
-        machine copy_fields_advance(rows: @mutable LiteralRows, base: u64, fields: @[u32], index: u64)
-        requires base <= LIT_MAX_PROOF_WORDS && fields.length <= LIT_MAX_PROOF_WORDS - base && index <= fields.length
-        terminates by fields.length - index
-            requires index < fields.length {
-                rows.proof_words[base + index] = fields[index];
-                copy_fields(rows, base, fields, index + 1)
-            }
+        machine copy_fields_advance(
+            rows: @mutable LiteralRows,
+            base: u64,
+            fields: @[u32],
+            index: u64
+        )
+            requires base <= LIT_MAX_PROOF_WORDS && fields.length <= LIT_MAX_PROOF_WORDS - base && index <= fields.length
+            terminates by fields.length - index
+            requires index < fields.length
+        {
+            rows.proof_words[base + index] = fields[index];
+            copy_fields(rows, base, fields, index + 1)
+        }
     }
 }
 
@@ -421,18 +490,18 @@ public machine write_terms_into_proposition(
     left_root: u32,
     right_root: u32,
     buffer: @mutable [u8],
-    state: @mutable |wire_mod|::ByteBufferState
+    state: @mutable |wire|::ByteBufferState
 ) {
     match !rows.overflow && rows.term_count <= LIT_MAX_TERMS {
         false -> {
             state.overflow = true;
         },
         true -> {
-            |wire_mod|::push_proposition_header(buffer, state);
-            |wire_mod|::push_u32_le(buffer, state, rows.term_count as u32);
+            |wire|::push_proposition_header(buffer, state);
+            |wire|::push_u32_le(buffer, state, rows.term_count as u32);
             emit_terms(rows, 0, buffer, state);
-            |wire_mod|::push_u32_le(buffer, state, left_root);
-            |wire_mod|::push_u32_le(buffer, state, right_root);
+            |wire|::push_u32_le(buffer, state, left_root);
+            |wire|::push_u32_le(buffer, state, right_root);
         }
     };
 
@@ -440,50 +509,72 @@ public machine write_terms_into_proposition(
         rows: @LiteralRows,
         index: u64,
         buffer: @mutable [u8],
-        state: @mutable |wire_mod|::ByteBufferState
+        state: @mutable |wire|::ByteBufferState
     )
         requires index <= LIT_MAX_TERMS
-        terminates by LIT_MAX_TERMS - index {
+        terminates by LIT_MAX_TERMS - index
+    {
         transition !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS {
             false -> {},
             true -> emit_terms_advance(rows, index, buffer, state)
         }
 
-        machine emit_terms_advance(rows: @LiteralRows, index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
-        requires index <= LIT_MAX_TERMS
-        terminates by LIT_MAX_TERMS - index
-            requires !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS {
-                let offset: u64 = rows.term_offsets[index] as u64;
-                let word_len: u64 = rows.term_lengths[index] as u64;
-                transition offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset {
-                    false -> emit_terms_step_2(rows, index, state, word_len, offset),
-                    true -> emit_terms_step_3(rows, index, buffer, state, word_len, offset)
-                }
-
-                machine emit_terms_step_2(rows: @LiteralRows, index: u64, state: @mutable |wire_mod|::ByteBufferState, word_len: u64, offset: u64)
-        requires index <= LIT_MAX_TERMS
-        terminates by LIT_MAX_TERMS - index
+        machine emit_terms_advance(
+            rows: @LiteralRows,
+            index: u64,
+            buffer: @mutable [u8],
+            state: @mutable |wire|::ByteBufferState
+        )
+            requires index <= LIT_MAX_TERMS
+            terminates by LIT_MAX_TERMS - index
             requires !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS
-                    requires !(offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset) {
-                        state.overflow = true;
-                    }
-
-                machine emit_terms_step_3(rows: @LiteralRows, index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, word_len: u64, offset: u64)
-        requires index <= LIT_MAX_TERMS
-        terminates by LIT_MAX_TERMS - index
-            requires !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS
-                    requires offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset {
-                        |wire_mod|::push_record_slice(buffer, state, @rows.term_words[offset..(offset + word_len)]);
-                        emit_terms(rows, index + 1, buffer, state)
-                    }
+        {
+            let offset: u64 = rows.term_offsets[index] as u64;
+            let word_len: u64 = rows.term_lengths[index] as u64;
+            transition offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset {
+                false -> emit_terms_step_2(rows, index, state, word_len, offset),
+                true -> emit_terms_step_3(rows, index, buffer, state, word_len, offset)
             }
+
+            machine emit_terms_step_2(
+                rows: @LiteralRows,
+                index: u64,
+                state: @mutable |wire|::ByteBufferState,
+                word_len: u64,
+                offset: u64
+            )
+                requires index <= LIT_MAX_TERMS
+                terminates by LIT_MAX_TERMS - index
+                requires !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS
+                requires !(offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset)
+            {
+                state.overflow = true;
+            }
+
+            machine emit_terms_step_3(
+                rows: @LiteralRows,
+                index: u64,
+                buffer: @mutable [u8],
+                state: @mutable |wire|::ByteBufferState,
+                word_len: u64,
+                offset: u64
+            )
+                requires index <= LIT_MAX_TERMS
+                terminates by LIT_MAX_TERMS - index
+                requires !state.overflow && index < rows.term_count && index < LIT_MAX_TERMS
+                requires offset <= LIT_MAX_TERM_WORDS && word_len <= LIT_MAX_TERM_WORDS - offset
+            {
+                |wire|::push_record_slice(buffer, state, @rows.term_words[offset..(offset + word_len)]);
+                emit_terms(rows, index + 1, buffer, state)
+            }
+        }
     }
 }
 
 public machine write_plain_proofs_into_certificate(
     rows: @LiteralRows,
     buffer: @mutable [u8],
-    state: @mutable |wire_mod|::ByteBufferState
+    state: @mutable |wire|::ByteBufferState
 ) {
     let empty_words: [u32; 0] = [];
     mutable unused_start: u64 = 0;
@@ -496,7 +587,7 @@ public machine write_proofs_into_certificate(
     replace_index: u64,
     replacement_words: @[u32],
     buffer: @mutable [u8],
-    state: @mutable |wire_mod|::ByteBufferState,
+    state: @mutable |wire|::ByteBufferState,
     out_proof_start: @mutable u64,
     out_target_offset: @mutable u64
 ) {
@@ -505,9 +596,9 @@ public machine write_proofs_into_certificate(
             state.overflow = true;
         },
         true -> {
-            |wire_mod|::push_certificate_header(buffer, state);
-            |wire_mod|::push_u32_le(buffer, state, 0u32);
-            |wire_mod|::push_u32_le(buffer, state, rows.proof_count as u32);
+            |wire|::push_certificate_header(buffer, state);
+            |wire|::push_u32_le(buffer, state, 0u32);
+            |wire|::push_u32_le(buffer, state, rows.proof_count as u32);
             $out_proof_start = state.length;
             $out_target_offset = state.length;
             emit_proofs(rows, 0, replace_index, replacement_words, buffer, state, out_target_offset);
@@ -520,66 +611,113 @@ public machine write_proofs_into_certificate(
         replace_index: u64,
         replacement_words: @[u32],
         buffer: @mutable [u8],
-        state: @mutable |wire_mod|::ByteBufferState,
+        state: @mutable |wire|::ByteBufferState,
         out_target_offset: @mutable u64
     )
         requires index <= LIT_MAX_PROOFS
-        terminates by LIT_MAX_PROOFS - index {
+        terminates by LIT_MAX_PROOFS - index
+    {
         transition !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS {
             false -> {},
             true -> emit_proofs_advance(rows, index, replace_index, replacement_words, buffer, state, out_target_offset)
         }
 
-        machine emit_proofs_advance(rows: @LiteralRows, index: u64, replace_index: u64, replacement_words: @[u32], buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, out_target_offset: @mutable u64)
-        requires index <= LIT_MAX_PROOFS
-        terminates by LIT_MAX_PROOFS - index
-            requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS {
-                transition index == replace_index {
-                    true -> emit_proofs_step_2(rows, index, replace_index, replacement_words, buffer, state, out_target_offset),
-                    false -> emit_proofs_step_3(rows, index, replace_index, replacement_words, buffer, state, out_target_offset)
+        machine emit_proofs_advance(
+            rows: @LiteralRows,
+            index: u64,
+            replace_index: u64,
+            replacement_words: @[u32],
+            buffer: @mutable [u8],
+            state: @mutable |wire|::ByteBufferState,
+            out_target_offset: @mutable u64
+        )
+            requires index <= LIT_MAX_PROOFS
+            terminates by LIT_MAX_PROOFS - index
+            requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
+        {
+            transition index == replace_index {
+                true -> emit_proofs_step_2(rows, index, replace_index, replacement_words, buffer, state, out_target_offset),
+                false -> emit_proofs_step_3(rows, index, replace_index, replacement_words, buffer, state, out_target_offset)
+            }
+
+            machine emit_proofs_step_2(
+                rows: @LiteralRows,
+                index: u64,
+                replace_index: u64,
+                replacement_words: @[u32],
+                buffer: @mutable [u8],
+                state: @mutable |wire|::ByteBufferState,
+                out_target_offset: @mutable u64
+            )
+                requires index <= LIT_MAX_PROOFS
+                terminates by LIT_MAX_PROOFS - index
+                requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
+                requires index == replace_index
+            {
+                $out_target_offset = state.length;
+                |wire|::push_record_slice(buffer, state, replacement_words);
+                emit_proofs(rows, index + 1, replace_index, replacement_words, buffer, state, out_target_offset)
+            }
+
+            machine emit_proofs_step_3(
+                rows: @LiteralRows,
+                index: u64,
+                replace_index: u64,
+                replacement_words: @[u32],
+                buffer: @mutable [u8],
+                state: @mutable |wire|::ByteBufferState,
+                out_target_offset: @mutable u64
+            )
+                requires index <= LIT_MAX_PROOFS
+                terminates by LIT_MAX_PROOFS - index
+                requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
+                requires index != replace_index
+            {
+                let offset: u64 = rows.proof_offsets[index] as u64;
+                let word_len: u64 = rows.proof_lengths[index] as u64;
+                transition offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset {
+                    false -> emit_proofs_step_4(rows, index, replace_index, state, word_len, offset),
+                    true -> emit_proofs_step_5(rows, index, replace_index, replacement_words, buffer, state, out_target_offset, word_len, offset)
                 }
 
-                machine emit_proofs_step_2(rows: @LiteralRows, index: u64, replace_index: u64, replacement_words: @[u32], buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, out_target_offset: @mutable u64)
-        requires index <= LIT_MAX_PROOFS
-        terminates by LIT_MAX_PROOFS - index
-            requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
-                    requires index == replace_index {
-                        $out_target_offset = state.length;
-                        |wire_mod|::push_record_slice(buffer, state, replacement_words);
-                        emit_proofs(rows, index + 1, replace_index, replacement_words, buffer, state, out_target_offset)
-                    }
-
-                machine emit_proofs_step_3(rows: @LiteralRows, index: u64, replace_index: u64, replacement_words: @[u32], buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, out_target_offset: @mutable u64)
-        requires index <= LIT_MAX_PROOFS
-        terminates by LIT_MAX_PROOFS - index
-            requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
-                    requires index != replace_index {
-                        let offset: u64 = rows.proof_offsets[index] as u64;
-                        let word_len: u64 = rows.proof_lengths[index] as u64;
-                        transition offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset {
-                            false -> emit_proofs_step_4(rows, index, replace_index, state, word_len, offset),
-                            true -> emit_proofs_step_5(rows, index, replace_index, replacement_words, buffer, state, out_target_offset, word_len, offset)
-                        }
-
-                        machine emit_proofs_step_4(rows: @LiteralRows, index: u64, replace_index: u64, state: @mutable |wire_mod|::ByteBufferState, word_len: u64, offset: u64)
-        requires index <= LIT_MAX_PROOFS
-        terminates by LIT_MAX_PROOFS - index
-            requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
+                machine emit_proofs_step_4(
+                    rows: @LiteralRows,
+                    index: u64,
+                    replace_index: u64,
+                    state: @mutable |wire|::ByteBufferState,
+                    word_len: u64,
+                    offset: u64
+                )
+                    requires index <= LIT_MAX_PROOFS
+                    terminates by LIT_MAX_PROOFS - index
+                    requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
                     requires index != replace_index
-                            requires !(offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset) {
-                                state.overflow = true;
-                            }
+                    requires !(offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset)
+                {
+                    state.overflow = true;
+                }
 
-                        machine emit_proofs_step_5(rows: @LiteralRows, index: u64, replace_index: u64, replacement_words: @[u32], buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, out_target_offset: @mutable u64, word_len: u64, offset: u64)
-        requires index <= LIT_MAX_PROOFS
-        terminates by LIT_MAX_PROOFS - index
-            requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
+                machine emit_proofs_step_5(
+                    rows: @LiteralRows,
+                    index: u64,
+                    replace_index: u64,
+                    replacement_words: @[u32],
+                    buffer: @mutable [u8],
+                    state: @mutable |wire|::ByteBufferState,
+                    out_target_offset: @mutable u64,
+                    word_len: u64,
+                    offset: u64
+                )
+                    requires index <= LIT_MAX_PROOFS
+                    terminates by LIT_MAX_PROOFS - index
+                    requires !state.overflow && index < rows.proof_count && index < LIT_MAX_PROOFS
                     requires index != replace_index
-                            requires offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset {
-                                |wire_mod|::push_record_slice(buffer, state, @rows.proof_words[offset..(offset + word_len)]);
-                                emit_proofs(rows, index + 1, replace_index, replacement_words, buffer, state, out_target_offset)
-                            }
-                    }
+                    requires offset <= LIT_MAX_PROOF_WORDS && word_len <= LIT_MAX_PROOF_WORDS - offset
+                {
+                    |wire|::push_record_slice(buffer, state, @rows.proof_words[offset..(offset + word_len)]);
+                    emit_proofs(rows, index + 1, replace_index, replacement_words, buffer, state, out_target_offset)
+                }
             }
+        }
     }
 }

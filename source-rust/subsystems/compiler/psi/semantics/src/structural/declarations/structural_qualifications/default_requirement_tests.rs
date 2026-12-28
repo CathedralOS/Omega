@@ -934,7 +934,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
             storage: StructuralRecordStorage::Packed,
         },
     );
-    let held_decl = StructuralCaseDeclaration {
+    let held_declaration = StructuralCaseDeclaration {
         declaration_identity: TerminalIdentityIndex::ABSENT,
         id: held_case,
         identity: TerminalIdentityIndex(11),
@@ -948,7 +948,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
             storage: None,
         }],
     };
-    let empty_decl = StructuralCaseDeclaration {
+    let empty_declaration = StructuralCaseDeclaration {
         declaration_identity: TerminalIdentityIndex::ABSENT,
         id: empty_case,
         identity: TerminalIdentityIndex(12),
@@ -1034,7 +1034,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
 
     // Positive: `Empty` is the first (zero-initialized) case, so `Held`'s
     // content-bearing domain qualification is inactive during zero-init.
-    let positive_types = build_types(vec![empty_decl.clone(), held_decl.clone()]);
+    let positive_types = build_types(vec![empty_declaration.clone(), held_declaration.clone()]);
     let positive = DefaultRequirements::new(&positive_types, &domains, &machine).unwrap();
     assert!(
         positive.declared_operation(&zero_op).unwrap().is_empty(),
@@ -1043,7 +1043,7 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
 
     // Negative twin: putting `Held` first makes its content-bearing domain
     // active under zero-initialization, which must still be rejected.
-    let negative_types = build_types(vec![held_decl, empty_decl]);
+    let negative_types = build_types(vec![held_declaration, empty_declaration]);
     let negative = DefaultRequirements::new(&negative_types, &domains, &machine).unwrap();
     let error = negative.declared_operation(&zero_op).unwrap_err();
     assert_eq!(

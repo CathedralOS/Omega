@@ -20,7 +20,7 @@ impl Selector<'_> {
         right: &StructuralArgument,
         format: IeeeFloatFormat,
         lane_count: usize,
-        op: FloatBinaryOp,
+        operation: FloatBinaryOp,
     ) -> Result<(), String> {
         let lane_bytes: u8 = match format {
             IeeeFloatFormat::Binary32 => 4,
@@ -43,7 +43,7 @@ impl Selector<'_> {
         self.load_le_bytes_to(P4, lane_bytes, false)?;
         self.code.push(Instruction::Mov(SCRATCH, P2));
         self.load_le_bytes_to(P5, lane_bytes, false)?;
-        match op {
+        match operation {
             FloatBinaryOp::AddF32x4
             | FloatBinaryOp::AddF32x8
             | FloatBinaryOp::AddF32x16
@@ -81,7 +81,7 @@ impl Selector<'_> {
         }
         self.code.push(Instruction::Mov(SCRATCH, P3));
         self.store_le_bytes(P6, lane_bytes)?;
-        let step_reg = if lane_bytes == 8 {
+        let step_register = if lane_bytes == 8 {
             STRIDE
         } else {
             self.code
@@ -89,9 +89,9 @@ impl Selector<'_> {
             SCRATCH
         };
         self.code.extend([
-            Instruction::Add(P1, step_reg),
-            Instruction::Add(P2, step_reg),
-            Instruction::Add(P3, step_reg),
+            Instruction::Add(P1, step_register),
+            Instruction::Add(P2, step_register),
+            Instruction::Add(P3, step_register),
             Instruction::Imm(RIGHT_SCRATCH, 1),
             Instruction::Sub(P0, RIGHT_SCRATCH),
             Instruction::Jump(loop_head),
@@ -295,7 +295,7 @@ impl Selector<'_> {
                 }
                 self.code.push(Instruction::Mov(SCRATCH, P6));
                 self.store_le_bytes(P8, lane_bytes)?;
-                let step_reg = if lane_bytes == 8 {
+                let step_register = if lane_bytes == 8 {
                     STRIDE
                 } else {
                     self.code
@@ -303,10 +303,10 @@ impl Selector<'_> {
                     SCRATCH
                 };
                 self.code.extend([
-                    Instruction::Add(P1, step_reg),
-                    Instruction::Add(P2, step_reg),
-                    Instruction::Add(P3, step_reg),
-                    Instruction::Add(P6, step_reg),
+                    Instruction::Add(P1, step_register),
+                    Instruction::Add(P2, step_register),
+                    Instruction::Add(P3, step_register),
+                    Instruction::Add(P6, step_register),
                     Instruction::Imm(RIGHT_SCRATCH, 1),
                     Instruction::Sub(P0, RIGHT_SCRATCH),
                     Instruction::Jump(loop_head),
@@ -603,11 +603,11 @@ impl Selector<'_> {
                 }
                 self.local_address(result_place)?;
                 self.code.push(Instruction::Mov(P2, SCRATCH));
-                for out_idx in 0..4 {
-                    let src_lane = usize::from((control >> (out_idx * 2)) & 3);
+                for out_index in 0..4 {
+                    let src_lane = usize::from((control >> (out_index * 2)) & 3);
                     self.code.extend([
                         Instruction::Mov(SCRATCH, P2),
-                        Instruction::Imm(RIGHT_SCRATCH, (out_idx * 4) as u64),
+                        Instruction::Imm(RIGHT_SCRATCH, (out_index * 4) as u64),
                         Instruction::Add(SCRATCH, RIGHT_SCRATCH),
                     ]);
                     self.store_le_bytes(lane_regs[src_lane], 4)?;

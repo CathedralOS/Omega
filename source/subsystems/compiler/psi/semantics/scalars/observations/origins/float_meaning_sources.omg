@@ -105,24 +105,24 @@ public machine sources_equal(
 }
 
 machine params_equal_loop(
-    machine_params: @[ValueParamDecl],
-    block_params: @[ValueParamDecl],
+    machine_parameters: @[ValueParamDecl],
+    block_parameters: @[ValueParamDecl],
     start: u64,
     index: u64
 ) -> bool8
-    requires index <= machine_params.length
-    requires start <= block_params.length
-    requires machine_params.length <= block_params.length - start
-    terminates by machine_params.length - index
+    requires index <= machine_parameters.length
+    requires start <= block_parameters.length
+    requires machine_parameters.length <= block_parameters.length - start
+    terminates by machine_parameters.length - index
 {
-    let outcome: bool8 = match (index == machine_params.length) {
+    let outcome: bool8 = match (index == machine_parameters.length) {
         true -> true,
         false -> {
-            let left: ValueParamDecl = machine_params[index];
-            let right: ValueParamDecl = block_params[start + index];
+            let left: ValueParamDecl = machine_parameters[index];
+            let right: ValueParamDecl = block_parameters[start + index];
             match (left.value_id == right.value_id && left.float_format == right.float_format) {
                 false -> false,
-                true -> params_equal_loop(machine_params, block_params, start, index + 1u64)
+                true -> params_equal_loop(machine_parameters, block_parameters, start, index + 1u64)
             }
         }
     };
@@ -132,15 +132,15 @@ machine params_equal_loop(
 machine is_entry_header(
     entry_block_id: u64,
     block: BlockHeaderDecl,
-    machine_params: @[ValueParamDecl],
-    block_params: @[ValueParamDecl]
+    machine_parameters: @[ValueParamDecl],
+    block_parameters: @[ValueParamDecl]
 ) -> bool8 {
-    let outcome: bool8 = match (block.block_id != entry_block_id || block.param_len != machine_params.length) {
+    let outcome: bool8 = match (block.block_id != entry_block_id || block.param_len != machine_parameters.length) {
         true -> false,
         false -> {
-            match (block.param_start <= block_params.length && block.param_len <= block_params.length - block.param_start) {
+            match (block.param_start <= block_parameters.length && block.param_len <= block_parameters.length - block.param_start) {
                 false -> false,
-                true -> params_equal_loop(machine_params, block_params, block.param_start, 0u64)
+                true -> params_equal_loop(machine_parameters, block_parameters, block.param_start, 0u64)
             }
         }
     };
@@ -149,27 +149,27 @@ machine is_entry_header(
 
 machine collect_machine_params(
     owner_id: u64,
-    params: @[ValueParamDecl],
+    parameters: @[ValueParamDecl],
     index: u64,
-    out: @mutable [FloatSourceEntry],
+    output: @mutable [FloatSourceEntry],
     count: u64
 ) -> BuildSourcesResult
-    requires index <= params.length
-    requires count <= out.length
-    ensures result.count <= out.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    requires count <= output.length
+    ensures result.count <= output.length
+    terminates by parameters.length - index
 {
-    let outcome: BuildSourcesResult = match (index == params.length) {
+    let outcome: BuildSourcesResult = match (index == parameters.length) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
-            let parameter: ValueParamDecl = params[index];
+            let parameter: ValueParamDecl = parameters[index];
             match (parameter.float_format == FORMAT_NON_FLOAT) {
-                true -> collect_machine_params(owner_id, params, index + 1u64, out, count),
+                true -> collect_machine_params(owner_id, parameters, index + 1u64, output, count),
                 false -> {
-                    match (count == out.length) {
+                    match (count == output.length) {
                         true -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
                         false -> {
-                            out[count] = FloatSourceEntry {
+                            output[count] = FloatSourceEntry {
                                 value_id: parameter.value_id,
                                 kind: SOURCE_MACHINE_PARAM,
                                 owner_id: owner_id,
@@ -178,7 +178,7 @@ machine collect_machine_params(
                                 format: parameter.float_format,
                                 literal_bits: 0u64
                             };
-                            collect_machine_params(owner_id, params, index + 1u64, out, count + 1u64)
+                            collect_machine_params(owner_id, parameters, index + 1u64, output, count + 1u64)
                         }
                     }
                 }
@@ -191,29 +191,29 @@ machine collect_machine_params(
 machine collect_block_params(
     owner_id: u64,
     block_id: u64,
-    params: @[ValueParamDecl],
+    parameters: @[ValueParamDecl],
     index: u64,
     end: u64,
-    out: @mutable [FloatSourceEntry],
+    output: @mutable [FloatSourceEntry],
     count: u64
 ) -> BuildSourcesResult
     requires index <= end
-    requires end <= params.length
-    requires count <= out.length
-    ensures result.count <= out.length
+    requires end <= parameters.length
+    requires count <= output.length
+    ensures result.count <= output.length
     terminates by end - index
 {
     let outcome: BuildSourcesResult = match (index == end) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
-            let parameter: ValueParamDecl = params[index];
+            let parameter: ValueParamDecl = parameters[index];
             match (parameter.float_format == FORMAT_NON_FLOAT) {
-                true -> collect_block_params(owner_id, block_id, params, index + 1u64, end, out, count),
+                true -> collect_block_params(owner_id, block_id, parameters, index + 1u64, end, output, count),
                 false -> {
-                    match (count == out.length) {
+                    match (count == output.length) {
                         true -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
                         false -> {
-                            out[count] = FloatSourceEntry {
+                            output[count] = FloatSourceEntry {
                                 value_id: parameter.value_id,
                                 kind: SOURCE_BLOCK_PARAM,
                                 owner_id: owner_id,
@@ -222,7 +222,7 @@ machine collect_block_params(
                                 format: parameter.float_format,
                                 literal_bits: 0u64
                             };
-                            collect_block_params(owner_id, block_id, params, index + 1u64, end, out, count + 1u64)
+                            collect_block_params(owner_id, block_id, parameters, index + 1u64, end, output, count + 1u64)
                         }
                     }
                 }
@@ -243,24 +243,24 @@ machine op_source_kind(
 
 machine collect_block_ops(
     owner_id: u64,
-    ops: @[OperationDecl],
+    operations: @[OperationDecl],
     index: u64,
     end: u64,
-    out: @mutable [FloatSourceEntry],
+    output: @mutable [FloatSourceEntry],
     count: u64
 ) -> BuildSourcesResult
     requires index <= end
-    requires end <= ops.length
-    requires count <= out.length
-    ensures result.count <= out.length
+    requires end <= operations.length
+    requires count <= output.length
+    ensures result.count <= output.length
     terminates by end - index
 {
     let outcome: BuildSourcesResult = match (index == end) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
-            let operation: OperationDecl = ops[index];
+            let operation: OperationDecl = operations[index];
             match (!operation.has_scalar_result || operation.float_format == FORMAT_NON_FLOAT) {
-                true -> collect_block_ops(owner_id, ops, index + 1u64, end, out, count),
+                true -> collect_block_ops(owner_id, operations, index + 1u64, end, output, count),
                 false -> {
                     match (operation.custody == CUSTODY_MISSING_ROW) {
                         true -> BuildSourcesResult {
@@ -269,10 +269,10 @@ machine collect_block_ops(
                                 sorted_fast_path: false
                             },
                         false -> {
-                            match (count == out.length) {
+                            match (count == output.length) {
                                 true -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
                                 false -> {
-                                    out[count] = FloatSourceEntry {
+                                    output[count] = FloatSourceEntry {
                                         value_id: operation.result_id,
                                         kind: op_source_kind(operation.custody),
                                         owner_id: owner_id,
@@ -281,7 +281,7 @@ machine collect_block_ops(
                                         format: operation.float_format,
                                         literal_bits: 0u64
                                     };
-                                    collect_block_ops(owner_id, ops, index + 1u64, end, out, count + 1u64)
+                                    collect_block_ops(owner_id, operations, index + 1u64, end, output, count + 1u64)
                                 }
                             }
                         }
@@ -295,21 +295,21 @@ machine collect_block_ops(
 
 machine collect_block_params_if_needed(
     owner_id: u64,
-    entry_hdr: bool8,
+    entry_header: bool8,
     block: BlockHeaderDecl,
-    block_params: @[ValueParamDecl],
-    out: @mutable [FloatSourceEntry],
+    block_parameters: @[ValueParamDecl],
+    output: @mutable [FloatSourceEntry],
     count: u64
 ) -> BuildSourcesResult
-    requires count <= out.length
-    ensures result.count <= out.length
+    requires count <= output.length
+    ensures result.count <= output.length
 {
-    let outcome: BuildSourcesResult = match (entry_hdr) {
+    let outcome: BuildSourcesResult = match (entry_header) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
-            match (block.param_start <= block_params.length && block.param_len <= block_params.length - block.param_start) {
+            match (block.param_start <= block_parameters.length && block.param_len <= block_parameters.length - block.param_start) {
                 false -> BuildSourcesResult { error: ERR_CAPACITY, count: count, sorted_fast_path: false },
-                true -> collect_block_params(owner_id, block.block_id, block_params, block.param_start, block.param_start + block.param_len, out, count)
+                true -> collect_block_params(owner_id, block.block_id, block_parameters, block.param_start, block.param_start + block.param_len, output, count)
             }
         }
     };
@@ -319,18 +319,18 @@ machine collect_block_params_if_needed(
 machine collect_blocks_loop(
     owner_id: u64,
     entry_block_id: u64,
-    machine_params: @[ValueParamDecl],
+    machine_parameters: @[ValueParamDecl],
     blocks: @[BlockHeaderDecl],
-    block_params: @[ValueParamDecl],
-    ops: @[OperationDecl],
+    block_parameters: @[ValueParamDecl],
+    operations: @[OperationDecl],
     index: u64,
-    out: @mutable [FloatSourceEntry],
+    output: @mutable [FloatSourceEntry],
     count: u64
 ) -> BuildSourcesResult
     requires index <=
     blocks.length
-    requires count <= out.length
-    ensures result.count <= out.length
+    requires count <= output.length
+    ensures result.count <= output.length
     terminates by
     blocks.length - index
 {
@@ -338,30 +338,40 @@ machine collect_blocks_loop(
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
             let block: BlockHeaderDecl = blocks[index];
-            let entry_hdr: bool8 = is_entry_header(entry_block_id, block, machine_params, block_params);
-            let after_params: BuildSourcesResult = collect_block_params_if_needed(owner_id, entry_hdr, block, block_params, out, count);
-            match (after_params.error != ERR_OK) {
-                true -> after_params,
+            let entry_header: bool8 = is_entry_header(entry_block_id, block, machine_parameters, block_parameters);
+            let after_parameters: BuildSourcesResult = collect_block_params_if_needed(owner_id, entry_header, block, block_parameters, output, count);
+            match (after_parameters.error != ERR_OK) {
+                true -> after_parameters,
                 false -> {
-                    match (block.op_start <= ops.length && block.op_len <= ops.length - block.op_start) {
+                    match (block.op_start <= operations.length && block.op_len <= operations.length - block.op_start) {
                         false -> BuildSourcesResult {
                                 error: ERR_CAPACITY,
-                                count: after_params.count,
+                                count: after_parameters.count,
                                 sorted_fast_path: false
                             },
                         true -> {
                             let after_ops: BuildSourcesResult = collect_block_ops(
                                 owner_id,
-                                ops,
+                                operations,
                                 block.op_start,
                                 block.op_start + block.op_len,
-                                out,
-                                after_params.count
+                                output,
+                                after_parameters.count
                             );
                             match (after_ops.error != ERR_OK) {
                                 true -> after_ops,
                                 false ->
-                                    collect_blocks_loop(owner_id, entry_block_id, machine_params, blocks, block_params, ops, index + 1u64, out, after_ops.count)
+                                    collect_blocks_loop(
+                                        owner_id,
+                                        entry_block_id,
+                                        machine_parameters,
+                                        blocks,
+                                        block_parameters,
+                                        operations,
+                                        index + 1u64,
+                                        output,
+                                        after_ops.count
+                                    )
                             }
                         }
                     }
@@ -395,20 +405,20 @@ machine is_strictly_sorted_loop(
 
 machine sift_down_float_sources(
     entries: @mutable [FloatSourceEntry],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= entries.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_length - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (remaining_after_left - 1u64);
                     match entries[right_child].value_id > entries[left_child].value_id {
                         true -> right_child,
                         false -> left_child
@@ -416,12 +426,12 @@ machine sift_down_float_sources(
                 },
                 false -> left_child
             };
-            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && entries[largest_child].value_id > entries[root_index].value_id {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && entries[largest_child].value_id > entries[root_index].value_id {
                 true -> {
                     let temporary: FloatSourceEntry = entries[root_index];
                     entries[root_index] = entries[largest_child];
                     entries[largest_child] = temporary;
-                    sift_down_float_sources(entries, heap_len, largest_child)
+                    sift_down_float_sources(entries, heap_length, largest_child)
                 },
                 false -> {}
             }
@@ -450,14 +460,14 @@ machine build_float_sources_heap(
 
 machine extract_float_sources_heap(
     entries: @mutable [FloatSourceEntry],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= entries.length
-    terminates by heap_len
+    requires heap_length <= entries.length
+    terminates by heap_length
 {
-    match (heap_len > 1u64) {
+    match (heap_length > 1u64) {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_entry: FloatSourceEntry = entries[0u64];
             entries[0u64] = entries[last_index];
             entries[last_index] = top_entry;
@@ -505,20 +515,20 @@ machine has_duplicate_loop(
 }
 
 machine finalize_sorted_sources(
-    out: @mutable [FloatSourceEntry],
+    output: @mutable [FloatSourceEntry],
     count: u64
 ) -> BuildSourcesResult
-    requires count <= out.length
-    ensures result.count <= out.length
+    requires count <= output.length
+    ensures result.count <= output.length
 {
     let outcome: BuildSourcesResult = match (count <= 1u64) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
         false -> {
-            match (is_strictly_sorted_loop(out, count, 0u64)) {
+            match (is_strictly_sorted_loop(output, count, 0u64)) {
                 true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
                 false -> {
-                    sort_float_sources_heapsort(out, count);
-                    match (has_duplicate_loop(out, count, 0u64)) {
+                    sort_float_sources_heapsort(output, count);
+                    match (has_duplicate_loop(output, count, 0u64)) {
                         true -> BuildSourcesResult {
                                 error: ERR_DUPLICATE_PRODUCER,
                                 count: count,
@@ -536,32 +546,32 @@ machine finalize_sorted_sources(
 public machine build_float_sources(
     owner_id: u64,
     entry_block_id: u64,
-    machine_params: @[ValueParamDecl],
+    machine_parameters: @[ValueParamDecl],
     blocks: @[BlockHeaderDecl],
-    block_params: @[ValueParamDecl],
-    ops: @[OperationDecl],
-    out: @mutable [FloatSourceEntry]
+    block_parameters: @[ValueParamDecl],
+    operations: @[OperationDecl],
+    output: @mutable [FloatSourceEntry]
 ) -> BuildSourcesResult
-    ensures result.count <= out.length
+    ensures result.count <= output.length
 {
-    let after_machine: BuildSourcesResult = collect_machine_params(owner_id, machine_params, 0u64, out, 0u64);
+    let after_machine: BuildSourcesResult = collect_machine_params(owner_id, machine_parameters, 0u64, output, 0u64);
     let outcome: BuildSourcesResult = match (after_machine.error != ERR_OK) {
         true -> after_machine,
         false -> {
             let after_blocks: BuildSourcesResult = collect_blocks_loop(
                 owner_id,
                 entry_block_id,
-                machine_params,
+                machine_parameters,
                 blocks,
-                block_params,
-                ops,
+                block_parameters,
+                operations,
                 0u64,
-                out,
+                output,
                 after_machine.count
             );
             match (after_blocks.error != ERR_OK) {
                 true -> after_blocks,
-                false -> finalize_sorted_sources(out, after_blocks.count)
+                false -> finalize_sorted_sources(output, after_blocks.count)
             }
         }
     };

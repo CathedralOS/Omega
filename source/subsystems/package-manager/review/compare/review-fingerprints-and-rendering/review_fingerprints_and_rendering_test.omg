@@ -1,6 +1,6 @@
-use comparison_fingerprints.omg as fp;
+use comparison_fingerprints.omg;
 use review_rendering.omg as rend;
-use review_fingerprints_and_rendering.omg as ep;
+use review_fingerprints_and_rendering.omg;
 
 public trait ReviewFingerprintsAndRenderingTests {
     machine run()
@@ -21,8 +21,8 @@ machine assert_true(
 }
 
 machine empty_row(
-) -> |fp|::AcceptanceRowInput {
-    |fp|::AcceptanceRowInput {
+) -> |comparison_fingerprints|::AcceptanceRowInput {
+    |comparison_fingerprints|::AcceptanceRowInput {
         kind_tag: 1u64,
         key_digest: 11u64,
         bytes_digest: 22u64,
@@ -35,8 +35,8 @@ machine empty_row(
 }
 
 machine empty_ctx(
-) -> |fp|::CheckedContextInput {
-    |fp|::CheckedContextInput {
+) -> |comparison_fingerprints|::CheckedContextInput {
+    |comparison_fingerprints|::CheckedContextInput {
         present: true,
         is_build: false,
         target_id: 901u64,
@@ -82,11 +82,11 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap
 {
-    mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    let first_value: |fp|::AcceptanceRowInput = empty_row();
-    let rows1: [|fp|::AcceptanceRowInput; 1] = [first_value];
-    let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
+    mutable context_no_timings: |comparison_fingerprints|::HashState = |comparison_fingerprints|::comparison_context(true, 100u64, 200u64);
+    mutable context_with_timings: |comparison_fingerprints|::HashState = |comparison_fingerprints|::comparison_context(true, 100u64, 200u64);
+    let acceptance_row_input: |comparison_fingerprints|::AcceptanceRowInput = empty_row();
+    let rows1: [|comparison_fingerprints|::AcceptanceRowInput; 1] = [acceptance_row_input];
+    let cand: |comparison_fingerprints|::CandidateReviewInput = |comparison_fingerprints|::CandidateReviewInput {
         present: true,
         checked: empty_ctx(),
         source_commitment: 401u64,
@@ -96,8 +96,8 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         observation_seed: 701u64
     };
 
-    let m0: |fp|::PackageContextMetrics = |fp|::package_context_slice(
-        @mutable ctx_no_timings,
+    let package_context_metrics: |comparison_fingerprints|::PackageContextMetrics = |comparison_fingerprints|::package_context_slice(
+        @mutable context_no_timings,
         801u64,
         empty_ctx(),
         @rows1[..],
@@ -107,8 +107,8 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         1u64,
         false
     );
-    let m1: |fp|::PackageContextMetrics = |fp|::package_context_slice(
-        @mutable ctx_with_timings,
+    let package_context_metrics_2: |comparison_fingerprints|::PackageContextMetrics = |comparison_fingerprints|::package_context_slice(
+        @mutable context_with_timings,
         801u64,
         empty_ctx(),
         @rows1[..],
@@ -118,41 +118,41 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
         1u64,
         true
     );
-    assert_true(m0.digest == m1.digest);
-    assert_true(m0.policy_computes == 1u64);
-    assert_true(m1.policy_computes == 1u64);
-    assert_true(m0.observation_computes == 1u64);
-    assert_true(m1.observation_computes == 1u64);
-    assert_true(!m0.timing_logged);
-    assert_true(m1.timing_logged);
+    assert_true(package_context_metrics.digest == package_context_metrics_2.digest);
+    assert_true(package_context_metrics.policy_computes == 1u64);
+    assert_true(package_context_metrics_2.policy_computes == 1u64);
+    assert_true(package_context_metrics.observation_computes == 1u64);
+    assert_true(package_context_metrics_2.observation_computes == 1u64);
+    assert_true(!package_context_metrics.timing_logged);
+    assert_true(package_context_metrics_2.timing_logged);
 
-    let d0: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+    let row_delta_input: |comparison_fingerprints|::RowDeltaInput = |comparison_fingerprints|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
         candidate_ctx: empty_ctx(),
-        change_kind: |fp|::CHANGE_ADDED,
+        change_kind: |comparison_fingerprints|::CHANGE_ADDED,
         requires_decision: true,
         audit_recommended: false,
         has_baseline: false,
-        baseline_row: first_value,
+        baseline_row: acceptance_row_input,
         has_candidate: true,
-        candidate_row: first_value
+        candidate_row: acceptance_row_input
     };
-    let d1: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+    let row_delta_input_2: |comparison_fingerprints|::RowDeltaInput = |comparison_fingerprints|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
         candidate_ctx: empty_ctx(),
-        change_kind: |fp|::CHANGE_REMOVED,
+        change_kind: |comparison_fingerprints|::CHANGE_REMOVED,
         requires_decision: false,
         audit_recommended: true,
         has_baseline: true,
-        baseline_row: first_value,
+        baseline_row: acceptance_row_input,
         has_candidate: false,
-        candidate_row: first_value
+        candidate_row: acceptance_row_input
     };
-    let deltas: [|fp|::RowDeltaInput; 2] = [d0, d1];
+    let deltas: [|comparison_fingerprints|::RowDeltaInput; 2] = [row_delta_input, row_delta_input_2];
     mutable row_fps: [u64; 2];
 
-    let empty_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
-        m0.digest,
+    let empty_fin: |comparison_fingerprints|::FinishPackageSummary = |comparison_fingerprints|::finish_package_with_scratch(
+        package_context_metrics.digest,
         801u64,
         false,
         0u64,
@@ -170,8 +170,8 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
     assert_true(empty_fin.prefix_hashes == 0u64);
     assert_true(empty_fin.row_count == 0u64);
 
-    let two_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
-        m0.digest,
+    let two_fin: |comparison_fingerprints|::FinishPackageSummary = |comparison_fingerprints|::finish_package_with_scratch(
+        package_context_metrics.digest,
         801u64,
         false,
         0u64,
@@ -196,27 +196,27 @@ public machine test_source_replacement_distinguishes_root_and_dependency()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap
 {
-    let root_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
-        kind: |fp|::SITE_ROOT,
+    let root_site: |comparison_fingerprints|::ReplacementSiteInput = |comparison_fingerprints|::ReplacementSiteInput {
+        kind: |comparison_fingerprints|::SITE_ROOT,
         requester_id: 0u64,
         is_build: false,
         alias_id: 0u64
     };
-    let dep_prod: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
-        kind: |fp|::SITE_DEPENDENCY,
+    let dep_prod: |comparison_fingerprints|::ReplacementSiteInput = |comparison_fingerprints|::ReplacementSiteInput {
+        kind: |comparison_fingerprints|::SITE_DEPENDENCY,
         requester_id: 42u64,
         is_build: false,
         alias_id: 7u64
     };
-    let dep_build: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
-        kind: |fp|::SITE_DEPENDENCY,
+    let dep_build: |comparison_fingerprints|::ReplacementSiteInput = |comparison_fingerprints|::ReplacementSiteInput {
+        kind: |comparison_fingerprints|::SITE_DEPENDENCY,
         requester_id: 42u64,
         is_build: true,
         alias_id: 7u64
     };
-    let fp_root: u64 = |fp|::source_replacement(1234u64, root_site, 10u64, 20u64);
-    let fp_prod: u64 = |fp|::source_replacement(1234u64, dep_prod, 10u64, 20u64);
-    let fp_build: u64 = |fp|::source_replacement(1234u64, dep_build, 10u64, 20u64);
+    let fp_root: u64 = |comparison_fingerprints|::source_replacement(1234u64, root_site, 10u64, 20u64);
+    let fp_prod: u64 = |comparison_fingerprints|::source_replacement(1234u64, dep_prod, 10u64, 20u64);
+    let fp_build: u64 = |comparison_fingerprints|::source_replacement(1234u64, dep_build, 10u64, 20u64);
     assert_true(fp_root != fp_prod);
     assert_true(fp_prod != fp_build);
     assert_true(fp_root != fp_build);
@@ -300,12 +300,12 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
     assert_true(cbuf.len == 48u64);
 
     // Oversized ShortToken (len > 8) sets overflow instead of silently truncating.
-    let oversized_tok: |rend|::ShortToken = |rend|::ShortToken {
+    let oversized_token: |rend|::ShortToken = |rend|::ShortToken {
         bytes: [97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8],
         len: 9u64
     };
     mutable obuf: |rend|::RenderBuf = |rend|::buf_new();
-    |rend|::push_token(@mutable obuf, oversized_tok);
+    |rend|::push_token(@mutable obuf, oversized_token);
     assert_true(obuf.overflow);
 }
 
@@ -314,14 +314,19 @@ public machine test_fingerprints_and_rendering_fail_closed()
     crashes? Trap
 {
     // 1. hash_row_set_slice and package_context_slice fail closed when row count > slice length (no silent clamping).
-    let first_value: |fp|::AcceptanceRowInput = empty_row();
-    let rows4: [|fp|::AcceptanceRowInput; 4] = [first_value, first_value, first_value, first_value];
-    mutable st_row: |fp|::HashState = |fp|::hash_new();
-    |fp|::hash_row_set_slice(@mutable st_row, @rows4[..], 5u64);
+    let acceptance_row_input: |comparison_fingerprints|::AcceptanceRowInput = empty_row();
+    let rows4: [|comparison_fingerprints|::AcceptanceRowInput; 4] = [
+        acceptance_row_input,
+        acceptance_row_input,
+        acceptance_row_input,
+        acceptance_row_input
+    ];
+    mutable st_row: |comparison_fingerprints|::HashState = |comparison_fingerprints|::hash_new();
+    |comparison_fingerprints|::hash_row_set_slice(@mutable st_row, @rows4[..], 5u64);
     assert_true(st_row.invalid);
 
-    mutable st_pkg: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
+    mutable st_package: |comparison_fingerprints|::HashState = |comparison_fingerprints|::comparison_context(true, 100u64, 200u64);
+    let cand: |comparison_fingerprints|::CandidateReviewInput = |comparison_fingerprints|::CandidateReviewInput {
         present: true,
         checked: empty_ctx(),
         source_commitment: 401u64,
@@ -330,8 +335,8 @@ public machine test_fingerprints_and_rendering_fail_closed()
         has_observation: false,
         observation_seed: 0u64
     };
-    let bad_pkg: |fp|::PackageContextMetrics = |fp|::package_context_slice(
-        @mutable st_pkg,
+    let bad_package: |comparison_fingerprints|::PackageContextMetrics = |comparison_fingerprints|::package_context_slice(
+        @mutable st_package,
         801u64,
         empty_ctx(),
         @rows4[..],
@@ -341,35 +346,35 @@ public machine test_fingerprints_and_rendering_fail_closed()
         1u64,
         false
     );
-    assert_true(!bad_pkg.ok && st_pkg.invalid);
+    assert_true(!bad_package.ok && st_package.invalid);
 
     // 2. finish_package_with_scratch rejects oversized row_len and unknown change_kind.
-    let valid_delta: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+    let valid_delta: |comparison_fingerprints|::RowDeltaInput = |comparison_fingerprints|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
         candidate_ctx: empty_ctx(),
-        change_kind: |fp|::CHANGE_ADDED,
+        change_kind: |comparison_fingerprints|::CHANGE_ADDED,
         requires_decision: true,
         audit_recommended: false,
         has_baseline: false,
-        baseline_row: first_value,
+        baseline_row: acceptance_row_input,
         has_candidate: true,
-        candidate_row: first_value
+        candidate_row: acceptance_row_input
     };
-    let invalid_delta: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+    let invalid_delta: |comparison_fingerprints|::RowDeltaInput = |comparison_fingerprints|::RowDeltaInput {
         baseline_ctx: empty_ctx(),
         candidate_ctx: empty_ctx(),
         change_kind: 99u64,
         requires_decision: true,
         audit_recommended: false,
         has_baseline: false,
-        baseline_row: first_value,
+        baseline_row: acceptance_row_input,
         has_candidate: true,
-        candidate_row: first_value
+        candidate_row: acceptance_row_input
     };
-    let valid_deltas: [|fp|::RowDeltaInput; 2] = [valid_delta, valid_delta];
-    let bad_kind_deltas: [|fp|::RowDeltaInput; 2] = [valid_delta, invalid_delta];
+    let valid_deltas: [|comparison_fingerprints|::RowDeltaInput; 2] = [valid_delta, valid_delta];
+    let bad_kind_deltas: [|comparison_fingerprints|::RowDeltaInput; 2] = [valid_delta, invalid_delta];
     mutable scratch_fps: [u64; 2];
-    let ok_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+    let ok_fin: |comparison_fingerprints|::FinishPackageSummary = |comparison_fingerprints|::finish_package_with_scratch(
         1u64,
         801u64,
         false,
@@ -386,7 +391,7 @@ public machine test_fingerprints_and_rendering_fail_closed()
         @mutable scratch_fps[..]
     );
     assert_true(ok_fin.ok && ok_fin.row_count == 1u64);
-    let oversized_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+    let oversized_fin: |comparison_fingerprints|::FinishPackageSummary = |comparison_fingerprints|::finish_package_with_scratch(
         1u64,
         801u64,
         false,
@@ -403,7 +408,7 @@ public machine test_fingerprints_and_rendering_fail_closed()
         @mutable scratch_fps[..]
     );
     assert_true(!oversized_fin.ok && oversized_fin.row_count == 0u64);
-    let bad_kind_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+    let bad_kind_fin: |comparison_fingerprints|::FinishPackageSummary = |comparison_fingerprints|::finish_package_with_scratch(
         1u64,
         801u64,
         false,
@@ -422,14 +427,19 @@ public machine test_fingerprints_and_rendering_fail_closed()
     assert_true(!bad_kind_fin.ok && bad_kind_fin.row_count == 0u64);
 
     // 3. source_replacement_checked rejects unknown site.kind instead of hashing as SITE_DEPENDENCY.
-    let bad_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
+    let bad_site: |comparison_fingerprints|::ReplacementSiteInput = |comparison_fingerprints|::ReplacementSiteInput {
         kind: 99u64,
         requester_id: 42u64,
         is_build: false,
         alias_id: 7u64
     };
-    let bad_site_res: |fp|::SourceReplacementResult = |fp|::source_replacement_checked(1234u64, bad_site, 10u64, 20u64);
-    assert_true(!bad_site_res.ok && bad_site_res.fingerprint == 0u64);
+    let bad_site_result: |comparison_fingerprints|::SourceReplacementResult = |comparison_fingerprints|::source_replacement_checked(
+        1234u64,
+        bad_site,
+        10u64,
+        20u64
+    );
+    assert_true(!bad_site_result.ok && bad_site_result.fingerprint == 0u64);
 
     // 4. review_rendering fails closed (overflow = true, len = 0) on unknown transport, git_fields,
     //    lineage.kind, and resolution.kind without forging "scp" / "local" / positional text.
@@ -472,14 +482,14 @@ public machine test_fingerprints_and_rendering_fail_closed()
     |rend|::render_package_key(@mutable lbuf, tok3(112u8, 107u8, 103u8), tok2(97u8, 98u8), [1u8, 2u8, 3u8, 4u8], bad_lineage, |rend|::GIT_FIELDS_POSITIONAL);
     assert_true(lbuf.overflow && lbuf.len == 0u64);
 
-    let bad_res: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
+    let invalid_resolution: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
         kind: 99u64,
         commit_digest: [0u8, 0u8, 0u8, 0u8],
         tree_digest: [0u8, 0u8, 0u8, 0u8],
         content_digest: [1u8, 2u8, 3u8, 4u8]
     };
     mutable resbuf: |rend|::RenderBuf = |rend|::buf_new();
-    |rend|::render_resolution(@mutable resbuf, tok3(114u8, 101u8, 115u8), bad_res);
+    |rend|::render_resolution(@mutable resbuf, tok3(114u8, 101u8, 115u8), invalid_resolution);
     assert_true(resbuf.overflow && resbuf.len == 0u64);
 }
 
@@ -487,19 +497,19 @@ public machine test_wired_review_fingerprints_and_rendering_entrypoints()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap
 {
-    let c1: u64 = |ep|::review_fingerprints_derive_commitment(1u64, 42u64);
-    let c2: u64 = |ep|::review_fingerprints_derive_commitment(2u64, 42u64);
-    assert_true(c1 == |ep|::review_fingerprints_derive_commitment(1u64, 42u64));
-    assert_true(c1 != c2);
+    let review_fingerprints_derive_commitment_result: u64 = |review_fingerprints_and_rendering|::review_fingerprints_derive_commitment(1u64, 42u64);
+    let review_fingerprints_derive_commitment_result_2: u64 = |review_fingerprints_and_rendering|::review_fingerprints_derive_commitment(2u64, 42u64);
+    assert_true(review_fingerprints_derive_commitment_result == |review_fingerprints_and_rendering|::review_fingerprints_derive_commitment(1u64, 42u64));
+    assert_true(review_fingerprints_derive_commitment_result != review_fingerprints_derive_commitment_result_2);
 
-    mutable buffer: |rend|::RenderBuf = |ep|::review_rendering_buf_new();
+    mutable buffer: |rend|::RenderBuf = |review_fingerprints_and_rendering|::review_rendering_buf_new();
     assert_true(buffer.len == 0u64 && !buffer.overflow);
-    |ep|::review_rendering_push_byte(@mutable buffer, 65u8);
+    |review_fingerprints_and_rendering|::review_rendering_push_byte(@mutable buffer, 65u8);
     assert_true(buffer.len == 1u64 && !buffer.overflow);
 }
 
 machine populate_acceptance_rows(
-    rows: @mutable [|fp|::AcceptanceRowInput],
+    rows: @mutable [|comparison_fingerprints|::AcceptanceRowInput],
     row_cursor: u64,
     row_count: u64
 )
@@ -509,7 +519,7 @@ machine populate_acceptance_rows(
     match (row_cursor < row_count) {
         false -> {},
         true -> {
-            rows[row_cursor] = |fp|::AcceptanceRowInput {
+            rows[row_cursor] = |comparison_fingerprints|::AcceptanceRowInput {
                 kind_tag: 1u64 + row_cursor,
                 key_digest: 100u64 + row_cursor * 7u64,
                 bytes_digest: 200u64 + row_cursor * 11u64,
@@ -525,7 +535,7 @@ machine populate_acceptance_rows(
 }
 
 machine populate_row_deltas_and_dirty_fps(
-    deltas: @mutable [|fp|::RowDeltaInput],
+    deltas: @mutable [|comparison_fingerprints|::RowDeltaInput],
     dirty_fps: @mutable [u64],
     row_cursor: u64,
     row_count: u64
@@ -536,7 +546,7 @@ machine populate_row_deltas_and_dirty_fps(
     match (row_cursor < row_count) {
         false -> {},
         true -> {
-            let base_row: |fp|::AcceptanceRowInput = |fp|::AcceptanceRowInput {
+            let base_row: |comparison_fingerprints|::AcceptanceRowInput = |comparison_fingerprints|::AcceptanceRowInput {
                 kind_tag: 1u64 + row_cursor,
                 key_digest: 1000u64 + row_cursor * 17u64,
                 bytes_digest: 2000u64 + row_cursor * 19u64,
@@ -546,7 +556,7 @@ machine populate_row_deltas_and_dirty_fps(
                 audit_present: false,
                 audit_change: false
             };
-            let cand_row: |fp|::AcceptanceRowInput = |fp|::AcceptanceRowInput {
+            let cand_row: |comparison_fingerprints|::AcceptanceRowInput = |comparison_fingerprints|::AcceptanceRowInput {
                 kind_tag: 2u64 + row_cursor,
                 key_digest: 4000u64 + row_cursor * 29u64,
                 bytes_digest: 5000u64 + row_cursor * 31u64,
@@ -556,10 +566,10 @@ machine populate_row_deltas_and_dirty_fps(
                 audit_present: true,
                 audit_change: true
             };
-            deltas[row_cursor] = |fp|::RowDeltaInput {
+            deltas[row_cursor] = |comparison_fingerprints|::RowDeltaInput {
                 baseline_ctx: empty_ctx(),
                 candidate_ctx: empty_ctx(),
-                change_kind: |fp|::CHANGE_CHANGED,
+                change_kind: |comparison_fingerprints|::CHANGE_CHANGED,
                 requires_decision: true,
                 audit_recommended: false,
                 has_baseline: true,
@@ -578,12 +588,12 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
     crashes? Trap
 {
     // 1. package_context_slice handles 12 rows (exceeding legacy 4-row fixed cap) deterministically.
-    mutable base_rows: [|fp|::AcceptanceRowInput; 12];
-    mutable cand_rows: [|fp|::AcceptanceRowInput; 12];
+    mutable base_rows: [|comparison_fingerprints|::AcceptanceRowInput; 12];
+    mutable cand_rows: [|comparison_fingerprints|::AcceptanceRowInput; 12];
     populate_acceptance_rows(@mutable base_rows[..], 0u64, 12u64);
     populate_acceptance_rows(@mutable cand_rows[..], 0u64, 12u64);
 
-    let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
+    let cand: |comparison_fingerprints|::CandidateReviewInput = |comparison_fingerprints|::CandidateReviewInput {
         present: true,
         checked: empty_ctx(),
         source_commitment: 401u64,
@@ -592,10 +602,10 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
         has_observation: true,
         observation_seed: 701u64
     };
-    mutable ctx_direct: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    mutable ctx_facade: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    let m_direct: |fp|::PackageContextMetrics = |fp|::package_context_slice(
-        @mutable ctx_direct,
+    mutable context_direct: |comparison_fingerprints|::HashState = |comparison_fingerprints|::comparison_context(true, 100u64, 200u64);
+    mutable context_facade: |comparison_fingerprints|::HashState = |comparison_fingerprints|::comparison_context(true, 100u64, 200u64);
+    let m_direct: |comparison_fingerprints|::PackageContextMetrics = |comparison_fingerprints|::package_context_slice(
+        @mutable context_direct,
         801u64,
         empty_ctx(),
         @base_rows[..],
@@ -605,8 +615,8 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
         12u64,
         false
     );
-    let m_facade: |fp|::PackageContextMetrics = |ep|::review_fingerprints_package_context_slice(
-        @mutable ctx_facade,
+    let m_facade: |comparison_fingerprints|::PackageContextMetrics = |review_fingerprints_and_rendering|::review_fingerprints_package_context_slice(
+        @mutable context_facade,
         801u64,
         empty_ctx(),
         @base_rows[..],
@@ -621,9 +631,9 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
     assert_true(m_direct.policy_computes == 1u64 && m_direct.observation_computes == 1u64);
 
     // Out-of-bounds row count fails closed and poisons HashState.
-    mutable ctx_bad: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
-    let m_bad: |fp|::PackageContextMetrics = |fp|::package_context_slice(
-        @mutable ctx_bad,
+    mutable context_bad: |comparison_fingerprints|::HashState = |comparison_fingerprints|::comparison_context(true, 100u64, 200u64);
+    let m_bad: |comparison_fingerprints|::PackageContextMetrics = |comparison_fingerprints|::package_context_slice(
+        @mutable context_bad,
         801u64,
         empty_ctx(),
         @base_rows[..],
@@ -633,14 +643,14 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
         12u64,
         false
     );
-    assert_true(!m_bad.ok && ctx_bad.invalid);
+    assert_true(!m_bad.ok && context_bad.invalid);
 
     // 2. finish_package_with_scratch handles 16 deltas (exceeding legacy 8-row fixed cap) with dirty output buffer.
-    mutable deltas: [|fp|::RowDeltaInput; 16];
+    mutable deltas: [|comparison_fingerprints|::RowDeltaInput; 16];
     mutable row_fps: [u64; 16];
     populate_row_deltas_and_dirty_fps(@mutable deltas[..], @mutable row_fps[..], 0u64, 16u64);
 
-    let fin: |fp|::FinishPackageSummary = |ep|::review_fingerprints_finish_package_with_scratch(
+    let fin: |comparison_fingerprints|::FinishPackageSummary = |review_fingerprints_and_rendering|::review_fingerprints_finish_package_with_scratch(
         m_direct.digest,
         801u64,
         false,
@@ -663,7 +673,7 @@ public machine test_unbounded_package_context_and_finish_package_with_scratch()
     assert_true(row_fps[0u64] != row_fps[15u64] && row_fps[8u64] != row_fps[15u64]);
 
     // Undersized output buffer fails closed and zeroes the caller-supplied output slice.
-    let short_fin: |fp|::FinishPackageSummary = |fp|::finish_package_with_scratch(
+    let short_fin: |comparison_fingerprints|::FinishPackageSummary = |comparison_fingerprints|::finish_package_with_scratch(
         m_direct.digest,
         801u64,
         false,
@@ -754,13 +764,13 @@ public machine test_rendering_debug_escaping_atomic_overflow_and_sticky_hash_inv
     assert_true(render_buf_bytes_eq(@qbuf, @exp_q[..], 0u64));
 
     // 2. Oversized token in push_quoted_token fails atomically without writing opening `"` and latches overflow.
-    let bad_tok: |rend|::ShortToken = |rend|::ShortToken {
+    let bad_token: |rend|::ShortToken = |rend|::ShortToken {
         bytes: [65u8, 66u8, 67u8, 68u8, 69u8, 70u8, 71u8, 72u8],
         len: 9u64
     };
     mutable atom_q: |rend|::RenderBuf = |rend|::buf_new();
     fill_render_buf_tail_sentinel(@mutable atom_q, 0u64, 165u8);
-    |rend|::push_quoted_token(@mutable atom_q, bad_tok);
+    |rend|::push_quoted_token(@mutable atom_q, bad_token);
     assert_true(atom_q.overflow && atom_q.len == 0u64);
     assert_true(render_buf_tail_is_sentinel(@atom_q, 0u64, 165u8));
     // Sticky overflow: subsequent push_byte / push_token must NOT mutate len or bytes!
@@ -799,41 +809,46 @@ public machine test_rendering_debug_escaping_atomic_overflow_and_sticky_hash_inv
     assert_true(!pk_exact.overflow && pk_exact.len == 160u64);
 
     // Oversized downstream token inside render_checked_context fails atomically without partial writes.
-    mutable ctx_atom: |rend|::RenderBuf = |rend|::buf_new();
-    fill_render_buf_tail_sentinel(@mutable ctx_atom, 0u64, 165u8);
-    |rend|::render_checked_context(@mutable ctx_atom, tok2(99u8, 120u8), false, tok2(116u8, 49u8), true, bad_tok);
-    assert_true(ctx_atom.overflow && ctx_atom.len == 0u64);
-    assert_true(render_buf_tail_is_sentinel(@ctx_atom, 0u64, 165u8));
+    mutable context_atom: |rend|::RenderBuf = |rend|::buf_new();
+    fill_render_buf_tail_sentinel(@mutable context_atom, 0u64, 165u8);
+    |rend|::render_checked_context(@mutable context_atom, tok2(99u8, 120u8), false, tok2(116u8, 49u8), true, bad_token);
+    assert_true(context_atom.overflow && context_atom.len == 0u64);
+    assert_true(render_buf_tail_is_sentinel(@context_atom, 0u64, 165u8));
 
     // 1-byte-short atomic failure vs exact-fit for render_resolution (GIT = prefix(2) + 52 = 54 bytes).
-    let git_res: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
+    let git_resolution: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
         kind: |rend|::RESOLUTION_GIT,
         commit_digest: [1u8, 2u8, 3u8, 4u8],
         tree_digest: [5u8, 6u8, 7u8, 8u8],
         content_digest: [9u8, 10u8, 11u8, 12u8]
     };
-    mutable res_short: |rend|::RenderBuf = |rend|::buf_new();
-    res_short.len = 107u64;
-    fill_render_buf_tail_sentinel(@mutable res_short, 107u64, 165u8);
-    |rend|::render_resolution(@mutable res_short, tok2(114u8, 115u8), git_res);
-    assert_true(res_short.overflow && res_short.len == 107u64);
-    assert_true(render_buf_tail_is_sentinel(@res_short, 107u64, 165u8));
+    mutable short_resolution_buffer: |rend|::RenderBuf = |rend|::buf_new();
+    short_resolution_buffer.len = 107u64;
+    fill_render_buf_tail_sentinel(@mutable short_resolution_buffer, 107u64, 165u8);
+    |rend|::render_resolution(@mutable short_resolution_buffer, tok2(114u8, 115u8), git_resolution);
+    assert_true(short_resolution_buffer.overflow && short_resolution_buffer.len == 107u64);
+    assert_true(render_buf_tail_is_sentinel(@short_resolution_buffer, 107u64, 165u8));
 
-    mutable res_exact: |rend|::RenderBuf = |rend|::buf_new();
-    res_exact.len = 106u64;
-    |rend|::render_resolution(@mutable res_exact, tok2(114u8, 115u8), git_res);
-    assert_true(!res_exact.overflow && res_exact.len == 160u64);
+    mutable exact_resolution_buffer: |rend|::RenderBuf = |rend|::buf_new();
+    exact_resolution_buffer.len = 106u64;
+    |rend|::render_resolution(@mutable exact_resolution_buffer, tok2(114u8, 115u8), git_resolution);
+    assert_true(!exact_resolution_buffer.overflow && exact_resolution_buffer.len == 160u64);
 
     // 4. comparison_fingerprints: poisoned HashState stays frozen across subsequent hash_u64 / hash_row_set_slice calls.
-    let first_value: |fp|::AcceptanceRowInput = empty_row();
-    let rows4: [|fp|::AcceptanceRowInput; 4] = [first_value, first_value, first_value, first_value];
-    mutable st: |fp|::HashState = |fp|::hash_new();
-    |fp|::hash_u64(@mutable st, 42u64);
-    |fp|::hash_row_set_slice(@mutable st, @rows4[..], 5u64);
-    assert_true(st.invalid);
-    let frozen_acc: u64 = st.acc;
-    let frozen_fields: u64 = st.fields;
-    |fp|::hash_u64(@mutable st, 999u64);
-    |fp|::hash_row_set_slice(@mutable st, @rows4[..], 2u64);
-    assert_true(st.invalid && st.acc == frozen_acc && st.fields == frozen_fields);
+    let acceptance_row_input: |comparison_fingerprints|::AcceptanceRowInput = empty_row();
+    let rows4: [|comparison_fingerprints|::AcceptanceRowInput; 4] = [
+        acceptance_row_input,
+        acceptance_row_input,
+        acceptance_row_input,
+        acceptance_row_input
+    ];
+    mutable hash_state: |comparison_fingerprints|::HashState = |comparison_fingerprints|::hash_new();
+    |comparison_fingerprints|::hash_u64(@mutable hash_state, 42u64);
+    |comparison_fingerprints|::hash_row_set_slice(@mutable hash_state, @rows4[..], 5u64);
+    assert_true(hash_state.invalid);
+    let frozen_accumulator: u64 = hash_state.acc;
+    let frozen_fields: u64 = hash_state.fields;
+    |comparison_fingerprints|::hash_u64(@mutable hash_state, 999u64);
+    |comparison_fingerprints|::hash_row_set_slice(@mutable hash_state, @rows4[..], 2u64);
+    assert_true(hash_state.invalid && hash_state.acc == frozen_accumulator && hash_state.fields == frozen_fields);
 }

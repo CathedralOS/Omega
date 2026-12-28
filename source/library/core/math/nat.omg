@@ -179,9 +179,9 @@ public machine add_zero_right(
     }
 
     machine succ_case(
-        prev: Nat
+        previous: Nat
     ) {
-        add_zero_right(prev);
+        add_zero_right(previous);
     }
 }
 
@@ -255,11 +255,11 @@ public machine add_comm(
     }
 
     machine comm_step(
-        prev: Nat,
+        previous: Nat,
         b: Nat
     ) {
-        _ = add_succ_law(b, prev);
-        add_comm(prev, b);
+        _ = add_succ_law(b, previous);
+        add_comm(previous, b);
     }
 }
 
@@ -283,11 +283,11 @@ public machine add_assoc(
     }
 
     machine aa_step(
-        prev: Nat,
+        previous: Nat,
         b: Nat,
         c: Nat
     ) {
-        add_assoc(prev, b, c);
+        add_assoc(previous, b, c);
     }
 }
 
@@ -321,13 +321,13 @@ machine mul_succ_right(
     }
 
     machine msr_step(
-        prev: Nat,
+        previous: Nat,
         b: Nat
     ) -> Nat {
-        add_comm(b, prev);
-        add_assoc(b, prev, mul(prev, b));
-        add_assoc(prev, b, mul(prev, b));
-        Nat::Succ { prev: mul_succ_right(prev, b) }
+        add_comm(b, previous);
+        add_assoc(b, previous, mul(previous, b));
+        add_assoc(previous, b, mul(previous, b));
+        Nat::Succ { prev: mul_succ_right(previous, b) }
     }
 }
 
@@ -367,11 +367,11 @@ machine mul_distributes(
     }
 
     machine md_step(
-        prev: Nat,
+        previous: Nat,
         b: Nat,
         c: Nat
     ) {
-        mul_distributes(prev, b, c);
+        mul_distributes(previous, b, c);
     }
 }
 
@@ -415,12 +415,12 @@ machine mul_assoc(
     }
 
     machine ma_step(
-        prev: Nat,
+        previous: Nat,
         b: Nat,
         c: Nat
     ) {
-        _ = mul_distributes_right(b, mul(prev, b), c);
-        mul_assoc(prev, b, c);
+        _ = mul_distributes_right(b, mul(previous, b), c);
+        mul_assoc(previous, b, c);
     }
 }
 
@@ -474,11 +474,11 @@ public machine mul_comm(
     }
 
     machine mc_step(
-        prev: Nat,
+        previous: Nat,
         b: Nat
     ) {
-        _ = mul_succ_right(b, prev);
-        mul_comm(prev, b);
+        _ = mul_succ_right(b, previous);
+        mul_comm(previous, b);
     }
 }
 
@@ -510,12 +510,12 @@ machine add_cancel(
     }
 
     machine ac_step(
-        prev: Nat,
+        previous: Nat,
         a: Nat,
         b: Nat
     ) -> Nat {
         transition {
-            _ -> (add_cancel(prev, a, b))
+            _ -> (add_cancel(previous, a, b))
         }
     }
 }
@@ -579,10 +579,10 @@ machine succ_sub_succ(
 
     machine sss_step(
         a: Nat,
-        prev: Nat
+        previous: Nat
     ) -> Nat {
         transition {
-            _ -> (succ_sub_succ(a, prev))
+            _ -> (succ_sub_succ(a, previous))
         }
     }
 }
@@ -602,10 +602,10 @@ machine sub_zero_left(
     }
 
     machine szl_step(
-        prev: Nat
+        previous: Nat
     ) -> Nat {
         transition {
-            _ -> (sub_zero_left(prev))
+            _ -> (sub_zero_left(previous))
         }
     }
 }
@@ -626,11 +626,11 @@ machine sub_self(
     }
 
     machine ss_step(
-        prev: Nat
+        previous: Nat
     ) -> Nat {
-        _ = succ_sub_succ(prev, prev);
+        _ = succ_sub_succ(previous, previous);
         transition {
-            _ -> (sub_self(prev))
+            _ -> (sub_self(previous))
         }
     }
 }
@@ -654,12 +654,12 @@ machine add_sub_cancel(
     }
 
     machine asc_step(
-        prev: Nat,
+        previous: Nat,
         a: Nat
     ) -> Nat {
-        _ = succ_sub_succ((add(prev, a)), prev);
+        _ = succ_sub_succ((add(previous, a)), previous);
         transition {
-            _ -> (add_sub_cancel(prev, a))
+            _ -> (add_sub_cancel(previous, a))
         }
     }
 }
@@ -688,9 +688,9 @@ machine le_of_succ_le(
 
     machine losl_step(
         r: Nat,
-        prev: Nat
+        previous: Nat
     ) -> Nat {
-        _ = succ_sub_succ(r, prev);
+        _ = succ_sub_succ(r, previous);
         transition {
             _ -> Nat::Zero
         }
@@ -713,10 +713,10 @@ machine pred_le_left(
     }
 
     machine pll_step(
-        prev: Nat,
+        previous: Nat,
         a: Nat
     ) -> Nat {
-        _ = le_of_succ_le(prev, a);
+        _ = le_of_succ_le(previous, a);
         transition {
             _ -> Nat::Zero
         }
@@ -1076,14 +1076,14 @@ machine divide_step(
     outcome
 
     machine divide_next(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat,
         c: Nat
     ) -> Division {
         transition c {
-            Nat::Zero -> (divide_step(prev, k, Nat::Succ { prev: q }, k)),
-            Nat::Succ { prev as rest } -> (divide_step(prev, k, q, rest))
+            Nat::Zero -> (divide_step(previous, k, Nat::Succ { prev: q }, k)),
+            Nat::Succ { prev as rest } -> (divide_step(previous, k, q, rest))
         }
     }
 }
@@ -1109,32 +1109,32 @@ machine divide_reconstructs(
     }
 
     machine dr_step(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat,
         c: Nat
     ) -> Nat {
         transition c {
-            Nat::Zero -> dr_reset(prev, k, q),
-            Nat::Succ { prev as rest } -> dr_count(prev, k, q, rest)
+            Nat::Zero -> dr_reset(previous, k, q),
+            Nat::Succ { prev as rest } -> dr_count(previous, k, q, rest)
         }
     }
 
     machine dr_reset(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat
     ) -> Nat {
         _ = sub_self(k);
         _ = add_zero_right(add(Nat::Succ { prev: k }, mul(q, Nat::Succ { prev: k })));
-        _ = add_succ_law(prev, add(k, mul(q, Nat::Succ { prev: k })));
+        _ = add_succ_law(previous, add(k, mul(q, Nat::Succ { prev: k })));
         transition {
-            _ -> (divide_reconstructs(prev, k, Nat::Succ { prev: q }, k))
+            _ -> (divide_reconstructs(previous, k, Nat::Succ { prev: q }, k))
         }
     }
 
     machine dr_count(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat,
         rest: Nat
@@ -1142,9 +1142,9 @@ machine divide_reconstructs(
         _ = le_of_succ_le(rest, k);
         _ = sub_succ_right(rest, k);
         _ = add_succ_law(mul(q, Nat::Succ { prev: k }), saturating_sub(k, Nat::Succ { prev: rest }));
-        _ = add_succ_law(prev, add(mul(q, Nat::Succ { prev: k }), saturating_sub(k, Nat::Succ { prev: rest })));
+        _ = add_succ_law(previous, add(mul(q, Nat::Succ { prev: k }), saturating_sub(k, Nat::Succ { prev: rest })));
         transition {
-            _ -> (divide_reconstructs(prev, k, q, rest))
+            _ -> (divide_reconstructs(previous, k, q, rest))
         }
     }
 }
@@ -1177,37 +1177,37 @@ machine divide_bounds(
     }
 
     machine db_step(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat,
         c: Nat
     ) -> Nat {
         transition c {
-            Nat::Zero -> db_reset(prev, k, q),
-            Nat::Succ { prev as rest } -> db_count(prev, k, q, rest)
+            Nat::Zero -> db_reset(previous, k, q),
+            Nat::Succ { prev as rest } -> db_count(previous, k, q, rest)
         }
     }
 
     machine db_reset(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat
     ) -> Nat {
         _ = sub_self(k);
         transition {
-            _ -> (divide_bounds(prev, k, Nat::Succ { prev: q }, k))
+            _ -> (divide_bounds(previous, k, Nat::Succ { prev: q }, k))
         }
     }
 
     machine db_count(
-        prev: Nat,
+        previous: Nat,
         k: Nat,
         q: Nat,
         rest: Nat
     ) -> Nat {
         _ = le_of_succ_le(rest, k);
         transition {
-            _ -> (divide_bounds(prev, k, q, rest))
+            _ -> (divide_bounds(previous, k, q, rest))
         }
     }
 }
@@ -1306,24 +1306,24 @@ machine le_trans(
     }
 
     machine lt_left(
-        prev: Nat,
+        previous: Nat,
         y: Nat,
         z: Nat
     ) -> Nat {
         transition y {
             Nat::Zero -> Nat::Zero,
-            Nat::Succ { prev as py } -> lt_middle(prev, py, z)
+            Nat::Succ { prev as py } -> lt_middle(previous, py, z)
         }
     }
 
     machine lt_middle(
-        prev: Nat,
+        previous: Nat,
         py: Nat,
         z: Nat
     ) -> Nat {
         transition z {
             Nat::Zero -> Nat::Zero,
-            Nat::Succ { prev as pz } -> lt_all(prev, py, pz)
+            Nat::Succ { prev as pz } -> lt_all(previous, py, pz)
         }
     }
 
@@ -1360,22 +1360,22 @@ machine gcd_within(
     }
 
     machine gcd_within_step(
-        prev: Nat,
+        previous: Nat,
         a: Nat,
         b: Nat
     ) -> Nat {
         transition b {
             Nat::Zero -> (a),
-            Nat::Succ { prev as pb } -> gcd_within_next(prev, a, pb)
+            Nat::Succ { prev as pb } -> gcd_within_next(previous, a, pb)
         }
     }
 
     machine gcd_within_next(
-        prev: Nat,
+        previous: Nat,
         a: Nat,
         pb: Nat
     ) -> Nat {
-        (gcd_within(prev, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder))
+        (gcd_within(previous, Nat::Succ { prev: pb }, divide_step(a, pb, Nat::Zero, pb).remainder))
     }
 }
 
@@ -1531,23 +1531,23 @@ machine gcd_within_positive_left(
     }
 
     machine check_right(
-        prev: Nat,
+        previous: Nat,
         left: Nat,
         right: Nat
     ) {
         transition right {
             Nat::Zero -> done(),
-            Nat::Succ { prev as predecessor } -> step(prev, left, predecessor)
+            Nat::Succ { prev as predecessor } -> step(previous, left, predecessor)
         }
     }
 
     machine step(
-        prev: Nat,
+        previous: Nat,
         left: Nat,
         predecessor: Nat
     ) {
         _ = le_one_succ(predecessor);
-        gcd_within_positive_left(prev, Nat::Succ { prev: predecessor }, divide_step(left, predecessor, Nat::Zero, predecessor).remainder);
+        gcd_within_positive_left(previous, Nat::Succ { prev: predecessor }, divide_step(left, predecessor, Nat::Zero, predecessor).remainder);
     }
 }
 

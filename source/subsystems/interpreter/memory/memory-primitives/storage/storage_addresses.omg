@@ -402,17 +402,17 @@ public machine scalar_storage_address_byte_range(
     count: u64
 ) -> ByteRangeResult {
     let path_start: u64 = addr.path_start;
-    let path_len: u64 = addr.path_len;
+    let path_length: u64 = addr.path_len;
     let outcome: ByteRangeResult = match {
-        path_len == 0u64 || path_start >= pool.length || path_len > pool.length - path_start ->
+        path_length == 0u64 || path_start >= pool.length || path_length > pool.length - path_start ->
             ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
         _ -> {
-            let prefix_len: u64 = path_len - 1u64;
-            let last_pos: u64 = (path_start + path_len) - 1u64;
-            match last_pos >= pool.length {
+            let prefix_length: u64 = path_length - 1u64;
+            let last_position: u64 = (path_start + path_length) - 1u64;
+            match last_position >= pool.length {
                 true -> ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
                 false -> {
-                    let last_coord: Coordinate = pool[last_pos];
+                    let last_coord: Coordinate = pool[last_position];
                     let first: u64 = last_coord.value;
                     match {
                         last_coord.kind != COORD_FIXED_INDEX -> ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
@@ -426,7 +426,7 @@ public machine scalar_storage_address_byte_range(
                                     namespace: addr.namespace,
                                     root: addr.root,
                                     path_start: path_start,
-                                    path_len: prefix_len,
+                                    path_len: prefix_length,
                                     start: start,
                                     end: start + count
                                 }
@@ -442,22 +442,22 @@ public machine scalar_storage_address_byte_range(
 
 machine copy_coords_loop(
     source: @[Coordinate],
-    src_start: u64,
+    source_start: u64,
     destination: @mutable [Coordinate],
-    dst_start: u64,
+    destination_start: u64,
     byte_length: u64,
     index: u64
 )
     requires index <= byte_length
-    requires src_start <= source.length && byte_length <= source.length - src_start
-    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires source_start <= source.length && byte_length <= source.length - source_start
+    requires destination_start <= destination.length && byte_length <= destination.length - destination_start
     terminates by byte_length - index
 {
     match (index >= byte_length) {
         true -> {},
         false -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_coords_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
+            destination[destination_start + index] = source[source_start + index];
+            copy_coords_loop(source, source_start, destination, destination_start, byte_length, index + 1u64)
         }
     };
 }
@@ -471,23 +471,23 @@ public machine scalar_storage_address_byte_offset(
     dst_start: u64
 ) -> AddressBuildResult {
     let path_start: u64 = addr.path_start;
-    let path_len: u64 = addr.path_len;
+    let path_length: u64 = addr.path_len;
     let outcome: AddressBuildResult = match {
-        path_len == 0u64 || path_start >= src_pool.length || path_len > src_pool.length - path_start -> addr_build_err(ADDR_STATUS_MALFORMED),
-        dst_start > dst_pool.length || path_len > dst_pool.length - dst_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+        path_length == 0u64 || path_start >= src_pool.length || path_length > src_pool.length - path_start -> addr_build_err(ADDR_STATUS_MALFORMED),
+        dst_start > dst_pool.length || path_length > dst_pool.length - dst_start -> addr_build_err(ADDR_STATUS_CAPACITY),
         _ -> {
-            let src_last_pos: u64 = (path_start + path_len) - 1u64;
-            let dst_last_pos: u64 = (dst_start + path_len) - 1u64;
-            match src_last_pos >= src_pool.length || dst_last_pos >= dst_pool.length {
+            let source_last_position: u64 = (path_start + path_length) - 1u64;
+            let destination_last_position: u64 = (dst_start + path_length) - 1u64;
+            match source_last_position >= src_pool.length || destination_last_position >= dst_pool.length {
                 true -> addr_build_err(ADDR_STATUS_MALFORMED),
                 false -> {
-                    let src_last: Coordinate = src_pool[src_last_pos];
+                    let source_last: Coordinate = src_pool[source_last_position];
                     match {
-                        src_last.kind != COORD_FIXED_INDEX -> addr_build_err(ADDR_STATUS_MALFORMED),
-                        src_last.value > U64_MAX_VALUE - offset -> addr_build_err(ADDR_STATUS_EXHAUSTED),
+                        source_last.kind != COORD_FIXED_INDEX -> addr_build_err(ADDR_STATUS_MALFORMED),
+                        source_last.value > U64_MAX_VALUE - offset -> addr_build_err(ADDR_STATUS_EXHAUSTED),
                         _ -> {
-                            copy_coords_loop(src_pool, path_start, dst_pool, dst_start, path_len, 0u64);
-                            dst_pool[dst_last_pos] = Coordinate { kind: COORD_FIXED_INDEX, value: src_last.value + offset };
+                            copy_coords_loop(src_pool, path_start, dst_pool, dst_start, path_length, 0u64);
+                            dst_pool[destination_last_position] = Coordinate { kind: COORD_FIXED_INDEX, value: source_last.value + offset };
                             AddressBuildResult {
                                 status: ADDR_STATUS_OK,
                                 has_namespace: true,
@@ -495,7 +495,7 @@ public machine scalar_storage_address_byte_offset(
                                     namespace: addr.namespace,
                                     root: addr.root,
                                     path_start: dst_start,
-                                    path_len: path_len
+                                    path_len: path_length
                                 }
                             }
                         }
@@ -509,33 +509,33 @@ public machine scalar_storage_address_byte_offset(
 
 machine push_path_coordinates_loop(
     segments: @[PathSegmentInput],
-    seg_start: u64,
-    seg_len: u64,
-    out_coords: @mutable [Coordinate],
-    out_start: u64,
+    segment_start: u64,
+    segment_length: u64,
+    output_coords: @mutable [Coordinate],
+    output_start: u64,
     index: u64
 ) -> PathCoordsResult
-    requires index <= seg_len
-    requires seg_start <= segments.length && seg_len <= segments.length - seg_start
-    requires out_start <= out_coords.length && seg_len <= out_coords.length - out_start
-    terminates by seg_len - index
+    requires index <= segment_length
+    requires segment_start <= segments.length && segment_length <= segments.length - segment_start
+    requires output_start <= output_coords.length && segment_length <= output_coords.length - output_start
+    terminates by segment_length - index
 {
-    let outcome: PathCoordsResult = match (index >= seg_len) {
-        true -> PathCoordsResult { status: ADDR_STATUS_OK, written_len: seg_len },
+    let outcome: PathCoordsResult = match (index >= segment_length) {
+        true -> PathCoordsResult { status: ADDR_STATUS_OK, written_len: segment_length },
         false -> {
-            let seg: PathSegmentInput = segments[seg_start + index];
+            let segment: PathSegmentInput = segments[segment_start + index];
             match {
-                seg.kind == PATH_SEG_FIXED_INDEX -> {
-                    out_coords[out_start + index] = Coordinate { kind: COORD_FIXED_INDEX, value: seg.value };
-                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, index + 1u64)
+                segment.kind == PATH_SEG_FIXED_INDEX -> {
+                    output_coords[output_start + index] = Coordinate { kind: COORD_FIXED_INDEX, value: segment.value };
+                    push_path_coordinates_loop(segments, segment_start, segment_length, output_coords, output_start, index + 1u64)
                 },
-                seg.kind == PATH_SEG_FIELD -> {
-                    out_coords[out_start + index] = Coordinate { kind: COORD_FIELD, value: seg.value };
-                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, index + 1u64)
+                segment.kind == PATH_SEG_FIELD -> {
+                    output_coords[output_start + index] = Coordinate { kind: COORD_FIELD, value: segment.value };
+                    push_path_coordinates_loop(segments, segment_start, segment_length, output_coords, output_start, index + 1u64)
                 },
-                seg.kind == PATH_SEG_CASE -> {
-                    out_coords[out_start + index] = Coordinate { kind: COORD_CASE, value: seg.value };
-                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, index + 1u64)
+                segment.kind == PATH_SEG_CASE -> {
+                    output_coords[output_start + index] = Coordinate { kind: COORD_CASE, value: segment.value };
+                    push_path_coordinates_loop(segments, segment_start, segment_length, output_coords, output_start, index + 1u64)
                 },
                 _ -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: index }
             }
@@ -579,12 +579,12 @@ public machine build_scalar_storage_address(
     let outcome: AddressBuildResult = match (has_borrowed_override) {
         true -> {
             let b_start: u64 = borrowed_addr.path_start;
-            let b_len: u64 = borrowed_addr.path_len;
+            let right_length: u64 = borrowed_addr.path_len;
             match {
-                b_start > borrowed_coords.length || b_len > borrowed_coords.length - b_start -> addr_build_err(ADDR_STATUS_MALFORMED),
-                out_start > out_coords.length || b_len > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                b_start > borrowed_coords.length || right_length > borrowed_coords.length - b_start -> addr_build_err(ADDR_STATUS_MALFORMED),
+                out_start > out_coords.length || right_length > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
                 _ -> {
-                    copy_coords_loop(borrowed_coords, b_start, out_coords, out_start, b_len, 0u64);
+                    copy_coords_loop(borrowed_coords, b_start, out_coords, out_start, right_length, 0u64);
                     AddressBuildResult {
                         status: ADDR_STATUS_OK,
                         has_namespace: true,
@@ -592,7 +592,7 @@ public machine build_scalar_storage_address(
                             namespace: borrowed_addr.namespace,
                             root: borrowed_addr.root,
                             path_start: out_start,
-                            path_len: b_len
+                            path_len: right_length
                         }
                     }
                 }
@@ -608,21 +608,21 @@ public machine build_scalar_storage_address(
                 home_seg_len > U64_MAX_VALUE - extra -> addr_build_err(ADDR_STATUS_CAPACITY),
                 out_start > out_coords.length || home_seg_len + extra > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
                 _ -> {
-                    let total_len: u64 = home_seg_len + extra;
+                    let total_length: u64 = home_seg_len + extra;
                     let pushed: PathCoordsResult = push_path_coordinates(home_segments, home_seg_start, home_seg_len, out_coords, out_start);
                     match (pushed.status != ADDR_STATUS_OK) {
                         true -> addr_build_err(pushed.status),
                         false -> {
-                            match key_kind == ADDRESS_KEY_FIELD && total_len > 0u64 {
+                            match key_kind == ADDRESS_KEY_FIELD && total_length > 0u64 {
                                 true -> {
                                     let coord_kind: u64 = match field_namespace == FIELD_NS_MEMBER {
                                         true -> COORD_MEMBER_FIELD,
                                         false -> COORD_CASE_PAYLOAD_FIELD
                                     };
-                                    let tail_pos: u64 = (out_start + total_len) - 1u64;
-                                    match tail_pos < out_coords.length {
+                                    let tail_position: u64 = (out_start + total_length) - 1u64;
+                                    match tail_position < out_coords.length {
                                         true -> {
-                                            out_coords[tail_pos] = Coordinate { kind: coord_kind, value: field_id };
+                                            out_coords[tail_position] = Coordinate { kind: coord_kind, value: field_id };
                                         },
                                         false -> {}
                                     };
@@ -636,7 +636,7 @@ public machine build_scalar_storage_address(
                                     namespace: exposure_namespace,
                                     root: opaque_identity,
                                     path_start: out_start,
-                                    path_len: total_len
+                                    path_len: total_length
                                 }
                             }
                         }
@@ -730,36 +730,36 @@ machine resolve_array_element_identity(
     input: EndpointIdentityInput,
     home_segments: @[PathSegmentInput],
     component_coords: @[Coordinate],
-    out_coords: @mutable [Coordinate],
-    out_start: u64
+    output_coords: @mutable [Coordinate],
+    output_start: u64
 ) -> AddressBuildResult {
     let outcome: AddressBuildResult = match {
         input.array_home_kind == ARRAY_HOME_COMPONENT ->
             match input.element_index >= input.component_cells_len || !input.has_component_first {
                 true -> addr_build_err(ADDR_STATUS_MALFORMED),
-                false -> scalar_storage_address_byte_offset(input.component_first_addr, component_coords, input.element_index, out_coords, out_start)
+                false -> scalar_storage_address_byte_offset(input.component_first_addr, component_coords, input.element_index, output_coords, output_start)
             },
         input.array_home_kind == ARRAY_HOME_RUNTIME -> {
-            let seg_len: u64 = input.home_seg_len;
+            let segment_length: u64 = input.home_seg_len;
             match {
-                seg_len == U64_MAX_VALUE -> addr_build_err(ADDR_STATUS_CAPACITY),
-                out_start > out_coords.length || seg_len + 1u64 > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                segment_length == U64_MAX_VALUE -> addr_build_err(ADDR_STATUS_CAPACITY),
+                output_start > output_coords.length || segment_length + 1u64 > output_coords.length - output_start -> addr_build_err(ADDR_STATUS_CAPACITY),
                 _ -> {
-                    let total_len: u64 = seg_len + 1u64;
-                    let pushed: PathCoordsResult = push_path_coordinates(home_segments, input.home_seg_start, seg_len, out_coords, out_start);
-                    let tail_pos: u64 = (out_start + total_len) - 1u64;
+                    let total_length: u64 = segment_length + 1u64;
+                    let pushed: PathCoordsResult = push_path_coordinates(home_segments, input.home_seg_start, segment_length, output_coords, output_start);
+                    let tail_position: u64 = (output_start + total_length) - 1u64;
                     match {
                         pushed.status != ADDR_STATUS_OK -> addr_build_err(pushed.status),
-                        tail_pos >= out_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
+                        tail_position >= output_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
                         _ -> {
-                            out_coords[tail_pos] = Coordinate { kind: COORD_FIXED_INDEX, value: input.element_index };
+                            output_coords[tail_position] = Coordinate { kind: COORD_FIXED_INDEX, value: input.element_index };
                             AddressBuildResult {
                                 status: ADDR_STATUS_OK,
                                 has_namespace: false,
                                 address: ScalarStorageAddress {
                                     root: input.opaque_identity,
-                                    path_start: out_start,
-                                    path_len: total_len,
+                                    path_start: output_start,
+                                    path_len: total_length,
                                     ..
                                 }
                             }
@@ -772,9 +772,9 @@ machine resolve_array_element_identity(
             match {
                 input.frame_window_start > U64_MAX_VALUE - input.element_index -> addr_build_err(ADDR_STATUS_MALFORMED),
                 input.frame_window_start + input.element_index >= input.frame_window_end -> addr_build_err(ADDR_STATUS_MALFORMED),
-                out_start >= out_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
+                output_start >= output_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
                 _ -> {
-                    out_coords[out_start] = Coordinate {
+                    output_coords[output_start] = Coordinate {
                         kind: COORD_FIXED_INDEX,
                         value: input.frame_window_start + input.element_index
                     };
@@ -783,7 +783,7 @@ machine resolve_array_element_identity(
                         has_namespace: false,
                         address: ScalarStorageAddress {
                             root: input.array_storage_identity,
-                            path_start: out_start,
+                            path_start: output_start,
                             path_len: 1u64,
                             ..
                         }
@@ -799,15 +799,15 @@ machine resolve_case_tag_byte_endpoint(
     input: EndpointIdentityInput,
     home_segments: @[PathSegmentInput],
     borrowed_coords: @[Coordinate],
-    out_coords: @mutable [Coordinate],
-    out_start: u64
+    output_coords: @mutable [Coordinate],
+    output_start: u64
 ) -> AddressBuildResult {
     let outcome: AddressBuildResult = match {
         input.tag_byte_index >= input.tag_byte_size -> addr_build_err(ADDR_STATUS_MALFORMED),
         input.tag_byte_offset > U64_MAX_VALUE - input.tag_byte_index -> addr_build_err(ADDR_STATUS_EXHAUSTED),
         _ -> {
             let offset: u64 = input.tag_byte_offset + input.tag_byte_index;
-            let base_addr: AddressBuildResult = build_scalar_storage_address(
+            let base_address: AddressBuildResult = build_scalar_storage_address(
                 input.has_borrowed_override,
                 input.borrowed_addr,
                 borrowed_coords,
@@ -820,24 +820,24 @@ machine resolve_case_tag_byte_endpoint(
                 input.home_seg_len,
                 FIELD_NS_MEMBER,
                 0u64,
-                out_coords,
-                out_start
+                output_coords,
+                output_start
             );
-            let cur_start: u64 = base_addr.address.path_start;
-            let cur_len: u64 = base_addr.address.path_len;
+            let current_start: u64 = base_address.address.path_start;
+            let current_length: u64 = base_address.address.path_len;
             match {
-                base_addr.status != ADDR_STATUS_OK || offset == 0u64 -> base_addr,
-                cur_start > out_coords.length || cur_len >= out_coords.length - cur_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                base_address.status != ADDR_STATUS_OK || offset == 0u64 -> base_address,
+                current_start > output_coords.length || current_length >= output_coords.length - current_start -> addr_build_err(ADDR_STATUS_CAPACITY),
                 _ -> {
-                    out_coords[cur_start + cur_len] = Coordinate { kind: COORD_FIXED_INDEX, value: offset };
+                    output_coords[current_start + current_length] = Coordinate { kind: COORD_FIXED_INDEX, value: offset };
                     AddressBuildResult {
                         status: ADDR_STATUS_OK,
                         has_namespace: true,
                         address: ScalarStorageAddress {
-                            namespace: base_addr.address.namespace,
-                            root: base_addr.address.root,
-                            path_start: cur_start,
-                            path_len: cur_len + 1u64
+                            namespace: base_address.address.namespace,
+                            root: base_address.address.root,
+                            path_start: current_start,
+                            path_len: current_length + 1u64
                         }
                     }
                 }
@@ -1145,8 +1145,8 @@ public machine integer_type_admits_u64(
             match (eff_bits >= 64u64) {
                 true -> true,
                 false -> {
-                    let max_u: u64 = (1u64 << eff_bits) - 1u64;
-                    value <= max_u
+                    let maximum_u: u64 = (1u64 << eff_bits) - 1u64;
+                    value <= maximum_u
                 }
             }
         },
@@ -1158,8 +1158,8 @@ public machine integer_type_admits_u64(
                         true -> value == 0u64,
                         false -> {
                             let shift: u64 = eff_bits - 1u64;
-                            let max_s: u64 = (1u64 << shift) - 1u64;
-                            value <= max_s
+                            let maximum_s: u64 = (1u64 << shift) - 1u64;
+                            value <= maximum_s
                         }
                     }
                 }
@@ -1256,10 +1256,10 @@ public machine encode_borrowed_storage_address(
                         false -> exposure_namespace
                     };
                     let p_start: u64 = endpoint_res.address.path_start;
-                    let p_len: u64 = endpoint_res.address.path_len;
-                    match (p_start != 0u64 || p_len > coords.length) {
+                    let p_length: u64 = endpoint_res.address.path_len;
+                    match (p_start != 0u64 || p_length > coords.length) {
                         true -> EncodeResult { ok: false, bits: 0u64 },
-                        false -> encode_storage_address(ns, endpoint_res.address.root, coords, p_len)
+                        false -> encode_storage_address(ns, endpoint_res.address.root, coords, p_length)
                     }
                 }
             }

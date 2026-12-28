@@ -461,16 +461,16 @@ public machine embedded_runtime_admit_and_start(
                 observed_entry_word: 0u64
             },
         false -> {
-            let inst_outcome: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(instance_request);
-            match inst_outcome.status != |admit|::ADMISSION_OK {
+            let instruction_outcome: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(instance_request);
+            match instruction_outcome.status != |admit|::ADMISSION_OK {
                 true -> {
                     mutable aborted_base: TerminalExecutionSession = base;
                     aborted_base.status = STATUS_ABORTED;
                     EmbeddedRuntimeSession {
                         base_session: aborted_base,
                         runtime_error: EMBEDDED_ERR_INSTANCE_ADMISSION,
-                        detail_status: inst_outcome.status,
-                        resolved_machine_id: inst_outcome.resolved_machine_id,
+                        detail_status: instruction_outcome.status,
+                        resolved_machine_id: instruction_outcome.resolved_machine_id,
                         required_frame_bytes: 0u64,
                         admitted_rflags: 0u64,
                         custody_payload_bytes: 0u64,
@@ -490,7 +490,7 @@ public machine embedded_runtime_admit_and_start(
                                 base_session: aborted_base,
                                 runtime_error: EMBEDDED_ERR_ACTIVATION_FUNDING,
                                 detail_status: fund_outcome.status,
-                                resolved_machine_id: inst_outcome.resolved_machine_id,
+                                resolved_machine_id: instruction_outcome.resolved_machine_id,
                                 required_frame_bytes: fund_outcome.required_frame_bytes,
                                 admitted_rflags: 0u64,
                                 custody_payload_bytes: 0u64,
@@ -501,23 +501,23 @@ public machine embedded_runtime_admit_and_start(
                             }
                         },
                         false -> {
-                            let cap_outcome: |admit|::ExecutionCapabilityOutcome = |admit|::authorize_execution_operation(capability_request);
+                            let capacity_outcome: |admit|::ExecutionCapabilityOutcome = |admit|::authorize_execution_operation(capability_request);
                             let boundary_outcome: |admit|::BoundaryMarshalingOutcome = |admit|::admit_boundary_marshaling_and_effect(boundary_request);
-                            match cap_outcome.status != |admit|::ADMISSION_OK || boundary_outcome.status != |admit|::ADMISSION_OK {
+                            match capacity_outcome.status != |admit|::ADMISSION_OK || boundary_outcome.status != |admit|::ADMISSION_OK {
                                 true -> {
                                     mutable aborted_base: TerminalExecutionSession = base;
                                     aborted_base.status = STATUS_ABORTED;
-                                    let detail: u8 = match cap_outcome.status != |admit|::ADMISSION_OK {
-                                        true -> cap_outcome.status,
+                                    let detail: u8 = match capacity_outcome.status != |admit|::ADMISSION_OK {
+                                        true -> capacity_outcome.status,
                                         false -> boundary_outcome.status
                                     };
                                     EmbeddedRuntimeSession {
                                         base_session: aborted_base,
                                         runtime_error: EMBEDDED_ERR_CAPABILITY_OR_BOUNDARY,
                                         detail_status: detail,
-                                        resolved_machine_id: inst_outcome.resolved_machine_id,
+                                        resolved_machine_id: instruction_outcome.resolved_machine_id,
                                         required_frame_bytes: fund_outcome.required_frame_bytes,
-                                        admitted_rflags: cap_outcome.admitted_rflags,
+                                        admitted_rflags: capacity_outcome.admitted_rflags,
                                         custody_payload_bytes: boundary_outcome.custody_payload_bytes,
                                         last_vm_result: 0u64,
                                         active_frame_depth: 0u64,
@@ -530,9 +530,9 @@ public machine embedded_runtime_admit_and_start(
                                         base_session: base,
                                         runtime_error: EMBEDDED_OK,
                                         detail_status: 0u8,
-                                        resolved_machine_id: inst_outcome.resolved_machine_id,
+                                        resolved_machine_id: instruction_outcome.resolved_machine_id,
                                         required_frame_bytes: fund_outcome.required_frame_bytes,
-                                        admitted_rflags: cap_outcome.admitted_rflags,
+                                        admitted_rflags: capacity_outcome.admitted_rflags,
                                         custody_payload_bytes: boundary_outcome.custody_payload_bytes,
                                         last_vm_result: 0u64,
                                         active_frame_depth: 0u64,
@@ -606,19 +606,19 @@ public machine embedded_runtime_execute_vm_frame_step(
                             }
                         },
                         false -> {
-                            let step_out: TerminalExecutionStepOutcome = terminal_execution_step_quantum(@mutable session.base_session, quantum_steps);
+                            let step_output: TerminalExecutionStepOutcome = terminal_execution_step_quantum(@mutable session.base_session, quantum_steps);
                             session.last_vm_result = vm_outcome.edge_rebound_value;
                             session.active_frame_depth = frame_outcome.frame_depth_after;
                             EmbeddedRuntimeStepOutcome {
-                                status: step_out.status,
-                                runtime_error: match step_out.error_code == ARTIFACT_ERR_OK {
+                                status: step_output.status,
+                                runtime_error: match step_output.error_code == ARTIFACT_ERR_OK {
                                     true -> EMBEDDED_OK,
                                     false -> EMBEDDED_ERR_ARTIFACT_SESSION
                                 },
-                                detail_status: step_out.error_code,
+                                detail_status: step_output.error_code,
                                 vm_result: session.last_vm_result,
                                 decoded_record_value: session.decoded_record_value,
-                                steps_executed: step_out.total_steps_executed
+                                steps_executed: step_output.total_steps_executed
                             }
                         }
                     }
@@ -699,18 +699,18 @@ public machine embedded_runtime_execute_memory_record_step(
                             }
                         },
                         false -> {
-                            let step_out: TerminalExecutionStepOutcome = terminal_execution_step_quantum(@mutable session.base_session, quantum_steps);
+                            let step_output: TerminalExecutionStepOutcome = terminal_execution_step_quantum(@mutable session.base_session, quantum_steps);
                             session.decoded_record_value = struct_outcome.decoded_field_value;
                             EmbeddedRuntimeStepOutcome {
-                                status: step_out.status,
-                                runtime_error: match step_out.error_code == ARTIFACT_ERR_OK {
+                                status: step_output.status,
+                                runtime_error: match step_output.error_code == ARTIFACT_ERR_OK {
                                     true -> EMBEDDED_OK,
                                     false -> EMBEDDED_ERR_ARTIFACT_SESSION
                                 },
-                                detail_status: step_out.error_code,
+                                detail_status: step_output.error_code,
                                 vm_result: session.last_vm_result,
                                 decoded_record_value: session.decoded_record_value,
-                                steps_executed: step_out.total_steps_executed
+                                steps_executed: step_output.total_steps_executed
                             }
                         }
                     }

@@ -276,40 +276,48 @@ mod tests {
     #[test]
     fn unique_key_lookup_matches_across_linear_sorted_and_unsorted_modes() {
         let sorted: Vec<Entry> = (0u32..16)
-            .map(|i| Entry {
-                key: i * 2,
-                value: i + 100,
+            .map(|entry_index| Entry {
+                key: entry_index * 2,
+                value: entry_index + 100,
             })
             .collect();
         let mut unsorted: Vec<Entry> = sorted
             .iter()
             .rev()
-            .map(|e| Entry {
-                key: e.key,
-                value: e.value,
+            .map(|entry| Entry {
+                key: entry.key,
+                value: entry.value,
             })
             .collect();
         unsorted.push(Entry { key: 6, value: 999 });
 
-        let linear = UniqueKeyLookup::new(&sorted[..4], true, |e| &e.key);
+        let linear = UniqueKeyLookup::new(&sorted[..4], true, |entry| &entry.key);
         assert!(matches!(linear, UniqueKeyLookup::Linear(..)));
-        assert_eq!(linear.find_unique(&4).map(|e| e.value), Some(102));
+        assert_eq!(linear.find_unique(&4).map(|entry| entry.value), Some(102));
         assert_eq!(linear.find_unique(&5), None);
 
-        let sorted_mode = UniqueKeyLookup::new(&sorted, true, |e| &e.key);
+        let sorted_mode = UniqueKeyLookup::new(&sorted, true, |entry| &entry.key);
         assert!(matches!(sorted_mode, UniqueKeyLookup::SortedSlice(..)));
-        for i in 0u32..16 {
+        for entry_index in 0u32..16 {
             assert_eq!(
-                sorted_mode.find_unique(&(i * 2)).map(|e| e.value),
-                Some(i + 100)
+                sorted_mode
+                    .find_unique(&(entry_index * 2))
+                    .map(|entry| entry.value),
+                Some(entry_index + 100)
             );
-            assert_eq!(sorted_mode.find_unique(&(i * 2 + 1)), None);
+            assert_eq!(sorted_mode.find_unique(&(entry_index * 2 + 1)), None);
         }
 
-        let unsorted_mode = UniqueKeyLookup::new(&unsorted, true, |e| &e.key);
+        let unsorted_mode = UniqueKeyLookup::new(&unsorted, true, |entry| &entry.key);
         assert!(matches!(unsorted_mode, UniqueKeyLookup::SortedRefs(..)));
-        assert_eq!(unsorted_mode.find_unique(&0).map(|e| e.value), Some(100));
-        assert_eq!(unsorted_mode.find_unique(&30).map(|e| e.value), Some(115));
+        assert_eq!(
+            unsorted_mode.find_unique(&0).map(|entry| entry.value),
+            Some(100)
+        );
+        assert_eq!(
+            unsorted_mode.find_unique(&30).map(|entry| entry.value),
+            Some(115)
+        );
         // Duplicate key 6 must fail closed (None).
         assert_eq!(unsorted_mode.find_unique(&6), None);
         assert_eq!(unsorted_mode.find_unique(&99), None);

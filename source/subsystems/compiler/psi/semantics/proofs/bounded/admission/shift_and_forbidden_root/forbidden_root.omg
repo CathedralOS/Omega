@@ -197,10 +197,10 @@ public machine check_correlated_forbidden_roots(
                         is_falsehood: false
                     },
                 false -> {
-                    let div_len: u64 = dividend_steps.length;
-                    let dvs_len: u64 = divisor_steps.length;
-                    let div_form: AffineForm = compose_branch_rev(dividend_steps, div_len, 1i64, 0i64);
-                    let dvs_form: AffineForm = compose_branch_rev(divisor_steps, dvs_len, 1i64, 0i64);
+                    let div_length: u64 = dividend_steps.length;
+                    let dvs_length: u64 = divisor_steps.length;
+                    let div_form: AffineForm = compose_branch_rev(dividend_steps, div_length, 1i64, 0i64);
+                    let dvs_form: AffineForm = compose_branch_rev(divisor_steps, dvs_length, 1i64, 0i64);
                     match !div_form.ok || !dvs_form.ok {
                         true ->
                             ForbiddenRootResult {

@@ -47,12 +47,12 @@ const fn tag_access_for_bytes(byte_size: u32) -> Option<Access> {
 }
 
 impl Selector<'_> {
-    fn is_view_descriptor_type(&self, ty: StructuralTypeId) -> bool {
+    fn is_view_descriptor_type(&self, type_id: StructuralTypeId) -> bool {
         let Some(resolver) = &self.resolver else {
             return false;
         };
         matches!(
-            resolver.declaration(ty).ok().map(|decl| &decl.shape),
+            resolver.declaration(type_id).ok().map(|decl| &decl.shape),
             Some(
                 StructuralTypeShape::ElementView { .. }
                     | StructuralTypeShape::ByteSequence(
@@ -63,9 +63,13 @@ impl Selector<'_> {
         )
     }
 
-    pub(super) fn deref_if_view_descriptor(&mut self, ty: StructuralTypeId, addr: Register) {
-        if self.is_view_descriptor_type(ty) {
-            self.unary(Operation::Load(Access::Double, 0), addr, addr);
+    pub(super) fn deref_if_view_descriptor(
+        &mut self,
+        type_id: StructuralTypeId,
+        address: Register,
+    ) {
+        if self.is_view_descriptor_type(type_id) {
+            self.unary(Operation::Load(Access::Double, 0), address, address);
         }
     }
 
@@ -115,19 +119,19 @@ impl Selector<'_> {
     }
 
     /// Compute unsigned `reg /= stride`, strength-reducing power-of-two strides to `srli`.
-    fn div_unsigned_by_stride(&mut self, reg: Register, stride: u32) {
+    fn div_unsigned_by_stride(&mut self, register: Register, stride: u32) {
         if stride <= 1 {
             return;
         }
         if stride.is_power_of_two() {
             self.unary(
                 Operation::ShiftRight(stride.trailing_zeros() as u8, false),
-                reg,
-                reg,
+                register,
+                register,
             );
         } else {
             self.constant(TEMP, i64::from(stride));
-            self.emit(Operation::Binary(Alu::Divu), reg, reg, TEMP);
+            self.emit(Operation::Binary(Alu::Divu), register, register, TEMP);
         }
     }
 
@@ -163,7 +167,7 @@ impl Selector<'_> {
         for segment in path {
             match *segment {
                 StructuralPathSegment::Field(field_identity) => {
-                    let (offset, field_ty) = self.resolve_field_by_identity(
+                    let (offset, field_type) = self.resolve_field_by_identity(
                         current_type.ok_or("missing structural type for field projection")?,
                         current_case,
                         field_identity,
@@ -175,19 +179,20 @@ impl Selector<'_> {
                         self.flush_addr_offset(destination, &mut pending_offset);
                         pending_offset = delta;
                     }
-                    current_type = field_ty;
+                    current_type = field_type;
                     current_case = None;
                 }
                 StructuralPathSegment::Case(case_id) => {
                     current_case = Some(case_id);
                 }
                 StructuralPathSegment::FixedIndex(index) => {
-                    let ty = current_type.ok_or("missing structural type for index projection")?;
-                    if self.is_view_descriptor_type(ty) {
+                    let value_type =
+                        current_type.ok_or("missing structural type for index projection")?;
+                    if self.is_view_descriptor_type(value_type) {
                         self.flush_addr_offset(destination, &mut pending_offset);
                         self.unary(Operation::Load(Access::Double, 0), destination, destination);
                     }
-                    let (stride, elem_ty) = self.resolve_array_stride_and_element(ty)?;
+                    let (stride, elem_ty) = self.resolve_array_stride_and_element(value_type)?;
                     let byte_offset = index
                         .checked_mul(u64::from(stride))
                         .and_then(|value| i64::try_from(value).ok())
@@ -206,11 +211,11 @@ impl Selector<'_> {
                         .next()
                         .ok_or("missing runtime index operand in RISC-V path")?;
                     self.flush_addr_offset(destination, &mut pending_offset);
-                    if let Some(ty) = current_type {
-                        self.deref_if_view_descriptor(ty, destination);
+                    if let Some(value_type) = current_type {
+                        self.deref_if_view_descriptor(value_type, destination);
                     }
-                    let elem_ty = current_type.and_then(|ty| {
-                        self.resolve_array_stride_and_element(ty)
+                    let elem_ty = current_type.and_then(|value_type| {
+                        self.resolve_array_stride_and_element(value_type)
                             .ok()
                             .and_then(|(_, elem)| elem)
                     });
@@ -225,18 +230,20 @@ impl Selector<'_> {
                 StructuralPathSegment::Referent => {
                     self.flush_addr_offset(destination, &mut pending_offset);
                     self.unary(Operation::Load(Access::Double, 0), destination, destination);
-                    current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
+                    current_type =
+                        current_type.and_then(|value_type| self.resolve_referent_type(value_type));
                     current_case = None;
                 }
                 StructuralPathSegment::AllElements
                 | StructuralPathSegment::RepresentationView { .. } => {}
                 StructuralPathSegment::FixedRange { start, .. } => {
-                    let ty = current_type.ok_or("missing structural type for range projection")?;
-                    if self.is_view_descriptor_type(ty) {
+                    let value_type =
+                        current_type.ok_or("missing structural type for range projection")?;
+                    if self.is_view_descriptor_type(value_type) {
                         self.flush_addr_offset(destination, &mut pending_offset);
                         self.unary(Operation::Load(Access::Double, 0), destination, destination);
                     }
-                    let (stride, _) = self.resolve_array_stride_and_element(ty)?;
+                    let (stride, _) = self.resolve_array_stride_and_element(value_type)?;
                     let byte_offset = start
                         .checked_mul(u64::from(stride))
                         .and_then(|value| i64::try_from(value).ok())
@@ -268,7 +275,7 @@ impl Selector<'_> {
         for segment in segments {
             match *segment {
                 CanonicalStructuralPathSegment::Field(field_id) => {
-                    let (offset, field_ty) = self.resolve_field_offset_and_type(
+                    let (offset, field_type) = self.resolve_field_offset_and_type(
                         current_type.ok_or("missing structural type for canonical field")?,
                         current_case,
                         field_id,
@@ -280,14 +287,14 @@ impl Selector<'_> {
                         self.flush_addr_offset(destination, &mut pending_offset);
                         pending_offset = delta;
                     }
-                    current_type = field_ty;
+                    current_type = field_type;
                     current_case = None;
                 }
                 CanonicalStructuralPathSegment::Case(case_id) => {
                     current_case = Some(case_id);
                 }
                 CanonicalStructuralPathSegment::FixedIndex(index) => {
-                    let (stride, elem_ty) = self.resolve_array_stride_and_element(
+                    let (stride, element_type) = self.resolve_array_stride_and_element(
                         current_type.ok_or("missing structural type for canonical index")?,
                     )?;
                     let byte_offset = (index as i64) * i64::from(stride);
@@ -297,7 +304,7 @@ impl Selector<'_> {
                         self.flush_addr_offset(destination, &mut pending_offset);
                         pending_offset = byte_offset;
                     }
-                    current_type = elem_ty;
+                    current_type = element_type;
                     current_case = None;
                 }
                 CanonicalStructuralPathSegment::Referent => {
@@ -312,9 +319,9 @@ impl Selector<'_> {
         Ok(current_type)
     }
 
-    fn resolve_referent_type(&self, ty: StructuralTypeId) -> Option<StructuralTypeId> {
+    fn resolve_referent_type(&self, type_id: StructuralTypeId) -> Option<StructuralTypeId> {
         let resolver = self.resolver.as_ref()?;
-        match &resolver.declaration(ty).ok()?.shape {
+        match &resolver.declaration(type_id).ok()?.shape {
             StructuralTypeShape::Reference { referent, .. } => Some(*referent),
             StructuralTypeShape::ElementView { element, .. } => Some(*element),
             StructuralTypeShape::Opaque
@@ -333,24 +340,24 @@ impl Selector<'_> {
 
     fn resolve_array_stride_and_element(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
     ) -> Result<(u32, Option<StructuralTypeId>), String> {
         let resolver = self
             .resolver
             .as_ref()
             .ok_or("missing structural layout resolver for array")?;
         if let Some(layouts) = &self.layouts
-            && let Some(scalar_array) = layouts.scalar_array_storage(ty)
+            && let Some(scalar_array) = layouts.scalar_array_storage(type_id)
         {
             let stride = scalar_array
                 .element_byte_offset(1)
                 .unwrap_or(scalar_array.shape().byte_size);
             return Ok((stride, None));
         }
-        let decl = resolver
-            .declaration(ty)
+        let declaration = resolver
+            .declaration(type_id)
             .map_err(|error| format!("unknown RISC-V array type: {error:?}"))?;
-        match &decl.shape {
+        match &declaration.shape {
             StructuralTypeShape::FixedArray { element, .. }
             | StructuralTypeShape::ElementView { element, .. } => {
                 let elem_shape = resolver
@@ -378,25 +385,25 @@ impl Selector<'_> {
 
     fn resolve_field_by_identity(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         case: Option<semantic_vocabulary::StructuralCaseId>,
         identity: TerminalIdentityIndex,
     ) -> Result<(u32, Option<StructuralTypeId>), String> {
-        self.resolve_field_matching(ty, case, |field| field.identity == identity)
+        self.resolve_field_matching(type_id, case, |field| field.identity == identity)
     }
 
     fn resolve_field_offset_and_type(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         case: Option<semantic_vocabulary::StructuralCaseId>,
         field: StructuralFieldId,
     ) -> Result<(u32, Option<StructuralTypeId>), String> {
-        self.resolve_field_matching(ty, case, |member| member.id == field)
+        self.resolve_field_matching(type_id, case, |member| member.id == field)
     }
 
     fn resolve_field_matching(
         &self,
-        ty: StructuralTypeId,
+        type_id: StructuralTypeId,
         case: Option<semantic_vocabulary::StructuralCaseId>,
         matches_field: impl Fn(&terminal_psi::StructuralFieldDeclaration) -> bool,
     ) -> Result<(u32, Option<StructuralTypeId>), String> {
@@ -404,8 +411,8 @@ impl Selector<'_> {
             .resolver
             .as_ref()
             .ok_or("missing structural layout resolver for field")?;
-        let decl = resolver
-            .declaration(ty)
+        let declaration = resolver
+            .declaration(type_id)
             .map_err(|error| format!("unknown RISC-V structural type: {error:?}"))?;
         let field_structural_type =
             |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
@@ -422,9 +429,9 @@ impl Selector<'_> {
             };
         if let Some(case_id) = case {
             let sum = resolver
-                .sum_layout(ty)
+                .sum_layout(type_id)
                 .map_err(|error| format!("unknown RISC-V sum layout: {error:?}"))?;
-            let (common_decls, case_decls) = decl
+            let (common_decls, case_decls) = declaration
                 .shape
                 .sum_members()
                 .ok_or("expected sum shape for case field")?;
@@ -447,15 +454,15 @@ impl Selector<'_> {
                 .iter()
                 .position(|case| case.id == case_id)
                 .ok_or("missing RISC-V sum case declaration")?;
-            let case_decl = &case_decls[case_ordinal];
+            let case_declaration = &case_decls[case_ordinal];
             let case_layout = &sum.cases[case_ordinal];
-            let field_ordinal = case_decl
+            let field_ordinal = case_declaration
                 .fields
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
                 .position(&matches_field)
                 .ok_or("missing RISC-V sum case field")?;
-            let f_decl = case_decl
+            let f_decl = case_declaration
                 .fields
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
@@ -467,9 +474,9 @@ impl Selector<'_> {
             ));
         }
         // Record or common sum field: compute conventional offset walking fields in declaration order.
-        if let Some((common_decls, _)) = decl.shape.sum_members() {
+        if let Some((common_decls, _)) = declaration.shape.sum_members() {
             let sum = resolver
-                .sum_layout(ty)
+                .sum_layout(type_id)
                 .map_err(|error| format!("unknown RISC-V sum layout: {error:?}"))?;
             let position = common_decls
                 .iter()
@@ -486,8 +493,11 @@ impl Selector<'_> {
                 field_structural_type(f_decl),
             ));
         }
-        let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
-            return Err(format!("RISC-V cannot project field from {:?}", decl.shape));
+        let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+            return Err(format!(
+                "RISC-V cannot project field from {:?}",
+                declaration.shape
+            ));
         };
         let mut conventional_offset = 0u32;
         for f_decl in fields {
@@ -495,7 +505,7 @@ impl Selector<'_> {
                 continue;
             }
             let placement = resolver
-                .field_placement(f_decl, ty, conventional_offset)
+                .field_placement(f_decl, type_id, conventional_offset)
                 .map_err(|error| format!("unknown RISC-V field placement: {error:?}"))?;
             let align = u32::from(placement.shape.alignment.max(1));
             let aligned_offset = conventional_offset.div_ceil(align) * align;
@@ -515,9 +525,9 @@ impl Selector<'_> {
         destination: Register,
         base: Register,
         offset: i64,
-        ty: ClosedScalarType,
+        value_type: ClosedScalarType,
     ) {
-        match ty {
+        match value_type {
             ClosedScalarType::BooleanBits(width) => {
                 self.unary(
                     Operation::Load(scalar_load_access(width.bits(), false), offset),
@@ -543,7 +553,7 @@ impl Selector<'_> {
                     self.unary(Operation::Load(access, offset), destination, base);
                 } else {
                     self.unary(Operation::Load(access, offset), TEMP, base);
-                    self.normalize(destination, TEMP, ty);
+                    self.normalize(destination, TEMP, value_type);
                 }
             }
             ClosedScalarType::IeeeFloat(format) => {
@@ -564,9 +574,9 @@ impl Selector<'_> {
         base: Register,
         offset: i64,
         source: Register,
-        ty: ClosedScalarType,
+        value_type: ClosedScalarType,
     ) {
-        match ty {
+        match value_type {
             ClosedScalarType::BooleanBits(width) => {
                 self.emit(
                     Operation::Store(scalar_store_access(width.bits()), offset),
@@ -749,32 +759,41 @@ impl Selector<'_> {
 
     fn init_record_fields(
         &mut self,
-        dest_addr: Register,
+        destination_address: Register,
         owner_type: StructuralTypeId,
         case: Option<semantic_vocabulary::StructuralCaseId>,
         fields: &[RecordFieldInitializer],
     ) -> Result<(), String> {
         for field in fields {
-            let (offset, field_ty) =
+            let (offset, field_type) =
                 self.resolve_field_offset_and_type(owner_type, case, field.field)?;
             match &field.value {
                 RecordFieldValue::Uninitialized => {}
                 RecordFieldValue::Scalar { value, .. }
                 | RecordFieldValue::PendingScalar { value } => {
-                    let ty = self
+                    let value_type = self
                         .value_type(*value)
                         .ok_or("missing scalar type for record field initializer")?;
-                    self.store_scalar_to_addr(dest_addr, i64::from(offset), Value(*value), ty);
+                    self.store_scalar_to_addr(
+                        destination_address,
+                        i64::from(offset),
+                        Value(*value),
+                        value_type,
+                    );
                 }
                 RecordFieldValue::Structural(arg) => {
-                    let byte_size = field_ty
-                        .and_then(|ty| self.resolver.as_ref()?.shape(ty).ok())
+                    let byte_size = field_type
+                        .and_then(|value_type| self.resolver.as_ref()?.shape(value_type).ok())
                         .map(|shape| shape.byte_size)
                         .ok_or("missing structural field byte size")?;
                     if byte_size > 0 {
                         // Save dest_addr + offset into AUX, compute src addr into TEMP (via SECOND if needed).
                         // Use AUX2 for dest+offset so address_of_path can freely use TEMP/THIRD!
-                        self.unary(Operation::AddImmediate(i64::from(offset)), AUX2, dest_addr);
+                        self.unary(
+                            Operation::AddImmediate(i64::from(offset)),
+                            AUX2,
+                            destination_address,
+                        );
                         // Temporarily stash dest_addr? No — dest_addr is in a local slot!
                         // Wait: if we pass dest_addr as Fixed(A1) or reload it, let's check:
                         // Copy from arg to AUX2 using SECOND for src!
@@ -797,39 +816,48 @@ impl Selector<'_> {
         // Stage each binding into its own temporary slot first so cyclic/permuted block bindings are safe.
         let mut staged: Vec<(LocalSlot, usize, u32)> = Vec::with_capacity(bindings.len());
         for (stage_pos, binding) in bindings.iter().enumerate() {
-            let dst_slot = self.local_slot(binding.semantic.parameter)?;
-            let src_place = binding.semantic.argument.place;
-            let src_path = &binding.semantic.argument.path;
-            match dst_slot.kind {
+            let destination_slot = self.local_slot(binding.semantic.parameter)?;
+            let source_place = binding.semantic.argument.place;
+            let source_path = &binding.semantic.argument.path;
+            match destination_slot.kind {
                 PlaceKind::IndirectPointer => {
                     let temp_slot = self.ensure_parallel_structural_slot(stage_pos, 8, 8);
-                    self.address_of_path(src_place, src_path, &binding.indices, SECOND)?;
+                    self.address_of_path(source_place, source_path, &binding.indices, SECOND)?;
                     self.emit(Operation::StoreLocal(temp_slot), NONE, NONE, SECOND);
-                    staged.push((dst_slot, temp_slot, 8));
+                    staged.push((destination_slot, temp_slot, 8));
                 }
                 PlaceKind::Owned => {
-                    let byte_size = dst_slot.byte_size;
+                    let byte_size = destination_slot.byte_size;
                     let temp_slot = self.ensure_parallel_structural_slot(
                         stage_pos,
                         byte_size,
-                        dst_slot.alignment,
+                        destination_slot.alignment,
                     );
-                    self.address_of_path(src_place, src_path, &binding.indices, SECOND)?;
+                    self.address_of_path(source_place, source_path, &binding.indices, SECOND)?;
                     self.unary(Operation::AddressLocal(temp_slot), TEMP, NONE);
                     self.copy_bytes(TEMP, SECOND, byte_size);
-                    staged.push((dst_slot, temp_slot, byte_size));
+                    staged.push((destination_slot, temp_slot, byte_size));
                 }
             }
         }
-        for (dst_slot, temp_slot, byte_size) in staged {
-            match dst_slot.kind {
+        for (destination_slot, temp_slot, byte_size) in staged {
+            match destination_slot.kind {
                 PlaceKind::IndirectPointer => {
                     self.unary(Operation::LoadLocal(temp_slot), TEMP, NONE);
-                    self.emit(Operation::StoreLocal(dst_slot.slot_index), NONE, NONE, TEMP);
+                    self.emit(
+                        Operation::StoreLocal(destination_slot.slot_index),
+                        NONE,
+                        NONE,
+                        TEMP,
+                    );
                 }
                 PlaceKind::Owned => {
                     self.unary(Operation::AddressLocal(temp_slot), SECOND, NONE);
-                    self.unary(Operation::AddressLocal(dst_slot.slot_index), TEMP, NONE);
+                    self.unary(
+                        Operation::AddressLocal(destination_slot.slot_index),
+                        TEMP,
+                        NONE,
+                    );
                     self.copy_bytes(TEMP, SECOND, byte_size);
                 }
             }
@@ -945,18 +973,18 @@ impl Selector<'_> {
 
             Kind::EstablishPrimitiveLocal { result, value, .. } => {
                 let slot = self.local(result.place)?;
-                let ty = ClosedScalarType::try_from(value.scalar_type)
+                let value_type = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "open scalar type in EstablishPrimitiveLocal")?;
                 self.unary(Operation::AddressLocal(slot), SECOND, NONE);
-                self.store_scalar_to_addr(SECOND, 0, Value(value.value), ty);
+                self.store_scalar_to_addr(SECOND, 0, Value(value.value), value_type);
                 Ok(true)
             }
 
             Kind::PrimitiveLocalStore { destination, value } => {
-                let ty = ClosedScalarType::try_from(value.scalar_type)
+                let value_type = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "open scalar type in PrimitiveLocalStore")?;
                 self.address_of_place(*destination, SECOND)?;
-                self.store_scalar_to_addr(SECOND, 0, Value(value.value), ty);
+                self.store_scalar_to_addr(SECOND, 0, Value(value.value), value_type);
                 Ok(true)
             }
 
@@ -968,10 +996,15 @@ impl Selector<'_> {
                 indices,
                 ..
             } => {
-                let ty = ClosedScalarType::try_from(value.scalar_type)
+                let value_type = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "open scalar type in WriteOnlyPrimitiveStore")?;
                 self.address_of_path(destination.place(), path, indices, SECOND)?;
-                self.store_scalar_to_addr(SECOND, i64::from(*byte_offset), Value(value.value), ty);
+                self.store_scalar_to_addr(
+                    SECOND,
+                    i64::from(*byte_offset),
+                    Value(value.value),
+                    value_type,
+                );
                 Ok(true)
             }
 
@@ -1013,10 +1046,10 @@ impl Selector<'_> {
                     .resolver
                     .as_ref()
                     .ok_or("missing structural resolver for EstablishCase")?;
-                let decl = resolver
+                let declaration = resolver
                     .declaration(res.structural_type)
                     .map_err(|error| format!("unknown RISC-V EstablishCase type: {error:?}"))?;
-                let (_, case_decls) = decl
+                let (_, case_decls) = declaration
                     .shape
                     .sum_members()
                     .ok_or("expected sum shape in EstablishCase")?;
@@ -1110,10 +1143,10 @@ impl Selector<'_> {
                 field,
             } => {
                 let result = result.ok_or("missing structural scalar field read result")?;
-                let ty = self
+                let value_type = self
                     .address_of_path(source.place, &source.path, &[], SECOND)?
                     .ok_or("missing structural type for field read")?;
-                let (offset, _) = self.resolve_field_offset_and_type(ty, *case, *field)?;
+                let (offset, _) = self.resolve_field_offset_and_type(value_type, *case, *field)?;
                 self.load_scalar_from_addr(
                     Value(result.value),
                     SECOND,
@@ -1131,10 +1164,15 @@ impl Selector<'_> {
                 indices,
                 ..
             } => {
-                let ty = ClosedScalarType::try_from(value.scalar_type)
+                let value_type = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "open scalar type in StructuralScalarFieldStore")?;
                 self.address_of_path(destination.place(), path, indices, SECOND)?;
-                self.store_scalar_to_addr(SECOND, i64::from(*byte_offset), Value(value.value), ty);
+                self.store_scalar_to_addr(
+                    SECOND,
+                    i64::from(*byte_offset),
+                    Value(value.value),
+                    value_type,
+                );
                 Ok(true)
             }
 
@@ -1146,7 +1184,7 @@ impl Selector<'_> {
                 shape,
                 indices,
             } => {
-                let dst_slot = self.local(res.place)?;
+                let destination_slot = self.local(res.place)?;
                 match path {
                     StructuralCopyPath::Ordinary(segments) => {
                         self.address_of_path(*source, segments, indices, SECOND)?;
@@ -1162,7 +1200,7 @@ impl Selector<'_> {
                         SECOND,
                     );
                 }
-                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.unary(Operation::AddressLocal(destination_slot), TEMP, NONE);
                 self.copy_bytes(TEMP, SECOND, shape.byte_size);
                 Ok(true)
             }
@@ -1194,16 +1232,21 @@ impl Selector<'_> {
                 elements,
                 storage,
             } => {
-                let dst_slot = self.local(res.place)?;
+                let destination_slot = self.local(res.place)?;
                 let shape = storage.shape();
-                let elem_ty = storage.element();
-                self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
+                let element_type = storage.element();
+                self.unary(Operation::AddressLocal(destination_slot), SECOND, NONE);
                 self.zero_bytes(SECOND, shape.byte_size);
                 for (ordinal, &element) in elements.iter().enumerate() {
                     let offset = storage
                         .element_byte_offset(ordinal)
                         .ok_or("RISC-V scalar array element offset out of range")?;
-                    self.store_scalar_to_addr(SECOND, i64::from(offset), Value(element), elem_ty);
+                    self.store_scalar_to_addr(
+                        SECOND,
+                        i64::from(offset),
+                        Value(element),
+                        element_type,
+                    );
                 }
                 Ok(true)
             }
@@ -1213,19 +1256,19 @@ impl Selector<'_> {
                 elements,
                 shape,
             } => {
-                let dst_slot = self.local(res.place)?;
-                let (stride, elem_ty) =
+                let destination_slot = self.local(res.place)?;
+                let (stride, element_type) =
                     self.resolve_array_stride_and_element(res.structural_type)?;
-                let elem_size = elem_ty
-                    .and_then(|ty| self.resolver.as_ref()?.shape(ty).ok())
+                let elem_size = element_type
+                    .and_then(|value_type| self.resolver.as_ref()?.shape(value_type).ok())
                     .map(|shape| shape.byte_size)
                     .unwrap_or(stride);
-                self.unary(Operation::AddressLocal(dst_slot), Fixed(A0), NONE);
+                self.unary(Operation::AddressLocal(destination_slot), Fixed(A0), NONE);
                 self.zero_bytes(Fixed(A0), shape.byte_size);
                 for (ordinal, element) in elements.iter().enumerate() {
                     let offset = (ordinal as i64) * i64::from(stride);
                     self.address_of_path(element.place, &element.path, &[], SECOND)?;
-                    self.unary(Operation::AddressLocal(dst_slot), Fixed(A0), NONE);
+                    self.unary(Operation::AddressLocal(destination_slot), Fixed(A0), NONE);
                     if offset != 0 {
                         self.unary(Operation::AddImmediate(offset), Fixed(A0), Fixed(A0));
                     }
@@ -1240,18 +1283,18 @@ impl Selector<'_> {
                 indices,
                 ..
             } => {
-                let dst_slot = self.local(res.place)?;
+                let destination_slot = self.local(res.place)?;
                 self.address_of_path(source.place, &source.path, indices, SECOND)?;
-                self.emit(Operation::StoreLocal(dst_slot), NONE, NONE, SECOND);
+                self.emit(Operation::StoreLocal(destination_slot), NONE, NONE, SECOND);
                 Ok(true)
             }
 
             Kind::EstablishByteSequenceLiteral {
                 destination, bytes, ..
             } => {
-                let dst_slot = self.local(destination.id)?;
+                let destination_slot = self.local(destination.id)?;
                 let data_index = self.intern_data(bytes);
-                self.unary(Operation::AddressLocal(dst_slot), SECOND, NONE);
+                self.unary(Operation::AddressLocal(destination_slot), SECOND, NONE);
                 self.unary(Operation::AddressData(data_index), TEMP, NONE);
                 self.emit(Operation::Store(Access::Double, 0), NONE, SECOND, TEMP);
                 self.constant(TEMP, bytes.len() as i64);
@@ -1317,7 +1360,7 @@ impl Selector<'_> {
                 end,
                 ..
             } => {
-                let dst_slot = self.local(res.place)?;
+                let destination_slot = self.local(res.place)?;
                 self.byte_sequence_data_ptr(source.place, &source.path, indices, SECOND)?;
                 self.emit(Operation::Binary(Alu::Add), SECOND, SECOND, Value(*start));
                 self.emit(
@@ -1326,7 +1369,7 @@ impl Selector<'_> {
                     Value(*end),
                     Value(*start),
                 );
-                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.unary(Operation::AddressLocal(destination_slot), TEMP, NONE);
                 self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, SECOND);
                 self.emit(Operation::Store(Access::Double, 8), NONE, TEMP, THIRD);
                 Ok(true)
@@ -1392,9 +1435,9 @@ impl Selector<'_> {
                 length,
                 ..
             } => {
-                let dst_slot = self.local(res.place)?;
+                let destination_slot = self.local(res.place)?;
                 self.address_of_path(source.place, &source.path, indices, SECOND)?;
-                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.unary(Operation::AddressLocal(destination_slot), TEMP, NONE);
                 self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, SECOND);
                 self.emit(
                     Operation::Store(Access::Double, 8),
@@ -1412,14 +1455,15 @@ impl Selector<'_> {
                 region,
                 ..
             } => {
-                let dst_slot = self.local(res.place)?;
-                let src_ty = self.address_of_path(source.place, &source.path, indices, SECOND)?;
+                let destination_slot = self.local(res.place)?;
+                let source_type =
+                    self.address_of_path(source.place, &source.path, indices, SECOND)?;
                 let (stride, _) = self.resolve_array_stride_and_element(res.structural_type)?;
-                let (ptr_reg, len_reg) = match region {
+                let (pointer_register, length_register) = match region {
                     ElementViewRegion::WholeCollection => {
-                        let length = src_ty
+                        let length = source_type
                             .and_then(|type_id| self.resolver.as_ref()?.declaration(type_id).ok())
-                            .and_then(|decl| match &decl.shape {
+                            .and_then(|declaration| match &declaration.shape {
                                 StructuralTypeShape::FixedArray {
                                     length: terminal_psi::ArrayExtent::Literal(n),
                                     ..
@@ -1457,9 +1501,19 @@ impl Selector<'_> {
                         (SECOND, THIRD)
                     }
                 };
-                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
-                self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, ptr_reg);
-                self.emit(Operation::Store(Access::Double, 8), NONE, TEMP, len_reg);
+                self.unary(Operation::AddressLocal(destination_slot), TEMP, NONE);
+                self.emit(
+                    Operation::Store(Access::Double, 0),
+                    NONE,
+                    TEMP,
+                    pointer_register,
+                );
+                self.emit(
+                    Operation::Store(Access::Double, 8),
+                    NONE,
+                    TEMP,
+                    length_register,
+                );
                 Ok(true)
             }
 
@@ -1486,7 +1540,7 @@ impl Selector<'_> {
                 end,
                 ..
             } => {
-                let dst_slot = self.local(res.place)?;
+                let destination_slot = self.local(res.place)?;
                 let (stride, _) = self.resolve_array_stride_and_element(res.structural_type)?;
                 self.address_of_path(source.place, &source.path, indices, SECOND)?;
                 self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
@@ -1497,7 +1551,7 @@ impl Selector<'_> {
                     Value(*end),
                     Value(*start),
                 );
-                self.unary(Operation::AddressLocal(dst_slot), TEMP, NONE);
+                self.unary(Operation::AddressLocal(destination_slot), TEMP, NONE);
                 self.emit(Operation::Store(Access::Double, 0), NONE, TEMP, SECOND);
                 self.emit(Operation::Store(Access::Double, 8), NONE, TEMP, THIRD);
                 Ok(true)
@@ -1511,15 +1565,15 @@ impl Selector<'_> {
                 ..
             } => {
                 let result = result.ok_or("missing ElementViewRead result")?;
-                let view_ty = self
+                let view_type = self
                     .address_of_path(source.place, &source.path, indices, SECOND)?
                     .ok_or("missing ElementView type")?;
-                let (stride, elem_ty) = self.resolve_array_stride_and_element(view_ty)?;
+                let (stride, element_type) = self.resolve_array_stride_and_element(view_type)?;
                 // Dereference view pointer at +0 and add index * stride.
                 self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
                 self.add_scaled_index(SECOND, Value(*index), stride);
                 // Apply any trailing field path within the element.
-                self.apply_subpath(SECOND, elem_ty, path)?;
+                self.apply_subpath(SECOND, element_type, path)?;
                 self.load_scalar_from_addr(Value(result.value), SECOND, 0, result.scalar_type);
                 Ok(true)
             }
@@ -1532,17 +1586,17 @@ impl Selector<'_> {
                 value,
                 ..
             } => {
-                let view_ty = self
+                let view_type = self
                     .address_of_path(destination.place, &destination.path, indices, SECOND)?
                     .ok_or("missing ElementView type")?;
-                let (stride, elem_ty) = self.resolve_array_stride_and_element(view_ty)?;
+                let (stride, element_type) = self.resolve_array_stride_and_element(view_type)?;
                 self.unary(Operation::Load(Access::Double, 0), SECOND, SECOND);
                 self.add_scaled_index(SECOND, Value(*index), stride);
-                self.apply_subpath(SECOND, elem_ty, path)?;
-                let val_ty = self
+                self.apply_subpath(SECOND, element_type, path)?;
+                let stored_value_type = self
                     .value_type(*value)
                     .ok_or("missing ElementViewWrite value scalar type")?;
-                self.store_scalar_to_addr(SECOND, 0, Value(*value), val_ty);
+                self.store_scalar_to_addr(SECOND, 0, Value(*value), stored_value_type);
                 Ok(true)
             }
 
@@ -1558,8 +1612,8 @@ impl Selector<'_> {
                         self.address_of_path(*source, path, indices, Value(result.value))?;
                     }
                     StorageLocationQuery::Alignment => {
-                        let ty = self.address_of_path(*source, path, indices, SECOND)?;
-                        let align = ty
+                        let value_type = self.address_of_path(*source, path, indices, SECOND)?;
+                        let align = value_type
                             .and_then(|type_id| self.resolver.as_ref()?.shape(type_id).ok())
                             .map(|shape| i64::from(shape.alignment))
                             .unwrap_or(1);
@@ -1649,7 +1703,7 @@ impl Selector<'_> {
 
     fn apply_subpath(
         &mut self,
-        addr: Register,
+        address: Register,
         mut current_type: Option<StructuralTypeId>,
         path: &[StructuralPathSegment],
     ) -> Result<(), String> {
@@ -1658,7 +1712,7 @@ impl Selector<'_> {
         for segment in path {
             match *segment {
                 StructuralPathSegment::Field(field_identity) => {
-                    let (offset, field_ty) = self.resolve_field_by_identity(
+                    let (offset, field_type) = self.resolve_field_by_identity(
                         current_type.ok_or("missing type for element view subpath")?,
                         current_case,
                         field_identity,
@@ -1667,32 +1721,32 @@ impl Selector<'_> {
                     if let Some(sum) = pending_offset.checked_add(delta) {
                         pending_offset = sum;
                     } else {
-                        self.flush_addr_offset(addr, &mut pending_offset);
+                        self.flush_addr_offset(address, &mut pending_offset);
                         pending_offset = delta;
                     }
-                    current_type = field_ty;
+                    current_type = field_type;
                     current_case = None;
                 }
                 StructuralPathSegment::Case(case_id) => {
                     current_case = Some(case_id);
                 }
                 StructuralPathSegment::FixedIndex(index) => {
-                    let (stride, elem_ty) = self.resolve_array_stride_and_element(
+                    let (stride, element_type) = self.resolve_array_stride_and_element(
                         current_type.ok_or("missing type for element view fixed index")?,
                     )?;
                     let offset = (index as i64) * i64::from(stride);
                     if let Some(sum) = pending_offset.checked_add(offset) {
                         pending_offset = sum;
                     } else {
-                        self.flush_addr_offset(addr, &mut pending_offset);
+                        self.flush_addr_offset(address, &mut pending_offset);
                         pending_offset = offset;
                     }
-                    current_type = elem_ty;
+                    current_type = element_type;
                     current_case = None;
                 }
                 StructuralPathSegment::Referent => {
-                    self.flush_addr_offset(addr, &mut pending_offset);
-                    self.unary(Operation::Load(Access::Double, 0), addr, addr);
+                    self.flush_addr_offset(address, &mut pending_offset);
+                    self.unary(Operation::Load(Access::Double, 0), address, address);
                     current_type = current_type.and_then(|ty| self.resolve_referent_type(ty));
                     current_case = None;
                 }
@@ -1709,14 +1763,14 @@ impl Selector<'_> {
                     if let Some(sum) = pending_offset.checked_add(offset) {
                         pending_offset = sum;
                     } else {
-                        self.flush_addr_offset(addr, &mut pending_offset);
+                        self.flush_addr_offset(address, &mut pending_offset);
                         pending_offset = offset;
                     }
                     current_case = None;
                 }
             }
         }
-        self.flush_addr_offset(addr, &mut pending_offset);
+        self.flush_addr_offset(address, &mut pending_offset);
         Ok(())
     }
 
@@ -1727,8 +1781,8 @@ impl Selector<'_> {
         indices: &[LegalizedRuntimeIndexOperand],
         destination: Register,
     ) -> Result<(), String> {
-        let ty = self.address_of_path(place, path, indices, destination)?;
-        let is_bounded_owned = ty
+        let value_type = self.address_of_path(place, path, indices, destination)?;
+        let is_bounded_owned = value_type
             .and_then(|type_id| self.resolver.as_ref()?.declaration(type_id).ok())
             .is_some_and(|decl| {
                 matches!(
@@ -1759,11 +1813,11 @@ impl Selector<'_> {
                 field,
                 length,
             } => {
-                let owner_ty = self
+                let owner_type = self
                     .address_of_path(source.place, &source.path, &[], destination)?
                     .ok_or("missing owner type for ByteSequenceOperand::Field")?;
-                let (offset, field_ty) =
-                    self.resolve_field_offset_and_type(owner_ty, None, *field)?;
+                let (offset, field_type) =
+                    self.resolve_field_offset_and_type(owner_type, None, *field)?;
                 if offset != 0 {
                     self.unary(
                         Operation::AddImmediate(i64::from(offset)),
@@ -1771,7 +1825,7 @@ impl Selector<'_> {
                         destination,
                     );
                 }
-                let is_bounded_owned = field_ty
+                let is_bounded_owned = field_type
                     .and_then(|type_id| self.resolver.as_ref()?.declaration(type_id).ok())
                     .is_some_and(|decl| {
                         matches!(

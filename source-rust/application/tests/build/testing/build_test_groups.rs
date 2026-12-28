@@ -156,7 +156,7 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "library" };
     _ = builder.tests.group::<|app|::Tests::arithmetic>();
 }"#;
-    let helper = r#"use {omega}/language/core/numeric/integer.omg;
+    let helper_source = r#"use {omega}/language/core/numeric/integer.omg;
 public machine count(value: u64) -> u64 reaches none {
     |integer|::trailing_zeros_u64(value)
 }"#;
@@ -177,7 +177,7 @@ machine count_bits() satisfies Tests::arithmetic crashes? Trap {
         &[
             ("build.omg", build),
             ("main.omg", source),
-            ("helper.omg", helper),
+            ("helper.omg", helper_source),
         ],
     );
     let (success, report) = project::status(&project::omega(
@@ -361,9 +361,9 @@ machine indirect(n: u64) -> u64 {termination} {{
             scratch.path(),
             &["build", "--tests", "--target", "linux_x86_64", "build.omg"],
         );
-        let (ok, stderr) = project::status(&output);
+        let (command_succeeded, stderr) = project::status(&output);
         if let Some(expected) = expected {
-            assert!(!ok, "{stderr}");
+            assert!(!command_succeeded, "{stderr}");
             let plan = stderr
                 .split("test plan for `cycle_test`")
                 .nth(1)
@@ -375,7 +375,7 @@ machine indirect(n: u64) -> u64 {termination} {{
             assert!(plan.contains("`indirect` calls `counted`"), "{plan}");
             assert!(plan.contains("main.omg:8:5"), "{plan}");
         } else {
-            assert!(ok, "{stderr}");
+            assert!(command_succeeded, "{stderr}");
             assert!(stderr.contains("test `cycle_test`"), "{stderr}");
         }
     }
@@ -444,28 +444,28 @@ fn comparing_registered_tests_reports_each_pair_and_keeps_failed_expectations() 
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let (ok, output) = build_with(
+    let (command_succeeded, output) = build_with(
         "comparison",
         "5u32",
         GROUP,
         host.target_name(),
         &["--compare-tests", "--report-file", "report.txt"],
     );
-    assert!(ok, "{output}");
+    assert!(command_succeeded, "{output}");
     assert_eq!(
         output.matches("native/Psi comparison agrees").count(),
         2,
         "{output}"
     );
 
-    let (ok, output) = build_with(
+    let (command_succeeded, output) = build_with(
         "failed_expectation",
         "6u32",
         GROUP,
         host.target_name(),
         &["--compare-tests", "--report-file", "report.txt"],
     );
-    assert!(!ok, "{output}");
+    assert!(!command_succeeded, "{output}");
     let failed = output
         .lines()
         .find(|row| row.contains("test `addition_is_correct`"))
@@ -476,14 +476,14 @@ fn comparing_registered_tests_reports_each_pair_and_keeps_failed_expectations() 
 
 #[test]
 fn a_build_with_no_groups_has_zero_comparisons() {
-    let (ok, output) = build_with(
+    let (command_succeeded, output) = build_with(
         "no_comparisons",
         "5u32",
         "",
         "linux_x86_64",
         &["--compare-tests"],
     );
-    assert!(ok, "{output}");
+    assert!(command_succeeded, "{output}");
     assert!(output.contains("0 registered test comparisons"), "{output}");
 }
 
@@ -602,14 +602,14 @@ fn a_batch_build_announces_both_targets_before_any_test_verdict() {
         r"Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
 {GROUP}"
     );
-    let (ok, output) = build_with(
+    let (command_succeeded, output) = build_with(
         "batch_schedule",
         "6u32",
         &registration,
         "linux_x86_64",
         &["--target", "linux_arm64", "--report-file", "report.txt"],
     );
-    assert!(!ok, "{output}");
+    assert!(!command_succeeded, "{output}");
     let first_verdict = output
         .find("failed on the Psi interpreter engine")
         .unwrap_or_else(|| panic!("{output}"));
@@ -631,14 +631,14 @@ fn a_required_native_engine_on_another_target_leaves_the_build_incomplete() {
         } else {
             "linux_arm64"
         };
-    let (ok, output) = build_with(
+    let (command_succeeded, output) = build_with(
         "foreign_comparison",
         "5u32",
         GROUP,
         target,
         &["--compare-tests"],
     );
-    assert!(!ok, "{output}");
+    assert!(!command_succeeded, "{output}");
     assert_eq!(
         output.matches("passed on Psi interpreter").count(),
         2,
@@ -670,8 +670,9 @@ fn a_group_selects_engines_for_one_target_without_weakening_required_runs() {
     };
     let required = choose(cross, "Native", "Required");
     let registration = format!("{group}\n{required}");
-    let (ok, report) = build_with("required_native", "5u32", &registration, cross, &[]);
-    assert!(!ok, "{report}");
+    let (command_succeeded, report) =
+        build_with("required_native", "5u32", &registration, cross, &[]);
+    assert!(!command_succeeded, "{report}");
     assert!(report.contains("native unavailable (required,"), "{report}");
     assert!(
         report.contains("required by the Build group but unavailable"),
@@ -681,8 +682,9 @@ fn a_group_selects_engines_for_one_target_without_weakening_required_runs() {
 
     let optional = choose(cross, "Native", "IfAvailable");
     let registration = format!("{registration}\n{optional}");
-    let (ok, report) = build_with("optional_native", "5u32", &registration, cross, &[]);
-    assert!(ok, "{report}");
+    let (command_succeeded, report) =
+        build_with("optional_native", "5u32", &registration, cross, &[]);
+    assert!(command_succeeded, "{report}");
     assert!(
         report.contains("native unavailable (if available,"),
         "{report}"
@@ -690,8 +692,8 @@ fn a_group_selects_engines_for_one_target_without_weakening_required_runs() {
 
     let exclude = choose(cross, "Psi", "Disabled");
     let registration = format!("{registration}\n{exclude}");
-    let (ok, report) = build_with("no_engine", "5u32", &registration, cross, &[]);
-    assert!(!ok, "{report}");
+    let (command_succeeded, report) = build_with("no_engine", "5u32", &registration, cross, &[]);
+    assert!(!command_succeeded, "{report}");
     assert!(
         report.contains("Psi interpreter explicitly disabled"),
         "{report}"
@@ -702,14 +704,14 @@ fn a_group_selects_engines_for_one_target_without_weakening_required_runs() {
         let target = host.target_name();
         let exclude_native = choose(target, "Native", "Disabled");
         let registration = format!("{registration}\n{exclude_native}");
-        let (ok, report) = build_with(
+        let (command_succeeded, report) = build_with(
             "excluded_comparison",
             "5u32",
             &registration,
             target,
             &["--compare-tests"],
         );
-        assert!(!ok, "{report}");
+        assert!(!command_succeeded, "{report}");
         assert!(
             report.contains("Psi interpreter scheduled (required)"),
             "{report}"
@@ -884,13 +886,13 @@ fn a_package_build_runs_registered_tests_without_an_application_entry() {
     let package = format!(
         "use main.omg as app;\nmachine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: \"library\" }}; {GROUP} }}"
     );
-    let (ok, report) = build_project(
+    let (command_succeeded, report) = build_project(
         &package,
         "5u32",
         target,
         &["--compare-tests", "--report-file", "report.txt"],
     );
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
     assert_eq!(
         report.matches("native/Psi comparison agrees").count(),
         2,
@@ -903,9 +905,9 @@ fn a_package_build_runs_registered_tests_without_an_application_entry() {
 machine build(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: \"library\" }};
          Build::bind(builder, {target}::ProgramEntry, |app|::main); }}"
     );
-    let (ok, report) = build_project(&bound_package, "5u32", target, &[]);
+    let (command_succeeded, report) = build_project(&bound_package, "5u32", target, &[]);
     assert!(
-        !ok && report.contains("a package Product cannot bind an executable root"),
+        !command_succeeded && report.contains("a package Product cannot bind an executable root"),
         "{report}"
     );
 }
@@ -994,7 +996,7 @@ machine build(builder: @mutable BuildPlan) {{
     TestGroup::engine(fourth, {target}, TestEngine::Native, TestEnginePolicy::Disabled);
 }}"#
     );
-    let main = "trait Checks {
+    let main_source = "trait Checks {
     machine first();
     machine second();
     machine third();
@@ -1007,7 +1009,7 @@ machine d() satisfies Checks::fourth {}
 ";
     let scratch = project::stage(
         "interleaved-tests",
-        &[("main.omg", main), ("build.omg", &build)],
+        &[("main.omg", main_source), ("build.omg", &build)],
     );
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
         .env("OMEGA_TEST_TIMINGS", "1")
@@ -1058,9 +1060,9 @@ machine build(builder: @mutable BuildPlan) {
     let kit_main = include_str!(
         "../../fixtures/providers/run/registered_test_provider_selection/kit/main.omg"
     );
-    let app_main =
+    let application_main =
         include_str!("../../fixtures/providers/run/registered_test_provider_selection/main.omg");
-    let app_build = format!(
+    let application_build = format!(
         r#"use main.omg as app;
 use {{test_provider_kit}}/main.omg as test_provider_kit;
 use {{omega}}/build/dependency.omg;
@@ -1078,11 +1080,11 @@ machine build(builder: @mutable BuildPlan) {{
     let scratch = project::stage(
         "group-service-inputs",
         &[
-            ("build.omg", &app_build),
+            ("build.omg", &application_build),
             (
                 "main.omg",
                 &format!(
-                    "{app_main}\nmachine other_override() satisfies Tests::reading reaches none crashes? Trap {{ expect(41u8); }}\nmachine other_default() satisfies Tests::sibling reaches none crashes? Trap {{ expect(17u8); }}"
+                    "{application_main}\nmachine other_override() satisfies Tests::reading reaches none crashes? Trap {{ expect(41u8); }}\nmachine other_default() satisfies Tests::sibling reaches none crashes? Trap {{ expect(17u8); }}"
                 ),
             ),
             ("kit/build.omg", kit_build),
@@ -1107,8 +1109,12 @@ machine build(builder: @mutable BuildPlan) {{
     );
 }
 
-fn run_process_exit_cohort(target: &str, name: &str, app_main: &str) -> std::process::Output {
-    let app_build = format!(
+fn run_process_exit_cohort(
+    target: &str,
+    name: &str,
+    application_main: &str,
+) -> std::process::Output {
+    let application_build = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
 use {{omega}}/language/core/process/process_exit.omg;
@@ -1129,8 +1135,8 @@ machine build(builder: @mutable BuildPlan) {{
     let scratch = project::stage(
         name,
         &[
-            ("build.omg", &app_build),
-            ("main.omg", app_main),
+            ("build.omg", &application_build),
+            ("main.omg", application_main),
             ("exit_adapter/build.omg", adapter_build),
             ("exit_adapter/main.omg", adapter_main),
         ],
@@ -1149,7 +1155,7 @@ fn returning_cohort_installs_the_dormant_application_exit_provider() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    let app_main = r#"use {omega}/language/core/process/process_exit.omg;
+    let application_main = r#"use {omega}/language/core/process/process_exit.omg;
 
 trait Tests {
     machine mixed();
@@ -1163,12 +1169,12 @@ machine main() reaches |process_exit|::ProcessExit {
     |process_exit|::ProcessExit::exit_process(17);
 }
 "#;
-    let single = app_main.replace("machine second() satisfies Tests::mixed {}", "");
+    let single = application_main.replace("machine second() satisfies Tests::mixed {}", "");
     for (name, source, count, stats) in [
         ("single-dormant-exit", single.as_str(), 1, "single_tests=1"),
         (
             "cohort-dormant-exit",
-            app_main,
+            application_main,
             2,
             "cohorts=1 cohort_tests=2",
         ),
@@ -1191,7 +1197,7 @@ fn cohort_process_exit_does_not_taint_returning_sibling_test() {
         return;
     };
     let target = host.target_name();
-    let app_main = r#"use {omega}/language/core/process/process_exit.omg;
+    let application_main = r#"use {omega}/language/core/process/process_exit.omg;
 
 trait Tests {
     machine mixed() reaches |process_exit|::ProcessExit;
@@ -1205,7 +1211,7 @@ machine returns_normally() satisfies Tests::mixed reaches |process_exit|::Proces
 
 machine main() {}
 "#;
-    let output = run_process_exit_cohort(target, "cohort-mixed-exit", app_main);
+    let output = run_process_exit_cohort(target, "cohort-mixed-exit", application_main);
     assert!(!output.status.success());
     let report = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -1231,7 +1237,7 @@ machine main() {}
 
 #[test]
 fn registered_test_group_admits_os_page_memory_on_windows_psi() {
-    let app_build = r#"use main.omg as app;
+    let application_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -1244,7 +1250,7 @@ machine build(builder: @mutable BuildPlan) {
     _ = |dependency|::add(builder, system, @allowed[..]);
     _ = builder.tests.group::<|app|::Tests::memory>();
 }"#;
-    let app_main = r#"use {system}/virtual_memory/virtual_memory.omg as vm;
+    let application_main = r#"use {system}/virtual_memory/virtual_memory.omg as vm;
 
 trait Tests {
     machine memory()
@@ -1272,7 +1278,10 @@ crashes? Abort
 "#;
     let scratch = project::stage(
         "registered-test-os-page-memory-win64",
-        &[("build.omg", app_build), ("main.omg", app_main)],
+        &[
+            ("build.omg", application_build),
+            ("main.omg", application_main),
+        ],
     );
     let output = project::omega(
         scratch.path(),
@@ -1292,7 +1301,7 @@ crashes? Abort
 
 #[test]
 fn application_with_external_process_exit_entry_runs_registered_test_group() {
-    let app_build = r#"use main.omg as app;
+    let application_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/process_exit.omg;
 
@@ -1306,7 +1315,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     _ = builder.tests.group::<|app|::Tests::unit>();
 }"#;
-    let app_main = r#"use {omega}/language/core/process/process_exit.omg;
+    let application_main = r#"use {omega}/language/core/process/process_exit.omg;
 
 trait Tests {
     machine unit()
@@ -1345,7 +1354,10 @@ machine main() reaches |process_exit|::ProcessExit {
 "#;
     let scratch = project::stage(
         "app-external-process-exit-unit-tests",
-        &[("build.omg", app_build), ("main.omg", app_main)],
+        &[
+            ("build.omg", application_build),
+            ("main.omg", application_main),
+        ],
     );
     let output = project::omega(
         scratch.path(),

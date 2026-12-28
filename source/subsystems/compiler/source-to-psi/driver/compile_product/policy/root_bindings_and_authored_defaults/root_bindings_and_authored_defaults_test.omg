@@ -94,9 +94,9 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
     require_true(|bindings|::collect_root_bindings_into(dup_reqs[0u64..2u64], candidates[0u64..3u64], @mutable dup_rows[..]).status == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
 
     // Negative twin 2: out-of-scope existing machine yields package-visibility error
-    let invisible_req: [|bindings|::RootBindingRequest; 1] = [|bindings|::RootBindingRequest { candidate_start: 0, candidate_count: 1, slot_id: 3u64, mode: |bindings|::BINDING_MODE_AUTHORED_PATH, described_slot_id: 0u64, described_rejoin_ok: false, described_symbol_id: 0u64, has_non_empty_span: true, occurrence_source_selected: true, scope_path_id: 300u64, probe_id: 60u64 }];
+    let invisible_requirement: [|bindings|::RootBindingRequest; 1] = [|bindings|::RootBindingRequest { candidate_start: 0, candidate_count: 1, slot_id: 3u64, mode: |bindings|::BINDING_MODE_AUTHORED_PATH, described_slot_id: 0u64, described_rejoin_ok: false, described_symbol_id: 0u64, has_non_empty_span: true, occurrence_source_selected: true, scope_path_id: 300u64, probe_id: 60u64 }];
     mutable inv_rows: [|bindings|::AdmittedRootBindingRow; 16];
-    require_true(|bindings|::collect_root_bindings_into(invisible_req[0u64..1u64], candidates[2u64..3u64], @mutable inv_rows[..]).status == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    require_true(|bindings|::collect_root_bindings_into(invisible_requirement[0u64..1u64], candidates[2u64..3u64], @mutable inv_rows[..]).status == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
 }
 
 public machine test_authored_default_checks_the_formed_selection_before_append()
@@ -239,9 +239,9 @@ public machine test_empty_product_and_invalid_binding_mode()
             |member|::candidates(@product, |symbols|::ROOT_SYMBOL, 0u64, 0u64, 1u32, @mutable rows[..], 0u64);
             require_true(!rows[0u64].in_scope);
 
-            mutable req: |bindings|::RootBindingRequest;
-            req.mode = 255u8;
-            let outcome: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(req, @rows[..]);
+            mutable root_binding_request: |bindings|::RootBindingRequest;
+            root_binding_request.mode = 255u8;
+            let outcome: |bindings|::SingleRootBindingResolution = |bindings|::resolve_authored_root_binding(root_binding_request, @rows[..]);
             require_true(outcome.status == |bindings|::ROOT_BIND_INVALID_MODE);
             |symbols|::resolved_syntax_side_table_release(move product);
         }

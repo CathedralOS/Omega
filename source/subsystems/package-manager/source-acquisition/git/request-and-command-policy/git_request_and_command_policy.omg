@@ -71,7 +71,7 @@ machine ends_with_dot_lock_slice(
 machine validate_revision_slice_loop(
     buffer: @[u8],
     position: u64,
-    prev: u8
+    previous: u8
 ) -> u64
     requires position <= buffer.length
     terminates by buffer.length - position
@@ -90,13 +90,13 @@ machine validate_revision_slice_loop(
                 true -> {
                     match (byte == 47u8) {
                         true -> {
-                            match (prev == 47u8 || ends_with_dot_lock_slice(buffer, position)) {
+                            match (previous == 47u8 || ends_with_dot_lock_slice(buffer, position)) {
                                 true -> REV_INVALID,
                                 false -> validate_revision_slice_loop(buffer, position + 1u64, byte)
                             }
                         },
                         false -> {
-                            match (byte == 46u8 && (prev == 46u8 || prev == 47u8)) {
+                            match (byte == 46u8 && (previous == 46u8 || previous == 47u8)) {
                                 true -> REV_INVALID,
                                 false -> validate_revision_slice_loop(buffer, position + 1u64, byte)
                             }
@@ -111,17 +111,17 @@ machine validate_revision_slice_loop(
 
 public machine validate_git_revision_slice(
     buffer: @[u8],
-    max_len: u64
+    maximum_length: u64
 ) -> RevisionCheckResult {
     let outcome: RevisionCheckResult = match (buffer.length == 0u64) {
         true -> RevisionCheckResult { err: REV_EMPTY, passes: 0u64 },
         false -> {
-            match (buffer.length > max_len) {
+            match (buffer.length > maximum_length) {
                 true -> RevisionCheckResult { err: REV_TOO_LONG, passes: 0u64 },
                 false -> {
                     let first: u8 = buffer[0u64];
-                    let last_idx: u64 = buffer.length - 1u64;
-                    let last: u8 = buffer[last_idx];
+                    let last_index: u64 = buffer.length - 1u64;
+                    let last: u8 = buffer[last_index];
                     let bad_edge: bool8 = first == 45u8 || first == 47u8 || first == 46u8 || last == 47u8 || last == 46u8;
                     match (bad_edge) {
                         true -> RevisionCheckResult { err: REV_INVALID, passes: 1u64 },

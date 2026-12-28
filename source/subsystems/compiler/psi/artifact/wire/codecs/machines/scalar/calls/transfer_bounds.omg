@@ -106,7 +106,7 @@ public machine request_bytes(
     records: @[|inputs|::Input],
     blocks: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
-    ops: @mutable [|scalar|::ScalarOperation],
+    operations: @mutable [|scalar|::ScalarOperation],
     remaining: u64,
     pending: bool8
 ) -> bool8
@@ -114,9 +114,9 @@ public machine request_bytes(
 {
     let outcome: bool8 = match {
         remaining == 0 -> pending,
-        remaining > ops.length -> false,
+        remaining > operations.length -> false,
         _ -> {
-            let operation: |scalar|::ScalarOperation = ops[remaining - 1];
+            let operation: |scalar|::ScalarOperation = operations[remaining - 1];
             let span: |inputs|::Span = operation.record_arguments;
             let mask: u8 = match |scalar|::direct_call(operation.kind) && operation.callee != 0 && operation.restored_bytes == 0 {
                 true -> required_bytes(records, blocks, body, span, span.count as u64, 0),
@@ -124,12 +124,12 @@ public machine request_bytes(
             };
             match mask != 0 {
                 true -> {
-                    ops[remaining - 1].transfer_bytes = mask;
-                    ops[remaining - 1].restored_bytes = mask;
+                    operations[remaining - 1].transfer_bytes = mask;
+                    operations[remaining - 1].restored_bytes = mask;
                 },
                 false -> {}
             };
-            request_bytes(records, blocks, body, ops, remaining - 1, pending || mask != 0)
+            request_bytes(records, blocks, body, operations, remaining - 1, pending || mask != 0)
         }
     };
     outcome
@@ -181,7 +181,7 @@ machine prepare(
     blocks: @[|scalar|::ScalarBlock],
     parameters: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
-    ops: @mutable [|scalar|::ScalarOperation],
+    operations: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     remaining: u64,
     pending: bool8
@@ -207,7 +207,7 @@ machine prepare(
                         target >= blocks.length || count == 0 || count != blocks[target].param_count -> false,
                         first > arguments.length || count > arguments.length - first || first + count > body.argument_end -> false,
                         base > parameters.length || count > parameters.length - base -> false,
-                        _ -> bind(facts, intervals, row, @parameters[base..base + count], ops, @arguments[first..first + count], count, false)
+                        _ -> bind(facts, intervals, row, @parameters[base..base + count], operations, @arguments[first..first + count], count, false)
                     }
                 },
                 |scalar|::ScalarExit::Conditional { .. } -> false,
@@ -218,7 +218,7 @@ machine prepare(
                 |scalar|::ScalarExit::Crash { .. } -> false,
                 |scalar|::ScalarExit::ExternalCompletion { .. } -> false
             };
-            prepare(facts, intervals, blocks, parameters, body, ops, arguments, remaining - 1, pending || added)
+            prepare(facts, intervals, blocks, parameters, body, operations, arguments, remaining - 1, pending || added)
         }
     };
     outcome
@@ -229,7 +229,7 @@ public machine bind(
     intervals: @mutable [|ranges|::ScalarInterval],
     row: |scalar|::ScalarBlock,
     parameters: @[|scalar|::ScalarValue],
-    ops: @mutable [|scalar|::ScalarOperation],
+    operations: @mutable [|scalar|::ScalarOperation],
     arguments: @[u64],
     remaining: u64,
     pending: bool8
@@ -239,25 +239,25 @@ public machine bind(
     let end: u64 = row.first_op +| row.op_count;
     let outcome: bool8 = match {
         remaining == 0 -> pending,
-        remaining > parameters.length || remaining > arguments.length || row.first_op > end || end > ops.length || end > intervals.length -> false,
+        remaining > parameters.length || remaining > arguments.length || row.first_op > end || end > operations.length || end > intervals.length -> false,
         _ -> {
             let actual: u64 = arguments[remaining - 1];
             let formal: |scalar|::ScalarValue = parameters[remaining - 1];
-            let index: u64 = |guards|::producer(@ops[..end], end, actual);
+            let index: u64 = |guards|::producer(@operations[..end], end, actual);
             let full: |ranges|::ScalarInterval = |ranges|::full_range(formal.scalar_type);
             let required: |ranges|::ScalarInterval = bound(facts, formal.id, full);
             let added: bool8 = match {
-                index >= end || index >= ops.length || index >= intervals.length -> false,
-                actual == 0 || formal.id == 0 || ops[index].kind != |scalar|::SCALAR_CALL || ops[index].transfer_parameter != 0 -> false,
-                !|scalar|::same_type(ops[index].result.scalar_type, formal.scalar_type) || !full.valid || !required.valid -> false,
+                index >= end || index >= operations.length || index >= intervals.length -> false,
+                actual == 0 || formal.id == 0 || operations[index].kind != |scalar|::SCALAR_CALL || operations[index].transfer_parameter != 0 -> false,
+                !|scalar|::same_type(operations[index].result.scalar_type, formal.scalar_type) || !full.valid || !required.valid -> false,
                 required.lo > required.hi || (required.lo == full.lo && required.hi == full.hi) -> false,
                 _ -> {
-                    ops[index].transfer_parameter = formal.id;
+                    operations[index].transfer_parameter = formal.id;
                     intervals[index] = required;
                     true
                 }
             };
-            bind(facts, intervals, row, parameters, ops, arguments, remaining - 1, pending || added)
+            bind(facts, intervals, row, parameters, operations, arguments, remaining - 1, pending || added)
         }
     };
     outcome
@@ -329,25 +329,25 @@ public machine discharged(
     linked: |ranges|::ScalarInterval,
     recursive: bool8
 ) -> bool8 {
-    let ty: |scalar|::ScalarType = operation.result.scalar_type;
-    let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
+    let scalar_type_2: |scalar|::ScalarType = operation.result.scalar_type;
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(scalar_type_2);
     let required: |ranges|::ScalarInterval = bound(facts, operation.transfer_parameter, full);
     !recursive && operation.transfer_parameter != 0 && operation.kind == |scalar|::SCALAR_CALL && linked.valid && linked.lo <= linked.hi && |scalar|::same_type(
-        ty,
+        scalar_type_2,
         linked.ty
     ) && full.valid && required.valid && (full.lo < required.lo || full.hi > required.hi) && required.divisor == 0 && required.lo <= linked.lo
         && linked.hi <= required.hi
 }
 
 public machine complete(
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     remaining: u64
 ) -> bool8
     terminates by remaining
 {
     transition {
         remaining == 0 -> true,
-        remaining > ops.length || ops[remaining - 1].transfer_parameter != 0 || ops[remaining - 1].transfer_bytes != 0 -> false,
-        _ -> complete(ops, remaining - 1)
+        remaining > operations.length || operations[remaining - 1].transfer_parameter != 0 || operations[remaining - 1].transfer_bytes != 0 -> false,
+        _ -> complete(operations, remaining - 1)
     }
 }

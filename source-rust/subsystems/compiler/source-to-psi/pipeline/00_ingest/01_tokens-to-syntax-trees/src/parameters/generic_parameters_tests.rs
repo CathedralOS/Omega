@@ -91,18 +91,18 @@ fn data_values_bind_hidden_types_in_declaration_order() {
     let Item::Data(data) = trees.root_items().next().unwrap() else {
         panic!("data declaration")
     };
-    let params = trees.items.type_parameters(data.type_parameters);
+    let parameters = trees.items.type_parameters(data.type_parameters);
     assert_eq!(data.lifetime_parameters[0].as_str(&trees), "a");
     assert_eq!(
-        params
+        parameters
             .iter()
             .map(|p| p.name.as_str(&trees))
             .collect::<Vec<_>>(),
         ["Context", "S", "T"]
     );
-    assert!(matches!(params[0].kind, TypeParameterKind::Type));
-    assert!(matches!(params[1].kind, TypeParameterKind::SomeType));
-    assert!(matches!(params[2].kind, TypeParameterKind::SomeType));
+    assert!(matches!(parameters[0].kind, TypeParameterKind::Type));
+    assert!(matches!(parameters[1].kind, TypeParameterKind::SomeType));
+    assert!(matches!(parameters[2].kind, TypeParameterKind::SomeType));
 
     for source in [
         "machine call<some S>() {}",

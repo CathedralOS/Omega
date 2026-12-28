@@ -1,7 +1,7 @@
 // Canonical identity byte encoders and code-catalog metadata for target-vocabulary.
 // Mirrors `identity/identity.rs`, `identity/calling.rs` primitives, and `facts/code_catalogs.rs` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use {native_machine_forms}/arithmetic.omg as arith;
 
 // MachineRegister wire tags (matching `identity::encode_register` 1:1).
@@ -82,39 +82,39 @@ public data WireValueShape [copy] {
 
 // Mirrors `identity::encode_len`.
 public machine encode_len(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     length: u64
 ) {
-    |de|::dde_u64(enc, length);
+    |digest_encoder|::dde_u64(enc, length);
 }
 
 // Mirrors `identity::encode_option` for `Option<u64>`.
 public machine encode_option_u64(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     some: bool8,
     value: u64
 ) {
     match some {
         true -> {
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_u64(enc, value);
+            |digest_encoder|::dde_byte(enc, 1u8);
+            |digest_encoder|::dde_u64(enc, value);
         },
         false -> {
-            |de|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_byte(enc, 0u8);
         }
     };
 }
 
 // Mirrors `identity::encode_ids` (zero-allocation streaming).
 public machine encode_ids(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     values: @[u64]
 ) {
     encode_len(enc, values.length);
     write_each(enc, values, 0u64)
 
     machine write_each(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         values: @[u64],
         index: u64
     )
@@ -123,8 +123,8 @@ public machine encode_ids(
     {
         match index < values.length {
             true -> {
-                |de|::dde_u64(enc, values[index]);
-                write_each(enc, values, index + 1u64)
+                |digest_encoder|::dde_u64(digest_encoder, values[index]);
+                write_each(digest_encoder, values, index + 1u64)
             },
             false -> {}
         };
@@ -133,60 +133,60 @@ public machine encode_ids(
 
 // Mirrors `identity::encode_integer`.
 public machine encode_integer(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     value: WireIntegerValue
 ) {
     match value.is_unsigned {
         true -> {
-            |de|::dde_byte(enc, 1u8);
-            |de|::dde_u64(enc, value.raw_bits);
+            |digest_encoder|::dde_byte(enc, 1u8);
+            |digest_encoder|::dde_u64(enc, value.raw_bits);
         },
         false -> {
-            |de|::dde_byte(enc, 0u8);
-            |de|::dde_u64(enc, value.raw_bits);
+            |digest_encoder|::dde_byte(enc, 0u8);
+            |digest_encoder|::dde_u64(enc, value.raw_bits);
         }
     };
 }
 
 // Mirrors `identity::encode_register`.
 public machine encode_register(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     register: MachineRegister
 ) {
-    |de|::dde_byte(enc, register.tag);
+    |digest_encoder|::dde_byte(enc, register.tag);
     transition register.tag >= REG_X86_XMM {
-        true -> |de|::dde_byte(enc, register.index),
-        false -> |de|::dde_byte(enc, 0u8)
+        true -> |digest_encoder|::dde_byte(enc, register.index),
+        false -> |digest_encoder|::dde_byte(enc, 0u8)
     }
 }
 
 // Mirrors `identity::encode_integer_type` for closed integers.
 public machine encode_closed_integer_type(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     integer: |arith|::ClosedIntegerDesc
 ) {
-    |de|::dde_byte(enc, integer.carrier);
-    |de|::dde_byte(enc, integer.sign);
-    |de|::dde_u16(enc, integer.bits);
+    |digest_encoder|::dde_byte(enc, integer.carrier);
+    |digest_encoder|::dde_byte(enc, integer.sign);
+    |digest_encoder|::dde_u16(enc, integer.bits);
 }
 
 // Mirrors `identity::encode_scalar_type`.
 public machine encode_scalar_type(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     tag: u8,
     integer: |arith|::ClosedIntegerDesc,
     float_format: u8,
     callable_contract: u64
 ) {
-    |de|::dde_byte(enc, tag);
+    |digest_encoder|::dde_byte(enc, tag);
     match tag == WIRE_SCALAR_INTEGER {
         true -> encode_closed_integer_type(enc, integer),
         false -> {
             match tag == WIRE_SCALAR_FLOAT {
-                true -> |de|::dde_byte(enc, float_format),
+                true -> |digest_encoder|::dde_byte(enc, float_format),
                 false -> {
                     match tag == WIRE_SCALAR_CALLABLE {
-                        true -> |de|::dde_u64(enc, callable_contract),
+                        true -> |digest_encoder|::dde_u64(enc, callable_contract),
                         false -> {}
                     }
                 }
@@ -197,14 +197,14 @@ public machine encode_scalar_type(
 
 // Mirrors `identity::encode_work`.
 public machine encode_work(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     work: @[WireWorkSettlement]
 ) {
     encode_len(enc, work.length);
     write_each(enc, work, 0u64)
 
     machine write_each(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         work: @[WireWorkSettlement],
         index: u64
     )
@@ -214,10 +214,10 @@ public machine encode_work(
         match index < work.length {
             true -> {
                 let row: WireWorkSettlement = work[index];
-                |de|::dde_byte(enc, row.site_kind);
-                |de|::dde_u64(enc, row.site_id);
-                |de|::dde_u64(enc, row.units);
-                write_each(enc, work, index + 1u64)
+                |digest_encoder|::dde_byte(digest_encoder, row.site_kind);
+                |digest_encoder|::dde_u64(digest_encoder, row.site_id);
+                |digest_encoder|::dde_u64(digest_encoder, row.units);
+                write_each(digest_encoder, work, index + 1u64)
             },
             false -> {}
         };
@@ -226,25 +226,25 @@ public machine encode_work(
 
 // Mirrors `identity::calling::encode_shape`.
 public machine encode_shape(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     shape: WireValueShape
 ) {
     encode_class(enc, shape);
-    |de|::dde_u32(enc, shape.byte_size);
-    |de|::dde_u16(enc, shape.alignment);
+    |digest_encoder|::dde_u32(enc, shape.byte_size);
+    |digest_encoder|::dde_u16(enc, shape.alignment);
 
     machine encode_class(
-        enc: @mutable |de|::DomainDigestEncoder,
+        digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         shape: WireValueShape
     ) {
-        |de|::dde_byte(enc, shape.class_tag);
+        |digest_encoder|::dde_byte(digest_encoder, shape.class_tag);
         match shape.class_tag == CLASS_HFA {
-            true -> |de|::dde_byte(enc, shape.class_arg0),
+            true -> |digest_encoder|::dde_byte(digest_encoder, shape.class_arg0),
             false -> {
                 match shape.class_tag == CLASS_SYSV_AGGREGATE {
                     true -> {
-                        |de|::dde_byte(enc, shape.class_arg0);
-                        |de|::dde_byte(enc, shape.class_arg1);
+                        |digest_encoder|::dde_byte(digest_encoder, shape.class_arg0);
+                        |digest_encoder|::dde_byte(digest_encoder, shape.class_arg1);
                     },
                     false -> {}
                 }
@@ -255,13 +255,13 @@ public machine encode_shape(
 
 // Mirrors `identity::calling::encode_suspension_site` (0 encodes None).
 public machine encode_suspension_site(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     some: bool8,
     crossing_id: u64
 ) {
     transition some {
-        true -> |de|::dde_u64(enc, crossing_id),
-        false -> |de|::dde_u64(enc, 0u64)
+        true -> |digest_encoder|::dde_u64(enc, crossing_id),
+        false -> |digest_encoder|::dde_u64(enc, 0u64)
     }
 }
 
@@ -279,8 +279,8 @@ public machine code_catalog_encoded_len(
 }
 
 public machine encode_code_catalog_frame(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     callable_bytes: @[u8]
 ) {
-    |de|::dde_bytes(enc, callable_bytes);
+    |digest_encoder|::dde_bytes(enc, callable_bytes);
 }

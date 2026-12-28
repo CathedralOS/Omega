@@ -217,11 +217,12 @@ impl Emission<'_> {
         if let Some(originals) = originals {
             self.originals.push((slot, originals));
         }
-        let product_idx = self.products.len();
+        let product_index = self.products.len();
         self.products.push(Arc::clone(product));
         self.exclusion_receipts.push(Arc::clone(receipt));
         if let Some(insert_position) = insert_position {
-            self.slot_index.insert(insert_position, (slot, product_idx));
+            self.slot_index
+                .insert(insert_position, (slot, product_index));
         }
         Ok(())
     }
@@ -512,11 +513,11 @@ mod tests {
         let slot_a = [0x11u8; 32];
         let slot_c = [0x33u8; 32];
 
-        for (product_idx, slot) in [(0usize, slot_b), (1usize, slot_a), (2usize, slot_c)] {
+        for (product_index, slot) in [(0usize, slot_b), (1usize, slot_a), (2usize, slot_c)] {
             let Err(pos) = slot_index_lookup(&slot_index, &slot) else {
                 panic!("fresh slot should not collide");
             };
-            slot_index.insert(pos, (slot, product_idx));
+            slot_index.insert(pos, (slot, product_index));
         }
 
         assert_eq!(slot_index_lookup(&slot_index, &slot_a), Ok(1));

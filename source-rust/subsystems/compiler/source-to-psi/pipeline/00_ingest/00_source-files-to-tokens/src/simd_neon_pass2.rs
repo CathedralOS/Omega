@@ -164,13 +164,13 @@ unsafe fn movemask_pair(
 /// Branchless 8-byte lane compaction into `starts_out`.
 #[inline(always)]
 unsafe fn compact_lane_starts(
-    lut_ptr: *const [u8; 8],
+    lut_pointer: *const [u8; 8],
     byte_mask: usize,
     lane_base: uint32x4_t,
     starts_out: *mut u32,
 ) {
     unsafe {
-        let shuf = vld1_u8((*lut_ptr.add(byte_mask)).as_ptr());
+        let shuf = vld1_u8((*lut_pointer.add(byte_mask)).as_ptr());
         let lut_u16 = vmovl_u8(shuf);
         let offsets_lo = vaddq_u32(vmovl_u16(vget_low_u16(lut_u16)), lane_base);
         let offsets_hi = vaddq_u32(vmovl_u16(vget_high_u16(lut_u16)), lane_base);
@@ -191,8 +191,8 @@ pub(crate) unsafe fn compact_masks_raw_neon(
 ) -> usize {
     unsafe {
         let start = out;
-        let lut_ptr = COMPACT_SHUFFLE_LUT.0.as_ptr();
-        let popcnt_ptr = POPCNT_LUT.as_ptr();
+        let lut_pointer = COMPACT_SHUFFLE_LUT.0.as_ptr();
+        let popcnt_pointer = POPCNT_LUT.as_ptr();
         let step_8 = vdupq_n_u32(8);
         let step_16 = vdupq_n_u32(16);
         let step_24 = vdupq_n_u32(24);
@@ -208,38 +208,38 @@ pub(crate) unsafe fn compact_masks_raw_neon(
                 let b1 = bytes[1] as usize;
                 let b2 = bytes[2] as usize;
                 let b3 = bytes[3] as usize;
-                let c0 = *popcnt_ptr.add(b0) as usize;
-                let c1 = *popcnt_ptr.add(b1) as usize;
-                let c2 = *popcnt_ptr.add(b2) as usize;
-                let c3 = *popcnt_ptr.add(b3) as usize;
+                let c0 = *popcnt_pointer.add(b0) as usize;
+                let c1 = *popcnt_pointer.add(b1) as usize;
+                let c2 = *popcnt_pointer.add(b2) as usize;
+                let c3 = *popcnt_pointer.add(b3) as usize;
                 let o1 = out.add(c0);
                 let o2 = o1.add(c1);
                 let o3 = o2.add(c2);
                 let out_mid = o3.add(c3);
 
-                compact_lane_starts(lut_ptr, b0, chunk_base, out);
-                compact_lane_starts(lut_ptr, b1, vaddq_u32(chunk_base, step_8), o1);
-                compact_lane_starts(lut_ptr, b2, vaddq_u32(chunk_base, step_16), o2);
-                compact_lane_starts(lut_ptr, b3, vaddq_u32(chunk_base, step_24), o3);
+                compact_lane_starts(lut_pointer, b0, chunk_base, out);
+                compact_lane_starts(lut_pointer, b1, vaddq_u32(chunk_base, step_8), o1);
+                compact_lane_starts(lut_pointer, b2, vaddq_u32(chunk_base, step_16), o2);
+                compact_lane_starts(lut_pointer, b3, vaddq_u32(chunk_base, step_24), o3);
 
                 let hi_base = vaddq_u32(chunk_base, step_32);
                 let b4 = bytes[4] as usize;
                 let b5 = bytes[5] as usize;
                 let b6 = bytes[6] as usize;
                 let b7 = bytes[7] as usize;
-                let c4 = *popcnt_ptr.add(b4) as usize;
-                let c5 = *popcnt_ptr.add(b5) as usize;
-                let c6 = *popcnt_ptr.add(b6) as usize;
-                let c7 = *popcnt_ptr.add(b7) as usize;
+                let c4 = *popcnt_pointer.add(b4) as usize;
+                let c5 = *popcnt_pointer.add(b5) as usize;
+                let c6 = *popcnt_pointer.add(b6) as usize;
+                let c7 = *popcnt_pointer.add(b7) as usize;
                 let o5 = out_mid.add(c4);
                 let o6 = o5.add(c5);
                 let o7 = o6.add(c6);
                 out = o7.add(c7);
 
-                compact_lane_starts(lut_ptr, b4, hi_base, out_mid);
-                compact_lane_starts(lut_ptr, b5, vaddq_u32(hi_base, step_8), o5);
-                compact_lane_starts(lut_ptr, b6, vaddq_u32(hi_base, step_16), o6);
-                compact_lane_starts(lut_ptr, b7, vaddq_u32(hi_base, step_24), o7);
+                compact_lane_starts(lut_pointer, b4, hi_base, out_mid);
+                compact_lane_starts(lut_pointer, b5, vaddq_u32(hi_base, step_8), o5);
+                compact_lane_starts(lut_pointer, b6, vaddq_u32(hi_base, step_16), o6);
+                compact_lane_starts(lut_pointer, b7, vaddq_u32(hi_base, step_24), o7);
             }
             chunk_base = vaddq_u32(chunk_base, step_64);
         }
@@ -268,7 +268,7 @@ fn call_resolve_special_cold(
 /// operators through `call_resolve_special_cold`.
 #[inline(always)]
 unsafe fn resolve_special_fast(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     token_index: usize,
     start: usize,
     end: usize,
@@ -276,7 +276,7 @@ unsafe fn resolve_special_fast(
     resolve_special: &mut impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> u8 {
     unsafe {
-        let second = *bytes_ptr.add(start + 1);
+        let second = *bytes_pointer.add(start + 1);
         let width = end - start;
         if first.is_ascii_digit() {
             if second == b'u' || second == b'i' {
@@ -289,7 +289,7 @@ unsafe fn resolve_special_fast(
             if !is_radix {
                 let mut cursor = start + 1;
                 while cursor < end {
-                    let byte = *bytes_ptr.add(cursor);
+                    let byte = *bytes_pointer.add(cursor);
                     if !byte.is_ascii_digit() && byte != b'_' {
                         if byte != b'.' && (byte | 0x20) != b'e' {
                             return COMPACT_DEC_INT_SUFFIX;
@@ -313,7 +313,7 @@ unsafe fn resolve_special_fast(
                 let mut cursor = start + 2;
                 let mut saw_digit = false;
                 while cursor < end {
-                    let byte = *bytes_ptr.add(cursor);
+                    let byte = *bytes_pointer.add(cursor);
                     if byte.is_ascii_hexdigit() {
                         saw_digit = true;
                         cursor += 1;
@@ -351,19 +351,19 @@ unsafe fn resolve_special_fast(
 
 #[inline(always)]
 unsafe fn gather_4_dispatch(
-    bytes_ptr: *const u8,
-    table_ptr: *const u32,
+    bytes_pointer: *const u8,
+    table_pointer: *const u32,
     sp: *const u32,
 ) -> uint32x4_t {
     unsafe {
-        let b0 = *bytes_ptr.add(*sp as usize) as usize;
-        let b1 = *bytes_ptr.add(*sp.add(1) as usize) as usize;
-        let b2 = *bytes_ptr.add(*sp.add(2) as usize) as usize;
-        let b3 = *bytes_ptr.add(*sp.add(3) as usize) as usize;
-        let mut vec = vld1q_dup_u32(table_ptr.add(b0));
-        vec = vld1q_lane_u32::<1>(table_ptr.add(b1), vec);
-        vec = vld1q_lane_u32::<2>(table_ptr.add(b2), vec);
-        vld1q_lane_u32::<3>(table_ptr.add(b3), vec)
+        let b0 = *bytes_pointer.add(*sp as usize) as usize;
+        let b1 = *bytes_pointer.add(*sp.add(1) as usize) as usize;
+        let b2 = *bytes_pointer.add(*sp.add(2) as usize) as usize;
+        let b3 = *bytes_pointer.add(*sp.add(3) as usize) as usize;
+        let mut vec = vld1q_dup_u32(table_pointer.add(b0));
+        vec = vld1q_lane_u32::<1>(table_pointer.add(b1), vec);
+        vec = vld1q_lane_u32::<2>(table_pointer.add(b2), vec);
+        vld1q_lane_u32::<3>(table_pointer.add(b3), vec)
     }
 }
 
@@ -395,7 +395,7 @@ unsafe fn classify_block_neon_16_leaf<const HAS_ENDS: bool>(
         special_masks,
     } = buffers;
     unsafe {
-        let table_ptr = FAST_DISPATCH_REV.0.as_ptr();
+        let table_pointer = FAST_DISPATCH_REV.0.as_ptr();
         let bit_mask = vld1q_u8(BIT_MASK.as_ptr());
         let single_2op_tbl = vld1q_u8(SINGLE_2OP_KINDS_16.as_ptr());
         let cap_vec = vdupq_n_u32(DISPATCH_CAP_LEN);
@@ -440,10 +440,10 @@ unsafe fn classify_block_neon_16_leaf<const HAS_ENDS: bool>(
                 )
             };
 
-            let v0 = gather_4_dispatch(bytes_ptr, table_ptr, sp);
-            let v1 = gather_4_dispatch(bytes_ptr, table_ptr, sp.add(4));
-            let v2 = gather_4_dispatch(bytes_ptr, table_ptr, sp.add(8));
-            let v3 = gather_4_dispatch(bytes_ptr, table_ptr, sp.add(12));
+            let v0 = gather_4_dispatch(bytes_ptr, table_pointer, sp);
+            let v1 = gather_4_dispatch(bytes_ptr, table_pointer, sp.add(4));
+            let v2 = gather_4_dispatch(bytes_ptr, table_pointer, sp.add(8));
+            let v3 = gather_4_dispatch(bytes_ptr, table_pointer, sp.add(12));
             sp = sp.add(16);
 
             let len_u16_01 = vcombine_u16(vqmovn_u32(len0), vqmovn_u32(len1));
@@ -501,18 +501,19 @@ unsafe fn classify_block_neon_16_leaf<const HAS_ENDS: bool>(
 /// - `starts.len() > token_count`.
 #[inline(always)]
 unsafe fn find_next_boundary_u32(
-    starts_masks_ptr: *const u64,
+    starts_masks_pointer: *const u64,
     mask_count: usize,
-    mut chunk_idx: usize,
+    mut chunk_index: usize,
     source_len: usize,
 ) -> u32 {
     unsafe {
-        while chunk_idx < mask_count {
-            let mask = *starts_masks_ptr.add(chunk_idx);
+        while chunk_index < mask_count {
+            let mask = *starts_masks_pointer.add(chunk_index);
             if mask != 0 {
-                return ((chunk_idx << 6) + mask.trailing_zeros() as usize).min(source_len) as u32;
+                return ((chunk_index << 6) + mask.trailing_zeros() as usize).min(source_len)
+                    as u32;
             }
-            chunk_idx += 1;
+            chunk_index += 1;
         }
         source_len as u32
     }
@@ -553,17 +554,17 @@ pub(crate) unsafe fn compact_and_fill_non_trivia_with_ends_neon(
 
     let mask_count = non_trivia_masks.len().min(starts_masks.len());
     unsafe {
-        let starts_masks_ptr = starts_masks.as_ptr();
-        let nt_masks_ptr = non_trivia_masks.as_ptr();
+        let starts_masks_pointer = starts_masks.as_ptr();
+        let nt_masks_pointer = non_trivia_masks.as_ptr();
         let mut starts_out = starts.as_mut_ptr();
         let mut ends_out = ends.as_mut_ptr();
 
-        let mut chunk_idx = 0usize;
-        while chunk_idx < mask_count {
-            let nt_mask = *nt_masks_ptr.add(chunk_idx);
+        let mut chunk_index = 0usize;
+        while chunk_index < mask_count {
+            let nt_mask = *nt_masks_pointer.add(chunk_index);
             if nt_mask != 0 {
-                let s_mask = *starts_masks_ptr.add(chunk_idx);
-                let chunk_base = (chunk_idx << 6) as u32;
+                let s_mask = *starts_masks_pointer.add(chunk_index);
+                let chunk_base = (chunk_index << 6) as u32;
                 // Peel the highest set bit so every earlier bit has a guaranteed subsequent
                 // boundary inside `s_mask` (zero branch in the inner loop).
                 let last_bit = 63 - nt_mask.leading_zeros() as usize;
@@ -583,14 +584,19 @@ pub(crate) unsafe fn compact_and_fill_non_trivia_with_ends_neon(
                 let last_end = if last_after != 0 {
                     last_start + 1 + last_after.trailing_zeros()
                 } else {
-                    find_next_boundary_u32(starts_masks_ptr, mask_count, chunk_idx + 1, source_len)
+                    find_next_boundary_u32(
+                        starts_masks_pointer,
+                        mask_count,
+                        chunk_index + 1,
+                        source_len,
+                    )
                 };
                 *starts_out = last_start;
                 *ends_out = last_end;
                 starts_out = starts_out.add(1);
                 ends_out = ends_out.add(1);
             }
-            chunk_idx += 1;
+            chunk_index += 1;
         }
 
         let written = starts_out.offset_from(starts.as_mut_ptr()) as usize;

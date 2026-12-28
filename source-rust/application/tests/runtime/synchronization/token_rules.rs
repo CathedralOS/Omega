@@ -73,7 +73,7 @@ machine enter<'storage>(
 }
 machine main() {}"#;
     let scratch = program::project::stage("irq-token-wait", &[("main.omg", source)]);
-    let (ok, report) = program::project::status(&program::project::omega(
+    let (command_succeeded, report) = program::project::status(&program::project::omega(
         scratch.path(),
         &[
             "psi",
@@ -85,7 +85,7 @@ machine main() {}"#;
             "main.omg",
         ],
     ));
-    assert!(ok, "{report}");
+    assert!(command_succeeded, "{report}");
     let bytes = std::fs::read(scratch.path().join("work.psi")).unwrap();
     let artifact = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
     let mut module = artifact.semantic_module().clone();
@@ -261,12 +261,12 @@ machine exercise"#,
         .replace("value: @u32", "value: @|synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>")
         .replace("@word,", "@outer,");
     for (source, allowed) in [(&scalar, true), (&escape, false)] {
-        let (ok, report) = program::project::check(
+        let (command_succeeded, report) = program::project::check(
             "foreign-guard",
             &[("main.omg", source), ("build.omg", &build)],
             &["build", "--target", "linux_x86_64", "build.omg"],
         );
-        assert_eq!(ok, allowed, "{report}");
+        assert_eq!(command_succeeded, allowed, "{report}");
         if !allowed {
             assert!(report.contains("synchronization token escapes"), "{report}");
         }
@@ -555,7 +555,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
     }
 }
 "#;
-        let (ok, report) = program::project::check(
+        let (command_succeeded, report) = program::project::check(
             "scheduler-outer-guard-steps-parking-worker",
             &[
                 ("main.omg", scheduler_base),
@@ -566,7 +566,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
         assert!(
             !report.contains("internal compiler error")
                 && !report.contains("cannot be held across an internal activation park")
-                && (ok || report.contains("tag 122")),
+                && (command_succeeded || report.contains("tag 122")),
             "expected outer-guard scheduler stepping cleanly-parking worker to pass Stage 06:\n{report}"
         );
 
@@ -574,7 +574,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
             "    |synchronization|::release::<u64>(move guard);\n    suspends? |activation|::park::<u32>(move request)",
             "    let out: u32 = suspends? |activation|::park::<u32>(move request);\n    |synchronization|::release::<u64>(move guard);\n    out",
         );
-        let (ok, report) = program::project::check(
+        let (command_succeeded, report) = program::project::check(
             "scheduler-steps-worker-holding-own-guard-across-park",
             &[
                 ("main.omg", worker_holds_lock.as_str()),
@@ -583,9 +583,10 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
             &["build", "--target", "linux_x86_64", "build.omg"],
         );
         assert!(
-            !ok && !report.contains("internal compiler error")
+            !command_succeeded
+                && !report.contains("internal compiler error")
                 && report.contains("cannot be held across an internal activation park"),
-            "expected worker holding its own guard across park to fail Stage 06, ok={ok}:\n{report}"
+            "expected worker holding its own guard across park to fail Stage 06, ok={command_succeeded}:\n{report}"
         );
 
         let lease_park_shared = r#"
@@ -750,19 +751,23 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
                 "|activation|::park_shared::<Payload, u32>(move request, @payload)",
                 "|activation|::park_mutable::<Payload, u32>(move request, @mutable payload)",
             );
-        for (name, src) in [
+        for (name, source) in [
             ("park-shared-under-guard", lease_park_shared),
             ("park-mutable-under-guard", lease_park_mutable.as_str()),
         ] {
-            let (ok, report) = program::project::check(
+            let (command_succeeded, report) = program::project::check(
                 name,
-                &[("main.omg", src), ("build.omg", super::atomic_guard::BUILD)],
+                &[
+                    ("main.omg", source),
+                    ("build.omg", super::atomic_guard::BUILD),
+                ],
                 &["build", "--target", "linux_x86_64", "build.omg"],
             );
             assert!(
-                !ok && !report.contains("internal compiler error")
+                !command_succeeded
+                    && !report.contains("internal compiler error")
                     && report.contains("cannot be held across an internal activation park"),
-                "{name}: expected TokenSuspend refusal, ok={ok}:\n{report}"
+                "{name}: expected TokenSuspend refusal, ok={command_succeeded}:\n{report}"
             );
         }
     }

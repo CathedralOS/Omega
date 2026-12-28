@@ -95,26 +95,26 @@ public machine float_source_eq(
 }
 
 machine params_match_step(
-    machine_params: @[ScalarParamRow],
-    block_params: @[ScalarParamRow],
+    machine_parameters: @[ScalarParamRow],
+    block_parameters: @[ScalarParamRow],
     block_start: u64,
     index: u64,
     byte_length: u64
 ) -> bool8
     requires index <= byte_length
-    requires byte_length <= machine_params.length
-    requires block_start <= block_params.length
-    requires byte_length <= block_params.length - block_start
+    requires byte_length <= machine_parameters.length
+    requires block_start <= block_parameters.length
+    requires byte_length <= block_parameters.length - block_start
     terminates by byte_length - index
 {
     let outcome: bool8 = match index == byte_length {
         true -> true,
         false -> {
-            let mp: ScalarParamRow = machine_params[index];
-            let bp: ScalarParamRow = block_params[block_start + index];
+            let mp: ScalarParamRow = machine_parameters[index];
+            let bp: ScalarParamRow = block_parameters[block_start + index];
             match mp.value_id == bp.value_id && mp.float_format == bp.float_format {
                 false -> false,
-                true -> params_match_step(machine_params, block_params, block_start, index + 1u64, byte_length)
+                true -> params_match_step(machine_parameters, block_parameters, block_start, index + 1u64, byte_length)
             }
         }
     };
@@ -124,21 +124,21 @@ machine params_match_step(
 machine is_entry_header_repeat(
     entry_block_id: u32,
     block: BlockParamRangeRow,
-    machine_params: @[ScalarParamRow],
-    machine_params_len: u64,
-    block_params: @[ScalarParamRow]
+    machine_parameters: @[ScalarParamRow],
+    machine_parameters_length: u64,
+    block_parameters: @[ScalarParamRow]
 ) -> bool8
-    requires machine_params_len <= machine_params.length
+    requires machine_parameters_length <= machine_parameters.length
 {
-    let outcome: bool8 = match block.block_id == entry_block_id && block.params_len == machine_params_len {
+    let outcome: bool8 = match block.block_id == entry_block_id && block.params_len == machine_parameters_length {
         false -> false,
         true -> {
-            match block.params_start <= block_params.length {
+            match block.params_start <= block_parameters.length {
                 false -> false,
                 true -> {
-                    match machine_params_len <= block_params.length - block.params_start {
+                    match machine_parameters_length <= block_parameters.length - block.params_start {
                         false -> false,
-                        true -> params_match_step(machine_params, block_params, block.params_start, 0u64, machine_params_len)
+                        true -> params_match_step(machine_parameters, block_parameters, block.params_start, 0u64, machine_parameters_length)
                     }
                 }
             }
@@ -149,31 +149,31 @@ machine is_entry_header_repeat(
 
 machine collect_machine_params_step(
     owner_id: u32,
-    machine_params: @[ScalarParamRow],
+    machine_parameters: @[ScalarParamRow],
     index: u64,
     byte_length: u64,
-    out: @mutable [FloatMeaningSourceRow],
-    out_len: u64
+    output: @mutable [FloatMeaningSourceRow],
+    output_length: u64
 ) -> FloatSourceBuildResult
     requires index <= byte_length
-    requires byte_length <= machine_params.length
-    requires out_len <= out.length
+    requires byte_length <= machine_parameters.length
+    requires output_length <= output.length
     terminates by byte_length - index
 {
     let outcome: FloatSourceBuildResult = match index == byte_length {
-        true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
+        true -> FloatSourceBuildResult { status: FMS_OK, count: output_length },
         false -> {
-            let parameter: ScalarParamRow = machine_params[index];
+            let parameter: ScalarParamRow = machine_parameters[index];
             match parameter.float_format == FLOAT_NONE {
-                true -> collect_machine_params_step(owner_id, machine_params, index + 1u64, byte_length, out, out_len),
+                true -> collect_machine_params_step(owner_id, machine_parameters, index + 1u64, byte_length, output, output_length),
                 false -> {
                     match parameter.float_format > FLOAT_BINARY64 {
                         true -> FloatSourceBuildResult { status: FMS_ERR_FORMAT_MISMATCH, count: 0u64 },
                         false -> {
-                            match out_len < out.length {
+                            match output_length < output.length {
                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                 true -> {
-                                    out[out_len] = FloatMeaningSourceRow {
+                                    output[output_length] = FloatMeaningSourceRow {
                                         kind: SRC_MACHINE_PARAM,
                                         owner_id: owner_id,
                                         block_or_op_id: 0u32,
@@ -181,7 +181,7 @@ machine collect_machine_params_step(
                                         float_format: parameter.float_format,
                                         literal_bits: 0u64
                                     };
-                                    collect_machine_params_step(owner_id, machine_params, index + 1u64, byte_length, out, out_len + 1u64)
+                                    collect_machine_params_step(owner_id, machine_parameters, index + 1u64, byte_length, output, output_length + 1u64)
                                 }
                             }
                         }
@@ -196,31 +196,31 @@ machine collect_machine_params_step(
 machine collect_one_block_params_step(
     owner_id: u32,
     block_id: u32,
-    block_params: @[ScalarParamRow],
+    block_parameters: @[ScalarParamRow],
     index: u64,
     end: u64,
-    out: @mutable [FloatMeaningSourceRow],
-    out_len: u64
+    output: @mutable [FloatMeaningSourceRow],
+    output_length: u64
 ) -> FloatSourceBuildResult
     requires index <= end
-    requires end <= block_params.length
-    requires out_len <= out.length
+    requires end <= block_parameters.length
+    requires output_length <= output.length
     terminates by end - index
 {
     let outcome: FloatSourceBuildResult = match index == end {
-        true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
+        true -> FloatSourceBuildResult { status: FMS_OK, count: output_length },
         false -> {
-            let parameter: ScalarParamRow = block_params[index];
+            let parameter: ScalarParamRow = block_parameters[index];
             match parameter.float_format == FLOAT_NONE {
-                true -> collect_one_block_params_step(owner_id, block_id, block_params, index + 1u64, end, out, out_len),
+                true -> collect_one_block_params_step(owner_id, block_id, block_parameters, index + 1u64, end, output, output_length),
                 false -> {
                     match parameter.float_format > FLOAT_BINARY64 {
                         true -> FloatSourceBuildResult { status: FMS_ERR_FORMAT_MISMATCH, count: 0u64 },
                         false -> {
-                            match out_len < out.length {
+                            match output_length < output.length {
                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                 true -> {
-                                    out[out_len] = FloatMeaningSourceRow {
+                                    output[output_length] = FloatMeaningSourceRow {
                                         kind: SRC_BLOCK_PARAM,
                                         owner_id: owner_id,
                                         block_or_op_id: block_id,
@@ -228,7 +228,7 @@ machine collect_one_block_params_step(
                                         float_format: parameter.float_format,
                                         literal_bits: 0u64
                                     };
-                                    collect_one_block_params_step(owner_id, block_id, block_params, index + 1u64, end, out, out_len + 1u64)
+                                    collect_one_block_params_step(owner_id, block_id, block_parameters, index + 1u64, end, output, output_length + 1u64)
                                 }
                             }
                         }
@@ -243,73 +243,73 @@ machine collect_one_block_params_step(
 machine collect_blocks_step(
     owner_id: u32,
     entry_block_id: u32,
-    machine_params: @[ScalarParamRow],
-    machine_params_len: u64,
+    machine_parameters: @[ScalarParamRow],
+    machine_parameters_length: u64,
     blocks: @[BlockParamRangeRow],
     index: u64,
-    blocks_len: u64,
-    block_params: @[ScalarParamRow],
-    out: @mutable [FloatMeaningSourceRow],
-    out_len: u64
+    blocks_length: u64,
+    block_parameters: @[ScalarParamRow],
+    output: @mutable [FloatMeaningSourceRow],
+    output_length: u64
 ) -> FloatSourceBuildResult
-    requires index <= blocks_len
-    requires blocks_len <=
+    requires index <= blocks_length
+    requires blocks_length <=
     blocks.length
-    requires machine_params_len <= machine_params.length
-    requires out_len <= out.length
-    terminates by blocks_len - index
+    requires machine_parameters_length <= machine_parameters.length
+    requires output_length <= output.length
+    terminates by blocks_length - index
 {
-    let outcome: FloatSourceBuildResult = match index == blocks_len {
-        true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
+    let outcome: FloatSourceBuildResult = match index == blocks_length {
+        true -> FloatSourceBuildResult { status: FMS_OK, count: output_length },
         false -> {
             let block: BlockParamRangeRow = blocks[index];
-            match block.params_start <= block_params.length {
+            match block.params_start <= block_parameters.length {
                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                 true -> {
-                    match block.params_len <= block_params.length - block.params_start {
+                    match block.params_len <= block_parameters.length - block.params_start {
                         false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                         true -> {
-                            let skip: bool8 = is_entry_header_repeat(entry_block_id, block, machine_params, machine_params_len, block_params);
+                            let skip: bool8 = is_entry_header_repeat(entry_block_id, block, machine_parameters, machine_parameters_length, block_parameters);
                             match skip {
                                 true ->
                                     collect_blocks_step(
                                         owner_id,
                                         entry_block_id,
-                                        machine_params,
-                                        machine_params_len,
+                                        machine_parameters,
+                                        machine_parameters_length,
                                         blocks,
                                         index + 1u64,
-                                        blocks_len,
-                                        block_params,
-                                        out,
-                                        out_len
+                                        blocks_length,
+                                        block_parameters,
+                                        output,
+                                        output_length
                                     ),
                                 false -> {
                                     let sub: FloatSourceBuildResult = collect_one_block_params_step(
                                         owner_id,
                                         block.block_id,
-                                        block_params,
+                                        block_parameters,
                                         block.params_start,
                                         block.params_start + block.params_len,
-                                        out,
-                                        out_len
+                                        output,
+                                        output_length
                                     );
                                     match sub.status != FMS_OK {
                                         true -> FloatSourceBuildResult { status: sub.status, count: 0u64 },
                                         false -> {
-                                            match sub.count <= out.length {
+                                            match sub.count <= output.length {
                                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                                 true ->
                                                     collect_blocks_step(
                                                         owner_id,
                                                         entry_block_id,
-                                                        machine_params,
-                                                        machine_params_len,
+                                                        machine_parameters,
+                                                        machine_parameters_length,
                                                         blocks,
                                                         index + 1u64,
-                                                        blocks_len,
-                                                        block_params,
-                                                        out,
+                                                        blocks_length,
+                                                        block_parameters,
+                                                        output,
                                                         sub.count
                                                     )
                                             }
@@ -328,23 +328,23 @@ machine collect_blocks_step(
 
 machine collect_ops_step(
     owner_id: u32,
-    ops: @[FloatOpRow],
+    operations: @[FloatOpRow],
     index: u64,
-    ops_len: u64,
-    out: @mutable [FloatMeaningSourceRow],
-    out_len: u64
+    operations_length: u64,
+    output: @mutable [FloatMeaningSourceRow],
+    output_length: u64
 ) -> FloatSourceBuildResult
-    requires index <= ops_len
-    requires ops_len <= ops.length
-    requires out_len <= out.length
-    terminates by ops_len - index
+    requires index <= operations_length
+    requires operations_length <= operations.length
+    requires output_length <= output.length
+    terminates by operations_length - index
 {
-    let outcome: FloatSourceBuildResult = match index == ops_len {
-        true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
+    let outcome: FloatSourceBuildResult = match index == operations_length {
+        true -> FloatSourceBuildResult { status: FMS_OK, count: output_length },
         false -> {
-            let operation: FloatOpRow = ops[index];
+            let operation: FloatOpRow = operations[index];
             match !operation.has_scalar_result || operation.float_format == FLOAT_NONE {
-                true -> collect_ops_step(owner_id, ops, index + 1u64, ops_len, out, out_len),
+                true -> collect_ops_step(owner_id, operations, index + 1u64, operations_length, output, output_length),
                 false -> {
                     match operation.float_format > FLOAT_BINARY64 {
                         true -> FloatSourceBuildResult { status: FMS_ERR_FORMAT_MISMATCH, count: 0u64 },
@@ -352,14 +352,14 @@ machine collect_ops_step(
                             match !operation.has_semantic_row {
                                 true -> FloatSourceBuildResult { status: FMS_ERR_MISSING_SEMANTIC_ROW, count: 0u64 },
                                 false -> {
-                                    match out_len < out.length {
+                                    match output_length < output.length {
                                         false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                         true -> {
                                             let kind: u8 = match operation.is_call_composition {
                                                 true -> SRC_CALL_RESULT,
                                                 false -> SRC_OP_RESULT
                                             };
-                                            out[out_len] = FloatMeaningSourceRow {
+                                            output[output_length] = FloatMeaningSourceRow {
                                                 kind: kind,
                                                 owner_id: owner_id,
                                                 block_or_op_id: operation.op_id,
@@ -367,7 +367,7 @@ machine collect_ops_step(
                                                 float_format: operation.float_format,
                                                 literal_bits: 0u64
                                             };
-                                            collect_ops_step(owner_id, ops, index + 1u64, ops_len, out, out_len + 1u64)
+                                            collect_ops_step(owner_id, operations, index + 1u64, operations_length, output, output_length + 1u64)
                                         }
                                     }
                                 }
@@ -393,11 +393,11 @@ machine sift_down_float_sources(
     let tail_count: u64 = heap_count - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let largest_child: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - remaining_after_left;
+            let largest_child: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_count - (remaining_after_left - 1u64);
                     match rows[right_child].value_id > rows[left_child].value_id {
                         true -> right_child,
                         false -> left_child
@@ -491,17 +491,17 @@ machine sources_strictly_sorted(
 }
 
 machine sort_and_check_unique_step(
-    out: @mutable [FloatMeaningSourceRow],
+    output: @mutable [FloatMeaningSourceRow],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= out.length
+    requires byte_length <= output.length
 {
     let outcome: bool8 = match byte_length <= 1u64 {
         true -> true,
         false -> {
-            build_float_sources_heap(out, byte_length, byte_length / 2u64);
-            extract_float_sources_heap(out, byte_length);
-            check_unique_sorted_float_sources(@out[..], 1u64, byte_length)
+            build_float_sources_heap(output, byte_length, byte_length / 2u64);
+            extract_float_sources_heap(output, byte_length);
+            check_unique_sorted_float_sources(@output[..], 1u64, byte_length)
         }
     };
     outcome
@@ -512,57 +512,74 @@ machine sort_and_check_unique_step(
 public machine build_float_meaning_sources(
     owner_id: u32,
     entry_block_id: u32,
-    machine_params: @[ScalarParamRow],
-    machine_params_len: u64,
+    machine_parameters: @[ScalarParamRow],
+    machine_parameters_length: u64,
     blocks: @[BlockParamRangeRow],
-    blocks_len: u64,
-    block_params: @[ScalarParamRow],
-    ops: @[FloatOpRow],
-    ops_len: u64,
-    out: @mutable [FloatMeaningSourceRow]
+    blocks_length: u64,
+    block_parameters: @[ScalarParamRow],
+    operations: @[FloatOpRow],
+    operations_length: u64,
+    output: @mutable [FloatMeaningSourceRow]
 ) -> FloatSourceBuildResult
-    requires machine_params_len <= machine_params.length
-    requires blocks_len <=
+    requires machine_parameters_length <= machine_parameters.length
+    requires blocks_length <=
     blocks.length
-    requires ops_len <= ops.length
+    requires operations_length <= operations.length
 {
-    let second_value: FloatSourceBuildResult = collect_machine_params_step(owner_id, machine_params, 0u64, machine_params_len, out, 0u64);
-    let outcome: FloatSourceBuildResult = match second_value.status != FMS_OK {
-        true -> FloatSourceBuildResult { status: second_value.status, count: 0u64 },
+    let collect_machine_parameters_step_result: FloatSourceBuildResult = collect_machine_params_step(
+        owner_id,
+        machine_parameters,
+        0u64,
+        machine_parameters_length,
+        output,
+        0u64
+    );
+    let outcome: FloatSourceBuildResult = match collect_machine_parameters_step_result.status != FMS_OK {
+        true -> FloatSourceBuildResult {
+                status: collect_machine_parameters_step_result.status,
+                count: 0u64
+            },
         false -> {
-            match second_value.count <= out.length {
+            match collect_machine_parameters_step_result.count <= output.length {
                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                 true -> {
-                    let r2: FloatSourceBuildResult = collect_blocks_step(
+                    let float_source_build_result: FloatSourceBuildResult = collect_blocks_step(
                         owner_id,
                         entry_block_id,
-                        machine_params,
-                        machine_params_len,
+                        machine_parameters,
+                        machine_parameters_length,
                         blocks,
                         0u64,
-                        blocks_len,
-                        block_params,
-                        out,
-                        second_value.count
+                        blocks_length,
+                        block_parameters,
+                        output,
+                        collect_machine_parameters_step_result.count
                     );
-                    match r2.status != FMS_OK {
-                        true -> FloatSourceBuildResult { status: r2.status, count: 0u64 },
+                    match float_source_build_result.status != FMS_OK {
+                        true -> FloatSourceBuildResult { status: float_source_build_result.status, count: 0u64 },
                         false -> {
-                            match r2.count <= out.length {
+                            match float_source_build_result.count <= output.length {
                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                 true -> {
-                                    let r3: FloatSourceBuildResult = collect_ops_step(owner_id, ops, 0u64, ops_len, out, r2.count);
-                                    match r3.status != FMS_OK {
-                                        true -> FloatSourceBuildResult { status: r3.status, count: 0u64 },
+                                    let float_source_build_result_2: FloatSourceBuildResult = collect_ops_step(
+                                        owner_id,
+                                        operations,
+                                        0u64,
+                                        operations_length,
+                                        output,
+                                        float_source_build_result.count
+                                    );
+                                    match float_source_build_result_2.status != FMS_OK {
+                                        true -> FloatSourceBuildResult { status: float_source_build_result_2.status, count: 0u64 },
                                         false -> {
-                                            match r3.count <= out.length {
+                                            match float_source_build_result_2.count <= output.length {
                                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                                 true -> {
-                                                    match r3.count <= 1u64 {
-                                                        true -> r3,
+                                                    match float_source_build_result_2.count <= 1u64 {
+                                                        true -> float_source_build_result_2,
                                                         false -> {
-                                                            match sort_and_check_unique_step(out, r3.count) {
-                                                                true -> r3,
+                                                            match sort_and_check_unique_step(output, float_source_build_result_2.count) {
+                                                                true -> float_source_build_result_2,
                                                                 false -> FloatSourceBuildResult { status: FMS_ERR_DUPLICATE_PRODUCER, count: 0u64 }
                                                             }
                                                         }
@@ -629,10 +646,10 @@ machine bsearch_value_step(
 // Mirrors `Sources::source`.
 public machine resolve_float_source(
     sources: @[FloatMeaningSourceRow],
-    sources_len: u64,
+    sources_length: u64,
     query: ScalarTermQuery
 ) -> FloatSourceLookupResult
-    requires sources_len <= sources.length
+    requires sources_length <= sources.length
 {
     let outcome: FloatSourceLookupResult = match query.kind == TERM_F32_LIT {
         true -> {
@@ -678,14 +695,14 @@ public machine resolve_float_source(
                                         source: empty_float_source()
                                     },
                                 false -> {
-                                    match sources_strictly_sorted(sources, sources_len) {
+                                    match sources_strictly_sorted(sources, sources_length) {
                                         false -> FloatSourceLookupResult {
                                                 status: FMS_ERR_SOURCE_MISMATCH,
                                                 source: empty_float_source()
                                             },
                                         true -> {
-                                            let position: u64 = bsearch_value_step(sources, 0u64, sources_len, query.value_id);
-                                            match position < sources_len {
+                                            let position: u64 = bsearch_value_step(sources, 0u64, sources_length, query.value_id);
+                                            match position < sources_length {
                                                 false -> FloatSourceLookupResult { status: FMS_ERR_NO_PRODUCER, source: empty_float_source() },
                                                 true -> {
                                                     let found: FloatMeaningSourceRow = sources[position];
@@ -723,13 +740,13 @@ public machine resolve_float_source(
 // Mirrors `Sources::validate_source`.
 public machine validate_float_source(
     sources: @[FloatMeaningSourceRow],
-    sources_len: u64,
+    sources_length: u64,
     query: ScalarTermQuery,
     claimed: FloatMeaningSourceRow
 ) -> u8
-    requires sources_len <= sources.length
+    requires sources_length <= sources.length
 {
-    let outcome: FloatSourceLookupResult = resolve_float_source(sources, sources_len, query);
+    let outcome: FloatSourceLookupResult = resolve_float_source(sources, sources_length, query);
     let selected_outcome: u8 = match outcome.status != FMS_OK {
         true -> outcome.status,
         false -> {

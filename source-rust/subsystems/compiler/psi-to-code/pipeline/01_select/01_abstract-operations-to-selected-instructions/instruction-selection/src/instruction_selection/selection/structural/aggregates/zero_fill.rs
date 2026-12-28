@@ -169,7 +169,7 @@ pub(crate) fn emit_zero_chunks(
         None
     };
     for &(offset, width) in chunks {
-        let (pointer_reg, displacement) =
+        let (pointer_register, displacement) =
             super::super::memory_pointer(builder, row, place, pointer, offset, u32::from(width))?;
         memory(builder, row, place, offset, u32::from(width), role)?;
         if width == 32 {
@@ -179,7 +179,7 @@ pub(crate) fn emit_zero_chunks(
                     byte_offset: displacement,
                 },
                 store_256_key,
-                &[pointer_reg, reg],
+                &[pointer_register, reg],
                 row_provenance.clone(),
             )?;
         } else if width == 16 {
@@ -189,7 +189,7 @@ pub(crate) fn emit_zero_chunks(
                     byte_offset: displacement,
                 },
                 store_128_key,
-                &[pointer_reg, reg],
+                &[pointer_register, reg],
                 row_provenance.clone(),
             )?;
         } else {
@@ -197,7 +197,7 @@ pub(crate) fn emit_zero_chunks(
             builder.emit_store(
                 displacement,
                 width,
-                pointer_reg,
+                pointer_register,
                 reg,
                 row_provenance.clone(),
             )?;
@@ -333,7 +333,7 @@ pub(crate) fn zero_copy_end(
                 .byte_offset
                 .checked_add(cursor)
                 .ok_or_else(SelectedInstructionError::custody)?;
-            let (pointer_reg, displacement) = super::super::memory_pointer(
+            let (pointer_register, displacement) = super::super::memory_pointer(
                 builder,
                 row,
                 destination.place,
@@ -358,7 +358,7 @@ pub(crate) fn zero_copy_end(
                         byte_offset: displacement,
                     },
                     store_256_key,
-                    &[pointer_reg, reg],
+                    &[pointer_register, reg],
                     row_provenance.clone(),
                 )?;
             } else if width == 16 {
@@ -369,7 +369,7 @@ pub(crate) fn zero_copy_end(
                         byte_offset: displacement,
                     },
                     store_128_key,
-                    &[pointer_reg, reg],
+                    &[pointer_register, reg],
                     row_provenance.clone(),
                 )?;
             } else {
@@ -377,7 +377,7 @@ pub(crate) fn zero_copy_end(
                 builder.emit_store(
                     displacement,
                     width,
-                    pointer_reg,
+                    pointer_register,
                     reg,
                     row_provenance.clone(),
                 )?;

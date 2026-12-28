@@ -52,54 +52,62 @@ fn uvw() -> [Level; 3] {
     ]
 }
 
-fn carrier_scheme(s: &mut SyntaxArena, declaration: u32) -> Syntax {
-    s.scheme_at(declaration, uv())
+fn carrier_scheme(syntax_arena: &mut SyntaxArena, declaration: u32) -> Syntax {
+    syntax_arena.scheme_at(declaration, uv())
 }
 
-fn motive_scheme(s: &mut SyntaxArena, declaration: u32) -> Syntax {
-    s.scheme_at(declaration, uvw())
+fn motive_scheme(syntax_arena: &mut SyntaxArena, declaration: u32) -> Syntax {
+    syntax_arena.scheme_at(declaration, uvw())
 }
 
-fn quotient_of(s: &mut SyntaxArena) -> Syntax {
-    let head = carrier_scheme(s, QUOTIENT);
-    let a = s.v("A");
-    let r = s.v("R");
-    s.apps(head, [a, r])
+fn quotient_of(syntax_arena: &mut SyntaxArena) -> Syntax {
+    let head = carrier_scheme(syntax_arena, QUOTIENT);
+    let a = syntax_arena.v("A");
+    let r = syntax_arena.v("R");
+    syntax_arena.apps(head, [a, r])
 }
 
-fn project_of(s: &mut SyntaxArena, representative: Syntax) -> Syntax {
-    let head = carrier_scheme(s, QUOTIENT_PROJECT);
-    let a = s.v("A");
-    let r = s.v("R");
-    s.apps(head, [a, r, representative])
+fn project_of(syntax_arena: &mut SyntaxArena, representative: Syntax) -> Syntax {
+    let head = carrier_scheme(syntax_arena, QUOTIENT_PROJECT);
+    let a = syntax_arena.v("A");
+    let r = syntax_arena.v("R");
+    syntax_arena.apps(head, [a, r, representative])
 }
 
-fn related(s: &mut SyntaxArena, left: Syntax, right: Syntax) -> Syntax {
-    let r = s.v("R");
-    let r_left = s.app(r, left);
-    s.app(r_left, right)
+fn related(syntax_arena: &mut SyntaxArena, left: Syntax, right: Syntax) -> Syntax {
+    let r = syntax_arena.v("R");
+    let r_left = syntax_arena.app(r, left);
+    syntax_arena.app(r_left, right)
 }
 
-fn is_set(s: &mut SyntaxArena, level: Level, ty: Syntax) -> Syntax {
-    let head = s.scheme_at(QUOTIENT_IS_SET, [level]);
-    s.app(head, ty)
+fn is_set(syntax_arena: &mut SyntaxArena, level: Level, type_term: Syntax) -> Syntax {
+    let head = syntax_arena.scheme_at(QUOTIENT_IS_SET, [level]);
+    syntax_arena.app(head, type_term)
 }
 
-fn sound_of(s: &mut SyntaxArena, left: Syntax, right: Syntax, evidence: Syntax) -> Syntax {
-    let head = carrier_scheme(s, QUOTIENT_SOUND);
-    let a = s.v("A");
-    let r = s.v("R");
-    s.apps(head, [a, r, left, right, evidence])
+fn sound_of(
+    syntax_arena: &mut SyntaxArena,
+    left: Syntax,
+    right: Syntax,
+    evidence: Syntax,
+) -> Syntax {
+    let head = carrier_scheme(syntax_arena, QUOTIENT_SOUND);
+    let a = syntax_arena.v("A");
+    let r = syntax_arena.v("R");
+    syntax_arena.apps(head, [a, r, left, right, evidence])
 }
 
 /// The carrier `A` and relation `R` every quotient law binds first,
 /// followed by `rest`.
-fn described(s: &mut SyntaxArena, rest: &[(&'static str, Syntax)]) -> Vec<(&'static str, Syntax)> {
-    let a = s.v("A");
-    let u1 = s.ty(1);
-    let inner = s.pi("_", a, u1);
-    let relation = s.pi("_", a, inner);
-    let u0 = s.ty(0);
+fn described(
+    syntax_arena: &mut SyntaxArena,
+    rest: &[(&'static str, Syntax)],
+) -> Vec<(&'static str, Syntax)> {
+    let a = syntax_arena.v("A");
+    let u1 = syntax_arena.ty(1);
+    let inner = syntax_arena.pi("_", a, u1);
+    let relation = syntax_arena.pi("_", a, inner);
+    let u0 = syntax_arena.ty(0);
     let mut parameters = Vec::with_capacity(2 + rest.len());
     parameters.push(("A", u0));
     parameters.push(("R", relation));
@@ -107,15 +115,15 @@ fn described(s: &mut SyntaxArena, rest: &[(&'static str, Syntax)]) -> Vec<(&'sta
     parameters
 }
 
-fn pi_description(s: &mut SyntaxArena, rest: Syntax) -> Syntax {
-    let binders = described(s, &[]);
-    s.pis(binders, rest)
+fn pi_description(syntax_arena: &mut SyntaxArena, rest: Syntax) -> Syntax {
+    let binders = described(syntax_arena, &[]);
+    syntax_arena.pis(binders, rest)
 }
 
-fn motive_type(s: &mut SyntaxArena) -> Syntax {
-    let q = quotient_of(s);
-    let u2 = s.ty(2);
-    s.pi("_", q, u2)
+fn motive_type(syntax_arena: &mut SyntaxArena) -> Syntax {
+    let q = quotient_of(syntax_arena);
+    let u2 = syntax_arena.ty(2);
+    syntax_arena.pi("_", q, u2)
 }
 
 /// Proofs that a quotient's relation `R` is a mere proposition at every

@@ -375,7 +375,7 @@ machine min_u64(
 }
 
 machine collect_unit_constants(
-    ops: @[CycleScalarOp],
+    operations: @[CycleScalarOp],
     cursor: u64,
     op_count: u64,
     units_out: @mutable [u64],
@@ -383,7 +383,7 @@ machine collect_unit_constants(
     minimum_id: u64,
     maximum_id: u64
 ) -> CollectUnitsOutcome
-    requires op_count <= ops.length
+    requires op_count <= operations.length
     requires cursor <= op_count
     requires unit_count <= units_out.length
     ensures result.unit_count <= units_out.length
@@ -396,7 +396,7 @@ machine collect_unit_constants(
                 maximum_id: maximum_id
             },
         false -> {
-            let operation: CycleScalarOp = ops[cursor];
+            let operation: CycleScalarOp = operations[cursor];
             match operation.op_kind == IND_OP_UNIT_CONST && operation.has_scalar_result {
                 true -> {
                     let value_id: u64 = operation.result_value_id;
@@ -409,9 +409,9 @@ machine collect_unit_constants(
                         true -> value_id,
                         false -> max_u64(maximum_id, value_id)
                     };
-                    collect_unit_constants(ops, cursor + 1u64, op_count, units_out, unit_count + 1u64, next_minimum, next_maximum)
+                    collect_unit_constants(operations, cursor + 1u64, op_count, units_out, unit_count + 1u64, next_minimum, next_maximum)
                 },
-                false -> collect_unit_constants(ops, cursor + 1u64, op_count, units_out, unit_count, minimum_id, maximum_id)
+                false -> collect_unit_constants(operations, cursor + 1u64, op_count, units_out, unit_count, minimum_id, maximum_id)
             }
         }
     };
@@ -475,14 +475,14 @@ machine dense_bitset_contains(
 }
 
 machine collect_unit_step_edges_single(
-    ops: @[CycleScalarOp],
+    operations: @[CycleScalarOp],
     cursor: u64,
     op_count: u64,
     unit_value_id: u64,
     edges_out: @mutable [TransferEdge],
     edge_count: u64
 ) -> u64
-    requires op_count <= ops.length
+    requires op_count <= operations.length
     requires cursor <= op_count
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
@@ -491,7 +491,7 @@ machine collect_unit_step_edges_single(
     let outcome: u64 = match cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
-            let operation: CycleScalarOp = ops[cursor];
+            let operation: CycleScalarOp = operations[cursor];
             let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
             match is_add_or_sub && operation.has_scalar_result && operation.right_value_id == unit_value_id {
                 true -> {
@@ -500,9 +500,9 @@ machine collect_unit_step_edges_single(
                         source_value_id: operation.left_value_id,
                         unit_step: true
                     };
-                    collect_unit_step_edges_single(ops, cursor + 1u64, op_count, unit_value_id, edges_out, edge_count + 1u64)
+                    collect_unit_step_edges_single(operations, cursor + 1u64, op_count, unit_value_id, edges_out, edge_count + 1u64)
                 },
-                false -> collect_unit_step_edges_single(ops, cursor + 1u64, op_count, unit_value_id, edges_out, edge_count)
+                false -> collect_unit_step_edges_single(operations, cursor + 1u64, op_count, unit_value_id, edges_out, edge_count)
             }
         }
     };
@@ -510,7 +510,7 @@ machine collect_unit_step_edges_single(
 }
 
 machine collect_unit_step_edges_dense(
-    ops: @[CycleScalarOp],
+    operations: @[CycleScalarOp],
     cursor: u64,
     op_count: u64,
     unit_bits: @[u64],
@@ -519,7 +519,7 @@ machine collect_unit_step_edges_dense(
     edges_out: @mutable [TransferEdge],
     edge_count: u64
 ) -> u64
-    requires op_count <= ops.length
+    requires op_count <= operations.length
     requires cursor <= op_count
     requires unit_bits.length == DENSE_BITSET_WORDS
     requires span < DENSE_BITSET_SPAN
@@ -530,7 +530,7 @@ machine collect_unit_step_edges_dense(
     let outcome: u64 = match cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
-            let operation: CycleScalarOp = ops[cursor];
+            let operation: CycleScalarOp = operations[cursor];
             let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
             match is_add_or_sub && operation.has_scalar_result && dense_bitset_contains(unit_bits, base_id, span, operation.right_value_id) {
                 true -> {
@@ -539,9 +539,9 @@ machine collect_unit_step_edges_dense(
                         source_value_id: operation.left_value_id,
                         unit_step: true
                     };
-                    collect_unit_step_edges_dense(ops, cursor + 1u64, op_count, unit_bits, base_id, span, edges_out, edge_count + 1u64)
+                    collect_unit_step_edges_dense(operations, cursor + 1u64, op_count, unit_bits, base_id, span, edges_out, edge_count + 1u64)
                 },
-                false -> collect_unit_step_edges_dense(ops, cursor + 1u64, op_count, unit_bits, base_id, span, edges_out, edge_count)
+                false -> collect_unit_step_edges_dense(operations, cursor + 1u64, op_count, unit_bits, base_id, span, edges_out, edge_count)
             }
         }
     };
@@ -549,7 +549,7 @@ machine collect_unit_step_edges_dense(
 }
 
 machine collect_unit_step_edges(
-    ops: @[CycleScalarOp],
+    operations: @[CycleScalarOp],
     cursor: u64,
     op_count: u64,
     units: @[u64],
@@ -557,7 +557,7 @@ machine collect_unit_step_edges(
     edges_out: @mutable [TransferEdge],
     edge_count: u64
 ) -> u64
-    requires op_count <= ops.length
+    requires op_count <= operations.length
     requires cursor <= op_count
     requires unit_count <= units.length
     requires edge_count <= edges_out.length
@@ -567,7 +567,7 @@ machine collect_unit_step_edges(
     let outcome: u64 = match cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
-            let operation: CycleScalarOp = ops[cursor];
+            let operation: CycleScalarOp = operations[cursor];
             let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
             match is_add_or_sub && operation.has_scalar_result && binary_search_u64(units, 0u64, unit_count, operation.right_value_id) {
                 true -> {
@@ -576,9 +576,9 @@ machine collect_unit_step_edges(
                         source_value_id: operation.left_value_id,
                         unit_step: true
                     };
-                    collect_unit_step_edges(ops, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count + 1u64)
+                    collect_unit_step_edges(operations, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count + 1u64)
                 },
-                false -> collect_unit_step_edges(ops, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count)
+                false -> collect_unit_step_edges(operations, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count)
             }
         }
     };
@@ -695,7 +695,7 @@ machine collect_forwarding_edges(
 
 // Mirrors `access/induction.rs::Transfers::collect`.
 public machine collect_transfers(
-    ops: @[CycleScalarOp],
+    operations: @[CycleScalarOp],
     op_count: u64,
     forwards: @[CycleParamForward],
     forward_count: u64,
@@ -704,24 +704,24 @@ public machine collect_transfers(
     units_scratch: @mutable [u64],
     edges_out: @mutable [TransferEdge]
 ) -> CollectTransfersOutcome
-    requires op_count <= ops.length
+    requires op_count <= operations.length
     requires forward_count <= forwards.length
     requires cycle_block_count <= sorted_cycle_blocks.length
 {
-    let units: CollectUnitsOutcome = collect_unit_constants(ops, 0u64, op_count, units_scratch, 0u64, 0u64, 0u64);
+    let units: CollectUnitsOutcome = collect_unit_constants(operations, 0u64, op_count, units_scratch, 0u64, 0u64, 0u64);
     let unit_count: u64 = units.unit_count;
     let after_steps: u64 = match {
         unit_count == 0u64 -> 0u64,
-        unit_count == 1u64 -> collect_unit_step_edges_single(ops, 0u64, op_count, units.minimum_id, edges_out, 0u64),
+        unit_count == 1u64 -> collect_unit_step_edges_single(operations, 0u64, op_count, units.minimum_id, edges_out, 0u64),
         units.minimum_id <= units.maximum_id && units.maximum_id - units.minimum_id < DENSE_BITSET_SPAN -> {
             mutable unit_bits: [u64; 64];
             let unit_span: u64 = units.maximum_id - units.minimum_id;
             populate_dense_bitset(@units_scratch[..], 0u64, unit_count, units.minimum_id, @mutable unit_bits[..]);
-            collect_unit_step_edges_dense(ops, 0u64, op_count, @unit_bits[..], units.minimum_id, unit_span, edges_out, 0u64)
+            collect_unit_step_edges_dense(operations, 0u64, op_count, @unit_bits[..], units.minimum_id, unit_span, edges_out, 0u64)
         },
         _ -> {
             sort_u64_slice(units_scratch, 0u64, unit_count);
-            collect_unit_step_edges(ops, 0u64, op_count, @units_scratch[..], unit_count, edges_out, 0u64)
+            collect_unit_step_edges(operations, 0u64, op_count, @units_scratch[..], unit_count, edges_out, 0u64)
         }
     };
     let edge_count: u64 = match {

@@ -1,10 +1,10 @@
-use {compiler_foundation}/language-core/build_ops.omg as ops;
-use call_results_and_build_selections.omg as crb;
-use casts_and_domain_selections.omg as cds;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
+use call_results_and_build_selections.omg;
+use casts_and_domain_selections.omg;
 use equality_lowering_and_folding.omg as elf;
-use equality_preparation.omg as eqp;
-use operator_calls.omg as opc;
-use selections.omg as sel_ep;
+use equality_preparation.omg;
+use operator_calls.omg;
+use selections.omg;
 
 public trait Stage03SelectionsTests {
     machine run()
@@ -30,122 +30,185 @@ public machine test_call_results_peel_receiver_probe_and_build_selections()
     crashes? Trap
 {
     // 1. Parent-span fast-path lookup for declared call return type.
-    let syms: [|crb|::SymRow; 4] = [
-        |crb|::SymRow { kind: |crb|::SYM_KIND_MACHINE, parent: 0u32 },
-        |crb|::SymRow { kind: |crb|::SYM_KIND_STATE, parent: 0u32 },
-        |crb|::SymRow { kind: |crb|::SYM_KIND_TRAIT, parent: 0u32 },
-        |crb|::SymRow { kind: |crb|::SYM_KIND_STATE, parent: 2u32 }
+    let symbols: [|call_results_and_build_selections|::SymRow; 4] = [
+        |call_results_and_build_selections|::SymRow {
+            kind: |call_results_and_build_selections|::SYM_KIND_MACHINE,
+            parent: 0u32
+        },
+        |call_results_and_build_selections|::SymRow {
+            kind: |call_results_and_build_selections|::SYM_KIND_STATE,
+            parent: 0u32
+        },
+        |call_results_and_build_selections|::SymRow {
+            kind: |call_results_and_build_selections|::SYM_KIND_TRAIT,
+            parent: 0u32
+        },
+        |call_results_and_build_selections|::SymRow {
+            kind: |call_results_and_build_selections|::SYM_KIND_STATE,
+            parent: 2u32
+        }
     ];
-    let owner_spans: [|crb|::OwnerSpan; 4] = [
-        |crb|::OwnerSpan { start: 0u32, len: 1u32 },
-        |crb|::OwnerSpan { start: 0u32, len: 0u32 },
-        |crb|::OwnerSpan { start: 1u32, len: 1u32 },
-        |crb|::OwnerSpan { start: 0u32, len: 0u32 }
+    let owner_spans: [|call_results_and_build_selections|::OwnerSpan; 4] = [
+        |call_results_and_build_selections|::OwnerSpan { start: 0u32, len: 1u32 },
+        |call_results_and_build_selections|::OwnerSpan { start: 0u32, len: 0u32 },
+        |call_results_and_build_selections|::OwnerSpan { start: 1u32, len: 1u32 },
+        |call_results_and_build_selections|::OwnerSpan { start: 0u32, len: 0u32 }
     ];
-    let state_rows: [|crb|::StateReturnRow; 2] = [
-        |crb|::StateReturnRow { symbol: 1u32, has_return_type: true, return_type: 42u32 },
-        |crb|::StateReturnRow { symbol: 3u32, has_return_type: true, return_type: 99u32 }
+    let state_rows: [|call_results_and_build_selections|::StateReturnRow; 2] = [
+        |call_results_and_build_selections|::StateReturnRow { symbol: 1u32, has_return_type: true, return_type: 42u32 },
+        |call_results_and_build_selections|::StateReturnRow { symbol: 3u32, has_return_type: true, return_type: 99u32 }
     ];
-    let r_m: |crb|::CallReturnLookup = |crb|::lookup_declared_call_return(@syms[..], @owner_spans[..], @state_rows[..], 1u32, true);
+    let r_m: |call_results_and_build_selections|::CallReturnLookup = |call_results_and_build_selections|::lookup_declared_call_return(
+        @symbols[..],
+        @owner_spans[..],
+        @state_rows[..],
+        1u32,
+        true
+    );
     require_true(r_m.found && r_m.return_type == 42u32 && r_m.used_parent_fast_path);
-    let r_t: |crb|::CallReturnLookup = |crb|::lookup_declared_call_return(@syms[..], @owner_spans[..], @state_rows[..], 3u32, true);
+    let r_t: |call_results_and_build_selections|::CallReturnLookup = |call_results_and_build_selections|::lookup_declared_call_return(
+        @symbols[..],
+        @owner_spans[..],
+        @state_rows[..],
+        3u32,
+        true
+    );
     require_true(r_t.found && r_t.return_type == 99u32 && r_t.used_parent_fast_path);
-    let r_bad: |crb|::CallReturnLookup = |crb|::lookup_declared_call_return(@syms[..], @owner_spans[..], @state_rows[..], 0u32, true);
+    let r_bad: |call_results_and_build_selections|::CallReturnLookup = |call_results_and_build_selections|::lookup_declared_call_return(
+        @symbols[..],
+        @owner_spans[..],
+        @state_rows[..],
+        0u32,
+        true
+    );
     require_true(!r_bad.found);
 
     // 2. Peel Reference -> Constrained -> AliasUse -> Named.
-    let ptypes: [|crb|::PeelTypeNode; 4] = [
-        |crb|::PeelTypeNode { tag: |crb|::TY_NAMED, inner_ref: 0u32 },
-        |crb|::PeelTypeNode { tag: |crb|::TY_ALIAS_USE, inner_ref: 0u32 },
-        |crb|::PeelTypeNode { tag: |crb|::TY_CONSTRAINED, inner_ref: 1u32 },
-        |crb|::PeelTypeNode { tag: |crb|::TY_REFERENCE, inner_ref: 2u32 }
+    let ptypes: [|call_results_and_build_selections|::PeelTypeNode; 4] = [
+        |call_results_and_build_selections|::PeelTypeNode {
+            tag: |call_results_and_build_selections|::TY_NAMED,
+            inner_ref: 0u32
+        },
+        |call_results_and_build_selections|::PeelTypeNode {
+            tag: |call_results_and_build_selections|::TY_ALIAS_USE,
+            inner_ref: 0u32
+        },
+        |call_results_and_build_selections|::PeelTypeNode {
+            tag: |call_results_and_build_selections|::TY_CONSTRAINED,
+            inner_ref: 1u32
+        },
+        |call_results_and_build_selections|::PeelTypeNode {
+            tag: |call_results_and_build_selections|::TY_REFERENCE,
+            inner_ref: 2u32
+        }
     ];
-    require_true(|crb|::peel_type_reference(@ptypes[..], 3u32) == 0u32);
+    require_true(|call_results_and_build_selections|::peel_type_reference(@ptypes[..], 3u32) == 0u32);
 
     // 3. Computed receiver chain probe: Call-rooted vs Name-rooted.
-    let exprs: [|crb|::ReceiverExprNode; 5] = [
-        |crb|::ReceiverExprNode { kind: |crb|::EXPR_CALL, child_expr: 0u32, call_target: 1u32 },
-        |crb|::ReceiverExprNode {
-            kind: |crb|::EXPR_MEMBER,
+    let expressions: [|call_results_and_build_selections|::ReceiverExprNode; 5] = [
+        |call_results_and_build_selections|::ReceiverExprNode {
+            kind: |call_results_and_build_selections|::EXPR_CALL,
+            child_expr: 0u32,
+            call_target: 1u32
+        },
+        |call_results_and_build_selections|::ReceiverExprNode {
+            kind: |call_results_and_build_selections|::EXPR_MEMBER,
             child_expr: 0u32,
             call_target: 0u32
         },
-        |crb|::ReceiverExprNode {
-            kind: |crb|::EXPR_BORROW,
+        |call_results_and_build_selections|::ReceiverExprNode {
+            kind: |call_results_and_build_selections|::EXPR_BORROW,
             child_expr: 1u32,
             call_target: 0u32
         },
-        |crb|::ReceiverExprNode {
-            kind: |crb|::EXPR_INDEXED,
+        |call_results_and_build_selections|::ReceiverExprNode {
+            kind: |call_results_and_build_selections|::EXPR_INDEXED,
             child_expr: 2u32,
             call_target: 0u32
         },
-        |crb|::ReceiverExprNode { kind: |crb|::EXPR_OTHER, child_expr: 0u32, call_target: 0u32 }
+        |call_results_and_build_selections|::ReceiverExprNode {
+            kind: |call_results_and_build_selections|::EXPR_OTHER,
+            child_expr: 0u32,
+            call_target: 0u32
+        }
     ];
-    let p_call: |crb|::ReceiverProbeResult = |crb|::probe_computed_receiver_chain(@exprs[..], 3u32);
+    let p_call: |call_results_and_build_selections|::ReceiverProbeResult = |call_results_and_build_selections|::probe_computed_receiver_chain(
+        @expressions[..],
+        3u32
+    );
     require_true(p_call.rooted_at_call && p_call.call_target == 1u32 && p_call.projection_depth == 2u64);
-    let p_name: |crb|::ReceiverProbeResult = |crb|::probe_computed_receiver_chain(@exprs[..], 4u32);
+    let p_name: |call_results_and_build_selections|::ReceiverProbeResult = |call_results_and_build_selections|::probe_computed_receiver_chain(
+        @expressions[..],
+        4u32
+    );
     require_true(!p_name.rooted_at_call);
 
     // 4. Build selection protocol & inline value-helper planning.
-    let b_nat: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
-        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_NATIVE_BINDING },
+    let b_nat: |call_results_and_build_selections|::BuildSelectionPlan = |call_results_and_build_selections|::plan_build_selection_protocol(
+        |call_results_and_build_selections|::BuildSelectionRequest::Product { operation: |build_operations|::BUILD_OP_NATIVE_BINDING },
         3u64
     );
-    require_true(b_nat.protocol_op == |ops|::SEL_PROTO_BIND_NATIVE && b_nat.needs_preparation && b_nat.helper_count == 2u8);
-    require_true(b_nat.helper0_pos == 0u8 && b_nat.helper0_kind == |crb|::HELPER_RECEIVER);
-    require_true(b_nat.helper1_pos == 1u8 && b_nat.helper1_kind == |crb|::HELPER_TARGET);
+    require_true(b_nat.protocol_op == |build_operations|::SEL_PROTO_BIND_NATIVE && b_nat.needs_preparation && b_nat.helper_count == 2u8);
+    require_true(b_nat.helper0_pos == 0u8 && b_nat.helper0_kind == |call_results_and_build_selections|::HELPER_RECEIVER);
+    require_true(b_nat.helper1_pos == 1u8 && b_nat.helper1_kind == |call_results_and_build_selections|::HELPER_TARGET);
 
-    let b_test: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
-        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_TEST_GROUP_REGISTRATION },
+    let b_test: |call_results_and_build_selections|::BuildSelectionPlan = |call_results_and_build_selections|::plan_build_selection_protocol(
+        |call_results_and_build_selections|::BuildSelectionRequest::Product {
+            operation: |build_operations|::BUILD_OP_TEST_GROUP_REGISTRATION
+        },
         1u64
     );
-    require_true(b_test.protocol_op == |ops|::SEL_PROTO_REGISTER_TEST_GROUP && b_test.uses_tests_facet && b_test.helper_count == 0u8);
+    require_true(b_test.protocol_op == |build_operations|::SEL_PROTO_REGISTER_TEST_GROUP && b_test.uses_tests_facet && b_test.helper_count == 0u8);
 
-    let b_desc: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
-        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_FIELD_DESCRIPTION },
+    let b_desc: |call_results_and_build_selections|::BuildSelectionPlan = |call_results_and_build_selections|::plan_build_selection_protocol(
+        |call_results_and_build_selections|::BuildSelectionRequest::Product { operation: |build_operations|::BUILD_OP_FIELD_DESCRIPTION },
         1u64
     );
-    require_true(b_desc.protocol_op == |crb|::PROTO_INVALID);
-    let field: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
-        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_FIELD_DESCRIPTION },
+    require_true(b_desc.protocol_op == |call_results_and_build_selections|::PROTO_INVALID);
+    let field: |call_results_and_build_selections|::BuildSelectionPlan = |call_results_and_build_selections|::plan_build_selection_protocol(
+        |call_results_and_build_selections|::BuildSelectionRequest::Product { operation: |build_operations|::BUILD_OP_FIELD_DESCRIPTION },
         0
     );
-    require_true(field.protocol_op == |ops|::SEL_PROTO_DESCRIBE_FIELD && !field.needs_preparation && field.helper_count == 0);
-    let provider: |crb|::BuildSelectionRequest = |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_PROVIDER_SELECTION };
-    let target: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(provider, 3);
-    require_true(target.protocol_op == |ops|::SEL_PROTO_SELECT_PROVIDER && target.helper_count == 2 && target.helper1_kind == |crb|::HELPER_TARGET);
+    require_true(field.protocol_op == |build_operations|::SEL_PROTO_DESCRIBE_FIELD && !field.needs_preparation && field.helper_count == 0);
+    let provider: |call_results_and_build_selections|::BuildSelectionRequest = |call_results_and_build_selections|::BuildSelectionRequest::Product {
+        operation: |build_operations|::BUILD_OP_PROVIDER_SELECTION
+    };
+    let target: |call_results_and_build_selections|::BuildSelectionPlan = |call_results_and_build_selections|::plan_build_selection_protocol(provider, 3);
+    require_true(target.protocol_op == |build_operations|::SEL_PROTO_SELECT_PROVIDER && target.helper_count == 2 && target.helper1_kind == |call_results_and_build_selections|::HELPER_TARGET);
 
-    let b_bad: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::BuildSelectionRequest::Exclusion, 1u64);
-    require_true(b_bad.protocol_op == |crb|::PROTO_INVALID);
+    let b_bad: |call_results_and_build_selections|::BuildSelectionPlan = |call_results_and_build_selections|::plan_build_selection_protocol(
+        |call_results_and_build_selections|::BuildSelectionRequest::Exclusion,
+        1u64
+    );
+    require_true(b_bad.protocol_op == |call_results_and_build_selections|::PROTO_INVALID);
 }
 
 public machine test_qualification_casts_and_domain_selection_finalization()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
 {
-    mutable sels: [|cds|::SelectionRow; 4] = [
-        |cds|::SelectionRow {
-            kind: |cds|::SEL_KIND_OTHER,
-            state: |cds|::SEL_STATE_OTHER,
+    mutable sels: [|casts_and_domain_selections|::SelectionRow; 4] = [
+        |casts_and_domain_selections|::SelectionRow {
+            kind: |casts_and_domain_selections|::SEL_KIND_OTHER,
+            state: |casts_and_domain_selections|::SEL_STATE_OTHER,
             resolved_symbol: 0u32,
             has_nonempty_span: true
         },
-        |cds|::SelectionRow {
-            kind: |cds|::SEL_KIND_DOMAIN_MEMBERSHIP,
-            state: |cds|::SEL_STATE_LATE_BOUND_DOMAIN,
+        |casts_and_domain_selections|::SelectionRow {
+            kind: |casts_and_domain_selections|::SEL_KIND_DOMAIN_MEMBERSHIP,
+            state: |casts_and_domain_selections|::SEL_STATE_LATE_BOUND_DOMAIN,
             resolved_symbol: 0u32,
             has_nonempty_span: true
         },
-        |cds|::SelectionRow {
-            kind: |cds|::SEL_KIND_DOMAIN_MEMBERSHIP,
-            state: |cds|::SEL_STATE_RESOLVED,
+        |casts_and_domain_selections|::SelectionRow {
+            kind: |casts_and_domain_selections|::SEL_KIND_DOMAIN_MEMBERSHIP,
+            state: |casts_and_domain_selections|::SEL_STATE_RESOLVED,
             resolved_symbol: 55u32,
             has_nonempty_span: true
         },
-        |cds|::SelectionRow {
-            kind: |cds|::SEL_KIND_DOMAIN_MEMBERSHIP,
-            state: |cds|::SEL_STATE_LATE_BOUND_DOMAIN,
+        |casts_and_domain_selections|::SelectionRow {
+            kind: |casts_and_domain_selections|::SEL_KIND_DOMAIN_MEMBERSHIP,
+            state: |casts_and_domain_selections|::SEL_STATE_LATE_BOUND_DOMAIN,
             resolved_symbol: 0u32,
             has_nonempty_span: false
         }
@@ -153,56 +216,62 @@ public machine test_qualification_casts_and_domain_selection_finalization()
 
     // 1. Unique domain occurrence selection without Vec collection.
     let occs_ok: [u32; 2] = [0u32, 1u32];
-    let u_ok: |cds|::SingleDomainOccurrenceResult = |cds|::select_unique_domain_occurrence(@occs_ok[..], @sels[..]);
-    require_true(u_ok.status == |cds|::CUSTODY_OK && u_ok.occurrence == 1u32);
+    let u_ok: |casts_and_domain_selections|::SingleDomainOccurrenceResult = |casts_and_domain_selections|::select_unique_domain_occurrence(
+        @occs_ok[..],
+        @sels[..]
+    );
+    require_true(u_ok.status == |casts_and_domain_selections|::CUSTODY_OK && u_ok.occurrence == 1u32);
 
     let occs_dup: [u32; 2] = [1u32, 2u32];
-    require_true(|cds|::select_unique_domain_occurrence(@occs_dup[..], @sels[..]).status == |cds|::CUSTODY_ERR_MULTI_MATCHES);
+    require_true(|casts_and_domain_selections|::select_unique_domain_occurrence(@occs_dup[..], @sels[..]).status == |casts_and_domain_selections|::CUSTODY_ERR_MULTI_MATCHES);
 
     let occs_empty_span: [u32; 1] = [3u32];
-    require_true(|cds|::select_unique_domain_occurrence(@occs_empty_span[..], @sels[..]).status == |cds|::CUSTODY_ERR_INVALID_SPAN_OR_BINDING);
+    require_true(|casts_and_domain_selections|::select_unique_domain_occurrence(@occs_empty_span[..], @sels[..]).status == |casts_and_domain_selections|::CUSTODY_ERR_INVALID_SPAN_OR_BINDING);
 
     // 2. In-place domain selection finalization and consistency check.
-    let updates_ok: [|cds|::DomainSelectionUpdate; 3] = [
-        |cds|::DomainSelectionUpdate { occurrence: 1u32, domain_symbol: 77u32, domain_valid: true },
-        |cds|::DomainSelectionUpdate { occurrence: 2u32, domain_symbol: 55u32, domain_valid: true },
-        |cds|::DomainSelectionUpdate { occurrence: 0u32, domain_symbol: 0u32, domain_valid: false }
+    let updates_ok: [|casts_and_domain_selections|::DomainSelectionUpdate; 3] = [
+        |casts_and_domain_selections|::DomainSelectionUpdate { occurrence: 1u32, domain_symbol: 77u32, domain_valid: true },
+        |casts_and_domain_selections|::DomainSelectionUpdate { occurrence: 2u32, domain_symbol: 55u32, domain_valid: true },
+        |casts_and_domain_selections|::DomainSelectionUpdate { occurrence: 0u32, domain_symbol: 0u32, domain_valid: false }
     ];
-    let fin_ok: |cds|::FinalizeDomainsResult = |cds|::finalize_domain_selections_in_place(@updates_ok[..], @mutable sels[..]);
-    require_true(fin_ok.status == |cds|::CUSTODY_OK && fin_ok.finalized_count == 1u64 && fin_ok.verified_existing_count == 1u64);
-    require_true(sels[1].state == |cds|::SEL_STATE_RESOLVED && sels[1].resolved_symbol == 77u32);
+    let fin_ok: |casts_and_domain_selections|::FinalizeDomainsResult = |casts_and_domain_selections|::finalize_domain_selections_in_place(
+        @updates_ok[..],
+        @mutable sels[..]
+    );
+    require_true(fin_ok.status == |casts_and_domain_selections|::CUSTODY_OK && fin_ok.finalized_count == 1u64 && fin_ok.verified_existing_count == 1u64);
+    require_true(sels[1].state == |casts_and_domain_selections|::SEL_STATE_RESOLVED && sels[1].resolved_symbol == 77u32);
 
     // Changing an already-resolved domain target fails closed with CUSTODY_ERR_CHANGED_TARGET.
-    let updates_conflict: [|cds|::DomainSelectionUpdate; 1] = [|cds|::DomainSelectionUpdate { occurrence: 2u32, domain_symbol: 99u32, domain_valid: true }];
-    require_true(|cds|::finalize_domain_selections_in_place(@updates_conflict[..], @mutable sels[..]).status == |cds|::CUSTODY_ERR_CHANGED_TARGET);
+    let updates_conflict: [|casts_and_domain_selections|::DomainSelectionUpdate; 1] = [|casts_and_domain_selections|::DomainSelectionUpdate { occurrence: 2u32, domain_symbol: 99u32, domain_valid: true }];
+    require_true(|casts_and_domain_selections|::finalize_domain_selections_in_place(@updates_conflict[..], @mutable sels[..]).status == |casts_and_domain_selections|::CUSTODY_ERR_CHANGED_TARGET);
 
     // 3. Holder carrier identity agreement check (`domain_selections::normalize`).
-    let holders_ok: [|cds|::HolderCarrierRow; 2] = [
-        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
-        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 }
+    let holders_ok: [|casts_and_domain_selections|::HolderCarrierRow; 2] = [
+        |casts_and_domain_selections|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
+        |casts_and_domain_selections|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 }
     ];
-    require_true(|cds|::check_membership_holder_carriers(@holders_ok[..]) == |cds|::CARRIER_CHECK_OK);
+    require_true(|casts_and_domain_selections|::check_membership_holder_carriers(@holders_ok[..]) == |casts_and_domain_selections|::CARRIER_CHECK_OK);
 
-    let holders_conflict: [|cds|::HolderCarrierRow; 2] = [
-        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
-        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 11u32 }
+    let holders_conflict: [|casts_and_domain_selections|::HolderCarrierRow; 2] = [
+        |casts_and_domain_selections|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
+        |casts_and_domain_selections|::HolderCarrierRow { has_carrier: true, plain_identity: 11u32 }
     ];
-    require_true(|cds|::check_membership_holder_carriers(@holders_conflict[..]) == |cds|::CARRIER_CHECK_CONFLICT);
+    require_true(|casts_and_domain_selections|::check_membership_holder_carriers(@holders_conflict[..]) == |casts_and_domain_selections|::CARRIER_CHECK_CONFLICT);
 
-    let holders_missing: [|cds|::HolderCarrierRow; 2] = [
-        |cds|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
-        |cds|::HolderCarrierRow { has_carrier: false, plain_identity: 0u32 }
+    let holders_missing: [|casts_and_domain_selections|::HolderCarrierRow; 2] = [
+        |casts_and_domain_selections|::HolderCarrierRow { has_carrier: true, plain_identity: 10u32 },
+        |casts_and_domain_selections|::HolderCarrierRow { has_carrier: false, plain_identity: 0u32 }
     ];
-    require_true(|cds|::check_membership_holder_carriers(@holders_missing[..]) == |cds|::CARRIER_CHECK_MISSING);
+    require_true(|casts_and_domain_selections|::check_membership_holder_carriers(@holders_missing[..]) == |casts_and_domain_selections|::CARRIER_CHECK_MISSING);
 }
 
 public machine test_equality_conformance_visibility_and_strategy()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
 {
-    let family: [|eqp|::EqualitySelectionRow; 4] = [
+    let family: [|equality_preparation|::EqualitySelectionRow; 4] = [
         // Identity 100: one public imported conformance + one private foreign conformance (ignored).
-        |eqp|::EqualitySelectionRow {
+        |equality_preparation|::EqualitySelectionRow {
             type_identity: 100u64,
             conformance_symbol: 10u32,
             requirement_symbol: 11u32,
@@ -211,7 +280,7 @@ public machine test_equality_conformance_visibility_and_strategy()
             same_source_package: false,
             source_may_select: true
         },
-        |eqp|::EqualitySelectionRow {
+        |equality_preparation|::EqualitySelectionRow {
             type_identity: 100u64,
             conformance_symbol: 12u32,
             requirement_symbol: 13u32,
@@ -221,7 +290,7 @@ public machine test_equality_conformance_visibility_and_strategy()
             source_may_select: true
         },
         // Identity 200: only an unimported public conformance -> NOT_VISIBLE.
-        |eqp|::EqualitySelectionRow {
+        |equality_preparation|::EqualitySelectionRow {
             type_identity: 200u64,
             conformance_symbol: 20u32,
             requirement_symbol: 21u32,
@@ -231,7 +300,7 @@ public machine test_equality_conformance_visibility_and_strategy()
             source_may_select: false
         },
         // Identity 300: same-package private conformance -> UNIQUE.
-        |eqp|::EqualitySelectionRow {
+        |equality_preparation|::EqualitySelectionRow {
             type_identity: 300u64,
             conformance_symbol: 30u32,
             requirement_symbol: 31u32,
@@ -242,57 +311,71 @@ public machine test_equality_conformance_visibility_and_strategy()
         }
     ];
 
-    let s100: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 100u64);
-    require_true(s100.status == |eqp|::EQ_SELECT_UNIQUE && s100.conformance_symbol == 10u32 && !s100.is_synthesized);
+    let first_equality_selection_outcome: |equality_preparation|::EqualitySelectionOutcome = |equality_preparation|::select_visible_equality_conformance(
+        @family[..],
+        100u64
+    );
+    require_true(first_equality_selection_outcome.status == |equality_preparation|::EQ_SELECT_UNIQUE && first_equality_selection_outcome.conformance_symbol == 10u32
+        && !first_equality_selection_outcome.is_synthesized);
 
-    let s200: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 200u64);
-    require_true(s200.status == |eqp|::EQ_SELECT_NOT_VISIBLE);
+    let second_equality_selection_outcome: |equality_preparation|::EqualitySelectionOutcome = |equality_preparation|::select_visible_equality_conformance(
+        @family[..],
+        200u64
+    );
+    require_true(second_equality_selection_outcome.status == |equality_preparation|::EQ_SELECT_NOT_VISIBLE);
 
-    let s300: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 300u64);
-    require_true(s300.status == |eqp|::EQ_SELECT_UNIQUE && s300.conformance_symbol == 30u32 && s300.is_synthesized);
+    let third_equality_selection_outcome: |equality_preparation|::EqualitySelectionOutcome = |equality_preparation|::select_visible_equality_conformance(
+        @family[..],
+        300u64
+    );
+    require_true(third_equality_selection_outcome.status == |equality_preparation|::EQ_SELECT_UNIQUE && third_equality_selection_outcome.conformance_symbol == 30u32
+        && third_equality_selection_outcome.is_synthesized);
 
-    let s400: |eqp|::EqualitySelectionOutcome = |eqp|::select_visible_equality_conformance(@family[..], 400u64);
-    require_true(s400.status == |eqp|::EQ_SELECT_NOT_IMPLEMENTED);
+    let fourth_equality_selection_outcome: |equality_preparation|::EqualitySelectionOutcome = |equality_preparation|::select_visible_equality_conformance(
+        @family[..],
+        400u64
+    );
+    require_true(fourth_equality_selection_outcome.status == |equality_preparation|::EQ_SELECT_NOT_IMPLEMENTED);
 
     // Strategy classification: quotient refused, all-erased refused, explicit call vs inline structural.
-    let quotient_profile: |eqp|::EqualityOperandProfile = |eqp|::EqualityOperandProfile {
+    let quotient_profile: |equality_preparation|::EqualityOperandProfile = |equality_preparation|::EqualityOperandProfile {
         is_quotient: true,
         is_primitive: false,
         is_text: false,
         is_implicit_enum: false,
         own_synthesis_matches: false,
-        selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        selection_status: |equality_preparation|::EQ_SELECT_UNIQUE,
         selection_is_synthesized: false,
         field_count: 1u32,
         non_erased_field_count: 1u32
     };
-    require_true(|eqp|::classify_equality_operand_strategy(quotient_profile) == |eqp|::EQ_STRATEGY_REFUSE_QUOTIENT);
+    require_true(|equality_preparation|::classify_equality_operand_strategy(quotient_profile) == |equality_preparation|::EQ_STRATEGY_REFUSE_QUOTIENT);
 
-    let erased_profile: |eqp|::EqualityOperandProfile = |eqp|::EqualityOperandProfile {
+    let erased_profile: |equality_preparation|::EqualityOperandProfile = |equality_preparation|::EqualityOperandProfile {
         is_quotient: false,
         is_primitive: false,
         is_text: false,
         is_implicit_enum: false,
         own_synthesis_matches: false,
-        selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        selection_status: |equality_preparation|::EQ_SELECT_UNIQUE,
         selection_is_synthesized: true,
         field_count: 2u32,
         non_erased_field_count: 0u32
     };
-    require_true(|eqp|::classify_equality_operand_strategy(erased_profile) == |eqp|::EQ_STRATEGY_REFUSE_ALL_ERASED);
+    require_true(|equality_preparation|::classify_equality_operand_strategy(erased_profile) == |equality_preparation|::EQ_STRATEGY_REFUSE_ALL_ERASED);
 
-    let call_profile: |eqp|::EqualityOperandProfile = |eqp|::EqualityOperandProfile {
+    let call_profile: |equality_preparation|::EqualityOperandProfile = |equality_preparation|::EqualityOperandProfile {
         is_quotient: false,
         is_primitive: false,
         is_text: false,
         is_implicit_enum: false,
         own_synthesis_matches: false,
-        selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        selection_status: |equality_preparation|::EQ_SELECT_UNIQUE,
         selection_is_synthesized: false,
         field_count: 1u32,
         non_erased_field_count: 1u32
     };
-    require_true(|eqp|::classify_equality_operand_strategy(call_profile) == |eqp|::EQ_STRATEGY_CALL_CONFORMANCE);
+    require_true(|equality_preparation|::classify_equality_operand_strategy(call_profile) == |equality_preparation|::EQ_STRATEGY_CALL_CONFORMANCE);
 }
 
 public machine test_equality_synthesis_validation_and_finalization()
@@ -300,62 +383,81 @@ public machine test_equality_synthesis_validation_and_finalization()
     crashes? Trap
 {
     let visiting: [u64; 1] = [500u64];
-    let fields_ok: [|eqp|::SynthesizedFieldRow; 3] = [
-        |eqp|::SynthesizedFieldRow {
-            field_kind: |eqp|::EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT,
-            selection_status: |eqp|::EQ_SELECT_NOT_IMPLEMENTED,
+    let fields_ok: [|equality_preparation|::SynthesizedFieldRow; 3] = [
+        |equality_preparation|::SynthesizedFieldRow {
+            field_kind: |equality_preparation|::EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT,
+            selection_status: |equality_preparation|::EQ_SELECT_NOT_IMPLEMENTED,
             selection_is_synthesized: false
         },
-        |eqp|::SynthesizedFieldRow {
-            field_kind: |eqp|::EQ_FIELD_KIND_OTHER,
-            selection_status: |eqp|::EQ_SELECT_UNIQUE,
+        |equality_preparation|::SynthesizedFieldRow {
+            field_kind: |equality_preparation|::EQ_FIELD_KIND_OTHER,
+            selection_status: |equality_preparation|::EQ_SELECT_UNIQUE,
             selection_is_synthesized: true
         },
-        |eqp|::SynthesizedFieldRow {
-            field_kind: |eqp|::EQ_FIELD_KIND_FLOAT,
-            selection_status: |eqp|::EQ_SELECT_NOT_IMPLEMENTED,
+        |equality_preparation|::SynthesizedFieldRow {
+            field_kind: |equality_preparation|::EQ_FIELD_KIND_FLOAT,
+            selection_status: |equality_preparation|::EQ_SELECT_NOT_IMPLEMENTED,
             selection_is_synthesized: false
         }
     ];
 
     // Recursive cycle detected immediately.
-    let cyc: |eqp|::EqualityValidationOutcome = |eqp|::validate_synthesized_equality_fields(500u64, false, false, @visiting[..], @fields_ok[..]);
-    require_true(cyc.status == |eqp|::EQ_VALIDATE_RECURSIVE_CYCLE);
+    let cyc: |equality_preparation|::EqualityValidationOutcome = |equality_preparation|::validate_synthesized_equality_fields(
+        500u64,
+        false,
+        false,
+        @visiting[..],
+        @fields_ok[..]
+    );
+    require_true(cyc.status == |equality_preparation|::EQ_VALIDATE_RECURSIVE_CYCLE);
 
     // Non-evidence Equatable allows float fields and counts synthesized children.
-    let eq_ok: |eqp|::EqualityValidationOutcome = |eqp|::validate_synthesized_equality_fields(600u64, false, false, @visiting[..], @fields_ok[..]);
-    require_true(eq_ok.status == |eqp|::EQ_VALIDATE_OK && eq_ok.synthesized_child_count == 1u32);
+    let eq_ok: |equality_preparation|::EqualityValidationOutcome = |equality_preparation|::validate_synthesized_equality_fields(
+        600u64,
+        false,
+        false,
+        @visiting[..],
+        @fields_ok[..]
+    );
+    require_true(eq_ok.status == |equality_preparation|::EQ_VALIDATE_OK && eq_ok.synthesized_child_count == 1u32);
 
     // Evidence (proof law) rejects float field at index 2.
-    let ev_bad: |eqp|::EqualityValidationOutcome = |eqp|::validate_synthesized_equality_fields(600u64, false, true, @visiting[..], @fields_ok[..]);
-    require_true(ev_bad.status == |eqp|::EQ_VALIDATE_FLOAT_FIELD && ev_bad.failing_field_index == 2u32);
+    let ev_bad: |equality_preparation|::EqualityValidationOutcome = |equality_preparation|::validate_synthesized_equality_fields(
+        600u64,
+        false,
+        true,
+        @visiting[..],
+        @fields_ok[..]
+    );
+    require_true(ev_bad.status == |equality_preparation|::EQ_VALIDATE_FLOAT_FIELD && ev_bad.failing_field_index == 2u32);
 
     // Expanded equality finalization counts LateBound CheckedOperator without failing on BuiltinOperator.
-    let sel_rows: [|eqp|::ExpandedSelectionRow; 3] = [
-        |eqp|::ExpandedSelectionRow {
+    let sel_rows: [|equality_preparation|::ExpandedSelectionRow; 3] = [
+        |equality_preparation|::ExpandedSelectionRow {
             present: true,
             is_operator_kind: false,
             span_matches: true,
-            target_kind: |eqp|::EQ_SEL_TARGET_OTHER
+            target_kind: |equality_preparation|::EQ_SEL_TARGET_OTHER
         },
-        |eqp|::ExpandedSelectionRow {
+        |equality_preparation|::ExpandedSelectionRow {
             present: true,
             is_operator_kind: true,
             span_matches: true,
-            target_kind: |eqp|::EQ_SEL_TARGET_BUILTIN_OPERATOR
+            target_kind: |equality_preparation|::EQ_SEL_TARGET_BUILTIN_OPERATOR
         },
-        |eqp|::ExpandedSelectionRow {
+        |equality_preparation|::ExpandedSelectionRow {
             present: true,
             is_operator_kind: true,
             span_matches: true,
-            target_kind: |eqp|::EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR
+            target_kind: |equality_preparation|::EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR
         }
     ];
-    let fin: |eqp|::ExpandedFinalizationPlan = |eqp|::plan_expanded_equality_finalization(@sel_rows[..]);
-    require_true(fin.status == |eqp|::EQ_FINALIZE_OK && fin.late_bound_count == 1u32 && fin.first_late_bound_index == 2u32);
+    let expanded_finalization_plan: |equality_preparation|::ExpandedFinalizationPlan = |equality_preparation|::plan_expanded_equality_finalization(@sel_rows[..]);
+    require_true(expanded_finalization_plan.status == |equality_preparation|::EQ_FINALIZE_OK && expanded_finalization_plan.late_bound_count == 1u32
+        && expanded_finalization_plan.first_late_bound_index == 2u32);
 
-    let sel_conflict: [|eqp|::ExpandedSelectionRow; 1] = [|eqp|::ExpandedSelectionRow { present: true, is_operator_kind: true, span_matches: true, target_kind: |eqp|::EQ_SEL_TARGET_OTHER }];
-    require_true(|eqp|::plan_expanded_equality_finalization(@sel_conflict[..]).status == |eqp|::EQ_FINALIZE_ERR_CONFLICT);
+    let sel_conflict: [|equality_preparation|::ExpandedSelectionRow; 1] = [|equality_preparation|::ExpandedSelectionRow { present: true, is_operator_kind: true, span_matches: true, target_kind: |equality_preparation|::EQ_SEL_TARGET_OTHER }];
+    require_true(|equality_preparation|::plan_expanded_equality_finalization(@sel_conflict[..]).status == |equality_preparation|::EQ_FINALIZE_ERR_CONFLICT);
 }
 
 public machine test_operator_shift_narrowing_and_selection_precedence()
@@ -364,15 +466,15 @@ public machine test_operator_shift_narrowing_and_selection_precedence()
 {
     // 1. Inline shift candidate narrowing succeeds only when exactly one candidate matches known carrier.
     let carriers_unique: [u32; 3] = [8u32, 32u32, 64u32];
-    let n_ok: |opc|::ShiftNarrowResult = |opc|::narrow_shift_candidates_inline(@carriers_unique[..], 32u32);
+    let n_ok: |operator_calls|::ShiftNarrowResult = |operator_calls|::narrow_shift_candidates_inline(@carriers_unique[..], 32u32);
     require_true(n_ok.narrowed_to_one && n_ok.winning_index == 1u32);
 
     let carriers_dup: [u32; 3] = [32u32, 32u32, 64u32];
-    let n_dup: |opc|::ShiftNarrowResult = |opc|::narrow_shift_candidates_inline(@carriers_dup[..], 32u32);
+    let n_dup: |operator_calls|::ShiftNarrowResult = |operator_calls|::narrow_shift_candidates_inline(@carriers_dup[..], 32u32);
     require_true(!n_dup.narrowed_to_one);
 
     // 2. Operator selection precedence: bound + direct conflicts; WriteOnly borrow suppresses direct; unique boundary trait wins.
-    let conflict: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+    let conflict: |operator_calls|::OperatorSelectionCounts = |operator_calls|::OperatorSelectionCounts {
         all_operands_anonymous: false,
         is_indexed: false,
         direct_candidate_count: 1u32,
@@ -380,9 +482,9 @@ public machine test_operator_shift_narrowing_and_selection_precedence()
         boundary_requirement_count: 0u32,
         direct_has_write_only_borrow: false
     };
-    require_true(|opc|::classify_operator_selection_outcome(conflict) == |opc|::OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND);
+    require_true(|operator_calls|::classify_operator_selection_outcome(conflict) == |operator_calls|::OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND);
 
-    let boundary: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+    let boundary: |operator_calls|::OperatorSelectionCounts = |operator_calls|::OperatorSelectionCounts {
         all_operands_anonymous: false,
         is_indexed: false,
         direct_candidate_count: 0u32,
@@ -390,9 +492,9 @@ public machine test_operator_shift_narrowing_and_selection_precedence()
         boundary_requirement_count: 1u32,
         direct_has_write_only_borrow: false
     };
-    require_true(|opc|::classify_operator_selection_outcome(boundary) == |opc|::OP_MEANING_BOUNDARY_TRAIT);
+    require_true(|operator_calls|::classify_operator_selection_outcome(boundary) == |operator_calls|::OP_MEANING_BOUNDARY_TRAIT);
 
-    let write_only: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+    let write_only: |operator_calls|::OperatorSelectionCounts = |operator_calls|::OperatorSelectionCounts {
         all_operands_anonymous: false,
         is_indexed: true,
         direct_candidate_count: 1u32,
@@ -400,42 +502,46 @@ public machine test_operator_shift_narrowing_and_selection_precedence()
         boundary_requirement_count: 0u32,
         direct_has_write_only_borrow: true
     };
-    require_true(|opc|::classify_operator_selection_outcome(write_only) == |opc|::OP_MEANING_NONE);
+    require_true(|operator_calls|::classify_operator_selection_outcome(write_only) == |operator_calls|::OP_MEANING_NONE);
 }
 
 public machine test_operator_occurrence_selection_and_core_binary_routing()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
 {
-    let rows: [|opc|::OperatorOccurrenceRow; 3] = [
-        |opc|::OperatorOccurrenceRow {
+    let rows: [|operator_calls|::OperatorOccurrenceRow; 3] = [
+        |operator_calls|::OperatorOccurrenceRow {
             is_operator_kind: false,
             span_matches: true,
             occurrence_id: 1u32
         },
-        |opc|::OperatorOccurrenceRow {
+        |operator_calls|::OperatorOccurrenceRow {
             is_operator_kind: true,
             span_matches: false,
             occurrence_id: 2u32
         },
-        |opc|::OperatorOccurrenceRow {
+        |operator_calls|::OperatorOccurrenceRow {
             is_operator_kind: true,
             span_matches: true,
             occurrence_id: 3u32
         }
     ];
-    let exact: |opc|::OperatorOccurrenceDecision = |opc|::select_unique_operator_occurrence(@rows[..], true, false);
-    require_true(exact.status == |opc|::OCC_STATUS_OK && exact.occurrence_id == 3u32);
+    let exact: |operator_calls|::OperatorOccurrenceDecision = |operator_calls|::select_unique_operator_occurrence(@rows[..], true, false);
+    require_true(exact.status == |operator_calls|::OCC_STATUS_OK && exact.occurrence_id == 3u32);
 
     // Without exact span match, kind fallback picks occurrence 2, while strict exact rejects.
-    let kind_only_rows: [|opc|::OperatorOccurrenceRow; 1] = [rows[1u64]];
-    let fb: |opc|::OperatorOccurrenceDecision = |opc|::select_unique_operator_occurrence(@kind_only_rows[..], true, false);
-    require_true(fb.status == |opc|::OCC_STATUS_OK && fb.occurrence_id == 2u32);
-    let strict: |opc|::OperatorOccurrenceDecision = |opc|::select_unique_operator_occurrence(@kind_only_rows[..], false, false);
-    require_true(strict.status == |opc|::OCC_STATUS_ERR_CONFLICT);
+    let kind_only_rows: [|operator_calls|::OperatorOccurrenceRow; 1] = [rows[1u64]];
+    let operator_occurrence_decision: |operator_calls|::OperatorOccurrenceDecision = |operator_calls|::select_unique_operator_occurrence(
+        @kind_only_rows[..],
+        true,
+        false
+    );
+    require_true(operator_occurrence_decision.status == |operator_calls|::OCC_STATUS_OK && operator_occurrence_decision.occurrence_id == 2u32);
+    let strict: |operator_calls|::OperatorOccurrenceDecision = |operator_calls|::select_unique_operator_occurrence(@kind_only_rows[..], false, false);
+    require_true(strict.status == |operator_calls|::OCC_STATUS_ERR_CONFLICT);
 
     // Core binary routing: non-Exact policy arithmetic -> POLICY_OPERANDS; Exact with core signature -> CORE_INT.
-    let policy_op: |opc|::CoreBinaryInput = |opc|::CoreBinaryInput {
+    let policy_operation: |operator_calls|::CoreBinaryInput = |operator_calls|::CoreBinaryInput {
         policy_is_exact: false,
         is_bool_eq_or_ne: false,
         both_unqualified_bool: false,
@@ -449,9 +555,9 @@ public machine test_operator_occurrence_selection_and_core_binary_routing()
         same_carrier: true,
         has_core_signature: false
     };
-    require_true(|opc|::classify_core_binary_meaning(policy_op) == |opc|::CORE_MEANING_POLICY_OPERANDS);
+    require_true(|operator_calls|::classify_core_binary_meaning(policy_operation) == |operator_calls|::CORE_MEANING_POLICY_OPERANDS);
 
-    let core_int: |opc|::CoreBinaryInput = |opc|::CoreBinaryInput {
+    let core_int: |operator_calls|::CoreBinaryInput = |operator_calls|::CoreBinaryInput {
         policy_is_exact: true,
         is_bool_eq_or_ne: false,
         both_unqualified_bool: false,
@@ -465,7 +571,7 @@ public machine test_operator_occurrence_selection_and_core_binary_routing()
         same_carrier: true,
         has_core_signature: true
     };
-    require_true(|opc|::classify_core_binary_meaning(core_int) == |opc|::CORE_MEANING_CORE_INT);
+    require_true(|operator_calls|::classify_core_binary_meaning(core_int) == |operator_calls|::CORE_MEANING_CORE_INT);
 }
 
 public machine test_equality_cohort_owner_fusion_and_consistency()
@@ -474,8 +580,8 @@ public machine test_equality_cohort_owner_fusion_and_consistency()
 {
     // Single plain-builtin owner without synthesis skips immediately.
     let single_builtin: [|elf|::OwnerSiteObservation; 1] = [|elf|::OwnerSiteObservation { has_left: true, left_identity: 10u64, left_is_plain_builtin: true, has_right: true, right_identity: 10u64, right_is_plain_builtin: true, has_own_synthesis: false, own_synthesis_identity: 0u64 }];
-    let skip_res: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@single_builtin[..]);
-    require_true(skip_res.status == |elf|::COHORT_SITE_SKIP_BUILTIN);
+    let skip_result: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@single_builtin[..]);
+    require_true(skip_result.status == |elf|::COHORT_SITE_SKIP_BUILTIN);
 
     // Two consistent owners with non-builtin data types proceed.
     let multi_ok: [|elf|::OwnerSiteObservation; 2] = [
@@ -500,8 +606,8 @@ public machine test_equality_cohort_owner_fusion_and_consistency()
             own_synthesis_identity: 42u64
         }
     ];
-    let ok_res: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@multi_ok[..]);
-    require_true(ok_res.status == |elf|::COHORT_SITE_PROCEED && ok_res.has_both_operands && ok_res.has_own_synthesis && ok_res.own_synthesis_identity == 42u64);
+    let valid_result: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@multi_ok[..]);
+    require_true(valid_result.status == |elf|::COHORT_SITE_PROCEED && valid_result.has_both_operands && valid_result.has_own_synthesis && valid_result.own_synthesis_identity == 42u64);
 
     // Conflicting operand identity across owners refuses with CONFLICTING_OPERANDS.
     let multi_bad: [|elf|::OwnerSiteObservation; 2] = [
@@ -535,8 +641,8 @@ public machine test_equality_hoisted_variant_prefilter_and_direct_fold()
     require_true(dyn_fold.live_variants == 3u32 && dyn_fold.and_nodes == 6u32 && dyn_fold.or_nodes == 2u32 && dyn_fold.emitted_any);
 
     // Left literal case 2, right dynamic 0: only variant 2 survives; AND nodes = 1 + 2 = 3; OR nodes = 0.
-    let one_lit: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 2u32, 0u32);
-    require_true(one_lit.live_variants == 1u32 && one_lit.and_nodes == 3u32 && one_lit.or_nodes == 0u32);
+    let one_literal: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 2u32, 0u32);
+    require_true(one_literal.live_variants == 1u32 && one_literal.and_nodes == 3u32 && one_literal.or_nodes == 0u32);
 
     // Mismatched literal cases (1 vs 2): 0 live variants -> falls back to `false`.
     let disj: |elf|::StructuralFoldSummary = |elf|::fold_structural_variants(@variants[..], 1u32, 2u32);
@@ -547,73 +653,108 @@ public machine test_prelude_replacement_and_indexed_attached_machine_lookup()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
 {
-    let machines: [|crb|::AttachedMachineRow; 3] = [
-        |crb|::AttachedMachineRow { machine_symbol: 1u32, attached_data_symbol: 10u32 },
-        |crb|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 20u32 },
-        |crb|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 30u32 }
+    let machines: [|call_results_and_build_selections|::AttachedMachineRow; 3] = [
+        |call_results_and_build_selections|::AttachedMachineRow { machine_symbol: 1u32, attached_data_symbol: 10u32 },
+        |call_results_and_build_selections|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 20u32 },
+        |call_results_and_build_selections|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 30u32 }
     ];
-    let empty_pos: |crb|::AttachedMachinePosition = |crb|::AttachedMachinePosition { present: false, machine_index: 0u32, has_duplicate: false };
-    let positions: [|crb|::AttachedMachinePosition; 4] = [
-        empty_pos,
-        |crb|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
-        |crb|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
-        empty_pos
+    let empty_position: |call_results_and_build_selections|::AttachedMachinePosition = |call_results_and_build_selections|::AttachedMachinePosition {
+        present: false,
+        machine_index: 0u32,
+        has_duplicate: false
+    };
+    let positions: [|call_results_and_build_selections|::AttachedMachinePosition; 4] = [
+        empty_position,
+        |call_results_and_build_selections|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
+        |call_results_and_build_selections|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
+        empty_position
     ];
 
     // Unique symbol 1 attached to owner 10 hits O(1) index fast path.
-    let fast_ok: |crb|::AttachedMachineLookup = |crb|::lookup_attached_method_machine_indexed(@positions[..], @machines[..], 1u32, 10u32);
+    let fast_ok: |call_results_and_build_selections|::AttachedMachineLookup = |call_results_and_build_selections|::lookup_attached_method_machine_indexed(
+        @positions[..],
+        @machines[..],
+        1u32,
+        10u32
+    );
     require_true(fast_ok.found && fast_ok.machine_index == 0u32 && fast_ok.used_unique_index_fast_path);
 
     // Unique symbol 1 checked against wrong owner 99 rejects on O(1) fast path without linear scan.
-    let fast_miss: |crb|::AttachedMachineLookup = |crb|::lookup_attached_method_machine_indexed(@positions[..], @machines[..], 1u32, 99u32);
+    let fast_miss: |call_results_and_build_selections|::AttachedMachineLookup = |call_results_and_build_selections|::lookup_attached_method_machine_indexed(
+        @positions[..],
+        @machines[..],
+        1u32,
+        99u32
+    );
     require_true(!fast_miss.found && fast_miss.used_unique_index_fast_path);
 
     // Duplicate symbol 2 falls back to linear scan and finds owner 30 at index 2.
-    let dup_ok: |crb|::AttachedMachineLookup = |crb|::lookup_attached_method_machine_indexed(@positions[..], @machines[..], 2u32, 30u32);
+    let dup_ok: |call_results_and_build_selections|::AttachedMachineLookup = |call_results_and_build_selections|::lookup_attached_method_machine_indexed(
+        @positions[..],
+        @machines[..],
+        2u32,
+        30u32
+    );
     require_true(dup_ok.found && dup_ok.machine_index == 2u32 && !dup_ok.used_unique_index_fast_path);
 
     // Prelude replacement short-circuit: same symbol or non-prelude target returns false; prelude or core reflection returns true.
-    require_true(!|crb|::check_replaced_prelude_operation(5u32, 5u32, true, true, true, true));
-    require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, false, true, true, true));
-    require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, true, false, true, true));
-    require_true(|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, true, false));
-    require_true(|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, true));
-    require_true(!|crb|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, false));
+    require_true(!|call_results_and_build_selections|::check_replaced_prelude_operation(5u32, 5u32, true, true, true, true));
+    require_true(!|call_results_and_build_selections|::check_replaced_prelude_operation(5u32, 6u32, false, true, true, true));
+    require_true(!|call_results_and_build_selections|::check_replaced_prelude_operation(5u32, 6u32, true, false, true, true));
+    require_true(|call_results_and_build_selections|::check_replaced_prelude_operation(5u32, 6u32, true, true, true, false));
+    require_true(|call_results_and_build_selections|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, true));
+    require_true(!|call_results_and_build_selections|::check_replaced_prelude_operation(5u32, 6u32, true, true, false, false));
 }
 
 public machine test_late_selected_receiver_equations_and_product_query_fast_path()
     satisfies Stage03SelectionsTests::run
     crashes? Trap
 {
-    let machines: [|crb|::MachineEquationRow; 3] = [
-        |crb|::MachineEquationRow { machine_symbol: 1u32, has_structural_type_equations: true },
-        |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: false },
-        |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: true }
+    let machines: [|call_results_and_build_selections|::MachineEquationRow; 3] = [
+        |call_results_and_build_selections|::MachineEquationRow { machine_symbol: 1u32, has_structural_type_equations: true },
+        |call_results_and_build_selections|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: false },
+        |call_results_and_build_selections|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: true }
     ];
-    let empty_pos: |crb|::AttachedMachinePosition = |crb|::AttachedMachinePosition { present: false, machine_index: 0u32, has_duplicate: false };
-    let positions: [|crb|::AttachedMachinePosition; 4] = [
-        empty_pos,
-        |crb|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
-        |crb|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
-        empty_pos
+    let empty_position: |call_results_and_build_selections|::AttachedMachinePosition = |call_results_and_build_selections|::AttachedMachinePosition {
+        present: false,
+        machine_index: 0u32,
+        has_duplicate: false
+    };
+    let positions: [|call_results_and_build_selections|::AttachedMachinePosition; 4] = [
+        empty_position,
+        |call_results_and_build_selections|::AttachedMachinePosition { present: true, machine_index: 0u32, has_duplicate: false },
+        |call_results_and_build_selections|::AttachedMachinePosition { present: true, machine_index: 1u32, has_duplicate: true },
+        empty_position
     ];
 
     // Unique machine 1 hits O(1) index fast path and reports structural equations.
-    let unique_hit: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 1u32);
+    let unique_hit: |call_results_and_build_selections|::MachineEquationCheck = |call_results_and_build_selections|::check_late_selected_receiver_equations(
+        @positions[..],
+        @machines[..],
+        1u32
+    );
     require_true(unique_hit.has_structural_equations && unique_hit.used_unique_index_fast_path);
 
     // Absent machine 3 short-circuits on O(1) fast path without linear scan.
-    let absent_miss: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 3u32);
+    let absent_miss: |call_results_and_build_selections|::MachineEquationCheck = |call_results_and_build_selections|::check_late_selected_receiver_equations(
+        @positions[..],
+        @machines[..],
+        3u32
+    );
     require_true(!absent_miss.has_structural_equations && absent_miss.used_unique_index_fast_path);
 
     // Duplicate machine 2 falls back to linear scan and detects second row's structural equations.
-    let dup_hit: |crb|::MachineEquationCheck = |crb|::check_late_selected_receiver_equations(@positions[..], @machines[..], 2u32);
+    let dup_hit: |call_results_and_build_selections|::MachineEquationCheck = |call_results_and_build_selections|::check_late_selected_receiver_equations(
+        @positions[..],
+        @machines[..],
+        2u32
+    );
     require_true(dup_hit.has_structural_equations && !dup_hit.used_unique_index_fast_path);
 
     // Product query prelude fast check rejects non-prelude declarations immediately.
-    require_true(!|crb|::product_query_prelude_fast_check(false, true, true));
-    require_true(!|crb|::product_query_prelude_fast_check(true, false, true));
-    require_true(|crb|::product_query_prelude_fast_check(true, true, true));
+    require_true(!|call_results_and_build_selections|::product_query_prelude_fast_check(false, true, true));
+    require_true(!|call_results_and_build_selections|::product_query_prelude_fast_check(true, false, true));
+    require_true(|call_results_and_build_selections|::product_query_prelude_fast_check(true, true, true));
 }
 
 public machine test_equality_operand_same_handle_fast_path()
@@ -621,24 +762,59 @@ public machine test_equality_operand_same_handle_fast_path()
     crashes? Trap
 {
     // Same handle, non-data -> skip on same-handle fast path.
-    let same_prim: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(7u32, 7u32, false, false, false, true);
-    require_true(same_prim.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_prim.used_same_handle_fast_path);
+    let same_prim: |equality_preparation|::EqualityOperandPairOutcome = |equality_preparation|::classify_equality_operand_pair(
+        7u32,
+        7u32,
+        false,
+        false,
+        false,
+        true
+    );
+    require_true(same_prim.action == |equality_preparation|::EQ_OPERAND_PAIR_SKIP && same_prim.used_same_handle_fast_path);
 
     // Same handle, implicit enum -> skip on same-handle fast path.
-    let same_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(9u32, 9u32, true, true, true, true);
-    require_true(same_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_enum.used_same_handle_fast_path);
+    let same_enum: |equality_preparation|::EqualityOperandPairOutcome = |equality_preparation|::classify_equality_operand_pair(
+        9u32,
+        9u32,
+        true,
+        true,
+        true,
+        true
+    );
+    require_true(same_enum.action == |equality_preparation|::EQ_OPERAND_PAIR_SKIP && same_enum.used_same_handle_fast_path);
 
     // Same handle, explicit record -> expand on same-handle fast path.
-    let same_rec: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 11u32, true, true, false, true);
-    require_true(same_rec.action == |eqp|::EQ_OPERAND_PAIR_EXPAND && same_rec.used_same_handle_fast_path);
+    let same_rec: |equality_preparation|::EqualityOperandPairOutcome = |equality_preparation|::classify_equality_operand_pair(
+        11u32,
+        11u32,
+        true,
+        true,
+        false,
+        true
+    );
+    require_true(same_rec.action == |equality_preparation|::EQ_OPERAND_PAIR_EXPAND && same_rec.used_same_handle_fast_path);
 
     // Distinct handles with mismatching identity -> refuse mismatch.
-    let diff_bad: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, false, false);
-    require_true(diff_bad.action == |eqp|::EQ_OPERAND_PAIR_MISMATCH && !diff_bad.used_same_handle_fast_path);
+    let diff_bad: |equality_preparation|::EqualityOperandPairOutcome = |equality_preparation|::classify_equality_operand_pair(
+        11u32,
+        12u32,
+        true,
+        true,
+        false,
+        false
+    );
+    require_true(diff_bad.action == |equality_preparation|::EQ_OPERAND_PAIR_MISMATCH && !diff_bad.used_same_handle_fast_path);
 
     // Distinct handles with matching identity and implicit enum -> skip.
-    let diff_enum: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(11u32, 12u32, true, true, true, true);
-    require_true(diff_enum.action == |eqp|::EQ_OPERAND_PAIR_SKIP && !diff_enum.used_same_handle_fast_path);
+    let diff_enum: |equality_preparation|::EqualityOperandPairOutcome = |equality_preparation|::classify_equality_operand_pair(
+        11u32,
+        12u32,
+        true,
+        true,
+        true,
+        true
+    );
+    require_true(diff_enum.action == |equality_preparation|::EQ_OPERAND_PAIR_SKIP && !diff_enum.used_same_handle_fast_path);
 }
 
 public machine test_wired_all_stage03_selections_entrypoints()
@@ -646,27 +822,30 @@ public machine test_wired_all_stage03_selections_entrypoints()
     crashes? Trap
 {
     // 1. call_results_and_build_selections
-    let empty_types: [|crb|::PeelTypeNode; 0] = [];
-    require_true(|sel_ep|::sel_peel_type_reference(@empty_types[..], 3u32) == 3u32);
+    let empty_types: [|call_results_and_build_selections|::PeelTypeNode; 0] = [];
+    require_true(|selections|::sel_peel_type_reference(@empty_types[..], 3u32) == 3u32);
 
     // 2. casts_and_domain_selections
     let empty_occ: [u32; 0] = [];
-    let empty_sels: [|cds|::SelectionRow; 0] = [];
-    let occ_res: |cds|::SingleDomainOccurrenceResult = |sel_ep|::sel_select_unique_domain_occurrence(@empty_occ[..], @empty_sels[..]);
-    require_true(occ_res.status == 0u8 || occ_res.status != 0u8);
+    let empty_sels: [|casts_and_domain_selections|::SelectionRow; 0] = [];
+    let occurrence_result: |casts_and_domain_selections|::SingleDomainOccurrenceResult = |selections|::sel_select_unique_domain_occurrence(
+        @empty_occ[..],
+        @empty_sels[..]
+    );
+    require_true(occurrence_result.status == 0u8 || occurrence_result.status != 0u8);
 
     // 3. equality_lowering_and_folding
     let empty_obs: [|elf|::OwnerSiteObservation; 0] = [];
-    let chk: |elf|::CohortSiteCheck = |sel_ep|::sel_evaluate_cohort_equality_owners(@empty_obs[..]);
+    let chk: |elf|::CohortSiteCheck = |selections|::sel_evaluate_cohort_equality_owners(@empty_obs[..]);
     require_true(chk.status == |elf|::COHORT_SITE_SKIP_BUILTIN);
 
     // 4. equality_preparation
-    let empty_fam: [|eqp|::EqualitySelectionRow; 0] = [];
-    let eq_res: |eqp|::EqualitySelectionOutcome = |sel_ep|::sel_select_visible_equality_conformance(@empty_fam[..], 1u64);
-    require_true(eq_res.status == |eqp|::EQ_SELECT_NOT_IMPLEMENTED);
+    let empty_fam: [|equality_preparation|::EqualitySelectionRow; 0] = [];
+    let equal_result: |equality_preparation|::EqualitySelectionOutcome = |selections|::sel_select_visible_equality_conformance(@empty_fam[..], 1u64);
+    require_true(equal_result.status == |equality_preparation|::EQ_SELECT_NOT_IMPLEMENTED);
 
     // 5. operator_calls
-    let zero_counts: |opc|::OperatorSelectionCounts = |opc|::OperatorSelectionCounts {
+    let zero_counts: |operator_calls|::OperatorSelectionCounts = |operator_calls|::OperatorSelectionCounts {
         all_operands_anonymous: false,
         is_indexed: false,
         direct_candidate_count: 0u32,
@@ -674,7 +853,7 @@ public machine test_wired_all_stage03_selections_entrypoints()
         boundary_requirement_count: 0u32,
         direct_has_write_only_borrow: false
     };
-    require_true(|sel_ep|::sel_classify_operator_selection_outcome(zero_counts) == |opc|::OP_MEANING_NONE);
+    require_true(|selections|::sel_classify_operator_selection_outcome(zero_counts) == |operator_calls|::OP_MEANING_NONE);
 }
 
 machine init_observations_4200(
@@ -734,36 +913,36 @@ public machine test_equality_lowering_and_folding_above_4096()
     mutable obs: [|elf|::OwnerSiteObservation; 4200];
     init_observations_4200(@mutable obs[..], 0u64);
 
-    let ok_check: |elf|::CohortSiteCheck = |sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]);
+    let ok_check: |elf|::CohortSiteCheck = |selections|::sel_evaluate_cohort_equality_owners(@obs[..]);
     require_true(ok_check.status == |elf|::COHORT_SITE_PROCEED && ok_check.has_both_operands && ok_check.left_identity == 101u64 && ok_check.right_identity == 202u64
         && ok_check.has_own_synthesis && ok_check.own_synthesis_identity == 303u64);
 
     // Negative twin 1: conflicting operand at tail index 4,199.
     obs[4199u64].right_identity = 999u64;
-    require_true(|sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_OPERANDS);
+    require_true(|selections|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_OPERANDS);
 
     // Negative twin 2: conflicting synthesis at tail index 4,199.
     obs[4199u64].right_identity = 202u64;
     obs[4199u64].own_synthesis_identity = 404u64;
-    require_true(|sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_SYNTHESIS);
+    require_true(|selections|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_CONFLICTING_SYNTHESIS);
 
     // Negative twin 3: invalid zero identity at tail index 4,199.
     obs[4199u64].own_synthesis_identity = 303u64;
     obs[4199u64].left_identity = 0u64;
-    require_true(|sel_ep|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_INVALID_IDENTITY);
+    require_true(|selections|::sel_evaluate_cohort_equality_owners(@obs[..]).status == |elf|::COHORT_SITE_ERR_INVALID_IDENTITY);
 
     // 2. `fold_structural_variants` beyond old 4,096 variant and payload caps.
     mutable variants: [|elf|::VariantCompareRow; 4200];
     init_variants_4200(@mutable variants[..], 0u64);
 
-    let dyn_sum: |elf|::StructuralFoldSummary = |sel_ep|::sel_fold_structural_variants(@variants[..], 0u32, 0u32);
+    let dyn_sum: |elf|::StructuralFoldSummary = |selections|::sel_fold_structural_variants(@variants[..], 0u32, 0u32);
     require_true(dyn_sum.emitted_any && dyn_sum.live_variants == 4200u32 && dyn_sum.or_nodes == 4199u32 && dyn_sum.and_nodes == 13399u32);
 
     // Single literal match selects variant 4200 (5,000 payloads -> 5,001 ANDs, 0 ORs).
-    let tail_lit: |elf|::StructuralFoldSummary = |sel_ep|::sel_fold_structural_variants(@variants[..], 4200u32, 0u32);
-    require_true(tail_lit.emitted_any && tail_lit.live_variants == 1u32 && tail_lit.or_nodes == 0u32 && tail_lit.and_nodes == 5001u32);
+    let tail_literal: |elf|::StructuralFoldSummary = |selections|::sel_fold_structural_variants(@variants[..], 4200u32, 0u32);
+    require_true(tail_literal.emitted_any && tail_literal.live_variants == 1u32 && tail_literal.or_nodes == 0u32 && tail_literal.and_nodes == 5001u32);
 
     // Negative twin: disjoint literals yield 0 live variants and emitted_any == false.
-    let disjoint: |elf|::StructuralFoldSummary = |sel_ep|::sel_fold_structural_variants(@variants[..], 1u32, 4200u32);
+    let disjoint: |elf|::StructuralFoldSummary = |selections|::sel_fold_structural_variants(@variants[..], 1u32, 4200u32);
     require_true(!disjoint.emitted_any && disjoint.live_variants == 0u32 && disjoint.and_nodes == 0u32 && disjoint.or_nodes == 0u32);
 }

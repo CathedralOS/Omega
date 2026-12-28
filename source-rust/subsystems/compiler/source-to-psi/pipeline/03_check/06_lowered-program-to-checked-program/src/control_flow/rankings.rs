@@ -2478,9 +2478,9 @@ machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
             unreachable!()
         };
         for block in &mut machine.blocks {
-            for op in &mut block.operations {
-                if op.id == producer {
-                    op.kind = OperationKind::PortWrite {
+            for operation in &mut block.operations {
+                if operation.id == producer {
+                    operation.kind = OperationKind::PortWrite {
                         service: semantic_vocabulary::ServiceId::new(1).unwrap(),
                         port: 0,
                         value: 0,
@@ -2533,9 +2533,9 @@ machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
         let machine = &mut form_data.module.machines[0];
         let mut converted = 0usize;
         for block in &mut machine.blocks {
-            for op in &mut block.operations {
-                if let OperationKind::ExactIntegerAdd { left, right, .. } = op.kind {
-                    op.kind = OperationKind::TrappingInteger {
+            for operation in &mut block.operations {
+                if let OperationKind::ExactIntegerAdd { left, right, .. } = operation.kind {
+                    operation.kind = OperationKind::TrappingInteger {
                         operation: terminal_psi::TrappingIntegerOperation::Add { left, right },
                     };
                     converted += 1;
@@ -2564,22 +2564,22 @@ machine entry(k: u64) -> u64 requires k <= 100u64 terminates by k + 1u64 {
         // to Wrapping changes the normalized witness and is refused as ForeignIdentity.
         let mut mismatched = form_data;
         let machine = &mut mismatched.module.machines[0];
-        let Some(op) = machine
+        let Some(operation) = machine
             .blocks
             .iter_mut()
-            .flat_map(|b| &mut b.operations)
+            .flat_map(|operation_block| &mut operation_block.operations)
             .rev()
-            .find(|op| matches!(op.kind, OperationKind::TrappingInteger { .. }))
+            .find(|operation| matches!(operation.kind, OperationKind::TrappingInteger { .. }))
         else {
             panic!("expected trapping add operation");
         };
         let OperationKind::TrappingInteger {
             operation: terminal_psi::TrappingIntegerOperation::Add { left, right },
-        } = op.kind
+        } = operation.kind
         else {
             unreachable!()
         };
-        op.kind = OperationKind::WrappingIntegerAdd { left, right };
+        operation.kind = OperationKind::WrappingIntegerAdd { left, right };
         let tables = mismatched
             .tables
             .machines

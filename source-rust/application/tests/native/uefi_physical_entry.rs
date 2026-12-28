@@ -38,20 +38,21 @@ fn library_root() -> PathBuf {
         .join("source/library")
 }
 
-fn omega_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(dir)
+fn omega_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env("OMEGA_LIBRARY_ROOT", library_root())
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
-fn write_project(dir: &Path, build: &str, main: &str) {
-    std::fs::write(dir.join("build.omg"), build).unwrap();
-    std::fs::write(dir.join("main.omg"), main).unwrap();
+fn write_project(directory: &Path, build: &str, main_source: &str) {
+    std::fs::write(directory.join("build.omg"), build).unwrap();
+    std::fs::write(directory.join("main.omg"), main_source).unwrap();
 }
 
-fn write_staged_project(dir: &Path, configure: &str, main: &str) {
+fn write_staged_project(directory: &Path, configure: &str, main_source: &str) {
     let stage_build = r#"use {omega}/build/dependency.omg;
 
 machine build(plan: @mutable BuildPlan) {
@@ -59,9 +60,9 @@ machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
 }
 "#;
-    std::fs::write(dir.join("build.omg"), stage_build).unwrap();
-    std::fs::write(dir.join("configure.omg"), configure).unwrap();
-    std::fs::write(dir.join("main.omg"), main).unwrap();
+    std::fs::write(directory.join("build.omg"), stage_build).unwrap();
+    std::fs::write(directory.join("configure.omg"), configure).unwrap();
+    std::fs::write(directory.join("main.omg"), main_source).unwrap();
 }
 
 fn check_pe32_plus_efi_image(bytes: &[u8]) {
@@ -73,17 +74,25 @@ fn check_pe32_plus_efi_image(bytes: &[u8]) {
         b"PE\0\0\x64\x86",
         "missing PE32+ x86_64 header"
     );
-    let opt = pe_offset + 24;
-    let magic = u16::from_le_bytes(bytes[opt..opt + 2].try_into().unwrap());
+    let optional_header_offset = pe_offset + 24;
+    let magic = u16::from_le_bytes(
+        bytes[optional_header_offset..optional_header_offset + 2]
+            .try_into()
+            .unwrap(),
+    );
     assert_eq!(magic, 0x20b, "expected PE32+ optional header magic 0x20b");
-    let subsystem = u16::from_le_bytes(bytes[opt + 68..opt + 70].try_into().unwrap());
+    let subsystem = u16::from_le_bytes(
+        bytes[optional_header_offset + 68..optional_header_offset + 70]
+            .try_into()
+            .unwrap(),
+    );
     assert_eq!(
         subsystem, 10,
         "expected IMAGE_SUBSYSTEM_EFI_APPLICATION (10)"
     );
 }
 
-fn shared_handoff_configure(app_name: &str, with_console_provider: bool) -> String {
+fn shared_handoff_configure(application_name: &str, with_console_provider: bool) -> String {
     let console_provider = if with_console_provider {
         "    Build::select_provider::<|app|::BootConsoleProtocol, |app|::NoopBootConsole>(builder, uefi_x86_64);\n"
     } else {
@@ -100,7 +109,7 @@ use {{system}}/firmware/platforms/uefi/x86_64/table_views.omg as table_views;
 use {{system}}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
 machine build(builder: @mutable BuildPlan) {{
-    builder.product = BuildProduct::Application {{ name: "{app_name}" }};
+    builder.product = BuildProduct::Application {{ name: "{application_name}" }};
     builder.subsystem = Subsystem::EfiApplication;
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled {{ name: "system" }});
     let system_reach: [BoundaryServiceReference; 2] = [
@@ -325,8 +334,8 @@ public TestPostExitRuntimeBackings satisfies |handoff|::EfiPostExitRuntimeBackin
 
 #[test]
 fn uefi_physical_entry_emits_pe32_plus_allows_ordinary_reaches_and_replays_from_saved_psi() {
-    let temp = TempDir::new("uefi-phys-direct");
-    let dir = temp.path();
+    let temporary_directory = TempDir::new("uefi-phys-direct");
+    let directory = temporary_directory.path();
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -342,7 +351,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/process/program_image.omg as program_image;
+    let main_source = r#"use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
@@ -379,11 +388,11 @@ terminates?
 }
 "#;
 
-    write_project(dir, build, main);
+    write_project(directory, build, main_source);
 
     // 1. Direct build to PE32+ image.
-    let direct_dir = dir.join("direct");
-    let direct = omega_cmd(dir)
+    let direct_directory = directory.join("direct");
+    let direct = omega_command(directory)
         .args([
             "build",
             "--every-validator",
@@ -391,7 +400,7 @@ terminates?
             "uefi_x86_64",
             "--build-dir",
         ])
-        .arg(&direct_dir)
+        .arg(&direct_directory)
         .arg("build.omg")
         .output()
         .unwrap();
@@ -401,12 +410,12 @@ terminates?
         String::from_utf8_lossy(&direct.stdout),
         String::from_utf8_lossy(&direct.stderr),
     );
-    let direct_bytes = std::fs::read(direct_dir.join("uefi_direct_loader.exe")).unwrap();
+    let direct_bytes = std::fs::read(direct_directory.join("uefi_direct_loader.exe")).unwrap();
     check_pe32_plus_efi_image(&direct_bytes);
 
     // 2. Emit saved Psi artifact.
-    let psi_path = dir.join("loader.psi");
-    let emitted = omega_cmd(dir)
+    let psi_path = directory.join("loader.psi");
+    let emitted = omega_command(directory)
         .args(["--target", "uefi_x86_64", "--emit-psi"])
         .arg(&psi_path)
         .arg("build.omg")
@@ -425,10 +434,10 @@ terminates?
         .expect("emit-psi must report manifest digest");
 
     // 3. Replay from saved Psi with an absent library root.
-    let replay_dir = dir.join("replayed");
+    let replay_directory = directory.join("replayed");
     let replay = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(dir)
-        .env("OMEGA_LIBRARY_ROOT", dir.join("absent-library"))
+        .current_dir(directory)
+        .env("OMEGA_LIBRARY_ROOT", directory.join("absent-library"))
         .stdin(Stdio::null())
         .args([
             "--trusted-artifact",
@@ -437,7 +446,7 @@ terminates?
             "uefi_x86_64",
             "--build-dir",
         ])
-        .arg(&replay_dir)
+        .arg(&replay_directory)
         .arg(&psi_path)
         .output()
         .unwrap();
@@ -447,7 +456,7 @@ terminates?
         String::from_utf8_lossy(&replay.stdout),
         String::from_utf8_lossy(&replay.stderr),
     );
-    let replay_bytes = std::fs::read(replay_dir.join("omega-program.exe")).unwrap();
+    let replay_bytes = std::fs::read(replay_directory.join("omega-program.exe")).unwrap();
     assert_eq!(
         direct_bytes, replay_bytes,
         "saved-Psi replay must emit byte-identical PE32+ image"
@@ -457,11 +466,11 @@ terminates?
 #[test]
 fn uefi_physical_entry_real_function_fields_full_handoff_emits_pe32_plus_and_replays_from_saved_psi()
  {
-    let temp = TempDir::new("uefi-phys-full");
-    let dir = temp.path();
+    let temporary_directory = TempDir::new("uefi-phys-full");
+    let directory = temporary_directory.path();
 
     let configure = shared_handoff_configure("uefi_full_handoff", true);
-    let main = format!(
+    let main_source = format!(
         r#"{SHARED_PROVIDERS}
 
 // Ordinary package-authored boot-phase protocol gated on `@'p EfiBootSession in Active`.
@@ -803,11 +812,11 @@ terminates?
 "#
     );
 
-    write_staged_project(dir, &configure, &main);
+    write_staged_project(directory, &configure, &main_source);
 
     // 1. Direct build to PE32+ image using real FunctionFieldBindings.
-    let direct_dir = dir.join("direct");
-    let direct = omega_cmd(dir)
+    let direct_directory = directory.join("direct");
+    let direct = omega_command(directory)
         .args([
             "build",
             "--every-validator",
@@ -815,7 +824,7 @@ terminates?
             "uefi_x86_64",
             "--build-dir",
         ])
-        .arg(&direct_dir)
+        .arg(&direct_directory)
         .arg("build.omg")
         .output()
         .unwrap();
@@ -825,12 +834,12 @@ terminates?
         String::from_utf8_lossy(&direct.stdout),
         String::from_utf8_lossy(&direct.stderr),
     );
-    let direct_bytes = std::fs::read(direct_dir.join("uefi_direct_loader.exe")).unwrap();
+    let direct_bytes = std::fs::read(direct_directory.join("uefi_direct_loader.exe")).unwrap();
     check_pe32_plus_efi_image(&direct_bytes);
 
     // 2. Emit checked saved Psi artifact and verify retained UEFI boundary declarations.
-    let psi_path = dir.join("handoff.psi");
-    let emitted = omega_cmd(dir)
+    let psi_path = directory.join("handoff.psi");
+    let emitted = omega_command(directory)
         .args(["--target", "uefi_x86_64", "--emit-psi"])
         .arg(&psi_path)
         .arg("build.omg")
@@ -950,10 +959,10 @@ terminates?
 
     // 3. Replaying saved Psi without a reviewed host package lock must refuse
     //    because target-neutral Psi does not forge native FunctionFieldBindings.
-    let unapproved_dir = dir.join("unapproved");
+    let unapproved_directory = directory.join("unapproved");
     let unapproved = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .current_dir(dir)
-        .env("OMEGA_LIBRARY_ROOT", dir.join("absent-library"))
+        .current_dir(directory)
+        .env("OMEGA_LIBRARY_ROOT", directory.join("absent-library"))
         .env_remove("OMEGA_HOST_PACKAGE_LOCK")
         .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
         .stdin(Stdio::null())
@@ -964,7 +973,7 @@ terminates?
             "uefi_x86_64",
             "--build-dir",
         ])
-        .arg(&unapproved_dir)
+        .arg(&unapproved_directory)
         .arg(&psi_path)
         .output()
         .unwrap();
@@ -979,8 +988,8 @@ terminates?
     );
 
     // 4. Confirm deterministic PE32+ emission across a fresh direct build.
-    let repeat_dir = dir.join("repeat");
-    let repeat = omega_cmd(dir)
+    let repeat_directory = directory.join("repeat");
+    let repeat = omega_command(directory)
         .args([
             "build",
             "--every-validator",
@@ -988,7 +997,7 @@ terminates?
             "uefi_x86_64",
             "--build-dir",
         ])
-        .arg(&repeat_dir)
+        .arg(&repeat_directory)
         .arg("build.omg")
         .output()
         .unwrap();
@@ -998,7 +1007,7 @@ terminates?
         String::from_utf8_lossy(&repeat.stdout),
         String::from_utf8_lossy(&repeat.stderr),
     );
-    let repeat_bytes = std::fs::read(repeat_dir.join("uefi_direct_loader.exe")).unwrap();
+    let repeat_bytes = std::fs::read(repeat_directory.join("uefi_direct_loader.exe")).unwrap();
     assert_eq!(
         direct_bytes, repeat_bytes,
         "UEFI handoff PE32+ build must be byte-identical across repeated builds"
@@ -1007,8 +1016,8 @@ terminates?
 
 #[test]
 fn uefi_physical_entry_rejects_binding_both_program_entry_and_physical_entry() {
-    let temp = TempDir::new("uefi-phys");
-    let dir = temp.path();
+    let temporary_directory = TempDir::new("uefi-phys");
+    let directory = temporary_directory.path();
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -1022,7 +1031,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+    let main_source = r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine semantic_entry(
@@ -1047,9 +1056,9 @@ public machine efi_main(
 }
 "#;
 
-    write_project(dir, build, main);
+    write_project(directory, build, main_source);
 
-    let output = omega_cmd(dir)
+    let output = omega_command(directory)
         .args(["--check", "--target", "uefi_x86_64", "build.omg"])
         .output()
         .unwrap();
@@ -1703,14 +1712,14 @@ public machine efi_main(
         ),
     ];
 
-    for (name, staged, expected, main) in cases {
-        let temp = TempDir::new("uefi-phys-neg");
+    for (name, staged, expected, main_source) in cases {
+        let temporary_directory = TempDir::new("uefi-phys-neg");
         if *staged {
-            write_staged_project(temp.path(), &staged_configure, main);
+            write_staged_project(temporary_directory.path(), &staged_configure, main_source);
         } else {
-            write_project(temp.path(), single_stage_build, main);
+            write_project(temporary_directory.path(), single_stage_build, main_source);
         }
-        let output = omega_cmd(temp.path())
+        let output = omega_command(temporary_directory.path())
             .args(["--check", "--target", "uefi_x86_64", "build.omg"])
             .output()
             .unwrap();
@@ -1734,8 +1743,8 @@ public machine efi_main(
 
 #[test]
 fn uefi_physical_entry_admits_fxsave64_fxrstor64_extended_state() {
-    let temp = TempDir::new("uefi-phys-fx");
-    let dir = temp.path();
+    let temporary_directory = TempDir::new("uefi-phys-fx");
+    let directory = temporary_directory.path();
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -1748,7 +1757,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/memory/layout.omg;
+    let main_source = r#"use {omega}/language/core/memory/layout.omg;
 use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
@@ -1797,16 +1806,16 @@ public machine efi_main(
 }
 "#;
 
-    write_project(dir, build, main);
-    let out_dir = dir.join("out");
-    let output = omega_cmd(dir)
+    write_project(directory, build, main_source);
+    let output_directory = directory.join("out");
+    let output = omega_command(directory)
         .args([
             "build",
             "--every-validator",
             "--target",
             "uefi_x86_64",
             "--build-dir",
-            out_dir.to_str().unwrap(),
+            output_directory.to_str().unwrap(),
             "build.omg",
         ])
         .output()
@@ -1817,15 +1826,15 @@ public machine efi_main(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let exe = std::fs::read(out_dir.join("uefi_fx_state.exe")).unwrap();
-    check_pe32_plus_efi_image(&exe);
+    let executable_bytes = std::fs::read(output_directory.join("uefi_fx_state.exe")).unwrap();
+    check_pe32_plus_efi_image(&executable_bytes);
     for (from, to, expected) in [
         ("align: 16", "align: 8", "16-byte"),
         ("fxsave64 @mutable", "fxsave64 @", "fxsave64 requires"),
         ("fxrstor64 @", "fxrstor64 @write ", "fxrstor64 requires"),
     ] {
-        write_project(dir, build, &main.replace(from, to));
-        let output = omega_cmd(dir)
+        write_project(directory, build, &main_source.replace(from, to));
+        let output = omega_command(directory)
             .args([
                 "build",
                 "--every-validator",
@@ -1842,14 +1851,14 @@ public machine efi_main(
             !output.status.success() && report.contains(expected),
             "{to}: {report}"
         );
-        assert!(!dir.join("invalid/uefi_fx_state.exe").exists());
+        assert!(!directory.join("invalid/uefi_fx_state.exe").exists());
     }
 }
 
 #[test]
 fn uefi_physical_entry_emits_full_context_iretq_and_sysretq_with_checked_terminator_custody() {
-    let temp = TempDir::new("uefi-phys-full-context-exit");
-    let dir = temp.path();
+    let temporary_directory = TempDir::new("uefi-phys-full-context-exit");
+    let directory = temporary_directory.path();
 
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -1862,7 +1871,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/hardware/assembly.omg;
+    let main_source = r#"use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/types/never.omg;
 use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
@@ -1961,16 +1970,16 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 }
 "#;
 
-    write_project(dir, build, main);
-    let out_dir = dir.join("out");
-    let output = omega_cmd(dir)
+    write_project(directory, build, main_source);
+    let output_directory = directory.join("out");
+    let output = omega_command(directory)
         .args([
             "build",
             "--every-validator",
             "--target",
             "uefi_x86_64",
             "--build-dir",
-            out_dir.to_str().unwrap(),
+            output_directory.to_str().unwrap(),
             "build.omg",
         ])
         .output()
@@ -1981,7 +1990,8 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let firmware_image = std::fs::read(out_dir.join("uefi_full_context_exits.exe")).unwrap();
+    let firmware_image =
+        std::fs::read(output_directory.join("uefi_full_context_exits.exe")).unwrap();
     check_pe32_plus_efi_image(&firmware_image);
 
     // Follow every direct `CALL rel32` (`0xe8`) in the PE32+ image to confirm

@@ -174,28 +174,28 @@ public machine flat_map_dedup_last_in_place(
 machine flat_map_dedup_loop(
     rows: @mutable [FlatEntry],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
     requires byte_length <= rows.length
-    requires read_idx <= byte_length
-    requires write_idx < read_idx
+    requires read_index <= byte_length
+    requires write_index < read_index
     ensures result <= byte_length
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx >= byte_length {
-        true -> write_idx + 1u64,
+    let outcome: u64 = match read_index >= byte_length {
+        true -> write_index + 1u64,
         false -> {
-            let current: FlatEntry = rows[read_idx];
-            match rows[write_idx].key == current.key {
+            let current: FlatEntry = rows[read_index];
+            match rows[write_index].key == current.key {
                 true -> {
-                    rows[write_idx] = current;
-                    flat_map_dedup_loop(rows, byte_length, read_idx + 1u64, write_idx)
+                    rows[write_index] = current;
+                    flat_map_dedup_loop(rows, byte_length, read_index + 1u64, write_index)
                 },
                 false -> {
-                    let next_w: u64 = write_idx + 1u64;
+                    let next_w: u64 = write_index + 1u64;
                     rows[next_w] = current;
-                    flat_map_dedup_loop(rows, byte_length, read_idx + 1u64, next_w)
+                    flat_map_dedup_loop(rows, byte_length, read_index + 1u64, next_w)
                 }
             }
         }
@@ -408,12 +408,12 @@ public machine match_result_slot_prefix(
     slots: @[SlotPathSpan],
     pool: @[u64],
     query_start: u64,
-    query_len: u64
+    query_length: u64
 ) -> LookupResult {
     transition {
         slots.length == 0 -> LookupResult { .. },
-        query_start > pool.length || query_len > pool.length - query_start -> LookupResult { .. },
-        _ -> matching(slots, pool, @pool[query_start..query_start + query_len])
+        query_start > pool.length || query_length > pool.length - query_start -> LookupResult { .. },
+        _ -> matching(slots, pool, @pool[query_start..query_start + query_length])
     }
 
     machine matching(
@@ -539,30 +539,30 @@ machine sorted_intersects_loop(
 // Mirrors `retain_common_memberships` / `retire`: O(N + M) in-place sorted intersection compaction.
 public machine sorted_retain_common_u64(
     retained: @mutable [u64],
-    retained_len: u64,
+    retained_length: u64,
     incoming: @[u64]
 ) -> u64
-    requires retained_len <= retained.length
-    ensures result <= retained_len
+    requires retained_length <= retained.length
+    ensures result <= retained_length
 {
-    sorted_retain_common_loop(retained, retained_len, 0u64, 0u64, incoming, 0u64)
+    sorted_retain_common_loop(retained, retained_length, 0u64, 0u64, incoming, 0u64)
 }
 
 machine sorted_retain_common_loop(
     retained: @mutable [u64],
-    retained_len: u64,
+    retained_length: u64,
     read_cursor: u64,
     write_cursor: u64,
     incoming: @[u64],
     incoming_cursor: u64
 ) -> u64
-    requires retained_len <= retained.length
-    requires write_cursor <= read_cursor && read_cursor <= retained_len
+    requires retained_length <= retained.length
+    requires write_cursor <= read_cursor && read_cursor <= retained_length
     requires incoming_cursor <= incoming.length
-    ensures result <= retained_len
-    terminates by retained_len - read_cursor
+    ensures result <= retained_length
+    terminates by retained_length - read_cursor
 {
-    let outcome: u64 = match read_cursor < retained_len {
+    let outcome: u64 = match read_cursor < retained_length {
         false -> write_cursor,
         true -> {
             let candidate: u64 = retained[read_cursor];
@@ -573,9 +573,9 @@ machine sorted_retain_common_loop(
                     match incoming[next_incoming] == candidate {
                         true -> {
                             retained[write_cursor] = candidate;
-                            sorted_retain_common_loop(retained, retained_len, read_cursor + 1u64, write_cursor + 1u64, incoming, next_incoming + 1u64)
+                            sorted_retain_common_loop(retained, retained_length, read_cursor + 1u64, write_cursor + 1u64, incoming, next_incoming + 1u64)
                         },
-                        false -> sorted_retain_common_loop(retained, retained_len, read_cursor + 1u64, write_cursor, incoming, next_incoming)
+                        false -> sorted_retain_common_loop(retained, retained_length, read_cursor + 1u64, write_cursor, incoming, next_incoming)
                     }
             }
         }
@@ -762,10 +762,10 @@ public machine build_incoming_flow_csr(
                         let slot: u64 = destination + 1u64;
                         match slot < offsets.length {
                             true -> {
-                                let prev: u64 = offsets[slot];
-                                match prev < edge_count {
+                                let previous: u64 = offsets[slot];
+                                match previous < edge_count {
                                     true -> {
-                                        offsets[slot] = prev + 1u64;
+                                        offsets[slot] = previous + 1u64;
                                     },
                                     false -> {}
                                 }

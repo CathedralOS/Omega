@@ -97,13 +97,18 @@ fn quotient_prop_is_set_and_box_prop_close_propositions() {
         .extend(identity_ab)
         .extend(identity_ab2);
 
-    let ty = two(&mut arena);
+    let type_term = two(&mut arena);
     let f = variable(&mut arena, 4);
     let a = variable(&mut arena, 3);
     let b = variable(&mut arena, 2);
     let p = variable(&mut arena, 1);
     let q = variable(&mut arena, 0);
-    let set_witness = family.identity_law(&mut arena, QUOTIENT_PROP_IS_SET, zero.clone(), &[ty, f]);
+    let set_witness = family.identity_law(
+        &mut arena,
+        QUOTIENT_PROP_IS_SET,
+        zero.clone(),
+        &[type_term, f],
+    );
     let set_witness = apply(&mut arena, set_witness, a);
     let set_witness = apply(&mut arena, set_witness, b);
     let set_witness = apply(&mut arena, set_witness, p);
@@ -141,14 +146,14 @@ fn quotient_box_prop_makes_boxed_strict_types_propositional() {
         .extend(box_squash_two2);
 
     let carrier = two(&mut arena);
-    let strict_ty = squash(&mut arena, carrier);
+    let strict_type = squash(&mut arena, carrier);
     let x = variable(&mut arena, 1);
     let y = variable(&mut arena, 0);
     let prop = family.identity_law(
         &mut arena,
         QUOTIENT_BOX_PROP,
         zero.clone(),
-        &[strict_ty, x, y],
+        &[strict_type, x, y],
     );
     let expected = {
         let ty = {
@@ -242,8 +247,8 @@ fn quotient_unique_collapses_sections_agreeing_on_projections() {
     let signature = quotient_signature(&mut arena);
     let zero = Level::Constant(0);
 
-    let two_ty = two(&mut arena);
-    let set_b = is_set_zero(&mut arena, two_ty);
+    let two_type = two(&mut arena);
+    let set_b = is_set_zero(&mut arena, two_type);
     let section = {
         let domain = family.quotient(&mut arena);
         let codomain = two(&mut arena);

@@ -158,33 +158,37 @@ public machine test_exact_128bit_integer_and_interval_arithmetic()
     crashes? Trap
 {
     // Exact roundtrips across i64::MIN, i64::MAX, and u64::MAX.
-    let i64_min_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_i64(|linear_prover|::I64_MIN_VALUE);
-    let i64_min_back: |linear_prover|::OptionalI64 = |bounds_prover|::exact_to_i64(i64_min_exact);
-    assert_condition(i64_min_back.present && i64_min_back.value == |linear_prover|::I64_MIN_VALUE);
-    assert_condition(!|bounds_prover|::exact_to_u64(i64_min_exact).present);
+    let i64_minimum_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_i64(|linear_prover|::I64_MIN_VALUE);
+    let i64_minimum_back: |linear_prover|::OptionalI64 = |bounds_prover|::exact_to_i64(i64_minimum_exact);
+    assert_condition(i64_minimum_back.present && i64_minimum_back.value == |linear_prover|::I64_MIN_VALUE);
+    assert_condition(!|bounds_prover|::exact_to_u64(i64_minimum_exact).present);
 
-    let u64_max_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u64(|bounds_prover|::U64_MAX_VALUE);
-    let u64_max_back: |bounds_prover|::OptionalU64 = |bounds_prover|::exact_to_u64(u64_max_exact);
-    assert_condition(u64_max_back.present && u64_max_back.value == |bounds_prover|::U64_MAX_VALUE);
-    assert_condition(!|bounds_prover|::exact_to_i64(u64_max_exact).present);
+    let u64_maximum_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u64(|bounds_prover|::U64_MAX_VALUE);
+    let u64_maximum_back: |bounds_prover|::OptionalU64 = |bounds_prover|::exact_to_u64(u64_maximum_exact);
+    assert_condition(u64_maximum_back.present && u64_maximum_back.value == |bounds_prover|::U64_MAX_VALUE);
+    assert_condition(!|bounds_prover|::exact_to_i64(u64_maximum_exact).present);
 
     // 128-bit addition with carry out of low word: u64::MAX + u64::MAX == 2^65 - 2.
-    let double_u64_max: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_add(u64_max_exact, u64_max_exact);
-    assert_condition(double_u64_max.valid && !double_u64_max.value.negative);
-    assert_condition(double_u64_max.value.high_word == 1u64 && double_u64_max.value.low_word == |bounds_prover|::U64_MAX_VALUE - 1u64);
+    let double_u64_maximum: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_add(u64_maximum_exact, u64_maximum_exact);
+    assert_condition(double_u64_maximum.valid && !double_u64_maximum.value.negative);
+    assert_condition(double_u64_maximum.value.high_word == 1u64 && double_u64_maximum.value.low_word == |bounds_prover|::U64_MAX_VALUE - 1u64);
 
     // 128-bit subtraction with borrow across high word: (2^65 - 2) - u64::MAX == u64::MAX.
-    let borrow_diff: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_sub(double_u64_max.value, u64_max_exact);
-    assert_condition(borrow_diff.valid && |bounds_prover|::exact_equals(borrow_diff.value, u64_max_exact));
+    let borrow_diff: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_sub(double_u64_maximum.value, u64_maximum_exact);
+    assert_condition(borrow_diff.valid && |bounds_prover|::exact_equals(borrow_diff.value, u64_maximum_exact));
 
     // Exact 128-bit multiplication: u64::MAX * u64::MAX == (2^64 - 2) * 2^64 + 1.
-    let square_u64_max: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_mul(u64_max_exact, u64_max_exact);
-    assert_condition(square_u64_max.valid);
-    assert_condition(square_u64_max.value.high_word == |bounds_prover|::U64_MAX_VALUE - 1u64 && square_u64_max.value.low_word == 1u64);
+    let square_u64_maximum: |bounds_prover|::ExactIntegerResult = |bounds_prover|::exact_mul(u64_maximum_exact, u64_maximum_exact);
+    assert_condition(square_u64_maximum.valid);
+    assert_condition(square_u64_maximum.value.high_word == |bounds_prover|::U64_MAX_VALUE - 1u64 && square_u64_maximum.value.low_word == 1u64);
 
     // 128-bit overflow refusal: (2^128 - 1) + 1 fails closed.
-    let u128_max_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u128(false, |bounds_prover|::U64_MAX_VALUE, |bounds_prover|::U64_MAX_VALUE);
-    assert_condition(!|bounds_prover|::exact_add(u128_max_exact, |bounds_prover|::exact_one()).valid);
+    let u128_maximum_exact: |bounds_prover|::ExactInteger = |bounds_prover|::exact_from_u128(
+        false,
+        |bounds_prover|::U64_MAX_VALUE,
+        |bounds_prover|::U64_MAX_VALUE
+    );
+    assert_condition(!|bounds_prover|::exact_add(u128_maximum_exact, |bounds_prover|::exact_one()).valid);
 
     // 128-bit exact division & remainder across the 64-bit word boundary:
     // (2^64 + 7) / 3 == 6148914691236517207 remainder 2.
@@ -332,14 +336,12 @@ public machine test_interval_images_exact_wrap_sat_div_rem_shift_bitwise_casts()
         rem_id.upper,
         |bounds_prover|::exact_from_u64(7u64)
     ));
-    let rem_pos: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_rem(
+    let positive_remainder_interval: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_rem(
         |bounds_prover|::interval_make(|bounds_prover|::exact_zero(), |bounds_prover|::exact_from_u64(50u64)),
         |bounds_prover|::interval_make(|bounds_prover|::exact_from_u64(4u64), |bounds_prover|::exact_from_u64(8u64))
     );
-    assert_condition(rem_pos.valid && |bounds_prover|::exact_equals(rem_pos.lower, |bounds_prover|::exact_zero()) && |bounds_prover|::exact_equals(
-        rem_pos.upper,
-        |bounds_prover|::exact_from_u64(7u64)
-    ));
+    assert_condition(positive_remainder_interval.valid && |bounds_prover|::exact_equals(positive_remainder_interval.lower, |bounds_prover|::exact_zero())
+        && |bounds_prover|::exact_equals(positive_remainder_interval.upper, |bounds_prover|::exact_from_u64(7u64)));
     let rem_neg: |bounds_prover|::ExactInterval = |bounds_prover|::image_exact_rem(
         |bounds_prover|::interval_make(|bounds_prover|::exact_from_i64(-20i64), |bounds_prover|::exact_from_i64(-3i64)),
         |bounds_prover|::interval_singleton(|bounds_prover|::exact_from_i64(5i64))
@@ -596,7 +598,7 @@ public machine test_offset_isolation_projection_and_progress()
     nodes[8u64] = make_binary_term(|bounds_prover|::TERM_EXACT_ADD, unsigned_64, 7u64, 3u64);
     nodes[9u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, unsigned_64, 8u64, 5u64);
     nodes[10u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, unsigned_64, 3u64, 7u64);
-    let const_off: |bounds_prover|::ConstantOffsetResult = |bounds_prover|::exact_constant_offset_slice(
+    let constant_offset: |bounds_prover|::ConstantOffsetResult = |bounds_prover|::exact_constant_offset_slice(
         @nodes[..],
         11u64,
         9u64,
@@ -606,7 +608,7 @@ public machine test_offset_isolation_projection_and_progress()
         @mutable closed_values[..],
         32u64
     );
-    assert_condition(const_off.found && |bounds_prover|::exact_equals(const_off.offset, |bounds_prover|::exact_from_i64(2i64)));
+    assert_condition(constant_offset.found && |bounds_prover|::exact_equals(constant_offset.offset, |bounds_prover|::exact_from_i64(2i64)));
     assert_condition(!|bounds_prover|::exact_constant_offset_slice(
         @nodes[..],
         11u64,
@@ -945,7 +947,7 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
     assert_condition(cap_ok.proved && cap_ok.proof_kind == |bounds_prover|::PROOF_KIND_REMAINING_CAPACITY);
 
     // 3. Mathematical offset order: `origin <= origin + offset` (offset >= 0) and `origin + neg_delta <= origin` (neg_delta <= 0).
-    let off_pos_ok: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    let nonnegative_offset_proof: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
         @nodes[..],
         20u64,
         @slots[..],
@@ -959,8 +961,8 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         @mutable closed_values[..],
         32u64
     );
-    assert_condition(off_pos_ok.proved && off_pos_ok.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
-    let off_neg_ok: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
+    assert_condition(nonnegative_offset_proof.proved && nonnegative_offset_proof.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
+    let offset_negative_valid: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(
         @nodes[..],
         20u64,
         @slots[..],
@@ -974,7 +976,7 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
         @mutable closed_values[..],
         32u64
     );
-    assert_condition(off_neg_ok.proved && off_neg_ok.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
+    assert_condition(offset_negative_valid.proved && offset_negative_valid.proof_kind == |bounds_prover|::PROOF_KIND_MATH_OFFSET_ORDER);
 
     // 4. Mathematical composed image: `origin + requested <= 63` proved from `origin + capacity <= 64` & `requested < capacity`.
     let comp_ok: |bounds_prover|::ImageProofResult = |bounds_prover|::prove_arithmetic_interval_slice(

@@ -43,11 +43,11 @@ public machine classify_law_script_dispatch(
     let on_formal: bool8 = input.has_dispatch && input.subject_is_slot && input.resolved_slot < input.formal_count && !input.has_default_arm;
     let outcome: ScriptDispatchPlan = match on_formal && !input.has_fuel {
         true -> {
-            let formal_idx: u64 = match input.callable_param_count <= 18446744073709551615u64 - input.resolved_slot {
+            let formal_index: u64 = match input.callable_param_count <= 18446744073709551615u64 - input.resolved_slot {
                 true -> input.callable_param_count + input.resolved_slot,
                 false -> 18446744073709551615u64
             };
-            ScriptDispatchPlan { mode: MODE_CASES, induction_formal: formal_idx }
+            ScriptDispatchPlan { mode: MODE_CASES, induction_formal: formal_index }
         },
         false ->
             match input.has_fuel {
@@ -131,8 +131,8 @@ machine plan_split_cases_loop(
                 shifted_slot_writes: shifted_writes
             },
         false -> {
-            let arm_idx: u64 = find_unique_arm_loop(arms, case_pos, 0u64, 0u64, 0u64);
-            match arm_idx >= arms.length {
+            let arm_index: u64 = find_unique_arm_loop(arms, case_pos, 0u64, 0u64, 0u64);
+            match arm_index >= arms.length {
                 true ->
                     SplitPlanOutcome {
                         status: STATUS_VIOLATION,
@@ -141,7 +141,7 @@ machine plan_split_cases_loop(
                         shifted_slot_writes: shifted_writes
                     },
                 false -> {
-                    let arm: SplitArmRow = arms[arm_idx];
+                    let arm: SplitArmRow = arms[arm_index];
                     match arm.has_condition || arm.is_crash_target {
                         true ->
                             SplitPlanOutcome {

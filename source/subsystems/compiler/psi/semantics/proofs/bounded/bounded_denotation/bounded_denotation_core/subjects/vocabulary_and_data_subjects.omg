@@ -259,15 +259,15 @@ public machine binary_op_eval_i64(
                                 true -> (0i64 - right) as u64,
                                 false -> right as u64
                             };
-                            let neg_res: bool8 = neg_left != neg_right;
-                            let limit: u64 = match neg_res {
+                            let neg_result: bool8 = neg_left != neg_right;
+                            let limit: u64 = match neg_result {
                                 true -> 9223372036854775808u64,
                                 false -> 9223372036854775807u64
                             };
                             match abs_l <= limit / abs_r {
                                 true -> {
                                     let prod: u64 = abs_l *% abs_r;
-                                    match neg_res {
+                                    match neg_result {
                                         true ->
                                             match prod == 9223372036854775808u64 {
                                                 true -> CheckedI64Result { ok: true, value: min_i64 },
@@ -529,9 +529,9 @@ public machine core_law_schema_spec(
 
 // Mirrors `round_trip_endpoints` for closed fixed-width integer types up to 64 bits.
 public machine round_trip_endpoints_64(
-    ty: IntegerTypeSpec
+    integer_type_spec: IntegerTypeSpec
 ) -> RoundTripEndpointsResult {
-    let outcome: RoundTripEndpointsResult = match ty.is_address || ty.is_parametric {
+    let outcome: RoundTripEndpointsResult = match integer_type_spec.is_address || integer_type_spec.is_parametric {
         true -> RoundTripEndpointsResult {
                 ok: false,
                 has_min: false,
@@ -541,9 +541,9 @@ public machine round_trip_endpoints_64(
                 max_val_u64: 0u64
             },
         false ->
-            match ty.is_signed {
+            match integer_type_spec.is_signed {
                 true ->
-                    match ty.bit_width {
+                    match integer_type_spec.bit_width {
                         8u16 -> RoundTripEndpointsResult {
                                 ok: true,
                                 has_min: true,
@@ -589,7 +589,7 @@ public machine round_trip_endpoints_64(
                             }
                     },
                 false ->
-                    match ty.bit_width {
+                    match integer_type_spec.bit_width {
                         8u16 -> RoundTripEndpointsResult {
                                 ok: true,
                                 has_min: true,
@@ -863,10 +863,10 @@ public machine data_tables_register_subject(
                                 next_decl_entry: next_decl_entry
                             },
                         false -> {
-                            let existing_decl: LookupIndexResult = data_tables_find_declaration(tables, structural_type);
-                            match existing_decl.found && existing_decl.index < DATA_DECL_CAP {
+                            let existing_declaration: LookupIndexResult = data_tables_find_declaration(tables, structural_type);
+                            match existing_declaration.found && existing_declaration.index < DATA_DECL_CAP {
                                 true -> {
-                                    let record: DeclaredDataRecord = tables.declarations[existing_decl.index];
+                                    let record: DeclaredDataRecord = tables.declarations[existing_declaration.index];
                                     match record.shape_hash == shape_hash && record.case_count == case_count {
                                         true -> {
                                             let after_u64: u64 = (next_decl_entry as u64) + 1u64;
@@ -1191,13 +1191,13 @@ public machine data_identity_match(
                     let r_rec: BoundDataSubject = tables.subjects[rs.index];
                     match l_rec.structural_type == r_rec.structural_type && left_type == l_rec.structural_type && right_type == l_rec.structural_type {
                         true -> {
-                            let decl_idx: LookupIndexResult = data_tables_find_declaration(tables, l_rec.structural_type);
-                            match decl_idx.found && decl_idx.index < DATA_DECL_CAP {
+                            let declaration_lookup: LookupIndexResult = data_tables_find_declaration(tables, l_rec.structural_type);
+                            match declaration_lookup.found && declaration_lookup.index < DATA_DECL_CAP {
                                 true ->
                                     DataIdentityResult {
                                         status: DATA_SUBJECT_OK,
                                         applicable: true,
-                                        type_entry: tables.declarations[decl_idx.index].decl_entry,
+                                        type_entry: tables.declarations[declaration_lookup.index].decl_entry,
                                         left_entry: l_rec.input_entry,
                                         right_entry: r_rec.input_entry
                                     },
@@ -1336,15 +1336,15 @@ public machine subject_carrier_bound_count(
 ) -> u32 {
     let outcome: u32 = match carrier_kind == SCALAR_CARRIER_INTEGER {
         true -> {
-            let lo: u32 = match has_min {
+            let minimum_bound_count: u32 = match has_min {
                 true -> 1u32,
                 false -> 0u32
             };
-            let hi: u32 = match has_max && !is_address {
+            let maximum_bound_count: u32 = match has_max && !is_address {
                 true -> 1u32,
                 false -> 0u32
             };
-            lo + hi
+            minimum_bound_count + maximum_bound_count
         },
         false -> 0u32
     };

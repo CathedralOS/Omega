@@ -1,5 +1,5 @@
-use lowering/folded_entry.omg as fe;
-use lowering/execution_planning.omg as ep;
+use lowering/folded_entry.omg;
+use lowering/execution_planning.omg;
 
 public trait FoldedEntryExecutionTests {
     machine run()
@@ -15,11 +15,11 @@ public machine run_folded_entry_execution_test<const Test: FoldedEntryExecutionT
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,14 +31,14 @@ public machine test_folded_entry_capture_and_close()
     satisfies FoldedEntryExecutionTests::run
     crashes? Trap
 {
-    let executable: [|fe|::MachineBodySummary; 1] = [|fe|::MachineBodySummary { machine_identifier: 1, block_count: 1 }];
-    require_ok(|fe|::capture_folded_entry_roots(true, 1, @executable[..0]).status_code == |fe|::FOLD_OK);
-    require_ok(|fe|::capture_folded_entry_roots(false, 0, @executable[..]).status_code == |fe|::FOLD_OK);
-    require_ok(|fe|::capture_folded_entry_roots(false, 0, @executable[..0]).status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
-    require_ok(|fe|::capture_folded_entry_roots(false, 1, @executable[..]).status_code == |fe|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
+    let executable: [|folded_entry|::MachineBodySummary; 1] = [|folded_entry|::MachineBodySummary { machine_identifier: 1, block_count: 1 }];
+    require_ok(|folded_entry|::capture_folded_entry_roots(true, 1, @executable[..0]).status_code == |folded_entry|::FOLD_OK);
+    require_ok(|folded_entry|::capture_folded_entry_roots(false, 0, @executable[..]).status_code == |folded_entry|::FOLD_OK);
+    require_ok(|folded_entry|::capture_folded_entry_roots(false, 0, @executable[..0]).status_code == |folded_entry|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
+    require_ok(|folded_entry|::capture_folded_entry_roots(false, 1, @executable[..]).status_code == |folded_entry|::FOLD_ERR_NO_EXECUTABLE_ENTRY);
 
     // 2. FoldedTargetProgram::close custody checks (positive + negative twins).
-    let ok_close: |fe|::FoldedCloseInput = |fe|::FoldedCloseInput {
+    let ok_close: |folded_entry|::FoldedCloseInput = |folded_entry|::FoldedCloseInput {
         already_has_folded_target: false,
         has_optimizations: false,
         folded_closure_valid: true,
@@ -47,16 +47,16 @@ public machine test_folded_entry_capture_and_close()
         accepted_matches_published: true,
         evidence_module_matches: true
     };
-    require_ok(|fe|::validate_folded_target_close(ok_close) == |fe|::FOLD_OK);
-    mutable opt_close: |fe|::FoldedCloseInput = ok_close;
+    require_ok(|folded_entry|::validate_folded_target_close(ok_close) == |folded_entry|::FOLD_OK);
+    mutable opt_close: |folded_entry|::FoldedCloseInput = ok_close;
     opt_close.has_optimizations = true;
-    require_ok(|fe|::validate_folded_target_close(opt_close) == |fe|::FOLD_ERR_NOT_UNBOUND_PORTABLE);
-    mutable bad_ev: |fe|::FoldedCloseInput = ok_close;
+    require_ok(|folded_entry|::validate_folded_target_close(opt_close) == |folded_entry|::FOLD_ERR_NOT_UNBOUND_PORTABLE);
+    mutable bad_ev: |folded_entry|::FoldedCloseInput = ok_close;
     bad_ev.accepted_matches_published = false;
-    require_ok(|fe|::validate_folded_target_close(bad_ev) == |fe|::FOLD_ERR_EVIDENCE_MISMATCH);
-    mutable wrong_mod: |fe|::FoldedCloseInput = ok_close;
+    require_ok(|folded_entry|::validate_folded_target_close(bad_ev) == |folded_entry|::FOLD_ERR_EVIDENCE_MISMATCH);
+    mutable wrong_mod: |folded_entry|::FoldedCloseInput = ok_close;
     wrong_mod.evidence_module_matches = false;
-    require_ok(|fe|::validate_folded_target_close(wrong_mod) == |fe|::FOLD_ERR_EVIDENCE_WRONG_MODULE);
+    require_ok(|folded_entry|::validate_folded_target_close(wrong_mod) == |folded_entry|::FOLD_ERR_EVIDENCE_WRONG_MODULE);
 }
 
 public machine test_selected_execution_and_boundary_planning()
@@ -64,62 +64,62 @@ public machine test_selected_execution_and_boundary_planning()
     crashes? Trap
 {
     // 1. Realization target agreement and folded entry preconditions.
-    require_ok(|ep|::validate_selected_execution_realization(false, 0u64, false, 0u64) == |ep|::EXEC_OK);
-    require_ok(|ep|::validate_selected_execution_realization(true, 7u64, true, 7u64) == |ep|::EXEC_OK);
-    require_ok(|ep|::validate_selected_execution_realization(true, 7u64, true, 8u64) == |ep|::EXEC_ERR_TARGET_MISMATCH);
-    require_ok(|ep|::validate_selected_execution_realization(true, 7u64, false, 0u64) == |ep|::EXEC_ERR_TARGET_MISMATCH);
+    require_ok(|execution_planning|::validate_selected_execution_realization(false, 0u64, false, 0u64) == |execution_planning|::EXEC_OK);
+    require_ok(|execution_planning|::validate_selected_execution_realization(true, 7u64, true, 7u64) == |execution_planning|::EXEC_OK);
+    require_ok(|execution_planning|::validate_selected_execution_realization(true, 7u64, true, 8u64) == |execution_planning|::EXEC_ERR_TARGET_MISMATCH);
+    require_ok(|execution_planning|::validate_selected_execution_realization(true, 7u64, false, 0u64) == |execution_planning|::EXEC_ERR_TARGET_MISMATCH);
 
-    require_ok(|ep|::validate_bind_folded_entry_preconditions(true, true, true, true) == |ep|::EXEC_OK);
-    require_ok(|ep|::validate_bind_folded_entry_preconditions(false, true, true, true) == |ep|::EXEC_ERR_MISSING_TARGET);
-    require_ok(|ep|::validate_bind_folded_entry_preconditions(true, false, true, true) == |ep|::EXEC_ERR_PROGRAM_MISMATCH);
-    require_ok(|ep|::validate_bind_folded_entry_preconditions(true, true, true, false) == |ep|::EXEC_ERR_MISSING_FOLDED_REACH);
+    require_ok(|execution_planning|::validate_bind_folded_entry_preconditions(true, true, true, true) == |execution_planning|::EXEC_OK);
+    require_ok(|execution_planning|::validate_bind_folded_entry_preconditions(false, true, true, true) == |execution_planning|::EXEC_ERR_MISSING_TARGET);
+    require_ok(|execution_planning|::validate_bind_folded_entry_preconditions(true, false, true, true) == |execution_planning|::EXEC_ERR_PROGRAM_MISMATCH);
+    require_ok(|execution_planning|::validate_bind_folded_entry_preconditions(true, true, true, false) == |execution_planning|::EXEC_ERR_MISSING_FOLDED_REACH);
 
     // 2. Checked adapter collection skips Independent/non-adapter rows, sorts & deduplicates.
-    let adapter_rows: [|ep|::ProviderAdapterRow; 4] = [
-        |ep|::ProviderAdapterRow {
+    let adapter_rows: [|execution_planning|::ProviderAdapterRow; 4] = [
+        |execution_planning|::ProviderAdapterRow {
             is_independent: false,
             is_checked_adapter: true,
             boundary_id: 20u64,
             machine_id: 200u64
         },
-        |ep|::ProviderAdapterRow {
+        |execution_planning|::ProviderAdapterRow {
             is_independent: true,
             is_checked_adapter: true,
             boundary_id: 1u64,
             machine_id: 10u64
         },
-        |ep|::ProviderAdapterRow {
+        |execution_planning|::ProviderAdapterRow {
             is_independent: false,
             is_checked_adapter: true,
             boundary_id: 10u64,
             machine_id: 100u64
         },
-        |ep|::ProviderAdapterRow {
+        |execution_planning|::ProviderAdapterRow {
             is_independent: false,
             is_checked_adapter: true,
             boundary_id: 20u64,
             machine_id: 200u64
         }
     ];
-    mutable sorted: [|fe|::BodyBindingPair; 4];
-    let count: u64 = |ep|::collect_checked_adapter_bindings(@adapter_rows[..], @mutable sorted[..]);
+    mutable sorted: [|folded_entry|::BodyBindingPair; 4];
+    let count: u64 = |execution_planning|::collect_checked_adapter_bindings(@adapter_rows[..], @mutable sorted[..]);
     require_ok(count == 2u64 && sorted[0u64].boundary_id == 10u64 && sorted[1u64].boundary_id == 20u64);
 
     // 3. Exact agreement passes; mismatch refuses; competing exact bodies for same boundary refuses.
-    let logical_ok: [|fe|::BodyBindingPair; 2] = [
-        |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
-        |fe|::BodyBindingPair { boundary_id: 20u64, machine_id: 200u64 }
+    let logical_ok: [|folded_entry|::BodyBindingPair; 2] = [
+        |folded_entry|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
+        |folded_entry|::BodyBindingPair { boundary_id: 20u64, machine_id: 200u64 }
     ];
-    let logical_diff: [|fe|::BodyBindingPair; 2] = [
-        |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
-        |fe|::BodyBindingPair { boundary_id: 20u64, machine_id: 201u64 }
+    let logical_diff: [|folded_entry|::BodyBindingPair; 2] = [
+        |folded_entry|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
+        |folded_entry|::BodyBindingPair { boundary_id: 20u64, machine_id: 201u64 }
     ];
-    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..count], @logical_ok[..]).status_code == |ep|::EXEC_OK);
-    require_ok(|ep|::verify_selected_logical_body_agreement(@sorted[..count], @logical_diff[..]).status_code == |ep|::EXEC_ERR_CHANGED_LOGICAL_BODY);
+    require_ok(|execution_planning|::verify_selected_logical_body_agreement(@sorted[..count], @logical_ok[..]).status_code == |execution_planning|::EXEC_OK);
+    require_ok(|execution_planning|::verify_selected_logical_body_agreement(@sorted[..count], @logical_diff[..]).status_code == |execution_planning|::EXEC_ERR_CHANGED_LOGICAL_BODY);
 
-    let competing: [|fe|::BodyBindingPair; 2] = [
-        |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
-        |fe|::BodyBindingPair { boundary_id: 10u64, machine_id: 101u64 }
+    let competing: [|folded_entry|::BodyBindingPair; 2] = [
+        |folded_entry|::BodyBindingPair { boundary_id: 10u64, machine_id: 100u64 },
+        |folded_entry|::BodyBindingPair { boundary_id: 10u64, machine_id: 101u64 }
     ];
-    require_ok(|ep|::verify_selected_logical_body_agreement(@competing[..], @competing[..]).status_code == |ep|::EXEC_ERR_COMPETING_BOUNDARY_BODIES);
+    require_ok(|execution_planning|::verify_selected_logical_body_agreement(@competing[..], @competing[..]).status_code == |execution_planning|::EXEC_ERR_COMPETING_BOUNDARY_BODIES);
 }

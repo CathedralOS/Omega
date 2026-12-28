@@ -91,12 +91,12 @@ machine rows_strictly_sorted(
     let outcome: bool8 = match index >= rows.length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= rows.length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= rows.length {
                 true -> true,
                 false ->
-                    match key_less(rows[index], rows[next_idx]) {
-                        true -> rows_strictly_sorted(rows, next_idx),
+                    match key_less(rows[index], rows[next_index]) {
+                        true -> rows_strictly_sorted(rows, next_index),
                         false -> false
                     }
             }
@@ -157,16 +157,16 @@ machine bs_row_key(
     let outcome: RowLookupResult = match half < span && half < rows.length - lo {
         false -> RowLookupResult { found: false, index: 0u64 },
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < rows.length && remaining >= 1u64 {
+            match midpoint < rows.length && remaining >= 1u64 {
                 false -> RowLookupResult { found: false, index: 0u64 },
                 true -> {
-                    let row: RowKey = rows[mid];
+                    let row: RowKey = rows[midpoint];
                     match key_equal(row, target) {
-                        true -> RowLookupResult { found: true, index: mid },
+                        true -> RowLookupResult { found: true, index: midpoint },
                         false -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= rows.length && right_span <= rows.length - right_lo {
                                 false -> RowLookupResult { found: false, index: 0u64 },
@@ -342,12 +342,12 @@ machine row_keys_strictly_sorted_soa_loop(
     let outcome: bool8 = match index >= machines.length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= machines.length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= machines.length {
                 true -> true,
                 false ->
-                    match soa_key_less(machines[index], instructions[index], machines[next_idx], instructions[next_idx]) {
-                        true -> row_keys_strictly_sorted_soa_loop(machines, instructions, next_idx),
+                    match soa_key_less(machines[index], instructions[index], machines[next_index], instructions[next_index]) {
+                        true -> row_keys_strictly_sorted_soa_loop(machines, instructions, next_index),
                         false -> false
                     }
             }
@@ -377,13 +377,13 @@ machine row_keys_sorted_soa_loop(
     let outcome: bool8 = match index >= machines.length {
         true -> true,
         false -> {
-            let next_idx: u64 = index + 1u64;
-            match next_idx >= machines.length {
+            let next_index: u64 = index + 1u64;
+            match next_index >= machines.length {
                 true -> true,
                 false ->
-                    match soa_key_less(machines[next_idx], instructions[next_idx], machines[index], instructions[index]) {
+                    match soa_key_less(machines[next_index], instructions[next_index], machines[index], instructions[index]) {
                         true -> false,
-                        false -> row_keys_sorted_soa_loop(machines, instructions, next_idx)
+                        false -> row_keys_sorted_soa_loop(machines, instructions, next_index)
                     }
             }
         }
@@ -415,14 +415,14 @@ machine bs_machine_start_soa(
     let outcome: u64 = match half < span && half < machines.length - lo {
         false -> lo,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lo + half;
             let remaining: u64 = span - half;
-            match mid < machines.length && remaining >= 1u64 {
+            match midpoint < machines.length && remaining >= 1u64 {
                 false -> lo,
                 true ->
-                    match machines[mid] < target_machine {
+                    match machines[midpoint] < target_machine {
                         true -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= machines.length && right_span <= machines.length - right_lo {
                                 true -> bs_machine_start_soa(machines, target_machine, right_lo, right_span),
@@ -451,32 +451,32 @@ machine bs_row_key_lower_bound_soa(
     instructions: @[u64],
     target_machine: u64,
     target_instruction: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
-    requires machines.length == instructions.length && lo <= machines.length && span <= machines.length - lo
+    requires machines.length == instructions.length && lower_bound <= machines.length && span <= machines.length - lower_bound
     ensures result <= machines.length
     terminates by span
 {
     let half: u64 = span >> 1u64;
-    let outcome: u64 = match half < span && half < machines.length - lo {
-        false -> lo,
+    let outcome: u64 = match half < span && half < machines.length - lower_bound {
+        false -> lower_bound,
         true -> {
-            let mid: u64 = lo + half;
+            let midpoint: u64 = lower_bound + half;
             let remaining: u64 = span - half;
-            match mid < machines.length && remaining >= 1u64 {
-                false -> lo,
+            match midpoint < machines.length && remaining >= 1u64 {
+                false -> lower_bound,
                 true ->
-                    match soa_key_less(machines[mid], instructions[mid], target_machine, target_instruction) {
+                    match soa_key_less(machines[midpoint], instructions[midpoint], target_machine, target_instruction) {
                         true -> {
-                            let right_lo: u64 = mid + 1u64;
+                            let right_lo: u64 = midpoint + 1u64;
                             let right_span: u64 = remaining - 1u64;
                             match right_lo <= machines.length && right_span <= machines.length - right_lo {
                                 true -> bs_row_key_lower_bound_soa(machines, instructions, target_machine, target_instruction, right_lo, right_span),
-                                false -> lo
+                                false -> lower_bound
                             }
                         },
-                        false -> bs_row_key_lower_bound_soa(machines, instructions, target_machine, target_instruction, lo, half)
+                        false -> bs_row_key_lower_bound_soa(machines, instructions, target_machine, target_instruction, lower_bound, half)
                     }
             }
         }
@@ -596,10 +596,10 @@ public machine find_unique_row_key_soa(
                             match machines[position] == target_machine && instructions[position] == target_instruction {
                                 false -> UniqueKeyLookupResult { status: UNIQUE_KEY_MISSING, index: 0u64 },
                                 true -> {
-                                    let next_pos: u64 = position + 1u64;
-                                    match next_pos < machines.length {
+                                    let next_position: u64 = position + 1u64;
+                                    match next_position < machines.length {
                                         true ->
-                                            match machines[next_pos] == target_machine && instructions[next_pos] == target_instruction {
+                                            match machines[next_position] == target_machine && instructions[next_position] == target_instruction {
                                                 true -> UniqueKeyLookupResult { status: UNIQUE_KEY_AMBIGUOUS, index: position },
                                                 false -> UniqueKeyLookupResult { status: UNIQUE_KEY_OK, index: position }
                                             },

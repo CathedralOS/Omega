@@ -284,8 +284,8 @@ mod tests {
     #[test]
     fn provider_selection_and_subject_preserve_declaration_order() {
         let provider = retained_decl(symbols::SymbolKind::Machine, 40, 55);
-        let c0 = retained_decl(symbols::SymbolKind::Const, 2, 8);
-        let c1 = retained_decl(symbols::SymbolKind::Const, 9, 15);
+        let first_constant = retained_decl(symbols::SymbolKind::Const, 2, 8);
+        let second_constant = retained_decl(symbols::SymbolKind::Const, 9, 15);
         let family = RetainedOperatorFamily::new(
             "core::ops::Add".into(),
             vec![RetainedOperatorCoordinate {
@@ -309,7 +309,7 @@ mod tests {
         let selection = RetainedProviderSelection {
             subject,
             provider: provider.clone(),
-            record_constants: vec![c0.clone(), c1.clone()],
+            record_constants: vec![first_constant.clone(), second_constant.clone()],
             provider_identity: "core::ops::Add".into(),
             provider_application: None,
             target: Some(ProductTarget::LinuxX86_64),

@@ -1,16 +1,16 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use project_build/inputs/selected_tree.omg as tree;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/planning/staged_entry.omg as staged;
 use {source_acquisition_selection}/selection.omg;
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as policy;
 use {cli_options}/subcommands.omg as tokens;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega_source}/source_encoding.omg as src;
-use {system}/filesystem/filesystem.omg as fs;
-use {system}/console/stderr.omg as err;
+use {omega_source}/source_encoding.omg;
+use {system}/filesystem/filesystem.omg;
+use {system}/console/stderr.omg;
 
 public data Member [copy] {
     case File;
@@ -40,7 +40,7 @@ public machine admit(
     path: @mutable [u8],
     mode: Mode
 ) -> Admission
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory + |process|::StandardError
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory + |process|::StandardError
     blocks?
     terminates?
 {
@@ -53,7 +53,7 @@ public machine admit(
                 false -> Admission::Refused,
                 true -> {
                     let package_check: bool8 = (mode in Mode::Check) && |tokens|::bytes_equal(@path[name_start..end], "main.omg");
-                    let prefix: u64 = |src|::append_bytes(@mutable scratch[..], 0, @path[..name_start]);
+                    let prefix: u64 = |source_encoding|::append_bytes(@mutable scratch[..], 0, @path[..name_start]);
                     mutable has_build: bool8 = false;
                     let admitted: bool8 = match {
                         prefix != name_start -> false,
@@ -98,14 +98,14 @@ machine select_main(
     has_build: bool8
 ) -> Admission
     requires start <= path.length && start <= scratch.length
-    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
     terminates?
 {
     let name: @[u8] = "build.omg";
     let build: Member = match {
         implicit -> {
-            let end: u64 = |src|::append_bytes(scratch, start, name);
+            let end: u64 = |source_encoding|::append_bytes(scratch, start, name);
             match start <= end && end <= scratch.length && end - start == name.length {
                 true -> blocks? implicit_member(@scratch[..end], start),
                 false -> Member::Unsupported
@@ -119,11 +119,11 @@ machine select_main(
         Member::Directory -> original,
         Member::Link -> Admission::Refused,
         Member::Unsupported -> {
-            |err|::ErrorConsole::write_line("omega: cannot capture hosted Build input `build.omg` as a regular file");
+            |stderr|::ErrorConsole::write_line("omega: cannot capture hosted Build input `build.omg` as a regular file");
             Admission::Refused
         },
         Member::File -> {
-            let size: u64 = |src|::append_bytes(path, start, name);
+            let size: u64 = |source_encoding|::append_bytes(path, start, name);
             match size >= start && size - start == name.length {
                 true -> Admission::Selected {
                         entry: |staged|::Preparation::Ready { root_end: root, name_start: start, end: size }
@@ -141,10 +141,10 @@ machine report_error(
     reaches |process|::StandardError
 {
     match mode {
-        Mode::Run -> |err|::ErrorConsole::write("Psi compile FAILED:"),
+        Mode::Run -> |stderr|::ErrorConsole::write("Psi compile FAILED:"),
         _ -> {}
     };
-    |err|::ErrorConsole::write("\n  error: ");
+    |stderr|::ErrorConsole::write("\n  error: ");
 }
 
 machine check_members(
@@ -159,7 +159,7 @@ machine check_members(
     mode: Mode,
     has_build: @mutable bool8
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory + |process|::StandardError
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |virtual_memory|::OsPageMemory + |process|::StandardError
     requires root_end <= start && start <= path.length && start <= scratch.length
     requires index <= entries.length
     blocks?
@@ -168,8 +168,8 @@ machine check_members(
     let outcome: bool8 = match {
         index == entries.length && !selected -> {
             report_error(mode);
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write_line(": required compilation source is absent from the caller-selected inventory");
+            |stderr|::ErrorConsole::write(path);
+            |stderr|::ErrorConsole::write_line(": required compilation source is absent from the caller-selected inventory");
             false
         },
         index == entries.length -> true,
@@ -180,7 +180,7 @@ machine check_members(
                 false -> false,
                 true -> {
                     let name: @[u8] = @pool[span.start..span.start + span.len];
-                    let end: u64 = |src|::append_bytes(scratch, start, name);
+                    let end: u64 = |source_encoding|::append_bytes(scratch, start, name);
                     let member: Member = match end == start + span.len && end <= scratch.length {
                         true -> blocks? implicit_member(@scratch[..end], start),
                         false -> Member::Unsupported
@@ -200,17 +200,17 @@ machine check_members(
                     };
                     match {
                         !valid -> {
-                            |err|::ErrorConsole::write("omega: cannot capture hosted Build input `");
-                            |err|::ErrorConsole::write(name);
-                            |err|::ErrorConsole::write_line("`");
+                            |stderr|::ErrorConsole::write("omega: cannot capture hosted Build input `");
+                            |stderr|::ErrorConsole::write(name);
+                            |stderr|::ErrorConsole::write_line("`");
                             false
                         },
                         member in Member::Absent && entry.obligation == |selection|::OBLIGATION_REQUIRED -> {
                             report_error(mode);
-                            |err|::ErrorConsole::write(@path[..root_end]);
-                            |err|::ErrorConsole::write(": required source capture entry `");
-                            |err|::ErrorConsole::write(name);
-                            |err|::ErrorConsole::write_line("` is absent");
+                            |stderr|::ErrorConsole::write(@path[..root_end]);
+                            |stderr|::ErrorConsole::write(": required source capture entry `");
+                            |stderr|::ErrorConsole::write(name);
+                            |stderr|::ErrorConsole::write_line("` is absent");
                             false
                         },
                         _ ->
@@ -242,7 +242,7 @@ public machine admits_import(
     start: u64
 ) -> bool8
     requires start <= path.length
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -297,7 +297,7 @@ public machine import_member(
     start: u64
 ) -> Member
     requires start <= path.length
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -315,7 +315,7 @@ public machine implicit_member(
     start: u64
 ) -> Member
     requires start <= path.length
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
     terminates?
 {
@@ -340,7 +340,7 @@ public machine implicit_member(
     {
         match {
             limit >= 8u64 && index <= limit - 8u64 -> {
-                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                |byte_observation|::store_u64_le(destination, index, |byte_observation|::load_u64_le(source, index));
                 copy_prefix(source, destination, index + 8u64, limit)
             },
             index == limit -> {},
@@ -362,45 +362,45 @@ machine lookup(
     component: u64,
     position: u64,
     walk: @mutable [u8],
-    walk_len: u64
+    walk_length: u64
 ) -> Member
-    reaches |auth|::FilesystemMetadataQuery
-    requires start <= component && component <= position && position <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
+    reaches |filesystem_authority|::FilesystemMetadataQuery
+    requires start <= component && component <= position && position <= path.length && start <= walk_length && walk_length <= walk.length && walk.length == 4096
     blocks?
     terminates?
 {
     let windows: bool8 = path.length > 0 && path[0] != 47u8;
     let outcome: Member = match {
         position < path.length && path[position] != 47u8 && !(windows && path[position] == 92u8) ->
-            blocks? lookup(path, start, component, position + 1, walk, walk_len),
+            blocks? lookup(path, start, component, position + 1, walk, walk_length),
         |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..position]) ->
             Member::Absent { length: position - start },
         _ -> {
-            let seg_len: u64 = position - component;
-            let is_parent: bool8 = seg_len == 2 && position >= 2 && component <= position - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
-            let is_dot: bool8 = seg_len == 1 && component < position && path[component] == 46u8;
-            let next_len: u64 = match {
-                is_dot -> walk_len,
-                is_parent -> pop_component(@walk[..], start, walk_len, windows),
-                _ -> append_component(path, component, seg_len, walk, start, walk_len, windows)
+            let segment_length: u64 = position - component;
+            let is_parent: bool8 = segment_length == 2 && position >= 2 && component <= position - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+            let is_dot: bool8 = segment_length == 1 && component < position && path[component] == 46u8;
+            let next_length: u64 = match {
+                is_dot -> walk_length,
+                is_parent -> pop_component(@walk[..], start, walk_length, windows),
+                _ -> append_component(path, component, segment_length, walk, start, walk_length, windows)
             };
-            match next_len > walk.length || next_len < start {
+            match next_length > walk.length || next_length < start {
                 true -> Member::Unsupported,
                 false -> {
-                    match blocks? |staged|::metadata(@walk[..next_len]) {
-                        |fs|::MetadataResult::Error { kind } ->
+                    match blocks? |staged|::metadata(@walk[..next_length]) {
+                        |filesystem|::MetadataResult::Error { kind } ->
                             match kind {
-                                |fs|::ErrorKind::NotFound -> Member::Absent { length: position - start },
+                                |filesystem|::ErrorKind::NotFound -> Member::Absent { length: position - start },
                                 _ -> Member::Unsupported
                             },
-                        |fs|::MetadataResult::Ok { meta } -> {
+                        |filesystem|::MetadataResult::Ok { meta } -> {
                             match {
-                                position < path.length && |fs|::metadata_is_dir(@meta) ->
-                                    blocks? lookup(path, start, position + 1, position + 1, walk, next_len),
+                                position < path.length && |filesystem|::metadata_is_dir(@meta) ->
+                                    blocks? lookup(path, start, position + 1, position + 1, walk, next_length),
                                 position < path.length -> Member::Absent { length: position - start },
-                                |fs|::metadata_is_file(@meta) -> Member::File,
-                                |fs|::metadata_is_dir(@meta) -> Member::Directory,
-                                |fs|::metadata_is_symlink(@meta) -> Member::Link,
+                                |filesystem|::metadata_is_file(@meta) -> Member::File,
+                                |filesystem|::metadata_is_dir(@meta) -> Member::Directory,
+                                |filesystem|::metadata_is_symlink(@meta) -> Member::Link,
                                 _ -> Member::Unsupported
                             }
                         }
@@ -436,21 +436,21 @@ machine lookup(
     machine append_component(
         source: @[u8],
         comp: u64,
-        seg_len: u64,
+        segment_length: u64,
         destination: @mutable [u8],
         start: u64,
         byte_length: u64,
         windows: bool8
     ) -> u64
         requires comp <= source.length
-            && seg_len <= source.length - comp
+            && segment_length <= source.length - comp
             && start <= byte_length
             && byte_length <= destination.length
             && destination.length == 4096
     {
         let outcome: u64 = match byte_length > start {
             true -> {
-                match byte_length < destination.length && seg_len <= destination.length - (byte_length + 1) {
+                match byte_length < destination.length && segment_length <= destination.length - (byte_length + 1) {
                     false -> 4097,
                     true -> {
                         destination[byte_length] = match windows {
@@ -458,17 +458,17 @@ machine lookup(
                             false -> 47u8
                         };
                         let write_start: u64 = byte_length + 1;
-                        copy_seg(source, comp, destination, write_start, 0, seg_len);
-                        write_start + seg_len
+                        copy_seg(source, comp, destination, write_start, 0, segment_length);
+                        write_start + segment_length
                     }
                 }
             },
             false -> {
-                match seg_len <= destination.length - byte_length {
+                match segment_length <= destination.length - byte_length {
                     false -> 4097,
                     true -> {
-                        copy_seg(source, comp, destination, byte_length, 0, seg_len);
-                        byte_length + seg_len
+                        copy_seg(source, comp, destination, byte_length, 0, segment_length);
+                        byte_length + segment_length
                     }
                 }
             }
@@ -479,18 +479,22 @@ machine lookup(
             source: @[u8],
             comp: u64,
             destination: @mutable [u8],
-            out: u64,
+            output: u64,
             offset: u64,
             count: u64
         )
-            requires offset <= count && comp <= source.length && count <= source.length - comp && out <= destination.length && count <= destination.length - out
+            requires offset <= count
+                && comp <= source.length
+                && count <= source.length - comp
+                && output <= destination.length
+                && count <= destination.length - output
             terminates by count - offset
         {
             match offset < count {
                 false -> {},
                 true -> {
-                    destination[out + offset] = source[comp + offset];
-                    copy_seg(source, comp, destination, out, offset + 1, count)
+                    destination[output + offset] = source[comp + offset];
+                    copy_seg(source, comp, destination, output, offset + 1, count)
                 }
             };
         }

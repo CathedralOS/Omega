@@ -1,8 +1,8 @@
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/removal/completion.omg as removal_completion;
 use filesystem/platforms/windows/removal/native.omg as removal_io;
-use filesystem/platforms/windows/raw/directory_native.omg as directory_io;
-use filesystem/platforms/windows/raw/native.omg as win_io;
+use filesystem/platforms/windows/raw/directory_native.omg;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
 use text/platforms/windows/utf8.omg;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -41,7 +41,7 @@ machine windows_removal_acquire_root_invalid(
 ) -> i64
     ensures result != -1
 {
-    |win_io|::WindowsFilesystemIo::c_set_last_error(87);
+    |windows_native_io|::WindowsFilesystemIo::c_set_last_error(87);
     0
 }
 
@@ -61,7 +61,7 @@ machine windows_removal_acquire_root_small(
             // OPEN_EXISTING; BACKUP_SEMANTICS|OPEN_REPARSE_POINT; no inheritance,
             // overlap or DELETE_ON_CLOSE. Anonymous SQOS does not grant a server
             // the caller's identity. This private object has no mode setter.
-            let handle: i64 = blocks? |win_io|::WindowsFilesystemIo::c_create_file::<2048>(@wide, 1114241, 7, 0, 3, 36700160, 0);
+            let handle: i64 = blocks? |windows_native_io|::WindowsFilesystemIo::c_create_file::<2048>(@wide, 1114241, 7, 0, 3, 36700160, 0);
             match handle != 0 && handle != -1 {
                 true -> (handle),
                 false -> 0
@@ -84,7 +84,7 @@ machine windows_removal_acquire_root_large(
     wide[32767] = 0;
     let outcome: i64 = match units > 0 {
         true -> {
-            let handle: i64 = blocks? |win_io|::WindowsFilesystemIo::c_create_file::<32768>(@wide, 1114241, 7, 0, 3, 36700160, 0);
+            let handle: i64 = blocks? |windows_native_io|::WindowsFilesystemIo::c_create_file::<32768>(@wide, 1114241, 7, 0, 3, 36700160, 0);
             match handle != 0 && handle != -1 {
                 true -> (handle),
                 false -> 0
@@ -178,7 +178,7 @@ machine windows_removal_component(
 
 machine windows_removal_open_child(
     parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-    entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+    entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
     length: u64
 ) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
@@ -191,7 +191,7 @@ machine windows_removal_open_child(
 
 machine windows_removal_acquire_child(
     parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-    entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+    entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
     length: u64
 ) -> i64
     requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
@@ -209,13 +209,13 @@ machine windows_removal_acquire_child(
     ) -> i64
         ensures result != -1
     {
-        |win_io|::WindowsFilesystemIo::c_set_last_error(87);
+        |windows_native_io|::WindowsFilesystemIo::c_set_last_error(87);
         0
     }
 
     machine access(
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         length: u64
     ) -> i64
         ensures result != -1
@@ -230,7 +230,7 @@ machine windows_removal_acquire_child(
 
     machine open(
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
-        entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
+        entry: @mutable |directory_native|::WindowsNativeDirectoryEntryInfo,
         length: u64,
         access: u32
     ) -> i64
@@ -267,7 +267,7 @@ machine windows_removal_acquire_child(
             quality: 0
         };
         mutable handle: i64 = 0;
-        mutable completion: |win_io|::WindowsFilesystemIoStatus;
+        mutable completion: |windows_native_io|::WindowsFilesystemIoStatus;
         let status: i32 = blocks? |removal_io|::WindowsFilesystemRemovalIo::open(@mutable handle, access, @attributes, @mutable completion, 7, 2113568);
         transition status == 0 {
             true -> opened(handle),
@@ -290,7 +290,7 @@ machine windows_removal_acquire_child(
     ) -> i64
         ensures result != -1
     {
-        |win_io|::WindowsFilesystemIo::c_set_last_error(31);
+        |windows_native_io|::WindowsFilesystemIo::c_set_last_error(31);
         0
     }
 
@@ -299,7 +299,7 @@ machine windows_removal_acquire_child(
     ) -> i64
         ensures result != -1
     {
-        |win_io|::WindowsFilesystemIo::c_set_last_error(|removal_completion|::windows_removal_error(|win_io|::WindowsFilesystemIo::c_status_to_error(status)));
+        |windows_native_io|::WindowsFilesystemIo::c_set_last_error(|removal_completion|::windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_status_to_error(status)));
         0
     }
 }

@@ -494,16 +494,16 @@ pub(crate) fn scan_split_radix_chunks_with_non_trivia(
 ) -> Result<(usize, usize), LexError> {
     let bytes = source.as_bytes();
     let mut scanner = ByteScanner::new(source);
-    let mut chunk_idx = 0;
+    let mut chunk_index = 0;
     let mut starts = 0;
     let mut non_trivia = 0;
     let mut count = 0;
     let mut non_trivia_count = 0;
     while scanner.offset < bytes.len() {
         let start = scanner.offset;
-        while chunk_idx < start / 64 {
-            emit_chunk(chunk_idx, starts, non_trivia);
-            chunk_idx += 1;
+        while chunk_index < start / 64 {
+            emit_chunk(chunk_index, starts, non_trivia);
+            chunk_index += 1;
             starts = 0;
             non_trivia = 0;
         }
@@ -522,9 +522,9 @@ pub(crate) fn scan_split_radix_chunks_with_non_trivia(
             non_trivia_count += 1;
         }
     }
-    while chunk_idx < bytes.len().div_ceil(64) {
-        emit_chunk(chunk_idx, starts, non_trivia);
-        chunk_idx += 1;
+    while chunk_index < bytes.len().div_ceil(64) {
+        emit_chunk(chunk_index, starts, non_trivia);
+        chunk_index += 1;
         starts = 0;
         non_trivia = 0;
     }
@@ -779,14 +779,14 @@ fn scan_token_start_masks(
 
 #[cold]
 #[inline(never)]
-fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
-    while col != 0 {
-        let bit_pos = col.trailing_zeros() as usize;
-        if bit_pos + 1 < 64 && ((col >> (bit_pos + 1)) & 1) != 0 {
+fn fixup_colon_runs(mut column: u64, starts: &mut u64) {
+    while column != 0 {
+        let bit_pos = column.trailing_zeros() as usize;
+        if bit_pos + 1 < 64 && ((column >> (bit_pos + 1)) & 1) != 0 {
             *starts &= !(1u64 << (bit_pos + 1));
-            col &= !(3u64 << bit_pos);
+            column &= !(3u64 << bit_pos);
         } else {
-            col &= col - 1;
+            column &= column - 1;
         }
     }
 }
@@ -1209,7 +1209,7 @@ fn process_masked_chunk_with_non_trivia(
     let ws = masks.ws & active;
     let id = masks.ident_cont & active;
     let mm = masks.maybe_multi & active;
-    let col = masks.colon & active;
+    let column = masks.colon & active;
 
     let active_whitespace_carry = if (active & 1) != 0 {
         previous_whitespace_carry
@@ -1230,9 +1230,9 @@ fn process_masked_chunk_with_non_trivia(
     let id_starts = id & !((id << 1) | active_identifier_continuation_carry);
     let mut starts = ((ws_starts | id_starts | !(ws | id)) & active) | complex_starts;
 
-    let col_merged_0 = active_colon_carry & (col & 1);
+    let col_merged_0 = active_colon_carry & (column & 1);
     starts &= !col_merged_0;
-    let eff_colon = col & !col_merged_0;
+    let eff_colon = column & !col_merged_0;
     let cc = eff_colon & (eff_colon >> 1);
     if (cc & (cc >> 1)) == 0 {
         starts &= !(cc << 1);
@@ -1259,7 +1259,7 @@ fn process_masked_chunk_with_non_trivia(
             ws >> 63,
             id >> 63,
             (mm & starts) >> 63,
-            (col & starts) >> 63,
+            (column & starts) >> 63,
         ))
     }
 }

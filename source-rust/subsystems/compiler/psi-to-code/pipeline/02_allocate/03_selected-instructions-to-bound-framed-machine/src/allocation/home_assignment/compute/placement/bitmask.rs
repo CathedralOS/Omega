@@ -779,28 +779,28 @@ pub(super) fn narrow_by_partner_votes_mask(
             && state.active[partner_domain]
             && !prepared.conflicts.constrained(partner_domain, domain_index)
         {
-            let w = usize::from(affinity.weight);
+            let affinity_weight = usize::from(affinity.weight);
             if spill_partners.is_empty() {
                 if let Some((_, pending)) = inline_partners[..inline_len]
                     .iter_mut()
-                    .find(|(d, _)| *d == partner_domain)
+                    .find(|(domain, _)| *domain == partner_domain)
                 {
-                    *pending += w;
+                    *pending += affinity_weight;
                 } else if inline_len < INLINE_PARTNERS {
-                    inline_partners[inline_len] = (partner_domain, w);
+                    inline_partners[inline_len] = (partner_domain, affinity_weight);
                     inline_len += 1;
                 } else {
                     spill_partners.reserve(INLINE_PARTNERS + 4);
                     spill_partners.extend_from_slice(&inline_partners);
-                    spill_partners.push((partner_domain, w));
+                    spill_partners.push((partner_domain, affinity_weight));
                 }
             } else if let Some((_, pending)) = spill_partners
                 .iter_mut()
-                .find(|(d, _)| *d == partner_domain)
+                .find(|(domain, _)| *domain == partner_domain)
             {
-                *pending += w;
+                *pending += affinity_weight;
             } else {
-                spill_partners.push((partner_domain, w));
+                spill_partners.push((partner_domain, affinity_weight));
             }
         }
     }

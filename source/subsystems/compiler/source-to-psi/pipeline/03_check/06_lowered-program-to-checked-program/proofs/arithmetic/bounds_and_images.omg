@@ -1793,16 +1793,16 @@ public machine image_bitwise_and(
             match left_nonneg && right_nonneg {
                 true -> {
                     let upper_cap: ExactInteger = exact_min(left_interval.upper, right_interval.upper);
-                    let left_lo_u64: OptionalU64 = exact_to_u64(left_interval.lower);
-                    let left_hi_u64: OptionalU64 = exact_to_u64(left_interval.upper);
-                    let right_lo_u64: OptionalU64 = exact_to_u64(right_interval.lower);
-                    let right_hi_u64: OptionalU64 = exact_to_u64(right_interval.upper);
-                    let all_u64: bool8 = left_lo_u64.present && left_hi_u64.present && right_lo_u64.present && right_hi_u64.present;
+                    let left_lower_u64: OptionalU64 = exact_to_u64(left_interval.lower);
+                    let left_upper_u64: OptionalU64 = exact_to_u64(left_interval.upper);
+                    let right_lower_u64: OptionalU64 = exact_to_u64(right_interval.lower);
+                    let right_upper_u64: OptionalU64 = exact_to_u64(right_interval.upper);
+                    let all_u64: bool8 = left_lower_u64.present && left_upper_u64.present && right_lower_u64.present && right_upper_u64.present;
                     match {
                         all_u64 && interval_is_singleton(right_interval) ->
-                            bitwise_and_singleton_mask(left_lo_u64.value, left_hi_u64.value, right_lo_u64.value, upper_cap),
+                            bitwise_and_singleton_mask(left_lower_u64.value, left_upper_u64.value, right_lower_u64.value, upper_cap),
                         all_u64 && interval_is_singleton(left_interval) ->
-                            bitwise_and_singleton_mask(right_lo_u64.value, right_hi_u64.value, left_lo_u64.value, upper_cap),
+                            bitwise_and_singleton_mask(right_lower_u64.value, right_upper_u64.value, left_lower_u64.value, upper_cap),
                         _ -> interval_make(exact_zero(), upper_cap)
                     }
                 },
@@ -1828,19 +1828,19 @@ public machine image_bitwise_or(
         false -> interval_empty(),
         true -> {
             let bounds: ExactInterval = carrier_interval(carrier);
-            let left_lo_u64: OptionalU64 = exact_to_u64(left_interval.lower);
-            let left_hi_u64: OptionalU64 = exact_to_u64(left_interval.upper);
-            let right_lo_u64: OptionalU64 = exact_to_u64(right_interval.lower);
-            let right_hi_u64: OptionalU64 = exact_to_u64(right_interval.upper);
-            match left_lo_u64.present && left_hi_u64.present && right_lo_u64.present && right_hi_u64.present {
+            let left_lower_u64: OptionalU64 = exact_to_u64(left_interval.lower);
+            let left_upper_u64: OptionalU64 = exact_to_u64(left_interval.upper);
+            let right_lower_u64: OptionalU64 = exact_to_u64(right_interval.lower);
+            let right_upper_u64: OptionalU64 = exact_to_u64(right_interval.upper);
+            match left_lower_u64.present && left_upper_u64.present && right_lower_u64.present && right_upper_u64.present {
                 false -> bounds,
                 true ->
                     match interval_is_singleton(right_interval) {
                         true -> {
                             let prefix_range: |range_rules|::UnsignedRange = |range_rules|::bitwise_or_within_prefix(
-                                left_lo_u64.value,
-                                left_hi_u64.value,
-                                right_lo_u64.value
+                                left_lower_u64.value,
+                                left_upper_u64.value,
+                                right_lower_u64.value
                             );
                             match prefix_range.valid {
                                 true -> interval_intersect(interval_make(exact_from_u64(prefix_range.low), exact_from_u64(prefix_range.high)), bounds),
@@ -1851,9 +1851,9 @@ public machine image_bitwise_or(
                             match interval_is_singleton(left_interval) {
                                 true -> {
                                     let prefix_range: |range_rules|::UnsignedRange = |range_rules|::bitwise_or_within_prefix(
-                                        right_lo_u64.value,
-                                        right_hi_u64.value,
-                                        left_lo_u64.value
+                                        right_lower_u64.value,
+                                        right_upper_u64.value,
+                                        left_lower_u64.value
                                     );
                                     match prefix_range.valid {
                                         true -> interval_intersect(interval_make(exact_from_u64(prefix_range.low), exact_from_u64(prefix_range.high)), bounds),
@@ -1862,7 +1862,7 @@ public machine image_bitwise_or(
                                 },
                                 false -> {
                                     let lower_bound: ExactInteger = exact_max(left_interval.lower, right_interval.lower);
-                                    let bit_hull: u64 = |range_rules|::varying_low_bits_mask(0u64, left_hi_u64.value | right_hi_u64.value);
+                                    let bit_hull: u64 = |range_rules|::varying_low_bits_mask(0u64, left_upper_u64.value | right_upper_u64.value);
                                     let sum_bound: ExactIntegerResult = exact_add(left_interval.upper, right_interval.upper);
                                     let upper_bound: ExactInteger = match sum_bound.valid {
                                         true -> exact_min(exact_from_u64(bit_hull), sum_bound.value),
@@ -2875,12 +2875,12 @@ machine rebuild_math_offset_step(
                                 next_node_count: node_count
                             },
                         true -> {
-                            let op_kind: u8 = match current_step.is_subtract {
+                            let operation_kind: u8 = match current_step.is_subtract {
                                 true -> TERM_MATH_SUB,
                                 false -> TERM_MATH_ADD
                             };
                             nodes[node_count] = ArithTermNode {
-                                kind: op_kind,
+                                kind: operation_kind,
                                 carrier: carrier_mathematical(),
                                 source_carrier: carrier_mathematical(),
                                 value_id: INVALID_VALUE_ID,
@@ -3040,11 +3040,11 @@ machine isolate_math_offset_step(
                             }
                     },
                 false -> {
-                    let next_stack_len: u64 = match frame.term_id < node_count {
+                    let next_stack_length: u64 = match frame.term_id < node_count {
                         false -> top_index,
                         true -> step_isolate_math_node(@nodes[..], node_count, frame, stack, top_index, stack_len, steps)
                     };
-                    isolate_math_offset_step(nodes, node_count, subject_term, stack, next_stack_len, steps, remaining_steps - 1u64)
+                    isolate_math_offset_step(nodes, node_count, subject_term, stack, next_stack_length, steps, remaining_steps - 1u64)
                 }
             }
         }
@@ -3940,7 +3940,7 @@ public machine prove_positive_difference_lower_bound(
     let outcome: ExactIntegerResult = match is_def_eq {
         false -> exact_fail(),
         true -> {
-            let expr_term: u64 = match terms_structurally_equal(nodes, node_count, def_fact.left_term, subject_term) {
+            let expression_term: u64 = match terms_structurally_equal(nodes, node_count, def_fact.left_term, subject_term) {
                 true -> def_fact.right_term,
                 false ->
                     match terms_structurally_equal(nodes, node_count, def_fact.right_term, subject_term) {
@@ -3948,14 +3948,14 @@ public machine prove_positive_difference_lower_bound(
                         false -> INVALID_NODE_ID
                     }
             };
-            match expr_term < node_count {
+            match expression_term < node_count {
                 false -> exact_fail(),
                 true -> {
-                    let expr_node: ArithTermNode = nodes[expr_term];
-                    match expr_node.kind == TERM_EXACT_SUB && expr_node.left_child < node_count && expr_node.right_child < node_count {
+                    let expression_node: ArithTermNode = nodes[expression_term];
+                    match expression_node.kind == TERM_EXACT_SUB && expression_node.left_child < node_count && expression_node.right_child < node_count {
                         false -> exact_fail(),
                         true ->
-                            match has_strict_less_fact_step(nodes, node_count, facts, fact_count, 0u64, expr_node.right_child, expr_node.left_child) {
+                            match has_strict_less_fact_step(nodes, node_count, facts, fact_count, 0u64, expression_node.right_child, expression_node.left_child) {
                                 false -> exact_fail(),
                                 true -> step_strict_bound(exact_zero(), subject_carrier, DIRECTION_LOWER)
                             }
@@ -4078,11 +4078,11 @@ machine apply_compound_open_projection(
                     match sum_iv.valid {
                         false -> false,
                         true -> {
-                            let projected_val: ExactInteger = match direction == DIRECTION_UPPER {
+                            let projected_value: ExactInteger = match direction == DIRECTION_UPPER {
                                 true -> sum_iv.upper,
                                 false -> sum_iv.lower
                             };
-                            tighten_slot_endpoint(slots, slot_count, subject_value_id, direction, projected_val)
+                            tighten_slot_endpoint(slots, slot_count, subject_value_id, direction, projected_value)
                         }
                     }
                 }
@@ -4833,10 +4833,10 @@ machine remaining_capacity_scan_step(
             match is_eq && fact.left_term < node_count && fact.right_term < node_count {
                 false -> remaining_capacity_scan_step(nodes, node_count, evaluated, facts, fact_count, origin_term, offset_term, limit_term, fact_index + 1u64),
                 true -> {
-                    let rhs_node: ArithTermNode = nodes[fact.right_term];
-                    let rhs_is_sub: bool8 = (rhs_node.kind == TERM_EXACT_SUB || rhs_node.kind == TERM_MATH_SUB) && rhs_node.left_child < node_count
-                        && rhs_node.right_child < node_count;
-                    match rhs_is_sub && terms_structurally_equal(nodes, node_count, rhs_node.right_child, origin_term) {
+                    let right_operand_node: ArithTermNode = nodes[fact.right_term];
+                    let right_operand_is_subtraction: bool8 = (right_operand_node.kind == TERM_EXACT_SUB || right_operand_node.kind == TERM_MATH_SUB)
+                        && right_operand_node.left_child < node_count && right_operand_node.right_child < node_count;
+                    match right_operand_is_subtraction && terms_structurally_equal(nodes, node_count, right_operand_node.right_child, origin_term) {
                         false ->
                             remaining_capacity_scan_step(
                                 nodes,
@@ -4850,7 +4850,7 @@ machine remaining_capacity_scan_step(
                                 fact_index + 1u64
                             ),
                         true -> {
-                            let end_term: u64 = rhs_node.left_child;
+                            let end_term: u64 = right_operand_node.left_child;
                             let offset_fits_gap: bool8 = direct_order_holds_precomputed(
                                 nodes,
                                 node_count,

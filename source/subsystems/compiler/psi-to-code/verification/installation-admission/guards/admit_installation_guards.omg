@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/admit_installation_guards.rs` 1:1.
 
 use {wire}/codec_bytes.omg as wire_cb;
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use {bound_installations}/bound_installations.omg as bound_inst;
 use {installation_conditions}/interrupt_stack.omg as cond_stack;
 use {installation_conditions}/review.omg as cond_review;
@@ -369,24 +369,24 @@ machine has_dup_reqs_iter(
 machine contains_entry_bsearch(
     entries: @[PlacementKey],
     target: PlacementKey,
-    lo: u64,
-    hi: u64
+    lower_bound: u64,
+    upper_bound: u64
 ) -> bool8
-    requires lo <= hi && hi <= entries.length
-    terminates by hi - lo
+    requires lower_bound <= upper_bound && upper_bound <= entries.length
+    terminates by upper_bound - lower_bound
 {
-    let outcome: bool8 = match (lo < hi) {
+    let outcome: bool8 = match (lower_bound < upper_bound) {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+            match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                 true -> {
-                    let mid_key: PlacementKey = entries[mid];
+                    let mid_key: PlacementKey = entries[midpoint];
                     match (placement_key_eq(mid_key, target)) {
                         true -> true,
                         false -> {
                             match (placement_key_lt(mid_key, target)) {
-                                true -> contains_entry_bsearch(entries, target, mid + 1u64, hi),
-                                false -> contains_entry_bsearch(entries, target, lo, mid)
+                                true -> contains_entry_bsearch(entries, target, midpoint + 1u64, upper_bound),
+                                false -> contains_entry_bsearch(entries, target, lower_bound, midpoint)
                             }
                         }
                     }
@@ -402,15 +402,15 @@ machine contains_entry_bsearch(
 machine check_each_req_iter(
     program: BoundInstalledEntry,
     entries: @[PlacementKey],
-    entries_len: u64,
+    entries_length: u64,
     reqs: @[InstalledStackRequirement],
-    reqs_len: u64,
+    reqs_length: u64,
     index: u64
 ) -> u32
-    requires entries_len <= entries.length && reqs_len <= reqs.length && index <= reqs_len
-    terminates by reqs_len - index
+    requires entries_length <= entries.length && reqs_length <= reqs.length && index <= reqs_length
+    terminates by reqs_length - index
 {
-    let outcome: u32 = match (index >= reqs_len) {
+    let outcome: u32 = match (index >= reqs_length) {
         true -> GUARD_OK,
         false -> {
             let range_value: InstalledStackRequirement = reqs[index];
@@ -418,10 +418,10 @@ machine check_each_req_iter(
             match (!geom_ok) {
                 true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                 false -> {
-                    let found: bool8 = contains_entry_bsearch(entries, req_placement_key(range_value), 0u64, entries_len);
+                    let found: bool8 = contains_entry_bsearch(entries, req_placement_key(range_value), 0u64, entries_length);
                     match (!found) {
                         true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
-                        false -> check_each_req_iter(program, entries, entries_len, reqs, reqs_len, index + 1u64)
+                        false -> check_each_req_iter(program, entries, entries_length, reqs, reqs_length, index + 1u64)
                     }
                 }
             }
@@ -498,18 +498,18 @@ public machine validate_stack_requirements(
 }
 
 machine active_ops_canonical_iter(
-    ops: @[OperationKey],
+    operations: @[OperationKey],
     index: u64
 ) -> bool8
-    requires index >= 1u64 && index <= ops.length
-    terminates by ops.length - index
+    requires index >= 1u64 && index <= operations.length
+    terminates by operations.length - index
 {
-    let outcome: bool8 = match (index >= ops.length) {
+    let outcome: bool8 = match (index >= operations.length) {
         true -> true,
         false -> {
-            match (!op_key_lt(ops[index - 1u64], ops[index])) {
+            match (!op_key_lt(operations[index - 1u64], operations[index])) {
                 true -> false,
-                false -> active_ops_canonical_iter(ops, index + 1u64)
+                false -> active_ops_canonical_iter(operations, index + 1u64)
             }
         }
     };
@@ -517,45 +517,45 @@ machine active_ops_canonical_iter(
 }
 
 machine active_ops_canonical(
-    ops: @[OperationKey]
+    operations: @[OperationKey]
 ) -> bool8 {
-    transition (ops.length <= 1u64) {
+    transition (operations.length <= 1u64) {
         true -> true,
-        false -> active_ops_canonical_iter(ops, 1u64)
+        false -> active_ops_canonical_iter(operations, 1u64)
     }
 }
 
 machine contains_op_bsearch(
-    ops: @[OperationKey],
+    operations: @[OperationKey],
     target: OperationKey,
     low_index: u64,
     remaining_span: u64
 ) -> bool8
-    requires low_index <= ops.length && remaining_span <= ops.length - low_index
+    requires low_index <= operations.length && remaining_span <= operations.length - low_index
     terminates by remaining_span
 {
     let outcome: bool8 = match remaining_span > 0u64 {
         false -> false,
         true -> {
             let half_span: u64 = remaining_span / 2u64;
-            match half_span < remaining_span && half_span < ops.length - low_index {
+            match half_span < remaining_span && half_span < operations.length - low_index {
                 false -> false,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    let middle_op: OperationKey = ops[middle_index];
-                    match op_key_eq(middle_op, target) {
+                    let middle_operation: OperationKey = operations[middle_index];
+                    match op_key_eq(middle_operation, target) {
                         true -> true,
                         false ->
-                            match op_key_lt(middle_op, target) {
+                            match op_key_lt(middle_operation, target) {
                                 true -> {
                                     let next_low: u64 = middle_index + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    match next_low <= ops.length && next_span <= ops.length - next_low && next_span < remaining_span {
-                                        true -> contains_op_bsearch(ops, target, next_low, next_span),
+                                    match next_low <= operations.length && next_span <= operations.length - next_low && next_span < remaining_span {
+                                        true -> contains_op_bsearch(operations, target, next_low, next_span),
                                         false -> false
                                     }
                                 },
-                                false -> contains_op_bsearch(ops, target, low_index, half_span)
+                                false -> contains_op_bsearch(operations, target, low_index, half_span)
                             }
                     }
                 }
@@ -567,19 +567,19 @@ machine contains_op_bsearch(
 
 machine check_surviving_placements_iter(
     entries: @[PlacementKey],
-    entries_len: u64,
-    active_ops: @[OperationKey],
+    entries_length: u64,
+    active_operations: @[OperationKey],
     reqs: @[InstalledStackRequirement],
-    reqs_len: u64,
+    reqs_length: u64,
     e_idx: u64,
     r_idx: u64
 ) -> bool8
-    requires entries_len <= entries.length && reqs_len <= reqs.length && e_idx <= entries_len && r_idx <= reqs_len
-    terminates by entries_len - e_idx
+    requires entries_length <= entries.length && reqs_length <= reqs.length && e_idx <= entries_length && r_idx <= reqs_length
+    terminates by entries_length - e_idx
 {
-    let outcome: bool8 = match (e_idx >= entries_len) {
+    let outcome: bool8 = match (e_idx >= entries_length) {
         true -> {
-            r_idx == reqs_len
+            r_idx == reqs_length
         },
         false -> {
             let entry: PlacementKey = entries[e_idx];
@@ -587,17 +587,18 @@ machine check_surviving_placements_iter(
                 machine_id: entry.machine_id,
                 operation_id: entry.operation_id
             };
-            let is_active: bool8 = contains_op_bsearch(active_ops, operation, 0u64, active_ops.length);
+            let is_active: bool8 = contains_op_bsearch(active_operations, operation, 0u64, active_operations.length);
             match (!is_active) {
-                true -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx),
+                true -> check_surviving_placements_iter(entries, entries_length, active_operations, reqs, reqs_length, e_idx + 1u64, r_idx),
                 false -> {
-                    match (r_idx >= reqs_len) {
+                    match (r_idx >= reqs_length) {
                         true -> false,
                         false -> {
                             let same: bool8 = placement_key_eq(entry, req_placement_key(reqs[r_idx]));
                             match (!same) {
                                 true -> false,
-                                false -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx + 1u64)
+                                false ->
+                                    check_surviving_placements_iter(entries, entries_length, active_operations, reqs, reqs_length, e_idx + 1u64, r_idx + 1u64)
                             }
                         }
                     }
@@ -648,10 +649,11 @@ public machine admit_planned_guards(
                                 requirements_len: 0u64
                             },
                         false -> {
-                            let val_st: u32 = validate_stack_requirements(program, entries, entries_len, requirements, requirements_len);
-                            match (val_st != GUARD_OK) {
-                                true -> PlannedGuardsOutcome {
-                                        status: val_st,
+                            let value_st: u32 = validate_stack_requirements(program, entries, entries_len, requirements, requirements_len);
+                            match (value_st != GUARD_OK) {
+                                true ->
+                                    PlannedGuardsOutcome {
+                                        status: value_st,
                                         program: program,
                                         permits_opportunistic_vectors: false,
                                         requirements_len: 0u64
@@ -764,7 +766,7 @@ public machine admit_bound_interrupt_helper_and_stack_requirement(
                             let matched_req: |cond_stack|::InstalledInterruptStackRequirement = stack_requirements[found.value];
                             let req_matches_key: bool8 = matched_req.installation_machine == machine_id && matched_req.operation == operation_id
                                 && matched_req.placement_index == placement_index;
-                            let req_bytes: |tp|::OptU64 = |cond_stack|::requirement_required_bytes(@stack_requirements[found.value]);
+                            let req_bytes: |target_profile|::OptU64 = |cond_stack|::requirement_required_bytes(@stack_requirements[found.value]);
                             match !req_matches_key || !req_bytes.some || req_bytes.value != matched_key.required_bytes {
                                 true ->
                                     BoundGuardAdmissionOutcome {

@@ -104,7 +104,7 @@ public data TargetRequirementResult [copy] {
 public machine validate_provider_plan_rows(
     plan_id: u64,
     slot_id: u64,
-    origin_pkg_id: u64,
+    origin_package_id: u64,
     has_provider_type: bool8,
     methods: @[SchemaMethodSummary],
     rows: @[PlanRowSummary]
@@ -144,7 +144,7 @@ public machine validate_provider_plan_rows(
                     match row_dup_status != PLAN_OK {
                         true -> row_dup_status,
                         false -> {
-                            let row_status: u8 = check_rows(origin_pkg_id, has_provider_type, methods, methods_sorted, rows, 0u64);
+                            let row_status: u8 = check_rows(origin_package_id, has_provider_type, methods, methods_sorted, rows, 0u64);
                             match row_status != PLAN_OK {
                                 true -> row_status,
                                 false -> check_coverage(methods, rows, 0u64)
@@ -496,9 +496,9 @@ public machine validate_selected_provider_plans(
                 match |plans|::report_key(@ps[index].plan_digest) == 0u64 {
                     true -> SEL_ERR_ZERO_IDENTITY,
                     false -> {
-                        let st: u8 = check_pairs(ps, index, index + 1u64);
-                        match st != SEL_OK {
-                            true -> st,
+                        let check_pairs_status: u8 = check_pairs(ps, index, index + 1u64);
+                        match check_pairs_status != SEL_OK {
+                            true -> check_pairs_status,
                             false -> check_outer(ps, index + 1u64)
                         }
                     }
@@ -605,12 +605,12 @@ public machine validate_installation_reach_resolutions(
 ) -> u8
     reaches none
 {
-    let ord_st: u8 = match resolutions.length <= 1u64 {
+    let input_order_status: u8 = match resolutions.length <= 1u64 {
         true -> SEL_OK,
         false -> check_order(resolutions, 1u64)
     };
-    transition ord_st != SEL_OK {
-        true -> ord_st,
+    transition input_order_status != SEL_OK {
+        true -> input_order_status,
         false -> check_entries(plans, resolutions, service_pool, 0u64)
     }
 
@@ -624,9 +624,10 @@ public machine validate_installation_reach_resolutions(
         let outcome: u8 = match index < rs.length {
             false -> SEL_OK,
             true -> {
-                let prev: ReachResolutionRow = rs[index - 1u64];
+                let previous_reach_resolution_row: ReachResolutionRow = rs[index - 1u64];
                 let current: ReachResolutionRow = rs[index];
-                let strictly_less: bool8 = prev.requirement_id < current.requirement_id || (prev.requirement_id == current.requirement_id && prev.plan_fingerprint < current.plan_fingerprint);
+                let strictly_less: bool8 = previous_reach_resolution_row.requirement_id < current.requirement_id || (previous_reach_resolution_row.requirement_id == current.requirement_id
+                    && previous_reach_resolution_row.plan_fingerprint < current.plan_fingerprint);
                 match strictly_less {
                     false -> SEL_ERR_NONCANONICAL_ORDER,
                     true -> check_order(rs, index + 1u64)
@@ -708,20 +709,20 @@ public machine lookup_specialized_requirement(
                     match requirement_id == first {
                         true -> 0u64,
                         false -> {
-                            let last_idx: u64 = rows.length - 1u64;
-                            match last_idx == 0u64 {
+                            let last_index: u64 = rows.length - 1u64;
+                            match last_index == 0u64 {
                                 true -> rows.length,
                                 false -> {
-                                    let last: u64 = rows[last_idx].requirement_id;
+                                    let last: u64 = rows[last_index].requirement_id;
                                     match requirement_id > last {
                                         true -> rows.length,
                                         false -> {
                                             match requirement_id == last {
-                                                true -> last_idx,
+                                                true -> last_index,
                                                 false -> {
-                                                    match last_idx == 1u64 {
+                                                    match last_index == 1u64 {
                                                         true -> rows.length,
-                                                        false -> search(rows, requirement_id, 1u64, last_idx - 1u64)
+                                                        false -> search(rows, requirement_id, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -798,20 +799,20 @@ public machine lookup_external_requirement(
                     match requirement_id == first {
                         true -> 0u64,
                         false -> {
-                            let last_idx: u64 = rows.length - 1u64;
-                            match last_idx == 0u64 {
+                            let last_index: u64 = rows.length - 1u64;
+                            match last_index == 0u64 {
                                 true -> rows.length,
                                 false -> {
-                                    let last: u64 = rows[last_idx].requirement_id;
+                                    let last: u64 = rows[last_index].requirement_id;
                                     match requirement_id > last {
                                         true -> rows.length,
                                         false -> {
                                             match requirement_id == last {
-                                                true -> last_idx,
+                                                true -> last_index,
                                                 false -> {
-                                                    match last_idx == 1u64 {
+                                                    match last_index == 1u64 {
                                                         true -> rows.length,
-                                                        false -> search(rows, requirement_id, 1u64, last_idx - 1u64)
+                                                        false -> search(rows, requirement_id, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -880,12 +881,12 @@ public machine validate_external_requirement_applications(
 ) -> u8
     reaches none
 {
-    let ord_st: u8 = match externals.length <= 1u64 {
+    let input_order_status: u8 = match externals.length <= 1u64 {
         true -> SEL_OK,
         false -> check_order(externals, 1u64)
     };
-    transition ord_st != SEL_OK {
-        true -> ord_st,
+    transition input_order_status != SEL_OK {
+        true -> input_order_status,
         false -> check_rows(plans, specializations, externals, 0u64)
     }
 
@@ -966,22 +967,22 @@ public machine resolve_selected_requirement(
 ) -> TargetRequirementResult
     reaches none
 {
-    let spec_idx: u64 = lookup_specialized_requirement(specializations, requirement_id);
-    let outcome: TargetRequirementResult = match spec_idx < specializations.length {
+    let specialization_index: u64 = lookup_specialized_requirement(specializations, requirement_id);
+    let outcome: TargetRequirementResult = match specialization_index < specializations.length {
         true ->
             TargetRequirementResult {
-                selected_requirement_id: specializations[spec_idx].selected_requirement_id,
+                selected_requirement_id: specializations[specialization_index].selected_requirement_id,
                 has_plan: true,
-                plan_fingerprint: specializations[spec_idx].plan_fingerprint
+                plan_fingerprint: specializations[specialization_index].plan_fingerprint
             },
         false -> {
-            let ext_idx: u64 = lookup_external_requirement(externals, requirement_id);
-            match ext_idx < externals.length {
+            let ext_index: u64 = lookup_external_requirement(externals, requirement_id);
+            match ext_index < externals.length {
                 true ->
                     TargetRequirementResult {
-                        selected_requirement_id: externals[ext_idx].selected_requirement_id,
+                        selected_requirement_id: externals[ext_index].selected_requirement_id,
                         has_plan: true,
-                        plan_fingerprint: externals[ext_idx].plan_fingerprint
+                        plan_fingerprint: externals[ext_index].plan_fingerprint
                     },
                 false -> TargetRequirementResult {
                         selected_requirement_id: requirement_id,
@@ -1025,16 +1026,16 @@ public machine resolve_installation_requirement(
                 match array[0u64].requirement_id >= req {
                     true -> 0u64,
                     false -> {
-                        let last_idx: u64 = array.length - 1u64;
-                        match last_idx == 0u64 {
+                        let last_index: u64 = array.length - 1u64;
+                        match last_index == 0u64 {
                             true -> 1u64,
                             false -> {
-                                match array[last_idx].requirement_id < req {
+                                match array[last_index].requirement_id < req {
                                     true -> array.length,
                                     false -> {
-                                        match last_idx == 1u64 || array[last_idx - 1u64].requirement_id < req {
-                                            true -> last_idx,
-                                            false -> lower_bound_req(array, req, 1u64, last_idx - 1u64)
+                                        match last_index == 1u64 || array[last_index - 1u64].requirement_id < req {
+                                            true -> last_index,
+                                            false -> lower_bound_req(array, req, 1u64, last_index - 1u64)
                                         }
                                     }
                                 }
@@ -1226,9 +1227,9 @@ public machine lookup_service_by_id(
         false -> {
             match service_id > 0u64 {
                 true -> {
-                    let dense_idx: u64 = service_id - 1u64;
-                    match dense_idx < services.length && services[dense_idx].service_id == service_id {
-                        true -> dense_idx,
+                    let dense_index: u64 = service_id - 1u64;
+                    match dense_index < services.length && services[dense_index].service_id == service_id {
+                        true -> dense_index,
                         false -> lookup_service_sparse(services, service_id)
                     }
                 },
@@ -1251,20 +1252,20 @@ public machine lookup_service_by_id(
                 match target == first {
                     true -> 0u64,
                     false -> {
-                        let last_idx: u64 = rows.length - 1u64;
-                        match last_idx == 0u64 {
+                        let last_index: u64 = rows.length - 1u64;
+                        match last_index == 0u64 {
                             true -> rows.length,
                             false -> {
-                                let last: u64 = rows[last_idx].service_id;
+                                let last: u64 = rows[last_index].service_id;
                                 match target > last {
                                     true -> rows.length,
                                     false -> {
                                         match target == last {
-                                            true -> last_idx,
+                                            true -> last_index,
                                             false -> {
-                                                match last_idx == 1u64 {
+                                                match last_index == 1u64 {
                                                     true -> rows.length,
-                                                    false -> bsearch(rows, target, 1u64, last_idx - 1u64)
+                                                    false -> bsearch(rows, target, 1u64, last_index - 1u64)
                                                 }
                                             }
                                         }
@@ -1335,12 +1336,12 @@ public machine resolve_root_service_reach(
     resolution_pool: @[u64],
     specializations: @[SpecializedRequirementRow],
     externals: @[ExternalRequirementRow],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> RootServiceReachResult
     reaches none
 {
     let outcome: RootServiceReachResult = match dependencies.length == 0u64 {
-        true -> copy_concrete(concrete, out, 0u64),
+        true -> copy_concrete(concrete, output, 0u64),
         false -> {
             let identity_scan: u8 = scan_identities_ascending(services, 0u64);
             let competing_identity: bool8 = match identity_scan == 0u8 {
@@ -1354,11 +1355,11 @@ public machine resolve_root_service_reach(
             match competing_identity {
                 true -> RootServiceReachResult { status: ROOT_REACH_ERR_COMPETING_SERVICE, count: 0u64 },
                 false -> {
-                    let base: RootServiceReachResult = copy_concrete(concrete, out, 0u64);
+                    let base: RootServiceReachResult = copy_concrete(concrete, output, 0u64);
                     match base.status != ROOT_REACH_OK {
                         true -> base,
                         false -> {
-                            match base.count <= out.length {
+                            match base.count <= output.length {
                                 true ->
                                     process_deps(
                                         services,
@@ -1368,7 +1369,7 @@ public machine resolve_root_service_reach(
                                         resolution_pool,
                                         specializations,
                                         externals,
-                                        out,
+                                        output,
                                         base.count,
                                         0u64
                                     ),
@@ -1859,11 +1860,11 @@ public machine resolve_root_service_reach(
         requires count <= destination.length
     {
         let target: TargetRequirementResult = resolve_selected_requirement(specs, exts, dep.requirement_id);
-        let row_idx: u64 = find_unique_resolution(res_rows, target.selected_requirement_id, 0u64, res_rows.length, 0u64);
-        let outcome: RootServiceReachResult = match row_idx < res_rows.length {
+        let row_index: u64 = find_unique_resolution(res_rows, target.selected_requirement_id, 0u64, res_rows.length, 0u64);
+        let outcome: RootServiceReachResult = match row_index < res_rows.length {
             false -> RootServiceReachResult { status: ROOT_REACH_ERR_MISSING_ROW, count: count },
             true -> {
-                let row: ReachResolutionRow = res_rows[row_idx];
+                let row: ReachResolutionRow = res_rows[row_index];
                 let bound_st: u8 = upper_bounds_match(svcs, dep_ids, dep.upper_start, dep.upper_end, res_pool, row.upper_start, row.upper_end);
                 match bound_st != ROOT_REACH_OK {
                     true -> RootServiceReachResult { status: bound_st, count: count },

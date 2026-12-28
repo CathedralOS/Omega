@@ -6,7 +6,7 @@
 // - `advisories_and_math.omg`: advisory aggregation and mathematical carrier publishing.
 // - `publication_test.omg`: Psi + native verification suite.
 
-use advisories_and_math.omg as am;
+use advisories_and_math.omg;
 
 // RouteVerdict / CompilationRefusal kinds.
 public const VERDICT_ACCEPTED: u64 = 0u64;
@@ -216,7 +216,7 @@ machine accept_judgment_step(
                 true -> saturating_add_u64(additional_count, 1u64),
                 false -> additional_count
             };
-            let next_has_sig: bool8 = has_signature || value.kind == VERDICT_LAWS;
+            let next_has_signature: bool8 = has_signature || value.kind == VERDICT_LAWS;
             let added_diags: u64 = verdict_diagnostic_count(value, has_signature);
             let next_diags: u64 = saturating_add_u64(total_diagnostics, added_diags);
             let next_defects: u64 = match verdict_is_defect(value, has_signature) {
@@ -240,7 +240,7 @@ machine accept_judgment_step(
                 witness_end,
                 next_has_root,
                 next_additional,
-                next_has_sig,
+                next_has_signature,
                 next_diags,
                 next_defects,
                 next_non_witness_failed,
@@ -281,9 +281,9 @@ public machine classify_goal_form_provision(
 // returns true iff the diagnostic should be rewritten as a compiler
 // optimization-recheck defect.
 public machine reclassifies_as_optimization_recheck_defect(
-    diag: |am|::DiagnosticSummary
+    diag: |advisories_and_math|::DiagnosticSummary
 ) -> bool8 {
-    diag.severity == |am|::SEV_ERROR && !diag.has_exceeded_provision && diag.refusal_kind != REFUSAL_INCOMPLETE_PROOF && diag.refusal_kind != REFUSAL_INCOMPLETE_LAW_PROOF
+    diag.severity == |advisories_and_math|::SEV_ERROR && !diag.has_exceeded_provision && diag.refusal_kind != REFUSAL_INCOMPLETE_PROOF && diag.refusal_kind != REFUSAL_INCOMPLETE_LAW_PROOF
 }
 
 // 1:1 Omega mirror of Rust `publication/optimization.rs` single-pass `UniformArg`
@@ -303,22 +303,22 @@ public machine merge_uniform_arg_slot(
     has_arg: bool8,
     incoming_value_id: u64
 ) -> UniformArgSlot {
-    let outcome: UniformArgSlot = match current_slot.state == UNIFORM_ARG_NON_UNIFORM {
-        true -> current_slot,
-        false ->
-            match has_arg {
-                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
-                true ->
-                    match current_slot.state == UNIFORM_ARG_UNSEEN {
-                        true -> UniformArgSlot { state: UNIFORM_ARG_SINGLE, value_id: incoming_value_id },
-                        false ->
-                            match current_slot.state == UNIFORM_ARG_SINGLE && current_slot.value_id == incoming_value_id {
-                                true -> current_slot,
-                                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
-                            }
-                    }
-            }
-    };
+    let outcome: UniformArgSlot = match current_slot.
+    state == UNIFORM_ARG_NON_UNIFORM {
+        true -> current_slot, false -> match has_arg {
+            false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
+            true ->
+                match current_slot.state == UNIFORM_ARG_UNSEEN {
+                    true -> UniformArgSlot { state: UNIFORM_ARG_SINGLE, value_id: incoming_value_id },
+                    false ->
+                        match current_slot.state == UNIFORM_ARG_SINGLE && current_slot.value_id == incoming_value_id {
+                            true -> current_slot,
+                            false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+                        }
+                }
+        }
+    }
+    ;
     outcome
 }
 
@@ -472,13 +472,13 @@ public machine build_dom_children_csr(
             match count_dom_children_loop(parent_slots, edge_count, block_count, dom_child_offsets, 0u64) {
                 false -> DOM_CSR_INVALID,
                 true -> {
-                    let prefix_res: PrefixSumResult = prefix_sum_dom_children_loop(block_count, dom_child_offsets, write_cursors, 0u64, 0u64);
-                    match prefix_res.ok && prefix_res.total == edge_count {
+                    let prefix_result: PrefixSumResult = prefix_sum_dom_children_loop(block_count, dom_child_offsets, write_cursors, 0u64, 0u64);
+                    match prefix_result.ok && prefix_result.total == edge_count {
                         false -> DOM_CSR_INVALID,
                         true ->
                             match scatter_dom_children_loop(parent_slots, child_blocks, edge_count, block_count, write_cursors, dom_child_blocks, 0u64) {
                                 false -> DOM_CSR_INVALID,
-                                true -> prefix_res.total
+                                true -> prefix_result.total
                             }
                     }
                 }
@@ -710,18 +710,21 @@ machine join_uniform_arg_slots(
     current_slot: UniformArgSlot,
     incoming_slot: UniformArgSlot
 ) -> UniformArgSlot {
-    let outcome: UniformArgSlot = match incoming_slot.state == UNIFORM_ARG_UNSEEN {
-        true ->
-            match current_slot.state <= UNIFORM_ARG_NON_UNIFORM {
-                true -> current_slot,
-                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
-            },
-        false ->
-            match incoming_slot.state == UNIFORM_ARG_SINGLE {
-                true -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id),
-                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+    let outcome: UniformArgSlot = match incoming_slot.
+    state == UNIFORM_ARG_UNSEEN {
+        true -> match current_slot.
+        state <= UNIFORM_ARG_NON_UNIFORM {
+            true -> current_slot, false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+        }
+        , false -> match incoming_slot.
+        state == UNIFORM_ARG_SINGLE {
+            true -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id), false -> UniformArgSlot {
+                state: UNIFORM_ARG_NON_UNIFORM,
+                value_id: 0u64
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -789,11 +792,11 @@ machine propagate_loop_param_deps_step(
     let outcome: ParamWorklistPush = match dep_edge_index == dep_edge_end {
         true -> ParamWorklistPush { ok: true, len: worklist_length },
         false -> {
-            let target_param: u64 = dep_targets[dep_edge_index] as u64;
-            match target_param < param_count && target_param < param_slots.length && target_param < in_worklist.length {
+            let target_parameter: u64 = dep_targets[dep_edge_index] as u64;
+            match target_parameter < param_count && target_parameter < param_slots.length && target_parameter < in_worklist.length {
                 false -> ParamWorklistPush { ok: false, len: worklist_length },
                 true -> {
-                    let current_slot: UniformArgSlot = param_slots[target_param];
+                    let current_slot: UniformArgSlot = param_slots[target_parameter];
                     let next_slot: UniformArgSlot = join_uniform_arg_slots(current_slot, source_slot);
                     match next_slot.state != current_slot.state || next_slot.value_id != current_slot.value_id {
                         false ->
@@ -809,8 +812,8 @@ machine propagate_loop_param_deps_step(
                                 worklist_length
                             ),
                         true -> {
-                            param_slots[target_param] = next_slot;
-                            match in_worklist[target_param] {
+                            param_slots[target_parameter] = next_slot;
+                            match in_worklist[target_parameter] {
                                 true ->
                                     propagate_loop_param_deps_step(
                                         dep_edge_index + 1u64,
@@ -824,10 +827,10 @@ machine propagate_loop_param_deps_step(
                                         worklist_length
                                     ),
                                 false ->
-                                    match worklist_length < worklist.length && target_param <= 4294967295u64 {
+                                    match worklist_length < worklist.length && target_parameter <= 4294967295u64 {
                                         true -> {
-                                            in_worklist[target_param] = true;
-                                            worklist[worklist_length] = target_param as u32;
+                                            in_worklist[target_parameter] = true;
+                                            worklist[worklist_length] = target_parameter as u32;
                                             propagate_loop_param_deps_step(
                                                 dep_edge_index + 1u64,
                                                 dep_edge_end,
@@ -873,14 +876,14 @@ machine loop_param_sources_worklist_loop(
         true -> worklist_length,
         false -> {
             let remaining_length: u64 = worklist_length - 1u64;
-            let source_param: u64 = worklist[remaining_length] as u64;
-            match source_param < param_count {
+            let source_parameter: u64 = worklist[remaining_length] as u64;
+            match source_parameter < param_count {
                 false -> 1u64,
                 true -> {
-                    in_worklist[source_param] = false;
-                    let source_slot: UniformArgSlot = param_slots[source_param];
-                    let dep_start: u64 = dep_offsets[source_param] as u64;
-                    let dep_end: u64 = dep_offsets[source_param + 1u64] as u64;
+                    in_worklist[source_parameter] = false;
+                    let source_slot: UniformArgSlot = param_slots[source_parameter];
+                    let dep_start: u64 = dep_offsets[source_parameter] as u64;
+                    let dep_end: u64 = dep_offsets[source_parameter + 1u64] as u64;
                     match dep_start <= dep_end && dep_end <= dep_targets.length {
                         false -> 1u64,
                         true -> {
@@ -1172,11 +1175,13 @@ public machine insert_reported_diagnostic_key(
     message_id: u64
 ) -> bool8 {
     let key_hash: u64 = hash_reported_diagnostic_key(source_id, span_start, span_end, message_id);
-    let entry_limit: u64 = match state.entry_count <= entries.length {
-        true -> state.entry_count,
-        false -> entries.length
-    };
-    let already_present: bool8 = match state.using_open_slots && slots.length > 0u64 {
+    let entry_limit: u64 = match
+    state.entry_count <= entries.length {
+        true -> state.entry_count, false -> entries.length
+    }
+    ;
+    let already_present: bool8 = match
+    state.using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = key_hash % slots.length;
             contains_reported_diag_open_step(
@@ -1192,9 +1197,9 @@ public machine insert_reported_diagnostic_key(
                 span_end,
                 message_id
             )
-        },
-        false -> contains_reported_diag_inline_step(0u64, entry_limit, @entries[..], key_hash, source_id, span_start, span_end, message_id)
-    };
+        }, false -> contains_reported_diag_inline_step(0u64, entry_limit, @entries[..], key_hash, source_id, span_start, span_end, message_id)
+    }
+    ;
     let outcome: bool8 = match already_present {
         true -> false,
         false -> {
@@ -1372,8 +1377,8 @@ machine collect_sccp_words_step(
                 true -> collect_sccp_words_step(words, word_index + 1u64, out_blocks, out_len),
                 false -> {
                     let base_block_id: u64 = word_index * 64u64 + 1u64;
-                    let next_len: u64 = collect_sccp_word_bits_step(current_word, base_block_id, 0u64, out_blocks, out_len);
-                    collect_sccp_words_step(words, word_index + 1u64, out_blocks, next_len)
+                    let next_length: u64 = collect_sccp_word_bits_step(current_word, base_block_id, 0u64, out_blocks, out_len);
+                    collect_sccp_words_step(words, word_index + 1u64, out_blocks, next_length)
                 }
             }
         }

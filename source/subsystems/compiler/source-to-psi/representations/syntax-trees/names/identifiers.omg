@@ -2,7 +2,7 @@ use storage/string_pool.omg as strings;
 // Source-backed and owned syntax identifiers and path joining (`Identifier`, `JoinedSyntaxPath`).
 // Exact paths share their authored bytes. Normalized spellings use the owned arena.
 
-use storage/relocation.omg as rel;
+use storage/relocation.omg;
 
 public const IDENT_KIND_MISSING: u8 = 0u8;
 public const IDENT_KIND_OWNED: u8 = 1u8;
@@ -16,7 +16,7 @@ public data Identifier [copy] {
     owned_start: u16;
     owned_len: u16;
     source_gen: u32;
-    source_span: |rel|::SyntaxSourceSpan;
+    source_span: |relocation|::SyntaxSourceSpan;
 }
 
 public data IdentifierTextArena {
@@ -105,7 +105,7 @@ public machine ident_missing(
 
 public machine ident_source_backed(
     source_gen: u32,
-    source_span: |rel|::SyntaxSourceSpan
+    source_span: |relocation|::SyntaxSourceSpan
 ) -> Identifier {
     Identifier {
         kind: IDENT_KIND_SOURCE_BACKED,
@@ -118,7 +118,7 @@ public machine ident_source_backed(
 public machine ident_new_owned(
     arena: @mutable IdentifierTextArena,
     text: @[u8],
-    source_span: |rel|::SyntaxSourceSpan
+    source_span: |relocation|::SyntaxSourceSpan
 ) -> Identifier {
     ident_new_owned_with_suffix(arena, text, "", source_span)
 }
@@ -128,7 +128,7 @@ public machine ident_new_owned_with_suffix(
     arena: @mutable IdentifierTextArena,
     prefix: @[u8],
     suffix: @[u8],
-    source_span: |rel|::SyntaxSourceSpan
+    source_span: |relocation|::SyntaxSourceSpan
 ) -> Identifier {
     let base: u64 = arena.owned_len;
     let outcome: Identifier = match {
@@ -166,15 +166,15 @@ public machine ident_is_source_backed(
 public machine ident_trailing_span(
     identifier: Identifier,
     byte_count: u64
-) -> |rel|::SyntaxSourceSpan {
-    let span: |rel|::SyntaxSpan = identifier.source_span.span;
-    let outcome: |rel|::SyntaxSourceSpan = match span.start < span.end {
+) -> |relocation|::SyntaxSourceSpan {
+    let span: |relocation|::SyntaxSpan = identifier.source_span.span;
+    let outcome: |relocation|::SyntaxSourceSpan = match span.start < span.end {
         true ->
             match byte_count < (span.end - span.start) as u64 {
                 true ->
-                    |rel|::SyntaxSourceSpan {
+                    |relocation|::SyntaxSourceSpan {
                         source_id: identifier.source_span.source_id,
-                        span: |rel|::SyntaxSpan { start: span.end -| (byte_count as u32), end: span.end }
+                        span: |relocation|::SyntaxSpan { start: span.end -| (byte_count as u32), end: span.end }
                     },
                 false -> identifier.source_span
             },
@@ -185,11 +185,11 @@ public machine ident_trailing_span(
 
 public machine ident_relocate(
     identifier: Identifier,
-    relocation: |rel|::PageRelocation
+    relocation: |relocation|::PageRelocation
 ) -> Identifier {
     // Only the syntax coordinates move. Retained text has its own generation.
     mutable relocated: Identifier = identifier;
-    relocated.source_span = |rel|::relocate_source_span(identifier.source_span, relocation);
+    relocated.source_span = |relocation|::relocate_source_span(identifier.source_span, relocation);
     relocated
 }
 
@@ -218,7 +218,7 @@ public machine ident_join_path_with(
 // Commit only after all fragments fit, preserving the complete authored span.
 public machine finish_path(
     arena: @mutable IdentifierTextArena,
-    first: |rel|::SyntaxSourceSpan,
+    first: |relocation|::SyntaxSourceSpan,
     last_fragment: @[Identifier],
     written: u64
 ) -> Identifier {
@@ -226,7 +226,7 @@ public machine finish_path(
     let outcome: Identifier = match {
         last_fragment.length == 0 || written < base || written > IDENT_TEXT_CAP -> ident_missing(),
         _ -> {
-            mutable location: |rel|::SyntaxSourceSpan = first;
+            mutable location: |relocation|::SyntaxSourceSpan = first;
             location.span.end = last_fragment[last_fragment.length - 1].source_span.span.end;
             arena.owned_len = written;
             Identifier {
@@ -278,7 +278,7 @@ public machine write_path_fragment(
             _ -> {
                 let member: Identifier = members[index];
                 let owned: bool8 = member.kind == IDENT_KIND_OWNED;
-                let span: |rel|::SyntaxSpan = member.source_span.span;
+                let span: |relocation|::SyntaxSpan = member.source_span.span;
                 let prefix: u64 = match index == 0u64 && cursor == base {
                     true -> 0u64,
                     false -> separator.length
@@ -342,9 +342,9 @@ public machine ident_from_path(
             let last: Identifier = members[members.length - 1];
             ident_source_backed(
                 first.source_gen,
-                |rel|::SyntaxSourceSpan {
+                |relocation|::SyntaxSourceSpan {
                     source_id: first.source_span.source_id,
-                    span: |rel|::SyntaxSpan {
+                    span: |relocation|::SyntaxSpan {
                         start: first.source_span.span.start,
                         end: last.source_span.span.end
                     }
@@ -365,7 +365,7 @@ public machine ident_from_path(
         terminates by members.length - index
     {
         let member: Identifier = members[index];
-        let span: |rel|::SyntaxSpan = member.source_span.span;
+        let span: |relocation|::SyntaxSpan = member.source_span.span;
         let valid: bool8 = member.kind == IDENT_KIND_SOURCE_BACKED && member.source_gen == members[0].source_gen && member.source_span.source_id == members[0].source_span.source_id
             && span.start < span.end && span.end <= source.length && (index == 0 || has_separator(source, previous_end, span.start as u64));
         transition {
@@ -434,13 +434,13 @@ public machine write_pooled_fragment(
         true -> PathWrite::Invalid,
         false -> {
             mutable member: Identifier = members[0];
-            let span: |rel|::SyntaxSpan = member.source_span.span;
+            let span: |relocation|::SyntaxSpan = member.source_span.span;
             let item: |strings|::Occurrence = |strings|::occurrence_at(entries, span.start as u64);
             let text: @[u8] = |strings|::read(bytes, item, span.start as u64, span.end as u64);
             match (member.kind == IDENT_KIND_SOURCE_BACKED && text.length == 0) || text.length > 4294967295u64 {
                 true -> PathWrite::Invalid,
                 false -> {
-                    member.source_span.span = |rel|::SyntaxSpan { start: 0u32, end: text.length as u32 };
+                    member.source_span.span = |relocation|::SyntaxSpan { start: 0u32, end: text.length as u32 };
                     let fragment: [Identifier; 1] = [member];
                     write_path_fragment(text, arena, @fragment[..], "::", cursor)
                 }

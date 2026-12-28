@@ -100,11 +100,11 @@ public data PathExtractResult [copy] {
 
 machine resolve_alias_id(
     inp: AliasInput,
-    selected_pkg_name: u32
+    selected_package_name: u32
 ) -> u32 {
     transition inp.has_explicit {
         true -> inp.explicit_alias_id,
-        false -> selected_pkg_name
+        false -> selected_package_name
     }
 }
 
@@ -580,19 +580,19 @@ machine find_conflict_in_package_order_loop(
 machine node_edge_slices_in_bounds_loop(
     nodes: @[AcceptedNode],
     node_index: u64,
-    pkg_count: u64,
+    package_count: u64,
     edge_count: u64
 ) -> bool8
-    requires pkg_count <= nodes.length && node_index <= pkg_count
-    terminates by pkg_count - node_index
+    requires package_count <= nodes.length && node_index <= package_count
+    terminates by package_count - node_index
 {
-    let outcome: bool8 = match node_index >= pkg_count {
+    let outcome: bool8 = match node_index >= package_count {
         true -> true,
         false -> {
             let count: AcceptedNode = nodes[node_index];
             match count.edges_start <= edge_count && count.edges_len <= edge_count - count.edges_start {
                 false -> false,
-                true -> node_edge_slices_in_bounds_loop(nodes, node_index + 1u64, pkg_count, edge_count)
+                true -> node_edge_slices_in_bounds_loop(nodes, node_index + 1u64, package_count, edge_count)
             }
         }
     };
@@ -1044,7 +1044,7 @@ machine bfs_reconcile_loop(
 // Unbounded caller-slice package source-closure reconciliation without `MAX_RECONCILED_PACKAGES` / `MAX_RECONCILED_EDGES` limits.
 public machine reconcile_source_closure_slices(
     custodies: @[PackageCustodyInput],
-    root_custody_idx: u64,
+    root_custody_index: u64,
     dep_edges: @[DependencyEdgeInput],
     limits: ClosureLimits,
     nodes: @mutable [AcceptedNode],
@@ -1071,7 +1071,7 @@ public machine reconcile_source_closure_slices(
                 second_dup_occ: 0u64
             },
         false ->
-            match root_custody_idx >= custodies.length {
+            match root_custody_index >= custodies.length {
                 true ->
                     ReconcileResult {
                         status: RECONCILE_ERR_INVALID_ROLE,
@@ -1082,7 +1082,7 @@ public machine reconcile_source_closure_slices(
                         second_dup_occ: 0u64
                     },
                 false -> {
-                    let root_custody: PackageCustodyInput = custodies[root_custody_idx];
+                    let root_custody: PackageCustodyInput = custodies[root_custody_index];
                     match root_custody.role != ROLE_PACKAGE && root_custody.role != ROLE_APPLICATION {
                         true ->
                             ReconcileResult {
@@ -1103,7 +1103,7 @@ public machine reconcile_source_closure_slices(
                                 has_conflict: false
                             };
                             package_order_scratch[0u64] = 0u64;
-                            node_custody_index_scratch[0u64] = root_custody_idx;
+                            node_custody_index_scratch[0u64] = root_custody_index;
                             queue_scratch[0u64] = 0u64;
                             let initial_state: StepState = StepState {
                                 status: RECONCILE_OK,
@@ -1217,26 +1217,26 @@ machine zero_u32_slice_loop(
 
 machine resolve_edge_target_unbounded(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edge: ResolvedEdge
 ) -> u64
-    requires pkg_count <= nodes.length
+    requires package_count <= nodes.length
 {
-    transition edge.target_node_index < pkg_count && nodes[edge.target_node_index].key_id == edge.target_key {
+    transition edge.target_node_index < package_count && nodes[edge.target_node_index].key_id == edge.target_key {
         true -> edge.target_node_index,
-        false -> find_node_by_key_loop(nodes, 0u64, pkg_count, edge.target_key)
+        false -> find_node_by_key_loop(nodes, 0u64, package_count, edge.target_key)
     }
 }
 
 machine resolve_targets_u32_loop(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
     edge_index: u64,
     edge_count: u64,
     edge_target_indices: @mutable [u32]
 ) -> bool8
-    requires pkg_count <= nodes.length && pkg_count <= 4294967295u64
+    requires package_count <= nodes.length && package_count <= 4294967295u64
     requires edge_count <= edges.length && edge_count <= edge_target_indices.length && edge_count <= 4294967295u64
     requires edge_index <= edge_count
     terminates by edge_count - edge_index
@@ -1244,12 +1244,12 @@ machine resolve_targets_u32_loop(
     let outcome: bool8 = match edge_index >= edge_count {
         true -> true,
         false -> {
-            let target_idx: u64 = resolve_edge_target_unbounded(nodes, pkg_count, edges[edge_index]);
-            match target_idx < pkg_count {
+            let target_idx: u64 = resolve_edge_target_unbounded(nodes, package_count, edges[edge_index]);
+            match target_idx < package_count {
                 false -> false,
                 true -> {
                     edge_target_indices[edge_index] = target_idx as u32;
-                    resolve_targets_u32_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices)
+                    resolve_targets_u32_loop(nodes, package_count, edges, edge_index + 1u64, edge_count, edge_target_indices)
                 }
             }
         }
@@ -1262,10 +1262,10 @@ machine accumulate_node_edge_indegrees_u32_loop(
     edge_start: u64,
     edge_offset: u64,
     edge_length: u64,
-    pkg_count: u64,
+    package_count: u64,
     indegrees: @mutable [u32]
 ) -> bool8
-    requires pkg_count <= indegrees.length && pkg_count <= 4294967295u64
+    requires package_count <= indegrees.length && package_count <= 4294967295u64
     requires edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start
     requires edge_offset <= edge_length
     terminates by edge_length - edge_offset
@@ -1273,16 +1273,16 @@ machine accumulate_node_edge_indegrees_u32_loop(
     let outcome: bool8 = match edge_offset >= edge_length {
         true -> true,
         false -> {
-            let target_idx: u64 = edge_target_indices[edge_start + edge_offset] as u64;
-            match target_idx < pkg_count {
+            let target_index: u64 = edge_target_indices[edge_start + edge_offset] as u64;
+            match target_index < package_count {
                 false -> false,
                 true -> {
-                    let cur_deg: u32 = indegrees[target_idx];
-                    match cur_deg < 4294967295u32 {
+                    let current_deg: u32 = indegrees[target_index];
+                    match current_deg < 4294967295u32 {
                         false -> false,
                         true -> {
-                            indegrees[target_idx] = cur_deg + 1u32;
-                            accumulate_node_edge_indegrees_u32_loop(edge_target_indices, edge_start, edge_offset + 1u64, edge_length, pkg_count, indegrees)
+                            indegrees[target_index] = current_deg + 1u32;
+                            accumulate_node_edge_indegrees_u32_loop(edge_target_indices, edge_start, edge_offset + 1u64, edge_length, package_count, indegrees)
                         }
                     }
                 }
@@ -1295,16 +1295,16 @@ machine accumulate_node_edge_indegrees_u32_loop(
 machine accumulate_all_node_indegrees_u32_loop(
     nodes: @[AcceptedNode],
     node_index: u64,
-    pkg_count: u64,
+    package_count: u64,
     edge_count: u64,
     edge_target_indices: @[u32],
     indegrees: @mutable [u32]
 ) -> bool8
-    requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= 4294967295u64
-    requires edge_count <= edge_target_indices.length && node_index <= pkg_count
-    terminates by pkg_count - node_index
+    requires package_count <= nodes.length && package_count <= indegrees.length && package_count <= 4294967295u64
+    requires edge_count <= edge_target_indices.length && node_index <= package_count
+    terminates by package_count - node_index
 {
-    let outcome: bool8 = match node_index >= pkg_count {
+    let outcome: bool8 = match node_index >= package_count {
         true -> true,
         false -> {
             let edge_start: u64 = nodes[node_index].edges_start;
@@ -1312,9 +1312,9 @@ machine accumulate_all_node_indegrees_u32_loop(
             match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start {
                 false -> false,
                 true -> {
-                    match accumulate_node_edge_indegrees_u32_loop(edge_target_indices, edge_start, 0u64, edge_length, pkg_count, indegrees) {
+                    match accumulate_node_edge_indegrees_u32_loop(edge_target_indices, edge_start, 0u64, edge_length, package_count, indegrees) {
                         false -> false,
-                        true -> accumulate_all_node_indegrees_u32_loop(nodes, node_index + 1u64, pkg_count, edge_count, edge_target_indices, indegrees)
+                        true -> accumulate_all_node_indegrees_u32_loop(nodes, node_index + 1u64, package_count, edge_count, edge_target_indices, indegrees)
                     }
                 }
             }
@@ -1326,24 +1326,24 @@ machine accumulate_all_node_indegrees_u32_loop(
 machine seed_zero_indegree_u32_loop(
     indegrees: @[u32],
     node_index: u64,
-    pkg_count: u64,
+    package_count: u64,
     zero_indegree_queue: @mutable [u32],
     queue_tail: u64
 ) -> u64
-    requires pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length && pkg_count <= 4294967295u64
-    requires node_index <= pkg_count && queue_tail <= node_index
-    ensures result <= pkg_count
-    terminates by pkg_count - node_index
+    requires package_count <= indegrees.length && package_count <= zero_indegree_queue.length && package_count <= 4294967295u64
+    requires node_index <= package_count && queue_tail <= node_index
+    ensures result <= package_count
+    terminates by package_count - node_index
 {
-    let outcome: u64 = match node_index >= pkg_count {
+    let outcome: u64 = match node_index >= package_count {
         true -> queue_tail,
         false -> {
             match indegrees[node_index] == 0u32 {
                 true -> {
                     zero_indegree_queue[queue_tail] = node_index as u32;
-                    seed_zero_indegree_u32_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail + 1u64)
+                    seed_zero_indegree_u32_loop(indegrees, node_index + 1u64, package_count, zero_indegree_queue, queue_tail + 1u64)
                 },
-                false -> seed_zero_indegree_u32_loop(indegrees, node_index + 1u64, pkg_count, zero_indegree_queue, queue_tail)
+                false -> seed_zero_indegree_u32_loop(indegrees, node_index + 1u64, package_count, zero_indegree_queue, queue_tail)
             }
         }
     };
@@ -1355,52 +1355,52 @@ machine decrement_kahn_neighbors_u32_loop(
     edge_start: u64,
     edge_offset: u64,
     edge_length: u64,
-    pkg_count: u64,
+    package_count: u64,
     indegrees: @mutable [u32],
     zero_indegree_queue: @mutable [u32],
     queue_tail: u64
 ) -> u64
-    requires pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length && pkg_count <= 4294967295u64
+    requires package_count <= indegrees.length && package_count <= zero_indegree_queue.length && package_count <= 4294967295u64
     requires edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start
-    requires edge_offset <= edge_length && queue_tail <= pkg_count
-    ensures result <= pkg_count
+    requires edge_offset <= edge_length && queue_tail <= package_count
+    ensures result <= package_count
     terminates by edge_length - edge_offset
 {
     let outcome: u64 = match edge_offset >= edge_length {
         true -> queue_tail,
         false -> {
             let target_u32: u32 = edge_target_indices[edge_start + edge_offset];
-            let target_idx: u64 = target_u32 as u64;
-            match target_idx < pkg_count {
+            let target_index: u64 = target_u32 as u64;
+            match target_index < package_count {
                 false ->
                     decrement_kahn_neighbors_u32_loop(
                         edge_target_indices,
                         edge_start,
                         edge_offset + 1u64,
                         edge_length,
-                        pkg_count,
+                        package_count,
                         indegrees,
                         zero_indegree_queue,
                         queue_tail
                     ),
                 true -> {
-                    let cur_deg: u32 = indegrees[target_idx];
-                    match cur_deg > 0u32 {
+                    let current_deg: u32 = indegrees[target_index];
+                    match current_deg > 0u32 {
                         false ->
                             decrement_kahn_neighbors_u32_loop(
                                 edge_target_indices,
                                 edge_start,
                                 edge_offset + 1u64,
                                 edge_length,
-                                pkg_count,
+                                package_count,
                                 indegrees,
                                 zero_indegree_queue,
                                 queue_tail
                             ),
                         true -> {
-                            let next_deg: u32 = cur_deg - 1u32;
-                            indegrees[target_idx] = next_deg;
-                            match next_deg == 0u32 && queue_tail < pkg_count {
+                            let next_deg: u32 = current_deg - 1u32;
+                            indegrees[target_index] = next_deg;
+                            match next_deg == 0u32 && queue_tail < package_count {
                                 true -> {
                                     zero_indegree_queue[queue_tail] = target_u32;
                                     decrement_kahn_neighbors_u32_loop(
@@ -1408,7 +1408,7 @@ machine decrement_kahn_neighbors_u32_loop(
                                         edge_start,
                                         edge_offset + 1u64,
                                         edge_length,
-                                        pkg_count,
+                                        package_count,
                                         indegrees,
                                         zero_indegree_queue,
                                         queue_tail + 1u64
@@ -1420,7 +1420,7 @@ machine decrement_kahn_neighbors_u32_loop(
                                         edge_start,
                                         edge_offset + 1u64,
                                         edge_length,
-                                        pkg_count,
+                                        package_count,
                                         indegrees,
                                         zero_indegree_queue,
                                         queue_tail
@@ -1437,7 +1437,7 @@ machine decrement_kahn_neighbors_u32_loop(
 
 machine kahn_queue_u32_loop(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edge_count: u64,
     edge_target_indices: @[u32],
     indegrees: @mutable [u32],
@@ -1445,21 +1445,21 @@ machine kahn_queue_u32_loop(
     queue_head: u64,
     queue_tail: u64
 ) -> u64
-    requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length
-    requires pkg_count <= 4294967295u64 && edge_count <= edge_target_indices.length
-    requires queue_head <= pkg_count && queue_tail <= pkg_count
-    ensures result <= pkg_count
-    terminates by pkg_count - queue_head
+    requires package_count <= nodes.length && package_count <= indegrees.length && package_count <= zero_indegree_queue.length
+    requires package_count <= 4294967295u64 && edge_count <= edge_target_indices.length
+    requires queue_head <= package_count && queue_tail <= package_count
+    ensures result <= package_count
+    terminates by package_count - queue_head
 {
-    let outcome: u64 = match queue_head >= queue_tail || queue_head >= pkg_count {
+    let outcome: u64 = match queue_head >= queue_tail || queue_head >= package_count {
         true -> queue_head,
         false -> {
-            let current_idx: u64 = zero_indegree_queue[queue_head] as u64;
-            match current_idx < pkg_count {
+            let current_index: u64 = zero_indegree_queue[queue_head] as u64;
+            match current_index < package_count {
                 false -> queue_head,
                 true -> {
-                    let edge_start: u64 = nodes[current_idx].edges_start;
-                    let edge_length: u64 = nodes[current_idx].edges_len;
+                    let edge_start: u64 = nodes[current_index].edges_start;
+                    let edge_length: u64 = nodes[current_index].edges_len;
                     match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start {
                         false -> queue_head,
                         true -> {
@@ -1468,12 +1468,21 @@ machine kahn_queue_u32_loop(
                                 edge_start,
                                 0u64,
                                 edge_length,
-                                pkg_count,
+                                package_count,
                                 indegrees,
                                 zero_indegree_queue,
                                 queue_tail
                             );
-                            kahn_queue_u32_loop(nodes, pkg_count, edge_count, edge_target_indices, indegrees, zero_indegree_queue, queue_head + 1u64, next_tail)
+                            kahn_queue_u32_loop(
+                                nodes,
+                                package_count,
+                                edge_count,
+                                edge_target_indices,
+                                indegrees,
+                                zero_indegree_queue,
+                                queue_head + 1u64,
+                                next_tail
+                            )
                         }
                     }
                 }
@@ -1488,35 +1497,35 @@ machine kahn_queue_u32_loop(
 // edge slice, unresolved target key, or undersized scratch buffer.
 public machine closure_has_cycle_csr(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
     edge_count: u64,
     indegrees: @mutable [u32],
     edge_target_indices: @mutable [u32],
     zero_indegree_queue: @mutable [u32]
 ) -> bool8 {
-    let outcome: bool8 = match pkg_count <= nodes.length && edge_count <= edges.length && pkg_count <= 4294967295u64 && edge_count <= 4294967295u64
-            && pkg_count <= indegrees.length && pkg_count <= zero_indegree_queue.length && edge_count <= edge_target_indices.length {
+    let outcome: bool8 = match package_count <= nodes.length && edge_count <= edges.length && package_count <= 4294967295u64 && edge_count <= 4294967295u64
+            && package_count <= indegrees.length && package_count <= zero_indegree_queue.length && edge_count <= edge_target_indices.length {
         false -> true,
         true -> {
-            match node_edge_slices_in_bounds_loop(nodes, 0u64, pkg_count, edge_count) {
+            match node_edge_slices_in_bounds_loop(nodes, 0u64, package_count, edge_count) {
                 false -> true,
                 true -> {
-                    zero_u32_slice_loop(indegrees, pkg_count, 0u64);
-                    match resolve_targets_u32_loop(nodes, pkg_count, edges, 0u64, edge_count, edge_target_indices) && accumulate_all_node_indegrees_u32_loop(
+                    zero_u32_slice_loop(indegrees, package_count, 0u64);
+                    match resolve_targets_u32_loop(nodes, package_count, edges, 0u64, edge_count, edge_target_indices) && accumulate_all_node_indegrees_u32_loop(
                             nodes,
                             0u64,
-                            pkg_count,
+                            package_count,
                             edge_count,
                             @edge_target_indices[..],
                             indegrees
                         ) {
                         false -> true,
                         true -> {
-                            let initial_tail: u64 = seed_zero_indegree_u32_loop(indegrees, 0u64, pkg_count, zero_indegree_queue, 0u64);
+                            let initial_tail: u64 = seed_zero_indegree_u32_loop(indegrees, 0u64, package_count, zero_indegree_queue, 0u64);
                             let visited_count: u64 = kahn_queue_u32_loop(
                                 nodes,
-                                pkg_count,
+                                package_count,
                                 edge_count,
                                 edge_target_indices,
                                 indegrees,
@@ -1524,7 +1533,7 @@ public machine closure_has_cycle_csr(
                                 0u64,
                                 initial_tail
                             );
-                            visited_count < pkg_count
+                            visited_count < package_count
                         }
                     }
                 }
@@ -1555,95 +1564,99 @@ data CompactBfsState [copy] {
 
 machine clear_compact_preds_loop(
     preds: @mutable [CompactPredecessor],
-    pkg_count: u64,
+    package_count: u64,
     index: u64
 )
-    requires pkg_count <= preds.length && index <= pkg_count
-    terminates by pkg_count - index
+    requires package_count <= preds.length && index <= package_count
+    terminates by package_count - index
 {
-    match index >= pkg_count {
+    match index >= package_count {
         true -> {},
         false -> {
             preds[index] = CompactPredecessor {
                 requester_pos: NO_PREDECESSOR_U32,
                 edge_idx: NO_PREDECESSOR_U32
             };
-            clear_compact_preds_loop(preds, pkg_count, index + 1u64)
+            clear_compact_preds_loop(preds, package_count, index + 1u64)
         }
     };
 }
 
 machine expand_node_edges_u32_loop(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
     req_pos: u64,
-    root_pos: u64,
+    root_position: u64,
     has_stop: bool8,
-    stop_pos: u64,
+    stop_position: u64,
     e_start: u64,
     e_idx: u64,
     e_len: u64,
     preds: @mutable [CompactPredecessor],
     pending: @mutable [u32],
-    st: CompactBfsState
+    compact_bfs_state: CompactBfsState
 ) -> CompactBfsState
-    requires pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length
-    requires pkg_count < 4294967295u64 && edges.length < 4294967295u64
-    requires req_pos < pkg_count && root_pos < pkg_count
+    requires package_count <= nodes.length && package_count <= preds.length && package_count <= pending.length
+    requires package_count < 4294967295u64 && edges.length < 4294967295u64
+    requires req_pos < package_count && root_position < package_count
     requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
-    requires st.q_tail <= pkg_count
-    ensures result.q_tail <= pkg_count
+    requires compact_bfs_state.q_tail <= package_count
+    ensures result.q_tail <= package_count
     terminates by e_len - e_idx
 {
-    let outcome: CompactBfsState = match e_idx >= e_len || !st.ok || st.stopped {
-        true -> st,
+    let outcome: CompactBfsState = match e_idx >= e_len || !compact_bfs_state.ok || compact_bfs_state.stopped {
+        true -> compact_bfs_state,
         false -> {
             let edge_pos: u64 = e_start + e_idx;
-            let t_pos: u64 = resolve_edge_target_unbounded(nodes, pkg_count, edges[edge_pos]);
-            match t_pos < pkg_count {
-                false -> CompactBfsState { ok: false, q_tail: st.q_tail, stopped: true },
+            let t_pos: u64 = resolve_edge_target_unbounded(nodes, package_count, edges[edge_pos]);
+            match t_pos < package_count {
+                false -> CompactBfsState { ok: false, q_tail: compact_bfs_state.q_tail, stopped: true },
                 true -> {
-                    match t_pos == root_pos || preds[t_pos].requester_pos != NO_PREDECESSOR_U32 {
+                    match t_pos == root_position || preds[t_pos].requester_pos != NO_PREDECESSOR_U32 {
                         true ->
                             expand_node_edges_u32_loop(
                                 nodes,
-                                pkg_count,
+                                package_count,
                                 edges,
                                 req_pos,
-                                root_pos,
+                                root_position,
                                 has_stop,
-                                stop_pos,
+                                stop_position,
                                 e_start,
                                 e_idx + 1u64,
                                 e_len,
                                 preds,
                                 pending,
-                                st
+                                compact_bfs_state
                             ),
                         false -> {
                             preds[t_pos] = CompactPredecessor { requester_pos: req_pos as u32, edge_idx: edge_pos as u32 };
-                            match has_stop && t_pos == stop_pos {
-                                true -> CompactBfsState { ok: true, q_tail: st.q_tail, stopped: true },
+                            match has_stop && t_pos == stop_position {
+                                true -> CompactBfsState { ok: true, q_tail: compact_bfs_state.q_tail, stopped: true },
                                 false -> {
-                                    match st.q_tail < pkg_count {
-                                        false -> CompactBfsState { ok: false, q_tail: st.q_tail, stopped: true },
+                                    match compact_bfs_state.q_tail < package_count {
+                                        false -> CompactBfsState { ok: false, q_tail: compact_bfs_state.q_tail, stopped: true },
                                         true -> {
-                                            pending[st.q_tail] = t_pos as u32;
+                                            pending[compact_bfs_state.q_tail] = t_pos as u32;
                                             expand_node_edges_u32_loop(
                                                 nodes,
-                                                pkg_count,
+                                                package_count,
                                                 edges,
                                                 req_pos,
-                                                root_pos,
+                                                root_position,
                                                 has_stop,
-                                                stop_pos,
+                                                stop_position,
                                                 e_start,
                                                 e_idx + 1u64,
                                                 e_len,
                                                 preds,
                                                 pending,
-                                                CompactBfsState { ok: true, q_tail: st.q_tail + 1u64, stopped: false }
+                                                CompactBfsState {
+                                                    ok: true,
+                                                    q_tail: compact_bfs_state.q_tail + 1u64,
+                                                    stopped: false
+                                                }
                                             )
                                         }
                                     }
@@ -1660,52 +1673,63 @@ machine expand_node_edges_u32_loop(
 
 machine build_preds_bfs_u32_loop(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
-    root_pos: u64,
+    root_position: u64,
     has_stop: bool8,
-    stop_pos: u64,
+    stop_position: u64,
     preds: @mutable [CompactPredecessor],
     pending: @mutable [u32],
     q_head: u64,
-    st: CompactBfsState
+    compact_bfs_state: CompactBfsState
 ) -> bool8
-    requires pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length
-    requires pkg_count < 4294967295u64 && edges.length < 4294967295u64 && root_pos < pkg_count
-    requires q_head <= pkg_count && st.q_tail <= pkg_count
-    terminates by pkg_count - q_head
+    requires package_count <= nodes.length && package_count <= preds.length && package_count <= pending.length
+    requires package_count < 4294967295u64 && edges.length < 4294967295u64 && root_position < package_count
+    requires q_head <= package_count && compact_bfs_state.q_tail <= package_count
+    terminates by package_count - q_head
 {
-    let outcome: bool8 = match !st.ok {
+    let outcome: bool8 = match !compact_bfs_state.ok {
         true -> false,
         false -> {
-            match q_head >= st.q_tail || q_head >= pkg_count || st.stopped {
+            match q_head >= compact_bfs_state.q_tail || q_head >= package_count || compact_bfs_state.stopped {
                 true -> true,
                 false -> {
-                    let req_pos: u64 = pending[q_head] as u64;
-                    match req_pos < pkg_count {
+                    let request_position: u64 = pending[q_head] as u64;
+                    match request_position < package_count {
                         false -> false,
                         true -> {
-                            let es: u64 = nodes[req_pos].edges_start;
-                            let element: u64 = nodes[req_pos].edges_len;
+                            let es: u64 = nodes[request_position].edges_start;
+                            let element: u64 = nodes[request_position].edges_len;
                             match es <= edges.length && element <= edges.length - es {
                                 false -> false,
                                 true -> {
                                     let next_st: CompactBfsState = expand_node_edges_u32_loop(
                                         nodes,
-                                        pkg_count,
+                                        package_count,
                                         edges,
-                                        req_pos,
-                                        root_pos,
+                                        request_position,
+                                        root_position,
                                         has_stop,
-                                        stop_pos,
+                                        stop_position,
                                         es,
                                         0u64,
                                         element,
                                         preds,
                                         pending,
-                                        st
+                                        compact_bfs_state
                                     );
-                                    build_preds_bfs_u32_loop(nodes, pkg_count, edges, root_pos, has_stop, stop_pos, preds, pending, q_head + 1u64, next_st)
+                                    build_preds_bfs_u32_loop(
+                                        nodes,
+                                        package_count,
+                                        edges,
+                                        root_position,
+                                        has_stop,
+                                        stop_position,
+                                        preds,
+                                        pending,
+                                        q_head + 1u64,
+                                        next_st
+                                    )
                                 }
                             }
                         }
@@ -1719,7 +1743,7 @@ machine build_preds_bfs_u32_loop(
 
 public machine build_dependency_request_paths_csr(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
     root_key: u32,
     has_stop: bool8,
@@ -1727,33 +1751,33 @@ public machine build_dependency_request_paths_csr(
     preds: @mutable [CompactPredecessor],
     pending: @mutable [u32]
 ) -> bool8 {
-    let outcome: bool8 = match pkg_count <= nodes.length && pkg_count <= preds.length && pkg_count <= pending.length && pkg_count < 4294967295u64
+    let outcome: bool8 = match package_count <= nodes.length && package_count <= preds.length && package_count <= pending.length && package_count < 4294967295u64
             && edges.length < 4294967295u64 {
         false -> false,
         true -> {
-            clear_compact_preds_loop(preds, pkg_count, 0u64);
-            let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
-            match root_pos < pkg_count {
+            clear_compact_preds_loop(preds, package_count, 0u64);
+            let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, package_count, root_key);
+            match root_pos < package_count {
                 false -> false,
                 true -> {
-                    let stop_pos: u64 = match has_stop {
-                        true -> find_node_by_key_loop(nodes, 0u64, pkg_count, stop_key),
+                    let stop_position: u64 = match has_stop {
+                        true -> find_node_by_key_loop(nodes, 0u64, package_count, stop_key),
                         false -> NONE_IDX
                     };
-                    match has_stop && stop_pos >= pkg_count {
+                    match has_stop && stop_position >= package_count {
                         true -> false,
                         false -> {
-                            match has_stop && stop_pos == root_pos {
+                            match has_stop && stop_position == root_pos {
                                 true -> true,
                                 false -> {
                                     pending[0u64] = root_pos as u32;
                                     build_preds_bfs_u32_loop(
                                         nodes,
-                                        pkg_count,
+                                        package_count,
                                         edges,
                                         root_pos,
                                         has_stop,
-                                        stop_pos,
+                                        stop_position,
                                         preds,
                                         pending,
                                         0u64,
@@ -1772,22 +1796,22 @@ public machine build_dependency_request_paths_csr(
 
 machine walk_pred_chain_u32_loop(
     preds: @[CompactPredecessor],
-    pkg_count: u64,
+    package_count: u64,
     edge_count: u64,
-    root_pos: u64,
+    root_position: u64,
     current: u64,
     rev_edge_indices: @mutable [u32],
     step_count: u64
 ) -> PathExtractResult
-    requires pkg_count <= preds.length && pkg_count <= rev_edge_indices.length
-    requires step_count <= pkg_count
-    ensures result.step_count <= pkg_count
-    terminates by pkg_count - step_count
+    requires package_count <= preds.length && package_count <= rev_edge_indices.length
+    requires step_count <= package_count
+    ensures result.step_count <= package_count
+    terminates by package_count - step_count
 {
-    let outcome: PathExtractResult = match current == root_pos {
+    let outcome: PathExtractResult = match current == root_position {
         true -> PathExtractResult { found: true, step_count: step_count },
         false -> {
-            match current < pkg_count && step_count < pkg_count {
+            match current < package_count && step_count < package_count {
                 false -> PathExtractResult { found: false, step_count: 0u64 },
                 true -> {
                     let pe: CompactPredecessor = preds[current];
@@ -1795,7 +1819,15 @@ machine walk_pred_chain_u32_loop(
                         true -> PathExtractResult { found: false, step_count: 0u64 },
                         false -> {
                             rev_edge_indices[step_count] = pe.edge_idx;
-                            walk_pred_chain_u32_loop(preds, pkg_count, edge_count, root_pos, pe.requester_pos as u64, rev_edge_indices, step_count + 1u64)
+                            walk_pred_chain_u32_loop(
+                                preds,
+                                package_count,
+                                edge_count,
+                                root_position,
+                                pe.requester_pos as u64,
+                                rev_edge_indices,
+                                step_count + 1u64
+                            )
                         }
                     }
                 }
@@ -1832,7 +1864,7 @@ machine reverse_path_steps_u32_loop(
 }
 
 public machine extract_dependency_path_at_csr(
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
     preds: @[CompactPredecessor],
     root_position: u64,
@@ -1840,11 +1872,19 @@ public machine extract_dependency_path_at_csr(
     rev_edge_indices: @mutable [u32],
     out_steps: @mutable [ResolvedEdge]
 ) -> PathExtractResult {
-    let selected_outcome: PathExtractResult = match pkg_count <= preds.length && pkg_count <= rev_edge_indices.length && root_position < pkg_count
-            && target_position < pkg_count {
+    let selected_outcome: PathExtractResult = match package_count <= preds.length && package_count <= rev_edge_indices.length && root_position < package_count
+            && target_position < package_count {
         false -> PathExtractResult { found: false, step_count: 0u64 },
         true -> {
-            let outcome: PathExtractResult = walk_pred_chain_u32_loop(preds, pkg_count, edges.length, root_position, target_position, rev_edge_indices, 0u64);
+            let outcome: PathExtractResult = walk_pred_chain_u32_loop(
+                preds,
+                package_count,
+                edges.length,
+                root_position,
+                target_position,
+                rev_edge_indices,
+                0u64
+            );
             match outcome.found && outcome.step_count <= out_steps.length {
                 false -> PathExtractResult { found: false, step_count: 0u64 },
                 true -> {
@@ -1861,7 +1901,7 @@ public machine extract_dependency_path_at_csr(
 
 public machine extract_dependency_path_csr(
     nodes: @[AcceptedNode],
-    pkg_count: u64,
+    package_count: u64,
     edges: @[ResolvedEdge],
     preds: @[CompactPredecessor],
     root_key: u32,
@@ -1869,12 +1909,12 @@ public machine extract_dependency_path_csr(
     rev_edge_indices: @mutable [u32],
     out_steps: @mutable [ResolvedEdge]
 ) -> PathExtractResult {
-    let outcome: PathExtractResult = match pkg_count <= nodes.length {
+    let outcome: PathExtractResult = match package_count <= nodes.length {
         false -> PathExtractResult { found: false, step_count: 0u64 },
         true -> {
-            let root_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
-            let target_position: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, target_key);
-            extract_dependency_path_at_csr(pkg_count, edges, preds, root_position, target_position, rev_edge_indices, out_steps)
+            let root_position: u64 = find_node_by_key_loop(nodes, 0u64, package_count, root_key);
+            let target_position: u64 = find_node_by_key_loop(nodes, 0u64, package_count, target_key);
+            extract_dependency_path_at_csr(package_count, edges, preds, root_position, target_position, rev_edge_indices, out_steps)
         }
     };
     outcome

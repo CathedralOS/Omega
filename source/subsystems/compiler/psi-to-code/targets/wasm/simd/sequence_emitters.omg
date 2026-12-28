@@ -1,6 +1,6 @@
 // Reusable Wasm SIMD sequence builders and named helper emitters (mirrors Rust `wasm/src/simd/helpers.rs`).
 
-use lowering/atomics_and_memory64.omg as am;
+use lowering/atomics_and_memory64.omg;
 use simd/simd_v128.omg as simd;
 use simd/simd_stream.omg;
 
@@ -507,7 +507,7 @@ public machine emit_interleave3_u8x16(
 }
 
 machine emit_deinterleave4_channel_loop(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: |simd_stream|::SimdByteStream,
     destination_pointer: u32,
     chunk_0_local: u32,
@@ -516,9 +516,9 @@ machine emit_deinterleave4_channel_loop(
     chunk_3_local: u32,
     channel_index: u8
 ) -> |simd_stream|::SimdByteStream
-    requires stream.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
     requires channel_index <= 4u8
-    ensures result.cursor <= out_bytes.length
+    ensures result.cursor <= output_bytes.length
     terminates by 4u8 - channel_index
 {
     let outcome: |simd_stream|::SimdByteStream = match channel_index < 4u8 {
@@ -547,17 +547,17 @@ machine emit_deinterleave4_channel_loop(
             ];
             let destination_offset: u64 = (channel_index as u64) * 16u64;
             mutable next_stream: |simd_stream|::SimdByteStream = stream;
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, destination_pointer);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, chunk_0_local);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, chunk_1_local);
-            next_stream = |simd_stream|::emit_i8x16_shuffle(out_bytes, next_stream, half_mask);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, chunk_2_local);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, chunk_3_local);
-            next_stream = |simd_stream|::emit_i8x16_shuffle(out_bytes, next_stream, half_mask);
-            next_stream = |simd_stream|::emit_i8x16_shuffle(out_bytes, next_stream, combine_mask);
-            next_stream = |simd_stream|::emit_v128_store(out_bytes, next_stream, destination_offset);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, destination_pointer);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, chunk_0_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, chunk_1_local);
+            next_stream = |simd_stream|::emit_i8x16_shuffle(output_bytes, next_stream, half_mask);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, chunk_2_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, chunk_3_local);
+            next_stream = |simd_stream|::emit_i8x16_shuffle(output_bytes, next_stream, half_mask);
+            next_stream = |simd_stream|::emit_i8x16_shuffle(output_bytes, next_stream, combine_mask);
+            next_stream = |simd_stream|::emit_v128_store(output_bytes, next_stream, destination_offset);
             emit_deinterleave4_channel_loop(
-                out_bytes,
+                output_bytes,
                 next_stream,
                 destination_pointer,
                 chunk_0_local,
@@ -832,7 +832,7 @@ public machine emit_interleave4_u8x8(
 }
 
 machine emit_clmul_half_stream(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: |simd_stream|::SimdByteStream,
     left_pointer: u32,
     right_pointer: u32,
@@ -843,65 +843,65 @@ machine emit_clmul_half_stream(
     bit_index_local: u32,
     half_byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
-    current_stream = |simd_stream|::emit_mem_instruction(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LOAD, 0u32, half_byte_offset);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, left_lane_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, right_pointer);
-    current_stream = |simd_stream|::emit_mem_instruction(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LOAD, 0u32, half_byte_offset);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, right_lane_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, left_pointer);
+    current_stream = |simd_stream|::emit_mem_instruction(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LOAD, 0u32, half_byte_offset);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, left_lane_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, right_pointer);
+    current_stream = |simd_stream|::emit_mem_instruction(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LOAD, 0u32, half_byte_offset);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, right_lane_local);
 
     // Bit 0 contribution
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, right_lane_local);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 1u64);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_AND);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 0u64);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_NE);
-    current_stream = |simd_stream|::emit_if_empty(out_bytes, current_stream);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, low_accum_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_lane_local);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_XOR);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, low_accum_local);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_END);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, right_lane_local);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 1u64);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_AND);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 0u64);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_NE);
+    current_stream = |simd_stream|::emit_if_empty(output_bytes, current_stream);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, low_accum_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, left_lane_local);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_XOR);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, low_accum_local);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_END);
 
     // Bits 1..64 loop
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 1u64);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, bit_index_local);
-    current_stream = |simd_stream|::emit_loop_empty(out_bytes, current_stream);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, right_lane_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, bit_index_local);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SHR_U);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 1u64);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_AND);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 0u64);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_NE);
-    current_stream = |simd_stream|::emit_if_empty(out_bytes, current_stream);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, low_accum_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_lane_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, bit_index_local);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SHL);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_XOR);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, low_accum_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, high_accum_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_lane_local);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 64u64);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, bit_index_local);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SUB);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SHR_U);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_XOR);
-    current_stream = |simd_stream|::emit_local_set(out_bytes, current_stream, high_accum_local);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_END);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, bit_index_local);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 1u64);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_ADD);
-    current_stream = |simd_stream|::emit_local_tee(out_bytes, current_stream, bit_index_local);
-    current_stream = |simd_stream|::emit_i64_const(out_bytes, current_stream, 64u64);
-    current_stream = |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LT_U);
-    current_stream = |simd_stream|::emit_br_if(out_bytes, current_stream, 0u32);
-    |simd_stream|::emit_byte(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_END)
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 1u64);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, bit_index_local);
+    current_stream = |simd_stream|::emit_loop_empty(output_bytes, current_stream);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, right_lane_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, bit_index_local);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SHR_U);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 1u64);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_AND);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 0u64);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_NE);
+    current_stream = |simd_stream|::emit_if_empty(output_bytes, current_stream);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, low_accum_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, left_lane_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, bit_index_local);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SHL);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_XOR);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, low_accum_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, high_accum_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, left_lane_local);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 64u64);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, bit_index_local);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SUB);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_SHR_U);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_XOR);
+    current_stream = |simd_stream|::emit_local_set(output_bytes, current_stream, high_accum_local);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_END);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, bit_index_local);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 1u64);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_ADD);
+    current_stream = |simd_stream|::emit_local_tee(output_bytes, current_stream, bit_index_local);
+    current_stream = |simd_stream|::emit_i64_const(output_bytes, current_stream, 64u64);
+    current_stream = |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LT_U);
+    current_stream = |simd_stream|::emit_br_if(output_bytes, current_stream, 0u32);
+    |simd_stream|::emit_byte(output_bytes, current_stream, |simd_stream|::WASM_OPCODE_END)
 }
 
 /// Emits carryless polynomial multiply step over two `u64x2` operands
@@ -924,12 +924,28 @@ public machine emit_clmul_step_u64x2(
         allocated_local_types,
         scratch.next_local_index,
         scratch.allocated_local_count,
-        |am|::VALTYPE_I64
+        |atomics_and_memory64|::VALTYPE_I64
     );
-    let right_lane_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, left_lane_alloc, |am|::VALTYPE_I64);
-    let low_accum_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, right_lane_alloc, |am|::VALTYPE_I64);
-    let high_accum_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, low_accum_alloc, |am|::VALTYPE_I64);
-    let bit_index_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, high_accum_alloc, |am|::VALTYPE_I64);
+    let right_lane_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
+        allocated_local_types,
+        left_lane_alloc,
+        |atomics_and_memory64|::VALTYPE_I64
+    );
+    let low_accum_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
+        allocated_local_types,
+        right_lane_alloc,
+        |atomics_and_memory64|::VALTYPE_I64
+    );
+    let high_accum_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
+        allocated_local_types,
+        low_accum_alloc,
+        |atomics_and_memory64|::VALTYPE_I64
+    );
+    let bit_index_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
+        allocated_local_types,
+        high_accum_alloc,
+        |atomics_and_memory64|::VALTYPE_I64
+    );
     let outcome: |simd_stream|::SimdEmitResult = match bit_index_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
@@ -982,7 +998,7 @@ public machine emit_clmul_step_u64x2(
 }
 
 machine emit_shift_lanes_16x8_loop(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: |simd_stream|::SimdByteStream,
     is_signed: bool8,
     extract_value_subopcode: u32,
@@ -994,85 +1010,85 @@ machine emit_shift_lanes_16x8_loop(
     lane_output_local: u32,
     lane_index: u8
 ) -> |simd_stream|::SimdByteStream
-    requires stream.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
     requires lane_index <= 8u8
-    ensures result.cursor <= out_bytes.length
+    ensures result.cursor <= output_bytes.length
     terminates by 8u8 - lane_index
 {
     let outcome: |simd_stream|::SimdByteStream = match lane_index < 8u8 {
         false -> stream,
         _ -> {
             mutable next_stream: |simd_stream|::SimdByteStream = stream;
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, left_vector_local);
-            next_stream = |simd_stream|::emit_simd_lane_op(out_bytes, next_stream, extract_value_subopcode, lane_index);
-            next_stream = |simd_stream|::emit_local_set(out_bytes, next_stream, lane_value_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, left_vector_local);
+            next_stream = |simd_stream|::emit_simd_lane_op(output_bytes, next_stream, extract_value_subopcode, lane_index);
+            next_stream = |simd_stream|::emit_local_set(output_bytes, next_stream, lane_value_local);
 
             // Sign-extend low 8 bits of shift lane to i32.
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, right_vector_local);
-            next_stream = |simd_stream|::emit_simd_lane_op(out_bytes, next_stream, |simd|::SUBOP_I16X8_EXTRACT_LANE_U, lane_index);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 24u32);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SHL);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 24u32);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SHR_S);
-            next_stream = |simd_stream|::emit_local_tee(out_bytes, next_stream, shift_amount_local);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 0u32);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_GE_S);
-            next_stream = |simd_stream|::emit_if_empty(out_bytes, next_stream);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, right_vector_local);
+            next_stream = |simd_stream|::emit_simd_lane_op(output_bytes, next_stream, |simd|::SUBOP_I16X8_EXTRACT_LANE_U, lane_index);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 24u32);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SHL);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 24u32);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SHR_S);
+            next_stream = |simd_stream|::emit_local_tee(output_bytes, next_stream, shift_amount_local);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 0u32);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_GE_S);
+            next_stream = |simd_stream|::emit_if_empty(output_bytes, next_stream);
 
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, shift_amount_local);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 16u32);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_GE_S);
-            next_stream = |simd_stream|::emit_if_empty(out_bytes, next_stream);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 0u32);
-            next_stream = |simd_stream|::emit_local_set(out_bytes, next_stream, lane_output_local);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_ELSE);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, lane_value_local);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, shift_amount_local);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SHL);
-            next_stream = |simd_stream|::emit_local_set(out_bytes, next_stream, lane_output_local);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_END);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, shift_amount_local);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 16u32);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_GE_S);
+            next_stream = |simd_stream|::emit_if_empty(output_bytes, next_stream);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 0u32);
+            next_stream = |simd_stream|::emit_local_set(output_bytes, next_stream, lane_output_local);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_ELSE);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, lane_value_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, shift_amount_local);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SHL);
+            next_stream = |simd_stream|::emit_local_set(output_bytes, next_stream, lane_output_local);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_END);
 
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_ELSE);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 0u32);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, shift_amount_local);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SUB);
-            next_stream = |simd_stream|::emit_local_tee(out_bytes, next_stream, shift_amount_local);
-            next_stream = |simd_stream|::emit_i32_const(out_bytes, next_stream, 16u32);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_GE_S);
-            next_stream = |simd_stream|::emit_if_empty(out_bytes, next_stream);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_ELSE);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 0u32);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, shift_amount_local);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_SUB);
+            next_stream = |simd_stream|::emit_local_tee(output_bytes, next_stream, shift_amount_local);
+            next_stream = |simd_stream|::emit_i32_const(output_bytes, next_stream, 16u32);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_GE_S);
+            next_stream = |simd_stream|::emit_if_empty(output_bytes, next_stream);
             next_stream = match is_signed {
                 true -> {
                     mutable signed_clamp: |simd_stream|::SimdByteStream = next_stream;
-                    signed_clamp = |simd_stream|::emit_local_get(out_bytes, signed_clamp, lane_value_local);
-                    signed_clamp = |simd_stream|::emit_i32_const(out_bytes, signed_clamp, 15u32);
-                    signed_clamp = |simd_stream|::emit_byte(out_bytes, signed_clamp, |simd_stream|::WASM_OPCODE_I32_SHR_S);
-                    |simd_stream|::emit_local_set(out_bytes, signed_clamp, lane_output_local)
+                    signed_clamp = |simd_stream|::emit_local_get(output_bytes, signed_clamp, lane_value_local);
+                    signed_clamp = |simd_stream|::emit_i32_const(output_bytes, signed_clamp, 15u32);
+                    signed_clamp = |simd_stream|::emit_byte(output_bytes, signed_clamp, |simd_stream|::WASM_OPCODE_I32_SHR_S);
+                    |simd_stream|::emit_local_set(output_bytes, signed_clamp, lane_output_local)
                 },
                 _ -> {
                     mutable unsigned_clamp: |simd_stream|::SimdByteStream = next_stream;
-                    unsigned_clamp = |simd_stream|::emit_i32_const(out_bytes, unsigned_clamp, 0u32);
-                    |simd_stream|::emit_local_set(out_bytes, unsigned_clamp, lane_output_local)
+                    unsigned_clamp = |simd_stream|::emit_i32_const(output_bytes, unsigned_clamp, 0u32);
+                    |simd_stream|::emit_local_set(output_bytes, unsigned_clamp, lane_output_local)
                 }
             };
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_ELSE);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, lane_value_local);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, shift_amount_local);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_ELSE);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, lane_value_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, shift_amount_local);
             let right_shift_opcode: u8 = match is_signed {
                 true -> |simd_stream|::WASM_OPCODE_I32_SHR_S,
                 _ -> |simd_stream|::WASM_OPCODE_I32_SHR_U
             };
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, right_shift_opcode);
-            next_stream = |simd_stream|::emit_local_set(out_bytes, next_stream, lane_output_local);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_END);
-            next_stream = |simd_stream|::emit_byte(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_END);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, right_shift_opcode);
+            next_stream = |simd_stream|::emit_local_set(output_bytes, next_stream, lane_output_local);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_END);
+            next_stream = |simd_stream|::emit_byte(output_bytes, next_stream, |simd_stream|::WASM_OPCODE_END);
 
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, result_vector_local);
-            next_stream = |simd_stream|::emit_local_get(out_bytes, next_stream, lane_output_local);
-            next_stream = |simd_stream|::emit_simd_lane_op(out_bytes, next_stream, |simd|::SUBOP_I16X8_REPLACE_LANE, lane_index);
-            next_stream = |simd_stream|::emit_local_set(out_bytes, next_stream, result_vector_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, result_vector_local);
+            next_stream = |simd_stream|::emit_local_get(output_bytes, next_stream, lane_output_local);
+            next_stream = |simd_stream|::emit_simd_lane_op(output_bytes, next_stream, |simd|::SUBOP_I16X8_REPLACE_LANE, lane_index);
+            next_stream = |simd_stream|::emit_local_set(output_bytes, next_stream, result_vector_local);
 
             emit_shift_lanes_16x8_loop(
-                out_bytes,
+                output_bytes,
                 next_stream,
                 is_signed,
                 extract_value_subopcode,
@@ -1118,16 +1134,20 @@ public machine emit_shift_lanes_16x8_wasm(
         right_vec_alloc,
         |simd|::VALTYPE_V128
     );
-    let lane_value_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, result_vec_alloc, |am|::VALTYPE_I32);
+    let lane_value_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
+        allocated_local_types,
+        result_vec_alloc,
+        |atomics_and_memory64|::VALTYPE_I32
+    );
     let shift_amount_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
         allocated_local_types,
         lane_value_alloc,
-        |am|::VALTYPE_I32
+        |atomics_and_memory64|::VALTYPE_I32
     );
     let lane_output_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(
         allocated_local_types,
         shift_amount_alloc,
-        |am|::VALTYPE_I32
+        |atomics_and_memory64|::VALTYPE_I32
     );
     let outcome: |simd_stream|::SimdEmitResult = match lane_output_alloc.ok {
         false ->
@@ -1200,23 +1220,23 @@ machine rotate_shuffle_mask_for_shift(
 }
 
 machine emit_reduce_int_step_stream(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: |simd_stream|::SimdByteStream,
     vector_local: u32,
     combine_subopcode: u32,
     byte_shift: u8
 ) -> |simd_stream|::SimdByteStream
-    requires stream.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
     requires byte_shift <= 8u8
-    ensures result.cursor <= out_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, vector_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, vector_local);
-    current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, vector_local);
-    current_stream = |simd_stream|::emit_i8x16_shuffle(out_bytes, current_stream, rotate_shuffle_mask_for_shift(byte_shift));
-    current_stream = |simd_stream|::emit_simd_op(out_bytes, current_stream, combine_subopcode);
-    |simd_stream|::emit_local_set(out_bytes, current_stream, vector_local)
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, vector_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, vector_local);
+    current_stream = |simd_stream|::emit_local_get(output_bytes, current_stream, vector_local);
+    current_stream = |simd_stream|::emit_i8x16_shuffle(output_bytes, current_stream, rotate_shuffle_mask_for_shift(byte_shift));
+    current_stream = |simd_stream|::emit_simd_op(output_bytes, current_stream, combine_subopcode);
+    |simd_stream|::emit_local_set(output_bytes, current_stream, vector_local)
 }
 
 data ReduceIntPlan [copy] {

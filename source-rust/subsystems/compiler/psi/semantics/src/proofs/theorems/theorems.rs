@@ -380,9 +380,9 @@ fn returns_after_logical_calls(
                 && structural_arguments.is_empty()
                 && claim_transfers.is_empty()
                 && crash_continuations.is_empty()
-                && module
-                    .machine(*callee)
-                    .is_some_and(|m| m.attachment.is_none() && does_no_work(m))
+                && module.machine(*callee).is_some_and(|candidate_machine| {
+                    candidate_machine.attachment.is_none() && does_no_work(candidate_machine)
+                })
                 && named_contract(module, machine.id, *callee).is_ok();
         }
         crate::goal_free_scalar_leaf_semantics(operation, &types).is_ok_and(|row| row.is_some())
@@ -1135,14 +1135,14 @@ mod premise_tests {
     use super::*;
 
     fn contract(data_subjects: &[u64]) -> TheoremContract {
-        let n = ValueId::new(1).unwrap();
+        let parameter_id = ValueId::new(1).unwrap();
         let u8_type = ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
                 .unwrap(),
         );
         TheoremContract {
             parameters: vec![terminal_psi::ValueDeclaration {
-                id: n,
+                id: parameter_id,
                 scalar_type: u8_type,
                 qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
             }],
@@ -1156,11 +1156,11 @@ mod premise_tests {
             requires: vec![Proposition::Truth],
             ensures: vec![Proposition::Equal(
                 ScalarTerm::Value {
-                    id: n,
+                    id: parameter_id,
                     scalar_type: u8_type,
                 },
                 ScalarTerm::Value {
-                    id: n,
+                    id: parameter_id,
                     scalar_type: u8_type,
                 },
             )],

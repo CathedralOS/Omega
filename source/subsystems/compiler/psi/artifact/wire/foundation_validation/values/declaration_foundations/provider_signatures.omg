@@ -87,9 +87,14 @@ machine parameters(
                 let ok: bool8 = match structural {
                     true -> {
                         let first_value: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(left, required, index, true);
-                        let second_value: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(right, actual, index, true);
-                        first_value.status == |codec|::CODEC_OK && second_value.status == |codec|::CODEC_OK && first_value.storage == second_value.storage
-                            && first_value.position == second_value.position
+                        let decode_structural_parameter_result: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(
+                            right,
+                            actual,
+                            index,
+                            true
+                        );
+                        first_value.status == |codec|::CODEC_OK && decode_structural_parameter_result.status == |codec|::CODEC_OK && first_value.storage == decode_structural_parameter_result.storage
+                            && first_value.position == decode_structural_parameter_result.position
                     },
                     false -> {
                         let left_value: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(left, required);
@@ -127,13 +132,11 @@ machine result(
             second.offset = right + 1;
             match {
                 tag == |tags|::CALL_RESULT_SCALAR -> {
-                    let first_value: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable first, required);
+                    let scalar_type_read: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable first, required);
                     let quals: |wire|::ReadU64Result = |wire|::read_u64(@mutable first, required);
-                    let second_value: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable second, actual);
-                    first_value.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && second_value.status == |codec|::CODEC_OK && same_type(
-                        first_value.value,
-                        second_value.scalar_type
-                    ) && quals.value == second_value.qualifications
+                    let decode_value_declaration_result: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable second, actual);
+                    scalar_type_read.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && decode_value_declaration_result.status == |codec|::CODEC_OK
+                        && same_type(scalar_type_read.value, decode_value_declaration_result.scalar_type) && quals.value == decode_value_declaration_result.qualifications
                 },
                 tag == |tags|::CALL_RESULT_STRUCTURAL -> {
                     let place: |wire|::ReadU64Result = |wire|::read_id(@mutable second, actual);

@@ -9,15 +9,15 @@
 // - `review-and-state/`        — review rendering and publication journal subpackage
 
 use {wire}/record_views.omg as views;
-use planning_selection.omg as ps;
+use planning_selection.omg;
 use proposal_encode.omg as pe;
-use proposal_validation.omg as pv;
+use proposal_validation.omg;
 use {pm_transaction_planning_and_proposal}/command_lifecycle.omg as tx_life;
 use {pm_transaction_planning_and_proposal}/transaction_planning_and_proposal.omg as tx_plan;
 use {pm_restricted_build_grants}/restricted_build_grants.omg as tx_grants;
-use {package_manager_transaction_review_and_state}/change_decisions_render.omg as tx_cdr;
-use {package_manager_transaction_review_and_state}/source_review_render.omg as tx_srr;
-use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as tx_rev;
+use {package_manager_transaction_review_and_state}/change_decisions_render.omg;
+use {package_manager_transaction_review_and_state}/source_review_render.omg;
+use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg;
 
 public data TxBudgetSummary [copy] {
     status: u64;
@@ -46,12 +46,17 @@ public machine tx_budget_single_source_diff(
     count: u64,
     byte_limit: u64
 ) -> TxBudgetSummary {
-    let rows: [|tx_rev|::SourceDiffPatchRow; 1] = [|tx_rev|::SourceDiffPatchRow { patch_ok: patch_ok, patch_bytes: patch_bytes, fallback_bytes: fallback_bytes }];
-    let out: |tx_rev|::SourceDiffBudgetOutcome = |tx_rev|::budget_source_diff_document_in_slice(header_bytes, @rows[..], count, byte_limit);
+    let rows: [|transaction_review_and_state|::SourceDiffPatchRow; 1] = [|transaction_review_and_state|::SourceDiffPatchRow { patch_ok: patch_ok, patch_bytes: patch_bytes, fallback_bytes: fallback_bytes }];
+    let output_source_diff_budget_outcome: |transaction_review_and_state|::SourceDiffBudgetOutcome = |transaction_review_and_state|::budget_source_diff_document_in_slice(
+        header_bytes,
+        @rows[..],
+        count,
+        byte_limit
+    );
     TxBudgetSummary {
-        status: out.status,
-        document_bytes: out.document_bytes,
-        appended_patches: out.appended_patches
+        status: output_source_diff_budget_outcome.status,
+        document_bytes: output_source_diff_budget_outcome.document_bytes,
+        appended_patches: output_source_diff_budget_outcome.appended_patches
     }
 }
 
@@ -102,51 +107,53 @@ public machine tx_recover_restricted_build_decisions(
 }
 
 public machine tx_assemble_source_review(
-    rows: @[|tx_srr|::SourceReviewPackageRow],
+    rows: @[|source_review_render|::SourceReviewPackageRow],
     text_pool: @[u8],
     has_accepted_lock: bool8,
     output_path: @[u8],
     document_byte_limit: u64,
     document_out: @mutable [u8],
     report_out: @mutable [u8]
-) -> |tx_srr|::SourceReviewAssemblyOutcome {
-    |tx_srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
+) -> |source_review_render|::SourceReviewAssemblyOutcome {
+    |source_review_render|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
 }
 
 public machine tx_format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
-) -> |tx_cdr|::FormatPathOutcome
-    ensures result.written <= output.length {
-    |tx_cdr|::format_review_document_name(target_name, output)
+) -> |change_decisions_render|::FormatPathOutcome
+    ensures result.written <= output.length
+{
+    |change_decisions_render|::format_review_document_name(target_name, output)
 }
 
 public machine tx_format_state_document_path(
     project_root: @[u8],
     document_name: @[u8],
     output: @mutable [u8]
-) -> |tx_cdr|::FormatPathOutcome
-    ensures result.written <= output.length {
-    |tx_cdr|::format_state_document_path(project_root, document_name, output)
+) -> |change_decisions_render|::FormatPathOutcome
+    ensures result.written <= output.length
+{
+    |change_decisions_render|::format_state_document_path(project_root, document_name, output)
 }
 
 public machine tx_discard_review_report(
     had_pending_proposal: bool8
 ) -> @[u8] {
-    |tx_cdr|::discard_review_report_bytes(had_pending_proposal)
+    |change_decisions_render|::discard_review_report_bytes(had_pending_proposal)
 }
 
 public machine tx_assemble_change_decisions_report(
-    targets: @[|tx_cdr|::ChangeDecisionTargetRow],
-    audits: @[|tx_cdr|::AuditPackageEntry],
+    targets: @[|change_decisions_render|::ChangeDecisionTargetRow],
+    audits: @[|change_decisions_render|::AuditPackageEntry],
     text_pool: @[u8],
     resume: bool8,
     missing_baseline: bool8,
     byte_limit: u64,
     report_out: @mutable [u8],
     error_out: @mutable [u8]
-) -> |tx_cdr|::ChangeDecisionsReportOutcome {
-    |tx_cdr|::assemble_change_decisions_report(targets, audits, text_pool, resume, missing_baseline, byte_limit, report_out, error_out)
+) -> |change_decisions_render|::ChangeDecisionsReportOutcome {
+    |change_decisions_render|::assemble_change_decisions_report(targets, audits, text_pool, resume, missing_baseline, byte_limit, report_out, error_out)
 }
 
 public machine tx_admit_package_command(
@@ -160,11 +167,12 @@ public machine tx_resolve_command_targets(
     accepted: @[u64],
     has_host_target: bool8,
     host_target: u64,
-    sorted_req_scratch: @mutable [u64],
+    sorted_request_scratch: @mutable [u64],
     output: @mutable [u64]
 ) -> |tx_life|::TargetResolveOutcome
-    ensures result.count <= output.length {
-    |tx_life|::resolve_command_targets_into(requested, accepted, has_host_target, host_target, sorted_req_scratch, output)
+    ensures result.count <= output.length
+{
+    |tx_life|::resolve_command_targets_into(requested, accepted, has_host_target, host_target, sorted_request_scratch, output)
 }
 
 public machine tx_validate_completion_reviews(
@@ -180,35 +188,36 @@ public machine tx_format_published_footer(
     target_count: u64,
     output: @mutable [u8]
 ) -> |tx_life|::FooterWriteOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |tx_life|::format_published_footer(package_count, target_count, output)
 }
 
 public machine tx_select_packages(
-    root_pkg: u64,
-    edges: @[|ps|::DepEdgeRow],
-    packages: @[|ps|::PackageNodeRow],
+    root_package: u64,
+    edges: @[|planning_selection|::DepEdgeRow],
+    packages: @[|planning_selection|::PackageNodeRow],
     query_ids: @[u32],
     query_count: u64,
     aliased_scratch: @mutable [u64],
     selected_out: @mutable [u64]
-) -> |ps|::SelectionResult {
-    |ps|::select_packages(root_pkg, edges, packages, query_ids, query_count, aliased_scratch, selected_out)
+) -> |planning_selection|::SelectionResult {
+    |planning_selection|::select_packages(root_package, edges, packages, query_ids, query_count, aliased_scratch, selected_out)
 }
 
 public machine tx_validate_strictly_increasing_keys(
     keys: @[u64],
     count: u64
 ) -> bool8 {
-    |pv|::validate_strictly_increasing_keys(keys, count)
+    |proposal_validation|::validate_strictly_increasing_keys(keys, count)
 }
 
 public machine tx_validate_targets(
     targets: @[u64],
     count: u64,
     source_target: u64
-) -> |pv|::TargetValidationStatus {
-    |pv|::validate_targets(targets, count, source_target)
+) -> |proposal_validation|::TargetValidationStatus {
+    |proposal_validation|::validate_targets(targets, count, source_target)
 }
 
 public machine tx_match_resume_updates_indexed(
@@ -220,6 +229,15 @@ public machine tx_match_resume_updates_indexed(
     accepted_count: u64,
     matched_flags: @mutable [bool8],
     out_matched: @mutable [u64]
-) -> |pv|::ResumeMatchResult {
-    |pv|::match_resume_updates_indexed(has_refresh, requested_keys, requested_count, has_accepted, accepted_pkgs, accepted_count, matched_flags, out_matched)
+) -> |proposal_validation|::ResumeMatchResult {
+    |proposal_validation|::match_resume_updates_indexed(
+        has_refresh,
+        requested_keys,
+        requested_count,
+        has_accepted,
+        accepted_pkgs,
+        accepted_count,
+        matched_flags,
+        out_matched
+    )
 }

@@ -59,18 +59,18 @@ public data X86MemAluFoldSummary [copy] {
 }
 
 machine count_uses_of_register(
-    inst: X86MemAluInst,
+    instruction: X86MemAluInst,
     register_id: u32
 ) -> u8 {
-    let use_0: u8 = match inst.operand_count >= 1u8 && !inst.defines_operand_0 && inst.operand_0 == register_id {
+    let use_0: u8 = match instruction.operand_count >= 1u8 && !instruction.defines_operand_0 && instruction.operand_0 == register_id {
         true -> 1u8,
         false -> 0u8
     };
-    let use_1: u8 = match inst.operand_count >= 2u8 && !inst.defines_operand_1 && inst.operand_1 == register_id {
+    let use_1: u8 = match instruction.operand_count >= 2u8 && !instruction.defines_operand_1 && instruction.operand_1 == register_id {
         true -> 1u8,
         false -> 0u8
     };
-    let use_2: u8 = match inst.operand_count >= 3u8 && !inst.defines_operand_2 && inst.operand_2 == register_id {
+    let use_2: u8 = match instruction.operand_count >= 3u8 && !instruction.defines_operand_2 && instruction.operand_2 == register_id {
         true -> 1u8,
         false -> 0u8
     };
@@ -78,11 +78,12 @@ machine count_uses_of_register(
 }
 
 machine instruction_defines_register(
-    inst: X86MemAluInst,
+    instruction: X86MemAluInst,
     register_id: u32
 ) -> bool8 {
-    (inst.operand_count >= 1u8 && inst.defines_operand_0 && inst.operand_0 == register_id) || (inst.operand_count >= 2u8 && inst.defines_operand_1
-        && inst.operand_1 == register_id) || (inst.operand_count >= 3u8 && inst.defines_operand_2 && inst.operand_2 == register_id)
+    (instruction.operand_count >= 1u8 && instruction.defines_operand_0 && instruction.operand_0 == register_id) || (instruction.operand_count >= 2u8
+        && instruction.defines_operand_1 && instruction.operand_1 == register_id) || (instruction.operand_count >= 3u8 && instruction.defines_operand_2
+        && instruction.operand_2 == register_id)
 }
 
 machine find_sole_safe_consumer(
@@ -240,16 +241,16 @@ machine fold_x86_memory_alu_step(
     instructions: @mutable [X86MemAluInst],
     removed: @mutable [bool8],
     use_counts: @[u8],
-    multi_def: @[bool8],
-    spill_ref_vregs: @[u32],
+    multi_definition: @[bool8],
+    spill_reference_virtual_registers: @[u32],
     capabilities: X86MemAluCapabilities,
     terminator_kind: u8,
     terminator_reads_flags: bool8,
     flags_dead_into_successors: bool8,
     load_index: u64,
-    cmp_mem_acc: u32,
-    cmp_mem_imm_acc: u32,
-    add_mem_acc: u32
+    cmp_memory_acc: u32,
+    cmp_memory_immediate_acc: u32,
+    add_memory_acc: u32
 ) -> X86MemAluFoldSummary
     requires load_index <= instructions.length && instructions.length <= removed.length
     terminates by instructions.length - load_index
@@ -258,10 +259,10 @@ machine fold_x86_memory_alu_step(
         false ->
             X86MemAluFoldSummary {
                 ok: true,
-                folded_count: saturating_add_u32(saturating_add_u32(cmp_mem_acc, cmp_mem_imm_acc), add_mem_acc),
-                cmp_mem_folds: cmp_mem_acc,
-                cmp_mem_imm_folds: cmp_mem_imm_acc,
-                add_mem_folds: add_mem_acc
+                folded_count: saturating_add_u32(saturating_add_u32(cmp_memory_acc, cmp_memory_immediate_acc), add_memory_acc),
+                cmp_mem_folds: cmp_memory_acc,
+                cmp_mem_imm_folds: cmp_memory_immediate_acc,
+                add_mem_folds: add_memory_acc
             },
         true -> {
             let already_removed: bool8 = removed[load_index];
@@ -278,26 +279,26 @@ machine fold_x86_memory_alu_step(
             let loaded: u32 = load.operand_1;
             let base_u64: u64 = base as u64;
             let loaded_u64: u64 = loaded as u64;
-            let base_multi: bool8 = match base_u64 < multi_def.length {
-                true -> multi_def[base_u64],
+            let base_multi: bool8 = match base_u64 < multi_definition.length {
+                true -> multi_definition[base_u64],
                 false -> true
             };
-            let loaded_multi: bool8 = match loaded_u64 < multi_def.length {
-                true -> multi_def[loaded_u64],
+            let loaded_multi: bool8 = match loaded_u64 < multi_definition.length {
+                true -> multi_definition[loaded_u64],
                 false -> true
             };
             let loaded_uses: u8 = match loaded_u64 < use_counts.length {
                 true -> use_counts[loaded_u64],
                 false -> 0u8
             };
-            let loaded_spill_ref: bool8 = slice_contains_u32(spill_ref_vregs, loaded, 0u64);
+            let loaded_spill_reference: bool8 = slice_contains_u32(spill_reference_virtual_registers, loaded, 0u64);
             let load_eligible: bool8 = !already_removed && load_width != 0u8 && load.operand_count == 2u8 && !load.defines_operand_0 && load.defines_operand_1
                 && !load.has_fixed_or_tied && !load.is_protected_foreign && load.byte_offset <= I32_MAX_U32 && base != loaded && !base_multi && !loaded_multi
-                && loaded_uses == 1u8 && !loaded_spill_ref;
+                && loaded_uses == 1u8 && !loaded_spill_reference;
 
-            mutable next_cmp: u32 = cmp_mem_acc;
-            mutable next_cmp_imm: u32 = cmp_mem_imm_acc;
-            mutable next_add: u32 = add_mem_acc;
+            mutable next_cmp: u32 = cmp_memory_acc;
+            mutable next_cmp_immediate: u32 = cmp_memory_immediate_acc;
+            mutable next_add: u32 = add_memory_acc;
 
             match load_eligible {
                 true -> {
@@ -312,13 +313,13 @@ machine fold_x86_memory_alu_step(
                                     let right_is_loaded: bool8 = consumer.operand_1 == loaded && consumer.operand_0 != loaded;
                                     match left_is_loaded || right_is_loaded {
                                         true -> {
-                                            let reg_operand: u32 = match left_is_loaded {
+                                            let register_operand: u32 = match left_is_loaded {
                                                 true -> consumer.operand_1,
                                                 false -> consumer.operand_0
                                             };
                                             instructions[use_index] = X86MemAluInst {
                                                 kind: INST_COMPARE_MEM_I64,
-                                                operand_0: reg_operand,
+                                                operand_0: register_operand,
                                                 operand_1: base,
                                                 operand_2: 0u32,
                                                 operand_count: 2u8,
@@ -346,7 +347,7 @@ machine fold_x86_memory_alu_step(
                                     match consumer.kind == INST_COMPARE_I64_IMM && capabilities.has_cmp_mem_i64_imm && consumer.operand_count == 1u8
                                             && !consumer.defines_operand_0 && consumer.operand_0 == loaded {
                                         true -> {
-                                            let can_fold_imm: bool8 = match load_width == 8u8 {
+                                            let can_fold_immediate: bool8 = match load_width == 8u8 {
                                                 true -> consumer.immediate_fits_i32,
                                                 false ->
                                                     consumer.immediate_fits_u8 && flags_only_unsigned_or_eq_after(
@@ -357,7 +358,7 @@ machine fold_x86_memory_alu_step(
                                                         use_index + 1u64
                                                     )
                                             };
-                                            match can_fold_imm {
+                                            match can_fold_immediate {
                                                 true -> {
                                                     instructions[use_index] = X86MemAluInst {
                                                         kind: INST_COMPARE_MEM_I64_IMM,
@@ -380,7 +381,7 @@ machine fold_x86_memory_alu_step(
                                                         defines_operand_2: false
                                                     };
                                                     removed[load_index] = true;
-                                                    next_cmp_imm = saturating_add_u32(next_cmp_imm, 1u32);
+                                                    next_cmp_immediate = saturating_add_u32(next_cmp_immediate, 1u32);
                                                 },
                                                 false -> {}
                                             };
@@ -400,13 +401,13 @@ machine fold_x86_memory_alu_step(
                                                     let right_is_loaded: bool8 = consumer.operand_1 == loaded && consumer.operand_0 != loaded;
                                                     match flags_dead && (left_is_loaded || right_is_loaded) {
                                                         true -> {
-                                                            let reg_operand: u32 = match left_is_loaded {
+                                                            let register_operand: u32 = match left_is_loaded {
                                                                 true -> consumer.operand_1,
                                                                 false -> consumer.operand_0
                                                             };
                                                             instructions[use_index] = X86MemAluInst {
                                                                 kind: INST_ADD_MEM_I64,
-                                                                operand_0: reg_operand,
+                                                                operand_0: register_operand,
                                                                 operand_1: base,
                                                                 operand_2: consumer.operand_2,
                                                                 operand_count: 3u8,
@@ -447,15 +448,15 @@ machine fold_x86_memory_alu_step(
                 instructions,
                 removed,
                 use_counts,
-                multi_def,
-                spill_ref_vregs,
+                multi_definition,
+                spill_reference_virtual_registers,
                 capabilities,
                 terminator_kind,
                 terminator_reads_flags,
                 flags_dead_into_successors,
                 load_index + 1u64,
                 next_cmp,
-                next_cmp_imm,
+                next_cmp_immediate,
                 next_add
             )
         }

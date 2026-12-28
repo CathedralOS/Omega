@@ -2,7 +2,7 @@
 // unresolved foreign import / image-address coordinates.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/layout/text_section.rs` 1:1.
 
-use layout/layout.omg as lay;
+use layout/layout.omg;
 
 public const TEXT_POLICY_DENSE_NO_PADDING_V1: u8 = 0u8;
 
@@ -32,7 +32,7 @@ public data PlacedBlockSpan [copy] {
     function_offset: u64;
     section_offset: u64;
     byte_count: u64;
-    instructions: |lay|::SliceRange;
+    instructions: |layout|::SliceRange;
 }
 
 public data PlacedFunctionFragment [copy] {
@@ -42,7 +42,7 @@ public data PlacedFunctionFragment [copy] {
 
     section_offset: u64;
     byte_count: u64;
-    blocks: |lay|::SliceRange;
+    blocks: |layout|::SliceRange;
 }
 
 public data PlacedInternalMachineCallResolution [copy] {
@@ -70,7 +70,7 @@ public data PlacedNormalizedForeignCallResolution [copy] {
     call_byte_count: u64;
     field_section_offset: u64;
     addend: i64;
-    callback_materializations: |lay|::SliceRange;
+    callback_materializations: |layout|::SliceRange;
     block: u32;
     instruction: u32;
     ordinal: u32;
@@ -84,7 +84,7 @@ public data RelocationFreeTextSectionHeader [copy] {
     semantic_entry_offset: u64;
     section_alignment: u64;
     byte_count: u64;
-    functions: |lay|::SliceRange;
+    functions: |layout|::SliceRange;
     target_id: u32;
     policy: u8;
     relocation_requirements: u8;
@@ -95,8 +95,8 @@ public data RelocationFreeTextSectionHeader [copy] {
 public machine text_section_function(
     functions: @[PlacedFunctionFragment],
     machine: u64
-) -> |lay|::OptIndex {
-    let outcome: |lay|::OptIndex = match
+) -> |layout|::OptIndex {
+    let outcome: |layout|::OptIndex = match
 
     machine > 0u64 &&(
         machine -1u64
@@ -109,7 +109,7 @@ public machine text_section_function(
             machine -1u64;
 
             match functions[entry_index].machine == machine {
-                true -> |lay|::OptIndex { found: true, index: entry_index },
+                true -> |layout|::OptIndex { found: true, index: entry_index },
                 _ -> walk(functions, machine, 0u64)
             }
         }, _ -> walk(functions, machine, 0u64)
@@ -122,17 +122,17 @@ public machine text_section_function(
         functions: @[PlacedFunctionFragment],
         machine: u64,
         entry_index: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires entry_index <= functions.length
         terminates by functions.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < functions.length {
+        let outcome: |layout|::OptIndex = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
-                    true -> |lay|::OptIndex { found: true, index: entry_index },
+                    true -> |layout|::OptIndex { found: true, index: entry_index },
                     _ -> walk(functions, machine, entry_index + 1u64)
                 },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            _ -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }
@@ -145,11 +145,11 @@ public machine placed_fragment_instruction_span(
     blocks: @[PlacedBlockSpan],
     spans: @[PlacedInstructionSpan],
     instruction_id: u32
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     let b_start: u64 = fragment.blocks.start;
     let b_end: u64 = fragment.blocks.end;
-    let outcome: |lay|::OptIndex = match b_start <= b_end && b_end <= blocks.length {
-        false -> |lay|::OptIndex { found: false, index: 0u64 },
+    let outcome: |layout|::OptIndex = match b_start <= b_end && b_end <= blocks.length {
+        false -> |layout|::OptIndex { found: false, index: 0u64 },
         true -> {
             let fb: @[PlacedBlockSpan] = @blocks[b_start..b_end];
             match fb.length == 1u64 {
@@ -161,7 +161,7 @@ public machine placed_fragment_instruction_span(
                         true -> {
                             let block_spans: @[PlacedInstructionSpan] = @spans[s_start..s_end];
                             match probe < block_spans.length && block_spans[probe].instruction == instruction_id {
-                                true -> |lay|::OptIndex { found: true, index: s_start + probe },
+                                true -> |layout|::OptIndex { found: true, index: s_start + probe },
                                 _ -> scan_blocks(fb, spans, instruction_id, 0u64)
                             }
                         },
@@ -179,17 +179,17 @@ public machine placed_fragment_instruction_span(
         spans: @[PlacedInstructionSpan],
         instruction_id: u32,
         bi: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires bi <= fb.length
         terminates by fb.length - bi
     {
-        let outcome: |lay|::OptIndex = match bi < fb.length {
+        let outcome: |layout|::OptIndex = match bi < fb.length {
             true -> {
                 let s_start: u64 = fb[bi].instructions.start;
                 let s_end: u64 = fb[bi].instructions.end;
                 match s_start <= s_end && s_end <= spans.length {
                     true -> {
-                        let hit: |lay|::OptIndex = scan_spans(spans, s_start, s_end, instruction_id);
+                        let hit: |layout|::OptIndex = scan_spans(spans, s_start, s_end, instruction_id);
                         match hit.found {
                             true -> hit,
                             _ -> scan_blocks(fb, spans, instruction_id, bi + 1u64)
@@ -198,7 +198,7 @@ public machine placed_fragment_instruction_span(
                     _ -> scan_blocks(fb, spans, instruction_id, bi + 1u64)
                 }
             },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            _ -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }
@@ -208,18 +208,18 @@ public machine placed_fragment_instruction_span(
         current: u64,
         end: u64,
         instruction_id: u32
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires current <= end
         requires end <= spans.length
         terminates by end - current
     {
-        let outcome: |lay|::OptIndex = match current < end {
+        let outcome: |layout|::OptIndex = match current < end {
             true ->
                 match spans[current].instruction == instruction_id {
-                    true -> |lay|::OptIndex { found: true, index: current },
+                    true -> |layout|::OptIndex { found: true, index: current },
                     _ -> scan_spans(spans, current + 1u64, end, instruction_id)
                 },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            _ -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }

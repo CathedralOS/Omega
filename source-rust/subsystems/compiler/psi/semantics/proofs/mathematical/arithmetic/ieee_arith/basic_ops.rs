@@ -435,11 +435,11 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
             let prec = (decl_level bin.pos_rec, 0);
             (arrow (decl bin.bin_pos), (decl bin.bin_pos))
             := {
-                let c23 = (expr count_lit(builder, count_z, count_s, 23));
-                let c29 = (expr count_lit(builder, count_z, count_s, 29));
-                let c7 = (expr count_lit(builder, count_z, count_s, 7));
-                let p7 = (expr pos_lit(builder, bin, 7));
-                let p8 = (expr pos_lit(builder, bin, 8));
+                let bit_count_23 = (expr count_lit(builder, count_z, count_s, 23));
+                let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+                let bit_count_7 = (expr count_lit(builder, count_z, count_s, 7));
+                let positive_7 = (expr pos_lit(builder, bin, 7));
+                let positive_8 = (expr pos_lit(builder, bin, 8));
                 (lam [mag: pos_type] {
                     let br_small = (lam [q: pos_type] {
                         let br = (lam [tail: bl, lm1: ct] (call widen_sub_dispatch, (var lm1), (var tail)));
@@ -447,28 +447,28 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
                     });
                     let br_full = (lam [exp32: pos_type, frac23: bl] {
                         let e_small = (lam [e7: pos_type]
-                            (call prepend_zeros, c29,
-                                (call prepend_bits, (var frac23), (call prepend_bits, (call pad_to_bits, c7, (var e7)), p7))));
+                            (call prepend_zeros, bit_count_29,
+                                (call prepend_bits, (var frac23), (call prepend_bits, (call pad_to_bits, bit_count_7, (var e7)), positive_7))));
                         let e_full = (lam [hi_e: pos_type, low7: bl] {
                             let h1 = {
-                                let junk = (call prepend_zeros, c29,
+                                let junk = (call prepend_zeros, bit_count_29,
                                     (call prepend_bits, (var frac23),
                                         (call prepend_bits, (var low7), (expr shl4(builder, kernel_term!(builder, (decl bin.pos_one)))))));
                                 (case_two (lam [_: (two)] pos_type),
-                                    (call prepend_zeros, c29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), p8))),
+                                    (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), (call prepend_bits, (var low7), positive_8))),
                                     junk, (call bitlist_all_one, (var low7)))
                             };
                             let h_gt1 = (expr |builder: &Builder<'_>, ctor: u32| kernel_term!(builder, (lam [r: pos_type, _ih: pos_type] {
         let hi_val = (call ctor, (var r));
         let exp64 = (call prepend_bits, (var low7), (expr shl4(builder, hi_val)));
-        (call prepend_zeros, c29, (call prepend_bits, (var frac23), exp64))
+        (call prepend_zeros, bit_count_29, (call prepend_bits, (var frac23), exp64))
     })));
                             (apply prec, (lam [_: pos_type] pos_type), h1, (expr h_gt1(builder, bin.pos_x0)),
                                 (expr h_gt1(builder, bin.pos_x1)), (var hi_e))
                         });
-                        (apply srec, (lam [_: sb] pos_type), e_small, e_full, (call split_bits, c7, (var exp32)))
+                        (apply srec, (lam [_: sb] pos_type), e_small, e_full, (call split_bits, bit_count_7, (var exp32)))
                     });
-                    (apply srec, (lam [_: sb] pos_type), br_small, br_full, (call split_bits, c23, (var mag)))
+                    (apply srec, (lam [_: sb] pos_type), br_small, br_full, (call split_bits, bit_count_23, (var mag)))
                 })
             }
         }?;
@@ -498,7 +498,7 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
         let slrec = (decl_level sl_rec, 0);
         (arrow (decl bin.bin_pos), (decl bit_list), (decl narrow_ty))
         := {
-            let c29 = (expr count_lit(builder, count_z, count_s, 29));
+            let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
             let inf32_mag = (expr pos_lit(builder, bin, 0x7f80_0000));
             (lam [exp32: pos_type, frac64: bl] {
                 let br = (lam [rem29: bl, hi23: bl] {
@@ -521,7 +521,7 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
                     });
                     (apply (decl_level ri_rec, 0), (lam [_: (decl rem_info_ty)] nr), rbr, (call bitlist_rem_info, (var rem29)))
                 });
-                (apply slrec, (lam [_: sl] nr), br, (call split_bitlist, c29, (var frac64)))
+                (apply slrec, (lam [_: sl] nr), br, (call split_bitlist, bit_count_29, (var frac64)))
             })
         }
     }?;
@@ -654,32 +654,32 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
         let brec = (decl_level bin.bin_int_rec, 0);
         (arrow (decl bin.bin_pos), (decl bit_list), (decl split_bits_ty), (decl narrow_ty))
         := {
-            let c29 = (expr count_lit(builder, count_z, count_s, 29));
-            let c30 = (expr count_lit(builder, count_z, count_s, 30));
-            let c4 = (expr count_lit(builder, count_z, count_s, 4));
-            let p6 = (expr pos_lit(builder, bin, 6));
-            let p7 = (expr pos_lit(builder, bin, 7));
-            let p8 = (expr pos_lit(builder, bin, 8));
+            let bit_count_29 = (expr count_lit(builder, count_z, count_s, 29));
+            let bit_count_30 = (expr count_lit(builder, count_z, count_s, 30));
+            let bit_count_4 = (expr count_lit(builder, count_z, count_s, 4));
+            let positive_6 = (expr pos_lit(builder, bin, 6));
+            let positive_7 = (expr pos_lit(builder, bin, 7));
+            let positive_8 = (expr pos_lit(builder, bin, 8));
             (lam [exp64: pos_type, frac64: bl, s7: sb] {
                 let e7_full = (lam [hi64: pos_type, low7: bl] {
                     let h4_small = (lam [hi4: pos_type] {
                         let cm = (lam [_: two] nr);
-                        let br7 = (apply brec, (lam [_: bi] nr), (call narrow_sub, c30, (var frac64)),
+                        let br7 = (apply brec, (lam [_: bi] nr), (call narrow_sub, bit_count_30, (var frac64)),
                             (lam [e32: pos_type] (call narrow_norm, (var e32), (var frac64))),
                             (lam [_: pos_type] (decl narrow_zero)), (call bitlist_to_bin, (var low7)));
                         let br8 = (case_two cm, (call narrow_norm, (call prepend_bits, (var low7), (decl bin.pos_one)), (var frac64)),
                             (decl narrow_inf), (call bitlist_all_one, (var low7)));
-                        let c8 = (case_two cm, (case_two cm, (decl narrow_inf), (decl narrow_zero), (call bin.pos_lt, (var hi4), p6)), br8,
-                            (call bin.pos_eq, (var hi4), p8));
-                        (case_two cm, (case_two cm, c8, br7, (call bin.pos_eq, (var hi4), p7)),
-                            (call narrow_sub_6, (var low7), (var frac64)), (call bin.pos_eq, (var hi4), p6))
+                        let compare_with_eight = (case_two cm, (case_two cm, (decl narrow_inf), (decl narrow_zero), (call bin.pos_lt, (var hi4), positive_6)), br8,
+                            (call bin.pos_eq, (var hi4), positive_8));
+                        (case_two cm, (case_two cm, compare_with_eight, br7, (call bin.pos_eq, (var hi4), positive_7)),
+                            (call narrow_sub_6, (var low7), (var frac64)), (call bin.pos_eq, (var hi4), positive_6))
                     });
                     let h4_full = (lam [top: pos_type, _lo4: bl] {
                         let br = (lam [_rem29: bl, hi23: bl]
                             (call narrow_fin, (call prepend_bits, (var hi23), (call prepend_bits, (var low7), (var top)))));
-                        (apply slrec, (lam [_: sl] nr), br, (call split_bitlist, c29, (var frac64)))
+                        (apply slrec, (lam [_: sl] nr), br, (call split_bitlist, bit_count_29, (var frac64)))
                     });
-                    (apply srec, (lam [_: sb] nr), h4_small, h4_full, (call split_bits, c4, (var hi64)))
+                    (apply srec, (lam [_: sb] nr), h4_small, h4_full, (call split_bits, bit_count_4, (var hi64)))
                 });
                 (apply srec, (lam [_: sb] nr), (lam [_q: pos_type] (decl narrow_zero)), e7_full, (var s7))
             })
@@ -694,10 +694,10 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
         let srec = (decl_level split_bits_rec, 0);
         (arrow (decl split_bits_ty), (decl narrow_ty))
         := {
-            let c7 = (expr count_lit(builder, count_z, count_s, 7));
+            let bit_count_7 = (expr count_lit(builder, count_z, count_s, 7));
             (lam [s52: sb] {
                 let br_full = (lam [exp64: pos_type, frac64: bl]
-                    (call narrow_after_7, (var exp64), (var frac64), (call split_bits, c7, (var exp64))));
+                    (call narrow_after_7, (var exp64), (var frac64), (call split_bits, bit_count_7, (var exp64))));
                 (apply srec, (lam [_: sb] nr), (lam [_q: pos_type] (decl narrow_zero)), br_full, (var s52))
             })
         }
@@ -706,8 +706,8 @@ pub(in crate::arithmetic) fn emit_ieee_basic_ops(
     let narrow_mag = define_term! { arena, declarations, |builder|
         (arrow (decl bin.bin_pos), (decl narrow_ty))
         := {
-            let c52 = (expr count_lit(builder, count_z, count_s, 52));
-            (lam [mag: (decl bin.bin_pos)] (call narrow_after_52, (call split_bits, c52, (var mag))))
+            let bit_count_52 = (expr count_lit(builder, count_z, count_s, 52));
+            (lam [mag: (decl bin.bin_pos)] (call narrow_after_52, (call split_bits, bit_count_52, (var mag))))
         }
     }?;
 

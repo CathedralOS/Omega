@@ -122,11 +122,11 @@ mod tests {
             .validate_physical_authority_closure(&device_tx)
             .unwrap_err();
         assert!(
-            err.iter().any(|d| d.refusal_kind
+            err.iter().any(|diagnostic| diagnostic.refusal_kind
                 == Some(diagnostics::RefusalKind::Native(
                     diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
                 ))
-                && d.message.contains(
+                && diagnostic.message.contains(
                     "exercises excluded physical authority class OffMachineNetworkTransmit"
                 )),
             "{err:?}"
@@ -135,11 +135,12 @@ mod tests {
             .validate_physical_authority_closure(&device_tx)
             .unwrap_err();
         assert!(
-            err.iter().any(|d| d.refusal_kind
+            err.iter().any(|diagnostic| diagnostic.refusal_kind
                 == Some(diagnostics::RefusalKind::Native(
                     diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
                 ))
-                && d.message
+                && diagnostic
+                    .message
                     .contains("exercises excluded physical authority class PortIo")),
             "{err:?}"
         );
@@ -168,7 +169,7 @@ mod tests {
             .validate_physical_authority_closure(&unclassified)
             .unwrap_err();
         assert!(
-            err.iter().any(|d| d
+            err.iter().any(|diagnostic| diagnostic
                 .message
                 .contains("has no physical authority classification")),
             "{err:?}"

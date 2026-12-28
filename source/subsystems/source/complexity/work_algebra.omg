@@ -226,13 +226,13 @@ public machine bound_display_bytes(
             match right.offset == 0u64 {
                 true -> right.term_bytes,
                 false -> {
-                    let add1: CheckedU64 = checked_add_u64(right.term_bytes, 3u64);
-                    let add2: CheckedU64 = match add1.ok {
-                        true -> checked_add_u64(add1.value, decimal_digits(right.offset)),
+                    let checked_u64: CheckedU64 = checked_add_u64(right.term_bytes, 3u64);
+                    let checked_u64_step_2: CheckedU64 = match checked_u64.ok {
+                        true -> checked_add_u64(checked_u64.value, decimal_digits(right.offset)),
                         _ -> CheckedU64 { ok: false, value: 0u64 }
                     };
-                    match add2.ok {
-                        true -> add2.value,
+                    match checked_u64_step_2.ok {
+                        true -> checked_u64_step_2.value,
                         _ -> MAX_EXPRESSION_BYTES + 1u64
                     }
                 }
@@ -322,12 +322,12 @@ public machine bound_plus(
                         _ -> {
                             // Mirrors `format!("({} + {})", a.term, b.term)`: 5 framing bytes.
                             let s1: CheckedU64 = checked_add_u64(left.term_bytes, right.term_bytes);
-                            let s2: CheckedU64 = match s1.ok {
+                            let checked_u64: CheckedU64 = match s1.ok {
                                 true -> checked_add_u64(s1.value, 5u64),
                                 _ -> CheckedU64 { ok: false, value: 0u64 }
                             };
-                            match s2.ok {
-                                true -> s2.value,
+                            match checked_u64.ok {
+                                true -> checked_u64.value,
                                 _ -> MAX_EXPRESSION_BYTES + 1u64
                             }
                         }
@@ -398,21 +398,21 @@ public machine bound_times(
                 },
                 false -> {
                     // Mirrors `format!("{} × {}", ...)`: ` × ` is 4 UTF-8 bytes (space + 0xC3 0x97 + space).
-                    let lhs_bytes: u64 = match right.term_bytes == 0u64 {
+                    let left_hand_side_bytes: u64 = match right.term_bytes == 0u64 {
                         true -> decimal_digits(right.offset),
                         _ -> bound_factor_bytes(left)
                     };
-                    let rhs_bytes: u64 = match right.term_bytes == 0u64 {
+                    let right_hand_side_bytes: u64 = match right.term_bytes == 0u64 {
                         true -> bound_factor_bytes(left),
                         _ -> bound_factor_bytes(right)
                     };
-                    let s1: CheckedU64 = checked_add_u64(lhs_bytes, rhs_bytes);
-                    let s2: CheckedU64 = match s1.ok {
-                        true -> checked_add_u64(s1.value, 4u64),
+                    let checked_u64: CheckedU64 = checked_add_u64(left_hand_side_bytes, right_hand_side_bytes);
+                    let checked_u64_step_2: CheckedU64 = match checked_u64.ok {
+                        true -> checked_add_u64(checked_u64.value, 4u64),
                         _ -> CheckedU64 { ok: false, value: 0u64 }
                     };
-                    let term_bytes: u64 = match s2.ok {
-                        true -> s2.value,
+                    let term_bytes: u64 = match checked_u64_step_2.ok {
+                        true -> checked_u64_step_2.value,
                         _ -> MAX_EXPRESSION_BYTES + 1u64
                     };
                     match term_bytes > MAX_EXPRESSION_BYTES {
@@ -476,27 +476,27 @@ public machine bound_alternative(
                         },
                         false -> {
                             // Mirrors `format!("max({left}, {right})")`: 7 framing bytes.
-                            let s1: CheckedU64 = checked_add_u64(bound_display_bytes(left.bound), bound_display_bytes(right.bound));
-                            let s2: CheckedU64 = match s1.ok {
-                                true -> checked_add_u64(s1.value, 7u64),
+                            let checked_u64: CheckedU64 = checked_add_u64(bound_display_bytes(left.bound), bound_display_bytes(right.bound));
+                            let checked_u64_step_2: CheckedU64 = match checked_u64.ok {
+                                true -> checked_add_u64(checked_u64.value, 7u64),
                                 _ -> CheckedU64 { ok: false, value: 0u64 }
                             };
-                            let term_bytes: u64 = match s2.ok {
-                                true -> s2.value,
+                            let term_bytes: u64 = match checked_u64_step_2.ok {
+                                true -> checked_u64_step_2.value,
                                 _ -> MAX_EXPRESSION_BYTES + 1u64
                             };
                             match term_bytes > MAX_EXPRESSION_BYTES {
                                 true -> OptBoundOutcome { status: STATUS_LIMIT, value: opt_none() },
                                 false -> {
                                     let has_max: bool8 = left.bound.has_maximum && right.bound.has_maximum;
-                                    let max_val: u64 = match left.bound.maximum >= right.bound.maximum {
+                                    let maximum_value: u64 = match left.bound.maximum >= right.bound.maximum {
                                         true -> left.bound.maximum,
                                         _ -> right.bound.maximum
                                     };
                                     let tag: u64 = mix_tag(4u64, left.bound.term_tag ^ left.bound.offset, right.bound.term_tag ^ right.bound.offset);
                                     OptBoundOutcome {
                                         status: STATUS_OK,
-                                        value: opt_some(bound_input(term_bytes, tag, has_max, max_val))
+                                        value: opt_some(bound_input(term_bytes, tag, has_max, maximum_value))
                                     }
                                 }
                             }

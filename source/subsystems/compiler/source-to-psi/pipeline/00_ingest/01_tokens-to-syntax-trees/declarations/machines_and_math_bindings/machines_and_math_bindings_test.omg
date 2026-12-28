@@ -2,12 +2,12 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg as punct;
 use {source_parser_token_input}/token_input.omg as input;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use clauses/clauses.omg;
 use clauses/effects.omg;
 use clauses/facts.omg;
@@ -146,8 +146,8 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
     assert_true(|bindings|::validate_machine_declaration_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
     assert_true(|bindings|::validate_mathematical_let_header(false, false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
 
-    let sp: |spans|::PageHandleSpan = |bindings|::machines_math_facts_row_span(2u32, 5u32, 1u32);
-    assert_true(sp.count == 3u32);
+    let page_handle_span: |spans|::PageHandleSpan = |bindings|::machines_math_facts_row_span(2u32, 5u32, 1u32);
+    assert_true(page_handle_span.count == 3u32);
 
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -156,9 +156,9 @@ public machine test_wired_all_machines_and_math_bindings_entrypoints()
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
             stream.finished = true;
-            let empty_src: [u8; 0] = [];
+            let empty_source: [u8; 0] = [];
             let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-            assert_true(!|bindings|::machines_math_facts_assembly_clause(@empty_src[..], @stream, cursor));
+            assert_true(!|bindings|::machines_math_facts_assembly_clause(@empty_source[..], @stream, cursor));
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -202,7 +202,7 @@ machine parse_outcome_group_probe(
             push_probe_tokens(@mutable stream, kinds, starts, 0u64);
             |tokens|::stream_finish(@mutable stream);
             let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-            let label: |input|::OptionalLabel = |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: cursor };
+            let label: |input|::OptionalLabel = |input|::OptionalLabel { binding: |identifiers|::ident_missing(), rest: cursor };
             let outcome: |facts|::Result = run_with_tables(source, @stream, label, kind);
             |tokens|::compact_token_stream_release(move stream);
             outcome
@@ -265,14 +265,14 @@ machine parse_outcome_group_probe(
     ) -> |facts|::Result
         crashes? Trap
     {
-        let selected_outcome: |facts|::Result = match |refs|::stack_create() {
-            |refs|::StackCreateOutcome::Failed -> {
+        let selected_outcome: |facts|::Result = match |references|::stack_create() {
+            |references|::StackCreateOutcome::Failed -> {
                 crash Trap;
             },
-            |refs|::StackCreateOutcome::Ok { stack as stack_init } -> {
-                mutable stack: |refs|::Stack = move stack_init;
+            |references|::StackCreateOutcome::Ok { stack as stack_init } -> {
+                mutable stack: |references|::Stack = move stack_init;
                 let outcome: |facts|::Result = |facts|::parse_machine_facts(source, stream, label, kind, 1u32, false, false, page, table, @mutable stack);
-                |refs|::stack_release(move stack);
+                |references|::stack_release(move stack);
                 outcome
             }
         };
@@ -603,18 +603,18 @@ machine parse_clauses_probe(
     ) -> |clauses|::Result
         crashes? Trap
     {
-        let selected_outcome: |clauses|::Result = match |refs|::stack_create() {
-            |refs|::StackCreateOutcome::Failed -> {
+        let selected_outcome: |clauses|::Result = match |references|::stack_create() {
+            |references|::StackCreateOutcome::Failed -> {
                 crash Trap;
             },
-            |refs|::StackCreateOutcome::Ok { stack as stack_init } -> {
-                mutable stack: |refs|::Stack = move stack_init;
+            |references|::StackCreateOutcome::Ok { stack as stack_init } -> {
+                mutable stack: |references|::Stack = move stack_init;
                 mutable item: |declarations|::Machine;
                 item.path.start.generation = 1u32;
                 item.boundary = boundary;
                 item.bodyless = bodyless;
                 let outcome: |clauses|::Result = |clauses|::parse_machine_clauses(source, stream, cursor, item, owner, page, table, @mutable stack);
-                |refs|::stack_release(move stack);
+                |references|::stack_release(move stack);
                 outcome
             }
         };
@@ -626,7 +626,7 @@ public machine test_clause_validation_named_requires_fact_count_and_selector_sco
     satisfies Stage01MachinesAndMathBindingsTests::run
     crashes? Trap
 {
-    let named_req_kinds: [u8; 7] = [
+    let named_requirement_kinds: [u8; 7] = [
         |tokens|::KIND_IDENTIFIER,
         |tokens|::KIND_WHITESPACE,
         |tokens|::KIND_IDENTIFIER,
@@ -635,7 +635,7 @@ public machine test_clause_validation_named_requires_fact_count_and_selector_sco
         |tokens|::KIND_IDENTIFIER,
         |input|::PUNCT_SEMICOLON
     ];
-    let named_req_starts: [u32; 7] = [0u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32];
+    let named_requirement_starts: [u32; 7] = [0u32, 8u32, 9u32, 10u32, 11u32, 12u32, 13u32];
     let named_multi_kinds: [u8; 10] = [
         |tokens|::KIND_IDENTIFIER,
         |tokens|::KIND_WHITESPACE,
@@ -691,16 +691,16 @@ public machine test_clause_validation_named_requires_fact_count_and_selector_sco
     ];
 
     // Negative twin: retired named `requires` evidence is rejected.
-    let named_req: |clauses|::Result = parse_clauses_probe(
+    let named_requirement: |clauses|::Result = parse_clauses_probe(
         "requires h: x;",
-        @named_req_kinds[..],
-        @named_req_starts[..],
+        @named_requirement_kinds[..],
+        @named_requirement_starts[..],
         |clauses|::Owner::Signature,
         false,
         true
     );
     assert_true(
-        match named_req {
+        match named_requirement {
             |clauses|::Result::Invalid { issue,.. } -> issue in |clauses|::Issue::NamedRequires,
             _ -> false
         }

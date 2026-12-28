@@ -54,11 +54,11 @@ public machine compute_extra_savings(
     baseline: u64,
     together: u64
 ) -> SignedDelta128 {
-    let pos_sum: Unsigned128 = u128_add_u64_pair(single_left, single_right);
+    let position_sum: Unsigned128 = u128_add_u64_pair(single_left, single_right);
     let neg_sum: Unsigned128 = u128_add_u64_pair(baseline, together);
-    let outcome: SignedDelta128 = match u128_gte(pos_sum, neg_sum) {
+    let outcome: SignedDelta128 = match u128_gte(position_sum, neg_sum) {
         true -> {
-            let diff: Unsigned128 = u128_sub_unchecked_gte(pos_sum, neg_sum);
+            let diff: Unsigned128 = u128_sub_unchecked_gte(position_sum, neg_sum);
             SignedDelta128 {
                 negative: false,
                 magnitude_hi: diff.hi,
@@ -66,7 +66,7 @@ public machine compute_extra_savings(
             }
         },
         _ -> {
-            let diff: Unsigned128 = u128_sub_unchecked_gte(neg_sum, pos_sum);
+            let diff: Unsigned128 = u128_sub_unchecked_gte(neg_sum, position_sum);
             SignedDelta128 { negative: true, magnitude_hi: diff.hi, magnitude_lo: diff.lo }
         }
     };
@@ -168,8 +168,8 @@ machine eval_dense_pairs_inner_slice(
     single_costs: @[u64],
     pair_costs: @[u64],
     best: @mutable DenseBestCandidate,
-    out_comparisons: @mutable [InteractionPairRecord],
-    comparison_len: @mutable u64,
+    output_comparisons: @mutable [InteractionPairRecord],
+    comparison_length: @mutable u64,
     left_index: u64
 ) -> bool8
     requires right_index < single_costs.length && left_index <= right_index
@@ -177,8 +177,8 @@ machine eval_dense_pairs_inner_slice(
 {
     let outcome: bool8 = match left_index < right_index {
         true -> {
-            let pair_index: u64 = $comparison_len;
-            match pair_index < pair_costs.length && pair_index < out_comparisons.length {
+            let pair_index: u64 = $comparison_length;
+            match pair_index < pair_costs.length && pair_index < output_comparisons.length {
                 true -> {
                     let together_cost: u64 = pair_costs[pair_index];
                     $best = pick_better_dense_candidate(
@@ -195,15 +195,24 @@ machine eval_dense_pairs_inner_slice(
                     let cheaper_single: u64 = min_u64(left_cost, right_cost);
                     let improves_on_both: bool8 = together_cost < min_u64(baseline_cost, cheaper_single);
                     let extra_savings: SignedDelta128 = compute_extra_savings(left_cost, right_cost, baseline_cost, together_cost);
-                    out_comparisons[pair_index] = InteractionPairRecord {
+                    output_comparisons[pair_index] = InteractionPairRecord {
                         left_rule: left_index,
                         right_rule: right_index,
                         extra_savings: extra_savings,
                         improves_on_both: improves_on_both,
                         requires_both: improves_on_both && cheaper_single >= baseline_cost
                     };
-                    $comparison_len = pair_index + 1u64;
-                    eval_dense_pairs_inner_slice(right_index, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, left_index + 1u64)
+                    $comparison_length = pair_index + 1u64;
+                    eval_dense_pairs_inner_slice(
+                        right_index,
+                        baseline_cost,
+                        single_costs,
+                        pair_costs,
+                        best,
+                        output_comparisons,
+                        comparison_length,
+                        left_index + 1u64
+                    )
                 },
                 _ -> false
             }
@@ -219,8 +228,8 @@ machine eval_dense_pairs_outer_slice(
     single_costs: @[u64],
     pair_costs: @[u64],
     best: @mutable DenseBestCandidate,
-    out_comparisons: @mutable [InteractionPairRecord],
-    comparison_len: @mutable u64,
+    output_comparisons: @mutable [InteractionPairRecord],
+    comparison_length: @mutable u64,
     right_index: u64
 ) -> bool8
     requires rule_count <= single_costs.length && right_index <= rule_count
@@ -234,13 +243,22 @@ machine eval_dense_pairs_outer_slice(
                 single_costs,
                 pair_costs,
                 best,
-                out_comparisons,
-                comparison_len,
+                output_comparisons,
+                comparison_length,
                 0u64
             );
             match inner_ok {
                 true ->
-                    eval_dense_pairs_outer_slice(rule_count, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, right_index + 1u64),
+                    eval_dense_pairs_outer_slice(
+                        rule_count,
+                        baseline_cost,
+                        single_costs,
+                        pair_costs,
+                        best,
+                        output_comparisons,
+                        comparison_length,
+                        right_index + 1u64
+                    ),
                 _ -> false
             }
         },
@@ -282,7 +300,7 @@ public machine screen_rule_interactions_slices(
                         right_rule: 0u64
                     };
                     eval_dense_singles_slice_loop(rule_count, single_costs, @mutable best, 0u64);
-                    mutable comparison_len: u64 = 0u64;
+                    mutable comparison_length: u64 = 0u64;
                     let pairs_ok: bool8 = eval_dense_pairs_outer_slice(
                         rule_count,
                         baseline_cost,
@@ -290,7 +308,7 @@ public machine screen_rule_interactions_slices(
                         pair_costs,
                         @mutable best,
                         out_comparisons,
-                        @mutable comparison_len,
+                        @mutable comparison_length,
                         1u64
                     );
                     match !pairs_ok {
@@ -302,7 +320,7 @@ public machine screen_rule_interactions_slices(
                                 winner_left_rule: best.left_rule,
                                 winner_right_rule: best.right_rule,
                                 winner_cost: best.cost,
-                                comparison_count: comparison_len
+                                comparison_count: comparison_length
                             }
                     }
                 }

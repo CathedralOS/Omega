@@ -19,17 +19,17 @@ struct TimingRow {
     output_kind: Option<String>,
 }
 
-fn scratch_dir(label: &str) -> PathBuf {
+fn scratch_directory(label: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
+    let directory = std::env::temp_dir().join(format!(
         "omega-timings-{label}-{}-{nonce}",
         std::process::id()
     ));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+    std::fs::create_dir_all(&directory).expect("create scratch dir");
+    directory
 }
 
 fn parse_unit_pair(text: &str, line: &str) -> (u64, String) {
@@ -64,10 +64,10 @@ fn parse_timing_rows(stderr: &str) -> Vec<TimingRow> {
         let Some((stage, bracket_tail)) = after_scope.split_once("  [n=") else {
             continue;
         };
-        let Some((measurements_str, after_bracket)) = bracket_tail.split_once(']') else {
+        let Some((measurement_count_text, after_bracket)) = bracket_tail.split_once(']') else {
             continue;
         };
-        let measurements = measurements_str
+        let measurements = measurement_count_text
             .parse::<u64>()
             .unwrap_or_else(|error| panic!("invalid measurements in `{line}`: {error}"));
         assert!(measurements >= 1, "zero measurements in `{line}`");
@@ -163,7 +163,7 @@ fn assert_nonzero_counts(row: &TimingRow, expected_input_kind: &str, expected_ou
 
 #[test]
 fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
-    let scratch = scratch_dir("check");
+    let scratch = scratch_directory("check");
     let cache = scratch.join("cache");
     std::fs::create_dir_all(&cache).expect("create cache dir");
     let fixture = support::repository_root().join(FIXTURE);
@@ -306,7 +306,7 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
 
 #[test]
 fn spill_trials_have_separate_timings_and_one_published_image() {
-    let scratch = scratch_dir("spill-trials");
+    let scratch = scratch_directory("spill-trials");
     let project = scratch.join("project");
     std::fs::create_dir_all(&project).expect("create spill project dir");
     std::fs::write(
@@ -426,7 +426,7 @@ machine main() crashes? Trap {
 
 #[test]
 fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
-    let scratch = scratch_dir("build");
+    let scratch = scratch_directory("build");
     let cache = scratch.join("cache");
     let build_tsv = scratch.join("build-tsv");
     let build_human = scratch.join("build-human");
@@ -583,15 +583,15 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
 
 #[test]
 fn product_refusal_timings_preserve_the_diagnostic_and_cover_publication() {
-    let scratch = scratch_dir("refusal");
+    let scratch = scratch_directory("refusal");
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/analyze/source/invalid/type_mismatch/main.omg");
-    let build_dir = scratch.join("build");
+    let build_directory = scratch.join("build");
     let run = |extra: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .arg("build")
             .arg("--build-dir")
-            .arg(&build_dir)
+            .arg(&build_directory)
             .args(extra)
             .arg(&fixture)
             .stdin(Stdio::null())
@@ -623,7 +623,7 @@ fn product_refusal_timings_preserve_the_diagnostic_and_cover_publication() {
 
 #[test]
 fn standalone_check_and_run_execute_via_side_tables_and_refuse_invalid_contract() {
-    let scratch = scratch_dir("side-table-check-run");
+    let scratch = scratch_directory("side-table-check-run");
     let cache = scratch.join("cache");
     std::fs::create_dir_all(&cache).expect("create cache dir");
     let positive_path = scratch.join("ok.omg");

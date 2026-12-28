@@ -491,10 +491,10 @@ fn materialize_block(
     flow: &mut flow::FunctionFlow,
     block_index: usize,
 ) -> Result<BlockLiveness, LivenessError> {
-    let inst_count = block.instructions.len() + 1;
-    let mut instructions = Vec::with_capacity(inst_count);
-    for (inst_index, instruction) in block_instructions(block).enumerate() {
-        let position = block_first_pos + inst_index as u32;
+    let instruction_count = block.instructions.len() + 1;
+    let mut instructions = Vec::with_capacity(instruction_count);
+    for (instruction_index, instruction) in block_instructions(block).enumerate() {
+        let position = block_first_pos + instruction_index as u32;
         instructions.push(InstructionLiveness {
             position: LivenessPosition(position),
             instruction: instruction.id,

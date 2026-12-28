@@ -38,20 +38,20 @@ pub(super) fn push_consecutive_tuple(
     if instruction.operands.len() != expected_len {
         return;
     }
-    let mut regs = [VirtualRegisterId(0); 4];
+    let mut registers = [VirtualRegisterId(0); 4];
     let mut distinct = true;
     for operand_offset in 0..count {
         let register = instruction.operands[start_operand + operand_offset].virtual_register;
-        if regs[..operand_offset].contains(&register) {
+        if registers[..operand_offset].contains(&register) {
             distinct = false;
             break;
         }
-        regs[operand_offset] = register;
+        registers[operand_offset] = register;
     }
     if distinct {
         tuples.push(ConsecutiveRegisterTuple {
             count: count as u8,
-            registers: regs,
+            registers,
         });
     }
 }

@@ -218,9 +218,9 @@ machine has_duplicate_subject_slice(
             match index > 0u64 {
                 false -> has_duplicate_subject_slice(buffer, byte_length, index + 1u64),
                 true -> {
-                    let prev: PolicySubjectEntry = buffer[index - 1u64];
+                    let previous_policy_subject_entry: PolicySubjectEntry = buffer[index - 1u64];
                     let current: PolicySubjectEntry = buffer[index];
-                    match cmp_subject(prev.kind, prev.digest_id, current.kind, current.digest_id) == 0i8 {
+                    match cmp_subject(previous_policy_subject_entry.kind, previous_policy_subject_entry.digest_id, current.kind, current.digest_id) == 0i8 {
                         true -> true,
                         false -> has_duplicate_subject_slice(buffer, byte_length, index + 1u64)
                     }
@@ -274,17 +274,17 @@ data CollectSubjectsResult [copy] {
 machine collect_subjects_slice(
     source: @[PolicySubjectEntry],
     index: u64,
-    req_count: u64,
+    required_decision_count: u64,
     is_asc: bool8,
     destination: @mutable [PolicySubjectEntry]
 ) -> CollectSubjectsResult
-    requires source.length <= destination.length, index <= source.length, req_count <= index
+    requires source.length <= destination.length, index <= source.length, required_decision_count <= index
     terminates by source.length - index
 {
     let outcome: CollectSubjectsResult = match index < source.length {
         false -> CollectSubjectsResult {
                 err: DEC_OK,
-                required_count: req_count,
+                required_count: required_decision_count,
                 is_strictly_asc: is_asc
             },
         true -> {
@@ -292,20 +292,20 @@ machine collect_subjects_slice(
             match current.kind > SUBJ_ROW {
                 true -> CollectSubjectsResult {
                         err: ERR_INVALID_SUBJECT_KIND,
-                        required_count: req_count,
+                        required_count: required_decision_count,
                         is_strictly_asc: false
                     },
                 false -> {
-                    let next_req: u64 = match current.required {
-                        true -> req_count + 1u64,
-                        false -> req_count
+                    let next_required_decision_count: u64 = match current.required {
+                        true -> required_decision_count + 1u64,
+                        false -> required_decision_count
                     };
                     let next_asc: bool8 = match is_asc && index > 0u64 {
                         true -> cmp_subject(destination[index - 1u64].kind, destination[index - 1u64].digest_id, current.kind, current.digest_id) < 0i8,
                         false -> is_asc
                     };
                     destination[index] = current;
-                    collect_subjects_slice(source, index + 1u64, next_req, next_asc, destination)
+                    collect_subjects_slice(source, index + 1u64, next_required_decision_count, next_asc, destination)
                 }
             }
         }
@@ -417,9 +417,9 @@ machine has_duplicate_decision_slice(
             match index > 0u64 {
                 false -> has_duplicate_decision_slice(buffer, byte_length, index + 1u64),
                 true -> {
-                    let prev: PolicyDecisionEntry = buffer[index - 1u64];
+                    let previous_policy_decision_entry: PolicyDecisionEntry = buffer[index - 1u64];
                     let current: PolicyDecisionEntry = buffer[index];
-                    match cmp_subject(prev.kind, prev.digest_id, current.kind, current.digest_id) == 0i8 {
+                    match cmp_subject(previous_policy_decision_entry.kind, previous_policy_decision_entry.digest_id, current.kind, current.digest_id) == 0i8 {
                         true -> true,
                         false -> has_duplicate_decision_slice(buffer, byte_length, index + 1u64)
                     }
@@ -494,25 +494,29 @@ machine collect_valid_decisions_slice(
 
 machine verify_all_required_covered_loop(
     subjects: @[PolicySubjectEntry],
-    subj_len: u64,
+    subject_length: u64,
     sidx: u64,
     sorted_decs: @[PolicyDecisionEntry],
-    dec_len: u64,
+    decision_length: u64,
     didx: u64,
-    all_acc: bool8
+    all_accumulator: bool8
 ) -> DecisionResolutionResult
-    requires subj_len <= subjects.length, sidx <= subj_len, dec_len <= sorted_decs.length, didx <= dec_len
-    ensures result.decision_count <= dec_len
-    terminates by subj_len - sidx
+    requires subject_length <= subjects.length, sidx <= subject_length, decision_length <= sorted_decs.length, didx <= decision_length
+    ensures result.decision_count <= decision_length
+    terminates by subject_length - sidx
 {
-    let outcome: DecisionResolutionResult = match sidx < subj_len {
-        false -> DecisionResolutionResult { err: DEC_OK, decision_count: dec_len, all_accepted: all_acc },
+    let outcome: DecisionResolutionResult = match sidx < subject_length {
+        false -> DecisionResolutionResult {
+                err: DEC_OK,
+                decision_count: decision_length,
+                all_accepted: all_accumulator
+            },
         true -> {
             let slice: PolicySubjectEntry = subjects[sidx];
             match !slice.required {
-                true -> verify_all_required_covered_loop(subjects, subj_len, sidx + 1u64, sorted_decs, dec_len, didx, all_acc),
+                true -> verify_all_required_covered_loop(subjects, subject_length, sidx + 1u64, sorted_decs, decision_length, didx, all_accumulator),
                 false -> {
-                    match didx < dec_len {
+                    match didx < decision_length {
                         false -> DecisionResolutionResult {
                                 err: ERR_MISSING_DECISION,
                                 decision_count: 0,
@@ -527,8 +531,16 @@ machine verify_all_required_covered_loop(
                                         all_accepted: false
                                     },
                                 false -> {
-                                    let next_acc: bool8 = all_acc && depth.disposition == DISP_ACCEPT;
-                                    verify_all_required_covered_loop(subjects, subj_len, sidx + 1u64, sorted_decs, dec_len, didx + 1u64, next_acc)
+                                    let next_accumulator: bool8 = all_accumulator && depth.disposition == DISP_ACCEPT;
+                                    verify_all_required_covered_loop(
+                                        subjects,
+                                        subject_length,
+                                        sidx + 1u64,
+                                        sorted_decs,
+                                        decision_length,
+                                        didx + 1u64,
+                                        next_accumulator
+                                    )
                                 }
                             }
                         }
@@ -785,48 +797,48 @@ machine validate_bindings_slice_loop(
     has_exec_profile: bool8,
     exec_profile: u32,
     index: u64,
-    seen_len: u64,
-    group_len: u64,
+    seen_length: u64,
+    group_length: u64,
     seen_roles: @mutable [RoleKey],
     groups_out: @mutable [ConsumerGroup]
 ) -> BindingsValidationResult
-    requires inputs.length <= seen_roles.length, index <= inputs.length, seen_len <= index, group_len <= groups_out.length
+    requires inputs.length <= seen_roles.length, index <= inputs.length, seen_length <= index, group_length <= groups_out.length
     ensures result.group_count <= groups_out.length
     terminates by inputs.length - index
 {
     let outcome: BindingsValidationResult = match index < inputs.length {
-        false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
+        false -> BindingsValidationResult { err: BIND_OK, group_count: group_length },
         true -> {
             let inp: SemanticBindingInput = inputs[index];
-            let ctx_err: u8 = validate_binding_input_context(inp, product_target, has_exec_profile, exec_profile);
-            match ctx_err != BIND_OK {
-                true -> BindingsValidationResult { err: ctx_err, group_count: 0 },
+            let context_error: u8 = validate_binding_input_context(inp, product_target, has_exec_profile, exec_profile);
+            match context_error != BIND_OK {
+                true -> BindingsValidationResult { err: context_error, group_count: 0 },
                 false -> {
                     let rk: RoleKey = RoleKey {
                         consumer_id: inp.consumer_id,
                         purpose: inp.purpose,
                         role: inp.role
                     };
-                    match role_seen_loop(@seen_roles[..], seen_len, rk, 0u64) {
+                    match role_seen_loop(@seen_roles[..], seen_length, rk, 0u64) {
                         true -> BindingsValidationResult { err: ERR_DUPLICATE_CONSUMER_ROLE, group_count: 0 },
                         false -> {
-                            seen_roles[seen_len] = rk;
-                            let gpos: u64 = find_group_loop(@groups_out[..], group_len, inp.consumer_id, inp.purpose, 0u64);
-                            match gpos < group_len {
+                            seen_roles[seen_length] = rk;
+                            let gpos: u64 = find_group_loop(@groups_out[..], group_length, inp.consumer_id, inp.purpose, 0u64);
+                            match gpos < group_length {
                                 true -> {
-                                    let prev_c: u64 = groups_out[gpos].binding_count;
-                                    match prev_c < inputs.length {
+                                    let previous_binding_count: u64 = groups_out[gpos].binding_count;
+                                    match previous_binding_count < inputs.length {
                                         false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
                                         true -> {
-                                            groups_out[gpos].binding_count = prev_c + 1u64;
+                                            groups_out[gpos].binding_count = previous_binding_count + 1u64;
                                             validate_bindings_slice_loop(
                                                 inputs,
                                                 product_target,
                                                 has_exec_profile,
                                                 exec_profile,
                                                 index + 1u64,
-                                                seen_len + 1u64,
-                                                group_len,
+                                                seen_length + 1u64,
+                                                group_length,
                                                 seen_roles,
                                                 groups_out
                                             )
@@ -834,10 +846,10 @@ machine validate_bindings_slice_loop(
                                     }
                                 },
                                 false -> {
-                                    match group_len < groups_out.length {
+                                    match group_length < groups_out.length {
                                         false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
                                         true -> {
-                                            groups_out[group_len] = ConsumerGroup {
+                                            groups_out[group_length] = ConsumerGroup {
                                                 consumer_id: inp.consumer_id,
                                                 purpose: inp.purpose,
                                                 binding_count: 1u64
@@ -848,8 +860,8 @@ machine validate_bindings_slice_loop(
                                                 has_exec_profile,
                                                 exec_profile,
                                                 index + 1u64,
-                                                seen_len + 1u64,
-                                                group_len + 1u64,
+                                                seen_length + 1u64,
+                                                group_length + 1u64,
                                                 seen_roles,
                                                 groups_out
                                             )
@@ -1074,37 +1086,37 @@ machine validate_bindings_indexed_loop(
     has_exec_profile: bool8,
     exec_profile: u32,
     index: u64,
-    seen_len: u64,
-    group_len: u64,
+    seen_length: u64,
+    group_length: u64,
     seen_roles: @mutable [RoleKey],
     role_slots: @mutable [u64],
     groups_out: @mutable [ConsumerGroup],
     group_slots: @mutable [u64]
 ) -> BindingsValidationResult
-    requires inputs.length <= seen_roles.length, index <= inputs.length, seen_len <= index, group_len <= groups_out.length
+    requires inputs.length <= seen_roles.length, index <= inputs.length, seen_length <= index, group_length <= groups_out.length
     ensures result.group_count <= groups_out.length
     terminates by inputs.length - index
 {
     let outcome: BindingsValidationResult = match index < inputs.length {
-        false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
+        false -> BindingsValidationResult { err: BIND_OK, group_count: group_length },
         true -> {
             let inp: SemanticBindingInput = inputs[index];
-            let ctx_err: u8 = validate_binding_input_context(inp, product_target, has_exec_profile, exec_profile);
-            match ctx_err != BIND_OK {
-                true -> BindingsValidationResult { err: ctx_err, group_count: 0 },
+            let context_error: u8 = validate_binding_input_context(inp, product_target, has_exec_profile, exec_profile);
+            match context_error != BIND_OK {
+                true -> BindingsValidationResult { err: context_error, group_count: 0 },
                 false -> {
                     let rk: RoleKey = RoleKey {
                         consumer_id: inp.consumer_id,
                         purpose: inp.purpose,
                         role: inp.role
                     };
-                    let r_err: u8 = role_index_insert_or_dup(seen_roles, seen_len, role_slots, rk);
+                    let r_err: u8 = role_index_insert_or_dup(seen_roles, seen_length, role_slots, rk);
                     match r_err != BIND_OK {
                         true -> BindingsValidationResult { err: r_err, group_count: 0 },
                         false -> {
                             let gres: GroupInsertResult = group_index_find_or_insert(
                                 groups_out,
-                                group_len,
+                                group_length,
                                 inputs.length,
                                 group_slots,
                                 inp.consumer_id,
@@ -1119,7 +1131,7 @@ machine validate_bindings_indexed_loop(
                                         has_exec_profile,
                                         exec_profile,
                                         index + 1u64,
-                                        seen_len + 1u64,
+                                        seen_length + 1u64,
                                         gres.next_group_len,
                                         seen_roles,
                                         role_slots,

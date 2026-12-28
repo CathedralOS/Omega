@@ -467,10 +467,10 @@ public machine accumulate_structural_buffer_requests(
                         match found.buffer_index < buffers.length {
                             false -> RequestTotalsResult { status: REF_STAGE_ERR_BUFFER_NOT_UNIQUE, .. },
                             true -> {
-                                let req_count: u64 = buffers[found.buffer_index].reference_request_count;
-                                match total > MAX_U64_VALUE - req_count {
+                                let request_count: u64 = buffers[found.buffer_index].reference_request_count;
+                                match total > MAX_U64_VALUE - request_count {
                                     true -> RequestTotalsResult { status: REF_STAGE_ERR_REQUEST_COUNT_OVERFLOW, .. },
-                                    false -> sum_binding_requests(buffers, bindings, index + 1u64, total +| req_count)
+                                    false -> sum_binding_requests(buffers, bindings, index + 1u64, total +| request_count)
                                 }
                             }
                         }
@@ -595,10 +595,10 @@ public machine sort_source_case_prefixes(
                 cases[0u64] = key;
             },
             true -> {
-                let prev: SortedCasePrefixEntry = cases[cursor - 1u64];
-                match key.path_hash < prev.path_hash {
+                let previous: SortedCasePrefixEntry = cases[cursor - 1u64];
+                match key.path_hash < previous.path_hash {
                     true -> {
-                        cases[cursor] = prev;
+                        cases[cursor] = previous;
                         insert_down(cases, cursor - 1u64, key)
                     },
                     false -> {
@@ -690,14 +690,14 @@ public machine lookup_sorted_source_case_prefix(
                 match half_span < remaining_span && half_span < cases.length - low_index {
                     false -> CasePrefixLookupResult { found: false, case_id: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: SortedCasePrefixEntry = cases[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: SortedCasePrefixEntry = cases[midpoint];
                         match entry.path_hash == target {
                             true -> CasePrefixLookupResult { found: true, case_id: entry.case_id },
                             false ->
                                 match entry.path_hash < target {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= cases.length && next_span <= cases.length - next_low && next_span < remaining_span {
                                             true -> binary_search(cases, target, next_low, next_span),
@@ -781,36 +781,36 @@ public machine match_reference_output_dependencies(
                     false -> REF_STAGE_ERR_ANCHOR_MISMATCH
                 },
             true -> {
-                let dep: LifetimeDependencyEntry = dependencies[index];
-                match !dep.parameter_exists {
+                let dependency: LifetimeDependencyEntry = dependencies[index];
+                match !dependency.parameter_exists {
                     true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
                     false -> {
-                        let capture: ReferenceSourceLookupResult = find_unique_capture_by_argument(captures, dep.argument_index, 0u64, false, 0u8);
+                        let capture: ReferenceSourceLookupResult = find_unique_capture_by_argument(captures, dependency.argument_index, 0u64, false, 0u8);
                         match capture.status != REF_STAGE_OK {
                             true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
                             false -> {
-                                let dep_valid: bool8 = match dep.is_stored_path {
+                                let dependency_valid: bool8 = match dependency.is_stored_path {
                                     true ->
-                                        dep.tip_is_reference && dep.tip_access != REF_ACCESS_OWNED && dep.expected_access != REF_ACCESS_OWNED
-                                            && ref_access_covers(dep.tip_access, dep.expected_access) && dep.projection_live,
+                                        dependency.tip_is_reference && dependency.tip_access != REF_ACCESS_OWNED && dependency.expected_access != REF_ACCESS_OWNED
+                                            && ref_access_covers(dependency.tip_access, dependency.expected_access) && dependency.projection_live,
                                     false ->
-                                        capture.capture_index != (REF_ACCESS_OWNED as u64) && dep.expected_access != REF_ACCESS_OWNED && ref_access_covers(
-                                            dep.parameter_access,
-                                            dep.expected_access
+                                        capture.capture_index != (REF_ACCESS_OWNED as u64) && dependency.expected_access != REF_ACCESS_OWNED && ref_access_covers(
+                                            dependency.parameter_access,
+                                            dependency.expected_access
                                         )
                                 };
-                                match !dep_valid {
+                                match !dependency_valid {
                                     true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
                                     false -> {
                                         let this_matches: bool8 = check_reference_output_lifetime_anchor(LifetimeAnchorCheck {
-                                            dependency_argument_index: dep.argument_index,
+                                            dependency_argument_index: dependency.argument_index,
                                             request_source_argument_index: request_source_argument_index,
-                                            expected_access: dep.expected_access,
+                                            expected_access: dependency.expected_access,
                                             output_access: output_access,
                                             selected_access: selected_access,
-                                            dependency_is_stored_path: dep.is_stored_path,
+                                            dependency_is_stored_path: dependency.is_stored_path,
                                             relative_has_referent_step: relative_has_referent_step,
-                                            relative_prefix_matches_anchor: dep.relative_prefix_matches_anchor
+                                            relative_prefix_matches_anchor: dependency.relative_prefix_matches_anchor
                                         }) == REF_STAGE_OK;
                                         scan_dependencies(
                                             dependencies,

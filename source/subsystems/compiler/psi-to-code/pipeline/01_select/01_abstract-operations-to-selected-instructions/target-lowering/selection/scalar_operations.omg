@@ -236,9 +236,9 @@ public machine int_type_admits(
                                     let raw_max: u64 = LOW_MASKS[right - 1u64];
                                     match raw_max <= 9223372036854775807u64 {
                                         true -> {
-                                            let max_pos: i64 = raw_max as i64;
-                                            let min_neg: i64 = (0i64 - max_pos) - 1i64;
-                                            value.signed_val >= min_neg && value.signed_val <= max_pos
+                                            let max_position: i64 = raw_max as i64;
+                                            let min_neg: i64 = (0i64 - max_position) - 1i64;
+                                            value.signed_val >= min_neg && value.signed_val <= max_position
                                         },
                                         _ -> false
                                     }
@@ -906,12 +906,12 @@ public machine lower_integer_operation(
     }
 
     machine binary_expr_kind(
-        op_kind: u8
+        operation_kind: u8
     ) -> u8 {
         transition {
-            op_kind == OP_BITWISE_AND -> EXPR_BITWISE_AND,
-            op_kind == OP_BITWISE_OR -> EXPR_BITWISE_OR,
-            op_kind == OP_BITWISE_XOR -> EXPR_BITWISE_XOR,
+            operation_kind == OP_BITWISE_AND -> EXPR_BITWISE_AND,
+            operation_kind == OP_BITWISE_OR -> EXPR_BITWISE_OR,
+            operation_kind == OP_BITWISE_XOR -> EXPR_BITWISE_XOR,
             _ -> EXPR_ARITH
         }
     }

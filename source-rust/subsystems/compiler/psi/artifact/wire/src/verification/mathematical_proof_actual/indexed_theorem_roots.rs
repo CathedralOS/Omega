@@ -58,7 +58,7 @@ pub fn verify_indexed_theorem_roots(
     }
     let mut matched = vec![false; expected.proofs.indexed_theorems.len()];
     let mut pending = Vec::with_capacity(module.proofs.indexed_theorems.len());
-    for (actual_idx, actual) in module.proofs.indexed_theorems.iter().enumerate() {
+    for (actual_index, actual) in module.proofs.indexed_theorems.iter().enumerate() {
         if actual.evidence_source_position as usize >= actual.source_contract.parameter_types.len()
         {
             return Err(Error::SourceCarrierMismatch);
@@ -69,11 +69,11 @@ pub fn verify_indexed_theorem_roots(
         // Probe the same index first (the common case when received and expected rosters
         // share canonical order), then fall back to binary search over the sorted index.
         let start = if expected_index
-            .get(actual_idx)
+            .get(actual_index)
             .is_some_and(|(candidate_key, _, _)| *candidate_key == key)
-            && (actual_idx == 0 || expected_index[actual_idx - 1].0 != key)
+            && (actual_index == 0 || expected_index[actual_index - 1].0 != key)
         {
-            actual_idx
+            actual_index
         } else if !expected_index
             .first()
             .is_some_and(|(first_key, _, _)| key >= *first_key)

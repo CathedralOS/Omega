@@ -224,11 +224,12 @@ impl TerminalModule {
                         let Some(provider_body) = self.machine(provider_id) else {
                             return false;
                         };
-                        let decl_may_suspend = self
+                        let declaration_may_suspend = self
                             .boundary_machine(boundary)
                             .and_then(|decl| decl.declaration.as_ref())
                             .is_some_and(|checked| checked.source.published_may_suspend);
-                        let suspends = decl_may_suspend || provider_body.published_may_suspend;
+                        let suspends =
+                            declaration_may_suspend || provider_body.published_may_suspend;
                         if suspends && !machine.published_may_suspend {
                             return false;
                         }

@@ -705,13 +705,13 @@ mod tests {
             // 72 entries sorted by placement_index, with NMI at placement 40 (index 40)
             // and MC at placement 10 (index 10) to verify out-of-order nested placement sorting.
             let mut inputs = Vec::with_capacity(72);
-            for i in 0..72usize {
-                let vector = match i {
+            for input_index in 0..72usize {
+                let vector = match input_index {
                     10 => 18u16,
                     40 => 2u16,
                     2 => 10u16,
                     18 => 40u16,
-                    _ => i as u16,
+                    _ => input_index as u16,
                 };
                 let domain = match vector {
                     2 => nmi_dom,
@@ -720,15 +720,15 @@ mod tests {
                     _ => None,
                 };
                 inputs.push(Entry {
-                    placement: i * 10 + 5,
+                    placement: input_index * 10 + 5,
                     vector,
                     domain,
                     bytes: 64,
                     alignment: 16,
                 });
             }
-            let nmi_index = inputs.iter().position(|e| e.vector == 2);
-            let mc_index = inputs.iter().position(|e| e.vector == 18);
+            let nmi_index = inputs.iter().position(|entry| entry.vector == 2);
+            let mc_index = inputs.iter().position(|entry| entry.vector == 18);
 
             // Reference recursive traversal collecting simultaneous pairs.
             fn ref_histories(

@@ -368,15 +368,25 @@ machine push_expression_children(
             match p2.overflow {
                 true -> p2,
                 false -> {
-                    let p3: ArgPushResult = push_opt_expr(node.receiver_expression, stack, p2.stack_depth);
-                    match p3.overflow {
-                        true -> p3,
+                    let third_argument_push_result: ArgPushResult = push_opt_expr(node.receiver_expression, stack, p2.stack_depth);
+                    match third_argument_push_result.overflow {
+                        true -> third_argument_push_result,
                         false -> {
                             let argument_start: u64 = node.argument_start as u64;
-                            let argument_len: u64 = node.argument_count as u64;
-                            match argument_start <= argument_table.length && argument_len <= argument_table.length - argument_start {
-                                false -> ArgPushResult { stack_depth: p3.stack_depth, overflow: true },
-                                true -> push_argument_slice(argument_table, argument_start, argument_start + argument_len, stack, p3.stack_depth)
+                            let argument_length: u64 = node.argument_count as u64;
+                            match argument_start <= argument_table.length && argument_length <= argument_table.length - argument_start {
+                                false -> ArgPushResult {
+                                        stack_depth: third_argument_push_result.stack_depth,
+                                        overflow: true
+                                    },
+                                true ->
+                                    push_argument_slice(
+                                        argument_table,
+                                        argument_start,
+                                        argument_start + argument_length,
+                                        stack,
+                                        third_argument_push_result.stack_depth
+                                    )
                             }
                         }
                     }
@@ -628,11 +638,11 @@ machine drain_declaration_expressions(
     let outcome: WalkCounters = match declaration_index < declarations.length {
         false -> walk_counters(touched_count, visited_count, retargeted_count, false),
         true -> {
-            let first_param: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
-            match first_param.overflow {
+            let first_argument_push_result: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
+            match first_argument_push_result.overflow {
                 true -> walk_counters(touched_count, visited_count, retargeted_count, true),
                 false -> {
-                    let step_budget: u64 = compute_drain_step_budget(first_param.stack_depth, expression_table.length, stack.length);
+                    let step_budget: u64 = compute_drain_step_budget(first_argument_push_result.stack_depth, expression_table.length, stack.length);
                     let step: WalkCounters = drain_expression_stack(
                         expression_table,
                         argument_table,
@@ -641,7 +651,7 @@ machine drain_declaration_expressions(
                         touched,
                         touched_count,
                         stack,
-                        first_param.stack_depth,
+                        first_argument_push_result.stack_depth,
                         visited_count,
                         retargeted_count,
                         step_budget

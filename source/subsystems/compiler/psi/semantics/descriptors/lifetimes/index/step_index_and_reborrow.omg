@@ -259,6 +259,6 @@ public machine final_view_reborrow_eligible(
     let valid_access: bool8 = view_reborrow_access == 1u64 || view_reborrow_access == 2u64;
     let shape_ok: bool8 = derivation_count == 1u64 && valid_access && child_matches_result && !source_overlaps_result && defs_contains_result
         && birth_demanded_only_source;
-    let prev_ok: bool8 = !previous_escaped && !previous_live_at_birth && (view_reborrow_access == 1u64 || previous_live_is_empty);
-    shape_ok && prev_ok
+    let previous_ok: bool8 = !previous_escaped && !previous_live_at_birth && (view_reborrow_access == 1u64 || previous_live_is_empty);
+    shape_ok && previous_ok
 }

@@ -186,7 +186,7 @@ fn unshared(
     (answer, left(&alone))
 }
 
-fn mutable_parameter(identity: u64, ty: StructuralTypeId) -> DescriptorMachine {
+fn mutable_parameter(identity: u64, type_id: StructuralTypeId) -> DescriptorMachine {
     let mut machine = returning(identity, None);
     machine.returns = None;
     machine.originations.clear();
@@ -195,10 +195,10 @@ fn mutable_parameter(identity: u64, ty: StructuralTypeId) -> DescriptorMachine {
     parameter.producer = None;
     parameter.definition = DescriptorDefinition::Parameter {
         position: 0,
-        structural_type: ty,
+        structural_type: type_id,
         access: terminal_psi::StructuralAccess::MutableBorrow,
     };
-    machine.place_types.insert(parameter.place, ty);
+    machine.place_types.insert(parameter.place, type_id);
     machine
 }
 

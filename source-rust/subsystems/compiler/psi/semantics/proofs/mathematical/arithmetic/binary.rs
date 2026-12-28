@@ -133,20 +133,20 @@ pub(super) fn cmp3_disc(
     eq: TermHandle,
 ) -> TermHandle {
     kernel_term!(builder, {
-        let cmp3 = (decl ops.cmp3);
+        let cmp3_constant_3 = (decl ops.cmp3);
         let rec = (decl_level ops.cmp3_rec, 1);
         let ctors = (expr [ops.cmp_lt, ops.cmp_eq, ops.cmp_gt]);
         let left = (expr builder.c0(ctors[left_tag as usize]));
         let right = (expr builder.c0(ctors[right_tag as usize]));
-        let motive = (lam [_cd_w: cmp3, _cd_p: (id cmp3, left, (var _cd_w))] {
-            let goal2 = (shift goal, 0, 2);
-            let self_id = (id cmp3, left, left);
-            let b0 = (expr if left_tag == 0 { self_id } else { goal2 });
-            let b1 = (expr if left_tag == 1 { self_id } else { goal2 });
-            let b2 = (expr if left_tag == 2 { self_id } else { goal2 });
-            (apply rec, (lam [_cd_c: cmp3] (type_sort 0)), b0, b1, b2, (var _cd_w))
+        let motive = (lam [_cd_w: cmp3_constant_3, _cd_p: (id cmp3_constant_3, left, (var _cd_w))] {
+            let shifted_term_2 = (shift goal, 0, 2);
+            let self_id = (id cmp3_constant_3, left, left);
+            let b0 = (expr if left_tag == 0 { self_id } else { shifted_term_2 });
+            let b1 = (expr if left_tag == 1 { self_id } else { shifted_term_2 });
+            let b2 = (expr if left_tag == 2 { self_id } else { shifted_term_2 });
+            (apply rec, (lam [_cd_c: cmp3_constant_3] (type_sort 0)), b0, b1, b2, (var _cd_w))
         });
-        (id_elim motive, (refl cmp3, left), right, eq)
+        (id_elim motive, (refl cmp3_constant_3, left), right, eq)
     })
 }
 
@@ -245,11 +245,11 @@ fn pos_case(
 ) -> TermHandle {
     kernel_term!(builder, {
         let b1 = (expr c_one(builder));
-        let b0 = (lam [_pc_y0: (decl ops.bin_pos), _pc_ih0: (apply (shift motive, 0, 1), (var _pc_y0))]
+        let lambda_term_0 = (lam [_pc_y0: (decl ops.bin_pos), _pc_ih0: (apply (shift motive, 0, 1), (var _pc_y0))]
             (expr c_x0(builder, kernel_term!(builder, (var _pc_y0)))));
-        let bx1 = (lam [_pc_y1: (decl ops.bin_pos), _pc_ih1: (apply (shift motive, 0, 1), (var _pc_y1))]
+        let lambda_term_1 = (lam [_pc_y1: (decl ops.bin_pos), _pc_ih1: (apply (shift motive, 0, 1), (var _pc_y1))]
             (expr c_x1(builder, kernel_term!(builder, (var _pc_y1)))));
-        (apply (decl_level ops.pos_rec, 0), motive, b1, b0, bx1, scrutinee)
+        (apply (decl_level ops.pos_rec, 0), motive, b1, lambda_term_0, lambda_term_1, scrutinee)
     })
 }
 

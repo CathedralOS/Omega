@@ -224,12 +224,12 @@ impl<'a> DefaultRequirements<'a> {
         root: PlaceId,
         path: &[StructuralPathSegment],
     ) -> Judged<StructuralTypeId> {
-        let ty = self
+        let value_type = self
             .declared
             .row(root)
             .map(|row| row.1)
             .ok_or_else(|| self.error("a default requirement has no actual storage root"))?;
-        crate::runtime_structural_path_tip(self.type_lookup(), ty, path)
+        crate::runtime_structural_path_tip(self.type_lookup(), value_type, path)
             .map(|row| row.id)
             .ok_or_else(|| self.error("a default requirement has no structural carrier"))
     }
@@ -989,9 +989,9 @@ impl<'a> DefaultRequirements<'a> {
         })
     }
 
-    pub(super) fn type_has_borrowed_storage(&self, ty: StructuralTypeId) -> bool {
+    pub(super) fn type_has_borrowed_storage(&self, type_id: StructuralTypeId) -> bool {
         if let Some(index) = self.type_index {
-            return index.has_borrowed_storage(ty);
+            return index.has_borrowed_storage(type_id);
         }
         terminal_psi::structural_type_has_borrowed_storage_by(
             |id| {
@@ -1000,7 +1000,7 @@ impl<'a> DefaultRequirements<'a> {
                     .ok()
                     .map(|position| &self.types[position])
             },
-            ty,
+            type_id,
         )
     }
 

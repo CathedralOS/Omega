@@ -2,13 +2,13 @@
 // reading so a full stderr pipe cannot strand a child with stdout still open.
 use {build_planning}/observations.omg as limits;
 use {omega}/language/core/process/program_launch.omg as launch;
-use {system}/console_process/console_process.omg as cp;
+use {system}/console_process/console_process.omg;
 use {system}/time/time_host.omg;
 
 public data Result [copy] {
     case SpawnFailed;
     case Incomplete;
-    case Observed(status: |cp|::ExitStatus, stdout_length: u64, stderr_length: u64);
+    case Observed(status: |console_process|::ExitStatus, stdout_length: u64, stderr_length: u64);
 }
 
 data Progress [copy] {
@@ -23,7 +23,7 @@ data Deadline [copy] {
 
 data StdinState {
     case Closed;
-    case Open(pipe: |cp|::PipeWriter);
+    case Open(pipe: |console_process|::PipeWriter);
 }
 
 // Start the budget here so callers cannot reset it after a slow spawn.
@@ -51,21 +51,21 @@ public machine run_with_stdin(
     blocks?
     terminates?
 {
-    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
         stdin: match stdin_bytes.length > 0u64 {
-            true -> |cp|::StreamMode::Pipe,
-            false -> |cp|::StreamMode::Null
+            true -> |console_process|::StreamMode::Pipe,
+            false -> |console_process|::StreamMode::Null
         },
-        stdout: |cp|::StreamMode::Pipe,
-        stderr: |cp|::StreamMode::Pipe
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
     };
     let deadline: Deadline = Deadline {
         start: |time_host|::TimeHost::monotonic_ticks(),
         frequency: |time_host|::TimeHost::monotonic_ticks_per_second()
     };
-    let outcome: Result = match blocks? |cp|::ConsoleProcessService::spawn_empty(executable, working_directory, stdio) {
-        |cp|::SpawnOutcome::Error { .. } -> Result::SpawnFailed,
-        |cp|::SpawnOutcome::Ok { child } -> blocks? collect_with_stdin(move child, deadline, stdin_bytes, stdout, stderr)
+    let outcome: Result = match blocks? |console_process|::ConsoleProcessService::spawn_empty(executable, working_directory, stdio) {
+        |console_process|::SpawnOutcome::Error { .. } -> Result::SpawnFailed,
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? collect_with_stdin(move child, deadline, stdin_bytes, stdout, stderr)
     };
     outcome
 }
@@ -98,21 +98,21 @@ public machine run_command_with_stdin(
     blocks?
     terminates?
 {
-    let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
+    let stdio: |console_process|::StdioConfig = |console_process|::StdioConfig {
         stdin: match stdin_bytes.length > 0u64 {
-            true -> |cp|::StreamMode::Pipe,
-            false -> |cp|::StreamMode::Null
+            true -> |console_process|::StreamMode::Pipe,
+            false -> |console_process|::StreamMode::Null
         },
-        stdout: |cp|::StreamMode::Pipe,
-        stderr: |cp|::StreamMode::Pipe
+        stdout: |console_process|::StreamMode::Pipe,
+        stderr: |console_process|::StreamMode::Pipe
     };
     let deadline: Deadline = Deadline {
         start: |time_host|::TimeHost::monotonic_ticks(),
         frequency: |time_host|::TimeHost::monotonic_ticks_per_second()
     };
-    let outcome: Result = match blocks? |cp|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
-        |cp|::SpawnOutcome::Error { .. } -> Result::SpawnFailed,
-        |cp|::SpawnOutcome::Ok { child } -> blocks? collect_with_stdin(move child, deadline, stdin_bytes, stdout, stderr)
+    let outcome: Result = match blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+        |console_process|::SpawnOutcome::Error { .. } -> Result::SpawnFailed,
+        |console_process|::SpawnOutcome::Ok { child } -> blocks? collect_with_stdin(move child, deadline, stdin_bytes, stdout, stderr)
     };
     outcome
 }
@@ -123,7 +123,7 @@ machine close_stdin(
     match state {
         StdinState::Closed -> {},
         StdinState::Open { pipe } -> {
-            _ = |cp|::ConsoleProcessService::close_writer(move pipe);
+            _ = |console_process|::ConsoleProcessService::close_writer(move pipe);
         }
     };
 }
@@ -132,41 +132,41 @@ machine feed_stdin(
     state: StdinState,
     stdin_bytes: @[u8],
     written: u64,
-    out_written: @mutable u64,
-    out_ok: @mutable bool8,
-    out_progressed: @mutable bool8
+    output_written: @mutable u64,
+    output_ok: @mutable bool8,
+    output_progressed: @mutable bool8
 ) -> StdinState
     reaches |launch|::ProgramLaunch
     blocks?
     requires written <= stdin_bytes.length
 {
-    $out_written = written;
-    $out_ok = true;
-    $out_progressed = false;
-    let outcome: StdinState = match state {
-        StdinState::Closed -> StdinState::Closed,
-        StdinState::Open { pipe } -> {
+    $output_written = written;
+    $output_ok = true;
+    $output_progressed = false;
+    let outcome: StdinState = match
+    state {
+        StdinState::Closed -> StdinState::Closed, StdinState::Open { pipe } -> {
             match written == stdin_bytes.length {
                 true -> {
-                    _ = |cp|::ConsoleProcessService::close_writer(move pipe);
+                    _ = |console_process|::ConsoleProcessService::close_writer(move pipe);
                     StdinState::Closed
                 },
                 false -> {
-                    match blocks? |cp|::ConsoleProcessService::write_pipe_nonblocking(@pipe, @stdin_bytes[written..stdin_bytes.length]) {
-                        |cp|::PipeTransferOutcome::Ok { count } -> {
+                    match blocks? |console_process|::ConsoleProcessService::write_pipe_nonblocking(@pipe, @stdin_bytes[written..stdin_bytes.length]) {
+                        |console_process|::PipeTransferOutcome::Ok { count } -> {
                             match count <= stdin_bytes.length - written {
                                 false -> {
-                                    _ = |cp|::ConsoleProcessService::close_writer(move pipe);
-                                    $out_ok = false;
+                                    _ = |console_process|::ConsoleProcessService::close_writer(move pipe);
+                                    $output_ok = false;
                                     StdinState::Closed
                                 },
                                 true -> {
                                     let next_written: u64 = written + count;
-                                    $out_written = next_written;
-                                    $out_progressed = count > 0u64;
+                                    $output_written = next_written;
+                                    $output_progressed = count > 0u64;
                                     match next_written == stdin_bytes.length {
                                         true -> {
-                                            _ = |cp|::ConsoleProcessService::close_writer(move pipe);
+                                            _ = |console_process|::ConsoleProcessService::close_writer(move pipe);
                                             StdinState::Closed
                                         },
                                         false -> StdinState::Open { pipe: move pipe }
@@ -174,14 +174,14 @@ machine feed_stdin(
                                 }
                             }
                         },
-                        |cp|::PipeTransferOutcome::Error { kind } -> {
-                            _ = |cp|::ConsoleProcessService::close_writer(move pipe);
+                        |console_process|::PipeTransferOutcome::Error { kind } -> {
+                            _ = |console_process|::ConsoleProcessService::close_writer(move pipe);
                             match kind {
-                                |cp|::ProcessErrorKind::BrokenPipe -> {
-                                    $out_written = stdin_bytes.length;
+                                |console_process|::ProcessErrorKind::BrokenPipe -> {
+                                    $output_written = stdin_bytes.length;
                                 },
                                 _ -> {
-                                    $out_ok = false;
+                                    $output_ok = false;
                                 }
                             };
                             StdinState::Closed
@@ -190,12 +190,13 @@ machine feed_stdin(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 machine collect_with_stdin(
-    child: |cp|::SpawnedChild,
+    child: |console_process|::SpawnedChild,
     deadline: Deadline,
     stdin_bytes: @[u8],
     stdout: @mutable [u8],
@@ -205,7 +206,7 @@ machine collect_with_stdin(
     blocks?
     terminates?
 {
-    let |cp|::SpawnedChild {
+    let |console_process|::SpawnedChild {
         process as running,
         stdin as input,
         stdout as out_pipe,
@@ -213,20 +214,20 @@ machine collect_with_stdin(
     } = move child;
     let outcome: Result = match stdin_bytes.length == 0u64 {
         true -> {
-            _ = |cp|::ConsoleProcessService::close_writer(move input);
+            _ = |console_process|::ConsoleProcessService::close_writer(move input);
             let result: Result = blocks? poll(move running, StdinState::Closed, stdin_bytes, 0u64, @out_pipe, @err_pipe, stdout, stderr, 0, 0, deadline);
-            _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-            _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
             result
         },
         false -> {
-            let ready: |cp|::ProcessUnitOutcome = |cp|::ConsoleProcessService::set_writer_nonblocking(@input);
-            match ready in |cp|::ProcessUnitOutcome::Ok {
+            let ready: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::set_writer_nonblocking(@input);
+            match ready in |console_process|::ProcessUnitOutcome::Ok {
                 false -> {
-                    _ = |cp|::ConsoleProcessService::close_writer(move input);
-                    _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
-                    _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                    _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                    _ = |console_process|::ConsoleProcessService::close_writer(move input);
+                    _ = blocks? |console_process|::ConsoleProcessService::terminate(move running);
+                    _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                    _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
                     Result::Incomplete
                 },
                 true -> {
@@ -243,8 +244,8 @@ machine collect_with_stdin(
                         0,
                         deadline
                     );
-                    _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-                    _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
+                    _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
+                    _ = |console_process|::ConsoleProcessService::close_reader(move err_pipe);
                     result
                 }
             }
@@ -254,76 +255,88 @@ machine collect_with_stdin(
 }
 
 machine poll(
-    child: |cp|::ChildProcess,
+    child: |console_process|::ChildProcess,
     stdin_state: StdinState,
     stdin_bytes: @[u8],
-    in_len: u64,
-    out_pipe: @|cp|::PipeReader,
-    err_pipe: @|cp|::PipeReader,
+    in_length: u64,
+    output_pipe: @|console_process|::PipeReader,
+    error_pipe: @|console_process|::PipeReader,
     stdout: @mutable [u8],
     stderr: @mutable [u8],
-    out_len: u64,
-    err_len: u64,
+    output_length: u64,
+    error_length: u64,
     deadline: Deadline
 ) -> Result
     reaches |launch|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
-    requires in_len <= stdin_bytes.length && out_len <= stdout.length && err_len <= stderr.length
+    requires in_length <= stdin_bytes.length && output_length <= stdout.length && error_length <= stderr.length
 {
     // Sample the process first. After exit we still have to collect the
     // final bytes written since the last poll.
-    let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
-    mutable next_in_len: u64 = in_len;
+    let state: |console_process|::WaitPollOutcome = |console_process|::ConsoleProcessService::try_wait(move child);
+    mutable next_in_length: u64 = in_length;
     mutable in_ok: bool8 = true;
     mutable in_progressed: bool8 = false;
-    let next_stdin: StdinState = blocks? feed_stdin(move stdin_state, stdin_bytes, in_len, @mutable next_in_len, @mutable in_ok, @mutable in_progressed);
-    let out: Progress = blocks? drain(out_pipe, stdout, out_len);
-    let error: Progress = blocks? drain(err_pipe, stderr, err_len);
-    let complete: bool8 = in_ok && next_in_len <= stdin_bytes.length && out.ok && error.ok;
+    let next_stdin: StdinState = blocks? feed_stdin(move stdin_state, stdin_bytes, in_length, @mutable next_in_length, @mutable in_ok, @mutable in_progressed);
+    let output: Progress = blocks? drain(output_pipe, stdout, output_length);
+    let error: Progress = blocks? drain(error_pipe, stderr, error_length);
+    let complete: bool8 = in_ok && next_in_length <= stdin_bytes.length && output.ok && error.ok;
     let window: |limits|::CaptureWindow = |limits|::capture_window(deadline.start, |time_host|::TimeHost::monotonic_ticks(), deadline.frequency);
-    let outcome: Result = match state {
-        |cp|::WaitPollOutcome::Error { .. } -> {
+    let outcome: Result = match
+    state {
+        |console_process|::WaitPollOutcome::Error { .. } -> {
             close_stdin(move next_stdin);
             Result::Incomplete
-        },
-        |cp|::WaitPollOutcome::Exited { status } -> {
+        }, |console_process|::WaitPollOutcome::Exited { status } -> {
             close_stdin(move next_stdin);
             match complete && !(window in |limits|::CaptureWindow::Expired) {
                 true -> Result::Observed {
                         status: status,
-                        stdout_length: out.length,
+                        stdout_length: output.length,
                         stderr_length: error.length
                     },
                 false -> Result::Incomplete
             }
-        },
-        |cp|::WaitPollOutcome::Running { child as live } -> {
+        }, |console_process|::WaitPollOutcome::Running { child as live } -> {
             match {
                 !complete || !(window in |limits|::CaptureWindow::Executing) -> {
                     close_stdin(move next_stdin);
-                    _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
+                    _ = blocks? |console_process|::ConsoleProcessService::terminate(move live);
                     Result::Incomplete
                 },
                 _ -> {
-                    match !in_progressed && out.length == out_len && error.length == err_len {
+                    match !in_progressed && output.length == output_length && error.length == error_length {
                         true -> {
-                            blocks? |cp|::PipeProbe::wait_activity(@live, out_pipe, err_pipe, |limits|::INSTALLED_POLL_MILLIS as u32);
+                            blocks? |console_process|::PipeProbe::wait_activity(@live, output_pipe, error_pipe, |limits|::INSTALLED_POLL_MILLIS as u32);
                         },
                         false -> {}
                     };
-                    blocks? poll(move live, move next_stdin, stdin_bytes, next_in_len, out_pipe, err_pipe, stdout, stderr, out.length, error.length, deadline)
+                    blocks? poll(
+                        move live,
+                        move next_stdin,
+                        stdin_bytes,
+                        next_in_length,
+                        output_pipe,
+                        error_pipe,
+                        stdout,
+                        stderr,
+                        output.length,
+                        error.length,
+                        deadline
+                    )
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
 // Drain only the bytes already available at the start of this round. A
 // continuously writing stream must still give its sibling a turn.
 machine drain(
-    pipe: @|cp|::PipeReader,
+    pipe: @|console_process|::PipeReader,
     buffer: @mutable [u8],
     offset: u64
 ) -> Progress
@@ -331,9 +344,9 @@ machine drain(
     requires offset <= buffer.length
     ensures result.length <= buffer.length
 {
-    let outcome: Progress = match blocks? |cp|::PipeProbe::available(pipe) {
-        |cp|::PipeTransferOutcome::Error { .. } -> Progress { .. },
-        |cp|::PipeTransferOutcome::Ok { count } -> {
+    let outcome: Progress = match blocks? |console_process|::PipeProbe::available(pipe) {
+        |console_process|::PipeTransferOutcome::Error { .. } -> Progress { .. },
+        |console_process|::PipeTransferOutcome::Ok { count } -> {
             match count <= buffer.length - offset {
                 false -> Progress { .. },
                 true -> blocks? read_ready(pipe, buffer, offset + count, count)
@@ -344,7 +357,7 @@ machine drain(
 }
 
 machine read_ready(
-    pipe: @|cp|::PipeReader,
+    pipe: @|console_process|::PipeReader,
     buffer: @mutable [u8],
     end: u64,
     remaining: u64
@@ -358,9 +371,9 @@ machine read_ready(
         true -> Progress { ok: true, length: end },
         false -> {
             let offset: u64 = end - remaining;
-            match blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
-                |cp|::PipeTransferOutcome::Error { .. } -> Progress { .. },
-                |cp|::PipeTransferOutcome::Ok { count } -> {
+            match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                |console_process|::PipeTransferOutcome::Error { .. } -> Progress { .. },
+                |console_process|::PipeTransferOutcome::Ok { count } -> {
                     match count > 0 && count <= remaining {
                         true -> blocks? read_ready(pipe, buffer, end, remaining - count),
                         false -> Progress { .. }

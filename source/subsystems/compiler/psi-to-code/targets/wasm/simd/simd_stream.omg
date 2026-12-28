@@ -1,7 +1,7 @@
 // Constants, records, bytecode stream helpers, and scratch-local allocator for Wasm SIMD emission.
 
-use lowering/atomics_and_memory64.omg as am;
-use binary/leb128.omg as leb;
+use lowering/atomics_and_memory64.omg;
+use binary/leb128.omg;
 use simd/simd_v128.omg as simd;
 
 public const SIMD_STATUS_OK: u8 = 0u8;
@@ -747,18 +747,18 @@ public machine emit_byte(
 }
 
 machine emit_uleb_u32(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: SimdByteStream,
     value: u32
 ) -> SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
-            let encoded: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, stream.cursor, value);
-            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+            let encoded: |leb128|::EncodeResult = |leb128|::encode_u32(output_bytes, stream.cursor, value);
+            match (encoded.status == |leb128|::CODEC_OK) && (encoded.next_cursor <= output_bytes.length) {
                 true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
@@ -768,18 +768,18 @@ machine emit_uleb_u32(
 }
 
 machine emit_uleb_u64(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: SimdByteStream,
     value: u64
 ) -> SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
-            let encoded: |leb|::EncodeResult = |leb|::encode_u64(out_bytes, stream.cursor, value);
-            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+            let encoded: |leb128|::EncodeResult = |leb128|::encode_u64(output_bytes, stream.cursor, value);
+            match (encoded.status == |leb128|::CODEC_OK) && (encoded.next_cursor <= output_bytes.length) {
                 true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
@@ -789,18 +789,18 @@ machine emit_uleb_u64(
 }
 
 machine emit_sleb_i32_bits(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: SimdByteStream,
     value_bits: u32
 ) -> SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
-            let encoded: |leb|::EncodeResult = |leb|::encode_i32_bits(out_bytes, stream.cursor, value_bits);
-            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+            let encoded: |leb128|::EncodeResult = |leb128|::encode_i32_bits(output_bytes, stream.cursor, value_bits);
+            match (encoded.status == |leb128|::CODEC_OK) && (encoded.next_cursor <= output_bytes.length) {
                 true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
@@ -810,18 +810,18 @@ machine emit_sleb_i32_bits(
 }
 
 machine emit_sleb_i64_bits(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: SimdByteStream,
     value_bits: u64
 ) -> SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
-            let encoded: |leb|::EncodeResult = |leb|::encode_i64_bits(out_bytes, stream.cursor, value_bits);
-            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+            let encoded: |leb128|::EncodeResult = |leb128|::encode_i64_bits(output_bytes, stream.cursor, value_bits);
+            match (encoded.status == |leb128|::CODEC_OK) && (encoded.next_cursor <= output_bytes.length) {
                 true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
@@ -831,18 +831,18 @@ machine emit_sleb_i64_bits(
 }
 
 machine emit_prefixed(
-    out_bytes: @mutable [u8],
+    output_bytes: @mutable [u8],
     stream: SimdByteStream,
-    prefixed_op: |simd|::WasmPrefixedOp
+    prefixed_operation: |simd|::WasmPrefixedOp
 ) -> SimdByteStream
-    requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
+    requires stream.cursor <= output_bytes.length
+    ensures result.cursor <= output_bytes.length
 {
     let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
-            let encoded: |leb|::EncodeResult = |simd|::encode_prefixed_op(out_bytes, stream.cursor, prefixed_op);
-            match (encoded.status == |leb|::CODEC_OK) && (encoded.next_cursor <= out_bytes.length) {
+            let encoded: |leb128|::EncodeResult = |simd|::encode_prefixed_op(output_bytes, stream.cursor, prefixed_operation);
+            match (encoded.status == |leb128|::CODEC_OK) && (encoded.next_cursor <= output_bytes.length) {
                 true -> SimdByteStream { status: SIMD_STATUS_OK, cursor: encoded.next_cursor },
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
@@ -934,7 +934,7 @@ public machine emit_if_empty(
     ensures result.cursor <= out_bytes.length
 {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_IF);
-    emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
+    emit_byte(out_bytes, after_opcode, |atomics_and_memory64|::BLOCK_EMPTY)
 }
 
 public machine emit_loop_empty(
@@ -945,7 +945,7 @@ public machine emit_loop_empty(
     ensures result.cursor <= out_bytes.length
 {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOOP);
-    emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
+    emit_byte(out_bytes, after_opcode, |atomics_and_memory64|::BLOCK_EMPTY)
 }
 
 public machine emit_br_if(

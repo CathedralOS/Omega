@@ -2,7 +2,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as spwire;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use publication/canonical_publish.omg as canon;
@@ -147,8 +147,8 @@ machine find_machine_block_by_id_top(
     let outcome: u64 = match index == 0u64 && target_id > 0u64 && target_id <= block_count {
         true -> {
             let slot: u64 = target_id - 1u64;
-            let row_idx: u64 = first_block + slot;
-            match row_idx < input.blocks.rows.length && input.blocks.rows[row_idx].id == target_id {
+            let row_index: u64 = first_block + slot;
+            match row_index < input.blocks.rows.length && input.blocks.rows[row_index].id == target_id {
                 true -> slot,
                 false -> find_machine_block_by_id_scan(input, first_block, block_count, target_id, 0u64)
             }
@@ -196,8 +196,8 @@ machine find_block_ext_for_slot(
 machine is_struct_direct_call_tag(
     tag: u8
 ) -> bool8 {
-    tag == |sop_enc|::OP_CALL_SCALAR || tag == |sop_enc|::OP_CALL_UNIT || tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR || tag == |sop_enc|::OP_CALL_STRUCTURAL
-        || tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS
+    tag == |structural_operation_encode|::OP_CALL_SCALAR || tag == |structural_operation_encode|::OP_CALL_UNIT || tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_SCALAR
+        || tag == |structural_operation_encode|::OP_CALL_STRUCTURAL || tag == |structural_operation_encode|::OP_CALL_STRUCTURAL_WITH_SCALARS
 }
 
 machine boundary_call_target(
@@ -209,7 +209,7 @@ machine boundary_call_target(
         false -> 0u64,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
-            match sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL {
+            match sop.op_tag == |structural_operation_encode|::OP_BOUNDARY_CALL {
                 true -> sop.id_a,
                 false -> 0u64
             }
@@ -271,12 +271,10 @@ machine block_requirements(
                         input,
                         row.first_a as u64,
                         row.count_a as u64
-                    )) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |sop_enc|::OP_CALL_SCALAR && has_loan(
-                        input,
-                        row.first_a as u64,
-                        row.count_a as u64
-                    )))) || (tag == |sop_enc|::OP_BOUNDARY_CALL && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64)))
-                        || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
+                    )) || (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0 || (tag != |structural_operation_encode|::OP_CALL_SCALAR
+                        && has_loan(input, row.first_a as u64, row.count_a as u64)))) || (tag == |structural_operation_encode|::OP_BOUNDARY_CALL
+                        && (row.count_b != 0 || has_loan(input, row.first_a as u64, row.count_a as u64))) || tag == |structural_operation_encode|::OP_TRAPPING_INTEGER
+                        || (tag >= |structural_operation_encode|::OP_INTEGER_EXACT_CAST && tag <= |structural_operation_encode|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> scalar_call_obligations(input, operation)
             };
@@ -317,13 +315,13 @@ machine block_requirements(
         row: |canon|::PublishedStructOp
     ) -> bool8 {
         let tag: u8 = row.op_tag;
-        let is_establish: bool8 = tag == |sop_enc|::OP_ESTABLISH_RECORD || tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL || tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE
-            || tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE;
-        let res_slot: u64 = row.result_idx as u64;
+        let is_establish: bool8 = tag == |structural_operation_encode|::OP_ESTABLISH_RECORD || tag == |structural_operation_encode|::OP_ESTABLISH_ZEROED_STRUCTURAL
+            || tag == |structural_operation_encode|::OP_ESTABLISH_SCALAR_CASE || tag == |structural_operation_encode|::OP_ESTABLISH_STRUCTURAL_CASE;
+        let result_slot: u64 = row.result_idx as u64;
         transition {
             input.requirement_list_count == 0u64 -> false,
-            is_establish && res_slot < input.struct_op_result_count && res_slot < input.struct_op_results.length ->
-                has_data_requirement(input, input.struct_op_results[res_slot].structural_type, 0u64),
+            is_establish && result_slot < input.struct_op_result_count && result_slot < input.struct_op_results.length ->
+                has_data_requirement(input, input.struct_op_results[result_slot].structural_type, 0u64),
             _ -> false
         }
     }
@@ -331,18 +329,21 @@ machine block_requirements(
     machine measured_access(
         tag: u8
     ) -> bool8 {
-        tag == |sop_enc|::OP_BYTE_SEQUENCE_READ || tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE || tag == |storage_ops|::OP_ELEMENT_VIEW_READ || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED
-            || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE || tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE
+        tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_READ || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_WRITE || tag == |storage_ops|::OP_ELEMENT_VIEW_READ
+            || tag == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == |structural_operation_encode|::OP_BYTE_SEQUENCE_SUBSLICE
+            || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_SUBSLICE
     }
 
     machine runtime_indexed_path_tag(
         tag: u8
     ) -> bool8 {
-        tag == |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED
-            || tag == |sop_enc|::OP_STRUCTURAL_LEAF_COPY || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
-            || tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP || tag == |sop_enc|::OP_MOVE_STRUCTURAL_FIELD || tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE
-            || tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 93u8 || tag == 100u8 || tag == 106u8 || tag == 131u8 || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT
-            || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
+        tag == |structural_operation_encode|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+            || tag == |structural_operation_encode|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED || tag == |structural_operation_encode|::OP_STRUCTURAL_LEAF_COPY
+            || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |structural_operation_encode|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED
+            || tag == |structural_operation_encode|::OP_STRUCTURAL_CASE_MEMBERSHIP || tag == |structural_operation_encode|::OP_MOVE_STRUCTURAL_FIELD
+            || tag == |structural_operation_encode|::OP_ELEMENT_VIEW_WRITE || tag == 58u8 || tag == 59u8 || tag == 60u8 || tag == 86u8 || tag == 93u8
+            || tag == 100u8 || tag == 106u8 || tag == 131u8 || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
+            || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING
     }
 
     machine indexed(
@@ -401,11 +402,11 @@ machine count_nominal_cleanups_in_slice(
     let outcome: u64 = match offset == count {
         true -> accumulator,
         false -> {
-            let next_acc: u64 = match input.cleanup_actions[first + offset].tag == |spwire|::TAG_CLEANUP_INVOKE_OWNED && accumulator < |canon|::CANONICAL_MAX_OPS {
+            let next_accumulator: u64 = match input.cleanup_actions[first + offset].tag == |spwire|::TAG_CLEANUP_INVOKE_OWNED && accumulator < |canon|::CANONICAL_MAX_OPS {
                 true -> accumulator + 1u64,
                 false -> accumulator
             };
-            count_nominal_cleanups_in_slice(input, first, count, offset + 1u64, next_acc)
+            count_nominal_cleanups_in_slice(input, first, count, offset + 1u64, next_accumulator)
         }
     };
     outcome
@@ -430,11 +431,11 @@ machine count_nominal_cleanups_in_cases(
             let cs: |canon|::PublishedCaseSucc = input.case_succs[first_case + offset];
             let cf: u64 = cs.first_cleanup as u64;
             let cc: u64 = cs.cleanup_count as u64;
-            let next_acc: u64 = match cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
+            let next_accumulator: u64 = match cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
                 true -> count_nominal_cleanups_in_slice(input, cf, cc, 0u64, accumulator),
                 false -> accumulator
             };
-            count_nominal_cleanups_in_cases(input, first_case, case_count, offset + 1u64, next_acc)
+            count_nominal_cleanups_in_cases(input, first_case, case_count, offset + 1u64, next_accumulator)
         }
     };
     outcome
@@ -457,11 +458,11 @@ machine count_nominal_cleanups_in_machine(
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> accumulator,
         _ -> {
             let bslot: u64 = spec.first_block + index;
-            let ext_idx: u64 = find_block_ext_for_slot(input, spec, bslot);
-            let next_acc: u64 = match ext_idx < input.block_ext_count {
+            let block_extension_index: u64 = find_block_ext_for_slot(input, spec, bslot);
+            let next_accumulator: u64 = match block_extension_index < input.block_ext_count {
                 false -> accumulator,
                 true -> {
-                    let ext: |canon|::PublishedBlockExt = input.block_exts[ext_idx];
+                    let ext: |canon|::PublishedBlockExt = input.block_exts[block_extension_index];
                     match {
                         ext.term_kind == |twire|::TAG_STRUCTURAL_CASE -> {
                             let csf: u64 = ext.first_case_succ as u64;
@@ -489,7 +490,7 @@ machine count_nominal_cleanups_in_machine(
                     }
                 }
             };
-            count_nominal_cleanups_in_machine(input, spec, index + 1u64, next_acc)
+            count_nominal_cleanups_in_machine(input, spec, index + 1u64, next_accumulator)
         }
     };
     outcome
@@ -841,7 +842,7 @@ machine count_crashes_in_machine(
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> (|canon|::CANONICAL_MAX_OPS + 1),
         _ -> {
             let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
-            let next_acc: u64 = match row.exit {
+            let next_accumulator: u64 = match row.exit {
                 |scalar|::ScalarExit::Crash { edge as _, cause as _ } ->
                     match accumulator < |canon|::CANONICAL_MAX_OPS {
                         true -> accumulator + 1u64,
@@ -849,7 +850,7 @@ machine count_crashes_in_machine(
                     },
                 _ -> accumulator
             };
-            count_crashes_in_machine(input, spec, index + 1, next_acc)
+            count_crashes_in_machine(input, spec, index + 1, next_accumulator)
         }
     };
     outcome

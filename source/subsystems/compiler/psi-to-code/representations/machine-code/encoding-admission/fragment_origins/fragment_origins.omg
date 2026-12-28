@@ -143,7 +143,7 @@ public machine calls_are_sorted(
 
 machine bs_call_site(
     calls: @[CallSiteRow],
-    inst_id: u64,
+    instruction_id: u64,
     lo: u64,
     span: u64
 ) -> UniqueCallLookup
@@ -157,38 +157,38 @@ machine bs_call_site(
             match half < span && half < calls.length - lo {
                 false -> UniqueCallLookup { found: false, index: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    match mid < calls.length && remaining >= 1u64 {
+                    match midpoint < calls.length && remaining >= 1u64 {
                         false -> UniqueCallLookup { found: false, index: 0u64 },
                         true -> {
-                            let row: CallSiteRow = calls[mid];
-                            match row.instruction == inst_id {
+                            let row: CallSiteRow = calls[midpoint];
+                            match row.instruction == instruction_id {
                                 true -> {
-                                    let prev_dup: bool8 = match mid > 0u64 {
-                                        true -> calls[mid - 1u64].instruction == inst_id,
+                                    let previous_dup: bool8 = match midpoint > 0u64 {
+                                        true -> calls[midpoint - 1u64].instruction == instruction_id,
                                         false -> false
                                     };
-                                    let next_dup: bool8 = match mid + 1u64 < calls.length {
-                                        true -> calls[mid + 1u64].instruction == inst_id,
+                                    let next_dup: bool8 = match midpoint + 1u64 < calls.length {
+                                        true -> calls[midpoint + 1u64].instruction == instruction_id,
                                         false -> false
                                     };
-                                    match prev_dup || next_dup {
+                                    match previous_dup || next_dup {
                                         true -> UniqueCallLookup { found: false, index: 0u64 },
-                                        false -> UniqueCallLookup { found: true, index: mid }
+                                        false -> UniqueCallLookup { found: true, index: midpoint }
                                     }
                                 },
                                 false ->
-                                    match row.instruction < inst_id {
+                                    match row.instruction < instruction_id {
                                         true -> {
-                                            let right_lo: u64 = mid + 1u64;
+                                            let right_lo: u64 = midpoint + 1u64;
                                             let right_span: u64 = remaining - 1u64;
                                             match right_lo <= calls.length && right_span <= calls.length - right_lo && right_span < span {
-                                                true -> bs_call_site(calls, inst_id, right_lo, right_span),
+                                                true -> bs_call_site(calls, instruction_id, right_lo, right_span),
                                                 false -> UniqueCallLookup { found: false, index: 0u64 }
                                             }
                                         },
-                                        false -> bs_call_site(calls, inst_id, lo, half)
+                                        false -> bs_call_site(calls, instruction_id, lo, half)
                                     }
                             }
                         }
@@ -202,23 +202,23 @@ machine bs_call_site(
 
 machine linear_unique_call(
     calls: @[CallSiteRow],
-    inst_id: u64,
+    instruction_id: u64,
     entry_index: u64,
     found: bool8,
-    found_idx: u64
+    found_index: u64
 ) -> UniqueCallLookup
     requires entry_index <= calls.length
     terminates by calls.length - entry_index
 {
     let outcome: UniqueCallLookup = match entry_index >= calls.length {
-        true -> UniqueCallLookup { found: found, index: found_idx },
+        true -> UniqueCallLookup { found: found, index: found_index },
         false ->
-            match calls[entry_index].instruction == inst_id {
-                false -> linear_unique_call(calls, inst_id, entry_index + 1u64, found, found_idx),
+            match calls[entry_index].instruction == instruction_id {
+                false -> linear_unique_call(calls, instruction_id, entry_index + 1u64, found, found_index),
                 true ->
                     match found {
                         true -> UniqueCallLookup { found: false, index: 0u64 },
-                        false -> linear_unique_call(calls, inst_id, entry_index + 1u64, true, entry_index)
+                        false -> linear_unique_call(calls, instruction_id, entry_index + 1u64, true, entry_index)
                     }
             }
     };
@@ -319,30 +319,30 @@ machine ok_control(
 machine resolve_call_control_provenance(
     calls: @[CallSiteRow],
     calls_sorted: bool8,
-    term: BlockTerminatorInfo,
-    inst_id: u64,
-    inst_kind: u64,
+    terminator: BlockTerminatorInfo,
+    instruction_id: u64,
+    instruction_kind: u64,
     call_target: u64
 ) -> ControlProvenanceResult {
-    let lookup: UniqueCallLookup = find_unique_call_site(calls, calls_sorted, inst_id);
+    let lookup: UniqueCallLookup = find_unique_call_site(calls, calls_sorted, instruction_id);
     let outcome: ControlProvenanceResult = match lookup.found && lookup.index < calls.length {
         false -> err_control(),
         true -> {
             let row: CallSiteRow = calls[lookup.index];
             let exp_owner_kind: u64 = match {
-                term.kind == TERM_INVOKE_NO_NORMAL -> OWNER_INVOKE_NO_NORMAL,
-                term.kind == TERM_OPERATION_INVOKE_NO_NORMAL -> OWNER_INSTALLATION_WORK,
+                terminator.kind == TERM_INVOKE_NO_NORMAL -> OWNER_INVOKE_NO_NORMAL,
+                terminator.kind == TERM_OPERATION_INVOKE_NO_NORMAL -> OWNER_INSTALLATION_WORK,
                 _ -> 0u64
             };
             match {
                 row.target != call_target -> err_control(),
-                inst_kind == INST_TAIL_CALL ->
-                    match term.kind == TERM_TAIL_CALL && term.instruction == inst_id && row.owner_kind == OWNER_OPERATION {
+                instruction_kind == INST_TAIL_CALL ->
+                    match terminator.kind == TERM_TAIL_CALL && terminator.instruction == instruction_id && row.owner_kind == OWNER_OPERATION {
                         false -> err_control(),
-                        true -> ok_control(PROV_TAIL_CALL, PRED_NONE, term.psi_edge_or_op, row.owner_kind, row.owner_id)
+                        true -> ok_control(PROV_TAIL_CALL, PRED_NONE, terminator.psi_edge_or_op, row.owner_kind, row.owner_id)
                     },
-                inst_kind == INST_INVOKE_NO_NORMAL ->
-                    match exp_owner_kind != 0u64 && term.instruction == inst_id && row.owner_kind == exp_owner_kind && row.owner_id == term.psi_edge_or_op {
+                instruction_kind == INST_INVOKE_NO_NORMAL ->
+                    match exp_owner_kind != 0u64 && terminator.instruction == instruction_id && row.owner_kind == exp_owner_kind && row.owner_id == terminator.psi_edge_or_op {
                         false -> err_control(),
                         true -> ok_control(PROV_INTERNAL_CALL, PRED_NONE, call_target, row.owner_kind, row.owner_id)
                     },
@@ -357,7 +357,7 @@ machine resolve_call_control_provenance(
 
 machine resolve_foreign_control_provenance(
     foreign_calls: @[ForeignCallRow],
-    inst_id: u64,
+    instruction_id: u64,
     foreign_boundary: u64,
     foreign_ordinal: u64
 ) -> ControlProvenanceResult {
@@ -365,7 +365,7 @@ machine resolve_foreign_control_provenance(
         false -> err_control(),
         true -> {
             let frow: ForeignCallRow = foreign_calls[foreign_ordinal];
-            match frow.instruction == inst_id && frow.boundary == foreign_boundary {
+            match frow.instruction == instruction_id && frow.boundary == foreign_boundary {
                 false -> err_control(),
                 true -> ok_control(PROV_NORMALIZED_FOREIGN_CALL, PRED_NONE, frow.invocation_site, 0u64, foreign_ordinal)
             }
@@ -376,12 +376,12 @@ machine resolve_foreign_control_provenance(
 
 machine resolve_conditional_branch_predicate(
     term_kind: u64,
-    inst_kind: u64
+    instruction_kind: u64
 ) -> u64 {
     transition {
-        term_kind == TERM_COND_NONZERO && inst_kind == INST_BRANCH_IF_NONZERO_I64 -> PRED_BRANCH_IF_NONZERO_I64_V1,
+        term_kind == TERM_COND_NONZERO && instruction_kind == INST_BRANCH_IF_NONZERO_I64 -> PRED_BRANCH_IF_NONZERO_I64_V1,
         term_kind == TERM_COND_NONZERO -> PRED_NONZERO_V1,
-        term_kind == TERM_COND_ZERO && inst_kind == INST_BRANCH_IF_ZERO_I64 -> PRED_BRANCH_IF_ZERO_I64_V1,
+        term_kind == TERM_COND_ZERO && instruction_kind == INST_BRANCH_IF_ZERO_I64 -> PRED_BRANCH_IF_ZERO_I64_V1,
         term_kind == TERM_COND_ZERO -> PRED_ZERO_V1,
         term_kind == TERM_COND_U64_LT -> PRED_U64_LT_V1,
         term_kind == TERM_COND_I64_LT -> PRED_I64_LT_V1,
@@ -393,22 +393,23 @@ machine resolve_conditional_branch_predicate(
 }
 
 machine resolve_terminator_control_provenance(
-    term: BlockTerminatorInfo,
-    inst_kind: u64
+    terminator: BlockTerminatorInfo,
+    instruction_kind: u64
 ) -> ControlProvenanceResult {
-    let is_cond_branch: bool8 = term.kind == TERM_COND_NONZERO || term.kind == TERM_COND_ZERO || term.kind == TERM_COND_U64_LT || term.kind == TERM_COND_I64_LT
-        || term.kind == TERM_COND_U64_GE || term.kind == TERM_COND_I64_GE || term.kind == TERM_COND_U64_LE || term.kind == TERM_COND_U64_GT;
+    let is_condition_branch: bool8 = terminator.kind == TERM_COND_NONZERO || terminator.kind == TERM_COND_ZERO || terminator.kind == TERM_COND_U64_LT
+        || terminator.kind == TERM_COND_I64_LT || terminator.kind == TERM_COND_U64_GE || terminator.kind == TERM_COND_I64_GE || terminator.kind == TERM_COND_U64_LE
+        || terminator.kind == TERM_COND_U64_GT;
     let outcome: ControlProvenanceResult = match {
-        term.kind == TERM_TAIL_CALL || term.kind == TERM_INVOKE_NO_NORMAL || term.kind == TERM_OPERATION_INVOKE_NO_NORMAL -> err_control(),
-        term.kind == TERM_JUMP && successor_valid(term.taken) -> ok_control(PROV_JUMP, PRED_NONE, term.taken.psi_edge, 0u64, 0u64),
-        term.kind == TERM_RETURN -> ok_control(PROV_RETURN, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
-        term.kind == TERM_HOSTED_EXIT_PROCESS -> ok_control(PROV_HOSTED_EXIT_PROCESS, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
-        term.kind == TERM_CRASH -> ok_control(PROV_CRASH, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
-        term.kind == TERM_ELIMINATE_EMPTY -> ok_control(PROV_ELIMINATE_EMPTY, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
-        term.kind == TERM_OPERATION_TRAP -> ok_control(PROV_OPERATION_TRAP, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
-        term.kind == TERM_PRIVILEGE_EXIT -> ok_control(PROV_PRIVILEGE_EXIT, PRED_NONE, term.psi_edge_or_op, 0u64, 0u64),
-        is_cond_branch && successor_valid(term.taken) && successor_valid(term.fallthrough) ->
-            ok_control(PROV_CONDITIONAL_BRANCH, resolve_conditional_branch_predicate(term.kind, inst_kind), term.taken.psi_edge, 0u64, 0u64),
+        terminator.kind == TERM_TAIL_CALL || terminator.kind == TERM_INVOKE_NO_NORMAL || terminator.kind == TERM_OPERATION_INVOKE_NO_NORMAL -> err_control(),
+        terminator.kind == TERM_JUMP && successor_valid(terminator.taken) -> ok_control(PROV_JUMP, PRED_NONE, terminator.taken.psi_edge, 0u64, 0u64),
+        terminator.kind == TERM_RETURN -> ok_control(PROV_RETURN, PRED_NONE, terminator.psi_edge_or_op, 0u64, 0u64),
+        terminator.kind == TERM_HOSTED_EXIT_PROCESS -> ok_control(PROV_HOSTED_EXIT_PROCESS, PRED_NONE, terminator.psi_edge_or_op, 0u64, 0u64),
+        terminator.kind == TERM_CRASH -> ok_control(PROV_CRASH, PRED_NONE, terminator.psi_edge_or_op, 0u64, 0u64),
+        terminator.kind == TERM_ELIMINATE_EMPTY -> ok_control(PROV_ELIMINATE_EMPTY, PRED_NONE, terminator.psi_edge_or_op, 0u64, 0u64),
+        terminator.kind == TERM_OPERATION_TRAP -> ok_control(PROV_OPERATION_TRAP, PRED_NONE, terminator.psi_edge_or_op, 0u64, 0u64),
+        terminator.kind == TERM_PRIVILEGE_EXIT -> ok_control(PROV_PRIVILEGE_EXIT, PRED_NONE, terminator.psi_edge_or_op, 0u64, 0u64),
+        is_condition_branch && successor_valid(terminator.taken) && successor_valid(terminator.fallthrough) ->
+            ok_control(PROV_CONDITIONAL_BRANCH, resolve_conditional_branch_predicate(terminator.kind, instruction_kind), terminator.taken.psi_edge, 0u64, 0u64),
         _ -> err_control()
     };
     outcome

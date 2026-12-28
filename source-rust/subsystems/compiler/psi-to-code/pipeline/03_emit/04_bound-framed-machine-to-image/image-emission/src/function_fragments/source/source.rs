@@ -538,7 +538,9 @@ mod machine_row_index_tests {
 
     #[test]
     fn machine_row_index_uses_zero_alloc_fast_path_when_strictly_sorted_and_rejects_duplicates() {
-        let dense: Vec<MachineId> = (1..=10).map(|n| MachineId::new(n).unwrap()).collect();
+        let dense: Vec<MachineId> = (1..=10)
+            .map(|machine_number| MachineId::new(machine_number).unwrap())
+            .collect();
         let dense_index = MachineRowIndex::build(&dense, |&id| id);
         assert!(dense_index.sorted_order.is_none());
         assert_eq!(

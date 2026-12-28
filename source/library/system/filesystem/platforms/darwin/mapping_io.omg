@@ -1,4 +1,4 @@
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 public boundary trait Views {
@@ -12,14 +12,14 @@ public boundary trait Views {
     ) -> u64
         requires hint == 0 && protection == 1 && flags == 2
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead;
 
     machine unmap(
         base: u64,
         length: u64
     ) -> i32
         blocks?
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine current_task(
     ) -> u32
@@ -47,7 +47,7 @@ public boundary trait WritableViews {
     ) -> u64
         requires hint == 0 && protection == 3 && flags == 1
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
 
     machine store(
         task: u32,

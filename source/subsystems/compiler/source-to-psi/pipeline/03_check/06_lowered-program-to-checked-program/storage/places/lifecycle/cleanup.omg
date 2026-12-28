@@ -4,7 +4,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/cleanup.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/owned_cleanup.rs (Catalog & checks)
 
-use {omega_arena}/csr_table.omg as csr;
+use {omega_arena}/csr_table.omg;
 
 public const ABSENT_U64: u64 = 18446744073709551615u64;
 
@@ -104,10 +104,11 @@ machine paths_overlap_step(
     let outcome: bool8 = match offset < llen && offset < rlen {
         false -> true,
         true -> {
-            let ls: PathSeg = segments[lstart + offset];
-            let rs: PathSeg = segments[rstart + offset];
-            let disjoint: bool8 = (ls.kind == SEG_FIELD && rs.kind == SEG_FIELD && ls.value != rs.value) || (ls.kind == SEG_FIXED_INDEX && rs.kind == SEG_FIXED_INDEX
-                && ls.value != rs.value) || (ls.kind == SEG_CASE && rs.kind == SEG_CASE && ls.value != rs.value);
+            let first_path_segment: PathSeg = segments[lstart + offset];
+            let second_path_segment: PathSeg = segments[rstart + offset];
+            let disjoint: bool8 = (first_path_segment.kind == SEG_FIELD && second_path_segment.kind == SEG_FIELD && first_path_segment.value != second_path_segment.value)
+                || (first_path_segment.kind == SEG_FIXED_INDEX && second_path_segment.kind == SEG_FIXED_INDEX && first_path_segment.value != second_path_segment.value)
+                || (first_path_segment.kind == SEG_CASE && second_path_segment.kind == SEG_CASE && first_path_segment.value != second_path_segment.value);
             match disjoint {
                 true -> false,
                 false -> paths_overlap_step(segments, lstart, llen, rstart, rlen, offset + 1u64)
@@ -156,9 +157,9 @@ machine definitely_contains_step(
     let outcome: bool8 = match offset < olen {
         false -> true,
         true -> {
-            let os: PathSeg = segments[ostart + offset];
+            let path_segment: PathSeg = segments[ostart + offset];
             let iseg: PathSeg = segments[istart + offset];
-            match os.kind != SEG_RUNTIME_INDEX && seg_eq(os, iseg) {
+            match path_segment.kind != SEG_RUNTIME_INDEX && seg_eq(path_segment, iseg) {
                 true -> definitely_contains_step(segments, ostart, olen, istart, offset + 1u64),
                 false -> false
             }
@@ -614,8 +615,8 @@ public machine validate_owned_cleanup_invocation(
                 requires_clause_count: 0u64
             },
         true -> {
-            let td: CleanupTypeDecl = types[structural_type_id - 1u64];
-            match td.type_id == structural_type_id {
+            let cleanup_type_declaration: CleanupTypeDecl = types[structural_type_id - 1u64];
+            match cleanup_type_declaration.type_id == structural_type_id {
                 false -> CleanupCatalogCheck {
                         error_code: CAT_ERR_MISSING_TYPE,
                         requires_clause_count: 0u64
@@ -627,27 +628,28 @@ public machine validate_owned_cleanup_invocation(
                                 requires_clause_count: 0u64
                             },
                         true -> {
-                            let md: CleanupMachineDecl = machines[cleanup_machine_id - 1u64];
-                            match md.machine_id == cleanup_machine_id {
+                            let cleanup_machine_declaration: CleanupMachineDecl = machines[cleanup_machine_id - 1u64];
+                            match cleanup_machine_declaration.machine_id == cleanup_machine_id {
                                 false -> CleanupCatalogCheck {
                                         error_code: CAT_ERR_MISSING_MACHINE,
                                         requires_clause_count: 0u64
                                     },
                                 true ->
-                                    match td.has_owned_cleanup && td.cleanup_machine_id == cleanup_machine_id {
+                                    match cleanup_type_declaration.has_owned_cleanup && cleanup_type_declaration.cleanup_machine_id == cleanup_machine_id {
                                         false -> CleanupCatalogCheck {
                                                 error_code: CAT_ERR_MISMATCHED_CLEANUP_TARGET,
                                                 requires_clause_count: 0u64
                                             },
                                         true ->
-                                            match md.erased_scalar_count == 0u64 && md.erased_proof_count == 0u64 {
+                                            match cleanup_machine_declaration.erased_scalar_count == 0u64 && cleanup_machine_declaration.erased_proof_count == 0u64 {
                                                 false -> CleanupCatalogCheck {
                                                         error_code: CAT_ERR_ERASED_PARAMS,
                                                         requires_clause_count: 0u64
                                                     },
-                                                true -> CleanupCatalogCheck {
+                                                true ->
+                                                    CleanupCatalogCheck {
                                                         error_code: CAT_OK,
-                                                        requires_clause_count: md.requires_clause_count
+                                                        requires_clause_count: cleanup_machine_declaration.requires_clause_count
                                                     }
                                             }
                                     }
@@ -691,10 +693,10 @@ machine lower_bound_edge_step(
             match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match writes[mid].edge < target_edge {
+                    let midpoint: u64 = low_index + half_span;
+                    match writes[midpoint].edge < target_edge {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> lower_bound_edge_step(writes, target_edge, next_low, upper_bound, next_span),
@@ -730,10 +732,10 @@ machine upper_bound_edge_step(
             match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match writes[mid].edge <= target_edge {
+                    let midpoint: u64 = low_index + half_span;
+                    match writes[midpoint].edge <= target_edge {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> upper_bound_edge_step(writes, target_edge, next_low, upper_bound, next_span),
@@ -770,14 +772,14 @@ machine ordinal_bound_step(
             match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
+                    let midpoint: u64 = low_index + half_span;
                     let take_right: bool8 = match inclusive {
-                        true -> writes[mid].action_ordinal <= action_ordinal,
-                        false -> writes[mid].action_ordinal < action_ordinal
+                        true -> writes[midpoint].action_ordinal <= action_ordinal,
+                        false -> writes[midpoint].action_ordinal < action_ordinal
                     };
                     match take_right {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;
                             match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> ordinal_bound_step(writes, action_ordinal, inclusive, next_low, upper_bound, next_span),
@@ -801,9 +803,9 @@ public machine cleanup_write_span_for_edge(
 ) -> CleanupWriteSpan
     requires write_count <= writes.length
 {
-    let start_pos: u64 = lower_bound_edge_step(writes, edge, 0u64, write_count, write_count);
-    let end_pos: u64 = upper_bound_edge_step(writes, edge, start_pos, write_count, write_count - start_pos);
-    CleanupWriteSpan { start_index: start_pos, end_index: end_pos }
+    let start_position: u64 = lower_bound_edge_step(writes, edge, 0u64, write_count, write_count);
+    let end_position: u64 = upper_bound_edge_step(writes, edge, start_position, write_count, write_count - start_position);
+    CleanupWriteSpan { start_index: start_position, end_index: end_position }
 }
 
 // Mirrors `places.rs::cleanup_writes_on_edge_up_to`.
@@ -820,7 +822,7 @@ public machine cleanup_write_span_on_edge_up_to(
     let outcome: CleanupWriteSpan = match edge_span.start_index <= edge_span.end_index && edge_span.end_index <= writes.length {
         false -> CleanupWriteSpan { start_index: 0u64, end_index: 0u64 },
         true -> {
-            let end_pos: u64 = ordinal_bound_step(
+            let end_position: u64 = ordinal_bound_step(
                 writes,
                 action_ordinal,
                 inclusive,
@@ -828,7 +830,7 @@ public machine cleanup_write_span_on_edge_up_to(
                 edge_span.end_index,
                 edge_span.end_index - edge_span.start_index
             );
-            CleanupWriteSpan { start_index: edge_span.start_index, end_index: end_pos }
+            CleanupWriteSpan { start_index: edge_span.start_index, end_index: end_position }
         }
     };
     outcome
@@ -1027,23 +1029,23 @@ public machine build_recast_use_csr(
     let outcome: RecastUseCsrOutcome = match pair_count > points_out.length || pair_count > 4294967295u64 || recast_count > 4294967295u64 {
         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
         false -> {
-            let begin_status: |csr|::CsrStatus = |csr|::csr_begin_count(recast_count as u32, offsets_out);
-            match begin_status.code != |csr|::CSR_OK {
+            let begin_status: |csr_table|::CsrStatus = |csr_table|::csr_begin_count(recast_count as u32, offsets_out);
+            match begin_status.code != |csr_table|::CSR_OK {
                 true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                 false -> {
                     let counted_ok: bool8 = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
                     match !counted_ok {
                         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                         false -> {
-                            mutable csr_header: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
-                            let fill_status: |csr|::CsrStatus = |csr|::csr_start_fill(
+                            mutable csr_header: |csr_table|::CsrHeader = |csr_table|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+                            let fill_status: |csr_table|::CsrStatus = |csr_table|::csr_start_fill(
                                 recast_count as u32,
                                 offsets_out,
                                 write_scratch,
                                 pair_count,
                                 @mutable csr_header
                             );
-                            match fill_status.code != |csr|::CSR_OK {
+                            match fill_status.code != |csr_table|::CSR_OK {
                                 true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                                 false -> {
                                     scatter_pass(recast_count, pairs, pair_count, write_scratch, points_out, 0u64);
@@ -1074,8 +1076,8 @@ public machine build_recast_use_csr(
         let outcome: bool8 = match index < pair_count {
             false -> true,
             true -> {
-                let status: |csr|::CsrStatus = |csr|::csr_count(recast_count as u32, offsets, pairs[index].recast_index);
-                match status.code == |csr|::CSR_OK {
+                let status: |csr_table|::CsrStatus = |csr_table|::csr_count(recast_count as u32, offsets, pairs[index].recast_index);
+                match status.code == |csr_table|::CSR_OK {
                     false -> false,
                     true -> count_pass(recast_count, pairs, pair_count, offsets, index + 1u64)
                 }

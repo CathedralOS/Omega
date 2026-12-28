@@ -8,59 +8,60 @@
 //   (`packages.omg`), coroutine suspension (`suspension.omg`), and unoptimized
 //   semantics (`unoptimized_behavior.omg`)
 
-use reach/callable_reach.omg as cr;
-use reach/callable_values.omg as cv;
-use semantics/contracts.omg as ct;
-use semantics/packages.omg as pkg;
-use reach/roots.omg as rt;
-use reach/static_reach_and_activation.omg as sra;
+use reach/callable_reach.omg;
+use reach/callable_values.omg;
+use semantics/contracts.omg;
+use semantics/packages.omg;
+use reach/roots.omg;
+use reach/static_reach_and_activation.omg;
 use semantics/suspension.omg as susp;
 use semantics/unoptimized_behavior.omg as unob;
 
 public machine exec_possibilities_span_empty(
-) -> |cr|::PossibilitiesSpan {
-    |cr|::possibilities_span_empty()
+) -> |callable_reach|::PossibilitiesSpan {
+    |callable_reach|::possibilities_span_empty()
 }
 
 public machine exec_possibilities_join_into(
     left_descriptors: @[u32],
-    left_descriptors_len: u64,
+    left_descriptors_length: u64,
     right_descriptors: @[u32],
-    right_descriptors_len: u64,
+    right_descriptors_length: u64,
     left_inputs: @[u64],
-    left_inputs_len: u64,
+    left_inputs_length: u64,
     right_inputs: @[u64],
-    right_inputs_len: u64,
+    right_inputs_length: u64,
     left_ceilings: @[u32],
-    left_ceilings_len: u64,
+    left_ceilings_length: u64,
     right_ceilings: @[u32],
-    right_ceilings_len: u64,
+    right_ceilings_length: u64,
     out_descriptors: @mutable [u32],
     out_inputs: @mutable [u64],
     out_ceilings: @mutable [u32]
-) -> |cr|::PossibilitiesJoinIntoResult
-    requires left_descriptors_len <= left_descriptors.length
-    requires right_descriptors_len <= right_descriptors.length
-    requires left_inputs_len <= left_inputs.length
-    requires right_inputs_len <= right_inputs.length
-    requires left_ceilings_len <= left_ceilings.length
-    requires right_ceilings_len <= right_ceilings.length
+) -> |callable_reach|::PossibilitiesJoinIntoResult
+    requires left_descriptors_length <= left_descriptors.length
+    requires right_descriptors_length <= right_descriptors.length
+    requires left_inputs_length <= left_inputs.length
+    requires right_inputs_length <= right_inputs.length
+    requires left_ceilings_length <= left_ceilings.length
+    requires right_ceilings_length <= right_ceilings.length
     ensures result.descriptors_len <= out_descriptors.length
     ensures result.inputs_len <= out_inputs.length
-    ensures result.ceilings_len <= out_ceilings.length {
-    |cr|::possibilities_join_into(
+    ensures result.ceilings_len <= out_ceilings.length
+{
+    |callable_reach|::possibilities_join_into(
         left_descriptors,
-        left_descriptors_len,
+        left_descriptors_length,
         right_descriptors,
-        right_descriptors_len,
+        right_descriptors_length,
         left_inputs,
-        left_inputs_len,
+        left_inputs_length,
         right_inputs,
-        right_inputs_len,
+        right_inputs_length,
         left_ceilings,
-        left_ceilings_len,
+        left_ceilings_length,
         right_ceilings,
-        right_ceilings_len,
+        right_ceilings_length,
         out_descriptors,
         out_inputs,
         out_ceilings
@@ -68,134 +69,145 @@ public machine exec_possibilities_join_into(
 }
 
 public machine exec_invocation_summary_targets_are_resolved(
-    inv: |cr|::ReachableInvocationSummary
+    inv: |callable_reach|::ReachableInvocationSummary
 ) -> bool8 {
-    |cr|::invocation_summary_targets_are_resolved(inv)
+    |callable_reach|::invocation_summary_targets_are_resolved(inv)
 }
 
 public machine exec_reachable_summary_site_lookup(
-    invocations: @[|cr|::ReachableInvocationSummary],
+    invocations: @[|callable_reach|::ReachableInvocationSummary],
     byte_length: u64,
     caller: u32,
     site: u64
-) -> |cr|::LookupResult
-    requires byte_length <= invocations.length {
-    |cr|::reachable_summary_site_lookup(invocations, byte_length, caller, site)
+) -> |callable_reach|::LookupResult
+    requires byte_length <= invocations.length
+{
+    |callable_reach|::reachable_summary_site_lookup(invocations, byte_length, caller, site)
 }
 
 public machine exec_reachable_summary_operation_lookup(
-    invocations: @[|cr|::ReachableInvocationSummary],
+    invocations: @[|callable_reach|::ReachableInvocationSummary],
     byte_length: u64,
     caller: u32,
     operation: u32
-) -> |cr|::LookupResult
-    requires byte_length <= invocations.length {
-    |cr|::reachable_summary_operation_lookup(invocations, byte_length, caller, operation)
+) -> |callable_reach|::LookupResult
+    requires byte_length <= invocations.length
+{
+    |callable_reach|::reachable_summary_operation_lookup(invocations, byte_length, caller, operation)
 }
 
 public machine exec_catalog_contract_index(
-    contracts: @[|cv|::TerminalCallableContract],
+    contracts: @[|callable_values|::TerminalCallableContract],
     byte_length: u64,
     id: u32
 ) -> u64
-    requires byte_length <= contracts.length {
-    |cv|::catalog_contract_index(contracts, byte_length, id)
+    requires byte_length <= contracts.length
+{
+    |callable_values|::catalog_contract_index(contracts, byte_length, id)
 }
 
 public machine exec_catalog_contract_summary_index(
-    contracts: @[|cv|::TerminalCallableContractSummary],
+    contracts: @[|callable_values|::TerminalCallableContractSummary],
     byte_length: u64,
     id: u32
 ) -> u64
-    requires byte_length <= contracts.length {
-    |cv|::catalog_contract_summary_index(contracts, byte_length, id)
+    requires byte_length <= contracts.length
+{
+    |callable_values|::catalog_contract_summary_index(contracts, byte_length, id)
 }
 
 public machine exec_catalog_indexed_envelope_summary(
-    envelopes: @[|cv|::TerminalIndexedEnvelopeSummary],
+    envelopes: @[|callable_values|::TerminalIndexedEnvelopeSummary],
     byte_length: u64,
     owner_id: u32
 ) -> u64
-    requires byte_length <= envelopes.length {
-    |cv|::catalog_indexed_envelope_summary(envelopes, byte_length, owner_id)
+    requires byte_length <= envelopes.length
+{
+    |callable_values|::catalog_indexed_envelope_summary(envelopes, byte_length, owner_id)
 }
 
 public machine exec_catalog_declaration_envelope_summary_index(
-    rows: @[|cv|::TerminalDeclarationEnvelopeSummary],
+    rows: @[|callable_values|::TerminalDeclarationEnvelopeSummary],
     byte_length: u64,
     contract: u32
 ) -> u64
-    requires byte_length <= rows.length {
-    |cv|::catalog_declaration_envelope_summary_index(rows, byte_length, contract)
+    requires byte_length <= rows.length
+{
+    |callable_values|::catalog_declaration_envelope_summary_index(rows, byte_length, contract)
 }
 
 public machine exec_catalog_summary_structural_widens_from(
-    contracts: @[|cv|::TerminalCallableContractSummary],
+    contracts: @[|callable_values|::TerminalCallableContractSummary],
     byte_length: u64,
     destination: u32,
     actual: u32,
-    scalar_param_pool: @[u32],
-    structural_param_pool: @[u64],
+    scalar_parameter_pool: @[u32],
+    structural_parameter_pool: @[u64],
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool8
-    requires byte_length <= contracts.length {
-    |cv|::catalog_summary_structural_widens_from(
+    requires byte_length <= contracts.length
+{
+    |callable_values|::catalog_summary_structural_widens_from(
         contracts,
         byte_length,
         destination,
         actual,
-        scalar_param_pool,
-        structural_param_pool,
+        scalar_parameter_pool,
+        structural_parameter_pool,
         service_reach_pool,
         invocations_pool
     )
 }
 
 public machine exec_find_declaration_contract(
-    contracts: @[|ct|::DeclarationContractRow],
+    contracts: @[|contracts|::DeclarationContractRow],
     byte_length: u64,
     target_id: u64
 ) -> u64
-    requires byte_length <= contracts.length {
-    |ct|::find_declaration_contract(contracts, byte_length, target_id)
+    requires byte_length <= contracts.length
+{
+    |contracts|::find_declaration_contract(contracts, byte_length, target_id)
 }
 
 public machine exec_collect_abstract_witnesses(
-    schemas: @[|pkg|::TerminalPackageSchema],
-    schemas_len: u64,
-    openings: @[|pkg|::TerminalPackageOpening],
-    openings_len: u64,
+    schemas: @[|packages|::TerminalPackageSchema],
+    schemas_length: u64,
+    openings: @[|packages|::TerminalPackageOpening],
+    openings_length: u64,
     witness_pool: @[u64],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
-    requires schemas_len <= schemas.length
-    requires openings_len <= openings.length {
-    |pkg|::collect_abstract_witnesses(schemas, schemas_len, openings, openings_len, witness_pool, out)
+    requires schemas_length <= schemas.length
+    requires openings_length <= openings.length
+{
+    |packages|::collect_abstract_witnesses(schemas, schemas_length, openings, openings_length, witness_pool, output)
 }
 
 public machine exec_nominal_root_resolve(
-    machines: @[|rt|::ModuleMachineEntry],
+    machines: @[|roots|::ModuleMachineEntry],
     machines_count: u64,
     target_hash: u64
-) -> |rt|::NominalResolveResult
-    requires machines_count <= machines.length {
-    |rt|::nominal_root_resolve(machines, machines_count, target_hash)
+) -> |roots|::NominalResolveResult
+    requires machines_count <= machines.length
+{
+    |roots|::nominal_root_resolve(machines, machines_count, target_hash)
 }
 
 public machine exec_declarations_consistent(
-    handle: |sra|::ExecutionDeclarationsHeader
+    handle: |static_reach_and_activation|::ExecutionDeclarationsHeader
 ) -> bool8 {
-    |sra|::execution_declarations_consistent(handle)
+    |static_reach_and_activation|::execution_declarations_consistent(handle)
 }
 
 public machine exec_sorted_set_insert_slice(
     items: @mutable [u64],
     current_length: u64,
     value: u64
-) -> |sra|::SortedU64SetSliceInsertResult
-    ensures result.length <= items.length {
-    |sra|::sorted_set_insert_slice(items, current_length, value)
+) -> |static_reach_and_activation|::SortedU64SetSliceInsertResult
+    ensures result.length <= items.length
+{
+    |static_reach_and_activation|::sorted_set_insert_slice(items, current_length, value)
 }
 
 public machine exec_sorted_set_union_slices(
@@ -206,9 +218,10 @@ public machine exec_sorted_set_union_slices(
     right_length: u64,
     right_overflowed: bool8,
     output_items: @mutable [u64]
-) -> |sra|::SortedU64SetSliceUnionResult
-    ensures result.length <= output_items.length {
-    |sra|::sorted_set_union_slices(left_items, left_length, left_overflowed, right_items, right_length, right_overflowed, output_items)
+) -> |static_reach_and_activation|::SortedU64SetSliceUnionResult
+    ensures result.length <= output_items.length
+{
+    |static_reach_and_activation|::sorted_set_union_slices(left_items, left_length, left_overflowed, right_items, right_length, right_overflowed, output_items)
 }
 
 public machine exec_static_reach_term_union_slices(
@@ -226,10 +239,11 @@ public machine exec_static_reach_term_union_slices(
     right_parameters_overflowed: bool8,
     output_services: @mutable [u64],
     output_parameters: @mutable [u64]
-) -> |sra|::StaticReachTermUnionSlicesResult
+) -> |static_reach_and_activation|::StaticReachTermUnionSlicesResult
     ensures result.services_length <= output_services.length
-    ensures result.parameters_length <= output_parameters.length {
-    |sra|::static_reach_term_union_slices(
+    ensures result.parameters_length <= output_parameters.length
+{
+    |static_reach_and_activation|::static_reach_term_union_slices(
         left_services,
         left_services_length,
         left_services_overflowed,
@@ -257,9 +271,10 @@ public machine exec_static_operational_term_union_slices(
     right_parameters_length: u64,
     right_overflowed: bool8,
     output_parameters: @mutable [u64]
-) -> |sra|::StaticOperationalTermSlicesResult
-    ensures result.parameters_length <= output_parameters.length {
-    |sra|::static_operational_term_union_slices(
+) -> |static_reach_and_activation|::StaticOperationalTermSlicesResult
+    ensures result.parameters_length <= output_parameters.length
+{
+    |static_reach_and_activation|::static_operational_term_union_slices(
         left_concrete,
         left_parameters,
         left_parameters_length,
@@ -333,15 +348,16 @@ public machine exec_static_reach_summary_merge_slices(
     output_crash_trap_parameters: @mutable [u64],
     output_crash_abort_parameters: @mutable [u64],
     output_termination_parameters: @mutable [u64]
-) -> |sra|::StaticReachSummaryMergeSlicesResult
+) -> |static_reach_and_activation|::StaticReachSummaryMergeSlicesResult
     ensures result.term.services_length <= output_services.length
     ensures result.term.parameters_length <= output_parameters.length
     ensures result.suspension.parameters_length <= output_suspension_parameters.length
     ensures result.blocking.parameters_length <= output_blocking_parameters.length
     ensures result.crash_trap.parameters_length <= output_crash_trap_parameters.length
     ensures result.crash_abort.parameters_length <= output_crash_abort_parameters.length
-    ensures result.termination.parameters_length <= output_termination_parameters.length {
-    |sra|::static_reach_summary_merge_slices(
+    ensures result.termination.parameters_length <= output_termination_parameters.length
+{
+    |static_reach_and_activation|::static_reach_summary_merge_slices(
         machine_id,
         left_services,
         left_services_length,
@@ -410,13 +426,14 @@ public machine exec_collect_plan_value_ids(
     lives: @[|susp|::SuspensionLiveValue],
     loans: @[|susp|::SuspensionLoanRow],
     segments: @[|susp|::SuspensionPathSegment],
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
     requires plan.live_start <= lives.length
     requires plan.live_len <= lives.length - plan.live_start
     requires plan.loans_start <= loans.length
-    requires plan.loans_len <= loans.length - plan.loans_start {
-    |susp|::collect_plan_value_ids(plan, lives, loans, segments, out)
+    requires plan.loans_len <= loans.length - plan.loans_start
+{
+    |susp|::collect_plan_value_ids(plan, lives, loans, segments, output)
 }
 
 public machine exec_activation_origin_storage(

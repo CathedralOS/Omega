@@ -44,18 +44,18 @@ public data ExactFetchDecision [copy] {
 machine scan_unix_canonical_slice_loop(
     buffer: @[u8],
     position: u64,
-    seg_len: u64,
+    segment_length: u64,
     dot_count: u64
 ) -> bool8
     requires position <= buffer.length
-    requires seg_len <= position
-    requires dot_count <= seg_len
+    requires segment_length <= position
+    requires dot_count <= segment_length
     terminates by buffer.length - position
 {
     let outcome: bool8 = match (position >= buffer.length) {
         true -> {
             // Final segment must be non-empty and neither "." nor ".."
-            seg_len > 0u64 && !((seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64))
+            segment_length > 0u64 && !((segment_length == 1u64 && dot_count == 1u64) || (segment_length == 2u64 && dot_count == 2u64))
         },
         false -> {
             let byte: u8 = buffer[position];
@@ -64,14 +64,15 @@ machine scan_unix_canonical_slice_loop(
                 false -> {
                     match (byte == 47u8) {
                         true -> {
-                            let bad_seg: bool8 = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
+                            let bad_seg: bool8 = segment_length == 0u64 || (segment_length == 1u64 && dot_count == 1u64) || (segment_length == 2u64
+                                && dot_count == 2u64);
                             match (bad_seg) {
                                 true -> false,
                                 false -> scan_unix_canonical_slice_loop(buffer, position + 1u64, 0u64, 0u64)
                             }
                         },
                         false -> {
-                            let next_seg: u64 = seg_len + 1u64;
+                            let next_seg: u64 = segment_length + 1u64;
                             match (byte == 46u8) {
                                 true -> scan_unix_canonical_slice_loop(buffer, position + 1u64, next_seg, dot_count + 1u64),
                                 false -> scan_unix_canonical_slice_loop(buffer, position + 1u64, next_seg, dot_count)
@@ -94,8 +95,8 @@ public machine is_lexically_canonical_unix_bytes_slice(
             match (buffer.length == 1u64 && buffer[0u64] == 47u8) {
                 true -> true,
                 false -> {
-                    let last_idx: u64 = buffer.length - 1u64;
-                    match (buffer[last_idx] == 47u8) {
+                    let last_index: u64 = buffer.length - 1u64;
+                    match (buffer[last_index] == 47u8) {
                         true -> false,
                         false -> {
                             match (buffer[0u64] == 47u8) {

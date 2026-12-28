@@ -1,7 +1,7 @@
 // build/evaluation/host/bindings/native_bindings/locator.rs. The checked
 // site supplies the type and widths. Only the waiting VM supplies a value.
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use host/native/native_function_fields.omg as functions;
 use {checked_program_to_psi}/production/native_selections.omg as native;
 use {compiler_foundation}/semantic-records/source/source_records.omg as source;
@@ -43,16 +43,16 @@ public machine commit(
     host: @mutable |tickets|::Activation,
     buffers: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner,
-    rows: @mutable |db|::DynamicBuffer<Locator>,
+    rows: @mutable |dynamic_buffer|::DynamicBuffer<Locator>,
     pool: @mutable |imports|::Pool,
-    pool_bytes: @mutable |db|::DynamicBuffer<u8>,
+    pool_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     published: Published,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Result
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let at: u64 = host.native_count;
     let start: u64 = match at == 0 {
@@ -88,21 +88,22 @@ public machine commit(
             match {
                 value in Locator::Invalid || next < start || next > pool_bytes.length -> |tickets|::Result::Refused,
                 needed_rows <= at -> |tickets|::Result::Refused,
-                rows.length < needed_rows && !|db|::resize_fill_in_place::<Locator>(rows, needed_rows, Locator::Invalid) -> |tickets|::Result::Refused,
+                rows.length < needed_rows && !|dynamic_buffer|::resize_fill_in_place::<Locator>(rows, needed_rows, Locator::Invalid) ->
+                    |tickets|::Result::Refused,
                 _ -> {
-                    let args: |tickets|::Arguments = |tickets|::Arguments::Native {
+                    let arguments: |tickets|::Arguments = |tickets|::Arguments::Native {
                         ticket: |storage|::tmp_scalar_at(vm, 0).val.lo,
                         code: |storage|::tmp_scalar_at(vm, 1).val.lo,
                         kind: kind,
                         locator_id: needed_rows
                     };
-                    match |tickets|::dispatch(host, buffers, owner, site, args) {
+                    match |tickets|::dispatch(host, buffers, owner, site, arguments) {
                         |tickets|::Result::Unit -> {
-                            let rows_mut: @mutable [Locator] = |db|::as_mut_slice::<Locator>(rows);
-                            match at < rows_mut.length {
+                            let mutable_rows: @mutable [Locator] = |dynamic_buffer|::as_mut_slice::<Locator>(rows);
+                            match at < mutable_rows.length {
                                 false -> |tickets|::Result::Refused,
                                 true -> {
-                                    rows_mut[at] = value;
+                                    mutable_rows[at] = value;
                                     pool.used = next;
                                     |tickets|::Result::Unit
                                 }
@@ -133,13 +134,13 @@ machine read(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
     published: |native|::Locator,
-    pool_bytes: @mutable |db|::DynamicBuffer<u8>,
+    pool_bytes: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     start: u64
 ) -> Locator
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: Locator = match published {
         |native|::Locator::Import { object_length, symbol_length, version_length } -> {
@@ -148,13 +149,22 @@ machine read(
             let end: u64 = start +| budget.total_bytes;
             match {
                 budget.status != |snapshot|::SNAP_OK || end < start || end - start != budget.total_bytes -> Locator::Invalid,
-                pool_bytes.length < end && !|db|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
+                pool_bytes.length < end && !|dynamic_buffer|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
                 _ -> {
-                    let bytes_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(pool_bytes);
-                    match start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
+                    let mutable_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(pool_bytes);
+                    match start > mutable_bytes.length || budget.total_bytes > mutable_bytes.length - start {
                         true -> Locator::Invalid,
                         false -> {
-                            let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, bytes_mut, start);
+                            let value: |decoder|::DecodedImportLocator = read_import(
+                                semantic,
+                                identities,
+                                records,
+                                interpreter,
+                                home,
+                                widths,
+                                mutable_bytes,
+                                start
+                            );
                             match value.status == |decoder|::LOC_OK {
                                 true -> Locator::Import { value: value },
                                 false -> Locator::Invalid
@@ -170,20 +180,20 @@ machine read(
             let end: u64 = start +| budget.total_bytes;
             match {
                 budget.status != |snapshot|::SNAP_OK || end < start || end - start != budget.total_bytes -> Locator::Invalid,
-                pool_bytes.length < end && !|db|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
+                pool_bytes.length < end && !|dynamic_buffer|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
                 _ -> {
-                    let bytes_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(pool_bytes);
-                    match start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
+                    let mutable_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(pool_bytes);
+                    match start > mutable_bytes.length || budget.total_bytes > mutable_bytes.length - start {
                         true -> Locator::Invalid,
                         false -> {
                             let value: |decoder|::DecodedExportLocator = |imports|::read_export(
                                 semantic,
                                 identities,
                                 records,
-                                vm,
+                                interpreter,
                                 home,
                                 widths,
-                                bytes_mut,
+                                mutable_bytes,
                                 start
                             );
                             match value.status == |decoder|::LOC_OK {
@@ -196,7 +206,7 @@ machine read(
             }
         },
         |native|::Locator::FunctionField ->
-            match |functions|::read(semantic, identities, records, vm, home, pool_bytes, start) {
+            match |functions|::read(semantic, identities, records, interpreter, home, pool_bytes, start) {
                 |functions|::Result::Read { value, end } -> Locator::FunctionField { value: value, end: end },
                 _ -> Locator::Invalid
             },
@@ -209,14 +219,14 @@ machine read_import(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
     widths: |decoder|::LocatorWidths,
     bytes: @mutable [u8],
     start: u64
 ) -> |decoder|::DecodedImportLocator {
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
-    let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
+    let active: |storage|::CaseLookupResult = |storage|::case_get(interpreter, home.root_id, home.path);
     let outcome: |decoder|::DecodedImportLocator = match {
         !active.found || active.case_id == 0 -> invalid,
         _ -> {
@@ -228,12 +238,12 @@ machine read_import(
                         field_count != 1 -> invalid,
                         |views|::view_bytes_equal(semantic, label, "DllImport") -> {
                             let path: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_CASE, active.case_id);
-                            |imports|::read(semantic, identities, records, vm, home.root_id, path, selected, widths, bytes, start)
+                            |imports|::read(semantic, identities, records, interpreter, home.root_id, path, selected, widths, bytes, start)
                         },
                         !|views|::view_bytes_equal(semantic, label, "Syscall") -> invalid,
                         _ -> {
                             let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, selected, "number");
-                            let cell: |storage|::ScalarLookupResult = number(vm, home, field);
+                            let cell: |storage|::ScalarLookupResult = number(interpreter, home, field);
                             match {
                                 !cell.found || !|binding|::unsigned(cell.val) -> invalid,
                                 _ -> {
@@ -252,7 +262,7 @@ machine read_import(
 }
 
 machine number(
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
     field: |catalog|::NamedField
 ) -> |storage|::ScalarLookupResult {
@@ -272,7 +282,7 @@ machine number(
                                         |storage|::SEG_KIND_CASE_FIELD,
                                         value.header.identity as u64
                                     );
-                                    |storage|::cell_get(vm, home.root_id, member)
+                                    |storage|::cell_get(interpreter, home.root_id, member)
                                 }
                             }
                         },

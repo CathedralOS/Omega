@@ -1,7 +1,7 @@
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/expressions/values.omg;
 
 public trait ConstantTests {
@@ -67,7 +67,7 @@ public machine test_typed_literals_name_the_type_of_each_initializer()
             let source: @[u8] = "const A = (0xFFu8); const B = 3.5f32; const C = true;";
             check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.type_references.count == 2 && file.roots.tables.type_references.used == 2);
-            check(|types|::tref_names_get(@file.roots.tables.type_references, 0).kind == |ids|::IDENT_KIND_OWNED);
+            check(|types|::tref_names_get(@file.roots.tables.type_references, 0).kind == |identifiers|::IDENT_KIND_OWNED);
             check(|types|::tref_names_get(@file.roots.tables.type_references, 0).source_span.span.start == 10);
             check(|types|::tref_names_get(@file.roots.tables.type_references, 0).owned_len == 2);
             check(|types|::tref_names_get(@file.roots.tables.type_references, 1).owned_len == 3);
@@ -95,7 +95,7 @@ public machine test_operand_types_are_left_to_typing()
             check(|values|::expr_nodes_get(@file.roots.tables.expressions, 2) in |values|::ExpressionNode::Binary);
             match |parser|::root_items_get(@file.roots, 1) {
                 |parser|::Root::Constant { declaration } -> {
-                    check(!declaration.is_public && declaration.scope.kind == |ids|::IDENT_KIND_MISSING);
+                    check(!declaration.is_public && declaration.scope.kind == |identifiers|::IDENT_KIND_MISSING);
                     check(declaration.type_reference.arena_index == 0 && declaration.initializer.arena_index == 4);
                 },
                 _ -> {

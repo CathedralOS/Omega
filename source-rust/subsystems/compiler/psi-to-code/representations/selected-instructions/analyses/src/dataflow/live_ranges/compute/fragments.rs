@@ -80,11 +80,11 @@ impl RegisterFragmentTable {
         Self { offsets, items }
     }
 
-    pub(super) fn slice(&self, register_idx: usize) -> &[LiveRangeFragment] {
-        let Some(&start) = self.offsets.get(register_idx) else {
+    pub(super) fn slice(&self, register_index: usize) -> &[LiveRangeFragment] {
+        let Some(&start) = self.offsets.get(register_index) else {
             return &[];
         };
-        let Some(&end) = self.offsets.get(register_idx + 1) else {
+        let Some(&end) = self.offsets.get(register_index + 1) else {
             return &[];
         };
         &self.items[start as usize..end as usize]

@@ -220,17 +220,17 @@ impl<'a> ClauseScope<'a> {
                 .iter()
                 .enumerate()
             {
-                let param = context.syntax.items.state_parameter(param_handle);
+                let parameter = context.syntax.items.state_parameter(param_handle);
                 if let Some(formal) = formals.get_mut(position) {
-                    formal.name = Some(Arc::from(param.name.as_str(context.syntax)));
+                    formal.name = Some(Arc::from(parameter.name.as_str(context.syntax)));
                     formal.domain =
-                        context.semantic_domain_for_type_reference(param.type_reference);
+                        context.semantic_domain_for_type_reference(parameter.type_reference);
                     if let ValueType::Scalar(_, qual) = &mut formal.value_type
                         && qual.policy.is_none()
                         && let Some(policy) =
                             super::declarations::policy_for_type_reference_qualified(
                                 context,
-                                param.type_reference,
+                                parameter.type_reference,
                             )
                     {
                         qual.policy = Some(policy);
@@ -314,7 +314,7 @@ impl<'a> ClauseScope<'a> {
     fn from_state_signature(
         context: &SideTableContext<'_>,
         machine_id: MachineId,
-        spec_type_args: &'a [u32],
+        spec_type_arguments: &'a [u32],
         state_signature: &syntax_trees::item::StateSignature,
         signature: &Signature,
         allow_result: bool,
@@ -322,7 +322,7 @@ impl<'a> ClauseScope<'a> {
         let mut scope = Self::from_signature(
             context,
             machine_id,
-            spec_type_args,
+            spec_type_arguments,
             None,
             signature,
             allow_result,
@@ -342,7 +342,7 @@ impl<'a> ClauseScope<'a> {
         scope.const_bindings = const_bindings_from_type_params(
             context,
             state_signature.type_parameters,
-            spec_type_args,
+            spec_type_arguments,
         );
         for parameter in context
             .syntax
@@ -490,7 +490,7 @@ impl<'a> ClauseScope<'a> {
     fn push_local_substitution(
         &self,
         name: impl Into<Arc<str>>,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
     ) -> Option<Self> {
         if self.inline_depth >= 128 {
             return None;
@@ -502,16 +502,19 @@ impl<'a> ClauseScope<'a> {
             .push_frame(&self.arg_substitutions, self.const_bindings.len());
         next.arg_substitutions
             .retain(|(param, _, _)| param != &name);
-        next.arg_substitutions.push((name, expr, current_depth));
+        next.arg_substitutions
+            .push((name, expression, current_depth));
         next.inline_depth += 1;
         Some(next)
     }
 
     fn resolve_arg_substitution(&self, name: &str) -> Option<(ExpressionHandle, Self)> {
-        let (expr, eval_depth) = self
-            .arg_substitutions
-            .iter()
-            .find_map(|(param, expr, depth)| (param.as_ref() == name).then_some((*expr, *depth)))?;
+        let (expression, eval_depth) =
+            self.arg_substitutions
+                .iter()
+                .find_map(|(param, expression, depth)| {
+                    (param.as_ref() == name).then_some((*expression, *depth))
+                })?;
         let mut eval_scope = self.clone();
         // Value arguments are evaluated in the caller's constant environment; callee
         // const bindings are prepended, so draining the `added` prefix restores the caller's slice.
@@ -521,7 +524,7 @@ impl<'a> ClauseScope<'a> {
         if let Some(frame) = eval_scope.parent_substitutions.pop_to_depth(eval_depth) {
             eval_scope.arg_substitutions = frame;
         }
-        Some((expr, eval_scope))
+        Some((expression, eval_scope))
     }
 
     fn lookup_formal(&self, name: &str) -> Option<usize> {
@@ -558,13 +561,13 @@ impl<'a> ClauseScope<'a> {
 fn maybe_synthesize_pure_boolean_literal_ensures(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
-    spec_type_args: &[u32],
-    machine_decl: &Machine,
+    spec_type_arguments: &[u32],
+    machine_declaration: &Machine,
     state: Option<&State>,
     signature: &mut Signature,
 ) -> Checked<()> {
-    if machine_decl.is_public
-        || machine_decl.boundary
+    if machine_declaration.is_public
+        || machine_declaration.boundary
         || !signature.ensures.is_empty()
         || !matches!(
             signature.result,
@@ -579,8 +582,14 @@ fn maybe_synthesize_pure_boolean_literal_ensures(
     let Some(literal_value) = pure_boolean_literal_body(context, state_node, 0) else {
         return Ok(());
     };
-    let ensures_scope =
-        ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
+    let ensures_scope = ClauseScope::from_signature(
+        context,
+        machine_id,
+        spec_type_arguments,
+        state,
+        signature,
+        true,
+    );
     let Some((result_id, result_scalar)) = ensures_scope.result_value else {
         return Ok(());
     };
@@ -605,12 +614,12 @@ fn pure_boolean_literal_body(
     if depth >= 4 {
         return None;
     }
-    let stmts = context.syntax.items.statements(state_node.statements);
-    if stmts.len() != 1 {
+    let statements = context.syntax.items.statements(state_node.statements);
+    if statements.len() != 1 {
         return None;
     }
-    let expr = match context.syntax.statements.statement(stmts[0]) {
-        StatementNode::Expression(expr) => *expr,
+    let expression = match context.syntax.statements.statement(statements[0]) {
+        StatementNode::Expression(expression) => *expression,
         StatementNode::Call(call) if !call.discards_result => call.expression,
         StatementNode::Transition(transition_handle)
             if {
@@ -625,19 +634,20 @@ fn pure_boolean_literal_body(
                 .statements
                 .transition_target(transition.target)
             {
-                TransitionTargetNode::Value(expr) | TransitionTargetNode::Named(expr) => *expr,
+                TransitionTargetNode::Value(expression)
+                | TransitionTargetNode::Named(expression) => *expression,
                 _ => return None,
             }
         }
         _ => return None,
     };
-    if !expr.is_valid() {
+    if !expression.is_valid() {
         return None;
     }
-    match context.syntax.expressions.expression(expr) {
+    match context.syntax.expressions.expression(expression) {
         ExpressionNode::Boolean(literal_value) => Some(*literal_value),
         ExpressionNode::Call(_) => {
-            let symbol = context.effective_expression_symbol(None, expr)?;
+            let symbol = context.effective_expression_symbol(None, expression)?;
             let callee = context.machine_decl(context.machine_source_for_symbol(symbol.raw())?)?;
             if callee.is_public || callee.boundary {
                 return None;
@@ -797,19 +807,19 @@ fn bind_value_indices(
             }
             TypeReferenceNode::StaticSelection(selection)
             | TypeReferenceNode::ConstructorCarrier(selection) => {
-                let mut static_args: Vec<&syntax_trees::expression::StaticMachineArgument> =
+                let mut static_arguments: Vec<&syntax_trees::expression::StaticMachineArgument> =
                     Vec::new();
                 if let Some(app) = &selection.application {
-                    static_args.extend(app.arguments.iter());
+                    static_arguments.extend(app.arguments.iter());
                     if app.member.is_valid()
                         && let Some(member) = syntax.expressions.static_member(app.member)
                         && let Some(member_app) = &member.application
                     {
-                        static_args.extend(member_app.arguments.iter());
+                        static_arguments.extend(member_app.arguments.iter());
                     }
                 }
-                let static_arg = *static_args.get(position).ok_or_else(invalid)?;
-                if let Some(const_lit) = &static_arg.const_literal
+                let static_argument = *static_arguments.get(position).ok_or_else(invalid)?;
+                if let Some(const_lit) = &static_argument.const_literal
                     && let Some(literal_value) = const_lit.value_u64()
                 {
                     let ScalarType::Integer(int_ty) = scalar else {
@@ -817,10 +827,10 @@ fn bind_value_indices(
                     };
                     ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(literal_value))
                         .map_err(|_| invalid())?
-                } else if static_arg.type_reference.is_valid() {
+                } else if static_argument.type_reference.is_valid() {
                     match syntax
                         .type_references
-                        .type_reference(static_arg.type_reference)
+                        .type_reference(static_argument.type_reference)
                     {
                         TypeReferenceNode::ConstExpression(handle) => {
                             lower_scalar_term(context, scope, *handle, Some(scalar))?.0
@@ -828,7 +838,7 @@ fn bind_value_indices(
                         TypeReferenceNode::Named(name) => resolve_named(name.as_str(syntax))?,
                         _ => return Err(invalid()),
                     }
-                } else if let Some(name) = static_arg.path.last() {
+                } else if let Some(name) = static_argument.path.last() {
                     resolve_named(name.as_str(syntax))?
                 } else {
                     return Err(invalid());
@@ -869,13 +879,13 @@ pub(crate) fn resolve_theorem_contract_signature(
         .type_reference(type_reference)
     {
         syntax_trees::types::TypeReferenceNode::Callable { signature } => {
-            let state_sig = context.syntax.items.state_signature(*signature);
-            let is_unit_return = !state_sig.return_type.is_valid()
+            let state_signature = context.syntax.items.state_signature(*signature);
+            let is_unit_return = !state_signature.return_type.is_valid()
                 || matches!(
                     context
                         .syntax
                         .type_references
-                        .type_reference(state_sig.return_type),
+                        .type_reference(state_signature.return_type),
                     syntax_trees::types::TypeReferenceNode::Unit
                 );
             is_unit_return.then_some(*signature)
@@ -928,7 +938,7 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
         let Some(machine_decl) = context.machine_decl(source) else {
             continue;
         };
-        let type_params: Vec<(usize, String, Option<StateSignatureHandle>)> = context
+        let type_parameters: Vec<(usize, String, Option<StateSignatureHandle>)> = context
             .syntax
             .items
             .type_parameters(machine_decl.type_parameters)
@@ -938,30 +948,30 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                 let TypeParameterKind::Value { type_reference } = type_param.kind else {
                     return None;
                 };
-                let sig_handle = resolve_theorem_contract_signature(context, type_reference)?;
+                let signature_handle = resolve_theorem_contract_signature(context, type_reference)?;
                 Some((
                     tp_index,
                     type_param.name.as_str(context.syntax).to_owned(),
-                    Some(sig_handle),
+                    Some(signature_handle),
                 ))
             })
             .collect();
         let mut proof_position: u32 = 0;
-        for (tp_index, param_name, sig_handle_opt) in type_params {
-            let Some(sig_handle) = sig_handle_opt else {
+        for (tp_index, param_name, sig_handle_opt) in type_parameters {
+            let Some(signature_handle) = sig_handle_opt else {
                 continue;
             };
-            let state_sig = context.syntax.items.state_signature(sig_handle);
-            let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
+            let state_signature = context.syntax.items.state_signature(signature_handle);
+            let parameter_handles: Vec<syntax_trees::item::StateParameterHandle> = context
                 .syntax
                 .items
-                .state_parameters(state_sig.parameters)
+                .state_parameters(state_signature.parameters)
                 .to_vec();
-            let mut parameters = Vec::with_capacity(param_handles.len());
+            let mut parameters = Vec::with_capacity(parameter_handles.len());
             let mut value_decls = Vec::new();
             let mut data_subjects = Vec::new();
-            for param_handle in param_handles {
-                let param = context.syntax.items.state_parameter(param_handle);
+            for parameter_handle in parameter_handles {
+                let param = context.syntax.items.state_parameter(parameter_handle);
                 let Some(raw_ty) = context.type_reference_type(param.type_reference) else {
                     return Err(
                         Unserved::Contract("theorem contract parameter missing type")
@@ -1006,7 +1016,7 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                 }
                 parameters.push(value_type);
             }
-            let contract_sig = Signature {
+            let contract_signature = Signature {
                 operational: crate::body::OperationalCeilings::default(),
                 parameters: std::sync::Arc::from(parameters),
                 erased: std::sync::Arc::from([]),
@@ -1024,26 +1034,26 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
                 termination: crate::body::Termination::Silent,
                 ranking: None,
             };
-            let state_sig = context.syntax.items.state_signature(sig_handle);
+            let state_signature = context.syntax.items.state_signature(signature_handle);
             let contracts: Vec<CapabilityContract> = context
                 .syntax
                 .items
-                .capability_contracts(state_sig.contracts)
+                .capability_contracts(state_signature.contracts)
                 .to_vec();
             let requires_scope = ClauseScope::from_state_signature(
                 context,
                 machine_id,
                 &spec_type_args,
-                state_sig,
-                &contract_sig,
+                state_signature,
+                &contract_signature,
                 false,
             );
             let ensures_scope = ClauseScope::from_state_signature(
                 context,
                 machine_id,
                 &spec_type_args,
-                state_sig,
-                &contract_sig,
+                state_signature,
+                &contract_signature,
                 true,
             );
             let mut requires_clauses = Vec::new();
@@ -1110,7 +1120,7 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
 fn lower_contract_layout_type_reference(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
     type_param_bindings: &[(symbol_resolved_trees::side_table::SymbolId, TypeId)],
     handle: syntax_trees::types::TypeReferenceHandle,
 ) -> Checked<Option<Option<ValueType>>> {
@@ -1122,7 +1132,7 @@ fn lower_contract_layout_type_reference(
             machine_id,
             handle,
             type_id,
-            spec_type_args,
+            spec_type_arguments,
         )?));
     }
     let node = context
@@ -1135,7 +1145,7 @@ fn lower_contract_layout_type_reference(
             lower_contract_layout_type_reference(
                 context,
                 machine_id,
-                spec_type_args,
+                spec_type_arguments,
                 type_param_bindings,
                 base_type,
             )
@@ -1163,7 +1173,7 @@ fn lower_contract_layout_type_reference(
             let Some(Some(lowered_elem)) = lower_contract_layout_type_reference(
                 context,
                 machine_id,
-                spec_type_args,
+                spec_type_arguments,
                 type_param_bindings,
                 element_type,
             )?
@@ -1229,25 +1239,29 @@ fn lower_contract_layout_type_reference(
 pub(super) fn collect_contract_layout_queries(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
-    spec_type_args: &[u32],
+    spec_type_arguments: &[u32],
     type_param_bindings: &[(symbol_resolved_trees::side_table::SymbolId, TypeId)],
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
     out: &mut Vec<(ExpressionHandle, ScalarTerm)>,
 ) -> Checked<()> {
     use language_core::data_layout_queries::DataLayoutQueryKind;
     use symbol_resolved_trees::side_table::CallRouteKind;
     use terminal_psi::LayoutMeasurement;
 
-    if !expr_handle.is_valid() {
+    if !expression_handle.is_valid() {
         return Ok(());
     }
-    let node = context.syntax.expressions.expression(expr_handle).clone();
+    let node = context
+        .syntax
+        .expressions
+        .expression(expression_handle)
+        .clone();
     match node {
         ExpressionNode::Binary(binary) => {
             collect_contract_layout_queries(
                 context,
                 machine_id,
-                spec_type_args,
+                spec_type_arguments,
                 type_param_bindings,
                 binary.left,
                 out,
@@ -1255,7 +1269,7 @@ pub(super) fn collect_contract_layout_queries(
             collect_contract_layout_queries(
                 context,
                 machine_id,
-                spec_type_args,
+                spec_type_arguments,
                 type_param_bindings,
                 binary.right,
                 out,
@@ -1265,7 +1279,7 @@ pub(super) fn collect_contract_layout_queries(
             collect_contract_layout_queries(
                 context,
                 machine_id,
-                spec_type_args,
+                spec_type_arguments,
                 type_param_bindings,
                 unary.operand,
                 out,
@@ -1276,7 +1290,7 @@ pub(super) fn collect_contract_layout_queries(
             collect_contract_layout_queries(
                 context,
                 machine_id,
-                spec_type_args,
+                spec_type_arguments,
                 type_param_bindings,
                 cast.value,
                 out,
@@ -1287,7 +1301,7 @@ pub(super) fn collect_contract_layout_queries(
                 collect_contract_layout_queries(
                     context,
                     machine_id,
-                    spec_type_args,
+                    spec_type_arguments,
                     type_param_bindings,
                     block.tail,
                     out,
@@ -1306,7 +1320,7 @@ pub(super) fn collect_contract_layout_queries(
                 collect_contract_layout_queries(
                     context,
                     machine_id,
-                    spec_type_args,
+                    spec_type_arguments,
                     type_param_bindings,
                     subject,
                     out,
@@ -1323,7 +1337,7 @@ pub(super) fn collect_contract_layout_queries(
                 collect_contract_layout_queries(
                     context,
                     machine_id,
-                    spec_type_args,
+                    spec_type_arguments,
                     type_param_bindings,
                     body,
                     out,
@@ -1333,10 +1347,10 @@ pub(super) fn collect_contract_layout_queries(
         ExpressionNode::Name {
             application: None, ..
         } => {
-            if !out.iter().any(|&(handle, _)| handle == expr_handle)
+            if !out.iter().any(|&(handle, _)| handle == expression_handle)
                 && let Some(symbol) = context
                     .resolved
-                    .expression_symbol(context.dense_index, expr_handle)
+                    .expression_symbol(context.dense_index, expression_handle)
                 && let Some(item_handle) = context.item_for_symbol(symbol.raw())
                 && let syntax_trees::item::Item::Const(const_def) =
                     context.syntax.items.item(item_handle)
@@ -1352,36 +1366,36 @@ pub(super) fn collect_contract_layout_queries(
                 collect_contract_layout_queries(
                     context,
                     machine_id,
-                    spec_type_args,
+                    spec_type_arguments,
                     type_param_bindings,
                     const_def.value(),
                     &mut nested,
                 )?;
                 if let Some((_, term)) = nested
                     .into_iter()
-                    .find(|&(expr_handle, _)| expr_handle == const_def.value())
+                    .find(|&(expression_handle, _)| expression_handle == const_def.value())
                 {
-                    out.push((expr_handle, term));
+                    out.push((expression_handle, term));
                 }
             }
         }
         ExpressionNode::Call(call) => {
-            let arg_handles: Vec<ExpressionHandle> = context
+            let argument_handles: Vec<ExpressionHandle> = context
                 .syntax
                 .expressions
                 .expression_handles(call.arguments)
                 .to_vec();
-            if arg_handles.is_empty()
+            if argument_handles.is_empty()
                 && !call.receiver.is_valid()
                 && call.lifetime_arguments.is_empty()
                 && call.evidence_arguments.is_empty()
                 && let Some(CallRouteKind::DataLayout(query)) = context
                     .resolved
-                    .call_route_for_expression(context.dense_index, expr_handle)
+                    .call_route_for_expression(context.dense_index, expression_handle)
                     .map(|route| route.kind)
-                && !out.iter().any(|&(handle, _)| handle == expr_handle)
+                && !out.iter().any(|&(handle, _)| handle == expression_handle)
             {
-                let static_args = if call.callee.is_valid()
+                let static_arguments = if call.callee.is_valid()
                     && let ExpressionNode::Name {
                         application: Some(application),
                         ..
@@ -1397,7 +1411,7 @@ pub(super) fn collect_contract_layout_queries(
                 } else {
                     call.machine_arguments.clone()
                 };
-                let [operand] = &static_args[..] else {
+                let [operand] = &static_arguments[..] else {
                     return Ok(());
                 };
                 let measurement = match query {
@@ -1408,7 +1422,7 @@ pub(super) fn collect_contract_layout_queries(
                     let Some(lowered) = lower_contract_layout_type_reference(
                         context,
                         machine_id,
-                        spec_type_args,
+                        spec_type_arguments,
                         type_param_bindings,
                         operand.type_reference,
                     )?
@@ -1421,7 +1435,7 @@ pub(super) fn collect_contract_layout_queries(
                         && let Some(ty) =
                             context.typed.builtin_operand(operand.path[0].source_span())
                     {
-                        context.lower_type(machine_id, ty, spec_type_args)?
+                        context.lower_type(machine_id, ty, spec_type_arguments)?
                     } else if let Some(symbol) = context
                         .resolved
                         .static_argument_symbol(context.dense_index, operand)
@@ -1492,15 +1506,15 @@ pub(super) fn collect_contract_layout_queries(
                     }
                     Some(ValueType::Rigid(_)) => return Ok(()),
                 };
-                out.push((expr_handle, term));
+                out.push((expression_handle, term));
             } else {
-                for arg in arg_handles {
+                for argument in argument_handles {
                     collect_contract_layout_queries(
                         context,
                         machine_id,
-                        spec_type_args,
+                        spec_type_arguments,
                         type_param_bindings,
-                        arg,
+                        argument,
                         out,
                     )?;
                 }

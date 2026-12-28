@@ -759,8 +759,8 @@ fn resident_scalar_decode_uses_only_the_declared_width() {
                 let decoded =
                     decode_scalar(builder, row, owner, backing, width, &[placement]).unwrap();
                 let mut bytes = [0xa5; 40];
-                let n = usize::try_from(width).unwrap();
-                bytes[14..14 + n].copy_from_slice(&expected.to_le_bytes()[..n]);
+                let byte_count = usize::try_from(width).unwrap();
+                bytes[14..14 + byte_count].copy_from_slice(&expected.to_le_bytes()[..byte_count]);
                 let original = bytes;
                 let mut registers = vec![0; builder.registers.len()];
                 execute(&builder.instructions, &mut registers, &mut bytes);

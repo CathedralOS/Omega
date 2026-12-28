@@ -1,5 +1,5 @@
-use payload/versions.omg as ver;
-use payload/scalar_captures.omg as cap;
+use payload/versions.omg;
+use payload/scalar_captures.omg;
 
 public trait PsiSemanticsPayloadVersionsTests {
     machine run()
@@ -9,7 +9,8 @@ public trait PsiSemanticsPayloadVersionsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -20,7 +21,8 @@ machine assert_true(
 
 public machine scalar_capture_dataflow_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // One branch redefines value 99. A block parameter on the other
     // branch binds 42. The same work buffers are reused for every query.
     let offsets: [u64; 4] = [0u64, 2u64, 3u64, 3u64];
@@ -28,22 +30,22 @@ public machine scalar_capture_dataflow_test()
     let mask: [u64; 1] = [7u64];
     let direct: [u64; 1] = [2u64];
     let values: [u64; 3] = [17u64, 99u64, 42u64];
-    let writes: [|ver|::Write; 2] = [
-        |ver|::Write {
+    let writes: [|versions|::Write; 2] = [
+        |versions|::Write {
             arrival: false,
             index: 1u64,
-            destination: |ver|::Destination::Scalar { value: 99u64 }
+            destination: |versions|::Destination::Scalar { value: 99u64 }
         },
-        |ver|::Write {
+        |versions|::Write {
             arrival: true,
             index: 1u64,
-            destination: |ver|::Destination::Scalar { value: 42u64 }
+            destination: |versions|::Destination::Scalar { value: 42u64 }
         }
     ];
-    mutable nodes: [|ver|::VersionNode; 3];
+    mutable nodes: [|versions|::VersionNode; 3];
     mutable replaced: [bool8; 3];
-    let source: |ver|::VersionStart = |ver|::VersionStart::Completed { position: 0u64 };
-    assert_true(|ver|::version_flow(
+    let source: |versions|::VersionStart = |versions|::VersionStart::Completed { position: 0u64 };
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -52,12 +54,12 @@ public machine scalar_capture_dataflow_test()
         0u64,
         source,
         2u64,
-        |ver|::Observation::Scalars,
+        |versions|::Observation::Scalars,
         @values[..1u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::PRESERVED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::PRESERVED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -66,12 +68,12 @@ public machine scalar_capture_dataflow_test()
         0u64,
         source,
         2u64,
-        |ver|::Observation::Scalars,
+        |versions|::Observation::Scalars,
         @values[..2u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::CHANGED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @direct[..],
@@ -80,12 +82,12 @@ public machine scalar_capture_dataflow_test()
         0u64,
         source,
         2u64,
-        |ver|::Observation::Scalars,
+        |versions|::Observation::Scalars,
         @values[..2u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::PRESERVED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::PRESERVED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @direct[..],
@@ -94,26 +96,27 @@ public machine scalar_capture_dataflow_test()
         0u64,
         source,
         2u64,
-        |ver|::Observation::Scalars,
+        |versions|::Observation::Scalars,
         @values[2..],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
+    ) == |versions|::CHANGED);
 }
 
 public machine storage_observations_distinguish_input_and_completion()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let offsets: [u64; 4] = [0u64, 2u64, 3u64, 3u64];
     let targets: [u64; 3] = [1u64, 2u64, 2u64];
     let mask: [u64; 1] = [7u64];
     let paths: [u64; 3] = [4u64, 8u64, 9u64];
-    let storage: |ver|::Observation = |ver|::Observation::Storage { root: 11u64 };
-    mutable writes: [|ver|::Write; 1] = [|ver|::Write { arrival: false, index: 0u64, destination: |ver|::Destination::Storage { root: 11u64, path_start: 0u64, path_count: 1u64 } }];
-    mutable nodes: [|ver|::VersionNode; 3];
+    let storage: |versions|::Observation = |versions|::Observation::Storage { root: 11u64 };
+    mutable writes: [|versions|::Write; 1] = [|versions|::Write { arrival: false, index: 0u64, destination: |versions|::Destination::Storage { root: 11u64, path_start: 0u64, path_count: 1u64 } }];
+    mutable nodes: [|versions|::VersionNode; 3];
     mutable replaced: [bool8; 3];
-    let source: |ver|::VersionStart = |ver|::VersionStart::Completed { position: 0u64 };
-    assert_true(|ver|::version_flow(
+    let source: |versions|::VersionStart = |versions|::VersionStart::Completed { position: 0u64 };
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -126,37 +129,37 @@ public machine storage_observations_distinguish_input_and_completion()
         @paths[..2u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::PRESERVED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::PRESERVED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
         @writes[..],
         @paths[..],
         0u64,
-        |ver|::VersionStart::Before { position: 0u64 },
+        |versions|::VersionStart::Before { position: 0u64 },
         2u64,
         storage,
         @paths[..2u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::CHANGED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
         @writes[..],
         @paths[..],
         0u64,
-        |ver|::VersionStart::Entry,
+        |versions|::VersionStart::Entry,
         2u64,
         storage,
         @paths[1..],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::PRESERVED);
+    ) == |versions|::PRESERVED);
     writes[0].index = 1u64;
-    assert_true(|ver|::version_flow(
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -169,9 +172,9 @@ public machine storage_observations_distinguish_input_and_completion()
         @paths[..2u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
+    ) == |versions|::CHANGED);
     writes[0].arrival = true;
-    assert_true(|ver|::version_flow(
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -184,9 +187,9 @@ public machine storage_observations_distinguish_input_and_completion()
         @paths[..0u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
-    writes[0].destination = |ver|::Destination::UnresolvedStorage;
-    assert_true(|ver|::version_flow(
+    ) == |versions|::CHANGED);
+    writes[0].destination = |versions|::Destination::UnresolvedStorage;
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -199,21 +202,22 @@ public machine storage_observations_distinguish_input_and_completion()
         @paths[1..],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
+    ) == |versions|::CHANGED);
 }
 
 public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let offsets: [u64; 5] = [0u64, 1u64, 3u64, 4u64, 4u64];
     let targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
     let mask: [u64; 1] = [15u64];
-    let storage: |ver|::Observation = |ver|::Observation::Storage { root: 9u64 };
-    mutable writes: [|ver|::Write; 1] = [|ver|::Write { arrival: false, index: 2u64, destination: |ver|::Destination::Storage { root: 9u64, path_start: 0u64, path_count: 0u64 } }];
-    mutable nodes: [|ver|::VersionNode; 4];
+    let storage: |versions|::Observation = |versions|::Observation::Storage { root: 9u64 };
+    mutable writes: [|versions|::Write; 1] = [|versions|::Write { arrival: false, index: 2u64, destination: |versions|::Destination::Storage { root: 9u64, path_start: 0u64, path_count: 0u64 } }];
+    mutable nodes: [|versions|::VersionNode; 4];
     mutable replaced: [bool8; 4];
-    let entry: |ver|::VersionStart = |ver|::VersionStart::Entry;
-    assert_true(|ver|::version_flow(
+    let entry: |versions|::VersionStart = |versions|::VersionStart::Entry;
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -226,8 +230,8 @@ public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
         @mask[..0u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::CHANGED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -240,8 +244,8 @@ public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
         @mask[..0u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::PRESERVED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::PRESERVED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..0u64],
@@ -254,8 +258,8 @@ public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
         @mask[..0u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::INVALID_FLOW);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::INVALID_FLOW);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -268,9 +272,9 @@ public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
         @mask[..0u64],
         @mutable nodes[..3u64],
         @mutable replaced[..]
-    ) == |ver|::INVALID_FLOW);
+    ) == |versions|::INVALID_FLOW);
     writes[0].index = 4u64;
-    assert_true(|ver|::version_flow(
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -283,10 +287,10 @@ public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
         @mask[..0u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::INVALID_FLOW);
+    ) == |versions|::INVALID_FLOW);
     writes[0].index = 2u64;
-    writes[0].destination = |ver|::Destination::Storage { root: 9u64, path_start: 0u64, path_count: 1u64 };
-    assert_true(|ver|::version_flow(
+    writes[0].destination = |versions|::Destination::Storage { root: 9u64, path_start: 0u64, path_count: 1u64 };
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -299,55 +303,67 @@ public machine version_flow_revisits_loop_and_refuses_invalid_coordinates()
         @mask[..0u64],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::INVALID_FLOW);
+    ) == |versions|::INVALID_FLOW);
 }
 
 public machine scalar_captures_arrivals_and_transfers_test()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap {
-    let types: [|cap|::ValueTypeEntry; 2] = [
-        |cap|::ValueTypeEntry { value_id: 10u64, scalar_type_tag: 1u64 },
-        |cap|::ValueTypeEntry { value_id: 20u64, scalar_type_tag: 2u64 }
+    crashes? Trap
+{
+    let types: [|scalar_captures|::ValueTypeEntry; 2] = [
+        |scalar_captures|::ValueTypeEntry { value_id: 10u64, scalar_type_tag: 1u64 },
+        |scalar_captures|::ValueTypeEntry { value_id: 20u64, scalar_type_tag: 2u64 }
     ];
-    let formals: [|cap|::ValueTypeEntry; 2] = [
-        |cap|::ValueTypeEntry { value_id: 100u64, scalar_type_tag: 1u64 },
-        |cap|::ValueTypeEntry { value_id: 200u64, scalar_type_tag: 2u64 }
+    let formals: [|scalar_captures|::ValueTypeEntry; 2] = [
+        |scalar_captures|::ValueTypeEntry { value_id: 100u64, scalar_type_tag: 1u64 },
+        |scalar_captures|::ValueTypeEntry { value_id: 200u64, scalar_type_tag: 2u64 }
     ];
     let good_actuals: [u64; 2] = [10u64, 20u64];
     let bad_actuals: [u64; 2] = [20u64, 10u64];
-    let zc: |cap|::CapturedOperandRow = |cap|::CapturedOperandRow {
+    let zc: |scalar_captures|::CapturedOperandRow = |scalar_captures|::CapturedOperandRow {
         formal_id: 0u64,
         kind: 0u8,
         actual_or_location_id: 0u64,
         scalar_type_tag: 0u64
     };
-    mutable out: [|cap|::CapturedOperandRow; 2] = [zc, zc];
+    mutable output: [|scalar_captures|::CapturedOperandRow; 2] = [zc, zc];
 
-    let ok_res: |cap|::CaptureBuildResult = |cap|::bind_direct_scalar_arrivals(@types[..], @formals[..], @good_actuals[..], @mutable out[..]);
-    assert_true(ok_res.error == |cap|::CAP_OK && ok_res.count == 2u64 && out[1u64].actual_or_location_id == 20u64);
+    let success_capture_build_result: |scalar_captures|::CaptureBuildResult = |scalar_captures|::bind_direct_scalar_arrivals(
+        @types[..],
+        @formals[..],
+        @good_actuals[..],
+        @mutable output[..]
+    );
+    assert_true(success_capture_build_result.error == |scalar_captures|::CAP_OK && success_capture_build_result.count == 2u64 && output[1u64].actual_or_location_id == 20u64);
 
-    let bad_res: |cap|::CaptureBuildResult = |cap|::bind_direct_scalar_arrivals(@types[..], @formals[..], @bad_actuals[..], @mutable out[..]);
-    assert_true(bad_res.error == |cap|::CAP_ERR_TYPE_MISMATCH);
+    let bad_result: |scalar_captures|::CaptureBuildResult = |scalar_captures|::bind_direct_scalar_arrivals(
+        @types[..],
+        @formals[..],
+        @bad_actuals[..],
+        @mutable output[..]
+    );
+    assert_true(bad_result.error == |scalar_captures|::CAP_ERR_TYPE_MISMATCH);
 
-    assert_true(|cap|::classify_resident_value_transfer(false, false, false) == |cap|::TRANSFER_NONE);
-    assert_true(|cap|::classify_resident_value_transfer(true, true, false) == |cap|::TRANSFER_UNRESOLVED_ESCAPE);
-    assert_true(|cap|::classify_resident_value_transfer(true, false, true) == |cap|::TRANSFER_UNRESOLVED_ADDR);
-    assert_true(|cap|::classify_resident_value_transfer(true, false, false) == |cap|::TRANSFER_COMPLETE);
+    assert_true(|scalar_captures|::classify_resident_value_transfer(false, false, false) == |scalar_captures|::TRANSFER_NONE);
+    assert_true(|scalar_captures|::classify_resident_value_transfer(true, true, false) == |scalar_captures|::TRANSFER_UNRESOLVED_ESCAPE);
+    assert_true(|scalar_captures|::classify_resident_value_transfer(true, false, true) == |scalar_captures|::TRANSFER_UNRESOLVED_ADDR);
+    assert_true(|scalar_captures|::classify_resident_value_transfer(true, false, false) == |scalar_captures|::TRANSFER_COMPLETE);
 }
 
 public machine edge_masks_cover_every_observation_path()
     satisfies PsiSemanticsPayloadVersionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let offsets: [u64; 3] = [0u64, 65u64, 65u64];
     mutable targets: [u64; 65];
     targets[64] = 1u64;
     let mask: [u64; 2] = [0u64, 1u64];
-    let writes: [|ver|::Write; 1] = [|ver|::Write { arrival: true, index: 64u64, destination: |ver|::Destination::UnresolvedStorage }];
-    let storage: |ver|::Observation = |ver|::Observation::Storage { root: 11u64 };
-    mutable nodes: [|ver|::VersionNode; 2];
+    let writes: [|versions|::Write; 1] = [|versions|::Write { arrival: true, index: 64u64, destination: |versions|::Destination::UnresolvedStorage }];
+    let storage: |versions|::Observation = |versions|::Observation::Storage { root: 11u64 };
+    mutable nodes: [|versions|::VersionNode; 2];
     mutable replaced: [bool8; 65];
-    let entry: |ver|::VersionStart = |ver|::VersionStart::Entry;
-    assert_true(|ver|::version_flow(
+    let entry: |versions|::VersionStart = |versions|::VersionStart::Entry;
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -360,8 +376,8 @@ public machine edge_masks_cover_every_observation_path()
         @mask[..0],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::PRESERVED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::PRESERVED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
@@ -374,8 +390,8 @@ public machine edge_masks_cover_every_observation_path()
         @mask[..0],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::CHANGED);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::CHANGED);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..1],
@@ -388,19 +404,19 @@ public machine edge_masks_cover_every_observation_path()
         @mask[..0],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::INVALID_FLOW);
-    assert_true(|ver|::version_flow(
+    ) == |versions|::INVALID_FLOW);
+    assert_true(|versions|::version_flow(
         @offsets[..],
         @targets[..],
         @mask[..],
         @writes[..0],
         @mask[..0],
         0u64,
-        |ver|::VersionStart::Completed { position: 1u64 },
+        |versions|::VersionStart::Completed { position: 1u64 },
         1u64,
         storage,
         @mask[..0],
         @mutable nodes[..],
         @mutable replaced[..]
-    ) == |ver|::INVALID_FLOW);
+    ) == |versions|::INVALID_FLOW);
 }

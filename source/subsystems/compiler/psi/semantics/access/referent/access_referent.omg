@@ -247,7 +247,7 @@ public machine validate_access_view_referent(
                     true -> FieldMatch { count: 0u64, target_type: 0u64 },
                     false -> {
                         let field: StructuralFieldRow = fields[start + offset];
-                        let next_acc: FieldMatch = match field.identity == identity && !field.is_erased {
+                        let next_accumulator: FieldMatch = match field.identity == identity && !field.is_erased {
                             true ->
                                 match accumulator.count == 0u64 {
                                     true -> FieldMatch { count: 1u64, target_type: field.target_type },
@@ -255,7 +255,7 @@ public machine validate_access_view_referent(
                                 },
                             false -> accumulator
                         };
-                        find_unique_field(fields, start, byte_length, offset + 1u64, identity, next_acc)
+                        find_unique_field(fields, start, byte_length, offset + 1u64, identity, next_accumulator)
                     }
                 }
         };
@@ -277,16 +277,17 @@ public machine validate_access_view_referent(
         let outcome: bool8 = match seg_idx < path.length {
             false -> true,
             true -> {
-                let decl: StructuralTypeRow = declarations[cur_decl_idx];
-                let seg: PathSegment = path[seg_idx];
-                let next_type_id: u64 = match seg.kind == SEG_FIELD && (decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_MIXED || decl.shape_kind == SHAPE_TARGET_SUM) {
+                let structural_type_row: StructuralTypeRow = declarations[cur_decl_idx];
+                let path_segment: PathSegment = path[seg_idx];
+                let next_type_id: u64 = match path_segment.kind == SEG_FIELD && (structural_type_row.shape_kind == SHAPE_RECORD || structural_type_row.shape_kind == SHAPE_MIXED
+                        || structural_type_row.shape_kind == SHAPE_TARGET_SUM) {
                     true -> {
                         let fm: FieldMatch = find_unique_field(
                             fields,
-                            decl.fields_start,
-                            decl.fields_len,
+                            structural_type_row.fields_start,
+                            structural_type_row.fields_len,
                             0u64,
-                            seg.value,
+                            path_segment.value,
                             FieldMatch { count: 0u64, target_type: 0u64 }
                         );
                         match fm.count == 1u64 {
@@ -295,11 +296,11 @@ public machine validate_access_view_referent(
                         }
                     },
                     false ->
-                        match seg.kind == SEG_FIXED_INDEX && decl.shape_kind == SHAPE_FIXED_ARRAY && seg.value < decl.array_len {
-                            true -> decl.element_or_referent,
+                        match path_segment.kind == SEG_FIXED_INDEX && structural_type_row.shape_kind == SHAPE_FIXED_ARRAY && path_segment.value < structural_type_row.array_len {
+                            true -> structural_type_row.element_or_referent,
                             false ->
-                                match seg.kind == SEG_REFERENT && decl.shape_kind == SHAPE_REFERENCE {
-                                    true -> decl.element_or_referent,
+                                match path_segment.kind == SEG_REFERENT && structural_type_row.shape_kind == SHAPE_REFERENCE {
+                                    true -> structural_type_row.element_or_referent,
                                     false -> 0u64
                                 }
                         }
@@ -310,9 +311,9 @@ public machine validate_access_view_referent(
                         match seg_idx + 1u64 == path.length {
                             true -> true,
                             false -> {
-                                let next_decl: LookupResult = lookup_unique_type(declarations, dense, next_type_id);
-                                match next_decl.found && next_decl.index < declarations.length {
-                                    true -> resolve_path(declarations, fields, dense, next_decl.index, path, seg_idx + 1u64),
+                                let next_declaration: LookupResult = lookup_unique_type(declarations, dense, next_type_id);
+                                match next_declaration.found && next_declaration.index < declarations.length {
+                                    true -> resolve_path(declarations, fields, dense, next_declaration.index, path, seg_idx + 1u64),
                                     false -> false
                                 }
                             }
@@ -391,15 +392,15 @@ public machine validate_access_view_input_parameter(
                     match row.decl_machine_identity != row.row_machine_identity {
                         true -> INPUT_MACHINE_IDENTITY_MISMATCH,
                         false -> {
-                            let has_param: bool8 = row.runtime_position < parameters.length;
-                            let target_type: u64 = match has_param {
+                            let has_parameter: bool8 = row.runtime_position < parameters.length;
+                            let target_type: u64 = match has_parameter {
                                 true -> parameters[row.runtime_position].structural_type,
                                 false -> 0u64
                             };
                             let scanned: CarrierScan = scan_carriers(
                                 declarations,
                                 row.row_carrier_identity,
-                                has_param,
+                                has_parameter,
                                 target_type,
                                 0u64,
                                 CarrierScan {
@@ -414,7 +415,7 @@ public machine validate_access_view_input_parameter(
                                     match row.decl_state_identity != row.row_state_identity {
                                         true -> INPUT_STATE_IDENTITY_MISMATCH,
                                         false ->
-                                            match !has_param {
+                                            match !has_parameter {
                                                 true -> INPUT_PARAMETER_MISSING,
                                                 false ->
                                                     match scanned.param_hits != 1u64 {
@@ -457,8 +458,8 @@ public machine validate_access_view_input_parameter(
             true -> {
                 let count: StructuralTypeRow = declarations[index];
                 let next_has_id: bool8 = accumulator.has_identity || count.identity == carrier_identity;
-                let match_param: bool8 = need_param && count.id == target_type;
-                let next_param_hits: u64 = match match_param {
+                let match_parameter: bool8 = need_param && count.id == target_type;
+                let next_parameter_hits: u64 = match match_parameter {
                     true ->
                         match accumulator.param_hits == 0u64 {
                             true -> 1u64,
@@ -466,16 +467,16 @@ public machine validate_access_view_input_parameter(
                         },
                     false -> accumulator.param_hits
                 };
-                let next_param_id: u64 = match match_param && accumulator.param_hits == 0u64 {
+                let next_parameter_id: u64 = match match_parameter && accumulator.param_hits == 0u64 {
                     true -> count.identity,
                     false -> accumulator.param_carrier_identity
                 };
-                let next_acc: CarrierScan = CarrierScan {
+                let next_accumulator: CarrierScan = CarrierScan {
                     has_identity: next_has_id,
-                    param_hits: next_param_hits,
-                    param_carrier_identity: next_param_id
+                    param_hits: next_parameter_hits,
+                    param_carrier_identity: next_parameter_id
                 };
-                scan_carriers(declarations, carrier_identity, need_param, target_type, index + 1u64, next_acc)
+                scan_carriers(declarations, carrier_identity, need_param, target_type, index + 1u64, next_accumulator)
             }
         };
         outcome

@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {gate_lib}/epsilon_vectors.omg as eps_vec;
+use {gate_lib}/epsilon_vectors.omg;
 
 public trait PortableTests {
     machine run()
@@ -11,7 +11,8 @@ public trait PortableTests {
 public machine select_profile_code(
     name: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let outcome: u8 = match |byte_buffer|::bytes_equal(name, "language") {
         true -> 1u8,
         false ->
@@ -35,7 +36,8 @@ public machine test_profile_selection_and_historical_at()
     satisfies PortableTests::run
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let invalid: u8 = select_profile_code("unknown");
     let valid: u8 = select_profile_code("historical-at");
     match invalid == 0u8 && valid == 4u8 {
@@ -44,19 +46,19 @@ public machine test_profile_selection_and_historical_at()
             crash Trap;
         }
     };
-    match |eps_vec|::observation_list_open() {
-        |eps_vec|::ObservationListOpenOutcome::Failed -> {
+    match |epsilon_vectors|::observation_list_open() {
+        |epsilon_vectors|::ObservationListOpenOutcome::Failed -> {
             crash Trap;
         },
-        |eps_vec|::ObservationListOpenOutcome::Ok { list as init_list } ->
-            match |eps_vec|::append_epsilon_historical_at_observations(move init_list, "closure") {
-                |eps_vec|::ObservationListStepOutcome::Failed { list as kept_list } -> {
-                    |eps_vec|::observation_list_close(move kept_list);
+        |epsilon_vectors|::ObservationListOpenOutcome::Ok { list as init_list } ->
+            match |epsilon_vectors|::append_epsilon_historical_at_observations(move init_list, "closure") {
+                |epsilon_vectors|::ObservationListStepOutcome::Failed { list as kept_list } -> {
+                    |epsilon_vectors|::observation_list_close(move kept_list);
                     crash Trap;
                 },
-                |eps_vec|::ObservationListStepOutcome::Ok { list as hist_list } -> {
-                    let count: u64 = |eps_vec|::observation_list_count(@hist_list);
-                    |eps_vec|::observation_list_close(move hist_list);
+                |epsilon_vectors|::ObservationListStepOutcome::Ok { list as hist_list } -> {
+                    let count: u64 = |epsilon_vectors|::observation_list_count(@hist_list);
+                    |epsilon_vectors|::observation_list_close(move hist_list);
                     match count == 5u64 {
                         true -> {},
                         false -> {

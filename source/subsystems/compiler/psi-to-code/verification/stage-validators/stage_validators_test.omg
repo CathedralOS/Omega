@@ -1,4 +1,4 @@
-use stage_validators.omg as sv;
+use stage_validators.omg;
 
 public trait StageValidatorsTests {
     machine run()
@@ -14,16 +14,16 @@ public machine run_stage_validators_test<const Test: StageValidatorsTestFn>()
 }
 
 data PoolWrite [copy] {
-    span: |sv|::NameSpan;
+    span: |stage_validators|::NameSpan;
     next_len: u64;
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> ok(),
         _ -> fail()
     }
@@ -60,21 +60,21 @@ machine copy_literal(
 
 machine append_literal(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     text: @[u8]
 ) -> PoolWrite
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     ensures result.next_len <= pool.length
     crashes? Trap
 {
-    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
+    let outcome: PoolWrite = match text.length <= pool.length - pool_length {
         false -> {
             crash Trap;
         },
         true -> {
-            copy_literal(pool, pool_len, text, 0u64);
-            let span: |sv|::NameSpan = |sv|::NameSpan { offset: pool_len, len: text.length };
-            PoolWrite { span: span, next_len: pool_len + text.length }
+            copy_literal(pool, pool_length, text, 0u64);
+            let span: |stage_validators|::NameSpan = |stage_validators|::NameSpan { offset: pool_length, len: text.length };
+            PoolWrite { span: span, next_len: pool_length + text.length }
         }
     };
     outcome
@@ -85,90 +85,105 @@ public machine test_request_parsing_and_stages_not_produced()
     crashes? Trap
 {
     mutable pool: [u8; 256];
-    let p_target_op: PoolWrite = append_literal(@mutable pool[..], 0u64, "TargetOperationCorrespondence");
-    let p_fixed: PoolWrite = append_literal(@mutable pool[..], p_target_op.next_len, "FixedFrameCorrespondence");
+    let p_target_operation: PoolWrite = append_literal(@mutable pool[..], 0u64, "TargetOperationCorrespondence");
+    let p_fixed: PoolWrite = append_literal(@mutable pool[..], p_target_operation.next_len, "FixedFrameCorrespondence");
     let p_fact: PoolWrite = append_literal(@mutable pool[..], p_fixed.next_len, "FactTransportAccounting");
     let p_unknown: PoolWrite = append_literal(@mutable pool[..], p_fact.next_len, "UnknownValidator");
 
     // 1. Exact name resolution, deduplication, canonical roster ordering, and unknown rejection.
-    require_true(|sv|::VALIDATOR_ROSTER_COUNT == 3u64);
-    require_true(|sv|::roster_validator_at(2u64) == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
-    require_true(|sv|::roster_validator_at(99u64) == |sv|::VALIDATOR_INVALID);
-    require_true(|sv|::validator_stage(|sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING) == |sv|::STAGE_SEMANTIC_FACT_TRANSPORT);
-    require_true(|sv|::validator_stage(99u8) == |sv|::STAGE_INVALID);
-    let names_dup: [|sv|::NameSpan; 4] = [p_fact.span, p_fixed.span, p_target_op.span, p_fact.span];
-    let parsed: |sv|::RequestParseOutcome = |sv|::request_from_exact_names(@pool[..], @names_dup[..], 4u64, false);
-    require_true(parsed.status == |sv|::ERR_NONE && !|sv|::request_is_empty(parsed.request));
-    require_true(|sv|::request_has_named(parsed.request, |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE));
-    require_true(|sv|::request_has_named(parsed.request, |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE));
-    require_true(|sv|::request_has_named(parsed.request, |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING));
-    let first: |sv|::ValidatorLookup = |sv|::request_first_named(parsed.request);
-    require_true(first.found && first.validator == |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE);
+    require_true(|stage_validators|::VALIDATOR_ROSTER_COUNT == 3u64);
+    require_true(|stage_validators|::roster_validator_at(2u64) == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    require_true(|stage_validators|::roster_validator_at(99u64) == |stage_validators|::VALIDATOR_INVALID);
+    require_true(|stage_validators|::validator_stage(|stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING) == |stage_validators|::STAGE_SEMANTIC_FACT_TRANSPORT);
+    require_true(|stage_validators|::validator_stage(99u8) == |stage_validators|::STAGE_INVALID);
+    let names_dup: [|stage_validators|::NameSpan; 4] = [
+        p_fact.span,
+        p_fixed.span,
+        p_target_operation.span,
+        p_fact.span
+    ];
+    let parsed: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(@pool[..], @names_dup[..], 4u64, false);
+    require_true(parsed.status == |stage_validators|::ERR_NONE && !|stage_validators|::request_is_empty(parsed.request));
+    require_true(|stage_validators|::request_has_named(parsed.request, |stage_validators|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE));
+    require_true(|stage_validators|::request_has_named(parsed.request, |stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE));
+    require_true(|stage_validators|::request_has_named(parsed.request, |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING));
+    let first: |stage_validators|::ValidatorLookup = |stage_validators|::request_first_named(parsed.request);
+    require_true(first.found && first.validator == |stage_validators|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE);
 
-    let names_fact_only: [|sv|::NameSpan; 2] = [p_fact.span, p_fact.span];
-    let parsed_fact: |sv|::RequestParseOutcome = |sv|::request_from_exact_names(@pool[..], @names_fact_only[..], 2u64, false);
-    require_true(parsed_fact.status == |sv|::ERR_NONE && !|sv|::request_is_empty(parsed_fact.request));
-    let first_fact: |sv|::ValidatorLookup = |sv|::request_first_named(parsed_fact.request);
-    require_true(first_fact.found && first_fact.validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    let names_fact_only: [|stage_validators|::NameSpan; 2] = [p_fact.span, p_fact.span];
+    let parsed_fact: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(@pool[..], @names_fact_only[..], 2u64, false);
+    require_true(parsed_fact.status == |stage_validators|::ERR_NONE && !|stage_validators|::request_is_empty(parsed_fact.request));
+    let first_fact: |stage_validators|::ValidatorLookup = |stage_validators|::request_first_named(parsed_fact.request);
+    require_true(first_fact.found && first_fact.validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 
-    let names_bad: [|sv|::NameSpan; 2] = [p_fixed.span, p_unknown.span];
-    let parsed_bad: |sv|::RequestParseOutcome = |sv|::request_from_exact_names(@pool[..], @names_bad[..], 2u64, true);
-    require_true(parsed_bad.status == |sv|::ERR_UNKNOWN_VALIDATOR && parsed_bad.bad_name_index == 1u64);
+    let names_bad: [|stage_validators|::NameSpan; 2] = [p_fixed.span, p_unknown.span];
+    let parsed_bad: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(@pool[..], @names_bad[..], 2u64, true);
+    require_true(parsed_bad.status == |stage_validators|::ERR_UNKNOWN_VALIDATOR && parsed_bad.bad_name_index == 1u64);
 
     // 2. stages_not_produced: explicitly named fails even when every == true.
-    let names_fixed_only: [|sv|::NameSpan; 1] = [p_fixed.span];
-    let named_and_every: |sv|::RequestParseOutcome = |sv|::request_from_exact_names(@pool[..], @names_fixed_only[..], 1u64, true);
-    mutable rows: [|sv|::StageValidationRow; 8];
+    let names_fixed_only: [|stage_validators|::NameSpan; 1] = [p_fixed.span];
+    let named_and_every: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(@pool[..], @names_fixed_only[..], 1u64, true);
+    mutable rows: [|stage_validators|::StageValidationRow; 8];
     let targets: [u64; 2] = [10u64, 20u64];
-    let snp_named: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(named_and_every.request, @targets[..], 2u64, @mutable rows[..]);
-    require_true(snp_named.status == |sv|::ERR_UNAVAILABLE && snp_named.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
+    let snp_named: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(
+        named_and_every.request,
+        @targets[..],
+        2u64,
+        @mutable rows[..]
+    );
+    require_true(snp_named.status == |stage_validators|::ERR_UNAVAILABLE && snp_named.unavailable_validator == |stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
 
-    let snp_fact: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(parsed_fact.request, @targets[..], 1u64, @mutable rows[..]);
-    require_true(snp_fact.status == |sv|::ERR_UNAVAILABLE && snp_fact.unavailable_validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    let snp_fact: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(
+        parsed_fact.request,
+        @targets[..],
+        1u64,
+        @mutable rows[..]
+    );
+    require_true(snp_fact.status == |stage_validators|::ERR_UNAVAILABLE && snp_fact.unavailable_validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 
     // every == true with no named validators and 0 targets emits 1 portable inapplicable set (3 rows with has_target == false).
-    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
-    let snp_portable: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(every_only, @targets[..], 0u64, @mutable rows[..]);
-    require_true(snp_portable.status == |sv|::ERR_NONE && snp_portable.row_count == 3u64);
-    require_true(!rows[0].has_target && rows[0].validator == |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE && rows[0].result == |sv|::RESULT_INAPPLICABLE);
-    require_true(!rows[1].has_target && rows[1].validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE && rows[1].result == |sv|::RESULT_INAPPLICABLE);
-    require_true(!rows[2].has_target && rows[2].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[2].result == |sv|::RESULT_INAPPLICABLE);
+    let every_only: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 0u8, every: true };
+    let snp_portable: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(every_only, @targets[..], 0u64, @mutable rows[..]);
+    require_true(snp_portable.status == |stage_validators|::ERR_NONE && snp_portable.row_count == 3u64);
+    require_true(!rows[0].has_target && rows[0].validator == |stage_validators|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE && rows[0].result == |stage_validators|::RESULT_INAPPLICABLE);
+    require_true(!rows[1].has_target && rows[1].validator == |stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE && rows[1].result == |stage_validators|::RESULT_INAPPLICABLE);
+    require_true(!rows[2].has_target && rows[2].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[2].result == |stage_validators|::RESULT_INAPPLICABLE);
 
     // every == true with 2 targets emits 6 inapplicable rows in target x roster order.
-    let snp_multi: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(every_only, @targets[..], 2u64, @mutable rows[..]);
-    require_true(snp_multi.status == |sv|::ERR_NONE && snp_multi.row_count == 6u64);
+    let snp_multi: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(every_only, @targets[..], 2u64, @mutable rows[..]);
+    require_true(snp_multi.status == |stage_validators|::ERR_NONE && snp_multi.row_count == 6u64);
     require_true(rows[0].has_target && rows[0].target_id == 10u64 && rows[3].target_id == 20u64);
-    require_true(rows[5].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[5].target_id == 20u64);
+    require_true(rows[5].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[5].target_id == 20u64);
 }
 
 public machine test_check_execution_components_wasm_and_error_precedence()
     satisfies StageValidatorsTests::run
     crashes? Trap
 {
-    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
-    let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
-    let named_fixed_and_every: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: true };
-    mutable rows: [|sv|::StageValidationRow; 4];
+    let every_only: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 0u8, every: true };
+    let named_fixed: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 2u8, every: false };
+    let named_fixed_and_every: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 2u8, every: true };
+    mutable rows: [|stage_validators|::StageValidationRow; 4];
 
     // 1. Direct native image with passing root & passing components passes all 3 roster checks.
-    let comps_ok: [|sv|::ComponentProductCheck; 2] = [
-        |sv|::ComponentProductCheck {
+    let comps_ok: [|stage_validators|::ComponentProductCheck; 2] = [
+        |stage_validators|::ComponentProductCheck {
             has_retained_originals: true,
             target_op_ok: true,
             fixed_frame_ok: true,
             fact_transport_ok: true
         },
-        |sv|::ComponentProductCheck {
+        |stage_validators|::ComponentProductCheck {
             has_retained_originals: true,
             target_op_ok: true,
             fixed_frame_ok: true,
             fact_transport_ok: true
         }
     ];
-    let pass_out: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let pass_output: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         every_only,
         1u64,
-        |sv|::ARTIFACT_DIRECT,
+        |stage_validators|::ARTIFACT_DIRECT,
         true,
         true,
         true,
@@ -176,15 +191,15 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         2u64,
         @mutable rows[..]
     );
-    require_true(pass_out.status == |sv|::ERR_NONE && pass_out.row_count == 3u64 && pass_out.failed_count == 0u64);
-    require_true(rows[0].result == |sv|::RESULT_PASSED && rows[1].result == |sv|::RESULT_PASSED && rows[2].result == |sv|::RESULT_PASSED);
-    require_true(rows[2].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[2].stage == |sv|::STAGE_SEMANTIC_FACT_TRANSPORT);
+    require_true(pass_output.status == |stage_validators|::ERR_NONE && pass_output.row_count == 3u64 && pass_output.failed_count == 0u64);
+    require_true(rows[0].result == |stage_validators|::RESULT_PASSED && rows[1].result == |stage_validators|::RESULT_PASSED && rows[2].result == |stage_validators|::RESULT_PASSED);
+    require_true(rows[2].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[2].stage == |stage_validators|::STAGE_SEMANTIC_FACT_TRANSPORT);
 
     // 2. Wasm image: `--every-validator` succeeds with Inapplicable rows; explicitly named returns ERR_UNAVAILABLE.
-    let wasm_every: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let wasm_every: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         every_only,
         2u64,
-        |sv|::ARTIFACT_WASM,
+        |stage_validators|::ARTIFACT_WASM,
         false,
         false,
         false,
@@ -192,14 +207,14 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         0u64,
         @mutable rows[..]
     );
-    require_true(wasm_every.status == |sv|::ERR_NONE && wasm_every.row_count == 3u64);
-    require_true(rows[0].result == |sv|::RESULT_INAPPLICABLE && rows[0].inapplicable_reason == |sv|::INAPPLICABLE_WASM_NO_NATIVE);
-    require_true(rows[2].result == |sv|::RESULT_INAPPLICABLE && rows[2].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    require_true(wasm_every.status == |stage_validators|::ERR_NONE && wasm_every.row_count == 3u64);
+    require_true(rows[0].result == |stage_validators|::RESULT_INAPPLICABLE && rows[0].inapplicable_reason == |stage_validators|::INAPPLICABLE_WASM_NO_NATIVE);
+    require_true(rows[2].result == |stage_validators|::RESULT_INAPPLICABLE && rows[2].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 
-    let wasm_named: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let wasm_named: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_fixed,
         2u64,
-        |sv|::ARTIFACT_WASM,
+        |stage_validators|::ARTIFACT_WASM,
         true,
         true,
         true,
@@ -207,14 +222,14 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         0u64,
         @mutable rows[..]
     );
-    require_true(wasm_named.status == |sv|::ERR_UNAVAILABLE && wasm_named.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
+    require_true(wasm_named.status == |stage_validators|::ERR_UNAVAILABLE && wasm_named.unavailable_validator == |stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
 
     // 2b. Alpha image: mirrors Rust `RequestedNativeArtifact::Alpha(_)` — `--every-validator`
     // succeeds with Inapplicable rows; explicitly named returns ERR_UNAVAILABLE.
-    let alpha_every: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let alpha_every: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         every_only,
         8u64,
-        |sv|::ARTIFACT_ALPHA,
+        |stage_validators|::ARTIFACT_ALPHA,
         false,
         false,
         false,
@@ -222,14 +237,14 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         0u64,
         @mutable rows[..]
     );
-    require_true(alpha_every.status == |sv|::ERR_NONE && alpha_every.row_count == 3u64);
-    require_true(rows[0].result == |sv|::RESULT_INAPPLICABLE && rows[0].inapplicable_reason == |sv|::INAPPLICABLE_ALPHA_NO_NATIVE);
-    require_true(rows[2].result == |sv|::RESULT_INAPPLICABLE && rows[2].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    require_true(alpha_every.status == |stage_validators|::ERR_NONE && alpha_every.row_count == 3u64);
+    require_true(rows[0].result == |stage_validators|::RESULT_INAPPLICABLE && rows[0].inapplicable_reason == |stage_validators|::INAPPLICABLE_ALPHA_NO_NATIVE);
+    require_true(rows[2].result == |stage_validators|::RESULT_INAPPLICABLE && rows[2].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 
-    let alpha_named: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let alpha_named: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_fixed,
         8u64,
-        |sv|::ARTIFACT_ALPHA,
+        |stage_validators|::ARTIFACT_ALPHA,
         true,
         true,
         true,
@@ -237,27 +252,27 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         0u64,
         @mutable rows[..]
     );
-    require_true(alpha_named.status == |sv|::ERR_UNAVAILABLE && alpha_named.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
+    require_true(alpha_named.status == |stage_validators|::ERR_UNAVAILABLE && alpha_named.unavailable_validator == |stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
 
     // 3. Component missing retained originals fails with FAIL_COMPONENT_REPLAY_UNAVAILABLE at exact component index.
-    let comps_missing_replay: [|sv|::ComponentProductCheck; 2] = [
-        |sv|::ComponentProductCheck {
+    let comps_missing_replay: [|stage_validators|::ComponentProductCheck; 2] = [
+        |stage_validators|::ComponentProductCheck {
             has_retained_originals: true,
             target_op_ok: true,
             fixed_frame_ok: true,
             fact_transport_ok: true
         },
-        |sv|::ComponentProductCheck {
+        |stage_validators|::ComponentProductCheck {
             has_retained_originals: false,
             target_op_ok: true,
             fixed_frame_ok: true,
             fact_transport_ok: true
         }
     ];
-    let replay_fail: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let replay_fail: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_fixed_and_every,
         3u64,
-        |sv|::ARTIFACT_DYNAMIC_ELF,
+        |stage_validators|::ARTIFACT_DYNAMIC_ELF,
         true,
         true,
         true,
@@ -265,29 +280,29 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         2u64,
         @mutable rows[..]
     );
-    require_true(replay_fail.status == |sv|::ERR_FAILED && replay_fail.failed_count == 3u64);
-    require_true(rows[0].failure_kind == |sv|::FAIL_COMPONENT_REPLAY_UNAVAILABLE && rows[0].failing_component_index == 1u64);
-    require_true(rows[2].failure_kind == |sv|::FAIL_COMPONENT_REPLAY_UNAVAILABLE && rows[2].failing_component_index == 1u64);
+    require_true(replay_fail.status == |stage_validators|::ERR_FAILED && replay_fail.failed_count == 3u64);
+    require_true(rows[0].failure_kind == |stage_validators|::FAIL_COMPONENT_REPLAY_UNAVAILABLE && rows[0].failing_component_index == 1u64);
+    require_true(rows[2].failure_kind == |stage_validators|::FAIL_COMPONENT_REPLAY_UNAVAILABLE && rows[2].failing_component_index == 1u64);
 
     // 4. Root target-op failure + fixed-frame pass + component fact-transport failure records exact kinds.
-    let comps_fact_fail: [|sv|::ComponentProductCheck; 2] = [
-        |sv|::ComponentProductCheck {
+    let comps_fact_fail: [|stage_validators|::ComponentProductCheck; 2] = [
+        |stage_validators|::ComponentProductCheck {
             has_retained_originals: true,
             target_op_ok: true,
             fixed_frame_ok: true,
             fact_transport_ok: true
         },
-        |sv|::ComponentProductCheck {
+        |stage_validators|::ComponentProductCheck {
             has_retained_originals: true,
             target_op_ok: true,
             fixed_frame_ok: true,
             fact_transport_ok: false
         }
     ];
-    let partial_fail: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let partial_fail: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         every_only,
         4u64,
-        |sv|::ARTIFACT_DIRECT,
+        |stage_validators|::ARTIFACT_DIRECT,
         false,
         true,
         true,
@@ -295,17 +310,18 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         2u64,
         @mutable rows[..]
     );
-    require_true(partial_fail.status == |sv|::ERR_FAILED && partial_fail.row_count == 3u64 && partial_fail.failed_count == 2u64);
-    require_true(rows[0].result == |sv|::RESULT_FAILED && rows[0].failure_kind == |sv|::FAIL_TARGET_OP_MISMATCH);
-    require_true(rows[1].result == |sv|::RESULT_PASSED);
-    require_true(rows[2].result == |sv|::RESULT_FAILED && rows[2].failure_kind == |sv|::FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH && rows[2].failing_component_index == 1u64);
+    require_true(partial_fail.status == |stage_validators|::ERR_FAILED && partial_fail.row_count == 3u64 && partial_fail.failed_count == 2u64);
+    require_true(rows[0].result == |stage_validators|::RESULT_FAILED && rows[0].failure_kind == |stage_validators|::FAIL_TARGET_OP_MISMATCH);
+    require_true(rows[1].result == |stage_validators|::RESULT_PASSED);
+    require_true(rows[2].result == |stage_validators|::RESULT_FAILED && rows[2].failure_kind == |stage_validators|::FAIL_COMPONENT_FACT_TRANSPORT_MISMATCH
+        && rows[2].failing_component_index == 1u64);
 
     // 5. Root fact-transport failure alone reports FAIL_FACT_TRANSPORT_MISMATCH.
-    let named_fact: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 4u8, every: false };
-    let root_fact_fail: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let named_fact: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 4u8, every: false };
+    let root_fact_fail: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_fact,
         5u64,
-        |sv|::ARTIFACT_DIRECT,
+        |stage_validators|::ARTIFACT_DIRECT,
         true,
         true,
         false,
@@ -313,29 +329,45 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         2u64,
         @mutable rows[..]
     );
-    require_true(root_fact_fail.status == |sv|::ERR_FAILED && root_fact_fail.row_count == 1u64 && root_fact_fail.failed_count == 1u64);
-    require_true(rows[0].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[0].failure_kind == |sv|::FAIL_FACT_TRANSPORT_MISMATCH);
+    require_true(root_fact_fail.status == |stage_validators|::ERR_FAILED && root_fact_fail.row_count == 1u64 && root_fact_fail.failed_count == 1u64);
+    require_true(rows[0].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[0].failure_kind == |stage_validators|::FAIL_FACT_TRANSPORT_MISMATCH);
 
     // 6. Unknown validator tags, unknown artifact kinds, and unknown named_mask bits fail closed.
-    let bad_val_single: |sv|::SingleCheckOutcome = |sv|::check_single_validator(
-        |sv|::VALIDATOR_INVALID,
-        |sv|::ARTIFACT_DIRECT,
+    let bad_value_single: |stage_validators|::SingleCheckOutcome = |stage_validators|::check_single_validator(
+        |stage_validators|::VALIDATOR_INVALID,
+        |stage_validators|::ARTIFACT_DIRECT,
         true,
         true,
         true,
         @comps_ok[..],
         2u64
     );
-    require_true(bad_val_single.result == |sv|::RESULT_FAILED && bad_val_single.failure_kind == |sv|::FAIL_INVALID_INPUT);
+    require_true(bad_value_single.result == |stage_validators|::RESULT_FAILED && bad_value_single.failure_kind == |stage_validators|::FAIL_INVALID_INPUT);
 
-    let bad_val_wasm: |sv|::SingleCheckOutcome = |sv|::check_single_validator(3u8, |sv|::ARTIFACT_WASM, true, true, true, @comps_ok[..], 0u64);
-    require_true(bad_val_wasm.result == |sv|::RESULT_FAILED && bad_val_wasm.failure_kind == |sv|::FAIL_INVALID_INPUT);
+    let bad_value_wasm: |stage_validators|::SingleCheckOutcome = |stage_validators|::check_single_validator(
+        3u8,
+        |stage_validators|::ARTIFACT_WASM,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        0u64
+    );
+    require_true(bad_value_wasm.result == |stage_validators|::RESULT_FAILED && bad_value_wasm.failure_kind == |stage_validators|::FAIL_INVALID_INPUT);
 
-    let bad_val_alpha: |sv|::SingleCheckOutcome = |sv|::check_single_validator(3u8, |sv|::ARTIFACT_ALPHA, true, true, true, @comps_ok[..], 0u64);
-    require_true(bad_val_alpha.result == |sv|::RESULT_FAILED && bad_val_alpha.failure_kind == |sv|::FAIL_INVALID_INPUT);
+    let bad_value_alpha: |stage_validators|::SingleCheckOutcome = |stage_validators|::check_single_validator(
+        3u8,
+        |stage_validators|::ARTIFACT_ALPHA,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        0u64
+    );
+    require_true(bad_value_alpha.result == |stage_validators|::RESULT_FAILED && bad_value_alpha.failure_kind == |stage_validators|::FAIL_INVALID_INPUT);
 
-    let bad_art_single: |sv|::SingleCheckOutcome = |sv|::check_single_validator(
-        |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
+    let bad_art_single: |stage_validators|::SingleCheckOutcome = |stage_validators|::check_single_validator(
+        |stage_validators|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
         99u8,
         true,
         true,
@@ -343,16 +375,12 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         @comps_ok[..],
         2u64
     );
-    require_true(bad_art_single.result == |sv|::RESULT_FAILED && bad_art_single.failure_kind == |sv|::FAIL_INVALID_INPUT);
+    require_true(bad_art_single.result == |stage_validators|::RESULT_FAILED && bad_art_single.failure_kind == |stage_validators|::FAIL_INVALID_INPUT);
 
-    let bad_art_req: |sv|::CheckRequestOutcome = |sv|::check_request(every_only, 6u64, 99u8, true, true, true, @comps_ok[..], 2u64, @mutable rows[..]);
-    require_true(bad_art_req.status == |sv|::ERR_INVALID_ARTIFACT && bad_art_req.row_count == 0u64);
-
-    let bad_mask_req: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 8u8, every: false };
-    let bad_mask_check: |sv|::CheckRequestOutcome = |sv|::check_request(
-        bad_mask_req,
-        7u64,
-        |sv|::ARTIFACT_DIRECT,
+    let bad_art_req: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
+        every_only,
+        6u64,
+        99u8,
         true,
         true,
         true,
@@ -360,76 +388,105 @@ public machine test_check_execution_components_wasm_and_error_precedence()
         2u64,
         @mutable rows[..]
     );
-    require_true(bad_mask_check.status == |sv|::ERR_UNKNOWN_VALIDATOR && bad_mask_check.unavailable_validator == |sv|::VALIDATOR_INVALID);
+    require_true(bad_art_req.status == |stage_validators|::ERR_INVALID_ARTIFACT && bad_art_req.row_count == 0u64);
+
+    let bad_mask_req: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 8u8, every: false };
+    let bad_mask_check: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
+        bad_mask_req,
+        7u64,
+        |stage_validators|::ARTIFACT_DIRECT,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        2u64,
+        @mutable rows[..]
+    );
+    require_true(bad_mask_check.status == |stage_validators|::ERR_UNKNOWN_VALIDATOR && bad_mask_check.unavailable_validator == |stage_validators|::VALIDATOR_INVALID);
 
     let targets: [u64; 1] = [10u64];
-    let bad_mask_snp: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(bad_mask_req, @targets[..], 1u64, @mutable rows[..]);
-    require_true(bad_mask_snp.status == |sv|::ERR_UNKNOWN_VALIDATOR && bad_mask_snp.unavailable_validator == |sv|::VALIDATOR_INVALID);
+    let bad_mask_snp: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(
+        bad_mask_req,
+        @targets[..],
+        1u64,
+        @mutable rows[..]
+    );
+    require_true(bad_mask_snp.status == |stage_validators|::ERR_UNKNOWN_VALIDATOR && bad_mask_snp.unavailable_validator == |stage_validators|::VALIDATOR_INVALID);
 
     // 7. Undersized out_rows fails atomically with ERR_CAPACITY, row_count == 0, and zero mutations.
-    let sentinel: |sv|::StageValidationRow = |sv|::StageValidationRow {
-        validator: |sv|::VALIDATOR_INVALID,
-        stage: |sv|::STAGE_INVALID,
+    let sentinel: |stage_validators|::StageValidationRow = |stage_validators|::StageValidationRow {
+        validator: |stage_validators|::VALIDATOR_INVALID,
+        stage: |stage_validators|::STAGE_INVALID,
         has_target: true,
         target_id: 999u64,
-        result: |sv|::RESULT_FAILED,
-        failure_kind: |sv|::FAIL_INVALID_INPUT,
-        inapplicable_reason: |sv|::INAPPLICABLE_NONE,
+        result: |stage_validators|::RESULT_FAILED,
+        failure_kind: |stage_validators|::FAIL_INVALID_INPUT,
+        inapplicable_reason: |stage_validators|::INAPPLICABLE_NONE,
         failing_component_index: 77u64
     };
-    mutable cap_rows: [|sv|::StageValidationRow; 5] = [sentinel, sentinel, sentinel, sentinel, sentinel];
+    mutable capacity_rows: [|stage_validators|::StageValidationRow; 5] = [sentinel, sentinel, sentinel, sentinel, sentinel];
     let two_targets: [u64; 2] = [10u64, 20u64];
 
-    let snp_portable_cap: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(every_only, @two_targets[..], 0u64, @mutable cap_rows[0u64..2u64]);
-    require_true(snp_portable_cap.status == |sv|::ERR_CAPACITY && snp_portable_cap.row_count == 0u64);
-    require_true(cap_rows[0].target_id == 999u64 && cap_rows[1].target_id == 999u64);
+    let snp_portable_capacity: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(
+        every_only,
+        @two_targets[..],
+        0u64,
+        @mutable capacity_rows[0u64..2u64]
+    );
+    require_true(snp_portable_capacity.status == |stage_validators|::ERR_CAPACITY && snp_portable_capacity.row_count == 0u64);
+    require_true(capacity_rows[0].target_id == 999u64 && capacity_rows[1].target_id == 999u64);
 
-    let snp_multi_cap: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(every_only, @two_targets[..], 2u64, @mutable cap_rows[..]);
-    require_true(snp_multi_cap.status == |sv|::ERR_CAPACITY && snp_multi_cap.row_count == 0u64);
-    require_true(cap_rows[0].target_id == 999u64 && cap_rows[4].target_id == 999u64);
+    let snp_multi_capacity: |stage_validators|::StagesNotProducedOutcome = |stage_validators|::stages_not_produced(
+        every_only,
+        @two_targets[..],
+        2u64,
+        @mutable capacity_rows[..]
+    );
+    require_true(snp_multi_capacity.status == |stage_validators|::ERR_CAPACITY && snp_multi_capacity.row_count == 0u64);
+    require_true(capacity_rows[0].target_id == 999u64 && capacity_rows[4].target_id == 999u64);
 
-    let check_every_cap: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let check_every_capacity: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         every_only,
         11u64,
-        |sv|::ARTIFACT_DIRECT,
+        |stage_validators|::ARTIFACT_DIRECT,
         false,
         true,
         true,
         @comps_ok[..],
         2u64,
-        @mutable cap_rows[0u64..2u64]
+        @mutable capacity_rows[0u64..2u64]
     );
-    require_true(check_every_cap.status == |sv|::ERR_CAPACITY && check_every_cap.row_count == 0u64 && check_every_cap.failed_count == 0u64);
-    require_true(cap_rows[0].target_id == 999u64 && cap_rows[1].target_id == 999u64);
+    require_true(check_every_capacity.status == |stage_validators|::ERR_CAPACITY && check_every_capacity.row_count == 0u64 && check_every_capacity.failed_count == 0u64);
+    require_true(capacity_rows[0].target_id == 999u64 && capacity_rows[1].target_id == 999u64);
 
-    let named_two: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 5u8, every: false };
-    let check_two_cap: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let named_two: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 5u8, every: false };
+    let check_two_capacity: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_two,
         12u64,
-        |sv|::ARTIFACT_DIRECT,
+        |stage_validators|::ARTIFACT_DIRECT,
         true,
         true,
         true,
         @comps_ok[..],
         2u64,
-        @mutable cap_rows[0u64..1u64]
+        @mutable capacity_rows[0u64..1u64]
     );
-    require_true(check_two_cap.status == |sv|::ERR_CAPACITY && check_two_cap.row_count == 0u64 && check_two_cap.failed_count == 0u64);
-    require_true(cap_rows[0].target_id == 999u64);
+    require_true(check_two_capacity.status == |stage_validators|::ERR_CAPACITY && check_two_capacity.row_count == 0u64 && check_two_capacity.failed_count == 0u64);
+    require_true(capacity_rows[0].target_id == 999u64);
 
-    let check_two_ok: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let check_two_ok: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_two,
         12u64,
-        |sv|::ARTIFACT_DIRECT,
+        |stage_validators|::ARTIFACT_DIRECT,
         true,
         true,
         true,
         @comps_ok[..],
         2u64,
-        @mutable cap_rows[0u64..2u64]
+        @mutable capacity_rows[0u64..2u64]
     );
-    require_true(check_two_ok.status == |sv|::ERR_NONE && check_two_ok.row_count == 2u64 && check_two_ok.failed_count == 0u64);
-    require_true(cap_rows[0].validator == |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE && cap_rows[1].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
+    require_true(check_two_ok.status == |stage_validators|::ERR_NONE && check_two_ok.row_count == 2u64 && check_two_ok.failed_count == 0u64);
+    require_true(capacity_rows[0].validator == |stage_validators|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE && capacity_rows[1].validator == |stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 }
 
 machine bytes_eq_step(
@@ -462,15 +519,15 @@ public machine test_riscv64_and_text_accessors()
     satisfies StageValidatorsTests::run
     crashes? Trap
 {
-    mutable rows: [|sv|::StageValidationRow; 3];
-    let no_comps: [|sv|::ComponentProductCheck; 0] = [];
-    let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
+    mutable rows: [|stage_validators|::StageValidationRow; 3];
+    let no_comps: [|stage_validators|::ComponentProductCheck; 0] = [];
+    let every_only: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 0u8, every: true };
 
     // 1. RISC-V `--every-validator`: TargetOperationCorrespondence passes; FixedFrame and FactTransport are inapplicable.
-    let rv_every: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let rv_every: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         every_only,
         16u64,
-        |sv|::ARTIFACT_RISCV64,
+        |stage_validators|::ARTIFACT_RISCV64,
         true,
         false,
         false,
@@ -478,17 +535,17 @@ public machine test_riscv64_and_text_accessors()
         0u64,
         @mutable rows[..]
     );
-    require_true(rv_every.status == |sv|::ERR_NONE && rv_every.row_count == 3u64 && rv_every.failed_count == 0u64);
-    require_true(rows[0].result == |sv|::RESULT_PASSED);
-    require_true(rows[1].result == |sv|::RESULT_INAPPLICABLE && rows[1].inapplicable_reason == |sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
-    require_true(rows[2].result == |sv|::RESULT_INAPPLICABLE && rows[2].inapplicable_reason == |sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
+    require_true(rv_every.status == |stage_validators|::ERR_NONE && rv_every.row_count == 3u64 && rv_every.failed_count == 0u64);
+    require_true(rows[0].result == |stage_validators|::RESULT_PASSED);
+    require_true(rows[1].result == |stage_validators|::RESULT_INAPPLICABLE && rows[1].inapplicable_reason == |stage_validators|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
+    require_true(rows[2].result == |stage_validators|::RESULT_INAPPLICABLE && rows[2].inapplicable_reason == |stage_validators|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
 
     // 2. RISC-V explicit FixedFrameCorrespondence returns ERR_UNAVAILABLE.
-    let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
-    let rv_fixed: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let named_fixed: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 2u8, every: false };
+    let rv_fixed: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         named_fixed,
         16u64,
-        |sv|::ARTIFACT_RISCV64,
+        |stage_validators|::ARTIFACT_RISCV64,
         true,
         true,
         true,
@@ -496,14 +553,14 @@ public machine test_riscv64_and_text_accessors()
         0u64,
         @mutable rows[..]
     );
-    require_true(rv_fixed.status == |sv|::ERR_UNAVAILABLE && rv_fixed.unavailable_validator == |sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
+    require_true(rv_fixed.status == |stage_validators|::ERR_UNAVAILABLE && rv_fixed.unavailable_validator == |stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE);
 
     // 3. RISC-V failure precedence: TargetOperationCorrespondence mismatch beats inapplicable named FixedFrameCorrespondence.
-    let both_req: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 3u8, every: false };
-    let rv_prec: |sv|::CheckRequestOutcome = |sv|::check_request(
+    let both_req: |stage_validators|::StageValidatorRequest = |stage_validators|::StageValidatorRequest { named_mask: 3u8, every: false };
+    let rv_prec: |stage_validators|::CheckRequestOutcome = |stage_validators|::check_request(
         both_req,
         16u64,
-        |sv|::ARTIFACT_RISCV64,
+        |stage_validators|::ARTIFACT_RISCV64,
         false,
         true,
         true,
@@ -511,30 +568,44 @@ public machine test_riscv64_and_text_accessors()
         0u64,
         @mutable rows[..]
     );
-    require_true(rv_prec.status == |sv|::ERR_FAILED && rv_prec.failed_count == 1u64);
-    require_true(rows[0].result == |sv|::RESULT_FAILED && rows[0].failure_kind == |sv|::FAIL_TARGET_OP_MISMATCH);
-    require_true(rows[1].result == |sv|::RESULT_INAPPLICABLE && rows[1].inapplicable_reason == |sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
+    require_true(rv_prec.status == |stage_validators|::ERR_FAILED && rv_prec.failed_count == 1u64);
+    require_true(rows[0].result == |stage_validators|::RESULT_FAILED && rows[0].failure_kind == |stage_validators|::FAIL_TARGET_OP_MISMATCH);
+    require_true(rows[1].result == |stage_validators|::RESULT_INAPPLICABLE && rows[1].inapplicable_reason == |stage_validators|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS);
 
     // 4. Invalid validator ID fails closed on RISC-V too.
-    let bad_rv: |sv|::SingleCheckOutcome = |sv|::check_single_validator(9u8, |sv|::ARTIFACT_RISCV64, true, true, true, @no_comps[..], 0u64);
-    require_true(bad_rv.result == |sv|::RESULT_FAILED && bad_rv.failure_kind == |sv|::FAIL_INVALID_INPUT);
+    let bad_rv: |stage_validators|::SingleCheckOutcome = |stage_validators|::check_single_validator(
+        9u8,
+        |stage_validators|::ARTIFACT_RISCV64,
+        true,
+        true,
+        true,
+        @no_comps[..],
+        0u64
+    );
+    require_true(bad_rv.result == |stage_validators|::RESULT_FAILED && bad_rv.failure_kind == |stage_validators|::FAIL_INVALID_INPUT);
 
     // 5. Canonical text accessors match stage_validators.rs verbatim and fail closed to empty on invalid tags.
-    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE), "TargetOperationCorrespondence"));
-    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE), "FixedFrameCorrespondence"));
-    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING), "FactTransportAccounting"));
-    require_true(bytes_eq(|sv|::validator_name(|sv|::VALIDATOR_INVALID), ""));
-    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_TARGET_OPERATIONS), "target operations"));
-    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_FIXED_FRAME_MACHINE_CODE), "fixed-frame machine code"));
-    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_SEMANTIC_FACT_TRANSPORT), "semantic fact transport"));
-    require_true(bytes_eq(|sv|::validator_stage_name(|sv|::STAGE_INVALID), ""));
-    require_true(bytes_eq(|sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_WASM_NO_NATIVE), "WebAssembly does not produce native machine code"));
-    require_true(bytes_eq(|sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_ALPHA_NO_NATIVE), "Alpha emits a raw tape"));
+    require_true(bytes_eq(|stage_validators|::validator_name(|stage_validators|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE), "TargetOperationCorrespondence"));
+    require_true(bytes_eq(|stage_validators|::validator_name(|stage_validators|::VALIDATOR_FIXED_FRAME_CORRESPONDENCE), "FixedFrameCorrespondence"));
+    require_true(bytes_eq(|stage_validators|::validator_name(|stage_validators|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING), "FactTransportAccounting"));
+    require_true(bytes_eq(|stage_validators|::validator_name(|stage_validators|::VALIDATOR_INVALID), ""));
+    require_true(bytes_eq(|stage_validators|::validator_stage_name(|stage_validators|::STAGE_TARGET_OPERATIONS), "target operations"));
+    require_true(bytes_eq(|stage_validators|::validator_stage_name(|stage_validators|::STAGE_FIXED_FRAME_MACHINE_CODE), "fixed-frame machine code"));
+    require_true(bytes_eq(|stage_validators|::validator_stage_name(|stage_validators|::STAGE_SEMANTIC_FACT_TRANSPORT), "semantic fact transport"));
+    require_true(bytes_eq(|stage_validators|::validator_stage_name(|stage_validators|::STAGE_INVALID), ""));
     require_true(bytes_eq(
-        |sv|::inapplicable_reason_text(|sv|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS),
+        |stage_validators|::inapplicable_reason_text(|stage_validators|::INAPPLICABLE_WASM_NO_NATIVE),
+        "WebAssembly does not produce native machine code"
+    ));
+    require_true(bytes_eq(|stage_validators|::inapplicable_reason_text(|stage_validators|::INAPPLICABLE_ALPHA_NO_NATIVE), "Alpha emits a raw tape"));
+    require_true(bytes_eq(
+        |stage_validators|::inapplicable_reason_text(|stage_validators|::INAPPLICABLE_RISCV_NO_OBJECT_RECORDS),
         "the RISC-V scalar pipeline does not issue published object correspondence records"
     ));
-    require_true(bytes_eq(|sv|::inapplicable_reason_text(99u8), ""));
-    require_true(bytes_eq(|sv|::failure_kind_text(|sv|::FAIL_COMPONENT_REPLAY_UNAVAILABLE), "component audit requires retained originals (ReplayUnavailable)"));
-    require_true(bytes_eq(|sv|::failure_kind_text(99u8), ""));
+    require_true(bytes_eq(|stage_validators|::inapplicable_reason_text(99u8), ""));
+    require_true(bytes_eq(
+        |stage_validators|::failure_kind_text(|stage_validators|::FAIL_COMPONENT_REPLAY_UNAVAILABLE),
+        "component audit requires retained originals (ReplayUnavailable)"
+    ));
+    require_true(bytes_eq(|stage_validators|::failure_kind_text(99u8), ""));
 }

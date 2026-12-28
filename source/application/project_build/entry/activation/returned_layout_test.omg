@@ -176,7 +176,7 @@ machine member(
 }
 
 machine payload(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     parent: |storage|::PathKey,
     identity: u64,
     bits: u64
@@ -184,15 +184,15 @@ machine payload(
     crashes? Trap
 {
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_CASE_FIELD, identity);
-    check(|storage|::cell_set(vm, 1, path, |values|::u64_val(bits)));
+    check(|storage|::cell_set(interpreter, 1, path, |values|::u64_val(bits)));
 }
 
 machine decode(
     fixture: @Fixture,
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     output: @mutable |layout|::LayoutPlan
 ) -> bool8 {
-    |result|::read(@fixture.bytes[..], @fixture.names[..], @fixture.records[..3], @fixture.contract, vm, output)
+    |result|::read(@fixture.bytes[..], @fixture.names[..], @fixture.records[..3], @fixture.contract, interpreter, output)
 }
 
 public machine test_projected_record_policy_owns_its_active_placements(
@@ -465,18 +465,18 @@ public machine test_schema_fields_use_published_cases_and_complete_tails(
 
     machine stage(
         fixture: @Fixture,
-        vm: @mutable |storage|::InterpreterState,
+        interpreter: @mutable |storage|::InterpreterState,
         root: u64,
         array: |storage|::PathKey,
         input: @[|layout|::SchemaField]
     ) -> bool8 {
-        |inputs|::write(@fixture.bytes[..], @fixture.names[..], @fixture.records[..4], vm, root, array, 20, input)
+        |inputs|::write(@fixture.bytes[..], @fixture.names[..], @fixture.records[..4], interpreter, root, array, 20, input)
     }
 }
 
 machine schema_declarations(
     fixture: @mutable Fixture,
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 )
     crashes? Trap
 {
@@ -537,11 +537,11 @@ machine schema_declarations(
     field(fixture, 19, 34);
     field(fixture, 18, 35);
     fixture.records[6].payload_end = fixture.writer.offset;
-    check(|storage|::register_array_shape(vm, 31, 21, 32));
-    check(|storage|::register_array_shape(vm, 32, 25, 32));
-    check(|storage|::register_array_shape(vm, 33, 26, 32));
-    check(|storage|::register_array_shape(vm, 34, 25, 64));
-    check(|storage|::register_array_shape(vm, 35, 21, 64));
+    check(|storage|::register_array_shape(interpreter, 31, 21, 32));
+    check(|storage|::register_array_shape(interpreter, 32, 25, 32));
+    check(|storage|::register_array_shape(interpreter, 33, 26, 32));
+    check(|storage|::register_array_shape(interpreter, 34, 25, 64));
+    check(|storage|::register_array_shape(interpreter, 35, 21, 64));
 }
 
 machine schema_field(
@@ -748,10 +748,10 @@ machine schema_value(
 
 machine stage_schema(
     fixture: @Fixture,
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     schema: @|layout|::Schema
 ) -> u64 {
-    |schema_input|::stage(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], vm, 27, schema)
+    |schema_input|::stage(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], interpreter, 27, schema)
 }
 
 machine indexed(
@@ -1092,31 +1092,31 @@ machine check_returned_schema(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @|storage|::InterpreterState,
+    interpreter: @|storage|::InterpreterState,
     owner: u64
 )
     crashes? Trap
 {
-    let schema: |schema_input|::Members = |schema_input|::members(semantic, identities, records, vm, owner);
-    let item: |schema_input|::CaseMembers = |schema_input|::case_members(semantic, identities, records, vm, schema.cases.element);
+    let schema: |schema_input|::Members = |schema_input|::members(semantic, identities, records, interpreter, owner);
+    let item: |schema_input|::CaseMembers = |schema_input|::case_members(semantic, identities, records, interpreter, schema.cases.element);
     let field: |inputs|::Binding = |inputs|::bind(semantic, identities, records, schema.fields.element);
     check(|schema_input|::complete(schema, item) && |inputs|::complete(field));
-    match vm.entry_result {
+    match interpreter.entry_result {
         |storage|::EntryResult::Structural { binding } -> {
-            check(binding.type_id == owner && binding.access == |tags|::ACCESS_OWNED && vm.frame_depth == 0);
+            check(binding.type_id == owner && binding.access == |tags|::ACCESS_OWNED && interpreter.frame_depth == 0);
             let returned: u64 = binding.root_id;
             let home: |storage|::PathKey = |storage|::empty_path();
-            check(|storage|::cell_get(vm, returned, member(home, schema.count)).val.lo == 2);
-            check(|storage|::cell_get(vm, returned, indexed(home, schema.order, 0)).val.lo == 1);
+            check(|storage|::cell_get(interpreter, returned, member(home, schema.count)).val.lo == 2);
+            check(|storage|::cell_get(interpreter, returned, indexed(home, schema.order, 0)).val.lo == 1);
             let first: |storage|::PathKey = indexed(home, schema.cases.identity, 0);
             let payload: |storage|::PathKey = indexed(first, item.payload.identity, 0);
             let identity: |storage|::PathKey = member(payload, field.identity);
-            check(|storage|::case_get(vm, returned, identity).case_id == field.some.id);
-            check(|storage|::cell_get(vm, returned, |storage|::path_append(identity, |storage|::SEG_KIND_CASE_FIELD, field.some.payload)).val.lo == 52);
-            check(|storage|::cell_get(vm, returned, indexed(first, item.retired, 0)).val.lo == 314);
+            check(|storage|::case_get(interpreter, returned, identity).case_id == field.some.id);
+            check(|storage|::cell_get(interpreter, returned, |storage|::path_append(identity, |storage|::SEG_KIND_CASE_FIELD, field.some.payload)).val.lo == 52);
+            check(|storage|::cell_get(interpreter, returned, indexed(first, item.retired, 0)).val.lo == 314);
             let tail: |storage|::PathKey = indexed(indexed(home, schema.cases.identity, 31), item.payload.identity, 31);
-            check(|storage|::case_get(vm, returned, member(tail, field.identity)).case_id == field.none);
-            check(|storage|::cell_get(vm, returned, member(tail, field.align)).val.lo == 1);
+            check(|storage|::case_get(interpreter, returned, member(tail, field.identity)).case_id == field.none);
+            check(|storage|::cell_get(interpreter, returned, member(tail, field.align)).val.lo == 1);
         },
         _ -> {
             crash Trap;
@@ -1128,7 +1128,7 @@ machine word_input(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     owner: u64,
     value: @u64
 ) -> u64 {
@@ -1136,9 +1136,9 @@ machine word_input(
     let outcome: u64 = match {
         field == 0 -> 0,
         _ -> {
-            let root: u64 = |storage|::fresh_root_id(vm);
+            let root: u64 = |storage|::fresh_root_id(interpreter);
             let path: |storage|::PathKey = member(|storage|::empty_path(), field);
-            match |storage|::append_initial_scalar(vm, root, path, |values|::u64_val($value)) {
+            match |storage|::append_initial_scalar(interpreter, root, path, |values|::u64_val($value)) {
                 true -> root,
                 false -> 0
             }

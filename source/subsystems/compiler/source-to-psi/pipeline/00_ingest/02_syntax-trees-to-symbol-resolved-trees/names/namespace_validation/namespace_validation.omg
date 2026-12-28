@@ -1,17 +1,17 @@
-use evidence_and_imports.omg as ei;
-use member_and_public_namespaces.omg as mpn;
+use evidence_and_imports.omg;
+use member_and_public_namespaces.omg;
 
 public machine namespace_validation_should_register_file_import(
     has_non_product_qualifier: bool8,
     has_code_qualifier: bool8,
     is_build_dependency_scope: bool8
 ) -> bool8 {
-    |ei|::should_register_file_import(has_non_product_qualifier, has_code_qualifier, is_build_dependency_scope)
+    |evidence_and_imports|::should_register_file_import(has_non_product_qualifier, has_code_qualifier, is_build_dependency_scope)
 }
 
 public machine namespace_validation_reject_member_collisions(
-    members: @mutable [|mpn|::DataMemberEntryRow],
-    collisions_out: @mutable [|mpn|::MemberCollisionDiagnostic]
+    members: @mutable [|member_and_public_namespaces|::DataMemberEntryRow],
+    collisions_out: @mutable [|member_and_public_namespaces|::MemberCollisionDiagnostic]
 ) -> u32 {
-    |mpn|::reject_member_collisions(members, collisions_out)
+    |member_and_public_namespaces|::reject_member_collisions(members, collisions_out)
 }

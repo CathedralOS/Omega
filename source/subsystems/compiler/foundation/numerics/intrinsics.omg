@@ -1,9 +1,9 @@
 // Numeric operations retained by Psi, checked signatures, and canonical wire identities.
 // Mirrors `source-rust/subsystems/compiler/foundation/numerics/src/intrinsics/intrinsics.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use numerics/arithmetic.omg as arith;
-use numerics/integer_carrier.omg as ic;
+use numerics/integer_carrier.omg;
 
 // NumericType kinds.
 public const NUMERIC_TYPE_INTEGER: u8 = 0u8;
@@ -110,7 +110,7 @@ const OP_NAME_LEN: [u64; 11] = [
 
 public data NumericType [copy] {
     kind: u8;
-    carrier: |ic|::FixedInteger;
+    carrier: |integer_carrier|::FixedInteger;
 }
 
 public data OptNumericType [copy] {
@@ -157,7 +157,7 @@ public data EncodedNumericIntrinsic [copy] {
 }
 
 public machine numeric_type_integer(
-    carrier: |ic|::FixedInteger
+    carrier: |integer_carrier|::FixedInteger
 ) -> NumericType {
     NumericType { kind: NUMERIC_TYPE_INTEGER, carrier: carrier }
 }
@@ -166,7 +166,7 @@ public machine numeric_type_f32(
 ) -> NumericType {
     NumericType {
         kind: NUMERIC_TYPE_F32,
-        carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 0u64 }
+        carrier: |integer_carrier|::FixedInteger { sign: |integer_carrier|::SIGN_UNSIGNED, width: 0u64 }
     }
 }
 
@@ -174,7 +174,7 @@ public machine numeric_type_f64(
 ) -> NumericType {
     NumericType {
         kind: NUMERIC_TYPE_F64,
-        carrier: |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 0u64 }
+        carrier: |integer_carrier|::FixedInteger { sign: |integer_carrier|::SIGN_UNSIGNED, width: 0u64 }
     }
 }
 
@@ -187,7 +187,7 @@ public machine numeric_type_is_float(
 machine valid_integer_type(
     operand: NumericType
 ) -> bool8 {
-    operand.kind == NUMERIC_TYPE_INTEGER && |ic|::fixed_int_new(operand.carrier.sign, operand.carrier.width).some
+    operand.kind == NUMERIC_TYPE_INTEGER && |integer_carrier|::fixed_int_new(operand.carrier.sign, operand.carrier.width).some
 }
 
 public machine numeric_type_eq(
@@ -198,7 +198,7 @@ public machine numeric_type_eq(
         false -> false,
         true ->
             match left.kind == NUMERIC_TYPE_INTEGER {
-                true -> valid_integer_type(left) && |ic|::fixed_int_eq(left.carrier, right.carrier),
+                true -> valid_integer_type(left) && |integer_carrier|::fixed_int_eq(left.carrier, right.carrier),
                 false -> numeric_type_is_float(left)
             }
     };
@@ -242,17 +242,17 @@ public machine numeric_type_canonical_encoding(
     }
 
     machine encode_int(
-        carrier: |ic|::FixedInteger,
+        carrier: |integer_carrier|::FixedInteger,
         buffer: @mutable [u8]
     )
         requires buffer.length >= 10u64
     {
         buffer[0u64] = 0u8;
-        buffer[1u64] = match |ic|::fixed_int_is_signed(carrier) {
+        buffer[1u64] = match |integer_carrier|::fixed_int_is_signed(carrier) {
             true -> 1u8,
             false -> 0u8
         };
-        let word: [u8; 8] = |cb|::u64_to_le_bytes(carrier.width);
+        let word: [u8; 8] = |codec_bytes|::u64_to_le_bytes(carrier.width);
         buffer[2u64] = word[0u64];
         buffer[3u64] = word[1u64];
         buffer[4u64] = word[2u64];
@@ -323,8 +323,8 @@ public machine numeric_type_from_canonical_encoding(
         bytes: [u8; 10]
     ) -> OptNumericType {
         let outcome: OptNumericType = match bytes[1u64] {
-            0u8 -> finish_int(|ic|::SIGN_UNSIGNED, bytes),
-            1u8 -> finish_int(|ic|::SIGN_SIGNED, bytes),
+            0u8 -> finish_int(|integer_carrier|::SIGN_UNSIGNED, bytes),
+            1u8 -> finish_int(|integer_carrier|::SIGN_SIGNED, bytes),
             _ -> OptNumericType { some: false, value: numeric_type_f32() }
         };
         outcome
@@ -334,8 +334,17 @@ public machine numeric_type_from_canonical_encoding(
         sign: u8,
         bytes: [u8; 10]
     ) -> OptNumericType {
-        let width: u64 = |cb|::u64_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64], bytes[8u64], bytes[9u64]);
-        let count: |ic|::OptFixedInteger = |ic|::fixed_int_new(sign, width);
+        let width: u64 = |codec_bytes|::u64_from_le_bytes(
+            bytes[2u64],
+            bytes[3u64],
+            bytes[4u64],
+            bytes[5u64],
+            bytes[6u64],
+            bytes[7u64],
+            bytes[8u64],
+            bytes[9u64]
+        );
+        let count: |integer_carrier|::OptFixedInteger = |integer_carrier|::fixed_int_new(sign, width);
         let outcome: OptNumericType = match count.some {
             true -> OptNumericType { some: true, value: numeric_type_integer(count.carrier) },
             false -> OptNumericType { some: false, value: numeric_type_f32() }
@@ -618,12 +627,12 @@ public machine float_builtin_write_name(
     tag: u8,
     out: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires position <= out.length
 {
     let row_index: u64 = tag as u64;
     transition row_index < 29u64 {
-        false -> |cb|::WriteResult { ok: false, next_pos: position },
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         true -> write_slice(row_index, out, position)
     }
 
@@ -631,70 +640,70 @@ public machine float_builtin_write_name(
         row_index: u64,
         out: @mutable [u8],
         position: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires row_index < 29u64 && position <= out.length
     {
         let start: u64 = BUILTIN_NAME_START[row_index];
         let byte_length: u64 = BUILTIN_NAME_LEN[row_index];
-        |cb|::write_bytes(out, position, @BUILTIN_NAME_POOL[start..(start + byte_length)])
+        |codec_bytes|::write_bytes(out, position, @BUILTIN_NAME_POOL[start..(start + byte_length)])
     }
 }
 
 public machine primitive_float_op_write_name(
     op_tag: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
-    requires position <= out.length
+) -> |codec_bytes|::WriteResult
+    requires position <= output_bytes.length
 {
     let op_index: u64 = op_tag as u64;
     transition op_index < 10u64 {
-        false -> |cb|::WriteResult { ok: false, next_pos: position },
-        true -> write_op_name(op_index, out, position)
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
+        true -> write_op_name(op_index, output_bytes, position)
     }
 }
 
 public machine primitive_int_cmp_write_name(
     op_tag: u8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
-    requires position <= out.length
+) -> |codec_bytes|::WriteResult
+    requires position <= output_bytes.length
 {
     let op_index: u64 = op_tag as u64;
     transition op_index < 6u64 {
-        false -> |cb|::WriteResult { ok: false, next_pos: position },
-        true -> write_op_name(op_index + 4u64, out, position)
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
+        true -> write_op_name(op_index + 4u64, output_bytes, position)
     }
 }
 
 machine write_op_name(
     op_index: u64,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
-    requires op_index < 11u64 && position <= out.length
+) -> |codec_bytes|::WriteResult
+    requires op_index < 11u64 && position <= output_bytes.length
 {
     let start: u64 = OP_NAME_START[op_index];
     let byte_length: u64 = OP_NAME_LEN[op_index];
     transition start <= OP_NAME_POOL_LEN && byte_length <= OP_NAME_POOL_LEN && start + byte_length <= OP_NAME_POOL_LEN {
-        true -> |cb|::write_bytes(out, position, @OP_NAME_POOL[start..(start + byte_length)]),
-        false -> |cb|::WriteResult { ok: false, next_pos: position }
+        true -> |codec_bytes|::write_bytes(output_bytes, position, @OP_NAME_POOL[start..(start + byte_length)]),
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 public machine numeric_intrinsic_write_float_op_name(
     intrinsic: NumericIntrinsic,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
-    requires position <= out.length
+) -> |codec_bytes|::WriteResult
+    requires position <= output_bytes.length
 {
     transition intrinsic.kind {
-        0u8 -> float_builtin_write_name(intrinsic.op_tag, out, position),
-        1u8 -> primitive_float_op_write_name(intrinsic.op_tag, out, position),
-        3u8 -> write_op_name(10u64, out, position),
-        _ -> |cb|::WriteResult { ok: false, next_pos: position }
+        0u8 -> float_builtin_write_name(intrinsic.op_tag, output_bytes, position),
+        1u8 -> primitive_float_op_write_name(intrinsic.op_tag, output_bytes, position),
+        3u8 -> write_op_name(10u64, output_bytes, position),
+        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
     }
 }
 
@@ -925,11 +934,12 @@ public machine numeric_intrinsic_signature(
     machine sig_conversion(
         intrinsic: NumericIntrinsic
     ) -> NumericSignature {
-        let src_ok: bool8 = numeric_type_is_float(intrinsic.source) || valid_integer_type(intrinsic.source);
-        let dst_ok: bool8 = numeric_type_is_float(intrinsic.target) || valid_integer_type(intrinsic.target);
+        let source_ok: bool8 = numeric_type_is_float(intrinsic.source) || valid_integer_type(intrinsic.source);
+        let destination_ok: bool8 = numeric_type_is_float(intrinsic.target) || valid_integer_type(intrinsic.target);
         let dom_ok: bool8 = intrinsic.op_tag == |arith|::ARITH_EXACT || intrinsic.op_tag == |arith|::ARITH_SATURATING || intrinsic.op_tag == |arith|::ARITH_TRAPPING;
-        let invalid: bool8 = intrinsic.format != 0u8 || !src_ok || !dst_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target) || (!numeric_type_is_float(intrinsic.source)
-            && !numeric_type_is_float(intrinsic.target)) || (numeric_type_is_float(intrinsic.target) && intrinsic.op_tag != |arith|::ARITH_EXACT);
+        let invalid: bool8 = intrinsic.format != 0u8 || !source_ok || !destination_ok || !dom_ok || numeric_type_eq(intrinsic.source, intrinsic.target)
+            || (!numeric_type_is_float(intrinsic.source) && !numeric_type_is_float(intrinsic.target)) || (numeric_type_is_float(intrinsic.target)
+            && intrinsic.op_tag != |arith|::ARITH_EXACT);
         transition invalid {
             true -> invalid_signature(intrinsic),
             false ->
@@ -1035,7 +1045,7 @@ public machine numeric_intrinsic_canonical_encoding(
             _ -> write_conv(intrinsic, buffer)
         };
         mutable copy_out: [u8; 24];
-        let _c: |cb|::WriteResult = |cb|::write_bytes(@mutable copy_out[..], 0u64, @buffer[0u64..24u64]);
+        let _c: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable copy_out[..], 0u64, @buffer[0u64..24u64]);
         EncodedNumericIntrinsic { ok: true, bytes: copy_out }
     }
 
@@ -1064,7 +1074,7 @@ public machine numeric_intrinsic_canonical_encoding(
         buffer[2u64] = 0u8;
         buffer[3u64] = 0u8;
         let enc: [u8; 10] = numeric_type_canonical_encoding(intrinsic.source);
-        let _w: |cb|::WriteResult = |cb|::write_bytes(@mutable buffer[..], 4u64, @enc[..]);
+        let _w: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable buffer[..], 4u64, @enc[..]);
     }
 
     machine write_conv(
@@ -1079,8 +1089,8 @@ public machine numeric_intrinsic_canonical_encoding(
         buffer[3u64] = 0u8;
         let enc_s: [u8; 10] = numeric_type_canonical_encoding(intrinsic.source);
         let enc_t: [u8; 10] = numeric_type_canonical_encoding(intrinsic.target);
-        let _w1: |cb|::WriteResult = |cb|::write_bytes(@mutable buffer[..], 4u64, @enc_s[..]);
-        let _w2: |cb|::WriteResult = |cb|::write_bytes(@mutable buffer[..], 14u64, @enc_t[..]);
+        let _w1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable buffer[..], 4u64, @enc_s[..]);
+        let _w2: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable buffer[..], 14u64, @enc_t[..]);
     }
 }
 
@@ -1127,7 +1137,7 @@ machine slice_10(
     requires offset <= 14u64
 {
     mutable out: [u8; 10];
-    let _w: |cb|::WriteResult = |cb|::write_bytes(@mutable out[..], 0u64, @bytes[offset..(offset + 10u64)]);
+    let _w: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable out[..], 0u64, @bytes[offset..(offset + 10u64)]);
     out
 }
 

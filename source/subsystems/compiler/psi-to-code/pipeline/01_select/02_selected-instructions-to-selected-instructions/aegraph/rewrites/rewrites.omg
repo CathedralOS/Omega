@@ -3,43 +3,43 @@
 // - `capabilities.omg`: rewrite capability flags and target gating
 // - `rewrite_rules.omg`: algebraic and flag rewrite rules
 
-use capabilities.omg as cap;
-use rewrite_rules.omg as rw;
+use capabilities.omg;
+use rewrite_rules.omg;
 
 public machine known_flags_some(
     lhs: u64,
     rhs: u64
-) -> |cap|::KnownFlagOutcome {
-    |cap|::known_flags_some(lhs, rhs)
+) -> |capabilities|::KnownFlagOutcome {
+    |capabilities|::known_flags_some(lhs, rhs)
 }
 
 public machine known_flags_eval(
-    field_value: |cap|::KnownFlagOutcome,
+    field_value: |capabilities|::KnownFlagOutcome,
     cond: u8
 ) -> bool8 {
-    |cap|::known_flags_eval(field_value, cond)
+    |capabilities|::known_flags_eval(field_value, cond)
 }
 
 public machine is_power_of_two_u64(
     first_value: u64
 ) -> bool8 {
-    |cap|::is_power_of_two_u64(first_value)
+    |capabilities|::is_power_of_two_u64(first_value)
 }
 
 public machine push_equiv(
-    out_equivs: @mutable [|cap|::PendingEquiv],
-    counts: |rw|::EmitCounts,
+    out_equivs: @mutable [|capabilities|::PendingEquiv],
+    counts: |rewrite_rules|::EmitCounts,
     class_id: u64,
-    node: |cap|::ENode
-) -> |rw|::EmitCounts {
-    |rw|::push_equiv(out_equivs, counts, class_id, node)
+    node: |capabilities|::ENode
+) -> |rewrite_rules|::EmitCounts {
+    |rewrite_rules|::push_equiv(out_equivs, counts, class_id, node)
 }
 
 public machine push_union(
-    out_unions: @mutable [|cap|::PendingUnion],
-    counts: |rw|::EmitCounts,
+    out_unions: @mutable [|capabilities|::PendingUnion],
+    counts: |rewrite_rules|::EmitCounts,
     lhs: u64,
     rhs: u64
-) -> |rw|::EmitCounts {
-    |rw|::push_union(out_unions, counts, lhs, rhs)
+) -> |rewrite_rules|::EmitCounts {
+    |rewrite_rules|::push_union(out_unions, counts, lhs, rhs)
 }

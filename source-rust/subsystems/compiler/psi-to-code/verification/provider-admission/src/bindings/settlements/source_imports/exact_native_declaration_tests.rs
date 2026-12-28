@@ -82,35 +82,47 @@ fn boundary_identity_index_uses_direct_and_sorted_modes_and_refuses_errors() {
     let req3 = builder.intern("Host::gamma");
     let table = builder.build();
 
-    let b1 = BoundaryMachineId::new(1).unwrap();
-    let b2 = BoundaryMachineId::new(2).unwrap();
-    let b3 = BoundaryMachineId::new(3).unwrap();
-    let b4 = BoundaryMachineId::new(4).unwrap();
+    let boundary_machine_1 = BoundaryMachineId::new(1).unwrap();
+    let boundary_machine_2 = BoundaryMachineId::new(2).unwrap();
+    let boundary_machine_3 = BoundaryMachineId::new(3).unwrap();
+    let boundary_machine_4 = BoundaryMachineId::new(4).unwrap();
 
     // Strictly ascending input takes zero-alloc Direct mode.
-    let sorted_rows = [(b1, req1), (b2, req2), (b3, req3)];
+    let sorted_rows = [
+        (boundary_machine_1, req1),
+        (boundary_machine_2, req2),
+        (boundary_machine_3, req3),
+    ];
     let direct =
         BoundaryIdentityIndex::build(&sorted_rows, &table, |row| row.0, |row| row.1).unwrap();
     assert!(matches!(direct, BoundaryIdentityIndex::Direct { .. }));
-    assert_eq!(direct.get(b1), Some("Host::alpha"));
-    assert_eq!(direct.get(b3), Some("Host::gamma"));
-    assert_eq!(direct.get(b4), None);
+    assert_eq!(direct.get(boundary_machine_1), Some("Host::alpha"));
+    assert_eq!(direct.get(boundary_machine_3), Some("Host::gamma"));
+    assert_eq!(direct.get(boundary_machine_4), None);
 
     // Unsorted unique input falls back to Sorted mode with identical lookups.
-    let unsorted_rows = [(b3, req3), (b1, req1), (b2, req2)];
+    let unsorted_rows = [
+        (boundary_machine_3, req3),
+        (boundary_machine_1, req1),
+        (boundary_machine_2, req2),
+    ];
     let sorted =
         BoundaryIdentityIndex::build(&unsorted_rows, &table, |row| row.0, |row| row.1).unwrap();
     assert!(matches!(sorted, BoundaryIdentityIndex::Sorted(_)));
-    assert_eq!(sorted.get(b1), Some("Host::alpha"));
-    assert_eq!(sorted.get(b2), Some("Host::beta"));
-    assert_eq!(sorted.get(b4), None);
+    assert_eq!(sorted.get(boundary_machine_1), Some("Host::alpha"));
+    assert_eq!(sorted.get(boundary_machine_2), Some("Host::beta"));
+    assert_eq!(sorted.get(boundary_machine_4), None);
 
     // Duplicate boundary ID fails closed.
-    let dup_rows = [(b2, req2), (b1, req1), (b2, req3)];
+    let dup_rows = [
+        (boundary_machine_2, req2),
+        (boundary_machine_1, req1),
+        (boundary_machine_2, req3),
+    ];
     assert!(BoundaryIdentityIndex::build(&dup_rows, &table, |row| row.0, |row| row.1).is_err());
 
     // Unresolved identity index fails closed.
-    let absent_rows = [(b1, req1)];
+    let absent_rows = [(boundary_machine_1, req1)];
     let empty_table = terminal_psi::TerminalIdentityTable::default();
     assert!(
         BoundaryIdentityIndex::build(&absent_rows, &empty_table, |row| row.0, |row| row.1).is_err()

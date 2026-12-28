@@ -188,7 +188,7 @@ public machine bodyless_fence(
     has_callable_scalar_formal: bool8,
     types: @[CallableTypeDesc],
     children: @[u64],
-    structural_param_types: @[u64],
+    structural_parameter_types: @[u64],
     declared_service_open_or_nonempty: bool8,
     published_service_nonempty: bool8,
     declared_suspension_not_false: bool8,
@@ -196,8 +196,8 @@ public machine bodyless_fence(
     stack_scratch: @mutable [u64],
     visited_scratch: @mutable [bool8]
 ) -> u32 {
-    let param_callable: bool8 = any_structural_formal_may_hold_callable(types, children, structural_param_types, stack_scratch, visited_scratch);
-    let outcome: u32 = match declared_entries_open_or_nonempty || published_entries_nonempty || has_callable_scalar_formal || param_callable {
+    let parameter_callable: bool8 = any_structural_formal_may_hold_callable(types, children, structural_parameter_types, stack_scratch, visited_scratch);
+    let outcome: u32 = match declared_entries_open_or_nonempty || published_entries_nonempty || has_callable_scalar_formal || parameter_callable {
         true -> FENCE_CALLBACK,
         _ ->
             match declared_service_open_or_nonempty || published_service_nonempty {

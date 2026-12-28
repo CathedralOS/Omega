@@ -32,8 +32,8 @@ fn constraints(result_type: Option<&str>) -> Vec<Term<'_>> {
     let mut terms = Vec::new();
     let mut current = result_type;
     while let Some((tag, body)) = current.and_then(compound) {
-        let mut args = TopLevelArgs::new(body);
-        current = args.next();
+        let mut arguments = TopLevelArgs::new(body);
+        current = arguments.next();
         match TypeForm::parse(tag) {
             Some(
                 TypeForm::Reference | TypeForm::MutableReference | TypeForm::WriteOnlyReference,
@@ -41,7 +41,7 @@ fn constraints(result_type: Option<&str>) -> Vec<Term<'_>> {
             Some(TypeForm::Constrained) => {}
             _ => break,
         }
-        for constraint in args {
+        for constraint in arguments {
             let Some((tag, body)) = compound(constraint) else {
                 continue;
             };

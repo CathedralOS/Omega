@@ -15,7 +15,7 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
 
     let mut program = crate::engine::calls::frames::tests::empty_program();
     let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let case = |n| StructuralCaseId::new(n).unwrap();
     let field = |n| StructuralFieldId::new(n).unwrap();
@@ -41,7 +41,7 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
         .push(StructuralTypeDeclaration {
             declaration_identity: Default::default(),
             quotient_carrier: None,
-            id: ty,
+            id: structural_type_id,
             identity: Default::default(),
             owns_linear_claim: false,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -68,7 +68,7 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
         .push(StructuralParameterDeclaration {
             place,
             position: 0,
-            structural_type: ty,
+            structural_type: structural_type_id,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
             qualifications: vec![],
@@ -121,7 +121,7 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
         argument: 1,
     };
     execution.select_call_observations(&[selector]).unwrap();
-    let value = crate::TerminalStructuralValue::minted(1, ty, vec![]);
+    let value = crate::TerminalStructuralValue::minted(1, structural_type_id, vec![]);
     let root = StructuralRuntimePlace::from(&value);
     execution.structural_values.insert(place, value).unwrap();
     let call = terminal_psi::direct_call_parts(&operation.kind).unwrap();
@@ -144,7 +144,7 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
             .insert(
                 root.clone(),
                 StructuralCaseContents {
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                     case: case(selected),
                 },
             )

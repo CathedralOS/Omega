@@ -835,27 +835,36 @@ fn arena_iter_supports_exact_fresh_size_hint_nth_and_reverse_and_from_storage_fa
     for value in 0..10u32 {
         fresh.append(value * 10);
     }
-    let mut iter = fresh.iter();
-    assert_eq!(iter.size_hint(), (10, Some(10)));
-    assert_eq!(iter.nth(2).map(|(_, v)| *v), Some(20));
-    assert_eq!(iter.size_hint(), (7, Some(7)));
-    assert_eq!(iter.nth_back(1).map(|(_, v)| *v), Some(80));
-    assert_eq!(iter.size_hint(), (5, Some(5)));
+    let mut iterator = fresh.iter();
+    assert_eq!(iterator.size_hint(), (10, Some(10)));
+    assert_eq!(iterator.nth(2).map(|(_, item_value)| *item_value), Some(20));
+    assert_eq!(iterator.size_hint(), (7, Some(7)));
     assert_eq!(
-        iter.by_ref().map(|(_, v)| *v).collect::<Vec<_>>(),
+        iterator.nth_back(1).map(|(_, item_value)| *item_value),
+        Some(80)
+    );
+    assert_eq!(iterator.size_hint(), (5, Some(5)));
+    assert_eq!(
+        iterator
+            .by_ref()
+            .map(|(_, item_value)| *item_value)
+            .collect::<Vec<_>>(),
         vec![30, 40, 50, 60, 70]
     );
-    assert_eq!(iter.next(), None);
-    assert_eq!(iter.next_back(), None);
+    assert_eq!(iterator.next(), None);
+    assert_eq!(iterator.next_back(), None);
 
     // Retired arena with holes iterates cleanly forward and backward.
     let mut sparse = fresh.clone();
     assert!(sparse.free(Handle::from_parts(2, 1)));
     assert!(sparse.free(Handle::from_parts(9, 1)));
-    let sparse_iter = sparse.iter();
-    assert_eq!(sparse_iter.size_hint(), (0, Some(8)));
+    let sparse_iterator = sparse.iter();
+    assert_eq!(sparse_iterator.size_hint(), (0, Some(8)));
     assert_eq!(
-        sparse_iter.rev().map(|(_, v)| *v).collect::<Vec<_>>(),
+        sparse_iterator
+            .rev()
+            .map(|(_, item_value)| *item_value)
+            .collect::<Vec<_>>(),
         vec![90, 70, 60, 50, 40, 30, 20, 0]
     );
 
@@ -1188,16 +1197,16 @@ fn hierarchy_record_roundtrip_handles_empty_top_down_out_of_order_and_cycles() {
     for index in 0..19 {
         out_of_order.get_mut(handles[index]).parent = handles[index + 1];
     }
-    let ooo_bytes = record_storage::encode(&out_of_order, limits).unwrap();
-    let decoded_ooo: HierarchyArena<WireHierarchyNode> =
-        record_storage::decode(&ooo_bytes, limits).unwrap();
-    assert_eq!(decoded_ooo.len(), 20);
-    assert_eq!(decoded_ooo.get(handles[0]).parent(), handles[1]);
+    let out_of_order_bytes = record_storage::encode(&out_of_order, limits).unwrap();
+    let decoded_out_of_order: HierarchyArena<WireHierarchyNode> =
+        record_storage::decode(&out_of_order_bytes, limits).unwrap();
+    assert_eq!(decoded_out_of_order.len(), 20);
+    assert_eq!(decoded_out_of_order.get(handles[0]).parent(), handles[1]);
 
     // Self-cycle is rejected immediately.
     let mut self_cycle = Arena::<WireHierarchyNode>::new();
-    let self_h = self_cycle.append(WireHierarchyNode::default());
-    self_cycle.get_mut(self_h).parent = self_h;
+    let self_reference = self_cycle.append(WireHierarchyNode::default());
+    self_cycle.get_mut(self_reference).parent = self_reference;
     let self_bytes = record_storage::encode(&self_cycle, limits).unwrap();
     assert!(
         record_storage::decode::<HierarchyArena<WireHierarchyNode>>(&self_bytes, limits).is_err()
@@ -1205,12 +1214,12 @@ fn hierarchy_record_roundtrip_handles_empty_top_down_out_of_order_and_cycles() {
 
     // Multi-hop cycle is rejected by the lazy chain walk.
     let mut cycle = Arena::<WireHierarchyNode>::new();
-    let a = cycle.append(WireHierarchyNode::default());
-    let b = cycle.append(WireHierarchyNode::default());
-    let c = cycle.append(WireHierarchyNode::default());
-    cycle.get_mut(a).parent = b;
-    cycle.get_mut(b).parent = c;
-    cycle.get_mut(c).parent = a;
+    let first_node = cycle.append(WireHierarchyNode::default());
+    let second_node = cycle.append(WireHierarchyNode::default());
+    let third_node = cycle.append(WireHierarchyNode::default());
+    cycle.get_mut(first_node).parent = second_node;
+    cycle.get_mut(second_node).parent = third_node;
+    cycle.get_mut(third_node).parent = first_node;
     let cycle_bytes = record_storage::encode(&cycle, limits).unwrap();
     assert!(
         record_storage::decode::<HierarchyArena<WireHierarchyNode>>(&cycle_bytes, limits).is_err()
@@ -1230,12 +1239,12 @@ fn span_handles_supports_double_ended_nth_back_and_packed_handle_hashing() {
     assert_eq!(handles.next(), None);
     assert_eq!(handles.next_back(), None);
 
-    let rev: Vec<_> = span.handles().rev().collect();
+    let reverse_handles: Vec<_> = span.handles().rev().collect();
     assert_eq!(
-        rev,
+        reverse_handles,
         (10..16u32)
             .rev()
-            .map(|idx| Handle::from_parts(idx, 4))
+            .map(|handle_index| Handle::from_parts(handle_index, 4))
             .collect::<Vec<_>>()
     );
 
@@ -1271,8 +1280,8 @@ fn batched_insert_copy_append_and_single_pass_storage_validation() {
     assert_eq!(arena.span_or_empty(second), [40, 50]);
     assert_eq!(arena.len(), 5);
 
-    let err = arena.try_insert_many([Ok(60), Err("boom"), Ok(70)]);
-    assert_eq!(err, Err("boom"));
+    let insertion_result = arena.try_insert_many([Ok(60), Err("boom"), Ok(70)]);
+    assert_eq!(insertion_result, Err("boom"));
     assert_eq!(arena.len(), 5);
     assert_eq!(arena.storage_slice().len(), 6);
 
@@ -1296,7 +1305,7 @@ fn batched_insert_copy_append_and_single_pass_storage_validation() {
     assert_eq!(arena.span_or_empty(first), [11, 21, 31, 36]);
 
     // Single-pass `from_storage` validation preserves error precedence for zero gen vs fresh mismatch.
-    let zero_gen_err = Arena::from_storage(
+    let zero_generation_error = Arena::from_storage(
         0u32,
         vec![1, 2],
         Some(ArenaSlotStorage {
@@ -1308,11 +1317,11 @@ fn batched_insert_copy_append_and_single_pass_storage_validation() {
         true,
     );
     assert_eq!(
-        zero_gen_err.unwrap_err(),
+        zero_generation_error.unwrap_err(),
         "arena slot roster has a zero generation"
     );
 
-    let fresh_mismatch_err = Arena::from_storage(
+    let fresh_mismatch_error = Arena::from_storage(
         0u32,
         vec![1, 2],
         Some(ArenaSlotStorage {
@@ -1324,11 +1333,11 @@ fn batched_insert_copy_append_and_single_pass_storage_validation() {
         true,
     );
     assert_eq!(
-        fresh_mismatch_err.unwrap_err(),
+        fresh_mismatch_error.unwrap_err(),
         "arena fresh storage disagrees with its slot roster"
     );
 
-    let fresh_vacant_err = Arena::from_storage(
+    let fresh_vacant_error = Arena::from_storage(
         0u32,
         vec![1, 2],
         Some(ArenaSlotStorage {
@@ -1340,7 +1349,7 @@ fn batched_insert_copy_append_and_single_pass_storage_validation() {
         true,
     );
     assert_eq!(
-        fresh_vacant_err.unwrap_err(),
+        fresh_vacant_error.unwrap_err(),
         "arena fresh storage disagrees with its slot roster"
     );
 }

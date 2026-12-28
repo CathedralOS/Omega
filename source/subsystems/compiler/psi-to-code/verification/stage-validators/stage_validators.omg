@@ -366,30 +366,30 @@ public machine request_from_exact_names(
 machine emit_inapplicable_roster(
     has_target: bool8,
     target_id: u64,
-    out_rows: @mutable [StageValidationRow],
+    output_rows: @mutable [StageValidationRow],
     written: u64,
-    roster_idx: u64
+    roster_index: u64
 ) -> StagesNotProducedOutcome
-    requires written <= out_rows.length
-    requires roster_idx <= VALIDATOR_ROSTER_COUNT
-    terminates by VALIDATOR_ROSTER_COUNT - roster_idx
+    requires written <= output_rows.length
+    requires roster_index <= VALIDATOR_ROSTER_COUNT
+    terminates by VALIDATOR_ROSTER_COUNT - roster_index
 {
-    let outcome: StagesNotProducedOutcome = match roster_idx == VALIDATOR_ROSTER_COUNT {
+    let outcome: StagesNotProducedOutcome = match roster_index == VALIDATOR_ROSTER_COUNT {
         true -> StagesNotProducedOutcome {
                 status: ERR_NONE,
                 row_count: written,
                 unavailable_validator: 0u8
             },
         false -> {
-            match written >= out_rows.length {
+            match written >= output_rows.length {
                 true -> StagesNotProducedOutcome {
                         status: ERR_CAPACITY,
                         row_count: written,
                         unavailable_validator: 0u8
                     },
                 false -> {
-                    let validator: u8 = roster_validator_at(roster_idx);
-                    out_rows[written] = StageValidationRow {
+                    let validator: u8 = roster_validator_at(roster_index);
+                    output_rows[written] = StageValidationRow {
                         validator: validator,
                         stage: validator_stage(validator),
                         has_target: has_target,
@@ -399,7 +399,7 @@ machine emit_inapplicable_roster(
                         inapplicable_reason: INAPPLICABLE_STAGES_NOT_PRODUCED,
                         failing_component_index: 0u64
                     };
-                    emit_inapplicable_roster(has_target, target_id, out_rows, written + 1u64, roster_idx + 1u64)
+                    emit_inapplicable_roster(has_target, target_id, output_rows, written + 1u64, roster_index + 1u64)
                 }
             }
         }
@@ -411,12 +411,12 @@ machine emit_inapplicable_targets(
     target_ids: @[u64],
     index: u64,
     target_count: u64,
-    out_rows: @mutable [StageValidationRow],
+    output_rows: @mutable [StageValidationRow],
     written: u64
 ) -> StagesNotProducedOutcome
     requires target_count <= target_ids.length
     requires index <= target_count
-    requires written <= out_rows.length
+    requires written <= output_rows.length
     terminates by target_count - index
 {
     let outcome: StagesNotProducedOutcome = match index == target_count {
@@ -426,17 +426,17 @@ machine emit_inapplicable_targets(
                 unavailable_validator: 0u8
             },
         false -> {
-            let emitted: StagesNotProducedOutcome = emit_inapplicable_roster(true, target_ids[index], out_rows, written, 0u64);
+            let emitted: StagesNotProducedOutcome = emit_inapplicable_roster(true, target_ids[index], output_rows, written, 0u64);
             match emitted.status != ERR_NONE {
                 true -> emitted,
                 false -> {
-                    match emitted.row_count > out_rows.length {
+                    match emitted.row_count > output_rows.length {
                         true -> StagesNotProducedOutcome {
                                 status: ERR_CAPACITY,
                                 row_count: written,
                                 unavailable_validator: 0u8
                             },
-                        false -> emit_inapplicable_targets(target_ids, index + 1u64, target_count, out_rows, emitted.row_count)
+                        false -> emit_inapplicable_targets(target_ids, index + 1u64, target_count, output_rows, emitted.row_count)
                     }
                 }
             }
@@ -446,20 +446,20 @@ machine emit_inapplicable_targets(
 }
 
 machine selected_validator_count(
-    req: StageValidatorRequest
+    request: StageValidatorRequest
 ) -> u64 {
-    let outcome: u64 = match req.every {
+    let outcome: u64 = match request.every {
         true -> VALIDATOR_ROSTER_COUNT,
         false -> {
-            let b0: u64 = match (req.named_mask & 1u8) != 0u8 {
+            let b0: u64 = match (request.named_mask & 1u8) != 0u8 {
                 true -> 1u64,
                 false -> 0u64
             };
-            let b1: u64 = match (req.named_mask & 2u8) != 0u8 {
+            let b1: u64 = match (request.named_mask & 2u8) != 0u8 {
                 true -> 1u64,
                 false -> 0u64
             };
-            let b2: u64 = match (req.named_mask & 4u8) != 0u8 {
+            let b2: u64 = match (request.named_mask & 4u8) != 0u8 {
                 true -> 1u64,
                 false -> 0u64
             };
@@ -694,28 +694,28 @@ public machine check_single_validator(
 }
 
 machine run_roster_step(
-    req: StageValidatorRequest,
+    request: StageValidatorRequest,
     target_id: u64,
     artifact_kind: u8,
-    root_target_op_ok: bool8,
+    root_target_operation_ok: bool8,
     root_fixed_frame_ok: bool8,
     root_fact_transport_ok: bool8,
     components: @[ComponentProductCheck],
     component_count: u64,
-    out_rows: @mutable [StageValidationRow],
-    roster_idx: u64,
+    output_rows: @mutable [StageValidationRow],
+    roster_index: u64,
     written: u64,
     failed_count: u64,
     has_unavail: bool8,
     unavail_validator: u8
 ) -> CheckRequestOutcome
     requires component_count <= components.length
-    requires roster_idx <= VALIDATOR_ROSTER_COUNT
-    requires written <= out_rows.length
+    requires roster_index <= VALIDATOR_ROSTER_COUNT
+    requires written <= output_rows.length
     requires failed_count <= written
-    terminates by VALIDATOR_ROSTER_COUNT - roster_idx
+    terminates by VALIDATOR_ROSTER_COUNT - roster_index
 {
-    let outcome: CheckRequestOutcome = match roster_idx == VALIDATOR_ROSTER_COUNT {
+    let outcome: CheckRequestOutcome = match roster_index == VALIDATOR_ROSTER_COUNT {
         true -> {
             match failed_count > 0u64 {
                 true -> CheckRequestOutcome {
@@ -744,28 +744,28 @@ machine run_roster_step(
             }
         },
         false -> {
-            let validator: u8 = roster_validator_at(roster_idx);
-            let selected: bool8 = req.every || request_has_named(req, validator);
+            let validator: u8 = roster_validator_at(roster_index);
+            let selected: bool8 = request.every || request_has_named(request, validator);
             match !selected {
                 true ->
                     run_roster_step(
-                        req,
+                        request,
                         target_id,
                         artifact_kind,
-                        root_target_op_ok,
+                        root_target_operation_ok,
                         root_fixed_frame_ok,
                         root_fact_transport_ok,
                         components,
                         component_count,
-                        out_rows,
-                        roster_idx + 1u64,
+                        output_rows,
+                        roster_index + 1u64,
                         written,
                         failed_count,
                         has_unavail,
                         unavail_validator
                     ),
                 false -> {
-                    match written >= out_rows.length {
+                    match written >= output_rows.length {
                         true -> CheckRequestOutcome {
                                 status: ERR_CAPACITY,
                                 row_count: written,
@@ -773,46 +773,46 @@ machine run_roster_step(
                                 unavailable_validator: 0u8
                             },
                         false -> {
-                            let check_out: SingleCheckOutcome = check_single_validator(
+                            let check_output: SingleCheckOutcome = check_single_validator(
                                 validator,
                                 artifact_kind,
-                                root_target_op_ok,
+                                root_target_operation_ok,
                                 root_fixed_frame_ok,
                                 root_fact_transport_ok,
                                 components,
                                 component_count
                             );
-                            out_rows[written] = StageValidationRow {
+                            output_rows[written] = StageValidationRow {
                                 validator: validator,
                                 stage: validator_stage(validator),
                                 has_target: true,
                                 target_id: target_id,
-                                result: check_out.result,
-                                failure_kind: check_out.failure_kind,
-                                inapplicable_reason: check_out.inapplicable_reason,
-                                failing_component_index: check_out.failing_component_index
+                                result: check_output.result,
+                                failure_kind: check_output.failure_kind,
+                                inapplicable_reason: check_output.inapplicable_reason,
+                                failing_component_index: check_output.failing_component_index
                             };
-                            let next_failed: u64 = match check_out.result == RESULT_FAILED {
+                            let next_failed: u64 = match check_output.result == RESULT_FAILED {
                                 true -> failed_count + 1u64,
                                 _ -> failed_count
                             };
-                            let named_inapp: bool8 = request_has_named(req, validator) && check_out.result == RESULT_INAPPLICABLE;
+                            let named_inapp: bool8 = request_has_named(request, validator) && check_output.result == RESULT_INAPPLICABLE;
                             let next_has_unavail: bool8 = has_unavail || named_inapp;
                             let next_unavail: u8 = match !has_unavail && named_inapp {
                                 true -> validator,
                                 _ -> unavail_validator
                             };
                             run_roster_step(
-                                req,
+                                request,
                                 target_id,
                                 artifact_kind,
-                                root_target_op_ok,
+                                root_target_operation_ok,
                                 root_fixed_frame_ok,
                                 root_fact_transport_ok,
                                 components,
                                 component_count,
-                                out_rows,
-                                roster_idx + 1u64,
+                                output_rows,
+                                roster_index + 1u64,
                                 written + 1u64,
                                 next_failed,
                                 next_has_unavail,

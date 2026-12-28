@@ -441,7 +441,7 @@ public machine field_memberships(
 }
 
 machine apply_elements(
-    out: @mutable |scalar|::FieldLayout,
+    output: @mutable |scalar|::FieldLayout,
     carrier: |scalar|::ScalarType,
     set: u64,
     slot: u64,
@@ -451,11 +451,11 @@ machine apply_elements(
 {
     let outcome: bool8 = match {
         remaining == 0 -> true,
-        slot >= out.fields.length -> false,
-        out.fields[slot].qualifications != 0 || !|scalar|::same_type(carrier, out.fields[slot]) -> false,
+        slot >= output.fields.length -> false,
+        output.fields[slot].qualifications != 0 || !|scalar|::same_type(carrier, output.fields[slot]) -> false,
         _ -> {
-            out.fields[slot].qualifications = set;
-            apply_elements(out, carrier, set, slot + 1, remaining - 1)
+            output.fields[slot].qualifications = set;
+            apply_elements(output, carrier, set, slot + 1, remaining - 1)
         }
     };
     outcome
@@ -617,11 +617,9 @@ machine field_result(
             remaining == 0 -> true,
             remaining > fields.length -> false,
             _ -> {
-                let ty: |scalar|::ScalarType = fields[remaining - 1];
-                match |scalar|::is_boolean(ty) || |scalar|::is_float(ty) || (|scalar|::fixed_integer(ty) && ty.width <= 64) || |scalar|::same_type(
-                        ty,
-                        |scalar|::address_type()
-                    ) {
+                let scalar_type: |scalar|::ScalarType = fields[remaining - 1];
+                match |scalar|::is_boolean(scalar_type) || |scalar|::is_float(scalar_type) || (|scalar|::fixed_integer(scalar_type) && scalar_type.width <= 64)
+                        || |scalar|::same_type(scalar_type, |scalar|::address_type()) {
                     true -> record_fields(fields, remaining - 1),
                     false -> false
                 }

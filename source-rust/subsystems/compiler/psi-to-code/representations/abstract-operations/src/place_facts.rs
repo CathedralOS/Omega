@@ -82,7 +82,7 @@ fn classify_structural_type_depth(
             else {
                 return (0, 1, PlaceRegisterClass::Aggregate);
             };
-            let reg_class = if matches!(elem_class, PlaceRegisterClass::Scalar(_)) {
+            let register_class = if matches!(elem_class, PlaceRegisterClass::Scalar(_)) {
                 match total_size {
                     16 => PlaceRegisterClass::Vector128,
                     32 => PlaceRegisterClass::Vector256,
@@ -92,13 +92,13 @@ fn classify_structural_type_depth(
             } else {
                 PlaceRegisterClass::Aggregate
             };
-            let align = match reg_class {
+            let align = match register_class {
                 PlaceRegisterClass::Vector128 => elem_align.max(16),
                 PlaceRegisterClass::Vector256 => elem_align.max(32),
                 PlaceRegisterClass::Vector512 => elem_align.max(64),
                 PlaceRegisterClass::Scalar(_) | PlaceRegisterClass::Aggregate => elem_align,
             };
-            (total_size, align, reg_class)
+            (total_size, align, register_class)
         }
         StructuralTypeShape::Record { fields, .. } => {
             let mut runtime_fields = fields.iter().filter(|field| !field.relevance.is_erased());
@@ -121,12 +121,12 @@ fn classify_structural_type_depth(
                 StructuralFieldType::Structural(inner_id) => {
                     let (byte_size, alignment, inner_class) =
                         classify_structural_type_depth(structural_types, *inner_id, depth + 1);
-                    let reg_class = if inner_class.is_vector() {
+                    let register_class = if inner_class.is_vector() {
                         inner_class
                     } else {
                         PlaceRegisterClass::Aggregate
                     };
-                    (byte_size, alignment, reg_class)
+                    (byte_size, alignment, register_class)
                 }
                 StructuralFieldType::Atomic(_)
                 | StructuralFieldType::AtomicBoundedInteger(_)

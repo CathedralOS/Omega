@@ -1,24 +1,24 @@
-use worker-budget/worker_budget.omg as wb;
-use worker-budget/parallel.omg as par;
-use foundation.omg as fe;
+use worker-budget/worker_budget.omg;
+use worker-budget/parallel.omg;
+use foundation.omg;
 
 public data BudgetTestBufs {
-    pool: |wb|::BudgetPoolState;
-    scope: |wb|::ScopeTracker;
-    batch: |wb|::BatchExecutionState;
-    earliest: |par|::EarliestMatchTracker;
-    try_col: |par|::TryCollectTracker;
-    try_for_each: |par|::TryForEachTracker;
-    optional_slots: [|par|::OptionalSlotU64; 6];
-    result_slots: [|par|::ResultSlotU64; 5];
-    segment_spans: [|par|::SegmentSpan; 4];
+    pool: |worker_budget|::BudgetPoolState;
+    scope: |worker_budget|::ScopeTracker;
+    batch: |worker_budget|::BatchExecutionState;
+    earliest: |parallel|::EarliestMatchTracker;
+    try_col: |parallel|::TryCollectTracker;
+    try_for_each: |parallel|::TryForEachTracker;
+    optional_slots: [|parallel|::OptionalSlotU64; 6];
+    result_slots: [|parallel|::ResultSlotU64; 5];
+    segment_spans: [|parallel|::SegmentSpan; 4];
     source_values: [u64; 8];
     output_values: [u64; 8];
-    keyed_items: [|par|::KeyedItemU64; 5];
-    report_state: |wb|::EventReportState;
-    captured_events: |wb|::EventCountTable;
-    drained_events: |wb|::EventCountTable;
-    join_slot: |wb|::JoinSlotState;
+    keyed_items: [|parallel|::KeyedItemU64; 5];
+    report_state: |worker_budget|::EventReportState;
+    captured_events: |worker_budget|::EventCountTable;
+    drained_events: |worker_budget|::EventCountTable;
+    join_slot: |worker_budget|::JoinSlotState;
 }
 
 public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap;
@@ -51,382 +51,412 @@ machine require_ok(
 }
 
 public machine test_host_workers_and_pool_deque_order(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
-    require_ok(|wb|::default_host_workers(0u64) == 1u64);
-    require_ok(|wb|::default_host_workers(1u64) == 1u64);
-    require_ok(|wb|::default_host_workers(8u64) == 8u64);
-    require_ok(|wb|::default_host_workers(16u64) == 16u64);
-    require_ok(|wb|::default_host_workers(32u64) == |wb|::DEFAULT_MAX_WORKERS);
-    require_ok(|wb|::default_host_workers(128u64) == |wb|::DEFAULT_MAX_WORKERS);
+    require_ok(|worker_budget|::default_host_workers(0u64) == 1u64);
+    require_ok(|worker_budget|::default_host_workers(1u64) == 1u64);
+    require_ok(|worker_budget|::default_host_workers(8u64) == 8u64);
+    require_ok(|worker_budget|::default_host_workers(16u64) == 16u64);
+    require_ok(|worker_budget|::default_host_workers(32u64) == |worker_budget|::DEFAULT_MAX_WORKERS);
+    require_ok(|worker_budget|::default_host_workers(128u64) == |worker_budget|::DEFAULT_MAX_WORKERS);
 
     // Override takes precedence when positive; zero falls back to default_host_workers.
-    require_ok(|wb|::configured_host_workers(true, 24u64, 8u64) == 24u64);
-    require_ok(|wb|::configured_host_workers(true, 0u64, 8u64) == 8u64);
-    require_ok(|wb|::configured_host_workers(false, 24u64, 32u64) == 16u64);
+    require_ok(|worker_budget|::configured_host_workers(true, 24u64, 8u64) == 24u64);
+    require_ok(|worker_budget|::configured_host_workers(true, 0u64, 8u64) == 8u64);
+    require_ok(|worker_budget|::configured_host_workers(false, 24u64, 32u64) == 16u64);
 
     // Pool caps active workers at requested budget.
-    |wb|::pool_init(@mutable bufs.pool, 3u64);
-    require_ok(|wb|::pool_worker_enter(@mutable bufs.pool));
-    require_ok(|wb|::pool_worker_enter(@mutable bufs.pool));
-    require_ok(|wb|::pool_worker_enter(@mutable bufs.pool));
-    require_ok(!|wb|::pool_worker_enter(@mutable bufs.pool));
-    require_ok(bufs.pool.peak_workers == 3u64);
-    require_ok(|wb|::pool_worker_leave(@mutable bufs.pool));
-    require_ok(bufs.pool.active_workers == 2u64);
+    |worker_budget|::pool_init(@mutable buffers.pool, 3u64);
+    require_ok(|worker_budget|::pool_worker_enter(@mutable buffers.pool));
+    require_ok(|worker_budget|::pool_worker_enter(@mutable buffers.pool));
+    require_ok(|worker_budget|::pool_worker_enter(@mutable buffers.pool));
+    require_ok(!|worker_budget|::pool_worker_enter(@mutable buffers.pool));
+    require_ok(buffers.pool.peak_workers == 3u64);
+    require_ok(|worker_budget|::pool_worker_leave(@mutable buffers.pool));
+    require_ok(buffers.pool.active_workers == 2u64);
 
     // FIFO pop_front for idle workers vs LIFO pop_back for cooperative helping.
-    require_ok(|wb|::deque_push_back(@mutable bufs.pool.deque, 10u64));
-    require_ok(|wb|::deque_push_back(@mutable bufs.pool.deque, 20u64));
-    require_ok(|wb|::deque_push_back(@mutable bufs.pool.deque, 30u64));
+    require_ok(|worker_budget|::deque_push_back(@mutable buffers.pool.deque, 10u64));
+    require_ok(|worker_budget|::deque_push_back(@mutable buffers.pool.deque, 20u64));
+    require_ok(|worker_budget|::deque_push_back(@mutable buffers.pool.deque, 30u64));
 
-    let help: |wb|::PopTaskResult = |wb|::pool_try_pop_help(@mutable bufs.pool);
+    let help: |worker_budget|::PopTaskResult = |worker_budget|::pool_try_pop_help(@mutable buffers.pool);
     require_ok(help.found && help.task_id == 30u64);
 
-    let idle1: |wb|::PopTaskResult = |wb|::pool_pop_or_stop(@mutable bufs.pool);
+    let idle1: |worker_budget|::PopTaskResult = |worker_budget|::pool_pop_or_stop(@mutable buffers.pool);
     require_ok(idle1.found && idle1.task_id == 10u64);
 
-    let idle2: |wb|::PopTaskResult = |wb|::pool_pop_or_stop(@mutable bufs.pool);
+    let idle2: |worker_budget|::PopTaskResult = |worker_budget|::pool_pop_or_stop(@mutable buffers.pool);
     require_ok(idle2.found && idle2.task_id == 20u64);
 
-    let empty: |wb|::PopTaskResult = |wb|::pool_try_pop_help(@mutable bufs.pool);
+    let empty: |worker_budget|::PopTaskResult = |worker_budget|::pool_try_pop_help(@mutable buffers.pool);
     require_ok(!empty.found);
-    |wb|::pool_shutdown(@mutable bufs.pool);
-    require_ok(bufs.pool.shutdown);
+    |worker_budget|::pool_shutdown(@mutable buffers.pool);
+    require_ok(buffers.pool.shutdown);
 }
 
 public machine test_indexed_batch_and_chunk_planning(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
-    let _w: u64 = bufs.pool.workers;
-    let p_empty: |wb|::BatchPlan = |wb|::plan_indexed_batch(0u64, 4u64, 4u64);
+    let _w: u64 = buffers.pool.workers;
+    let p_empty: |worker_budget|::BatchPlan = |worker_budget|::plan_indexed_batch(0u64, 4u64, 4u64);
     require_ok(p_empty.runs_inline && p_empty.helpers == 0u64);
 
-    let p_one: |wb|::BatchPlan = |wb|::plan_indexed_batch(10u64, 16u64, 4u64);
+    let p_one: |worker_budget|::BatchPlan = |worker_budget|::plan_indexed_batch(10u64, 16u64, 4u64);
     require_ok(p_one.runs_inline && p_one.total_chunks == 1u64 && p_one.helpers == 0u64);
 
     // 64 items with min_len=16 -> 4 chunks across 4 workers -> 3 helpers.
-    let chunk_plan: |par|::WithChunkPlan = |par|::with_min_len_plan(64u64, 16u64);
-    let p_multi: |wb|::BatchPlan = |wb|::plan_indexed_batch(chunk_plan.len, chunk_plan.step, 4u64);
+    let chunk_plan: |parallel|::WithChunkPlan = |parallel|::with_min_len_plan(64u64, 16u64);
+    let p_multi: |worker_budget|::BatchPlan = |worker_budget|::plan_indexed_batch(chunk_plan.len, chunk_plan.step, 4u64);
     require_ok(!p_multi.runs_inline && p_multi.step == 16u64 && p_multi.total_chunks == 4u64 && p_multi.helpers == 3u64);
 
     // 17 elements chunked by 5 -> 4 chunks: [0..5], [5..10], [10..15], [15..17].
-    require_ok(|par|::par_chunk_count(17u64, 5u64) == 4u64);
-    let c0: |par|::ChunkBounds = |par|::par_chunk_bounds(17u64, 5u64, 0u64);
-    let c3: |par|::ChunkBounds = |par|::par_chunk_bounds(17u64, 5u64, 3u64);
-    let c4: |par|::ChunkBounds = |par|::par_chunk_bounds(17u64, 5u64, 4u64);
-    require_ok(c0.valid && c0.lo == 0u64 && c0.hi == 5u64);
-    require_ok(c3.valid && c3.lo == 15u64 && c3.hi == 17u64);
-    require_ok(!c4.valid);
+    require_ok(|parallel|::par_chunk_count(17u64, 5u64) == 4u64);
+    let chunk_bounds: |parallel|::ChunkBounds = |parallel|::par_chunk_bounds(17u64, 5u64, 0u64);
+    let chunk_bounds_2: |parallel|::ChunkBounds = |parallel|::par_chunk_bounds(17u64, 5u64, 3u64);
+    let chunk_bounds_3: |parallel|::ChunkBounds = |parallel|::par_chunk_bounds(17u64, 5u64, 4u64);
+    require_ok(chunk_bounds.valid && chunk_bounds.lo == 0u64 && chunk_bounds.hi == 5u64);
+    require_ok(chunk_bounds_2.valid && chunk_bounds_2.lo == 15u64 && chunk_bounds_2.hi == 17u64);
+    require_ok(!chunk_bounds_3.valid);
 
     // Claiming chunks covers [0..17) completely.
-    mutable cursor: |wb|::ChunkCursor = |wb|::ChunkCursor { next_idx: 0u64 };
-    let k0: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
-    let k1: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
-    let k2: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
-    let k3: |wb|::ChunkClaim = |wb|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
-    require_ok(k0.has_work && k0.start == 0u64 && k0.end == 6u64);
-    require_ok(k1.has_work && k1.start == 6u64 && k1.end == 12u64);
-    require_ok(k2.has_work && k2.start == 12u64 && k2.end == 17u64);
-    require_ok(!k3.has_work);
+    mutable cursor: |worker_budget|::ChunkCursor = |worker_budget|::ChunkCursor { next_idx: 0u64 };
+    let chunk_claim: |worker_budget|::ChunkClaim = |worker_budget|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    let chunk_claim_2: |worker_budget|::ChunkClaim = |worker_budget|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    let chunk_claim_3: |worker_budget|::ChunkClaim = |worker_budget|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    let chunk_claim_4: |worker_budget|::ChunkClaim = |worker_budget|::claim_next_chunk(@mutable cursor, 17u64, 6u64);
+    require_ok(chunk_claim.has_work && chunk_claim.start == 0u64 && chunk_claim.end == 6u64);
+    require_ok(chunk_claim_2.has_work && chunk_claim_2.start == 6u64 && chunk_claim_2.end == 12u64);
+    require_ok(chunk_claim_3.has_work && chunk_claim_3.start == 12u64 && chunk_claim_3.end == 17u64);
+    require_ok(!chunk_claim_4.has_work);
 }
 
 public machine test_scope_lifecycle_and_earliest_match_and_try_collect(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
-    |wb|::scope_init(@mutable bufs.scope);
-    require_ok(bufs.scope.pending == 1u64 && !bufs.scope.done);
-    require_ok(|wb|::scope_spawn_one(@mutable bufs.scope));
-    require_ok(|wb|::scope_spawn_one(@mutable bufs.scope));
+    |worker_budget|::scope_init(@mutable buffers.scope);
+    require_ok(buffers.scope.pending == 1u64 && !buffers.scope.done);
+    require_ok(|worker_budget|::scope_spawn_one(@mutable buffers.scope));
+    require_ok(|worker_budget|::scope_spawn_one(@mutable buffers.scope));
     // Root finishes spawning; 2 children remain.
-    require_ok(|wb|::scope_finish_one(@mutable bufs.scope));
-    require_ok(!bufs.scope.done && bufs.scope.pending == 2u64);
+    require_ok(|worker_budget|::scope_finish_one(@mutable buffers.scope));
+    require_ok(!buffers.scope.done && buffers.scope.pending == 2u64);
     // First panic wins; later panics do not overwrite it.
-    |wb|::scope_record_panic(@mutable bufs.scope, 17u32);
-    |wb|::scope_record_panic(@mutable bufs.scope, 99u32);
-    require_ok(|wb|::scope_finish_one(@mutable bufs.scope));
-    require_ok(!bufs.scope.done);
-    require_ok(|wb|::scope_finish_one(@mutable bufs.scope));
-    require_ok(bufs.scope.done && bufs.scope.has_panic && bufs.scope.first_panic_code == 17u32);
+    |worker_budget|::scope_record_panic(@mutable buffers.scope, 17u32);
+    |worker_budget|::scope_record_panic(@mutable buffers.scope, 99u32);
+    require_ok(|worker_budget|::scope_finish_one(@mutable buffers.scope));
+    require_ok(!buffers.scope.done);
+    require_ok(|worker_budget|::scope_finish_one(@mutable buffers.scope));
+    require_ok(buffers.scope.done && buffers.scope.has_panic && buffers.scope.first_panic_code == 17u32);
 
     // Earliest match wins regardless of completion order.
-    |par|::earliest_init(@mutable bufs.earliest);
-    require_ok(!|par|::earliest_should_skip(@bufs.earliest, 40u64));
-    |par|::earliest_record(@mutable bufs.earliest, 33u64, 330u64);
-    require_ok(|par|::earliest_should_skip(@bufs.earliest, 40u64));
-    require_ok(!|par|::earliest_should_skip(@bufs.earliest, 17u64));
-    |par|::earliest_record(@mutable bufs.earliest, 17u64, 170u64);
-    |par|::earliest_record(@mutable bufs.earliest, 25u64, 250u64);
-    require_ok(bufs.earliest.found && bufs.earliest.earliest_idx == 17u64 && bufs.earliest.value == 170u64);
+    |parallel|::earliest_init(@mutable buffers.earliest);
+    require_ok(!|parallel|::earliest_should_skip(@buffers.earliest, 40u64));
+    |parallel|::earliest_record(@mutable buffers.earliest, 33u64, 330u64);
+    require_ok(|parallel|::earliest_should_skip(@buffers.earliest, 40u64));
+    require_ok(!|parallel|::earliest_should_skip(@buffers.earliest, 17u64));
+    |parallel|::earliest_record(@mutable buffers.earliest, 17u64, 170u64);
+    |parallel|::earliest_record(@mutable buffers.earliest, 25u64, 250u64);
+    require_ok(buffers.earliest.found && buffers.earliest.earliest_idx == 17u64 && buffers.earliest.value == 170u64);
 
     // TryCollect preserves earliest error index (17 before 33).
-    |par|::try_collect_init(@mutable bufs.try_col);
-    |par|::try_collect_record_error(@mutable bufs.try_col, 33u64, 33u32);
-    |par|::try_collect_record_error(@mutable bufs.try_col, 17u64, 17u32);
-    require_ok(bufs.try_col.cancelled && bufs.try_col.has_error && bufs.try_col.first_err_code == 17u32);
+    |parallel|::try_collect_init(@mutable buffers.try_col);
+    |parallel|::try_collect_record_error(@mutable buffers.try_col, 33u64, 33u32);
+    |parallel|::try_collect_record_error(@mutable buffers.try_col, 17u64, 17u32);
+    require_ok(buffers.try_col.cancelled && buffers.try_col.has_error && buffers.try_col.first_err_code == 17u32);
 }
 
 public machine test_join_context_and_batch_execution_panic_cancellation(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
-    let outside: |wb|::WorkerContextState = |wb|::WorkerContextState { on_budget_worker: false, pool_workers: 4u64 };
-    require_ok(|wb|::context_current_workers(@outside) == 1u64);
-    require_ok(|wb|::context_needs_worker_entry(@outside));
+    let outside: |worker_budget|::WorkerContextState = |worker_budget|::WorkerContextState { on_budget_worker: false, pool_workers: 4u64 };
+    require_ok(|worker_budget|::context_current_workers(@outside) == 1u64);
+    require_ok(|worker_budget|::context_needs_worker_entry(@outside));
 
-    let inside: |wb|::WorkerContextState = |wb|::WorkerContextState { on_budget_worker: true, pool_workers: 4u64 };
-    require_ok(|wb|::context_current_workers(@inside) == 4u64);
-    require_ok(!|wb|::context_needs_worker_entry(@inside));
+    let inside: |worker_budget|::WorkerContextState = |worker_budget|::WorkerContextState { on_budget_worker: true, pool_workers: 4u64 };
+    require_ok(|worker_budget|::context_current_workers(@inside) == 4u64);
+    require_ok(!|worker_budget|::context_needs_worker_entry(@inside));
 
-    let join_single: |wb|::JoinDispatchPlan = |wb|::plan_join_dispatch(1u64);
+    let join_single: |worker_budget|::JoinDispatchPlan = |worker_budget|::plan_join_dispatch(1u64);
     require_ok(join_single.runs_inline && !join_single.spawns_right_helper);
-    let join_multi: |wb|::JoinDispatchPlan = |wb|::plan_join_dispatch(4u64);
+    let join_multi: |worker_budget|::JoinDispatchPlan = |worker_budget|::plan_join_dispatch(4u64);
     require_ok(!join_multi.runs_inline && join_multi.spawns_right_helper);
 
-    let left_wins: |wb|::JoinPanicOutcome = |wb|::resolve_join_panic(true, 11u32, true, 22u32);
+    let left_wins: |worker_budget|::JoinPanicOutcome = |worker_budget|::resolve_join_panic(true, 11u32, true, 22u32);
     require_ok(left_wins.panicked && left_wins.from_left && left_wins.panic_code == 11u32);
-    let right_only: |wb|::JoinPanicOutcome = |wb|::resolve_join_panic(false, 0u32, true, 22u32);
+    let right_only: |worker_budget|::JoinPanicOutcome = |worker_budget|::resolve_join_panic(false, 0u32, true, 22u32);
     require_ok(right_only.panicked && !right_only.from_left && right_only.panic_code == 22u32);
-    let no_panic: |wb|::JoinPanicOutcome = |wb|::resolve_join_panic(false, 0u32, false, 0u32);
+    let no_panic: |worker_budget|::JoinPanicOutcome = |worker_budget|::resolve_join_panic(false, 0u32, false, 0u32);
     require_ok(!no_panic.panicked);
 
     // 20 items, step 4, 4 workers -> 5 chunks, 3 helpers.
-    |wb|::batch_execution_init(@mutable bufs.batch, 20u64, 4u64, 4u64);
-    require_ok(bufs.batch.remaining_helpers == 3u64 && !bufs.batch.done);
-    let first_chunk: |wb|::ChunkClaim = |wb|::batch_claim_next_chunk(@mutable bufs.batch);
+    |worker_budget|::batch_execution_init(@mutable buffers.batch, 20u64, 4u64, 4u64);
+    require_ok(buffers.batch.remaining_helpers == 3u64 && !buffers.batch.done);
+    let first_chunk: |worker_budget|::ChunkClaim = |worker_budget|::batch_claim_next_chunk(@mutable buffers.batch);
     require_ok(first_chunk.has_work && first_chunk.start == 0u64 && first_chunk.end == 4u64);
 
     // Helper panic cancels remaining work claims immediately; first helper panic wins.
-    |wb|::batch_record_helper_panic(@mutable bufs.batch, 77u32);
-    |wb|::batch_record_helper_panic(@mutable bufs.batch, 88u32);
-    let cancelled_chunk: |wb|::ChunkClaim = |wb|::batch_claim_next_chunk(@mutable bufs.batch);
+    |worker_budget|::batch_record_helper_panic(@mutable buffers.batch, 77u32);
+    |worker_budget|::batch_record_helper_panic(@mutable buffers.batch, 88u32);
+    let cancelled_chunk: |worker_budget|::ChunkClaim = |worker_budget|::batch_claim_next_chunk(@mutable buffers.batch);
     require_ok(!cancelled_chunk.has_work);
 
-    require_ok(|wb|::batch_finish_helper(@mutable bufs.batch));
-    require_ok(|wb|::batch_finish_helper(@mutable bufs.batch));
-    require_ok(!bufs.batch.done);
-    require_ok(|wb|::batch_finish_helper(@mutable bufs.batch));
-    require_ok(bufs.batch.done);
+    require_ok(|worker_budget|::batch_finish_helper(@mutable buffers.batch));
+    require_ok(|worker_budget|::batch_finish_helper(@mutable buffers.batch));
+    require_ok(!buffers.batch.done);
+    require_ok(|worker_budget|::batch_finish_helper(@mutable buffers.batch));
+    require_ok(buffers.batch.done);
 
-    let helper_outcome: |wb|::BatchPanicOutcome = |wb|::batch_resolve_panic(@bufs.batch);
+    let helper_outcome: |worker_budget|::BatchPanicOutcome = |worker_budget|::batch_resolve_panic(@buffers.batch);
     require_ok(helper_outcome.panicked && !helper_outcome.from_caller && helper_outcome.panic_code == 77u32);
 
     // Caller panic takes precedence over helper panic.
-    |wb|::batch_record_caller_panic(@mutable bufs.batch, 55u32);
-    let caller_outcome: |wb|::BatchPanicOutcome = |wb|::batch_resolve_panic(@bufs.batch);
+    |worker_budget|::batch_record_caller_panic(@mutable buffers.batch, 55u32);
+    let caller_outcome: |worker_budget|::BatchPanicOutcome = |worker_budget|::batch_resolve_panic(@buffers.batch);
     require_ok(caller_outcome.panicked && caller_outcome.from_caller && caller_outcome.panic_code == 55u32);
 }
 
 public machine test_parallel_combinators_flattening_and_collectors(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
     // Range planning including inverted empty ranges.
-    let valid_range: |par|::ParRangePlan = |par|::par_range_plan(10u64, 15u64);
+    let valid_range: |parallel|::ParRangePlan = |parallel|::par_range_plan(10u64, 15u64);
     require_ok(valid_range.length == 5u64);
-    let item_two: |par|::RangeItemResult = |par|::par_range_item_at(@valid_range, 2u64);
-    let item_oob: |par|::RangeItemResult = |par|::par_range_item_at(@valid_range, 5u64);
+    let item_two: |parallel|::RangeItemResult = |parallel|::par_range_item_at(@valid_range, 2u64);
+    let item_oob: |parallel|::RangeItemResult = |parallel|::par_range_item_at(@valid_range, 5u64);
     require_ok(item_two.valid && item_two.value == 12u64);
     require_ok(!item_oob.valid);
 
-    let empty_range: |par|::ParRangePlan = |par|::par_range_plan(15u64, 10u64);
+    let empty_range: |parallel|::ParRangePlan = |parallel|::par_range_plan(15u64, 10u64);
     require_ok(empty_range.length == 0u64);
 
     // Zip length, step propagation (max), and zip_eq flag.
-    let zip_plan: |par|::ZipPlan = |par|::plan_zip(16u64, 4u64, 12u64, 8u64);
+    let zip_plan: |parallel|::ZipPlan = |parallel|::plan_zip(16u64, 4u64, 12u64, 8u64);
     require_ok(zip_plan.length == 12u64 && zip_plan.chunk_step == 8u64 && !zip_plan.equal_lengths);
-    let zip_eq_plan: |par|::ZipPlan = |par|::plan_zip(12u64, 0u64, 12u64, 3u64);
+    let zip_eq_plan: |parallel|::ZipPlan = |parallel|::plan_zip(12u64, 0u64, 12u64, 3u64);
     require_ok(zip_eq_plan.length == 12u64 && zip_eq_plan.chunk_step == 3u64 && zip_eq_plan.equal_lengths);
 
     // TryForEach zero-slot earliest-error tracking.
-    |par|::try_for_each_init(@mutable bufs.try_for_each);
-    require_ok(!|par|::try_for_each_should_stop(@bufs.try_for_each));
-    |par|::try_for_each_record_error(@mutable bufs.try_for_each, 29u64, 290u32);
-    require_ok(|par|::try_for_each_should_stop(@bufs.try_for_each));
-    |par|::try_for_each_record_error(@mutable bufs.try_for_each, 11u64, 110u32);
-    |par|::try_for_each_record_error(@mutable bufs.try_for_each, 19u64, 190u32);
-    require_ok(bufs.try_for_each.has_error && bufs.try_for_each.earliest_error_index == 11u64 && bufs.try_for_each.earliest_error_code == 110u32);
+    |parallel|::try_for_each_init(@mutable buffers.try_for_each);
+    require_ok(!|parallel|::try_for_each_should_stop(@buffers.try_for_each));
+    |parallel|::try_for_each_record_error(@mutable buffers.try_for_each, 29u64, 290u32);
+    require_ok(|parallel|::try_for_each_should_stop(@buffers.try_for_each));
+    |parallel|::try_for_each_record_error(@mutable buffers.try_for_each, 11u64, 110u32);
+    |parallel|::try_for_each_record_error(@mutable buffers.try_for_each, 19u64, 190u32);
+    require_ok(buffers.try_for_each.has_error && buffers.try_for_each.earliest_error_index == 11u64 && buffers.try_for_each.earliest_error_code == 110u32);
 
     // EarliestMatch any/all reduction queries.
-    |par|::earliest_init(@mutable bufs.earliest);
-    require_ok(!|par|::earliest_match_any_found(@bufs.earliest));
-    require_ok(|par|::earliest_match_all_passed(@bufs.earliest));
-    |par|::earliest_record(@mutable bufs.earliest, 9u64, 1u64);
-    require_ok(|par|::earliest_match_any_found(@bufs.earliest));
-    require_ok(!|par|::earliest_match_all_passed(@bufs.earliest));
+    |parallel|::earliest_init(@mutable buffers.earliest);
+    require_ok(!|parallel|::earliest_match_any_found(@buffers.earliest));
+    require_ok(|parallel|::earliest_match_all_passed(@buffers.earliest));
+    |parallel|::earliest_record(@mutable buffers.earliest, 9u64, 1u64);
+    require_ok(|parallel|::earliest_match_any_found(@buffers.earliest));
+    require_ok(!|parallel|::earliest_match_all_passed(@buffers.earliest));
 
     // Flatten optional slots (Filter / FilterMap).
-    bufs.optional_slots[0u64] = |par|::OptionalSlotU64 { is_some: false, value: 0u64 };
-    bufs.optional_slots[1u64] = |par|::OptionalSlotU64 { is_some: true, value: 10u64 };
-    bufs.optional_slots[2u64] = |par|::OptionalSlotU64 { is_some: false, value: 0u64 };
-    bufs.optional_slots[3u64] = |par|::OptionalSlotU64 { is_some: true, value: 30u64 };
-    bufs.optional_slots[4u64] = |par|::OptionalSlotU64 { is_some: true, value: 40u64 };
-    bufs.optional_slots[5u64] = |par|::OptionalSlotU64 { is_some: false, value: 0u64 };
-    let flat_opt: |par|::FlattenOutcome = |par|::flatten_optional_slots_u64(@bufs.optional_slots[0u64..6u64], @mutable bufs.output_values[0u64..8u64]);
+    buffers.optional_slots[0u64] = |parallel|::OptionalSlotU64 { is_some: false, value: 0u64 };
+    buffers.optional_slots[1u64] = |parallel|::OptionalSlotU64 { is_some: true, value: 10u64 };
+    buffers.optional_slots[2u64] = |parallel|::OptionalSlotU64 { is_some: false, value: 0u64 };
+    buffers.optional_slots[3u64] = |parallel|::OptionalSlotU64 { is_some: true, value: 30u64 };
+    buffers.optional_slots[4u64] = |parallel|::OptionalSlotU64 { is_some: true, value: 40u64 };
+    buffers.optional_slots[5u64] = |parallel|::OptionalSlotU64 { is_some: false, value: 0u64 };
+    let flat_opt: |parallel|::FlattenOutcome = |parallel|::flatten_optional_slots_u64(
+        @buffers.optional_slots[0u64..6u64],
+        @mutable buffers.output_values[0u64..8u64]
+    );
     require_ok(flat_opt.complete && flat_opt.written_count == 3u64 && flat_opt.total_count == 3u64);
-    require_ok(bufs.output_values[0u64] == 10u64 && bufs.output_values[1u64] == 30u64 && bufs.output_values[2u64] == 40u64);
+    require_ok(buffers.output_values[0u64] == 10u64 && buffers.output_values[1u64] == 30u64 && buffers.output_values[2u64] == 40u64);
 
     // Flatten segmented slots (FlatMap).
-    bufs.source_values[0u64] = 100u64;
-    bufs.source_values[1u64] = 101u64;
-    bufs.source_values[2u64] = 200u64;
-    bufs.source_values[3u64] = 300u64;
-    bufs.source_values[4u64] = 301u64;
-    bufs.source_values[5u64] = 302u64;
-    bufs.segment_spans[0u64] = |par|::SegmentSpan { start_offset: 0u64, item_count: 2u64 };
-    bufs.segment_spans[1u64] = |par|::SegmentSpan { start_offset: 2u64, item_count: 0u64 };
-    bufs.segment_spans[2u64] = |par|::SegmentSpan { start_offset: 2u64, item_count: 1u64 };
-    bufs.segment_spans[3u64] = |par|::SegmentSpan { start_offset: 3u64, item_count: 3u64 };
-    let flat_seg: |par|::FlattenOutcome = |par|::flatten_segmented_slots_u64(
-        @bufs.segment_spans[0u64..4u64],
-        @bufs.source_values[0u64..6u64],
-        @mutable bufs.output_values[0u64..8u64]
+    buffers.source_values[0u64] = 100u64;
+    buffers.source_values[1u64] = 101u64;
+    buffers.source_values[2u64] = 200u64;
+    buffers.source_values[3u64] = 300u64;
+    buffers.source_values[4u64] = 301u64;
+    buffers.source_values[5u64] = 302u64;
+    buffers.segment_spans[0u64] = |parallel|::SegmentSpan { start_offset: 0u64, item_count: 2u64 };
+    buffers.segment_spans[1u64] = |parallel|::SegmentSpan { start_offset: 2u64, item_count: 0u64 };
+    buffers.segment_spans[2u64] = |parallel|::SegmentSpan { start_offset: 2u64, item_count: 1u64 };
+    buffers.segment_spans[3u64] = |parallel|::SegmentSpan { start_offset: 3u64, item_count: 3u64 };
+    let flat_seg: |parallel|::FlattenOutcome = |parallel|::flatten_segmented_slots_u64(
+        @buffers.segment_spans[0u64..4u64],
+        @buffers.source_values[0u64..6u64],
+        @mutable buffers.output_values[0u64..8u64]
     );
     require_ok(flat_seg.complete && flat_seg.written_count == 6u64 && flat_seg.total_count == 6u64);
-    require_ok(bufs.output_values[0u64] == 100u64 && bufs.output_values[2u64] == 200u64 && bufs.output_values[5u64] == 302u64);
+    require_ok(buffers.output_values[0u64] == 100u64 && buffers.output_values[2u64] == 200u64 && buffers.output_values[5u64] == 302u64);
 
     // Collect Result slots (short-circuits at earliest Err, or succeeds on all Ok).
-    bufs.result_slots[0u64] = |par|::ResultSlotU64 { is_ok: true, ok_value: 1u64, error_code: 0u32 };
-    bufs.result_slots[1u64] = |par|::ResultSlotU64 { is_ok: true, ok_value: 2u64, error_code: 0u32 };
-    bufs.result_slots[2u64] = |par|::ResultSlotU64 { is_ok: false, ok_value: 0u64, error_code: 17u32 };
-    bufs.result_slots[3u64] = |par|::ResultSlotU64 { is_ok: false, ok_value: 0u64, error_code: 33u32 };
-    let res_err: |par|::ResultCollectOutcome = |par|::collect_result_slots_u64(@bufs.result_slots[0u64..4u64], @mutable bufs.output_values[0u64..8u64]);
-    require_ok(!res_err.is_ok && res_err.first_error_index == 2u64 && res_err.first_error_code == 17u32);
+    buffers.result_slots[0u64] = |parallel|::ResultSlotU64 { is_ok: true, ok_value: 1u64, error_code: 0u32 };
+    buffers.result_slots[1u64] = |parallel|::ResultSlotU64 { is_ok: true, ok_value: 2u64, error_code: 0u32 };
+    buffers.result_slots[2u64] = |parallel|::ResultSlotU64 { is_ok: false, ok_value: 0u64, error_code: 17u32 };
+    buffers.result_slots[3u64] = |parallel|::ResultSlotU64 { is_ok: false, ok_value: 0u64, error_code: 33u32 };
+    let result_error: |parallel|::ResultCollectOutcome = |parallel|::collect_result_slots_u64(
+        @buffers.result_slots[0u64..4u64],
+        @mutable buffers.output_values[0u64..8u64]
+    );
+    require_ok(!result_error.is_ok && result_error.first_error_index == 2u64 && result_error.first_error_code == 17u32);
 
-    let res_ok: |par|::ResultCollectOutcome = |par|::collect_result_slots_u64(@bufs.result_slots[0u64..2u64], @mutable bufs.output_values[0u64..8u64]);
-    require_ok(res_ok.is_ok && res_ok.written_count == 2u64 && bufs.output_values[1u64] == 2u64);
+    let result_ok: |parallel|::ResultCollectOutcome = |parallel|::collect_result_slots_u64(
+        @buffers.result_slots[0u64..2u64],
+        @mutable buffers.output_values[0u64..8u64]
+    );
+    require_ok(result_ok.is_ok && result_ok.written_count == 2u64 && buffers.output_values[1u64] == 2u64);
 
     // Collect Option slots (short-circuits at first None).
-    let opt_none: |par|::OptionCollectOutcome = |par|::collect_option_slots_u64(@bufs.optional_slots[0u64..6u64], @mutable bufs.output_values[0u64..8u64]);
+    let opt_none: |parallel|::OptionCollectOutcome = |parallel|::collect_option_slots_u64(
+        @buffers.optional_slots[0u64..6u64],
+        @mutable buffers.output_values[0u64..8u64]
+    );
     require_ok(!opt_none.is_some && opt_none.first_none_index == 0u64);
-    let opt_some: |par|::OptionCollectOutcome = |par|::collect_option_slots_u64(@bufs.optional_slots[3u64..5u64], @mutable bufs.output_values[0u64..8u64]);
-    require_ok(opt_some.is_some && opt_some.written_count == 2u64 && bufs.output_values[0u64] == 30u64);
+    let opt_some: |parallel|::OptionCollectOutcome = |parallel|::collect_option_slots_u64(
+        @buffers.optional_slots[3u64..5u64],
+        @mutable buffers.output_values[0u64..8u64]
+    );
+    require_ok(opt_some.is_some && opt_some.written_count == 2u64 && buffers.output_values[0u64] == 30u64);
 
     // MinByKey preserves earliest item on key tie.
-    bufs.keyed_items[0u64] = |par|::KeyedItemU64 { value: 500u64, key: 50u64 };
-    bufs.keyed_items[1u64] = |par|::KeyedItemU64 { value: 100u64, key: 10u64 };
-    bufs.keyed_items[2u64] = |par|::KeyedItemU64 { value: 200u64, key: 10u64 };
-    bufs.keyed_items[3u64] = |par|::KeyedItemU64 { value: 300u64, key: 20u64 };
-    let min_res: |par|::MinByKeyResult = |par|::min_by_key_u64(@bufs.keyed_items[0u64..4u64]);
-    require_ok(min_res.found && min_res.winning_index == 1u64 && min_res.winning_value == 100u64 && min_res.winning_key == 10u64);
+    buffers.keyed_items[0u64] = |parallel|::KeyedItemU64 { value: 500u64, key: 50u64 };
+    buffers.keyed_items[1u64] = |parallel|::KeyedItemU64 { value: 100u64, key: 10u64 };
+    buffers.keyed_items[2u64] = |parallel|::KeyedItemU64 { value: 200u64, key: 10u64 };
+    buffers.keyed_items[3u64] = |parallel|::KeyedItemU64 { value: 300u64, key: 20u64 };
+    let minimum_result: |parallel|::MinByKeyResult = |parallel|::min_by_key_u64(@buffers.keyed_items[0u64..4u64]);
+    require_ok(minimum_result.found && minimum_result.winning_index == 1u64 && minimum_result.winning_value == 100u64 && minimum_result.winning_key == 10u64);
 }
 
 public machine test_experiment_and_event_report_counts(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
-    |wb|::event_report_init(@mutable bufs.report_state);
-    require_ok(!|wb|::event_report_enabled(@bufs.report_state));
+    |worker_budget|::event_report_init(@mutable buffers.report_state);
+    require_ok(!|worker_budget|::event_report_enabled(@buffers.report_state));
     // Recording while reporting is disabled is a no-op.
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 1u64, 10u64));
-    require_ok(bufs.report_state.events.len == 0u64);
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
+    require_ok(buffers.report_state.events.len == 0u64);
 
     // Begin event report; double begin fails closed.
-    require_ok(|wb|::begin_event_report(@mutable bufs.report_state));
-    require_ok(!|wb|::begin_event_report(@mutable bufs.report_state));
-    require_ok(|wb|::event_report_enabled(@bufs.report_state));
+    require_ok(|worker_budget|::begin_event_report(@mutable buffers.report_state));
+    require_ok(!|worker_budget|::begin_event_report(@mutable buffers.report_state));
+    require_ok(|worker_budget|::event_report_enabled(@buffers.report_state));
 
     // Mirror `only_accepted_trial_events_join_existing_counts`.
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 1u64, 10u64));
-    require_ok(|wb|::begin_experiment(@mutable bufs.report_state, 1u32, 42u64));
-    require_ok(|wb|::capture_events_begin(@mutable bufs.report_state));
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 1u64, 10u64));
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 1u64, 10u64));
-    |wb|::capture_events_finish(@mutable bufs.report_state, @mutable bufs.captured_events);
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
+    require_ok(|worker_budget|::begin_experiment(@mutable buffers.report_state, 1u32, 42u64));
+    require_ok(|worker_budget|::capture_events_begin(@mutable buffers.report_state));
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 10u64));
+    |worker_budget|::capture_events_finish(@mutable buffers.report_state, @mutable buffers.captured_events);
 
     // Uncaptured probe event while still probing is excluded.
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 2u64, 20u64));
-    |wb|::publish_experiment(@mutable bufs.report_state);
-    require_ok(|wb|::publish_events(@mutable bufs.report_state, @bufs.captured_events));
-    |wb|::end_experiment(@mutable bufs.report_state);
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 20u64));
+    |worker_budget|::publish_experiment(@mutable buffers.report_state);
+    require_ok(|worker_budget|::publish_events(@mutable buffers.report_state, @buffers.captured_events));
+    |worker_budget|::end_experiment(@mutable buffers.report_state);
 
-    |wb|::take_event_counts(@mutable bufs.report_state, @mutable bufs.drained_events);
-    require_ok(bufs.drained_events.len == 1u64);
-    require_ok(|wb|::event_table_get_count(@bufs.drained_events, 1u64, 10u64) == 3u64);
-    require_ok(|wb|::event_table_get_count(@bufs.drained_events, 2u64, 20u64) == 0u64);
-    |wb|::end_event_report(@mutable bufs.report_state);
-    require_ok(!|wb|::event_report_enabled(@bufs.report_state));
+    |worker_budget|::take_event_counts(@mutable buffers.report_state, @mutable buffers.drained_events);
+    require_ok(buffers.drained_events.len == 1u64);
+    require_ok(|worker_budget|::event_table_get_count(@buffers.drained_events, 1u64, 10u64) == 3u64);
+    require_ok(|worker_budget|::event_table_get_count(@buffers.drained_events, 2u64, 20u64) == 0u64);
+    |worker_budget|::end_event_report(@mutable buffers.report_state);
+    require_ok(!|worker_budget|::event_report_enabled(@buffers.report_state));
 
     // Mirror `experiment_is_pool_scoped_and_reports_only_published_events` plus sorted ordering.
-    require_ok(|wb|::begin_event_report(@mutable bufs.report_state));
-    require_ok(|wb|::begin_experiment(@mutable bufs.report_state, 1u32, 42u64));
+    require_ok(|worker_budget|::begin_event_report(@mutable buffers.report_state));
+    require_ok(|worker_budget|::begin_experiment(@mutable buffers.report_state, 1u32, 42u64));
     // Nested experiment fails closed.
-    require_ok(!|wb|::begin_experiment(@mutable bufs.report_state, 2u32, 0u64));
+    require_ok(!|worker_budget|::begin_experiment(@mutable buffers.report_state, 2u32, 0u64));
     // Companion with same kind as primary fails closed.
-    require_ok(!|wb|::attach_experiment_companion(@mutable bufs.report_state, 1u32, 1u64));
+    require_ok(!|worker_budget|::attach_experiment_companion(@mutable buffers.report_state, 1u32, 1u64));
     // Distinct companion succeeds; second companion fails closed.
-    require_ok(|wb|::attach_experiment_companion(@mutable bufs.report_state, 2u32, 7u64));
-    require_ok(!|wb|::attach_experiment_companion(@mutable bufs.report_state, 3u32, 3u64));
+    require_ok(|worker_budget|::attach_experiment_companion(@mutable buffers.report_state, 2u32, 7u64));
+    require_ok(!|worker_budget|::attach_experiment_companion(@mutable buffers.report_state, 3u32, 3u64));
 
-    let p_lookup: |wb|::PopTaskResult = |wb|::lookup_experiment_value(@bufs.report_state, 1u32);
-    let c_lookup: |wb|::PopTaskResult = |wb|::lookup_experiment_value(@bufs.report_state, 2u32);
-    let m_lookup: |wb|::PopTaskResult = |wb|::lookup_experiment_value(@bufs.report_state, 3u32);
+    let p_lookup: |worker_budget|::PopTaskResult = |worker_budget|::lookup_experiment_value(@buffers.report_state, 1u32);
+    let c_lookup: |worker_budget|::PopTaskResult = |worker_budget|::lookup_experiment_value(@buffers.report_state, 2u32);
+    let m_lookup: |worker_budget|::PopTaskResult = |worker_budget|::lookup_experiment_value(@buffers.report_state, 3u32);
     require_ok(p_lookup.found && p_lookup.task_id == 42u64);
     require_ok(c_lookup.found && c_lookup.task_id == 7u64);
     require_ok(!m_lookup.found);
 
     // Probe event dropped; published events inserted out-of-order remain strictly sorted.
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 1u64, 99u64));
-    |wb|::publish_experiment(@mutable bufs.report_state);
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 5u64, 20u64));
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 2u64, 30u64));
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 2u64, 10u64));
-    require_ok(|wb|::record_event(@mutable bufs.report_state, 2u64, 30u64));
-    |wb|::end_experiment(@mutable bufs.report_state);
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 1u64, 99u64));
+    |worker_budget|::publish_experiment(@mutable buffers.report_state);
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 5u64, 20u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 30u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 10u64));
+    require_ok(|worker_budget|::record_event(@mutable buffers.report_state, 2u64, 30u64));
+    |worker_budget|::end_experiment(@mutable buffers.report_state);
 
-    require_ok(!|wb|::lookup_experiment_value(@bufs.report_state, 1u32).found);
-    require_ok(!|wb|::lookup_experiment_value(@bufs.report_state, 2u32).found);
+    require_ok(!|worker_budget|::lookup_experiment_value(@buffers.report_state, 1u32).found);
+    require_ok(!|worker_budget|::lookup_experiment_value(@buffers.report_state, 2u32).found);
 
-    |wb|::take_event_counts(@mutable bufs.report_state, @mutable bufs.drained_events);
-    require_ok(bufs.drained_events.len == 3u64);
-    require_ok(bufs.drained_events.rows[0u64].machine_id == 2u64 && bufs.drained_events.rows[0u64].event_tag == 10u64 && bufs.drained_events.rows[0u64].count == 1u64);
-    require_ok(bufs.drained_events.rows[1u64].machine_id == 2u64 && bufs.drained_events.rows[1u64].event_tag == 30u64 && bufs.drained_events.rows[1u64].count == 2u64);
-    require_ok(bufs.drained_events.rows[2u64].machine_id == 5u64 && bufs.drained_events.rows[2u64].event_tag == 20u64 && bufs.drained_events.rows[2u64].count == 1u64);
-    |wb|::end_event_report(@mutable bufs.report_state);
+    |worker_budget|::take_event_counts(@mutable buffers.report_state, @mutable buffers.drained_events);
+    require_ok(buffers.drained_events.len == 3u64);
+    require_ok(buffers.drained_events.rows[0u64].machine_id == 2u64 && buffers.drained_events.rows[0u64].event_tag == 10u64 && buffers.drained_events.rows[0u64].count == 1u64);
+    require_ok(buffers.drained_events.rows[1u64].machine_id == 2u64 && buffers.drained_events.rows[1u64].event_tag == 30u64 && buffers.drained_events.rows[1u64].count == 2u64);
+    require_ok(buffers.drained_events.rows[2u64].machine_id == 5u64 && buffers.drained_events.rows[2u64].event_tag == 20u64 && buffers.drained_events.rows[2u64].count == 1u64);
+    |worker_budget|::end_event_report(@mutable buffers.report_state);
 }
 
 public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
     // 1. Build lineage hierarchy: root(1) -> child_a(2) -> grand_a(3), and sibling root -> child_b(4).
-    mutable arena_state: |wb|::LineageArenaState = |wb|::lineage_arena_state_new();
-    mutable lineage_nodes: [|wb|::LineageNode; 8];
-    let root: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], false, 0u64);
-    let child_a: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], true, root.node_index);
-    let grand_a: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], true, child_a.node_index);
-    let child_b: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], true, root.node_index);
+    mutable arena_state: |worker_budget|::LineageArenaState = |worker_budget|::lineage_arena_state_new();
+    mutable lineage_nodes: [|worker_budget|::LineageNode; 8];
+    let root: |worker_budget|::LineageSpawnResult = |worker_budget|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], false, 0u64);
+    let child_a: |worker_budget|::LineageSpawnResult = |worker_budget|::lineage_spawn_child_slice(
+        @mutable arena_state,
+        @mutable lineage_nodes[..],
+        true,
+        root.node_index
+    );
+    let grand_a: |worker_budget|::LineageSpawnResult = |worker_budget|::lineage_spawn_child_slice(
+        @mutable arena_state,
+        @mutable lineage_nodes[..],
+        true,
+        child_a.node_index
+    );
+    let child_b: |worker_budget|::LineageSpawnResult = |worker_budget|::lineage_spawn_child_slice(
+        @mutable arena_state,
+        @mutable lineage_nodes[..],
+        true,
+        root.node_index
+    );
     require_ok(root.ok && child_a.ok && grand_a.ok && child_b.ok);
-    require_ok(|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, grand_a.node_index, root.lineage_id));
-    require_ok(|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, grand_a.node_index, child_a.lineage_id));
-    require_ok(!|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, child_b.node_index, child_a.lineage_id));
-    require_ok(!|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, root.node_index, child_a.lineage_id));
+    require_ok(|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, grand_a.node_index, root.lineage_id));
+    require_ok(|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, grand_a.node_index, child_a.lineage_id));
+    require_ok(!|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, child_b.node_index, child_a.lineage_id));
+    require_ok(!|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], arena_state.len, root.node_index, child_a.lineage_id));
 
     // 2. Enqueue detached task, sibling task (child_b), ancestor task (root), and two descendant tasks (child_a, grand_a).
-    mutable queue_state: |wb|::LineageQueueState = |wb|::lineage_queue_state_new();
-    mutable queue_entries: [|wb|::LineageTaskEntry; 8];
-    require_ok(|wb|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 100u64, false, 0u64));
-    require_ok(|wb|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 200u64, true, child_b.node_index));
-    require_ok(|wb|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 300u64, true, child_a.node_index));
-    require_ok(|wb|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 400u64, true, root.node_index));
-    let batch_push: |wb|::PushManyResult = |wb|::lineage_queue_push_many_slice(
+    mutable queue_state: |worker_budget|::LineageQueueState = |worker_budget|::lineage_queue_state_new();
+    mutable queue_entries: [|worker_budget|::LineageTaskEntry; 8];
+    require_ok(|worker_budget|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 100u64, false, 0u64));
+    require_ok(|worker_budget|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 200u64, true, child_b.node_index));
+    require_ok(|worker_budget|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 300u64, true, child_a.node_index));
+    require_ok(|worker_budget|::lineage_queue_push_one_slice(@mutable queue_state, @mutable queue_entries[..], 400u64, true, root.node_index));
+    let batch_push: |worker_budget|::PushManyResult = |worker_budget|::lineage_queue_push_many_slice(
         @mutable queue_state,
         @mutable queue_entries[..],
         500u64,
@@ -437,7 +467,7 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
     require_ok(batch_push.pushed == 2u64 && batch_push.notify_all && queue_state.len == 6u64);
 
     // Waiting inside `child_a` must steal LIFO descendants (501, 500, 300) and NEVER steal root(400), sibling(200), or detached(100).
-    let d1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    let descendant_pop_result: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable queue_state,
         @mutable queue_entries[..],
         @lineage_nodes[..],
@@ -445,37 +475,37 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
         child_a.lineage_id,
         0u64
     );
-    require_ok(d1.found && d1.task_id == 501u64 && !d1.skipped_by_epoch);
-    let d2: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    require_ok(descendant_pop_result.found && descendant_pop_result.task_id == 501u64 && !descendant_pop_result.skipped_by_epoch);
+    let descendant_pop_result_2: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable queue_state,
         @mutable queue_entries[..],
         @lineage_nodes[..],
         arena_state.len,
         child_a.lineage_id,
-        d1.next_missed_epoch
+        descendant_pop_result.next_missed_epoch
     );
-    require_ok(d2.found && d2.task_id == 500u64);
-    let d3: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    require_ok(descendant_pop_result_2.found && descendant_pop_result_2.task_id == 500u64);
+    let descendant_pop_result_3: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable queue_state,
         @mutable queue_entries[..],
         @lineage_nodes[..],
         arena_state.len,
         child_a.lineage_id,
-        d2.next_missed_epoch
+        descendant_pop_result_2.next_missed_epoch
     );
-    require_ok(d3.found && d3.task_id == 300u64);
+    require_ok(descendant_pop_result_3.found && descendant_pop_result_3.task_id == 300u64);
 
     // Next attempt misses and caches `push_epoch`; subsequent poll with same epoch hits fast-path skip.
-    let miss1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    let miss1: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable queue_state,
         @mutable queue_entries[..],
         @lineage_nodes[..],
         arena_state.len,
         child_a.lineage_id,
-        d3.next_missed_epoch
+        descendant_pop_result_3.next_missed_epoch
     );
     require_ok(!miss1.found && !miss1.skipped_by_epoch && miss1.next_missed_epoch == queue_state.push_epoch);
-    let miss2: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    let miss2: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable queue_state,
         @mutable queue_entries[..],
         @lineage_nodes[..],
@@ -486,28 +516,37 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
     require_ok(!miss2.found && miss2.skipped_by_epoch);
 
     // Remaining non-descendant tasks stay in FIFO order for idle workers: 100, 200, 400.
-    let f1: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front_slice(@mutable queue_state, @mutable queue_entries[..]);
-    let f2: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front_slice(@mutable queue_state, @mutable queue_entries[..]);
-    let f3: |wb|::PopLineageTaskResult = |wb|::lineage_queue_pop_front_slice(@mutable queue_state, @mutable queue_entries[..]);
-    require_ok(f1.found && f1.task_id == 100u64 && !f1.has_lineage);
-    require_ok(f2.found && f2.task_id == 200u64 && f2.has_lineage);
-    require_ok(f3.found && f3.task_id == 400u64 && queue_state.len == 0u64);
+    let pop_lineage_task_result: |worker_budget|::PopLineageTaskResult = |worker_budget|::lineage_queue_pop_front_slice(
+        @mutable queue_state,
+        @mutable queue_entries[..]
+    );
+    let pop_lineage_task_result_2: |worker_budget|::PopLineageTaskResult = |worker_budget|::lineage_queue_pop_front_slice(
+        @mutable queue_state,
+        @mutable queue_entries[..]
+    );
+    let pop_lineage_task_result_3: |worker_budget|::PopLineageTaskResult = |worker_budget|::lineage_queue_pop_front_slice(
+        @mutable queue_state,
+        @mutable queue_entries[..]
+    );
+    require_ok(pop_lineage_task_result.found && pop_lineage_task_result.task_id == 100u64 && !pop_lineage_task_result.has_lineage);
+    require_ok(pop_lineage_task_result_2.found && pop_lineage_task_result_2.task_id == 200u64 && pop_lineage_task_result_2.has_lineage);
+    require_ok(pop_lineage_task_result_3.found && pop_lineage_task_result_3.task_id == 400u64 && queue_state.len == 0u64);
 
     // 3. JoinSlot mutual exclusion: caller reclaim vs worker claim.
-    |wb|::join_slot_init(@mutable bufs.join_slot);
-    require_ok(|wb|::join_slot_caller_reclaim(@mutable bufs.join_slot));
-    require_ok(!|wb|::join_slot_worker_claim(@mutable bufs.join_slot));
+    |worker_budget|::join_slot_init(@mutable buffers.join_slot);
+    require_ok(|worker_budget|::join_slot_caller_reclaim(@mutable buffers.join_slot));
+    require_ok(!|worker_budget|::join_slot_worker_claim(@mutable buffers.join_slot));
 
-    |wb|::join_slot_init(@mutable bufs.join_slot);
-    require_ok(|wb|::join_slot_worker_claim(@mutable bufs.join_slot));
-    require_ok(!|wb|::join_slot_caller_reclaim(@mutable bufs.join_slot));
-    require_ok(!bufs.join_slot.done);
-    |wb|::join_slot_worker_finish(@mutable bufs.join_slot);
-    require_ok(bufs.join_slot.done);
+    |worker_budget|::join_slot_init(@mutable buffers.join_slot);
+    require_ok(|worker_budget|::join_slot_worker_claim(@mutable buffers.join_slot));
+    require_ok(!|worker_budget|::join_slot_caller_reclaim(@mutable buffers.join_slot));
+    require_ok(!buffers.join_slot.done);
+    |worker_budget|::join_slot_worker_finish(@mutable buffers.join_slot);
+    require_ok(buffers.join_slot.done);
 }
 
 machine fill_even_events_64(
-    rows: @mutable [|wb|::EventCountRow],
+    rows: @mutable [|worker_budget|::EventCountRow],
     byte_length: @mutable u64,
     index: u64
 ) -> bool8
@@ -520,7 +559,7 @@ machine fill_even_events_64(
     }
 
     machine fill_even_events_64_advance(
-        rows: @mutable [|wb|::EventCountRow],
+        rows: @mutable [|worker_budget|::EventCountRow],
         byte_length: @mutable u64,
         index: u64
     ) -> bool8
@@ -528,7 +567,7 @@ machine fill_even_events_64(
         terminates by 64u64 - index
         requires index < 64u64
     {
-        let selected_branch: bool8 = |wb|::event_table_add_slice(rows, byte_length, 1u64, index * 2u64, 3u64);
+        let selected_branch: bool8 = |worker_budget|::event_table_add_slice(rows, byte_length, 1u64, index * 2u64, 3u64);
         transition selected_branch {
             false -> false,
             true -> fill_even_events_64(rows, byte_length, index + 1u64)
@@ -537,7 +576,7 @@ machine fill_even_events_64(
 }
 
 machine fill_shifted_events_64(
-    rows: @mutable [|wb|::EventCountRow],
+    rows: @mutable [|worker_budget|::EventCountRow],
     byte_length: @mutable u64,
     index: u64
 ) -> bool8
@@ -550,7 +589,7 @@ machine fill_shifted_events_64(
     }
 
     machine fill_shifted_events_64_advance(
-        rows: @mutable [|wb|::EventCountRow],
+        rows: @mutable [|worker_budget|::EventCountRow],
         byte_length: @mutable u64,
         index: u64
     ) -> bool8
@@ -563,7 +602,7 @@ machine fill_shifted_events_64(
             true -> (index + 32u64) * 2u64,
             false -> (index - 32u64) * 2u64 + 1u64
         };
-        let selected_branch: bool8 = |wb|::event_table_add_slice(rows, byte_length, 1u64, tag, 5u64);
+        let selected_branch: bool8 = |worker_budget|::event_table_add_slice(rows, byte_length, 1u64, tag, 5u64);
         transition selected_branch {
             false -> false,
             true -> fill_shifted_events_64(rows, byte_length, index + 1u64)
@@ -572,8 +611,8 @@ machine fill_shifted_events_64(
 }
 
 machine spawn_lineage_chain_80(
-    state: @mutable |wb|::LineageArenaState,
-    nodes: @mutable [|wb|::LineageNode],
+    state: @mutable |worker_budget|::LineageArenaState,
+    nodes: @mutable [|worker_budget|::LineageNode],
     index: u64
 ) -> bool8
     requires index <= 80u64 && nodes.length >= 80u64
@@ -585,8 +624,8 @@ machine spawn_lineage_chain_80(
     }
 
     machine spawn_lineage_chain_80_advance(
-        state: @mutable |wb|::LineageArenaState,
-        nodes: @mutable [|wb|::LineageNode],
+        state: @mutable |worker_budget|::LineageArenaState,
+        nodes: @mutable [|worker_budget|::LineageNode],
         index: u64
     ) -> bool8
         requires index <= 80u64 && nodes.length >= 80u64
@@ -594,11 +633,11 @@ machine spawn_lineage_chain_80(
         requires index < 80u64
     {
         let has_parent: bool8 = index > 0u64;
-        let parent_idx: u64 = match index > 0u64 {
+        let parent_index: u64 = match index > 0u64 {
             true -> index - 1u64,
             false -> 0u64
         };
-        let outcome: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(state, nodes, has_parent, parent_idx);
+        let outcome: |worker_budget|::LineageSpawnResult = |worker_budget|::lineage_spawn_child_slice(state, nodes, has_parent, parent_index);
         transition outcome.ok {
             false -> false,
             true -> spawn_lineage_chain_80(state, nodes, index + 1u64)
@@ -607,68 +646,80 @@ machine spawn_lineage_chain_80(
 }
 
 public machine test_worker_budget_unbounded_slices_over_64(
-    bufs: @mutable BudgetTestBufs
+    buffers: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
     crashes? Trap
 {
     // Keep parameter live cleanly.
-    |wb|::join_slot_init(@mutable bufs.join_slot);
+    |worker_budget|::join_slot_init(@mutable buffers.join_slot);
 
     // 1. EventCountRow slices > 64 cap: merge 64 even tags (0..126) with 32 overlapping + 32 odd tags = 96 unique sorted rows.
-    mutable left_rows: [|wb|::EventCountRow; 64];
-    mutable left_len: u64 = 0u64;
-    require_ok(fill_even_events_64(@mutable left_rows[..], @mutable left_len, 0u64));
-    require_ok(left_len == 64u64);
+    mutable left_rows: [|worker_budget|::EventCountRow; 64];
+    mutable left_length: u64 = 0u64;
+    require_ok(fill_even_events_64(@mutable left_rows[..], @mutable left_length, 0u64));
+    require_ok(left_length == 64u64);
 
-    mutable right_rows: [|wb|::EventCountRow; 64];
-    mutable right_len: u64 = 0u64;
-    require_ok(fill_shifted_events_64(@mutable right_rows[..], @mutable right_len, 0u64));
-    require_ok(right_len == 64u64);
+    mutable right_rows: [|worker_budget|::EventCountRow; 64];
+    mutable right_length: u64 = 0u64;
+    require_ok(fill_shifted_events_64(@mutable right_rows[..], @mutable right_length, 0u64));
+    require_ok(right_length == 64u64);
 
-    mutable merged_rows: [|wb|::EventCountRow; 96];
-    mutable merged_len: u64 = 0u64;
-    require_ok(|wb|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable merged_rows[..], @mutable merged_len));
-    require_ok(merged_len == 96u64);
-    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 0u64) == 3u64);
-    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 1u64) == 5u64);
-    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 64u64) == 8u64);
-    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 126u64) == 8u64);
-    require_ok(|fe|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 127u64) == 0u64);
-    let ev_hit: |wb|::EventLookup = |fe|::fe_event_table_lookup_slice(@merged_rows[..], 96u64, 1u64, 64u64);
-    let ev_miss: |wb|::EventLookup = |fe|::fe_event_table_lookup_slice(@merged_rows[..], 96u64, 1u64, 127u64);
+    mutable merged_rows: [|worker_budget|::EventCountRow; 96];
+    mutable merged_length: u64 = 0u64;
+    require_ok(|worker_budget|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable merged_rows[..], @mutable merged_length));
+    require_ok(merged_length == 96u64);
+    require_ok(|foundation|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 0u64) == 3u64);
+    require_ok(|foundation|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 1u64) == 5u64);
+    require_ok(|foundation|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 64u64) == 8u64);
+    require_ok(|foundation|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 126u64) == 8u64);
+    require_ok(|foundation|::fe_event_table_get_count_slice(@merged_rows[..], 96u64, 1u64, 127u64) == 0u64);
+    let ev_hit: |worker_budget|::EventLookup = |foundation|::fe_event_table_lookup_slice(@merged_rows[..], 96u64, 1u64, 64u64);
+    let ev_miss: |worker_budget|::EventLookup = |foundation|::fe_event_table_lookup_slice(@merged_rows[..], 96u64, 1u64, 127u64);
     require_ok(ev_hit.found && ev_hit.index < 96u64 && !ev_miss.found);
 
     // Negative twin: undersized output slice (95 < 96) fails closed.
-    mutable small_out: [|wb|::EventCountRow; 95];
-    mutable small_len: u64 = 0u64;
-    require_ok(!|wb|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable small_out[..], @mutable small_len));
+    mutable small_out: [|worker_budget|::EventCountRow; 95];
+    mutable small_length: u64 = 0u64;
+    require_ok(!|worker_budget|::event_table_merge_slices(@left_rows[..], 64u64, @right_rows[..], 64u64, @mutable small_out[..], @mutable small_length));
 
     // 2. Unbounded 80-node lineage chain (> legacy 64 cap) + 80-entry work queue (> legacy 64 cap).
-    mutable arena_state: |wb|::LineageArenaState = |wb|::lineage_arena_state_new();
-    mutable lineage_nodes: [|wb|::LineageNode; 80];
+    mutable arena_state: |worker_budget|::LineageArenaState = |worker_budget|::lineage_arena_state_new();
+    mutable lineage_nodes: [|worker_budget|::LineageNode; 80];
     require_ok(spawn_lineage_chain_80(@mutable arena_state, @mutable lineage_nodes[..], 0u64));
     require_ok(arena_state.len == 80u64);
-    require_ok(|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 79u64, 1u64));
-    require_ok(|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 79u64, 65u64));
-    require_ok(!|wb|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 64u64, 66u64));
+    require_ok(|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 79u64, 1u64));
+    require_ok(|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 79u64, 65u64));
+    require_ok(!|worker_budget|::lineage_is_descendant_of_slice(@lineage_nodes[..], 80u64, 64u64, 66u64));
 
     // Negative twin: spawning 81st node into 80-slot slice fails closed.
-    let overflow_spawn: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(@mutable arena_state, @mutable lineage_nodes[..], true, 79u64);
+    let overflow_spawn: |worker_budget|::LineageSpawnResult = |worker_budget|::lineage_spawn_child_slice(
+        @mutable arena_state,
+        @mutable lineage_nodes[..],
+        true,
+        79u64
+    );
     require_ok(!overflow_spawn.ok);
 
-    mutable q_state: |wb|::LineageQueueState = |wb|::lineage_queue_state_new();
-    mutable q_entries: [|wb|::LineageTaskEntry; 80];
-    let batch_78: |wb|::PushManyResult = |fe|::fe_lineage_queue_push_many_slice(@mutable q_state, @mutable q_entries[..], 1000u64, 78u64, false, 0u64);
+    mutable q_state: |worker_budget|::LineageQueueState = |worker_budget|::lineage_queue_state_new();
+    mutable q_entries: [|worker_budget|::LineageTaskEntry; 80];
+    let batch_78: |worker_budget|::PushManyResult = |foundation|::fe_lineage_queue_push_many_slice(
+        @mutable q_state,
+        @mutable q_entries[..],
+        1000u64,
+        78u64,
+        false,
+        0u64
+    );
     require_ok(batch_78.pushed == 78u64 && batch_78.notify_all);
-    require_ok(|fe|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2001u64, true, 79u64));
-    require_ok(|fe|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2002u64, true, 79u64));
+    require_ok(|foundation|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2001u64, true, 79u64));
+    require_ok(|foundation|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2002u64, true, 79u64));
     require_ok(q_state.len == 80u64);
     // Negative twin: 81st push fails closed.
-    require_ok(!|fe|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2003u64, false, 0u64));
+    require_ok(!|foundation|::fe_lineage_queue_push_one_slice(@mutable q_state, @mutable q_entries[..], 2003u64, false, 0u64));
 
     // LIFO descendant stealing reaches depth 79 descendant of lineage id 65, then misses with epoch skip.
-    let pop1: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    let descendant_pop_result: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable q_state,
         @mutable q_entries[..],
         @lineage_nodes[..],
@@ -676,8 +727,8 @@ public machine test_worker_budget_unbounded_slices_over_64(
         65u64,
         0u64
     );
-    require_ok(pop1.found && pop1.task_id == 2002u64);
-    let pop2: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    require_ok(descendant_pop_result.found && descendant_pop_result.task_id == 2002u64);
+    let descendant_pop_result_2: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable q_state,
         @mutable q_entries[..],
         @lineage_nodes[..],
@@ -685,8 +736,8 @@ public machine test_worker_budget_unbounded_slices_over_64(
         65u64,
         0u64
     );
-    require_ok(pop2.found && pop2.task_id == 2001u64);
-    let miss: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    require_ok(descendant_pop_result_2.found && descendant_pop_result_2.task_id == 2001u64);
+    let miss: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable q_state,
         @mutable q_entries[..],
         @lineage_nodes[..],
@@ -695,7 +746,7 @@ public machine test_worker_budget_unbounded_slices_over_64(
         0u64
     );
     require_ok(!miss.found && !miss.skipped_by_epoch && miss.next_missed_epoch == q_state.push_epoch);
-    let skipped: |wb|::DescendantPopResult = |wb|::lineage_queue_try_pop_descendant_of_slice(
+    let skipped: |worker_budget|::DescendantPopResult = |worker_budget|::lineage_queue_try_pop_descendant_of_slice(
         @mutable q_state,
         @mutable q_entries[..],
         @lineage_nodes[..],
@@ -705,6 +756,6 @@ public machine test_worker_budget_unbounded_slices_over_64(
     );
     require_ok(!skipped.found && skipped.skipped_by_epoch);
 
-    let front: |wb|::PopLineageTaskResult = |fe|::fe_lineage_queue_pop_front_slice(@mutable q_state, @mutable q_entries[..]);
+    let front: |worker_budget|::PopLineageTaskResult = |foundation|::fe_lineage_queue_pop_front_slice(@mutable q_state, @mutable q_entries[..]);
     require_ok(front.found && front.task_id == 1000u64 && q_state.len == 77u64);
 }

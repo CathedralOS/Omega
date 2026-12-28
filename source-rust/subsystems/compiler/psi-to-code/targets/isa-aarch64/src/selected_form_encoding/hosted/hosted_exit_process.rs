@@ -30,7 +30,7 @@ fn build_hosted_exit_process_bytes(
     {
         return Err(Error::EncodedFormMismatch);
     }
-    let reg = match operands {
+    let register = match operands {
         [only] => resolve_gpr64(physical, *only)?,
         _ => {
             for &id in operands {
@@ -43,7 +43,7 @@ fn build_hosted_exit_process_bytes(
     // svc; trailing `brk #0` traps if the kernel ever returns from exit.
     let darwin = target == NativeTarget::macos_arm64();
     Ok(enc::words_to_bytes_16([
-        0x2a00_03e0 | (u32::from(reg) << 16),
+        0x2a00_03e0 | (u32::from(register) << 16),
         if darwin { 0xd280_0030 } else { 0xd280_0bc8 },
         if darwin { enc::SVC_80 } else { enc::SVC_0 },
         enc::BRK_0,

@@ -7,7 +7,7 @@
 // out-of-bounds accesses. Format owners remain responsible for digests,
 // reserved bits, row ordering, and trust admission.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 public const SLAB_ALIGNMENT: u64 = 64u64;
 public const SLAB_HEADER_BYTES: u64 = 16u64;
@@ -113,12 +113,12 @@ public machine slab_write_header(
     let outcome: SlabStatus = match s0.code != SLAB_OK {
         true -> s0,
         false -> {
-            let fmt_bytes: [u8; 2] = |cb|::u16_to_le_bytes(header.format_marker);
-            let s1: SlabStatus = slab_write_bytes(writer, buffer, @fmt_bytes[..]);
+            let format_bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(header.format_marker);
+            let s1: SlabStatus = slab_write_bytes(writer, buffer, @format_bytes[..]);
             match s1.code != SLAB_OK {
                 true -> s1,
                 false -> {
-                    let vocab_bytes: [u8; 2] = |cb|::u16_to_le_bytes(header.vocabulary_marker);
+                    let vocab_bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(header.vocabulary_marker);
                     let s2: SlabStatus = slab_write_bytes(writer, buffer, @vocab_bytes[..]);
                     match s2.code != SLAB_OK {
                         true -> s2,
@@ -139,7 +139,7 @@ public machine slab_write_u32(
     let outcome: SlabStatus = match (writer.written & 3u64) != 0u64 {
         true -> slab_err(SLAB_ERR_UNALIGNED_FIELD, writer.written, 4u64),
         false -> {
-            let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
+            let encoded: [u8; 4] = |codec_bytes|::u32_to_le_bytes(value);
             slab_write_bytes(writer, buffer, @encoded[..])
         }
     };
@@ -154,7 +154,7 @@ public machine slab_write_u64(
     let outcome: SlabStatus = match (writer.written & 7u64) != 0u64 {
         true -> slab_err(SLAB_ERR_UNALIGNED_FIELD, writer.written, 8u64),
         false -> {
-            let encoded: [u8; 8] = |cb|::u64_to_le_bytes(value);
+            let encoded: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
             slab_write_bytes(writer, buffer, @encoded[..])
         }
     };
@@ -171,7 +171,7 @@ public machine slab_write_bytes(
     let outcome: SlabStatus = match offset > writer.declared_len || count > writer.declared_len - offset || offset > buffer.length || count > buffer.length - offset {
         true -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count),
         false -> {
-            let copied: |cb|::WriteResult = |cb|::write_bytes(buffer, offset, bytes);
+            let copied: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(buffer, offset, bytes);
             match !copied.ok {
                 true -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count),
                 false -> {
@@ -195,7 +195,7 @@ public machine slab_overwrite_bytes(
     let outcome: SlabStatus = match offset > writer.written || count > writer.written - offset || offset > buffer.length || count > buffer.length - offset {
         true -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count),
         false -> {
-            let copied: |cb|::WriteResult = |cb|::write_bytes(buffer, offset, bytes);
+            let copied: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(buffer, offset, bytes);
             match copied.ok {
                 true -> slab_ok(),
                 false -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count)
@@ -267,7 +267,7 @@ public machine slab_cursor_u32(
                         value: 0u32
                     },
                 false -> {
-                    let value: u32 = |cb|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64]);
+                    let value: u32 = |codec_bytes|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64]);
                     cursor.offset = offset + 4u64;
                     SlabU32Read { status: slab_ok(), value: value }
                 }
@@ -294,7 +294,7 @@ public machine slab_cursor_u64(
                         value: 0u64
                     },
                 false -> {
-                    let value: u64 = |cb|::u64_from_le_bytes(
+                    let value: u64 = |codec_bytes|::u64_from_le_bytes(
                         buffer[offset],
                         buffer[offset + 1u64],
                         buffer[offset + 2u64],
@@ -318,15 +318,15 @@ machine slab_cursor_header_fields(
     buffer: @[u8],
     magic_bytes: [u8; 8]
 ) -> SlabHeaderRead {
-    let fmt_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
-    let fmt_start: u64 = fmt_span.start;
-    let outcome: SlabHeaderRead = match fmt_span.status.code != SLAB_OK || buffer.length < 2u64 || fmt_start > buffer.length - 2u64 {
+    let format_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
+    let format_start: u64 = format_span.start;
+    let outcome: SlabHeaderRead = match format_span.status.code != SLAB_OK || buffer.length < 2u64 || format_start > buffer.length - 2u64 {
         true -> SlabHeaderRead {
-                status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, fmt_start, 2u64),
+                status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, format_start, 2u64),
                 header: slab_header_empty()
             },
         false -> {
-            let fmt_marker: u16 = |cb|::u16_from_le_bytes(buffer[fmt_start], buffer[fmt_start + 1u64]);
+            let format_marker: u16 = |codec_bytes|::u16_from_le_bytes(buffer[format_start], buffer[format_start + 1u64]);
             let vocab_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
             let vocab_start: u64 = vocab_span.start;
             match vocab_span.status.code != SLAB_OK || buffer.length < 2u64 || vocab_start > buffer.length - 2u64 {
@@ -335,7 +335,7 @@ machine slab_cursor_header_fields(
                         header: slab_header_empty()
                     },
                 false -> {
-                    let vocab_marker: u16 = |cb|::u16_from_le_bytes(buffer[vocab_start], buffer[vocab_start + 1u64]);
+                    let vocab_marker: u16 = |codec_bytes|::u16_from_le_bytes(buffer[vocab_start], buffer[vocab_start + 1u64]);
                     let rows_read: SlabU32Read = slab_cursor_u32(cursor, buffer);
                     match rows_read.status.code != SLAB_OK {
                         true -> SlabHeaderRead { status: rows_read.status, header: slab_header_empty() },
@@ -344,7 +344,7 @@ machine slab_cursor_header_fields(
                                 status: slab_ok(),
                                 header: SlabHeader {
                                     magic: magic_bytes,
-                                    format_marker: fmt_marker,
+                                    format_marker: format_marker,
                                     vocabulary_marker: vocab_marker,
                                     row_count: rows_read.value
                                 }

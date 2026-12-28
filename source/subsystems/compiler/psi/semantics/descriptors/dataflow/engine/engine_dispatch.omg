@@ -520,8 +520,8 @@ machine hash_pruned_edge_key(
 ) -> u64 {
     let b_lo: u64 = key.block_id & 4294967295u64;
     let op_lo: u64 = key.operation_index & 4294967295u64;
-    let ord_lo: u64 = key.successor_ordinal & 4294967295u64;
-    let combined: u64 = (b_lo * 2654435761u64) ^ (op_lo * 2246822519u64) ^ (ord_lo * 3266489917u64);
+    let ordinal_low: u64 = key.successor_ordinal & 4294967295u64;
+    let combined: u64 = (b_lo * 2654435761u64) ^ (op_lo * 2246822519u64) ^ (ordinal_low * 3266489917u64);
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 

@@ -1,6 +1,6 @@
-use {package_manager_source_acquisition_identity}/immutable_resolution.omg as acq_id;
-use selection.omg as sel;
-use source_acquisition.omg as ae;
+use {package_manager_source_acquisition_identity}/immutable_resolution.omg;
+use selection.omg;
+use source_acquisition.omg;
 
 public trait SourceSelectionTests {
     machine run()
@@ -32,89 +32,122 @@ public machine test_source_capture_request_and_selected_table()
     crashes? Trap
 {
     // Path validation: portable vs malformed/drive-prefixed/invalid UTF-8.
-    require_true(|sel|::source_snapshot_path_is_canonical("src/main.omg", false));
-    require_true(|sel|::source_snapshot_path_is_canonical("", true));
-    require_true(!|sel|::source_snapshot_path_is_canonical("", false));
-    require_true(!|sel|::source_snapshot_path_is_canonical(".", false));
-    require_true(!|sel|::source_snapshot_path_is_canonical("../a", false));
-    require_true(!|sel|::source_snapshot_path_is_canonical("a//b", false));
-    require_true(!|sel|::source_snapshot_path_is_canonical("C:/a", false));
-    require_true(!|sel|::source_snapshot_path_is_canonical("a/Z:entry", false));
+    require_true(|selection|::source_snapshot_path_is_canonical("src/main.omg", false));
+    require_true(|selection|::source_snapshot_path_is_canonical("", true));
+    require_true(!|selection|::source_snapshot_path_is_canonical("", false));
+    require_true(!|selection|::source_snapshot_path_is_canonical(".", false));
+    require_true(!|selection|::source_snapshot_path_is_canonical("../a", false));
+    require_true(!|selection|::source_snapshot_path_is_canonical("a//b", false));
+    require_true(!|selection|::source_snapshot_path_is_canonical("C:/a", false));
+    require_true(!|selection|::source_snapshot_path_is_canonical("a/Z:entry", false));
     let bad_utf8: [u8; 1] = [255u8];
-    require_true(!|sel|::source_snapshot_path_is_canonical(@bad_utf8[..], false));
-    require_true(|sel|::snapshot_entry_name_is_canonical("main.omg"));
-    require_true(|sel|::snapshot_entry_name_is_canonical("é.omg"));
-    require_true(!|sel|::snapshot_entry_name_is_canonical("src/main.omg"));
-    require_true(!|sel|::snapshot_entry_name_is_canonical("src\\main.omg"));
-    require_true(!|sel|::snapshot_entry_name_is_canonical("a\0b"));
-    require_true(!|sel|::snapshot_entry_name_is_canonical(".."));
-    require_true(!|sel|::snapshot_entry_name_is_canonical("Z:entry"));
-    require_true(!|sel|::snapshot_entry_name_is_canonical(@bad_utf8[..]));
+    require_true(!|selection|::source_snapshot_path_is_canonical(@bad_utf8[..], false));
+    require_true(|selection|::snapshot_entry_name_is_canonical("main.omg"));
+    require_true(|selection|::snapshot_entry_name_is_canonical("é.omg"));
+    require_true(!|selection|::snapshot_entry_name_is_canonical("src/main.omg"));
+    require_true(!|selection|::snapshot_entry_name_is_canonical("src\\main.omg"));
+    require_true(!|selection|::snapshot_entry_name_is_canonical("a\0b"));
+    require_true(!|selection|::snapshot_entry_name_is_canonical(".."));
+    require_true(!|selection|::snapshot_entry_name_is_canonical("Z:entry"));
+    require_true(!|selection|::snapshot_entry_name_is_canonical(@bad_utf8[..]));
 
     // Pool: "src/main.omg"(0..12) + "other.omg"(12..21) + "src"(21..24) + "src/main.omg"(24..36)
     let pool: [u8; 36] = "src/main.omgother.omgsrcsrc/main.omg";
-    let p_main: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 12u64 };
-    let p_other: |sel|::PathSpan = |sel|::PathSpan { start: 12u64, len: 9u64 };
-    let p_src: |sel|::PathSpan = |sel|::PathSpan { start: 21u64, len: 3u64 };
-    let p_main_dup: |sel|::PathSpan = |sel|::PathSpan { start: 24u64, len: 12u64 };
-    let p_root: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 0u64 };
+    let p_main: |selection|::PathSpan = |selection|::PathSpan { start: 0u64, len: 12u64 };
+    let p_other: |selection|::PathSpan = |selection|::PathSpan { start: 12u64, len: 9u64 };
+    let source_path: |selection|::PathSpan = |selection|::PathSpan { start: 21u64, len: 3u64 };
+    let p_main_dup: |selection|::PathSpan = |selection|::PathSpan { start: 24u64, len: 12u64 };
+    let p_root: |selection|::PathSpan = |selection|::PathSpan { start: 0u64, len: 0u64 };
 
     // Sorted SourceCaptureRequest registration: out-of-order insert + duplicate + nested detection.
-    mutable req: [|sel|::CaptureEntry; 4] = [
-        |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
-        |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
-        |sel|::CaptureEntry { path: p_root, obligation: 0u8 },
-        |sel|::CaptureEntry { path: p_root, obligation: 0u8 }
+    mutable req: [|selection|::CaptureEntry; 4] = [
+        |selection|::CaptureEntry { path: p_root, obligation: 0u8 },
+        |selection|::CaptureEntry { path: p_root, obligation: 0u8 },
+        |selection|::CaptureEntry { path: p_root, obligation: 0u8 },
+        |selection|::CaptureEntry { path: p_root, obligation: 0u8 }
     ];
-    let second_value: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 0u64, p_main, |sel|::OBLIGATION_REQUIRED);
-    require_true(second_value.status == |sel|::REQ_OK && second_value.new_len == 1u64);
-    let r2: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 1u64, p_other, |sel|::OBLIGATION_OPTIONAL);
-    require_true(r2.status == |sel|::REQ_OK && r2.new_len == 2u64);
+    let register_capture_entry_result: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+        @pool[..],
+        @mutable req[..],
+        0u64,
+        p_main,
+        |selection|::OBLIGATION_REQUIRED
+    );
+    require_true(register_capture_entry_result.status == |selection|::REQ_OK && register_capture_entry_result.new_len == 1u64);
+    let request_insert_result: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+        @pool[..],
+        @mutable req[..],
+        1u64,
+        p_other,
+        |selection|::OBLIGATION_OPTIONAL
+    );
+    require_true(request_insert_result.status == |selection|::REQ_OK && request_insert_result.new_len == 2u64);
     require_true(req[0u64].path.start == 12u64 && req[1u64].path.start == 0u64);
-    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 2u64) in |sel|::CaptureOverlap::Disjoint);
+    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @req[..], 2u64) in |selection|::CaptureOverlap::Disjoint);
 
     // Duplicate entry rejected.
-    let r_dup: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 2u64, p_main_dup, |sel|::OBLIGATION_OPTIONAL);
-    require_true(r_dup.status == |sel|::REQ_ERR_DUPLICATE && r_dup.new_len == 2u64);
+    let r_dup: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+        @pool[..],
+        @mutable req[..],
+        2u64,
+        p_main_dup,
+        |selection|::OBLIGATION_OPTIONAL
+    );
+    require_true(r_dup.status == |selection|::REQ_ERR_DUPLICATE && r_dup.new_len == 2u64);
 
     // Adding "src" beside "src/main.omg" triggers nested-entry refusal.
-    let r3: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 2u64, p_src, |sel|::OBLIGATION_OPTIONAL);
-    require_true(r3.status == |sel|::REQ_OK && r3.new_len == 3u64);
-    check_overlap(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64), p_main, p_src);
+    let request_insert_result_2: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+        @pool[..],
+        @mutable req[..],
+        2u64,
+        source_path,
+        |selection|::OBLIGATION_OPTIONAL
+    );
+    require_true(request_insert_result_2.status == |selection|::REQ_OK && request_insert_result_2.new_len == 3u64);
+    check_overlap(|selection|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64), p_main, source_path);
 
     // Subtle ASCII-interleaving case for the O(N) monotonic prefix stack:
     // '-' (45) < '.' (46) < '/' (47) < '0' (48), so "a-b" and "a.c" sort between "a" and "a/d".
     let interleave_pool: [u8; 12] = "aa-ba.ca/da0";
-    let span_a: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 1u64 };
-    let span_a_dash_b: |sel|::PathSpan = |sel|::PathSpan { start: 1u64, len: 3u64 };
-    let span_a_dot_c: |sel|::PathSpan = |sel|::PathSpan { start: 4u64, len: 3u64 };
-    let span_a_slash_d: |sel|::PathSpan = |sel|::PathSpan { start: 7u64, len: 3u64 };
-    let span_a0: |sel|::PathSpan = |sel|::PathSpan { start: 10u64, len: 2u64 };
-    mutable interleave_ok: [|sel|::CaptureEntry; 4] = [
-        |sel|::CaptureEntry { path: span_a, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: span_a_dash_b, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: span_a_dot_c, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: span_a0, obligation: |sel|::OBLIGATION_REQUIRED }
+    let span_a: |selection|::PathSpan = |selection|::PathSpan { start: 0u64, len: 1u64 };
+    let span_a_dash_b: |selection|::PathSpan = |selection|::PathSpan { start: 1u64, len: 3u64 };
+    let span_a_dot_c: |selection|::PathSpan = |selection|::PathSpan { start: 4u64, len: 3u64 };
+    let span_a_slash_d: |selection|::PathSpan = |selection|::PathSpan { start: 7u64, len: 3u64 };
+    let span_a0: |selection|::PathSpan = |selection|::PathSpan { start: 10u64, len: 2u64 };
+    mutable interleave_ok: [|selection|::CaptureEntry; 4] = [
+        |selection|::CaptureEntry { path: span_a, obligation: |selection|::OBLIGATION_REQUIRED },
+        |selection|::CaptureEntry {
+            path: span_a_dash_b,
+            obligation: |selection|::OBLIGATION_REQUIRED
+        },
+        |selection|::CaptureEntry {
+            path: span_a_dot_c,
+            obligation: |selection|::OBLIGATION_REQUIRED
+        },
+        |selection|::CaptureEntry { path: span_a0, obligation: |selection|::OBLIGATION_REQUIRED }
     ];
-    require_true(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) in |sel|::CaptureOverlap::Disjoint);
-    interleave_ok[3u64] = |sel|::CaptureEntry { path: span_a_slash_d, obligation: |sel|::OBLIGATION_REQUIRED };
-    check_overlap(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64), span_a_slash_d, span_a);
+    require_true(|selection|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) in |selection|::CaptureOverlap::Disjoint);
+    interleave_ok[3u64] = |selection|::CaptureEntry {
+        path: span_a_slash_d,
+        obligation: |selection|::OBLIGATION_REQUIRED
+    };
+    check_overlap(|selection|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64), span_a_slash_d, span_a);
 
     // Open-addressed FNV-1a SelectedPathTable with row and path-byte budgets (3 rows, 15 path bytes).
-    mutable rows: [|sel|::PathSpan; 4] = [p_root, p_root, p_root, p_root];
+    mutable rows: [|selection|::PathSpan; 4] = [p_root, p_root, p_root, p_root];
     mutable slots: [u32; 8] = [
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT,
-        |sel|::EMPTY_SLOT
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT,
+        |selection|::EMPTY_SLOT
     ];
 
     // Insert root "", "src" (3 bytes), "src/main.omg" (12 bytes) -> 3 rows, 15 bytes exact.
-    let s0: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+    let select_insert_result: |selection|::SelectInsertResult = |selection|::charge_and_insert_selected(
         @pool[..],
         @mutable rows[..],
         0u64,
@@ -125,8 +158,8 @@ public machine test_source_capture_request_and_selected_table()
         p_root,
         true
     );
-    require_true(s0.status == |sel|::SEL_OK && s0.new_rows == 1u64 && s0.new_path_bytes == 0u64);
-    let s1: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+    require_true(select_insert_result.status == |selection|::SEL_OK && select_insert_result.new_rows == 1u64 && select_insert_result.new_path_bytes == 0u64);
+    let select_insert_result_2: |selection|::SelectInsertResult = |selection|::charge_and_insert_selected(
         @pool[..],
         @mutable rows[..],
         1u64,
@@ -134,12 +167,12 @@ public machine test_source_capture_request_and_selected_table()
         3u64,
         15u64,
         0u64,
-        p_src,
+        source_path,
         false
     );
-    require_true(s1.status == |sel|::SEL_OK && s1.new_rows == 2u64 && s1.new_path_bytes == 3u64);
+    require_true(select_insert_result_2.status == |selection|::SEL_OK && select_insert_result_2.new_rows == 2u64 && select_insert_result_2.new_path_bytes == 3u64);
     // Path byte ceiling 14 rejects "src/main.omg" (3 + 12 = 15 > 14).
-    let s_byte_over: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+    let s_byte_over: |selection|::SelectInsertResult = |selection|::charge_and_insert_selected(
         @pool[..],
         @mutable rows[..],
         2u64,
@@ -150,9 +183,9 @@ public machine test_source_capture_request_and_selected_table()
         p_main,
         false
     );
-    require_true(s_byte_over.status == |sel|::SEL_ERR_PATH_BYTE_LIMIT);
+    require_true(s_byte_over.status == |selection|::SEL_ERR_PATH_BYTE_LIMIT);
     // Exact ceiling 15 succeeds.
-    let s2: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+    let select_insert_result_3: |selection|::SelectInsertResult = |selection|::charge_and_insert_selected(
         @pool[..],
         @mutable rows[..],
         2u64,
@@ -163,10 +196,10 @@ public machine test_source_capture_request_and_selected_table()
         p_main,
         false
     );
-    require_true(s2.status == |sel|::SEL_OK && s2.new_rows == 3u64 && s2.new_path_bytes == 15u64);
+    require_true(select_insert_result_3.status == |selection|::SEL_OK && select_insert_result_3.new_rows == 3u64 && select_insert_result_3.new_path_bytes == 15u64);
 
     // Row ceiling 3 rejects a 4th row.
-    let s_row_over: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+    let s_row_over: |selection|::SelectInsertResult = |selection|::charge_and_insert_selected(
         @pool[..],
         @mutable rows[..],
         3u64,
@@ -177,10 +210,10 @@ public machine test_source_capture_request_and_selected_table()
         p_other,
         false
     );
-    require_true(s_row_over.status == |sel|::SEL_ERR_ROW_LIMIT);
+    require_true(s_row_over.status == |selection|::SEL_ERR_ROW_LIMIT);
 
     // Duplicate path rejected with higher budget.
-    let s_dup: |sel|::SelectInsertResult = |sel|::charge_and_insert_selected(
+    let s_dup: |selection|::SelectInsertResult = |selection|::charge_and_insert_selected(
         @pool[..],
         @mutable rows[..],
         3u64,
@@ -191,13 +224,13 @@ public machine test_source_capture_request_and_selected_table()
         p_main_dup,
         false
     );
-    require_true(s_dup.status == |sel|::SEL_ERR_DUPLICATE);
+    require_true(s_dup.status == |selection|::SEL_ERR_DUPLICATE);
 
     // O(1) FNV-1a lookups find inserted rows and miss absent ones.
-    let f_src: |sel|::LookupSlotResult = |sel|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_src);
-    let f_main: |sel|::LookupSlotResult = |sel|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_main_dup);
-    let f_miss: |sel|::LookupSlotResult = |sel|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_other);
-    require_true(f_src.found && f_src.row_index == 1u32);
+    let source_lookup: |selection|::LookupSlotResult = |selection|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], source_path);
+    let f_main: |selection|::LookupSlotResult = |selection|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_main_dup);
+    let f_miss: |selection|::LookupSlotResult = |selection|::lookup_selected_path(@pool[..], @rows[..], 3u64, @slots[..], p_other);
+    require_true(source_lookup.found && source_lookup.row_index == 1u32);
     require_true(f_main.found && f_main.row_index == 2u32);
     require_true(!f_miss.found);
 }
@@ -207,43 +240,43 @@ public machine test_capture_request_interior()
     crashes? Trap
 {
     let paths: @[u8] = "aecbdc";
-    mutable entries: [|sel|::CaptureEntry; 5];
-    require_true(add(paths, @mutable entries[..], 0, 0, |sel|::OBLIGATION_REQUIRED) == |sel|::REQ_OK);
-    require_true(add(paths, @mutable entries[..], 1, 1, |sel|::OBLIGATION_OPTIONAL) == |sel|::REQ_OK);
-    require_true(add(paths, @mutable entries[..], 2, 2, |sel|::OBLIGATION_REQUIRED) == |sel|::REQ_OK);
-    require_true(add(paths, @mutable entries[..], 3, 3, |sel|::OBLIGATION_OPTIONAL) == |sel|::REQ_OK);
-    require_true(add(paths, @mutable entries[..], 4, 4, |sel|::OBLIGATION_REQUIRED) == |sel|::REQ_OK);
-    require_true(add(paths, @mutable entries[..], 5, 5, |sel|::OBLIGATION_OPTIONAL) == |sel|::REQ_ERR_DUPLICATE);
+    mutable entries: [|selection|::CaptureEntry; 5];
+    require_true(add(paths, @mutable entries[..], 0, 0, |selection|::OBLIGATION_REQUIRED) == |selection|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 1, 1, |selection|::OBLIGATION_OPTIONAL) == |selection|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 2, 2, |selection|::OBLIGATION_REQUIRED) == |selection|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 3, 3, |selection|::OBLIGATION_OPTIONAL) == |selection|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 4, 4, |selection|::OBLIGATION_REQUIRED) == |selection|::REQ_OK);
+    require_true(add(paths, @mutable entries[..], 5, 5, |selection|::OBLIGATION_OPTIONAL) == |selection|::REQ_ERR_DUPLICATE);
     require_true(entries[0].path.start == 0 && entries[1].path.start == 3 && entries[2].path.start == 2 && entries[3].path.start == 4 && entries[4].path.start == 1);
-    require_true(entries[1].obligation == |sel|::OBLIGATION_OPTIONAL && entries[2].obligation == |sel|::OBLIGATION_REQUIRED && entries[4].obligation == |sel|::OBLIGATION_OPTIONAL);
+    require_true(entries[1].obligation == |selection|::OBLIGATION_OPTIONAL && entries[2].obligation == |selection|::OBLIGATION_REQUIRED && entries[4].obligation == |selection|::OBLIGATION_OPTIONAL);
 
     machine add(
         paths: @[u8],
-        entries: @mutable [|sel|::CaptureEntry],
+        entries: @mutable [|selection|::CaptureEntry],
         count: u64,
         offset: u64,
         obligation: u8
     ) -> u8
         requires count <= entries.length, offset < paths.length
     {
-        let path: |sel|::PathSpan = |sel|::PathSpan { start: offset, len: 1u64 };
+        let path: |selection|::PathSpan = |selection|::PathSpan { start: offset, len: 1u64 };
         let outcome: u8 = match path.start <= paths.length && path.len <= paths.length - path.start {
-            true -> |sel|::register_capture_entry(paths, entries, count, path, obligation).status,
-            _ -> |sel|::REQ_ERR_NONCANONICAL
+            true -> |selection|::register_capture_entry(paths, entries, count, path, obligation).status,
+            _ -> |selection|::REQ_ERR_NONCANONICAL
         };
         outcome
     }
 }
 
 machine check_overlap(
-    overlap: |sel|::CaptureOverlap,
-    child: |sel|::PathSpan,
-    parent: |sel|::PathSpan
+    overlap: |selection|::CaptureOverlap,
+    child: |selection|::PathSpan,
+    parent: |selection|::PathSpan
 )
     crashes? Trap
 {
     match overlap {
-        |sel|::CaptureOverlap::Nested { path, ancestor } -> {
+        |selection|::CaptureOverlap::Nested { path, ancestor } -> {
             require_true(path.start == child.start && path.len == child.len);
             require_true(ancestor.start == parent.start && ancestor.len == parent.len);
         },
@@ -260,16 +293,16 @@ public machine test_capture_overlap_after_prefix_stack_fills()
     // 33 sorted prefixes ending below '/' force the last parent off the
     // fixed stack. The child has its own copy of that parent's spelling.
     let pool: @[u8] = "a--------------------------------a--------------------------------/d";
-    mutable entries: [|sel|::CaptureEntry; 34];
+    mutable entries: [|selection|::CaptureEntry; 34];
     prefixes(@mutable entries, 0);
-    let child: |sel|::PathSpan = |sel|::PathSpan { start: 33, len: 35 };
-    entries[33] = |sel|::CaptureEntry { path: child, obligation: |sel|::OBLIGATION_OPTIONAL };
-    require_true(|sel|::validate_no_nested_capture_entries(pool, @entries[..], 33) in |sel|::CaptureOverlap::Disjoint);
-    check_overlap(|sel|::validate_no_nested_capture_entries(pool, @entries[..], 34), child, entries[32].path);
-    require_true(|sel|::validate_no_nested_capture_entries("", @entries[..], 1) in |sel|::CaptureOverlap::Invalid);
+    let child: |selection|::PathSpan = |selection|::PathSpan { start: 33, len: 35 };
+    entries[33] = |selection|::CaptureEntry { path: child, obligation: |selection|::OBLIGATION_OPTIONAL };
+    require_true(|selection|::validate_no_nested_capture_entries(pool, @entries[..], 33) in |selection|::CaptureOverlap::Disjoint);
+    check_overlap(|selection|::validate_no_nested_capture_entries(pool, @entries[..], 34), child, entries[32].path);
+    require_true(|selection|::validate_no_nested_capture_entries("", @entries[..], 1) in |selection|::CaptureOverlap::Invalid);
 
     machine prefixes(
-        rows: @mutable [|sel|::CaptureEntry; 34],
+        rows: @mutable [|selection|::CaptureEntry; 34],
         position: u64
     )
         requires position <= 33
@@ -278,9 +311,9 @@ public machine test_capture_overlap_after_prefix_stack_fills()
         match position < 33 {
             false -> {},
             true -> {
-                rows[position] = |sel|::CaptureEntry {
-                    path: |sel|::PathSpan { start: 0, len: position + 1 },
-                    obligation: |sel|::OBLIGATION_REQUIRED
+                rows[position] = |selection|::CaptureEntry {
+                    path: |selection|::PathSpan { start: 0, len: position + 1 },
+                    obligation: |selection|::OBLIGATION_REQUIRED
                 };
                 prefixes(rows, position + 1)
             }
@@ -294,32 +327,32 @@ public machine test_capture_overlap_unbounded_with_scratch()
 {
     // 40 sorted prefixes ending below '/' (lengths 1..40) exceed the legacy 32-slot fixed stack.
     let pool: @[u8] = "a---------------------------------------a---------------------------------------/d";
-    mutable entries: [|sel|::CaptureEntry; 41];
+    mutable entries: [|selection|::CaptureEntry; 41];
     fill_deep_prefixes(@mutable entries[..], 0u64, 40u64);
-    let child: |sel|::PathSpan = |sel|::PathSpan { start: 40u64, len: 42u64 };
-    entries[40u64] = |sel|::CaptureEntry { path: child, obligation: |sel|::OBLIGATION_OPTIONAL };
+    let child: |selection|::PathSpan = |selection|::PathSpan { start: 40u64, len: 42u64 };
+    entries[40u64] = |selection|::CaptureEntry { path: child, obligation: |selection|::OBLIGATION_OPTIONAL };
 
     mutable wide_stack: [u64; 40];
     fill_dirty_stack(@mutable wide_stack[..], 0u64, 40u64);
-    require_true(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable wide_stack[..]) in |sel|::CaptureOverlap::Disjoint);
-    check_overlap(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable wide_stack[..]), child, entries[39u64].path);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable wide_stack[..]) in |selection|::CaptureOverlap::Disjoint);
+    check_overlap(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable wide_stack[..]), child, entries[39u64].path);
 
     // Undersized (4-slot and 0-slot) caller stacks fall back cleanly and still report exact nesting.
     mutable small_stack: [u64; 4];
     fill_dirty_stack(@mutable small_stack[..], 0u64, 4u64);
-    require_true(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable small_stack[..]) in |sel|::CaptureOverlap::Disjoint);
-    check_overlap(|sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[..]), child, entries[39u64].path);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 40u64, @mutable small_stack[..]) in |selection|::CaptureOverlap::Disjoint);
+    check_overlap(|selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[..]), child, entries[39u64].path);
     check_overlap(
-        |sel|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[0u64..0u64]),
+        |selection|::validate_no_nested_capture_entries_with_scratch(pool, @entries[..], 41u64, @mutable small_stack[0u64..0u64]),
         child,
         entries[39u64].path
     );
 
     // Invalid span still fails closed.
-    require_true(|sel|::validate_no_nested_capture_entries_with_scratch("", @entries[..], 1u64, @mutable wide_stack[..]) in |sel|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries_with_scratch("", @entries[..], 1u64, @mutable wide_stack[..]) in |selection|::CaptureOverlap::Invalid);
 
     machine fill_deep_prefixes(
-        rows: @mutable [|sel|::CaptureEntry],
+        rows: @mutable [|selection|::CaptureEntry],
         entry_cursor: u64,
         prefix_count: u64
     )
@@ -329,9 +362,9 @@ public machine test_capture_overlap_unbounded_with_scratch()
         match entry_cursor < prefix_count {
             false -> {},
             true -> {
-                rows[entry_cursor] = |sel|::CaptureEntry {
-                    path: |sel|::PathSpan { start: 0u64, len: entry_cursor + 1u64 },
-                    obligation: |sel|::OBLIGATION_REQUIRED
+                rows[entry_cursor] = |selection|::CaptureEntry {
+                    path: |selection|::PathSpan { start: 0u64, len: entry_cursor + 1u64 },
+                    obligation: |selection|::OBLIGATION_REQUIRED
                 };
                 fill_deep_prefixes(rows, entry_cursor + 1u64, prefix_count)
             }
@@ -364,39 +397,60 @@ public machine test_fail_closed_selection_hardening()
     let utf8_4b_ok: [u8; 6] = [97u8, 47u8, 240u8, 159u8, 152u8, 128u8];
     let utf8_4b_overlong: [u8; 4] = [240u8, 143u8, 191u8, 191u8];
     let utf8_4b_above_max: [u8; 4] = [244u8, 144u8, 128u8, 128u8];
-    require_true(|sel|::source_snapshot_path_is_canonical(@utf8_4b_ok[..], false));
-    require_true(!|sel|::source_snapshot_path_is_canonical(@utf8_4b_overlong[..], false));
-    require_true(!|sel|::source_snapshot_path_is_canonical(@utf8_4b_above_max[..], false));
+    require_true(|selection|::source_snapshot_path_is_canonical(@utf8_4b_ok[..], false));
+    require_true(!|selection|::source_snapshot_path_is_canonical(@utf8_4b_overlong[..], false));
+    require_true(!|selection|::source_snapshot_path_is_canonical(@utf8_4b_above_max[..], false));
 
     // 2. Unsorted, duplicate, or invalid-obligation capture entries fail closed with CaptureOverlap::Invalid.
     let pool: [u8; 15] = "src/main.omgsrc";
-    let p_main: |sel|::PathSpan = |sel|::PathSpan { start: 0u64, len: 12u64 };
-    let p_src: |sel|::PathSpan = |sel|::PathSpan { start: 12u64, len: 3u64 };
-    let unsorted_entries: [|sel|::CaptureEntry; 2] = [
-        |sel|::CaptureEntry { path: p_main, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: p_src, obligation: |sel|::OBLIGATION_REQUIRED }
+    let p_main: |selection|::PathSpan = |selection|::PathSpan { start: 0u64, len: 12u64 };
+    let source_path: |selection|::PathSpan = |selection|::PathSpan { start: 12u64, len: 3u64 };
+    let unsorted_entries: [|selection|::CaptureEntry; 2] = [
+        |selection|::CaptureEntry { path: p_main, obligation: |selection|::OBLIGATION_REQUIRED },
+        |selection|::CaptureEntry {
+            path: source_path,
+            obligation: |selection|::OBLIGATION_REQUIRED
+        }
     ];
-    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @unsorted_entries[..], 2u64) in |sel|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @unsorted_entries[..], 2u64) in |selection|::CaptureOverlap::Invalid);
 
-    let dup_entries: [|sel|::CaptureEntry; 2] = [
-        |sel|::CaptureEntry { path: p_src, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: p_src, obligation: |sel|::OBLIGATION_OPTIONAL }
+    let dup_entries: [|selection|::CaptureEntry; 2] = [
+        |selection|::CaptureEntry {
+            path: source_path,
+            obligation: |selection|::OBLIGATION_REQUIRED
+        },
+        |selection|::CaptureEntry {
+            path: source_path,
+            obligation: |selection|::OBLIGATION_OPTIONAL
+        }
     ];
-    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @dup_entries[..], 2u64) in |sel|::CaptureOverlap::Invalid);
+    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @dup_entries[..], 2u64) in |selection|::CaptureOverlap::Invalid);
 
-    let bad_ob_entries: [|sel|::CaptureEntry; 1] = [|sel|::CaptureEntry { path: p_src, obligation: 2u8 }];
-    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @bad_ob_entries[..], 1u64) in |sel|::CaptureOverlap::Invalid);
+    let bad_ob_entries: [|selection|::CaptureEntry; 1] = [|selection|::CaptureEntry { path: source_path, obligation: 2u8 }];
+    require_true(|selection|::validate_no_nested_capture_entries(@pool[..], @bad_ob_entries[..], 1u64) in |selection|::CaptureOverlap::Invalid);
 
     // 3. register_capture_entry rejects invalid obligation and unsorted existing table without mutating entries.
-    mutable req_buf: [|sel|::CaptureEntry; 3] = [
-        |sel|::CaptureEntry { path: p_main, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: p_src, obligation: |sel|::OBLIGATION_REQUIRED },
-        |sel|::CaptureEntry { path: p_src, obligation: |sel|::OBLIGATION_REQUIRED }
+    mutable request_buffer: [|selection|::CaptureEntry; 3] = [
+        |selection|::CaptureEntry { path: p_main, obligation: |selection|::OBLIGATION_REQUIRED },
+        |selection|::CaptureEntry {
+            path: source_path,
+            obligation: |selection|::OBLIGATION_REQUIRED
+        },
+        |selection|::CaptureEntry {
+            path: source_path,
+            obligation: |selection|::OBLIGATION_REQUIRED
+        }
     ];
-    let bad_ob_ins: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req_buf[..], 0u64, p_src, 2u8);
-    require_true(bad_ob_ins.status == |sel|::REQ_ERR_NONCANONICAL && bad_ob_ins.new_len == 0u64);
-    let unsorted_ins: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req_buf[..], 2u64, p_src, |sel|::OBLIGATION_REQUIRED);
-    require_true(unsorted_ins.status == |sel|::REQ_ERR_NONCANONICAL && unsorted_ins.new_len == 2u64);
+    let bad_ob_ins: |selection|::RequestInsertResult = |selection|::register_capture_entry(@pool[..], @mutable request_buffer[..], 0u64, source_path, 2u8);
+    require_true(bad_ob_ins.status == |selection|::REQ_ERR_NONCANONICAL && bad_ob_ins.new_len == 0u64);
+    let unsorted_ins: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+        @pool[..],
+        @mutable request_buffer[..],
+        2u64,
+        source_path,
+        |selection|::OBLIGATION_REQUIRED
+    );
+    require_true(unsorted_ins.status == |selection|::REQ_ERR_NONCANONICAL && unsorted_ins.new_len == 2u64);
 }
 
 public machine test_wired_source_acquisition_subpackages()
@@ -404,132 +458,135 @@ public machine test_wired_source_acquisition_subpackages()
     crashes? Trap
 {
     // 1. captured-tree-and-snapshot
-    require_true(|ae|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64);
-    require_true(|ae|::acq_validate_single_char_entry_path(97u8, 0u64) != 0u64);
+    require_true(|source_acquisition|::acq_validate_single_char_entry_path(97u8, 1u64) == 0u64);
+    require_true(|source_acquisition|::acq_validate_single_char_entry_path(97u8, 0u64) != 0u64);
 
     // 2. identity
     mutable oid_hex: [u8; 64];
     oid_hex[0u64] = 48u8;
     // All-zero bytes fails hex decode; 40 ASCII '0' bytes passes.
-    require_true(|acq_id|::parse_git_object_id(@oid_hex[..40]) in |acq_id|::GitObjectId::Invalid);
+    require_true(|immutable_resolution|::parse_git_object_id(@oid_hex[..40]) in |immutable_resolution|::GitObjectId::Invalid);
     let all_zero_ascii: [u8; 64] = [
         48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
         48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
         48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8
     ];
-    require_true(|acq_id|::parse_git_object_id(@all_zero_ascii[..40]) in |acq_id|::GitObjectId::Sha1);
-    require_true(|acq_id|::parse_git_object_id(@all_zero_ascii[..39]) in |acq_id|::GitObjectId::Invalid);
+    require_true(|immutable_resolution|::parse_git_object_id(@all_zero_ascii[..40]) in |immutable_resolution|::GitObjectId::Sha1);
+    require_true(|immutable_resolution|::parse_git_object_id(@all_zero_ascii[..39]) in |immutable_resolution|::GitObjectId::Invalid);
 
     // 3. local (transitively reaches local's 5 child subpackages)
-    require_true(|ae|::acq_local_capture_worker_count(3u64, 8u64, false) == 3u64);
-    require_true(|ae|::acq_local_capture_worker_count(1u64, 8u64, false) == 1u64);
+    require_true(|source_acquisition|::acq_local_capture_worker_count(3u64, 8u64, false) == 3u64);
+    require_true(|source_acquisition|::acq_local_capture_worker_count(1u64, 8u64, false) == 1u64);
 
     // 4. snapshot-construction-and-modes
-    require_true(|ae|::acq_verify_snapshot_directory_mode(true, 365u64));
-    require_true(!|ae|::acq_verify_snapshot_directory_mode(true, 493u64));
+    require_true(|source_acquisition|::acq_verify_snapshot_directory_mode(true, 365u64));
+    require_true(!|source_acquisition|::acq_verify_snapshot_directory_mode(true, 493u64));
 
     // 5. git/batch-protocol
-    require_true(|ae|::acq_git_batch_validate_oid_slice(@all_zero_ascii[0u64..40u64]));
-    require_true(!|ae|::acq_git_batch_validate_oid_slice(@all_zero_ascii[0u64..39u64]));
+    require_true(|source_acquisition|::acq_git_batch_validate_oid_slice(@all_zero_ascii[0u64..40u64]));
+    require_true(!|source_acquisition|::acq_git_batch_validate_oid_slice(@all_zero_ascii[0u64..39u64]));
 
     // 6. git/cache-lifecycle-and-custody (ALGO_SHA1=1, ALGO_SHA256=2)
-    require_true(|ae|::acq_git_cache_init_arg_count(2u64) == 7u64);
-    require_true(|ae|::acq_git_cache_init_arg_count(1u64) != 7u64);
+    require_true(|source_acquisition|::acq_git_cache_init_arg_count(2u64) == 7u64);
+    require_true(|source_acquisition|::acq_git_cache_init_arg_count(1u64) != 7u64);
 
     // 7. git/commit-and-tree-auth
-    require_true(|ae|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[0u64..40u64]));
-    require_true(!|ae|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[..]));
+    require_true(|source_acquisition|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[0u64..40u64]));
+    require_true(!|source_acquisition|::acq_git_verify_exact_revision_ok_slice(@all_zero_ascii[0u64..40u64], @all_zero_ascii[..]));
 
     // 8. git/executable-and-budget (GIT_COMMAND_TIMEOUT_MS=120000)
-    require_true(|ae|::acq_git_deadline_timeout_ms(5000u64, 600000u64) == 5000u64);
-    require_true(|ae|::acq_git_deadline_timeout_ms(200000u64, 600000u64) == 120000u64);
+    require_true(|source_acquisition|::acq_git_deadline_timeout_ms(5000u64, 600000u64) == 5000u64);
+    require_true(|source_acquisition|::acq_git_deadline_timeout_ms(200000u64, 600000u64) == 120000u64);
 
     // 9. git/execution-and-exact-revision (PHASE_REPO_INIT=2, PHASE_REPO_INSPECTION=4)
-    require_true(|ae|::acq_git_phase_root_kind(2u64) != |ae|::acq_git_phase_root_kind(4u64));
+    require_true(|source_acquisition|::acq_git_phase_root_kind(2u64) != |source_acquisition|::acq_git_phase_root_kind(4u64));
 
     // 10. git/object-and-cache-identity
-    require_true(|ae|::acq_git_format_decimal_len(0u64) == 1u64);
-    require_true(|ae|::acq_git_format_decimal_len(12345u64) == 5u64);
+    require_true(|source_acquisition|::acq_git_format_decimal_len(0u64) == 1u64);
+    require_true(|source_acquisition|::acq_git_format_decimal_len(12345u64) == 5u64);
 
     // 11. git/objects/objects-auth-and-tree (GIT_MODE_FILE_RO=100644, 0=unsupported)
-    require_true(|ae|::acq_git_tree_mode_supported(100644u64, true));
-    require_true(!|ae|::acq_git_tree_mode_supported(0u64, true));
+    require_true(|source_acquisition|::acq_git_tree_mode_supported(100644u64, true));
+    require_true(!|source_acquisition|::acq_git_tree_mode_supported(0u64, true));
 
     // 12. git/objects/objects-projection-and-rows (KIND_FILE=2)
-    require_true(|ae|::acq_git_entry_carries_blob(2u64));
-    require_true(!|ae|::acq_git_entry_carries_blob(99u64));
+    require_true(|source_acquisition|::acq_git_entry_carries_blob(2u64));
+    require_true(!|source_acquisition|::acq_git_entry_carries_blob(99u64));
 
     // 13. git/objects/tree-objects
-    require_true(|ae|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
-    require_true(!|ae|::acq_git_is_dot_gitmodules_slice(".git"));
+    require_true(|source_acquisition|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
+    require_true(!|source_acquisition|::acq_git_is_dot_gitmodules_slice(".git"));
 
     // 14. git/request-and-command-policy
-    require_true(|ae|::acq_git_revision_valid_slice(@all_zero_ascii[0u64..40u64], 64u64));
-    require_true(!|ae|::acq_git_revision_valid_slice(@all_zero_ascii[0u64..0u64], 64u64));
+    require_true(|source_acquisition|::acq_git_revision_valid_slice(@all_zero_ascii[0u64..40u64], 64u64));
+    require_true(!|source_acquisition|::acq_git_revision_valid_slice(@all_zero_ascii[0u64..0u64], 64u64));
 
     // 15. git/resolution/acquisition (SEL_ORDINARY_FLOATING=0, SEL_EXACT_OFFLINE=2)
-    require_true(|ae|::acq_git_permits_new_acquisition(0u64));
-    require_true(!|ae|::acq_git_permits_new_acquisition(2u64));
+    require_true(|source_acquisition|::acq_git_permits_new_acquisition(0u64));
+    require_true(!|source_acquisition|::acq_git_permits_new_acquisition(2u64));
 
     // 16. git/resolution/issuance-and-pins
-    require_true(|ae|::acq_git_select_rev_parse_target(true, false) != |ae|::acq_git_select_rev_parse_target(false, true));
+    require_true(|source_acquisition|::acq_git_select_rev_parse_target(true, false) != |source_acquisition|::acq_git_select_rev_parse_target(false, true));
 
     // 17. git/resolution/selection-and-exact-objects (SEL_ORDINARY_PINNED=1)
-    require_true(|ae|::acq_git_validate_selection_request_ok(1u64, true));
-    require_true(!|ae|::acq_git_validate_selection_request_ok(1u64, false));
+    require_true(|source_acquisition|::acq_git_validate_selection_request_ok(1u64, true));
+    require_true(!|source_acquisition|::acq_git_validate_selection_request_ok(1u64, false));
 
     // 18. git/snapshot-and-member-materialization
-    require_true(|ae|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 77u64));
-    require_true(!|ae|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 78u64));
+    require_true(|source_acquisition|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 77u64));
+    require_true(!|source_acquisition|::acq_git_snapshot_metadata_matches(3u64, 100u64, 77u64, 3u64, 100u64, 78u64));
 
     // 19. git/workspace-session-and-declarations
-    require_true(|ae|::acq_git_workspace_limits_ok(16u64, 1024u64, 8u64, 512u64));
-    require_true(!|ae|::acq_git_workspace_limits_ok(0u64, 1024u64, 8u64, 512u64));
+    require_true(|source_acquisition|::acq_git_workspace_limits_ok(16u64, 1024u64, 8u64, 512u64));
+    require_true(!|source_acquisition|::acq_git_workspace_limits_ok(0u64, 1024u64, 8u64, 512u64));
 
     // 20. storage/bundled-artifact-store-and-storage
-    require_true(|ae|::acq_storage_saturating_add_u64(10u64, 20u64) == 30u64);
-    require_true(|ae|::acq_storage_saturating_add_u64(18446744073709551615u64, 1u64) == 18446744073709551615u64);
+    require_true(|source_acquisition|::acq_storage_saturating_add_u64(10u64, 20u64) == 30u64);
+    require_true(|source_acquisition|::acq_storage_saturating_add_u64(18446744073709551615u64, 1u64) == 18446744073709551615u64);
 
     // 21. storage/cache-custody-and-snapshot-address
     mutable snap_name_out: [u8; 80];
-    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..8u64], @mutable snap_name_out[..]) > 8u64);
-    require_true(|ae|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..0u64], @mutable snap_name_out[..]) == 0u64);
+    require_true(|source_acquisition|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..8u64], @mutable snap_name_out[..]) > 8u64);
+    require_true(|source_acquisition|::acq_storage_snapshot_publication_name_len(@all_zero_ascii[0u64..0u64], @mutable snap_name_out[..]) == 0u64);
 
     // 22. storage/cache-custody-locks-and-platform
-    require_true(|ae|::acq_storage_same_file_identity(true, 1u64, 99u64, true, 1u64, 99u64));
-    require_true(!|ae|::acq_storage_same_file_identity(false, 1u64, 99u64, true, 1u64, 99u64));
+    require_true(|source_acquisition|::acq_storage_same_file_identity(true, 1u64, 99u64, true, 1u64, 99u64));
+    require_true(!|source_acquisition|::acq_storage_same_file_identity(false, 1u64, 99u64, true, 1u64, 99u64));
 
     // 23. storage/recovery-and-staging
-    require_true(|ae|::acq_storage_validate_canonical_origin(true, false, false));
-    require_true(!|ae|::acq_storage_validate_canonical_origin(false, false, false));
-    require_true(!|ae|::acq_storage_validate_canonical_origin(true, true, false));
+    require_true(|source_acquisition|::acq_storage_validate_canonical_origin(true, false, false));
+    require_true(!|source_acquisition|::acq_storage_validate_canonical_origin(false, false, false));
+    require_true(!|source_acquisition|::acq_storage_validate_canonical_origin(true, true, false));
 
     // 24. storage/snapshot-publication
-    require_true(|ae|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 55u64));
-    require_true(!|ae|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 56u64));
+    require_true(|source_acquisition|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 55u64));
+    require_true(!|source_acquisition|::acq_storage_same_source_identity(4u64, 256u64, 55u64, 4u64, 256u64, 56u64));
 
     // 25. local sibling selection.omg
     let bad_utf8: [u8; 1] = [255u8];
-    require_true(|ae|::acq_is_valid_utf8("src/main.omg"));
-    require_true(!|ae|::acq_is_valid_utf8(@bad_utf8[..]));
-    require_true(|ae|::acq_canonical_metadata_path_is_canonical("src/main.omg", false));
-    require_true(!|ae|::acq_canonical_metadata_path_is_canonical("../escape.omg", false));
+    require_true(|source_acquisition|::acq_is_valid_utf8("src/main.omg"));
+    require_true(!|source_acquisition|::acq_is_valid_utf8(@bad_utf8[..]));
+    require_true(|source_acquisition|::acq_canonical_metadata_path_is_canonical("src/main.omg", false));
+    require_true(!|source_acquisition|::acq_canonical_metadata_path_is_canonical("../escape.omg", false));
 
     // 26. Unbounded slice-backed facade entrypoints across source-acquisition
-    require_true(|ae|::acq_validate_entry_path_slice("packages/subsystems/source-acquisition/captured-tree/main.omg") == 0u64);
-    require_true(|ae|::acq_validate_entry_path_slice("packages/../escape.omg") != 0u64);
-    require_true(|acq_id|::parse_git_object_id("0123456789abcdef0123456789abcdef01234567") in |acq_id|::GitObjectId::Sha1);
-    require_true(|acq_id|::parse_git_object_id("not-an-oid") in |acq_id|::GitObjectId::Invalid);
+    require_true(|source_acquisition|::acq_validate_entry_path_slice("packages/subsystems/source-acquisition/captured-tree/main.omg") == 0u64);
+    require_true(|source_acquisition|::acq_validate_entry_path_slice("packages/../escape.omg") != 0u64);
+    require_true(|immutable_resolution|::parse_git_object_id("0123456789abcdef0123456789abcdef01234567") in |immutable_resolution|::GitObjectId::Sha1);
+    require_true(|immutable_resolution|::parse_git_object_id("not-an-oid") in |immutable_resolution|::GitObjectId::Invalid);
     let snap_outcomes: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|ae|::acq_resolve_snapshot_parent_plan_slice(@snap_outcomes[..]).dir_syscalls == 7u64);
-    require_true(|ae|::acq_git_batch_validate_oid_slice("0123456789abcdef0123456789abcdef01234567"));
-    require_true(!|ae|::acq_git_batch_validate_oid_slice("0123456789abcdef"));
-    require_true(|ae|::acq_git_verify_exact_revision_ok_slice("0123456789abcdef0123456789abcdef01234567", "0123456789abcdef0123456789abcdef01234567"));
-    require_true(|ae|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
-    require_true(!|ae|::acq_git_is_dot_gitmodules_slice(".gitignore"));
-    require_true(|ae|::acq_git_revision_valid_slice("refs/heads/release/unbounded-slice-verification-branch-2026-long-name", 128u64));
+    require_true(|source_acquisition|::acq_resolve_snapshot_parent_plan_slice(@snap_outcomes[..]).dir_syscalls == 7u64);
+    require_true(|source_acquisition|::acq_git_batch_validate_oid_slice("0123456789abcdef0123456789abcdef01234567"));
+    require_true(!|source_acquisition|::acq_git_batch_validate_oid_slice("0123456789abcdef"));
+    require_true(|source_acquisition|::acq_git_verify_exact_revision_ok_slice(
+        "0123456789abcdef0123456789abcdef01234567",
+        "0123456789abcdef0123456789abcdef01234567"
+    ));
+    require_true(|source_acquisition|::acq_git_is_dot_gitmodules_slice(".gitmodules"));
+    require_true(!|source_acquisition|::acq_git_is_dot_gitmodules_slice(".gitignore"));
+    require_true(|source_acquisition|::acq_git_revision_valid_slice("refs/heads/release/unbounded-slice-verification-branch-2026-long-name", 128u64));
     mutable pub_name_buf: [u8; 96];
-    require_true(|ae|::acq_storage_snapshot_publication_name_into(
+    require_true(|source_acquisition|::acq_storage_snapshot_publication_name_into(
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-v2-tree",
         @mutable pub_name_buf[..]
     ) == 82u64);

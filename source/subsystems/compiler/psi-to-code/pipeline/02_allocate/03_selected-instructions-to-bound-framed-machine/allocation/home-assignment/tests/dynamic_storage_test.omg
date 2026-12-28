@@ -1,18 +1,18 @@
 use tests/solver_inputs.omg as inputs;
 use solver/exact_home_solver.omg as solver;
 use production.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait SolverStorageTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
+public data StorageTest = machine() reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     Test();
@@ -33,7 +33,7 @@ machine check(
 
 public machine test_multiword_candidates_and_repeated_edges()
     satisfies SolverStorageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable problem: |solver|::SolverProblem = |inputs|::problem_with_storage(66u64, 65u64, 129u64, 129u64, 129u64);

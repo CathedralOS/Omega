@@ -150,19 +150,19 @@ terminates? {
 
 #[test]
 fn windows_native_console_process_preserves_runtime_env_and_honors_override() {
-    let dir = project::stage(
+    let directory = project::stage(
         "windows-native-console-process",
         &[("build.omg", CP_BUILD), ("main.omg", CP_MAIN)],
     );
-    let dir = dir.path();
-    let built = project::omega(dir, &["build", "--build-dir", "out", "build.omg"]);
+    let directory = directory.path();
+    let built = project::omega(directory, &["build", "--build-dir", "out", "build.omg"]);
     assert!(
         built.status.success(),
         "{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let ran = Command::new(dir.join("out/windows_cp_test.exe"))
-        .current_dir(dir)
+    let ran = Command::new(directory.join("out/windows_cp_test.exe"))
+        .current_dir(directory)
         .output()
         .unwrap();
     assert!(
@@ -173,11 +173,11 @@ fn windows_native_console_process_preserves_runtime_env_and_honors_override() {
     );
     let stdout = String::from_utf8_lossy(&ran.stdout);
     let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
-    let host_temp = std::env::var("TEMP").expect("host TEMP must be set on Windows");
+    let host_temporary_path = std::env::var("TEMP").expect("host TEMP must be set on Windows");
     assert_eq!(lines.len(), 2, "expected two output lines, got: {lines:?}");
     assert_eq!(
         lines[0],
-        format!("omega-42|{host_temp}"),
+        format!("omega-42|{host_temporary_path}"),
         "custom env must deliver caller variable while preserving inherited TEMP"
     );
     assert_eq!(
@@ -191,7 +191,7 @@ fn windows_native_console_process_preserves_runtime_env_and_honors_override() {
         "windows_x86_64"
     };
     let cross = project::omega(
-        dir,
+        directory,
         &[
             "build",
             "--target",

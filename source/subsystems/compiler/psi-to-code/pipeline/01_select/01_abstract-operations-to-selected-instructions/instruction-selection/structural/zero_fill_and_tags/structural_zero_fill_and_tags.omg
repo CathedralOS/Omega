@@ -81,20 +81,20 @@ machine emit_zero_chunks_loop(
     byte_size: u64,
     max_width: u64,
     offset: u64,
-    out_chunks: @mutable [ZeroChunk],
-    out_len: u64,
+    output_chunks: @mutable [ZeroChunk],
+    output_length: u64,
     needs_256: bool8,
     needs_128: bool8,
     needs_gpr: bool8
 ) -> ChunkScanState
     requires offset <= byte_size
     requires byte_size <= INLINE_HOME_MAX_BYTES
-    requires out_len <= out_chunks.length
+    requires output_length <= output_chunks.length
     terminates by byte_size - offset
 {
     let outcome: ChunkScanState = match offset >= byte_size {
         true -> ChunkScanState {
-                chunk_count: out_len,
+                chunk_count: output_length,
                 needs_vec256: needs_256,
                 needs_vec128: needs_128,
                 needs_gpr: needs_gpr,
@@ -122,7 +122,7 @@ machine emit_zero_chunks_loop(
                             }
                     }
             };
-            match out_len < out_chunks.length {
+            match output_length < output_chunks.length {
                 false -> ChunkScanState {
                         chunk_count: 0u64,
                         needs_vec256: false,
@@ -131,13 +131,13 @@ machine emit_zero_chunks_loop(
                         overflowed: true
                     },
                 true -> {
-                    out_chunks[out_len] = ZeroChunk { offset: offset, width: word };
+                    output_chunks[output_length] = ZeroChunk { offset: offset, width: word };
                     emit_zero_chunks_loop(
                         byte_size,
                         max_width,
                         offset + word,
-                        out_chunks,
-                        out_len + 1u64,
+                        output_chunks,
+                        output_length + 1u64,
                         needs_256 || word == 32u64,
                         needs_128 || word == 16u64,
                         needs_gpr || word < 16u64
@@ -172,32 +172,32 @@ public machine plan_whole_home_zero_fill(
         false ->
             match max_width >= 16u64 && byte_size <= INLINE_HOME_MAX_BYTES {
                 true -> {
-                    let st: ChunkScanState = emit_zero_chunks_loop(byte_size, max_width, 0u64, out_chunks, 0u64, false, false, false);
-                    match st.overflowed {
+                    let chunk_scan_state: ChunkScanState = emit_zero_chunks_loop(byte_size, max_width, 0u64, out_chunks, 0u64, false, false, false);
+                    match chunk_scan_state.overflowed {
                         true -> bulk_plan,
                         false ->
                             ZeroFillPlan {
                                 mode: ZERO_MODE_INLINE,
-                                chunk_count: st.chunk_count,
-                                needs_vec256: st.needs_vec256,
-                                needs_vec128: st.needs_vec128,
-                                needs_gpr: st.needs_gpr
+                                chunk_count: chunk_scan_state.chunk_count,
+                                needs_vec256: chunk_scan_state.needs_vec256,
+                                needs_vec128: chunk_scan_state.needs_vec128,
+                                needs_gpr: chunk_scan_state.needs_gpr
                             }
                     }
                 },
                 false ->
                     match byte_size <= INLINE_SCALAR_MAX_BYTES {
                         true -> {
-                            let st: ChunkScanState = emit_zero_chunks_loop(byte_size, 8u64, 0u64, out_chunks, 0u64, false, false, false);
-                            match st.overflowed {
+                            let chunk_scan_state: ChunkScanState = emit_zero_chunks_loop(byte_size, 8u64, 0u64, out_chunks, 0u64, false, false, false);
+                            match chunk_scan_state.overflowed {
                                 true -> bulk_plan,
                                 false ->
                                     ZeroFillPlan {
                                         mode: ZERO_MODE_INLINE,
-                                        chunk_count: st.chunk_count,
-                                        needs_vec256: st.needs_vec256,
-                                        needs_vec128: st.needs_vec128,
-                                        needs_gpr: st.needs_gpr
+                                        chunk_count: chunk_scan_state.chunk_count,
+                                        needs_vec256: chunk_scan_state.needs_vec256,
+                                        needs_vec128: chunk_scan_state.needs_vec128,
+                                        needs_gpr: chunk_scan_state.needs_gpr
                                     }
                             }
                         },
@@ -211,16 +211,16 @@ public machine plan_whole_home_zero_fill(
 machine plan_tag_chunks_loop(
     width: u64,
     start: u64,
-    out_chunks: @mutable [ZeroChunk],
-    out_len: u64
+    output_chunks: @mutable [ZeroChunk],
+    output_length: u64
 ) -> u64
     requires width <= 8u64
     requires start <= width
-    requires out_len <= out_chunks.length
+    requires output_length <= output_chunks.length
     terminates by width - start
 {
     let outcome: u64 = match start >= width {
-        true -> out_len,
+        true -> output_length,
         false -> {
             let remaining: u64 = width - start;
             let count: u64 = match remaining >= 8u64 {
@@ -235,11 +235,11 @@ machine plan_tag_chunks_loop(
                             }
                     }
             };
-            match out_len < out_chunks.length {
+            match output_length < output_chunks.length {
                 false -> 0u64,
                 true -> {
-                    out_chunks[out_len] = ZeroChunk { offset: start, width: count };
-                    plan_tag_chunks_loop(width, start + count, out_chunks, out_len + 1u64)
+                    output_chunks[output_length] = ZeroChunk { offset: start, width: count };
+                    plan_tag_chunks_loop(width, start + count, output_chunks, output_length + 1u64)
                 }
             }
         }
@@ -457,11 +457,11 @@ public machine coalesce_adjacent_covered_ranges(
 
     machine merge_loop(
         ranges: @[ByteRange],
-        merged_out: @mutable [ByteRange],
+        merged_output: @mutable [ByteRange],
         range_index: u64,
         merged_count: u64
     ) -> u64
-        requires merged_out.length >= ranges.length
+        requires merged_output.length >= ranges.length
         requires range_index <= ranges.length
         requires merged_count <= range_index
         terminates by ranges.length - range_index
@@ -476,24 +476,24 @@ public machine coalesce_adjacent_covered_ranges(
                         match merged_count > 0u64 {
                             true -> {
                                 let last_index: u64 = merged_count - 1u64;
-                                let previous: ByteRange = merged_out[last_index];
+                                let previous: ByteRange = merged_output[last_index];
                                 match previous.end_offset == current.start_offset {
                                     true -> {
-                                        merged_out[last_index] = ByteRange {
+                                        merged_output[last_index] = ByteRange {
                                             start_offset: previous.start_offset,
                                             end_offset: current.end_offset
                                         };
-                                        merge_loop(ranges, merged_out, range_index + 1u64, merged_count)
+                                        merge_loop(ranges, merged_output, range_index + 1u64, merged_count)
                                     },
                                     false -> {
-                                        merged_out[merged_count] = current;
-                                        merge_loop(ranges, merged_out, range_index + 1u64, merged_count + 1u64)
+                                        merged_output[merged_count] = current;
+                                        merge_loop(ranges, merged_output, range_index + 1u64, merged_count + 1u64)
                                     }
                                 }
                             },
                             false -> {
-                                merged_out[merged_count] = current;
-                                merge_loop(ranges, merged_out, range_index + 1u64, merged_count + 1u64)
+                                merged_output[merged_count] = current;
+                                merge_loop(ranges, merged_output, range_index + 1u64, merged_count + 1u64)
                             }
                         }
                     }

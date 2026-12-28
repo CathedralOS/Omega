@@ -7,7 +7,7 @@ use driver/source_batch/stages/type_source_batch.omg as typing;
 use driver/source_batch/stages/prepare_source_batch.omg as prep;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use driver/source_batch/entry/closed_contracts.omg;
 use driver/source_batch/support/adapter_requests.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -15,7 +15,7 @@ use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/types/types.omg as references;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as preparation;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as checking;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
@@ -33,11 +33,11 @@ machine name(
     source: @[u8],
     binding: @|resolution|::ResolvedPage,
     table: @|symbols|::ResolvedSyntaxSideTable,
-    spelling: |ids|::Identifier
+    spelling: |identifiers|::Identifier
 ) -> u32 {
     let span: |syntax|::SyntaxSpan = spelling.source_span.span;
     transition {
-        spelling.kind != |ids|::IDENT_KIND_SOURCE_BACKED || spelling.source_gen != binding.generation || spelling.source_span.source_id != binding.source_id ->
+        spelling.kind != |identifiers|::IDENT_KIND_SOURCE_BACKED || spelling.source_gen != binding.generation || spelling.source_span.source_id != binding.source_id ->
             0,
         span.start >= span.end || span.end > source.length -> 0,
         _ -> |symbols|::lookup_name_id(@table.names, @source[(span.start as u64)..(span.end as u64)])
@@ -72,7 +72,7 @@ machine direct_clauses(
                 |machines|::ClauseKind::Suspends -> true,
                 |machines|::ClauseKind::Blocks -> true,
                 |machines|::ClauseKind::Crashes { cause, modality } ->
-                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |ir|::CRASH_TRAP || cause == |ir|::CRASH_ABORT),
+                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |lowered_program|::CRASH_TRAP || cause == |lowered_program|::CRASH_ABORT),
                 _ -> false
             };
             match allowed {
@@ -98,9 +98,10 @@ machine permitted(
     arity: u32,
     binders: u32
 ) -> bool8 {
-    let at: u64 = (symbol as u64) -| 1;
+    let entry_slot: u64 = (symbol as u64) -| 1;
     let outcome: bool8 = match {
-        symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || |types|::boundary_owner_get(typed, at) != 0 -> false,
+        symbol == 0 || entry_slot >= typed.sym_types.length || entry_slot >= typed.boundary_owner.length || |types|::boundary_owner_get(typed, entry_slot) != 0 ->
+            false,
         body.boundary || body.parameters.count != arity || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
         body.generics.type_parameters.count != binders || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
         body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
@@ -108,7 +109,7 @@ machine permitted(
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound -> false,
         body.suspend_modality > |semantics|::MODALITY_MAY || body.block_modality > |semantics|::MODALITY_MAY -> false,
         _ -> {
-            let signature: u32 = |types|::sym_types_get(typed, at);
+            let signature: u32 = |types|::sym_types_get(typed, entry_slot);
             |types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE && |types|::type_data_b(@typed.pool, signature) == arity && |types|::type_data_c(
                 @typed.pool,
                 signature
@@ -129,7 +130,7 @@ machine trait_name(
         |references|::TypeReferenceNode::Named { name as target } -> {
             let part: u64 = target.path.start.arena_index as u64;
             match {
-                target.qualifier.kind != |ids|::IDENT_KIND_MISSING || target.path.count != 1 || target.path.start.generation != binding.generation -> 0,
+                target.qualifier.kind != |identifiers|::IDENT_KIND_MISSING || target.path.count != 1 || target.path.start.generation != binding.generation -> 0,
                 part == 0 || part > roots.tables.type_references.used || part > roots.tables.type_references.names.length -> 0,
                 _ -> name(source, binding, table, |references|::tref_names_get(@roots.tables.type_references, part - 1))
             }
@@ -194,7 +195,7 @@ machine requirement(
             let edge: |machines|::SatisfiesClause = |machines|::clause_realizations_get(@roots.clauses, clause - 1);
             let reference: u64 = edge.trait_reference.arena_index as u64;
             match {
-                edge.alias.kind != |ids|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> missing,
+                edge.alias.kind != |identifiers|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> missing,
                 reference == 0 || reference > roots.tables.type_references.count || reference > roots.tables.type_references.nodes.length || reference > binding.type_syms.length ->
                     missing,
                 // Only the primary file has its syntax bindings loaded in the
@@ -205,24 +206,24 @@ machine requirement(
                     let owner: u32 = |resolution|::symbol_at(table, binding.type_syms, reference - 1);
                     let slot: u64 = (owner as u64) -| 1;
                     let key: u32 = name(source, binding, table, edge.requirement);
-                    let id: u32 = |symbols|::find_child_by_name_and_kind(table, owner, key, |symbols|::KIND_STATE);
-                    let at: u64 = (id as u64) -| 1;
+                    let symbol_id: u32 = |symbols|::find_child_by_name_and_kind(table, owner, key, |symbols|::KIND_STATE);
+                    let entry_slot: u64 = (symbol_id as u64) -| 1;
                     match {
                         key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> missing,
                         |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT || |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::symbol_is_boundary_trait_get(table, slot) ->
                             missing,
                         trait_name(source, roots, binding, table, |references|::tref_nodes_get(@roots.tables.type_references, reference - 1)) != |symbols|::symbol_name_get(table, slot) ->
                             missing,
-                        |symbols|::type_parameters_get(table, slot).count != 0 || |symbols|::generic_binders_get(table, slot).lifetimes != 0 || id == 0 || id > table.symbol_count || at >= |symbols|::MAX_SYMBOLS ->
+                        |symbols|::type_parameters_get(table, slot).count != 0 || |symbols|::generic_binders_get(table, slot).lifetimes != 0 || symbol_id == 0 || symbol_id > table.symbol_count || entry_slot >= |symbols|::MAX_SYMBOLS ->
                             missing,
                         _ -> {
-                            let index: u64 = |symbols|::symbol_decl_index_get(table, at) as u64;
+                            let index: u64 = |symbols|::symbol_decl_index_get(table, entry_slot) as u64;
                             match {
                                 index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> missing,
                                 !|machines|::mach_items_get(@roots.signatures, index).bodyless -> missing,
                                 _ ->
                                     Requirement {
-                                        symbol: id,
+                                        symbol: symbol_id,
                                         permitted: permitted_requirement(
                                             roots,
                                             binding.generation,
@@ -232,7 +233,7 @@ machine requirement(
                                             fact_values,
                                             expr_types,
                                             expr_const,
-                                            id
+                                            symbol_id
                                         )
                                     }
                             }
@@ -274,7 +275,7 @@ public machine application_sibling(
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     declaration: |machines|::Machine,
     index: u32,
     entry_name: u32
@@ -288,10 +289,11 @@ public machine application_sibling(
         |symbols|::symbol_name_get(table, (symbol - 1) as u64) == entry_name -> false,
         _ -> {
             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
-            let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
+            let machine_id: u64 = |lowered_program|::find_machine_by_spec(program, spec) as u64;
             match {
-                spec == 0 || id == 0 || id > program.machine_count as u64 || id > program.machines.length || id > program.machine_meta.length -> false,
-                |ir|::machines_at(program, id - 1).sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, |ir|::machine_requirement_at(program, id - 1)) ->
+                spec == 0 || machine_id == 0 || machine_id > program.machine_count as u64 || machine_id > program.machines.length || machine_id > program.machine_meta.length ->
+                    false,
+                |lowered_program|::machines_at(program, machine_id - 1).sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, |lowered_program|::machine_requirement_at(program, machine_id - 1)) ->
                     false,
                 declaration.parameters.count != 0 -> true,
                 _ ->
@@ -320,7 +322,7 @@ public machine discover(
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     verdict: @|checking|::CheckedProgramVerdict,
     output: @mutable [Entry]
 ) -> bool8 {
@@ -349,11 +351,11 @@ machine checked_page(
     table: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     prepared: @|preparation|::PreparedSyntaxSideTable,
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     verdict: @|checking|::CheckedProgramVerdict
 ) -> bool8 {
     let outcome: bool8 = match {
-        !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
+        !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|lowered_program|::is_ok(program) || !|checking|::is_admitted(verdict) ->
             false,
         verdict.checked_machine_count != program.machine_count || !table.has_file_selection || |symbols|::module_in_build_scope_get(table, 0) -> false,
         binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation -> false,
@@ -372,7 +374,7 @@ machine discover_page(
     fact_values: @[|syntax|::PageHandle],
     expr_types: @[u32],
     expr_const: @[|preparation|::ConstValue],
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     verdict: @|checking|::CheckedProgramVerdict,
     output: @mutable [Entry]
 ) -> bool8 {
@@ -394,7 +396,7 @@ machine walk(
     fact_values: @[|syntax|::PageHandle],
     expr_types: @[u32],
     expr_const: @[|preparation|::ConstValue],
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     output: @mutable [Entry],
     index: u64
 ) -> bool8
@@ -424,13 +426,13 @@ machine walk(
                         _ -> {
                             let target: Requirement = requirement(source, roots, binding, table, typed, fact_values, expr_types, expr_const, declaration);
                             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
-                            let machine_id: u32 = |ir|::find_machine_by_spec(program, spec);
+                            let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, spec);
                             let body: u64 = machine_id as u64;
                             match {
                                 target.symbol == 0 || spec == 0 || machine_id == 0 || machine_id > program.machine_count || body > program.machines.length ->
                                     false,
-                                body > program.machine_meta.length || |ir|::machine_requirement_at(program, body - 1) != target.symbol -> false,
-                                |ir|::machines_at(program, body - 1).sym_id != symbol -> false,
+                                body > program.machine_meta.length || |lowered_program|::machine_requirement_at(program, body - 1) != target.symbol -> false,
+                                |lowered_program|::machines_at(program, body - 1).sym_id != symbol -> false,
                                 _ -> {
                                     let runnable: bool8 = target.permitted && permitted(
                                         roots,
@@ -443,9 +445,9 @@ machine walk(
                                         symbol,
                                         0,
                                         0
-                                    ) && |ir|::machines_at(program, body - 1).param_count == 0 && |ir|::machines_at(program, body - 1).return_type == |types|::TYPE_UNIT
-                                        && body <= program.machine_meta.length && !|ir|::residual_requires_at(program, body - 1) && body <= program.machine_meta.length
-                                        && !|ir|::residual_ensures_at(program, body - 1);
+                                    ) && |lowered_program|::machines_at(program, body - 1).param_count == 0 && |lowered_program|::machines_at(program, body - 1).return_type == |types|::TYPE_UNIT
+                                        && body <= program.machine_meta.length && !|lowered_program|::residual_requires_at(program, body - 1)
+                                        && body <= program.machine_meta.length && !|lowered_program|::residual_ensures_at(program, body - 1);
                                     output[index] = Entry {
                                         root: index,
                                         requirement: target.symbol,
@@ -554,16 +556,16 @@ machine registered_body(
 }
 
 machine lowered_id(
-    program: @|ir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     spec: u32,
     symbol: u32
 ) -> u32 {
-    let id: u32 = |ir|::find_machine_by_spec(program, spec);
-    let slot: u64 = (id as u64) -| 1;
+    let machine_id: u32 = |lowered_program|::find_machine_by_spec(program, spec);
+    let slot: u64 = (machine_id as u64) -| 1;
     let outcome: u32 = match {
-        spec == 0 || id == 0 || id > program.machine_count || slot >= program.machines.length -> 0,
-        |ir|::machines_at(program, slot).sym_id != symbol || |ir|::machines_at(program, slot).spec_id != spec -> 0,
-        _ -> id
+        spec == 0 || machine_id == 0 || machine_id > program.machine_count || slot >= program.machines.length -> 0,
+        |lowered_program|::machines_at(program, slot).sym_id != symbol || |lowered_program|::machines_at(program, slot).spec_id != spec -> 0,
+        _ -> machine_id
     };
     outcome
 }
@@ -610,13 +612,13 @@ machine page_adapter_id(
     required_symbol: u32,
     adapter_symbol: u32
 ) -> u32 {
-    let program: @|ir|::LoweredProgram = @product.lowered;
+    let program: @|lowered_program|::LoweredProgram = @product.lowered;
     let slot: u64 = (machine_id as u64) -| 1;
     let outcome: u32 = match {
         machine_id == 0 || machine_symbol == adapter_symbol || required_symbol == 0 -> 0,
         !checked_page(source, roots, binding, @product.resolved, @product.typed, @product.prepared, program, @product.verdict) -> 0,
         roots.count > roots.items.length || roots.count > binding.root_syms.length -> 0,
-        slot >= program.machine_meta.length || |ir|::machine_requirement_at(program, slot) != required_symbol -> 0,
+        slot >= program.machine_meta.length || |lowered_program|::machine_requirement_at(program, slot) != required_symbol -> 0,
         lowered_id(program, |preparation|::find_monomorphic_spec(@product.prepared.specs, machine_symbol), machine_symbol) != machine_id -> 0,
         !registered_body(source, roots, binding, product, facts, expr_types, values, machine_symbol, required_symbol) -> 0,
         !registered_body(source, roots, binding, product, facts, expr_types, values, adapter_symbol, 0) -> 0,
@@ -754,7 +756,7 @@ public machine checked_product_published_symbol(
     product: @CheckedProduct,
     machine_id: u64
 ) -> u32 {
-    let machines: @[|ir|::LoweredMachine] = |ir|::machines_slice(@product.lowered);
+    let machines: @[|lowered_program|::LoweredMachine] = |lowered_program|::machines_slice(@product.lowered);
     transition machine_id > 0 && machine_id <= machines.length {
         true -> machines[machine_id - 1].sym_id,
         false -> 0
@@ -765,7 +767,7 @@ public machine checked_product_remove_requirement(
     product: @mutable CheckedProduct,
     machine_id: u64
 ) -> bool8 {
-    let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
+    let rows: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(@mutable product.lowered);
     let outcome: bool8 = match machine_id > 0 && machine_id <= rows.length {
         false -> false,
         true -> {
@@ -781,7 +783,7 @@ public machine checked_product_leave_precondition(
     product: @mutable CheckedProduct,
     machine_id: u64
 ) -> bool8 {
-    let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
+    let rows: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(@mutable product.lowered);
     let outcome: bool8 = match machine_id > 0 && machine_id <= rows.length {
         false -> false,
         true -> {
@@ -796,7 +798,7 @@ public machine checked_product_leave_postcondition(
     product: @mutable CheckedProduct,
     machine_id: u64
 ) -> bool8 {
-    let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
+    let rows: @mutable [|lowered_program|::MachineContractRow] = |lowered_program|::machine_meta_mut_slice(@mutable product.lowered);
     let outcome: bool8 = match machine_id > 0 && machine_id <= rows.length {
         false -> false,
         true -> {

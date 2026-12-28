@@ -7,12 +7,12 @@ use {checked_program}/checked_program_verdict.omg as checks;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as publisher;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait ConstantStorageTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -23,8 +23,9 @@ machine parameter(
     name: @[u8],
     index: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let id: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_GENERIC_PARAM, owner, name);
     |fixtures|::require_ok(id > 0);
     |fixtures|::require_ok((id as u64) <= typed.sym_types.length);
@@ -37,16 +38,17 @@ machine parameter(
 machine application(
     pool: @mutable |types|::TypePool,
     owner: u32,
-    a: u32,
-    b: u32,
-    c: u32
+    object_length_parameter: u32,
+    symbol_length_parameter: u32,
+    version_length_parameter: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let first: u32 = pool.args_count;
-    |fixtures|::require_ok(|types|::append_type_arg(pool, a));
-    |fixtures|::require_ok(|types|::append_type_arg(pool, b));
-    |fixtures|::require_ok(|types|::append_type_arg(pool, c));
+    |fixtures|::require_ok(|types|::append_type_arg(pool, object_length_parameter));
+    |fixtures|::require_ok(|types|::append_type_arg(pool, symbol_length_parameter));
+    |fixtures|::require_ok(|types|::append_type_arg(pool, version_length_parameter));
     |types|::intern_type(pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, 3)
 }
 
@@ -58,8 +60,9 @@ machine locator(
     index: u32,
     start: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name);
     let slot: u64 = (owner as u64) -| 1;
     |fixtures|::require_ok(owner > 0);
@@ -88,8 +91,9 @@ machine payload(
     name: @[u8],
     label: @[u8]
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let variant: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_VARIANT, owner, name);
     let field: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_FIELD, variant, label);
@@ -109,8 +113,9 @@ machine payload(
 
 public machine test_zero_requires_the_exact_constant_application()
     satisfies ConstantStorageTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
     mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
@@ -161,24 +166,25 @@ public machine test_zero_requires_the_exact_constant_application()
 
 public machine test_locator_widths_authenticate_nested_application_and_array()
     satisfies ConstantStorageTests::run
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+{
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = |handoff|::make_resolved();
     mutable typed: |types|::TypedSyntaxSideTable = |handoff|::make_typed();
     mutable program: |ir|::LoweredProgram = |handoff|::make_program();
     |fixtures|::build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
     let outer: u32 = locator(@mutable resolved, @mutable typed, @mutable program, "ForeignBinding", 0, 4);
-    let a: u32 = parameter(@mutable resolved, @mutable typed, outer, "ObjectLength", 3);
-    let b: u32 = parameter(@mutable resolved, @mutable typed, outer, "SymbolLength", 4);
-    let c: u32 = parameter(@mutable resolved, @mutable typed, outer, "VersionLength", 5);
+    let object_length_parameter: u32 = parameter(@mutable resolved, @mutable typed, outer, "ObjectLength", 3);
+    let symbol_length_parameter: u32 = parameter(@mutable resolved, @mutable typed, outer, "SymbolLength", 4);
+    let version_length_parameter: u32 = parameter(@mutable resolved, @mutable typed, outer, "VersionLength", 5);
     let inner: u32 = locator(@mutable resolved, @mutable typed, @mutable program, "DllImport", 1, 1);
     let width: u32 = parameter(@mutable resolved, @mutable typed, inner, "ObjectLength", 0);
     _ = parameter(@mutable resolved, @mutable typed, inner, "SymbolLength", 1);
     _ = parameter(@mutable resolved, @mutable typed, inner, "VersionLength", 2);
-    let first: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, a, 0, 0);
-    let second: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, b, 0, 0);
-    let third: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, c, 0, 0);
+    let first: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, object_length_parameter, 0, 0);
+    let second: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, symbol_length_parameter, 0, 0);
+    let third: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, version_length_parameter, 0, 0);
     let formal: u32 = application(@mutable typed.pool, inner, first, second, third);
     let nine: u32 = |types|::intern_u64_argument(@mutable typed.pool, 9);
     let eight: u32 = |types|::intern_u64_argument(@mutable typed.pool, 8);
@@ -215,13 +221,13 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
     // The names alone confer no installed identity. Even a valid binding
     // vocabulary entry for the wrong declaration must be rejected.
     let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
-    let x: u64 = (outer as u64) -| 1;
-    let y: u64 = (inner as u64) -| 1;
+    let foreign_binding_index: u64 = (outer as u64) -| 1;
+    let dll_import_index: u64 = (inner as u64) -| 1;
     |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL);
-    |fixtures|::require_ok(x < resolved.core_vocabulary.length);
-    |fixtures|::require_ok(y < resolved.core_vocabulary.length);
-    |symbols|::build_prelude_data_set(@mutable resolved, x, false);
-    |symbols|::build_prelude_data_set(@mutable resolved, y, false);
+    |fixtures|::require_ok(foreign_binding_index < resolved.core_vocabulary.length);
+    |fixtures|::require_ok(dll_import_index < resolved.core_vocabulary.length);
+    |symbols|::build_prelude_data_set(@mutable resolved, foreign_binding_index, false);
+    |symbols|::build_prelude_data_set(@mutable resolved, dll_import_index, false);
     |symbols|::set_symbol_parent(@mutable resolved, outer, scope);
     |symbols|::set_symbol_parent(@mutable resolved, inner, scope);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
@@ -230,15 +236,15 @@ public machine test_locator_widths_authenticate_nested_application_and_array()
         found: true,
         vocab: |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_FOREIGN)
     };
-    |symbols|::core_vocabulary_set(@mutable resolved, x, foreign_vocab);
-    |symbols|::core_vocabulary_set(@mutable resolved, y, foreign_vocab);
+    |symbols|::core_vocabulary_set(@mutable resolved, foreign_binding_index, foreign_vocab);
+    |symbols|::core_vocabulary_set(@mutable resolved, dll_import_index, foreign_vocab);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     let dll_vocab: |vocabulary|::CoreVocabularyResult = |vocabulary|::CoreVocabularyResult {
         found: true,
         vocab: |vocabulary|::core_vocabulary_new(|vocabulary|::CV_EXTERNAL_BINDING, |vocabulary|::EXT_BIND_DLL_IMPORT)
     };
-    |symbols|::core_vocabulary_set(@mutable resolved, y, dll_vocab);
+    |symbols|::core_vocabulary_set(@mutable resolved, dll_import_index, dll_vocab);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(|publisher|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     let imported: |publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[3];

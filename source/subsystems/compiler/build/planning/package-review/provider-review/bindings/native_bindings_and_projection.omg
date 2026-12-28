@@ -1086,11 +1086,11 @@ public const OUTPUT_MODE_EXECUTE: u8 = 1u8;
 // so Stage 06 verifies `ensures` obligations across unselected tags too.
 public machine needs_symbolic_const_tag_verification(
     is_generic_conformance: bool8,
-    has_integer_const_type_params: bool8,
+    has_integer_const_type_parameters: bool8,
     specialized_at_concrete_value: bool8,
     has_ensures_obligations: bool8
 ) -> bool8 {
-    is_generic_conformance && has_integer_const_type_params && specialized_at_concrete_value && has_ensures_obligations
+    is_generic_conformance && has_integer_const_type_parameters && specialized_at_concrete_value && has_ensures_obligations
 }
 
 machine constrained_operand_domains_match_loop(

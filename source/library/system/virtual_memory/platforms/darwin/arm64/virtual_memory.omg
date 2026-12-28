@@ -1,6 +1,6 @@
 use virtual_memory/platforms/darwin/arm64/virtual_memory_io.omg as darwin_arm64_vm_io;
 use virtual_memory/pages.omg;
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/region.omg;
 
@@ -8,37 +8,37 @@ use {omega}/language/core/memory/region.omg;
 // PROT_READ | PROT_WRITE = 3; MAP_ANON | MAP_PRIVATE = 0x1000 | 0x0002 = 4098; fd = -1.
 // `MAP_FAILED` = (void*)-1 = 18446744073709551615u64.
 
-public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
+public DarwinVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
-    ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
+    ) -> |virtual_memory|::VirtualMemoryResult
+        reaches |virtual_memory|::OsPageMemory
     {
-        let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+        let aligned: u64 = |virtual_memory|::page_round_up_4k(byte_count);
         transition aligned == 0u64 {
-            true -> |vm|::VirtualMemoryResult::Failed { code: -22i32 },
+            true -> |virtual_memory|::VirtualMemoryResult::Failed { code: -22i32 },
             false -> do_map(aligned)
         }
 
         machine do_map(
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires aligned >= 4096u64
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
         {
             let raw: u64 = |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::mmap(0u64, aligned, 3i32, 4098i32, -1i32, 0i64);
             transition raw != 0u64 && raw != 18446744073709551615u64 {
                 true -> check_extent(raw, aligned),
-                false -> |vm|::VirtualMemoryResult::Failed { code: -12i32 }
+                false -> |virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }
             }
         }
 
         machine check_extent(
             base: u64,
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires base != 0u64, aligned >= 4096u64
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
         {
             transition base <= 18446744073709551615u64 - aligned {
                 true -> wrap_ok(base, aligned),
@@ -49,34 +49,34 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
         machine wrap_ok(
             base: u64,
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires base != 0u64, base <= 18446744073709551615u64 - aligned
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
         {
-            |vm|::grant_zeroed_mapping(base as address, aligned)
+            |virtual_memory|::grant_zeroed_mapping(base as address, aligned)
         }
 
         machine unmap_fail(
             base: u64,
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
-            reaches |vm|::OsPageMemory
+        ) -> |virtual_memory|::VirtualMemoryResult
+            reaches |virtual_memory|::OsPageMemory
         {
-            let _rc: i32 = |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::munmap(base, aligned);
-            |vm|::VirtualMemoryResult::Failed { code: -12i32 }
+            let _return_code: i32 = |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::munmap(base, aligned);
+            |virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }
         }
     }
 
     machine deallocate(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
-        let raw: |vm|::RawMapping = |vm|::discard_mapping(move storage);
-        let base_addr: u64 = raw.base as u64;
+        let raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(move storage);
+        let base_address: u64 = raw.base as u64;
         let length: u64 = raw.length;
-        transition base_addr != 0u64 && length > 0u64 {
-            true -> do_unmap(base_addr, length),
+        transition base_address != 0u64 && length > 0u64 {
+            true -> do_unmap(base_address, length),
             false -> noop()
         }
 
@@ -84,9 +84,9 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             base: u64,
             length: u64
         )
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
         {
-            let _rc: i32 = |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::munmap(base, length);
+            let _return_code: i32 = |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::munmap(base, length);
         }
 
         machine noop()
@@ -101,14 +101,14 @@ DarwinPages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         false
     }
 
     machine page_size(
     ) -> u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let size: i32 = |darwin_arm64_vm_io|::PageGeometry::query();
         transition size > 0 {
@@ -120,7 +120,7 @@ DarwinPages satisfies |pages|::NativePages {
     machine reserve(
         length: u64
     ) -> u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let mapped: u64 = |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::mmap(0, length, 0, 4098, -1, 0);
         transition mapped != 18446744073709551615u64 {
@@ -133,7 +133,7 @@ DarwinPages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::mprotect(base, length, 3) == 0
     }
@@ -143,7 +143,7 @@ DarwinPages satisfies |pages|::NativePages {
         length: u64,
         protection: |pages|::Protection
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: bool8 = match protection {
             |pages|::Protection::Decommit ->
@@ -162,7 +162,7 @@ DarwinPages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         |darwin_arm64_vm_io|::DarwinVirtualMemoryIo::munmap(base, length) == 0
     }

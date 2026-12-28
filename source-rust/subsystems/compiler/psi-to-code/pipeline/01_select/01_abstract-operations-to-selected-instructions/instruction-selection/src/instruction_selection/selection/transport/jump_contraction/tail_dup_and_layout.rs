@@ -691,8 +691,8 @@ pub(super) fn order_blocks_for_fallthrough(function: &mut SelectedFunction) -> b
         if !is_conditional_branch(&block.terminator) {
             continue;
         }
-        let succs = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator);
-        let Some(ft) = succs.get(1) else {
+        let successors = crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator);
+        let Some(ft) = successors.get(1) else {
             return false;
         };
         let dst_u32 = id_to_pos

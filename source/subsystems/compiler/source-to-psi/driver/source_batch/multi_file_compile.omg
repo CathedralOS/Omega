@@ -5,15 +5,15 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {omega_source_text}/source_text.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {source_admission}/custody.omg;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use driver/source_batch/support/import_path.omg;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/stages/lower_source_batch.omg as lower;
@@ -24,8 +24,8 @@ use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use source-syntax/scalar_syntax.omg as syntax;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const MULTI_FILE_OK: u8 = 0u8;
 public const MULTI_FILE_ERR_PARSE: u8 = 1u8;
@@ -62,10 +62,10 @@ public data MultiFileCompileWorkspace [linear] {
     entry_parsed: |syntax|::ParsedText;
     additional: |batch|::ParsedSource;
     entry_binding: |resolve_batch|::ResolvedPage;
-    bindings: |dyn|::DynamicBuffer<|resolve_batch|::ResolvedPage>;
+    bindings: |dynamic_buffer|::DynamicBuffer<|resolve_batch|::ResolvedPage>;
     typed_pages: |type_batch|::TypedBatch;
     prepared_pages: |prepare|::PreparedBatch;
-    resolved: |rside|::ResolvedSyntaxSideTable;
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
 }
 
@@ -76,7 +76,7 @@ public data MultiFileCompileWorkspaceCreateOutcome {
 
 public machine multi_file_compile_workspace_create(
 ) -> MultiFileCompileWorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: MultiFileCompileWorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> MultiFileCompileWorkspaceCreateOutcome::Failed,
@@ -87,16 +87,16 @@ public machine multi_file_compile_workspace_create(
                     MultiFileCompileWorkspaceCreateOutcome::Failed
                 },
                 |packed|::BlockCreateOutcome::Ok { block as additional } -> {
-                    match |rside|::resolved_syntax_side_table_create() {
-                        |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    match |resolved_syntax_side_table|::resolved_syntax_side_table_create() {
+                        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                             |packed|::block_release(move additional);
                             |syntax|::parsed_text_release(move entry_parsed);
                             MultiFileCompileWorkspaceCreateOutcome::Failed
                         },
-                        |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
+                        |resolved_syntax_side_table|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
                             match |prep|::prepared_syntax_side_table_create() {
                                 |prep|::PreparedCreateOutcome::Failed -> {
-                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                                     |packed|::block_release(move additional);
                                     |syntax|::parsed_text_release(move entry_parsed);
                                     MultiFileCompileWorkspaceCreateOutcome::Failed
@@ -117,30 +117,30 @@ public machine multi_file_compile_workspace_create(
 machine create_storage(
     entry_parsed: |syntax|::ParsedText,
     additional: |batch|::ParsedSource,
-    resolved: |rside|::ResolvedSyntaxSideTable,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     prepared: |prep|::PreparedSyntaxSideTable
 ) -> MultiFileCompileWorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |dyn|::allocate::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |dynamic_buffer|::allocate::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             |prep|::prepared_syntax_side_table_release(move prepared);
-            |rside|::resolved_syntax_side_table_release(move resolved);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
             |packed|::block_release(move additional);
             |syntax|::parsed_text_release(move entry_parsed);
             MultiFileCompileWorkspaceCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as catalog } -> {
-            match |dyn|::allocate::<|sources|::SourceImportBinding>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move catalog);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as catalog } -> {
+            match |dynamic_buffer|::allocate::<|sources|::SourceImportBinding>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move catalog);
                     |prep|::prepared_syntax_side_table_release(move prepared);
-                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                     |packed|::block_release(move additional);
                     |syntax|::parsed_text_release(move entry_parsed);
                     MultiFileCompileWorkspaceCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as imports } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as imports } -> {
                     create_pages(move entry_parsed, move additional, move resolved, move prepared, move catalog, move imports)
                 }
             }
@@ -152,31 +152,31 @@ machine create_storage(
 machine create_pages(
     entry_parsed: |syntax|::ParsedText,
     additional: |batch|::ParsedSource,
-    resolved: |rside|::ResolvedSyntaxSideTable,
+    resolved: |resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     prepared: |prep|::PreparedSyntaxSideTable,
-    catalog: |dyn|::DynamicBuffer<u64>,
-    imports: |dyn|::DynamicBuffer<|sources|::SourceImportBinding>
+    catalog: |dynamic_buffer|::DynamicBuffer<u64>,
+    imports: |dynamic_buffer|::DynamicBuffer<|sources|::SourceImportBinding>
 ) -> MultiFileCompileWorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |dyn|::allocate::<|resolve_batch|::ResolvedPage>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|sources|::SourceImportBinding>(move imports);
-            |dyn|::release::<u64>(move catalog);
+    let outcome: MultiFileCompileWorkspaceCreateOutcome = match |dynamic_buffer|::allocate::<|resolve_batch|::ResolvedPage>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+            |dynamic_buffer|::release::<u64>(move catalog);
             |prep|::prepared_syntax_side_table_release(move prepared);
-            |rside|::resolved_syntax_side_table_release(move resolved);
+            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
             |packed|::block_release(move additional);
             |syntax|::parsed_text_release(move entry_parsed);
             MultiFileCompileWorkspaceCreateOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as bindings } -> {
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as bindings } -> {
             match |type_batch|::create_batch() {
                 |type_batch|::BatchAllocation::Failed -> {
-                    |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
-                    |dyn|::release::<|sources|::SourceImportBinding>(move imports);
-                    |dyn|::release::<u64>(move catalog);
+                    |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                    |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+                    |dynamic_buffer|::release::<u64>(move catalog);
                     |prep|::prepared_syntax_side_table_release(move prepared);
-                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                     |packed|::block_release(move additional);
                     |syntax|::parsed_text_release(move entry_parsed);
                     MultiFileCompileWorkspaceCreateOutcome::Failed
@@ -185,11 +185,11 @@ machine create_pages(
                     match |prepare|::create_batch() {
                         |prepare|::BatchAllocation::Failed -> {
                             |type_batch|::release_batch(move typed_pages);
-                            |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
-                            |dyn|::release::<|sources|::SourceImportBinding>(move imports);
-                            |dyn|::release::<u64>(move catalog);
+                            |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+                            |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+                            |dynamic_buffer|::release::<u64>(move catalog);
                             |prep|::prepared_syntax_side_table_release(move prepared);
-                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
                             |packed|::block_release(move additional);
                             |syntax|::parsed_text_release(move entry_parsed);
                             MultiFileCompileWorkspaceCreateOutcome::Failed
@@ -220,7 +220,7 @@ machine create_pages(
 public machine multi_file_compile_workspace_release(
     workspace: MultiFileCompileWorkspace
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         entry_parsed,
@@ -236,11 +236,11 @@ public machine multi_file_compile_workspace_release(
     let { catalog, bindings as imports } = move queue;
     |prepare|::release_batch(move prepared_pages);
     |type_batch|::release_batch(move typed_pages);
-    |dyn|::release::<|resolve_batch|::ResolvedPage>(move bindings);
-    |dyn|::release::<|sources|::SourceImportBinding>(move imports);
-    |dyn|::release::<u64>(move catalog);
+    |dynamic_buffer|::release::<|resolve_batch|::ResolvedPage>(move bindings);
+    |dynamic_buffer|::release::<|sources|::SourceImportBinding>(move imports);
+    |dynamic_buffer|::release::<u64>(move catalog);
     |prep|::prepared_syntax_side_table_release(move prepared);
-    |rside|::resolved_syntax_side_table_release(move resolved);
+    |resolved_syntax_side_table|::resolved_syntax_side_table_release(move resolved);
     |packed|::block_release(move additional);
     |syntax|::parsed_text_release(move entry_parsed);
 }
@@ -402,8 +402,8 @@ machine find_loaded_slot(
 // Slots are assigned in first-use order. A repeated import records another
 // binding to the same slot, including a reference back to the entry.
 public data ImportQueue [linear] {
-    catalog: |dyn|::DynamicBuffer<u64>;
-    bindings: |dyn|::DynamicBuffer<|sources|::SourceImportBinding>;
+    catalog: |dynamic_buffer|::DynamicBuffer<u64>;
+    bindings: |dynamic_buffer|::DynamicBuffer<|sources|::SourceImportBinding>;
 }
 
 machine enqueue_imports(
@@ -417,7 +417,7 @@ machine enqueue_imports(
     queue: @mutable ImportQueue,
     ordinal: u64
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires ordinal <= roots.import_count
     terminates by roots.import_count - ordinal
 {
@@ -427,11 +427,11 @@ machine enqueue_imports(
             let target: TargetLookup = resolve_import_from_roots(bytes, files, edges, package_index, source, roots, ordinal);
             let index: u64 = target.catalog_index;
             let count: u64 = queue.catalog.length;
-            let dest: u64 = find_loaded_slot(|dyn|::as_slice::<u64>(@queue.catalog), count, index, 0);
+            let destination: u64 = find_loaded_slot(|dynamic_buffer|::as_slice::<u64>(@queue.catalog), count, index, 0);
             match {
                 !target.found || target.ambiguous || index >= files.length -> MULTI_FILE_ERR_IMPORT,
-                dest == count && !|dyn|::push_in_place::<u64>(@mutable queue.catalog, index) -> MULTI_FILE_ERR_CAPACITY,
-                !|dyn|::push_in_place::<|sources|::SourceImportBinding>(@mutable queue.bindings, |sources|::SourceImportBinding { importer_source_id: slot, import_ordinal: ordinal, declaration_source_id: dest }) ->
+                destination == count && !|dynamic_buffer|::push_in_place::<u64>(@mutable queue.catalog, index) -> MULTI_FILE_ERR_CAPACITY,
+                !|dynamic_buffer|::push_in_place::<|sources|::SourceImportBinding>(@mutable queue.bindings, |sources|::SourceImportBinding { importer_source_id: slot, import_ordinal: ordinal, declaration_source_id: destination }) ->
                     MULTI_FILE_ERR_CAPACITY,
                 _ -> {
                     enqueue_imports(bytes, files, edges, slot, package_index, source, roots, queue, ordinal + 1)
@@ -452,7 +452,7 @@ machine parse_page(
     parse_scratch: @mutable |syntax|::ParseScratch,
     queue: @mutable ImportQueue
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let start: u64 = file.source_start;
@@ -487,12 +487,12 @@ machine load_pages(
     scratch: @mutable |syntax|::ParsedText,
     parse_scratch: @mutable |syntax|::ParseScratch
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     requires slot <= files.length
     terminates by files.length - slot
 {
-    let catalog: @[u64] = |dyn|::as_slice::<u64>(@queue.catalog);
+    let catalog: @[u64] = |dynamic_buffer|::as_slice::<u64>(@queue.catalog);
     let outcome: u8 = match {
         slot == catalog.length -> MULTI_FILE_OK,
         slot >= catalog.length || slot >= files.length -> MULTI_FILE_ERR_CAPACITY,
@@ -546,9 +546,9 @@ machine resolve_import_from_roots(
             match first_comp > 0u64 && comp_count > 0u64 {
                 false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
                 true -> {
-                    let start_idx: u64 = first_comp - 1u64;
-                    let end_idx: u64 = start_idx +| comp_count;
-                    match start_idx < end_idx && end_idx <= used_members && end_idx <= roots.members.length && comp_count == end_idx - start_idx {
+                    let start_index: u64 = first_comp - 1u64;
+                    let end_index: u64 = start_index +| comp_count;
+                    match start_index < end_index && end_index <= used_members && end_index <= roots.members.length && comp_count == end_index - start_index {
                         false -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
                         true ->
                             resolve_import_from_page(
@@ -558,7 +558,7 @@ machine resolve_import_from_roots(
                                 importer_package,
                                 importer_source,
                                 root_ident,
-                                @|parser|::root_members_slice(roots)[start_idx..end_idx]
+                                @|parser|::root_members_slice(roots)[start_index..end_index]
                             )
                     }
                 }
@@ -620,7 +620,7 @@ public machine compile_multi_file(
     workspace: @mutable MultiFileCompileWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: MultiFileCompileResult = match |syntax|::parsed_text_create() {
@@ -644,7 +644,7 @@ public machine compile_multi_file(
         scratch: @mutable |syntax|::ParsedText,
         output: @mutable [u8]
     ) -> MultiFileCompileResult
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         let outcome: MultiFileCompileResult = match |parser|::parse_scratch_create() {
@@ -652,8 +652,8 @@ public machine compile_multi_file(
             |parser|::ParseScratchCreateOutcome::Ok { scratch as created } -> {
                 mutable parse_scratch: |syntax|::ParseScratch = move created;
                 |packed|::block_clear(@mutable workspace.additional);
-                |dyn|::clear::<u64>(@mutable workspace.queue.catalog);
-                |dyn|::clear::<|sources|::SourceImportBinding>(@mutable workspace.queue.bindings);
+                |dynamic_buffer|::clear::<u64>(@mutable workspace.queue.catalog);
+                |dynamic_buffer|::clear::<|sources|::SourceImportBinding>(@mutable workspace.queue.bindings);
                 let status: u8 = start_load(
                     bytes,
                     files,
@@ -674,7 +674,7 @@ public machine compile_multi_file(
                     status != MULTI_FILE_OK -> failed_result(status),
                     entry_index >= files.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
                     count == 0 -> failed_result(MULTI_FILE_ERR_CAPACITY),
-                    !|dyn|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1) ->
+                    !|dynamic_buffer|::ensure_len_zeroed_in_place::<|resolve_batch|::ResolvedPage>(@mutable workspace.bindings, count - 1) ->
                         failed_result(MULTI_FILE_ERR_CAPACITY),
                     count - 1 > workspace.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
                     imports > workspace.queue.bindings.length -> failed_result(MULTI_FILE_ERR_CAPACITY),
@@ -718,18 +718,28 @@ machine compile_loaded(
     output: @mutable [u8]
 ) -> MultiFileCompileResult
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: MultiFileCompileResult = match |ir|::lowered_program_create() {
-        |ir|::LoweredProgramCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
-        |ir|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
-            mutable lowered: |ir|::LoweredProgram = move lowered_init;
-            let res: MultiFileCompileResult = match lower_loaded(bytes, source, entry, count, blocks, imports, width, scratch, @mutable lowered) {
+    let outcome: MultiFileCompileResult = match |lowered_program|::lowered_program_create() {
+        |lowered_program|::LoweredProgramCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
+        |lowered_program|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
+            mutable lowered: |lowered_program|::LoweredProgram = move lowered_init;
+            let multi_file_compile_result: MultiFileCompileResult = match lower_loaded(
+                    bytes,
+                    source,
+                    entry,
+                    count,
+                    blocks,
+                    imports,
+                    width,
+                    scratch,
+                    @mutable lowered
+                ) {
                 false -> failed_result(MULTI_FILE_ERR_CHECK),
                 true -> check_and_publish_loaded(@lowered, count, imports, output)
             };
-            |ir|::lowered_program_release(move lowered);
-            res
+            |lowered_program|::lowered_program_release(move lowered);
+            multi_file_compile_result
         }
     };
     outcome
@@ -744,18 +754,29 @@ machine lower_loaded(
     imports: u64,
     width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
-    lowered: @mutable |ir|::LoweredProgram
+    lowered: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |tside|::typed_syntax_side_table_create() {
-        |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> false,
-        |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
-            mutable typed: |tside|::TypedSyntaxSideTable = move created_typed;
-            let ok: bool8 = lower_loaded_with_typed(bytes, source, entry, count, blocks, imports, width, scratch, @mutable typed, lowered);
-            |tside|::typed_syntax_side_table_release(move typed);
-            ok
+    let outcome: bool8 = match |typed_syntax_side_table|::typed_syntax_side_table_create() {
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Failed -> false,
+        |typed_syntax_side_table|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created_typed } -> {
+            mutable typed: |typed_syntax_side_table|::TypedSyntaxSideTable = move created_typed;
+            let lower_loaded_with_typed_succeeded: bool8 = lower_loaded_with_typed(
+                bytes,
+                source,
+                entry,
+                count,
+                blocks,
+                imports,
+                width,
+                scratch,
+                @mutable typed,
+                lowered
+            );
+            |typed_syntax_side_table|::typed_syntax_side_table_release(move typed);
+            lower_loaded_with_typed_succeeded
         }
     };
     outcome
@@ -770,17 +791,17 @@ machine lower_loaded_with_typed(
     imports: u64,
     width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    lowered: @mutable |ir|::LoweredProgram
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram
 ) -> bool8
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match |lower|::stage_page_scratch_create() {
         |lower|::StagePageScratchOutcome::Failed -> false,
         |lower|::StagePageScratchOutcome::Ok { scratch as created_pages } -> {
             mutable pages_scratch: |lower|::StagePageScratch = move created_pages;
-            let ok: bool8 = lower_loaded_with_pages(
+            let lower_loaded_with_pages_succeeded: bool8 = lower_loaded_with_pages(
                 bytes,
                 source,
                 entry,
@@ -795,7 +816,7 @@ machine lower_loaded_with_typed(
                 @mutable pages_scratch.prior_facts
             );
             |lower|::stage_page_scratch_release(move pages_scratch);
-            ok
+            lower_loaded_with_pages_succeeded
         }
     };
     outcome
@@ -810,8 +831,8 @@ machine lower_loaded_with_pages(
     imports: u64,
     width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    lowered: @mutable |ir|::LoweredProgram,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
+    lowered: @mutable |lowered_program|::LoweredProgram,
     prior: @mutable |type_batch|::TypedBatch,
     prior_facts: @mutable |prepare|::PreparedBatch
 ) -> bool8
@@ -826,9 +847,9 @@ machine lower_loaded_with_pages(
         bytes,
         additional,
         |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-        @|dyn|::as_slice::<|sources|::SourceImportBinding>(@width.queue.bindings)[..imports],
+        @|dynamic_buffer|::as_slice::<|sources|::SourceImportBinding>(@width.queue.bindings)[..imports],
         @mutable width.entry_binding,
-        @mutable |dyn|::as_mut_slice::<|resolve_batch|::ResolvedPage>(@mutable width.bindings)[..count],
+        @mutable |dynamic_buffer|::as_mut_slice::<|resolve_batch|::ResolvedPage>(@mutable width.bindings)[..count],
         @mutable width.resolved,
         false,
         "",
@@ -844,7 +865,7 @@ machine lower_loaded_with_pages(
                 @width.entry_binding,
                 bytes,
                 additional,
-                @|dyn|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
                 @mutable width.resolved,
                 typed,
                 @mutable width.typed_pages,
@@ -858,7 +879,7 @@ machine lower_loaded_with_pages(
                         @width.entry_parsed.roots,
                         @width.entry_binding,
                         additional,
-                        @|dyn|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                        @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
                         @width.typed_pages,
                         @mutable width.resolved,
                         typed,
@@ -877,7 +898,7 @@ machine lower_loaded_with_pages(
                                 @width.entry_binding,
                                 bytes,
                                 additional,
-                                @|dyn|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
+                                @|dynamic_buffer|::as_slice::<|resolve_batch|::ResolvedPage>(@width.bindings)[..count],
                                 @width.typed_pages,
                                 @width.prepared_pages,
                                 @mutable width.resolved,
@@ -897,12 +918,12 @@ machine lower_loaded_with_pages(
 }
 
 machine check_and_publish_loaded(
-    lowered: @|ir|::LoweredProgram,
+    lowered: @|lowered_program|::LoweredProgram,
     count: u64,
     imports: u64,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: MultiFileCompileResult = match |verdict|::verdict_create() {
         |verdict|::VerdictCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
@@ -912,20 +933,20 @@ machine check_and_publish_loaded(
             // The default Build binds the root machine. A library or an
             // imported declaration cannot substitute for that binding.
             let selected: u64 = |stage07|::select_entry(lowered, "main");
-            let res: MultiFileCompileResult = match {
+            let multi_file_compile_result: MultiFileCompileResult = match {
                 !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length || selected > 4294967295u64 ->
                     failed_result(MULTI_FILE_ERR_CHECK),
                 _ -> publish_loaded(lowered, @checked, selected, count, imports, output)
             };
             |verdict|::verdict_release(move checked);
-            res
+            multi_file_compile_result
         }
     };
     outcome
 }
 
 machine publish_loaded(
-    lowered: @|ir|::LoweredProgram,
+    lowered: @|lowered_program|::LoweredProgram,
     checked: @|verdict|::CheckedProgramVerdict,
     selected: u64,
     count: u64,
@@ -943,7 +964,7 @@ machine publish_loaded(
         @custody,
         |stage07|::CallablePurpose::Application,
         selected as u32,
-        |ir|::machines_at(lowered, selected - 1).sym_id,
+        |lowered_program|::machines_at(lowered, selected - 1).sym_id,
         @mutable publication,
         output
     );
@@ -972,10 +993,10 @@ machine start_load(
     scratch: @mutable |syntax|::ParsedText,
     parse_scratch: @mutable |syntax|::ParseScratch
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let outcome: u8 = match |dyn|::push_in_place::<u64>(@mutable queue.catalog, entry_index) {
+    let outcome: u8 = match |dynamic_buffer|::push_in_place::<u64>(@mutable queue.catalog, entry_index) {
         false -> MULTI_FILE_ERR_CAPACITY,
         true -> load_pages(bytes, files, keys, edges, queue, 0, entry, additional, scratch, parse_scratch)
     };

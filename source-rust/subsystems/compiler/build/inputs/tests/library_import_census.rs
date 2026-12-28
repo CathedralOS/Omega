@@ -100,7 +100,7 @@ fn imports_of(text: &str) -> Vec<(String, bool)> {
         };
         let head: String = path
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take_while(|character| character.is_ascii_alphanumeric() || *character == '_')
             .collect();
         imports.push((head, is_mount));
     }

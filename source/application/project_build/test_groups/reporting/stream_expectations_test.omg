@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use {omega_interpreter}/engine.omg;
@@ -10,7 +10,7 @@ use reporting/comparison_diagnostic_test.omg as messages;
 
 public trait StreamExpectationTests {
     machine run()
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -48,7 +48,7 @@ machine compare(
 
 machine with_expectations(
 ) -> |streams|::Expectations
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |streams|::Expectations = match |streams|::allocate(16, 64) {
@@ -62,7 +62,7 @@ machine with_expectations(
 
 public machine agreement_is_independent_of_expectations()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -86,7 +86,7 @@ public machine agreement_is_independent_of_expectations()
 
 public machine empty_is_distinct_from_omitted()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -101,7 +101,7 @@ public machine empty_is_distinct_from_omitted()
 
 public machine binary_stderr_uses_only_written_bytes()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -116,7 +116,7 @@ public machine binary_stderr_uses_only_written_bytes()
 
 public machine incomplete_capture_never_matches_a_prefix()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -138,7 +138,7 @@ public machine incomplete_capture_never_matches_a_prefix()
 
 public machine differing_bytes_precede_ambiguous_termination()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -167,7 +167,7 @@ public machine differing_bytes_precede_ambiguous_termination()
 
 public machine both_engines_keep_independent_differences()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -211,7 +211,7 @@ machine termination_pair(
     psi_bytes: @[u8],
     native_bytes: @[u8]
 ) -> |diagnostic|::Failure
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();
@@ -248,7 +248,7 @@ machine termination_pair(
 
 public machine matching_traps_fail_even_when_the_engines_agree()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let trap: |engine|::RunEvent = |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_TRAP };
@@ -268,7 +268,7 @@ public machine matching_traps_fail_even_when_the_engines_agree()
 
 public machine exit_presentation_cannot_prove_a_return()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |messages|::verify(
@@ -283,7 +283,7 @@ public machine exit_presentation_cannot_prove_a_return()
 
 public machine abort_and_invalid_events_are_not_traps()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let abort: |engine|::RunEvent = |engine|::RunEvent::Crashed { cause: |tags|::CRASH_CAUSE_ABORT };
@@ -303,7 +303,7 @@ public machine abort_and_invalid_events_are_not_traps()
 
 public machine keep_stream_failures_when_both_engines_trap()
     satisfies StreamExpectationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable expected: |streams|::Expectations = with_expectations();

@@ -1040,8 +1040,12 @@ fn x64_and_arm64_reject_unsorted_out_of_bounds_and_misaligned_prologues() {
     };
     let mut misaligned = image_with(NativeTarget::windows_arm64(), 32, arm64_frame.clone());
     misaligned.memory.text.resize(64, 0);
-    let sym_handle = misaligned.function_unwinds[0].symbol;
-    misaligned.symbol_table.symbols.get_mut(sym_handle).offset = 18;
+    let symbol_handle = misaligned.function_unwinds[0].symbol;
+    misaligned
+        .symbol_table
+        .symbols
+        .get_mut(symbol_handle)
+        .offset = 18;
     let err =
         emit_pe_executable(misaligned, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).unwrap_err();
     assert!(err.message.contains("4-byte boundary"), "{err:?}");
@@ -1064,8 +1068,8 @@ fn unwind_emitter_and_reader_validate_text_bounds_optional_header_and_chained_pa
         epilogue_offsets: Vec::new(),
     };
     let mut past_text = image_with(NativeTarget::windows_x64(), 32, frame);
-    let sym = past_text.function_unwinds[0].symbol;
-    past_text.symbol_table.symbols.get_mut(sym).size = 64;
+    let symbol = past_text.function_unwinds[0].symbol;
+    past_text.symbol_table.symbols.get_mut(symbol).size = 64;
     assert!(emit_pe_executable(past_text, 3, target::WINDOWS_LOADER_STACK_RESERVE_BYTES).is_err());
 
     // 2. Reader rejects non-PE32+ optional magic, truncated optional header, and omitted directory 3.

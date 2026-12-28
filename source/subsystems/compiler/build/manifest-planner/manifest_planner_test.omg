@@ -12,19 +12,19 @@ use {build_inputs_declarations_and_library}/build_declarations.omg as build_decl
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
-use {compiler_foundation}/optimization-selections/selections.omg as opt_sel;
+use {compiler_foundation}/optimization-selections/selections.omg;
 use {wire}/hashes/digest_encoder.omg as digest_enc;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data TestBuffers [linear] {
     manifest: |planner|::DynamicManifestBuffers;
     plan: |planner|::DynamicPlanBuffers;
 }
 
-public data TestFunction = machine(buffers: @mutable TestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
+public data TestFunction = machine(buffers: @mutable TestBuffers) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_planner_buffers<const Test: TestFunction>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |planner|::allocate_dynamic_manifest_buffers() {
@@ -52,7 +52,7 @@ public trait ManifestPlannerTests {
     machine run(
         tb: @mutable TestBuffers
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -171,18 +171,18 @@ machine set_dep_purpose(
 
 machine copy_dep_alias_to_locator(
     mb: @mutable |planner|::DynamicManifestBuffers,
-    src_slot: u64,
-    dst_slot: u64
+    source_slot: u64,
+    destination_slot: u64
 )
     crashes? Trap
 {
     let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
-    match src_slot < rows.length && dst_slot < rows.length {
+    match source_slot < rows.length && destination_slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
-            rows[dst_slot].locator = rows[src_slot].alias;
+            rows[destination_slot].locator = rows[source_slot].alias;
         }
     };
 }
@@ -244,7 +244,7 @@ machine init_single_product_manifest(
     product_kind: u8,
     product_name: @[u8]
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |planner|::manifest_init(manifest);
@@ -401,7 +401,7 @@ public machine test_positive_package_and_application_manifests(
     require_true(validated_plan.test_group_count == 1u64);
     require_true(validated_plan.entry_contracts.count == |contracts|::CONTRACT_COUNT && validated_plan.entry_contracts.mask == 65535);
     require_true(validated_plan.evaluated_settings.proof_index_expansion_terms == 128u64);
-    require_true(|opt_sel|::opt_selections_contains(validated_plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|selections|::opt_selections_contains(validated_plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
     require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_EMIT_HUMAN_TEXT);
     require_true(digest_is_nonzero(@validated_plan.root_owner_digest, 0u64));
 
@@ -698,20 +698,20 @@ public machine test_optimization_overrides_precede_rollback(
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "overrides");
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_OK);
-    require_true(|opt_sel|::opt_selections_eq(plan.evaluated_settings.optimizations, |opt_sel|::opt_selections_default_enabled()));
+    require_true(|selections|::opt_selections_eq(plan.evaluated_settings.optimizations, |selections|::opt_selections_default_enabled()));
 
     manifest.optimization_slots.selected[0u64] = 2i64;
     require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
     require_true(|planner|::manifest_enable_optimization(@mutable manifest, "SelectedLoopOptimization"));
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_OK);
-    require_true(!|opt_sel|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
-    require_true(|opt_sel|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION));
+    require_true(!|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
+    require_true(|selections|::opt_selections_contains(plan.evaluated_settings.optimizations, |opt_catalog|::OPT_SELECTED_LOOP_OPTIMIZATION));
 
     request.disable_all_optimizations = true;
     |planner|::plan_build_manifest(@manifest, @tb.manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_OK);
-    require_true(|opt_sel|::opt_selections_is_empty(plan.evaluated_settings.optimizations));
+    require_true(|selections|::opt_selections_is_empty(plan.evaluated_settings.optimizations));
 }
 
 public machine test_negative_targets_paths_and_settings_twins(
@@ -936,7 +936,7 @@ public machine test_target_identity_through_manifest_planning(
         pb: @mutable |planner|::DynamicPlanBuffers,
         index: u64
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         requires index <= 15
         terminates by 15 - index
@@ -1198,7 +1198,7 @@ public machine test_compiler_sized_direct_dependency_set(
     )
         requires index <= 256
         terminates by 256 - index
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
     {
         match index < 256 {
@@ -1371,7 +1371,7 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable manifest: |planner|::ParsedBuildManifest;
@@ -1392,8 +1392,8 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
     ));
 
     mutable plan: |planner|::ValidatedBuildPlan;
-    let req: |planner|::BuildPlanRequest = |planner|::default_plan_request();
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", req, @mutable plan, @mutable tb.plan);
+    let build_plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", build_plan_request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 301u64);
 
     // Negative twin: adding a duplicate alias at dep #302 fails closed in the dynamic alias hash table.
@@ -1406,7 +1406,7 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
         true,
         "dep_000"
     ));
-    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", req, @mutable plan, @mutable tb.plan);
+    |planner|::plan_build_manifest(@manifest, @tb.manifest, "app/build.omg", "linux_x86_64", build_plan_request, @mutable plan, @mutable tb.plan);
     require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
 
     machine add_many_deps(
@@ -1416,7 +1416,7 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
         limit: u64
     )
         requires index <= limit && limit <= 500u64
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         terminates by limit - index
     {
@@ -1455,8 +1455,8 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
         match index < 600u64 {
             false -> {},
             true -> {
-                let rem: u64 = index % 10u64;
-                buf[index] = match rem == 9u64 && index + 1u64 < 600u64 {
+                let remainder: u64 = index % 10u64;
+                buf[index] = match remainder == 9u64 && index + 1u64 < 600u64 {
                     true -> 47u8,
                     false -> 97u8
                 };

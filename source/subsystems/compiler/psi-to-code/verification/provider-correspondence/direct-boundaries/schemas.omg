@@ -140,7 +140,7 @@ machine find_boundary_loop(
     id: u64,
     index: u64,
     count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> u64
     requires index <= boundaries.length
     terminates by boundaries.length - index
@@ -157,12 +157,12 @@ machine find_boundary_loop(
                                 false -> boundaries.length
                             }
                         },
-                        false -> find_boundary_loop(boundaries, id, index + 1u64, count, first_idx)
+                        false -> find_boundary_loop(boundaries, id, index + 1u64, count, first_index)
                     }
                 },
                 false ->
                     match count == 1u64 {
-                        true -> first_idx,
+                        true -> first_index,
                         false -> boundaries.length
                     }
             }
@@ -176,7 +176,7 @@ machine find_service_loop(
     id: u64,
     index: u64,
     count: u64,
-    first_idx: u64
+    first_index: u64
 ) -> u64
     requires index <= services.length
     terminates by services.length - index
@@ -193,12 +193,12 @@ machine find_service_loop(
                                 false -> services.length
                             }
                         },
-                        false -> find_service_loop(services, id, index + 1u64, count, first_idx)
+                        false -> find_service_loop(services, id, index + 1u64, count, first_index)
                     }
                 },
                 false ->
                     match count == 1u64 {
-                        true -> first_idx,
+                        true -> first_index,
                         false -> services.length
                     }
             }
@@ -208,19 +208,19 @@ machine find_service_loop(
 }
 
 machine check_param_types_nonempty_loop(
-    param_types: @[u64],
+    parameter_types: @[u64],
     start: u64,
     byte_length: u64,
     index: u64
 ) -> bool8
-    requires start <= param_types.length && byte_length <= param_types.length - start && index <= byte_length
+    requires start <= parameter_types.length && byte_length <= parameter_types.length - start && index <= byte_length
     terminates by byte_length - index
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match param_types[start + index] == 0u64 {
+            match parameter_types[start + index] == 0u64 {
                 true -> false,
-                false -> check_param_types_nonempty_loop(param_types, start, byte_length, index + 1u64)
+                false -> check_param_types_nonempty_loop(parameter_types, start, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -547,8 +547,8 @@ machine resolve_service_names_loop(
     index: u64,
     services: @[ServiceDeclInput],
     services_sorted: bool8,
-    out_names: @mutable [u64],
-    out_count: @mutable u64
+    output_names: @mutable [u64],
+    output_count: @mutable u64
 ) -> u8
     requires start <= svc_ids.length && byte_length <= svc_ids.length - start && index <= byte_length
     terminates by byte_length - index
@@ -570,9 +570,9 @@ machine resolve_service_names_loop(
                             match ident == 0u64 {
                                 true -> SCH_ERR_MISSING_IDENTITY,
                                 false -> {
-                                    let st: u8 = append_unique_u64_buffered(out_names, out_count, ident);
-                                    match st != SCH_OK {
-                                        true -> st,
+                                    let status: u8 = append_unique_u64_buffered(output_names, output_count, ident);
+                                    match status != SCH_OK {
+                                        true -> status,
                                         false ->
                                             resolve_service_names_loop(
                                                 svc_ids,
@@ -581,8 +581,8 @@ machine resolve_service_names_loop(
                                                 index + 1u64,
                                                 services,
                                                 services_sorted,
-                                                out_names,
-                                                out_count
+                                                output_names,
+                                                output_count
                                             )
                                     }
                                 }
@@ -631,7 +631,7 @@ public data SchemaScratch {
 machine project_requirement_schema(
     boundary: BoundaryDeclInput,
     services: @[ServiceDeclInput],
-    param_types: @[u64],
+    parameter_types: @[u64],
     service_ceilings: @[u64],
     sync_inv_service_ids: @[u64],
     schema_name_id: u64,
@@ -655,14 +655,14 @@ machine project_requirement_schema(
                             let sc_l: u64 = boundary.service_ceiling_len;
                             let si_s: u64 = boundary.sync_inv_start;
                             let si_l: u64 = boundary.sync_inv_len;
-                            match pt_s > param_types.length || sc_s > service_ceilings.length || si_s > sync_inv_service_ids.length {
+                            match pt_s > parameter_types.length || sc_s > service_ceilings.length || si_s > sync_inv_service_ids.length {
                                 true -> sch_err(SCH_ERR_CAPACITY),
                                 false -> {
-                                    match pt_l > param_types.length - pt_s || sc_l > service_ceilings.length - sc_s || si_l > sync_inv_service_ids.length - si_s {
+                                    match pt_l > parameter_types.length - pt_s || sc_l > service_ceilings.length - sc_s || si_l > sync_inv_service_ids.length - si_s {
                                         true -> sch_err(SCH_ERR_CAPACITY),
                                         false -> {
-                                            let params_ok: bool8 = check_param_types_nonempty_loop(param_types, pt_s, pt_l, 0u64);
-                                            match !params_ok {
+                                            let parameters_ok: bool8 = check_param_types_nonempty_loop(parameter_types, pt_s, pt_l, 0u64);
+                                            match !parameters_ok {
                                                 true -> sch_err(SCH_ERR_MISSING_IDENTITY),
                                                 false -> {
                                                     let services_sorted: bool8 = services.length > 8u64 && services_sorted_by_id_loop(services, 1u64);
@@ -702,7 +702,7 @@ machine project_requirement_schema(
                                                                             let fp0: u64 = mix_fp(schema_name_id, owner_id);
                                                                             let fp1: u64 = mix_fp(mix_fp(fp0, method_name_id), boundary.identity_id);
                                                                             let fp2: u64 = mix_fp(fp1, boundary.result_type_id);
-                                                                            let fp3: u64 = fold_u64_fp_loop(param_types, pt_s, pt_l, 0u64, fp2);
+                                                                            let fp3: u64 = fold_u64_fp_loop(parameter_types, pt_s, pt_l, 0u64, fp2);
                                                                             let fp4: u64 = fold_u64_fp_loop(
                                                                                 @scratch.reach_names[..],
                                                                                 0u64,
@@ -878,14 +878,14 @@ machine u64_in_prefix_loop(
 machine compiler_primitive_schemas_loop(
     boundaries: @[BoundaryDeclInput],
     services: @[ServiceDeclInput],
-    param_types: @[u64],
+    parameter_types: @[u64],
     service_ceilings: @[u64],
     sync_inv_service_ids: @[u64],
     bi: u64,
     scratch: @mutable SchemaScratch,
     seen_count: @mutable u64,
-    out_schemas: @mutable [ProjectedServiceSchema],
-    out_count: @mutable u64
+    output_schemas: @mutable [ProjectedServiceSchema],
+    output_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
     terminates by boundaries.length - bi
@@ -900,14 +900,14 @@ machine compiler_primitive_schemas_loop(
                     compiler_primitive_schemas_loop(
                         boundaries,
                         services,
-                        param_types,
+                        parameter_types,
                         service_ceilings,
                         sync_inv_service_ids,
                         bi + 1u64,
                         scratch,
                         seen_count,
-                        out_schemas,
-                        out_count
+                        output_schemas,
+                        output_count
                     ),
                 false -> {
                     let req_id: u64 = match is_hosted {
@@ -924,14 +924,14 @@ machine compiler_primitive_schemas_loop(
                                     compiler_primitive_schemas_loop(
                                         boundaries,
                                         services,
-                                        param_types,
+                                        parameter_types,
                                         service_ceilings,
                                         sync_inv_service_ids,
                                         bi + 1u64,
                                         scratch,
                                         seen_count,
-                                        out_schemas,
-                                        out_count
+                                        output_schemas,
+                                        output_count
                                     ),
                                 false -> {
                                     let outcome: SchemaProjectResult = project_one_primitive_schema(
@@ -939,7 +939,7 @@ machine compiler_primitive_schemas_loop(
                                         right,
                                         boundaries,
                                         services,
-                                        param_types,
+                                        parameter_types,
                                         service_ceilings,
                                         sync_inv_service_ids,
                                         scratch
@@ -947,25 +947,25 @@ machine compiler_primitive_schemas_loop(
                                     match outcome.status != SCH_OK {
                                         true -> outcome.status,
                                         false -> {
-                                            let oc: u64 = $out_count;
-                                            match oc >= out_schemas.length || sc >= scratch.seen_reqs.length {
+                                            let oc: u64 = $output_count;
+                                            match oc >= output_schemas.length || sc >= scratch.seen_reqs.length {
                                                 true -> SCH_ERR_CAPACITY,
                                                 false -> {
-                                                    out_schemas[oc] = outcome.schema;
-                                                    $out_count = oc + 1u64;
+                                                    output_schemas[oc] = outcome.schema;
+                                                    $output_count = oc + 1u64;
                                                     scratch.seen_reqs[sc] = req_id;
                                                     $seen_count = sc + 1u64;
                                                     compiler_primitive_schemas_loop(
                                                         boundaries,
                                                         services,
-                                                        param_types,
+                                                        parameter_types,
                                                         service_ceilings,
                                                         sync_inv_service_ids,
                                                         bi + 1u64,
                                                         scratch,
                                                         seen_count,
-                                                        out_schemas,
-                                                        out_count
+                                                        output_schemas,
+                                                        output_count
                                                     )
                                                 }
                                             }
@@ -988,7 +988,7 @@ machine project_one_primitive_schema(
     right: BoundaryDeclInput,
     boundaries: @[BoundaryDeclInput],
     services: @[ServiceDeclInput],
-    param_types: @[u64],
+    parameter_types: @[u64],
     service_ceilings: @[u64],
     sync_inv_service_ids: @[u64],
     scratch: @mutable SchemaScratch
@@ -998,14 +998,14 @@ machine project_one_primitive_schema(
             hosted_requirement_schema(
                 boundaries,
                 services,
-                param_types,
+                parameter_types,
                 service_ceilings,
                 sync_inv_service_ids,
                 right.hosted_op,
                 right.hosted_requirement_id,
                 scratch
             ),
-        false -> numeric_requirement_schema(right, services, param_types, service_ceilings, sync_inv_service_ids, scratch)
+        false -> numeric_requirement_schema(right, services, parameter_types, service_ceilings, sync_inv_service_ids, scratch)
     }
 }
 

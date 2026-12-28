@@ -140,12 +140,12 @@ public machine resolve_builtin_index_element_type(
                         match node.node_kind == TYPE_KIND_FIXED_ARRAY || node.node_kind == TYPE_KIND_SLICE {
                             false -> SUBJ_ABSENT,
                             true -> {
-                                let elem: u32 = node.inner_type_index;
-                                match (elem as u64) >= types.length {
+                                let element: u32 = node.inner_type_index;
+                                match (element as u64) >= types.length {
                                     true -> SUBJ_ABSENT,
                                     false ->
-                                        match types[elem as u64].node_kind == TYPE_KIND_NAMED_PRIMITIVE {
-                                            true -> elem,
+                                        match types[element as u64].node_kind == TYPE_KIND_NAMED_PRIMITIVE {
+                                            true -> element,
                                             false -> SUBJ_ABSENT
                                         }
                                 }

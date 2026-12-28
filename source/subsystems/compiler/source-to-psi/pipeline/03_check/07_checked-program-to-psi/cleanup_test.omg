@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use production/values/field_projection.omg as projection;
 use production/publication/places/place_updates.omg;
 use production/values/structural_joins.omg as joins;
@@ -11,11 +11,11 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public trait CleanupTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -136,21 +136,21 @@ machine publish_returns(
 
 public machine large_module()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
     record_type(@mutable input);
     mutable flow: |cleanup|::ParameterFlow = make_flow();
-    let ok: bool8 = publish_returns(@mutable flow, @mutable input, 128);
+    let publish_returns_succeeded: bool8 = publish_returns(@mutable flow, @mutable input, 128);
     |cleanup|::release(move flow);
-    check(ok);
+    check(publish_returns_succeeded);
     check(input.struct_arg_count == 16384 && input.cleanup_action_count == 128);
 }
 
 machine make_flow(
 ) -> |cleanup|::ParameterFlow
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let outcome: |cleanup|::ParameterFlow = match |cleanup|::create(1) {
@@ -166,7 +166,7 @@ machine make_flow(
 // this path. A second owned argument here must reject a returned root.
 public machine return_transfer_twins()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -196,7 +196,7 @@ public machine return_transfer_twins()
 
 public machine test_discard_result_skips_affine_record_consumed_by_structural_array()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -260,18 +260,18 @@ public machine test_discard_result_skips_affine_record_consumed_by_structural_ar
     input.ops[2] = |scalar|::ScalarOperation { kind: |codec|::OP_STRUCTURAL_DISPATCH, constant: 2, .. };
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
-    let ok: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
+    let return_discards_succeeded: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
     |cleanup|::release(move flow);
-    check(ok && input.cleanup_action_count == 1 && discard(input.cleanup_actions[0], 2));
+    check(return_discards_succeeded && input.cleanup_action_count == 1 && discard(input.cleanup_actions[0], 2));
 }
 
 machine seed_roots(
     flow: @mutable |cleanup|::ParameterFlow
 ) -> bool8 {
-    let outcome: bool8 = match !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 3) {
+    let outcome: bool8 = match !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 3) {
         true -> false,
         false -> {
-            let entries: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
+            let entries: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow.entries);
             entries[0] = 3;
             entries[1] = 2;
             entries[2] = 1;
@@ -286,7 +286,7 @@ machine seed_roots(
 // argument for that same place would be a second transfer.
 public machine jump_transfer_twins()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -310,7 +310,7 @@ public machine jump_transfer_twins()
 
 public machine join_settles_opposite_roots_in_reverse_order()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -424,16 +424,16 @@ machine projected_input(
 
 public machine projected_move_settles_residuals()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
     projected_input(@mutable input);
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
     mutable flow: |cleanup|::ParameterFlow = make_flow();
-    let ok: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
+    let return_discards_succeeded: bool8 = |cleanup|::return_discards(@mutable input, @roots, @mutable flow, 0, 0, 0, false);
     |cleanup|::release(move flow);
-    check(ok && input.cleanup_action_count == 2 && input.path_seg_count == 3);
+    check(return_discards_succeeded && input.cleanup_action_count == 2 && input.path_seg_count == 3);
     check(input.cleanup_actions[0].first_seg == 1 && input.cleanup_actions[1].first_seg == 2);
     check(input.path_segs[1].u64_a == 3 && input.path_segs[2].u64_a == 1);
 }
@@ -442,7 +442,7 @@ public machine projected_move_settles_residuals()
 // projection and its root determine whether the two frontiers agree.
 public machine projected_move_through_join()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -498,7 +498,7 @@ machine wide_fields(
 machine retire(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots { .. };
@@ -510,7 +510,7 @@ machine retire(
 
 public machine shared_and_cyclic_linear_fields()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -549,7 +549,7 @@ public machine shared_and_cyclic_linear_fields()
 // consuming an inherited root or reopening a settled block fails closed.
 public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_twins()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -591,8 +591,8 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program as prog_init } -> {
             mutable program: |ir|::LoweredProgram = move prog_init;
-            check(|dyn|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 4u64));
-            let blocks: @mutable [|ir|::LoweredBlock] = |dyn|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
+            check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|ir|::LoweredBlock>(@mutable program.blocks, 4u64));
+            let blocks: @mutable [|ir|::LoweredBlock] = |dynamic_buffer|::as_mut_slice::<|ir|::LoweredBlock>(@mutable program.blocks);
             match blocks.length >= 4u64 {
                 true -> {
                     blocks[0] = |ir|::LoweredBlock {
@@ -687,7 +687,7 @@ public machine unit_match_bare_jump_inherits_live_roots_and_settles_arm_locals_t
 
 public machine nested_affine_join_forwarded_carry_twins()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;
@@ -730,8 +730,8 @@ public machine nested_affine_join_forwarded_carry_twins()
 
     mutable flow: |cleanup|::ParameterFlow = make_flow();
     check(|cleanup|::reset(@mutable flow, 4u64, 0u64));
-    check(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 8u64));
-    let entries_init: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable flow.entries);
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable flow.entries, 8u64));
+    let entries_init: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable flow.entries);
     match entries_init.length >= 4u64 {
         true -> {
             // Sibling arm 1 carries outer inherited place 1 only.
@@ -745,7 +745,7 @@ public machine nested_affine_join_forwarded_carry_twins()
         }
     };
     flow.entry_used = 3u64;
-    check(|dyn|::ensure_len_zeroed_in_place::<|cleanup|::PlaceUse>(@mutable flow.places, 3u64));
+    check(|dynamic_buffer|::ensure_len_zeroed_in_place::<|cleanup|::PlaceUse>(@mutable flow.places, 3u64));
 
     // Sibling arm 1 reaches outer join block 4 carrying outer inherited place 1 only.
     let arm1_roots: |cleanup|::BlockRoots = |cleanup|::BlockRoots {
@@ -758,7 +758,7 @@ public machine nested_affine_join_forwarded_carry_twins()
 
     // Positive 1: inner join directly forwards its received block parameter (place 2)
     // via the structural jump at arg slot 1. Outer inherited place 1 matches sibling arm 1.
-    let places_p1: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    let places_p1: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
     match places_p1.length >= 3u64 {
         true -> {
             places_p1[1] = |cleanup|::PlaceUse { owned: 1u64, previous: 0u64, .. };
@@ -809,7 +809,7 @@ public machine nested_affine_join_forwarded_carry_twins()
 
     // Negative twin 2: received place 2 was NOT consumed (owned == 0, still live!) ->
     // MUST fail closed instead of leaking affine place 2.
-    let places_unconsumed: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    let places_unconsumed: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
     match places_unconsumed.length >= 3u64 {
         true -> {
             places_unconsumed[1] = |cleanup|::PlaceUse { owned: 0u64, previous: 0u64, .. };
@@ -822,7 +822,7 @@ public machine nested_affine_join_forwarded_carry_twins()
 
     // Negative twin 3: received place 2 was DOUBLE-MOVED inside this block (previous > first_arg) ->
     // MUST fail closed.
-    let places_double: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    let places_double: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
     match places_double.length >= 3u64 {
         true -> {
             places_double[1] = |cleanup|::PlaceUse { owned: 2u64, previous: 1u64, .. };
@@ -836,7 +836,7 @@ public machine nested_affine_join_forwarded_carry_twins()
 
     // Negative twin 4: received place 2 had only a PARTIAL/PROJECTED field move (seg_count == 1 at slot 3) ->
     // residual fields still need cleanup, so MUST fail closed.
-    let places_partial: @mutable [|cleanup|::PlaceUse] = |dyn|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
+    let places_partial: @mutable [|cleanup|::PlaceUse] = |dynamic_buffer|::as_mut_slice::<|cleanup|::PlaceUse>(@mutable flow.places);
     match places_partial.length >= 3u64 {
         true -> {
             places_partial[1] = |cleanup|::PlaceUse { owned: 3u64, previous: 0u64, .. };
@@ -853,7 +853,7 @@ public machine nested_affine_join_forwarded_carry_twins()
 
 public machine projected_borrow_root_and_runtime_index_field_read_twins()
     satisfies CleanupTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable input: |codec|::CanonicalPublishInput;

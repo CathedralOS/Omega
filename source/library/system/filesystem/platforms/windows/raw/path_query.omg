@@ -1,7 +1,7 @@
 use filesystem/filesystem_host.omg as paths;
 use filesystem/platforms/windows/raw/control.omg;
-use filesystem/platforms/windows/raw/metadata_native.omg as metadata_io;
-use filesystem/platforms/windows/raw/path_query_native.omg as path_io;
+use filesystem/platforms/windows/raw/metadata_native.omg;
+use filesystem/platforms/windows/raw/path_query_native.omg;
 use text/platforms/windows/utf8.omg;
 use text/platforms/windows/utf16.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -40,7 +40,7 @@ machine windows_canonicalize_open_small(
     wide[2047] = 0;
     let outcome: i32 = match count > 0 {
         true -> {
-            let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes::<2048>(@wide, 128, 7, 0, 3, 34603008, 0);
+            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<2048>(@wide, 128, 7, 0, 3, 34603008, 0);
             match handle != 0 && handle != -1 {
                 true -> blocks? windows_canonicalize_query_and_close(handle, output),
                 false -> (|control|::windows_filesystem_native_failure_i32())
@@ -63,7 +63,7 @@ machine windows_canonicalize_open_large(
     wide[32767] = 0;
     let outcome: i32 = match count > 0 {
         true -> {
-            let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes::<32768>(@wide, 128, 7, 0, 3, 34603008, 0);
+            let handle: i64 = blocks? |metadata_native|::WindowsFilesystemMetadataIo::open_attributes::<32768>(@wide, 128, 7, 0, 3, 34603008, 0);
             match handle != 0 && handle != -1 {
                 true -> blocks? windows_canonicalize_query_and_close(handle, output),
                 false -> (|control|::windows_filesystem_native_failure_i32())
@@ -101,7 +101,7 @@ machine windows_canonical_query(
     // Fast path: 4 KiB UTF-16 buffer covers standard paths; escalate to 32,768
     // units only when GetFinalPathNameByHandleW reports required >= 2048.
     mutable resolved: [u16; 2048];
-    let characters: u32 = blocks? |path_io|::WindowsFilesystemPathIo::final_path::<2048>(handle, @mutable resolved, 2048, 0);
+    let characters: u32 = blocks? |path_query_native|::WindowsFilesystemPathIo::final_path::<2048>(handle, @mutable resolved, 2048, 0);
     transition {
         characters == 0 -> (|control|::windows_filesystem_native_failure_i32()),
         characters < 2048 -> windows_encode_canonical_direct(@resolved[0..(characters as u64)], output),
@@ -119,7 +119,7 @@ machine windows_canonical_query_large(
 {
     // An extended-length Win32 path permits up to 32,767 UTF-16 units plus its terminator.
     mutable resolved: [u16; 32768];
-    let characters: u32 = blocks? |path_io|::WindowsFilesystemPathIo::final_path::<32768>(handle, @mutable resolved, 32768, 0);
+    let characters: u32 = blocks? |path_query_native|::WindowsFilesystemPathIo::final_path::<32768>(handle, @mutable resolved, 32768, 0);
     transition {
         characters == 0 -> (|control|::windows_filesystem_native_failure_i32()),
         characters < 32768 -> windows_encode_canonical_direct(@resolved[0..(characters as u64)], output),

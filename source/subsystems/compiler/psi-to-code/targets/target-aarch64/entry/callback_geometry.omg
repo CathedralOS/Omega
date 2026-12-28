@@ -1,8 +1,8 @@
 // Byte widths of AArch64 private callback field materialization.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/abi/callback_geometry.rs` 1:1.
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {psi_layouts_geometry}/scalar_fragments.omg as sf;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {psi_layouts_geometry}/scalar_fragments.omg;
 
 public data OptU16 [copy] {
     some: bool8;
@@ -10,16 +10,17 @@ public data OptU16 [copy] {
 }
 
 public machine callback_field_bytes(
-    root: |na|::MachineRegister,
-    placements: @[|sf|::LayoutPlacementReport]
+    root: |native_architecture|::MachineRegister,
+    placements: @[|scalar_fragments|::LayoutPlacementReport]
 ) -> OptU16 {
-    transition placements.length == 0u64 || root.wire_class != |na|::REG_CLASS_AARCH64_X || root.index > 30u8 || (root.index >= 15u8 && root.index <= 17u8) {
+    transition placements.length == 0u64 || root.wire_class != |native_architecture|::REG_CLASS_AARCH64_X || root.index > 30u8 || (root.index >= 15u8
+            && root.index <= 17u8) {
         true -> OptU16 { some: false, value: 0u16 },
         _ -> walk(placements, 0u64, 8u16)
     }
 
     machine walk(
-        placements: @[|sf|::LayoutPlacementReport],
+        placements: @[|scalar_fragments|::LayoutPlacementReport],
         placement_index: u64,
         total: u16
     ) -> OptU16
@@ -29,11 +30,14 @@ public machine callback_field_bytes(
         let selected_outcome: OptU16 = match placement_index < placements.length {
             false -> OptU16 { some: true, value: total },
             true -> {
-                let outcome: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 18446744073709551615u64);
-                let frag: |sf|::ScalarFragment = outcome.fragment;
-                let count: u32 = (frag.container_width_bits / 8u16) as u32;
-                let offset: u64 = frag.container_byte_offset;
-                let whole: bool8 = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
+                let outcome: |scalar_fragments|::PrivateAddressResult = |scalar_fragments|::private_address_fragment(
+                    placements[placement_index],
+                    18446744073709551615u64
+                );
+                let fragment: |scalar_fragments|::ScalarFragment = outcome.fragment;
+                let count: u32 = (fragment.container_width_bits / 8u16) as u32;
+                let offset: u64 = fragment.container_byte_offset;
+                let whole: bool8 = fragment.destination_lsb == 0u16 && fragment.width == fragment.container_width_bits;
                 let is_pow2: bool8 = count == 1u32 || count == 2u32 || count == 4u32 || count == 8u32;
                 let remaining: u32 = 65535u32 - (total as u32);
                 match {

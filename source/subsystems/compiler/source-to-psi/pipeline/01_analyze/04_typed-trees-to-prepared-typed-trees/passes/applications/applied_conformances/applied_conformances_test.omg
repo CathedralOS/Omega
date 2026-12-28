@@ -1,12 +1,12 @@
 use {compiler_checked_output}/counts.omg as output;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use applied_conformances.omg as ac;
+use {system}/virtual_memory/virtual_memory.omg;
+use applied_conformances.omg;
 
 public data Trap {}
 
 public trait Stage04AppliedConformancesTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -27,77 +27,77 @@ public machine test_collect_declared_application_roots_and_eligibility()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    let type_refs: [|ac|::TypeRefSummary; 5] = [
+    let type_refs: [|applied_conformances|::TypeRefSummary; 5] = [
         // 0: named type -> ignored
-        |ac|::TypeRefSummary {
-            kind: |ac|::TYPE_REF_NAMED,
+        |applied_conformances|::TypeRefSummary {
+            kind: |applied_conformances|::TYPE_REF_NAMED,
             base_symbol_valid: true,
             is_conformance_symbol: true,
             const_expr_is_name_with_static_app: false
         },
         // 1: generic conformance -> candidate
-        |ac|::TypeRefSummary {
-            kind: |ac|::TYPE_REF_GENERIC,
+        |applied_conformances|::TypeRefSummary {
+            kind: |applied_conformances|::TYPE_REF_GENERIC,
             base_symbol_valid: true,
             is_conformance_symbol: true,
             const_expr_is_name_with_static_app: false
         },
         // 2: generic data type (not conformance) -> ignored
-        |ac|::TypeRefSummary {
-            kind: |ac|::TYPE_REF_GENERIC,
+        |applied_conformances|::TypeRefSummary {
+            kind: |applied_conformances|::TYPE_REF_GENERIC,
             base_symbol_valid: true,
             is_conformance_symbol: false,
             const_expr_is_name_with_static_app: false
         },
         // 3: const expression naming static application -> candidate
-        |ac|::TypeRefSummary {
-            kind: |ac|::TYPE_REF_CONST_EXPRESSION,
+        |applied_conformances|::TypeRefSummary {
+            kind: |applied_conformances|::TYPE_REF_CONST_EXPRESSION,
             base_symbol_valid: false,
             is_conformance_symbol: false,
             const_expr_is_name_with_static_app: true
         },
         // 4: plain const expression -> ignored
-        |ac|::TypeRefSummary {
-            kind: |ac|::TYPE_REF_CONST_EXPRESSION,
+        |applied_conformances|::TypeRefSummary {
+            kind: |applied_conformances|::TYPE_REF_CONST_EXPRESSION,
             base_symbol_valid: false,
             is_conformance_symbol: false,
             const_expr_is_name_with_static_app: false
         }
     ];
     let argument_indices: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
-    let spans: [|ac|::OwnerArgumentSpan; 2] = [
-        |ac|::OwnerArgumentSpan {
+    let spans: [|applied_conformances|::OwnerArgumentSpan; 2] = [
+        |applied_conformances|::OwnerArgumentSpan {
             owner_symbol: 10u64,
             argument_start: 0u64,
             argument_count: 3u64
         },
-        |ac|::OwnerArgumentSpan {
+        |applied_conformances|::OwnerArgumentSpan {
             owner_symbol: 20u64,
             argument_start: 3u64,
             argument_count: 2u64
         }
     ];
-    mutable roots: [|ac|::CandidateConformanceRoot; 4] = [
-        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
-        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
-        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
-        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 }
+    mutable roots: [|applied_conformances|::CandidateConformanceRoot; 4] = [
+        |applied_conformances|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
+        |applied_conformances|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
+        |applied_conformances|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
+        |applied_conformances|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 }
     ];
-    let root_count_1: |output|::OutputCounts = |ac|::collect_declared_application_roots(
+    let root_count_1: |output|::OutputCounts = |applied_conformances|::collect_declared_application_roots(
         @spans[0u64..2u64],
         @argument_indices[0u64..5u64],
         @type_refs[0u64..5u64],
         @mutable roots[0u64..1u64]
     );
     assert_true(root_count_1.written_count == 1u64 && root_count_1.required_count == 2u64 && !root_count_1.count_overflow);
-    let root_count_2: |output|::OutputCounts = |ac|::collect_declared_application_roots(
+    let root_count_2: |output|::OutputCounts = |applied_conformances|::collect_declared_application_roots(
         @spans[0u64..2u64],
         @argument_indices[0u64..5u64],
         @type_refs[0u64..5u64],
         @mutable roots[0u64..2u64]
     );
     assert_true(root_count_2.written_count == 2u64 && root_count_2.required_count == 2u64 && !root_count_2.count_overflow);
-    let root_count_3: |output|::OutputCounts = |ac|::collect_declared_application_roots(
+    let root_count_3: |output|::OutputCounts = |applied_conformances|::collect_declared_application_roots(
         @spans[0u64..2u64],
         @argument_indices[0u64..5u64],
         @type_refs[0u64..5u64],
@@ -110,31 +110,31 @@ public machine test_collect_declared_application_roots_and_eligibility()
     assert_true(roots[1u64].occurrence_index == 3u64);
 
     // Eligibility checks mirror close_type_reference early rejection.
-    assert_true(|ac|::is_eligible_applied_conformance(|ac|::ConformanceEligibility {
+    assert_true(|applied_conformances|::is_eligible_applied_conformance(|applied_conformances|::ConformanceEligibility {
         argument_lifetime_count: 0u64,
         argument_count: 2u64,
         template_type_parameter_count: 2u64,
         template_lifetime_parameter_count: 0u64
     }));
-    assert_true(!|ac|::is_eligible_applied_conformance(|ac|::ConformanceEligibility {
+    assert_true(!|applied_conformances|::is_eligible_applied_conformance(|applied_conformances|::ConformanceEligibility {
         argument_lifetime_count: 1u64,
         argument_count: 2u64,
         template_type_parameter_count: 2u64,
         template_lifetime_parameter_count: 0u64
     }));
-    assert_true(!|ac|::is_eligible_applied_conformance(|ac|::ConformanceEligibility {
+    assert_true(!|applied_conformances|::is_eligible_applied_conformance(|applied_conformances|::ConformanceEligibility {
         argument_lifetime_count: 0u64,
         argument_count: 1u64,
         template_type_parameter_count: 2u64,
         template_lifetime_parameter_count: 0u64
     }));
-    assert_true(!|ac|::is_eligible_applied_conformance(|ac|::ConformanceEligibility {
+    assert_true(!|applied_conformances|::is_eligible_applied_conformance(|applied_conformances|::ConformanceEligibility {
         argument_lifetime_count: 0u64,
         argument_count: 0u64,
         template_type_parameter_count: 0u64,
         template_lifetime_parameter_count: 0u64
     }));
-    assert_true(!|ac|::is_eligible_applied_conformance(|ac|::ConformanceEligibility {
+    assert_true(!|applied_conformances|::is_eligible_applied_conformance(|applied_conformances|::ConformanceEligibility {
         argument_lifetime_count: 0u64,
         argument_count: 2u64,
         template_type_parameter_count: 2u64,
@@ -146,25 +146,33 @@ public machine test_lookup_copied_member_deduplicates_shared_realizations()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    let records: [|ac|::CopiedMemberRecord; 2] = [
-        |ac|::CopiedMemberRecord {
+    let records: [|applied_conformances|::CopiedMemberRecord; 2] = [
+        |applied_conformances|::CopiedMemberRecord {
             original_machine: 100u64,
             closed_machine: 1000u64,
             closed_state: 1001u64
         },
-        |ac|::CopiedMemberRecord {
+        |applied_conformances|::CopiedMemberRecord {
             original_machine: 200u64,
             closed_machine: 2000u64,
             closed_state: 2001u64
         }
     ];
-    let hit: |ac|::CopiedMemberLookup = |ac|::lookup_copied_member(@records[0u64..2u64], 2u64, 200u64);
-    assert_true(hit.found);
-    assert_true(hit.closed_machine == 2000u64);
-    assert_true(hit.closed_state == 2001u64);
+    let first_copied_member_lookup: |applied_conformances|::CopiedMemberLookup = |applied_conformances|::lookup_copied_member(
+        @records[0u64..2u64],
+        2u64,
+        200u64
+    );
+    assert_true(first_copied_member_lookup.found);
+    assert_true(first_copied_member_lookup.closed_machine == 2000u64);
+    assert_true(first_copied_member_lookup.closed_state == 2001u64);
 
-    let miss: |ac|::CopiedMemberLookup = |ac|::lookup_copied_member(@records[0u64..2u64], 2u64, 300u64);
-    assert_true(!miss.found);
+    let second_copied_member_lookup: |applied_conformances|::CopiedMemberLookup = |applied_conformances|::lookup_copied_member(
+        @records[0u64..2u64],
+        2u64,
+        300u64
+    );
+    assert_true(!second_copied_member_lookup.found);
 }
 
 public machine test_conformance_specialization_borrowed_probe_and_empty_args_gating()
@@ -172,17 +180,35 @@ public machine test_conformance_specialization_borrowed_probe_and_empty_args_gat
     crashes? Trap
 {
     // Cache hit skips identity-key cloning and all specialization work.
-    let hit: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(true, 3u64, true, 10u64, 20u64);
-    assert_true(!hit.needs_key_clone && !hit.needs_template_arg_substitution);
-    assert_true(!hit.needs_const_expr_settlement && !hit.needs_data_app_prepare);
+    let first_conformance_specialization_work_plan: |applied_conformances|::ConformanceSpecWorkPlan = |applied_conformances|::classify_conformance_specialization_work(
+        true,
+        3u64,
+        true,
+        10u64,
+        20u64
+    );
+    assert_true(!first_conformance_specialization_work_plan.needs_key_clone && !first_conformance_specialization_work_plan.needs_template_arg_substitution);
+    assert_true(!first_conformance_specialization_work_plan.needs_const_expr_settlement && !first_conformance_specialization_work_plan.needs_data_app_prepare);
 
     // Cache miss with zero template arguments skips arg substitution and data_applications::prepare_from.
-    let empty_args: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(false, 0u64, false, 10u64, 10u64);
-    assert_true(empty_args.needs_key_clone && !empty_args.needs_template_arg_substitution);
-    assert_true(!empty_args.needs_const_expr_settlement && !empty_args.needs_data_app_prepare);
+    let empty_arguments: |applied_conformances|::ConformanceSpecWorkPlan = |applied_conformances|::classify_conformance_specialization_work(
+        false,
+        0u64,
+        false,
+        10u64,
+        10u64
+    );
+    assert_true(empty_arguments.needs_key_clone && !empty_arguments.needs_template_arg_substitution);
+    assert_true(!empty_arguments.needs_const_expr_settlement && !empty_arguments.needs_data_app_prepare);
 
     // Cache miss with template arguments and type-table growth runs full pipeline.
-    let full: |ac|::ConformanceSpecWorkPlan = |ac|::classify_conformance_specialization_work(false, 2u64, true, 10u64, 14u64);
+    let full: |applied_conformances|::ConformanceSpecWorkPlan = |applied_conformances|::classify_conformance_specialization_work(
+        false,
+        2u64,
+        true,
+        10u64,
+        14u64
+    );
     assert_true(full.needs_key_clone && full.needs_template_arg_substitution);
     assert_true(full.needs_const_expr_settlement && full.needs_data_app_prepare);
 }
@@ -191,33 +217,33 @@ public machine test_applied_impl_header_empty_span_skip_and_filtering()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    let headers: [|ac|::AppliedImplHeaderSpec; 4] = [
-        |ac|::AppliedImplHeaderSpec {
+    let headers: [|applied_conformances|::AppliedImplHeaderSpec; 4] = [
+        |applied_conformances|::AppliedImplHeaderSpec {
             argument_count: 0u64,
             has_generic_conformance_arg: false,
             has_lifetime_args: false,
             is_closed_arg: false
         },
-        |ac|::AppliedImplHeaderSpec {
+        |applied_conformances|::AppliedImplHeaderSpec {
             argument_count: 1u64,
             has_generic_conformance_arg: true,
             has_lifetime_args: false,
             is_closed_arg: true
         },
-        |ac|::AppliedImplHeaderSpec {
+        |applied_conformances|::AppliedImplHeaderSpec {
             argument_count: 1u64,
             has_generic_conformance_arg: true,
             has_lifetime_args: true,
             is_closed_arg: true
         },
-        |ac|::AppliedImplHeaderSpec {
+        |applied_conformances|::AppliedImplHeaderSpec {
             argument_count: 0u64,
             has_generic_conformance_arg: true,
             has_lifetime_args: false,
             is_closed_arg: true
         }
     ];
-    let summary: |ac|::AppliedImplScanSummary = |ac|::count_applied_impl_target_candidates(@headers[..]);
+    let summary: |applied_conformances|::AppliedImplScanSummary = |applied_conformances|::count_applied_impl_target_candidates(@headers[..]);
     assert_true(summary.skipped_empty_spans == 2u64);
     assert_true(summary.selected_targets == 1u64);
 }
@@ -226,37 +252,37 @@ public machine test_declared_application_gate_and_receiver_kind_dispatch()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    let non_generic_conformances: [|ac|::ConformanceTemplateRow; 2] = [
-        |ac|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
-        |ac|::ConformanceTemplateRow { type_parameter_count: 1u64, lifetime_parameter_count: 1u64 }
+    let non_generic_conformances: [|applied_conformances|::ConformanceTemplateRow; 2] = [
+        |applied_conformances|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
+        |applied_conformances|::ConformanceTemplateRow { type_parameter_count: 1u64, lifetime_parameter_count: 1u64 }
     ];
-    let generic_conformances: [|ac|::ConformanceTemplateRow; 2] = [
-        |ac|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
-        |ac|::ConformanceTemplateRow { type_parameter_count: 2u64, lifetime_parameter_count: 0u64 }
+    let generic_conformances: [|applied_conformances|::ConformanceTemplateRow; 2] = [
+        |applied_conformances|::ConformanceTemplateRow { type_parameter_count: 0u64, lifetime_parameter_count: 0u64 },
+        |applied_conformances|::ConformanceTemplateRow { type_parameter_count: 2u64, lifetime_parameter_count: 0u64 }
     ];
-    let type_refs: [|ac|::TypeRefSummary; 1] = [|ac|::TypeRefSummary { kind: |ac|::TYPE_REF_GENERIC, base_symbol_valid: true, is_conformance_symbol: true, const_expr_is_name_with_static_app: false }];
-    let arg_indices: [u64; 1] = [0u64];
-    let spans: [|ac|::OwnerArgumentSpan; 1] = [|ac|::OwnerArgumentSpan { owner_symbol: 77u64, argument_start: 0u64, argument_count: 1u64 }];
-    mutable roots: [|ac|::CandidateConformanceRoot; 2] = [
-        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
-        |ac|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 }
+    let type_refs: [|applied_conformances|::TypeRefSummary; 1] = [|applied_conformances|::TypeRefSummary { kind: |applied_conformances|::TYPE_REF_GENERIC, base_symbol_valid: true, is_conformance_symbol: true, const_expr_is_name_with_static_app: false }];
+    let argument_indices: [u64; 1] = [0u64];
+    let spans: [|applied_conformances|::OwnerArgumentSpan; 1] = [|applied_conformances|::OwnerArgumentSpan { owner_symbol: 77u64, argument_start: 0u64, argument_count: 1u64 }];
+    mutable roots: [|applied_conformances|::CandidateConformanceRoot; 2] = [
+        |applied_conformances|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 },
+        |applied_conformances|::CandidateConformanceRoot { owner_symbol: 0u64, occurrence_index: 0u64 }
     ];
 
     // Without a lifetime-free generic conformance, gated root collection returns 0 immediately.
-    let gated_skip: |output|::OutputCounts = |ac|::collect_declared_application_roots_gated(
+    let gated_skip: |output|::OutputCounts = |applied_conformances|::collect_declared_application_roots_gated(
         @non_generic_conformances[..],
         @spans[..],
-        @arg_indices[..],
+        @argument_indices[..],
         @type_refs[..],
         @mutable roots[..]
     );
     assert_true(gated_skip.written_count == 0u64 && gated_skip.required_count == 0u64 && !gated_skip.count_overflow);
 
     // With a lifetime-free generic conformance, gated root collection collects matching roots.
-    let gated_found: |output|::OutputCounts = |ac|::collect_declared_application_roots_gated(
+    let gated_found: |output|::OutputCounts = |applied_conformances|::collect_declared_application_roots_gated(
         @generic_conformances[..],
         @spans[..],
-        @arg_indices[..],
+        @argument_indices[..],
         @type_refs[..],
         @mutable roots[..]
     );
@@ -264,16 +290,16 @@ public machine test_declared_application_gate_and_receiver_kind_dispatch()
     assert_true(roots[0u64].owner_symbol == 77u64);
 
     // Single SymbolKind dispatch for record receivers.
-    assert_true(|ac|::classify_record_receiver_symbol_kind(false, |ac|::RECEIVER_KIND_CONFORMANCE, false) == |ac|::RECEIVER_ROUTE_SKIP);
-    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_CONFORMANCE, false) == |ac|::RECEIVER_ROUTE_DIRECT_CONFORMANCE);
-    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_TRAIT, true) == |ac|::RECEIVER_ROUTE_BOUNDARY_TRAIT);
-    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_TRAIT, false) == |ac|::RECEIVER_ROUTE_SKIP);
-    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_CONST, false) == |ac|::RECEIVER_ROUTE_NAMED_CONST);
-    assert_true(|ac|::classify_record_receiver_symbol_kind(true, |ac|::RECEIVER_KIND_OTHER, false) == |ac|::RECEIVER_ROUTE_SKIP);
+    assert_true(|applied_conformances|::classify_record_receiver_symbol_kind(false, |applied_conformances|::RECEIVER_KIND_CONFORMANCE, false) == |applied_conformances|::RECEIVER_ROUTE_SKIP);
+    assert_true(|applied_conformances|::classify_record_receiver_symbol_kind(true, |applied_conformances|::RECEIVER_KIND_CONFORMANCE, false) == |applied_conformances|::RECEIVER_ROUTE_DIRECT_CONFORMANCE);
+    assert_true(|applied_conformances|::classify_record_receiver_symbol_kind(true, |applied_conformances|::RECEIVER_KIND_TRAIT, true) == |applied_conformances|::RECEIVER_ROUTE_BOUNDARY_TRAIT);
+    assert_true(|applied_conformances|::classify_record_receiver_symbol_kind(true, |applied_conformances|::RECEIVER_KIND_TRAIT, false) == |applied_conformances|::RECEIVER_ROUTE_SKIP);
+    assert_true(|applied_conformances|::classify_record_receiver_symbol_kind(true, |applied_conformances|::RECEIVER_KIND_CONST, false) == |applied_conformances|::RECEIVER_ROUTE_NAMED_CONST);
+    assert_true(|applied_conformances|::classify_record_receiver_symbol_kind(true, |applied_conformances|::RECEIVER_KIND_OTHER, false) == |applied_conformances|::RECEIVER_ROUTE_SKIP);
 }
 
 machine init_applied_impl_headers_4200(
-    headers: @mutable [|ac|::AppliedImplHeaderSpec],
+    headers: @mutable [|applied_conformances|::AppliedImplHeaderSpec],
     index: u64
 )
     requires headers.length == 4200u64 && index <= 4200u64
@@ -284,19 +310,22 @@ machine init_applied_impl_headers_4200(
         true -> {
             let bucket: u64 = index % 3u64;
             headers[index] = match bucket {
-                0u64 -> |ac|::AppliedImplHeaderSpec {
+                0u64 ->
+                    |applied_conformances|::AppliedImplHeaderSpec {
                         argument_count: 0u64,
                         has_generic_conformance_arg: true,
                         has_lifetime_args: false,
                         is_closed_arg: true
                     },
-                1u64 -> |ac|::AppliedImplHeaderSpec {
+                1u64 ->
+                    |applied_conformances|::AppliedImplHeaderSpec {
                         argument_count: 2u64,
                         has_generic_conformance_arg: true,
                         has_lifetime_args: false,
                         is_closed_arg: true
                     },
-                _ -> |ac|::AppliedImplHeaderSpec {
+                _ ->
+                    |applied_conformances|::AppliedImplHeaderSpec {
                         argument_count: 2u64,
                         has_generic_conformance_arg: true,
                         has_lifetime_args: true,
@@ -312,9 +341,9 @@ public machine test_count_applied_impl_target_candidates_above_4096()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    mutable headers: [|ac|::AppliedImplHeaderSpec; 4200];
+    mutable headers: [|applied_conformances|::AppliedImplHeaderSpec; 4200];
     init_applied_impl_headers_4200(@mutable headers[..], 0u64);
-    let sum: |ac|::AppliedImplScanSummary = |ac|::count_applied_impl_target_candidates(@headers[..]);
+    let sum: |applied_conformances|::AppliedImplScanSummary = |applied_conformances|::count_applied_impl_target_candidates(@headers[..]);
     assert_true(sum.skipped_empty_spans == 1400u64 && sum.selected_targets == 1400u64);
 }
 
@@ -322,75 +351,75 @@ public machine test_count_applied_impl_target_candidates_above_4096()
 // conformance `requires` strengthening refusal, and same-family record transport twins.
 public machine test_conformance_defaults_refinement_and_same_family_transport()
     satisfies Stage04AppliedConformancesTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // #23864: diamond inheritance of the same implementation passes; distinct implementations conflict.
-    let diamond_defaults: [|ac|::InheritedDefaultCandidate; 2] = [
-        |ac|::InheritedDefaultCandidate {
+    let diamond_defaults: [|applied_conformances|::InheritedDefaultCandidate; 2] = [
+        |applied_conformances|::InheritedDefaultCandidate {
             method_name_id: 10u64,
             parent_trait_id: 1u64,
             implementation_id: 99u64
         },
-        |ac|::InheritedDefaultCandidate {
+        |applied_conformances|::InheritedDefaultCandidate {
             method_name_id: 10u64,
             parent_trait_id: 2u64,
             implementation_id: 99u64
         }
     ];
-    assert_true(|ac|::detect_inherited_default_conflict(@diamond_defaults[..], 2u64) == |ac|::DEFAULT_CONFLICT_OK);
+    assert_true(|applied_conformances|::detect_inherited_default_conflict(@diamond_defaults[..], 2u64) == |applied_conformances|::DEFAULT_CONFLICT_OK);
 
-    let conflicting_defaults: [|ac|::InheritedDefaultCandidate; 2] = [
-        |ac|::InheritedDefaultCandidate {
+    let conflicting_defaults: [|applied_conformances|::InheritedDefaultCandidate; 2] = [
+        |applied_conformances|::InheritedDefaultCandidate {
             method_name_id: 10u64,
             parent_trait_id: 1u64,
             implementation_id: 99u64
         },
-        |ac|::InheritedDefaultCandidate {
+        |applied_conformances|::InheritedDefaultCandidate {
             method_name_id: 10u64,
             parent_trait_id: 2u64,
             implementation_id: 100u64
         }
     ];
-    assert_true(|ac|::detect_inherited_default_conflict(@conflicting_defaults[..], 2u64) == |ac|::DEFAULT_CONFLICT_AMBIGUOUS_PARENT);
+    assert_true(|applied_conformances|::detect_inherited_default_conflict(@conflicting_defaults[..], 2u64) == |applied_conformances|::DEFAULT_CONFLICT_AMBIGUOUS_PARENT);
 
     // O(N) hashed path (> 16 candidates): 64 diamond-inherited methods pass;
     // a 3-way conflict (p1, i1), (p1, i2), (p2, i1) on one method is refused.
-    mutable many_ok: [|ac|::InheritedDefaultCandidate; 128];
+    mutable many_ok: [|applied_conformances|::InheritedDefaultCandidate; 128];
     fill_diamond_candidates(@mutable many_ok[..], 0u64, 64u64);
-    assert_true(|ac|::detect_inherited_default_conflict(@many_ok[..], 128u64) == |ac|::DEFAULT_CONFLICT_OK);
+    assert_true(|applied_conformances|::detect_inherited_default_conflict(@many_ok[..], 128u64) == |applied_conformances|::DEFAULT_CONFLICT_OK);
 
-    many_ok[125u64] = |ac|::InheritedDefaultCandidate {
+    many_ok[125u64] = |applied_conformances|::InheritedDefaultCandidate {
         method_name_id: 20u64,
         parent_trait_id: 1001u64,
         implementation_id: 2001u64
     };
-    many_ok[126u64] = |ac|::InheritedDefaultCandidate {
+    many_ok[126u64] = |applied_conformances|::InheritedDefaultCandidate {
         method_name_id: 20u64,
         parent_trait_id: 1001u64,
         implementation_id: 2002u64
     };
-    many_ok[127u64] = |ac|::InheritedDefaultCandidate {
+    many_ok[127u64] = |applied_conformances|::InheritedDefaultCandidate {
         method_name_id: 20u64,
         parent_trait_id: 1002u64,
         implementation_id: 2001u64
     };
-    assert_true(|ac|::detect_inherited_default_conflict(@many_ok[..], 128u64) == |ac|::DEFAULT_CONFLICT_AMBIGUOUS_PARENT);
+    assert_true(|applied_conformances|::detect_inherited_default_conflict(@many_ok[..], 128u64) == |applied_conformances|::DEFAULT_CONFLICT_AMBIGUOUS_PARENT);
 
     // #23864: RequirementBinding rejects rebinding declared conformers and non-plain-machine bindings.
-    assert_true(|ac|::validate_requirement_binding_target(false, true, true));
-    assert_true(!|ac|::validate_requirement_binding_target(true, true, true));
-    assert_true(!|ac|::validate_requirement_binding_target(false, false, true));
-    assert_true(!|ac|::validate_requirement_binding_target(false, true, false));
+    assert_true(|applied_conformances|::validate_requirement_binding_target(false, true, true));
+    assert_true(!|applied_conformances|::validate_requirement_binding_target(true, true, true));
+    assert_true(!|applied_conformances|::validate_requirement_binding_target(false, false, true));
+    assert_true(!|applied_conformances|::validate_requirement_binding_target(false, true, false));
 
     // #24021: conformance must not strengthen an omitted trait precondition.
-    assert_true(|ac|::validate_conformance_requires_refinement(false, false, false));
-    assert_true(|ac|::validate_conformance_requires_refinement(true, true, true));
-    assert_true(!|ac|::validate_conformance_requires_refinement(false, true, true));
-    assert_true(!|ac|::validate_conformance_requires_refinement(true, true, false));
+    assert_true(|applied_conformances|::validate_conformance_requires_refinement(false, false, false));
+    assert_true(|applied_conformances|::validate_conformance_requires_refinement(true, true, true));
+    assert_true(!|applied_conformances|::validate_conformance_requires_refinement(false, true, true));
+    assert_true(!|applied_conformances|::validate_conformance_requires_refinement(true, true, false));
 
     // #23886: same-family record transport requires matching schema + identical affine form or proved equality.
-    let identical_affine: |ac|::SameFamilyTransportSpec = |ac|::SameFamilyTransportSpec {
+    let identical_affine: |applied_conformances|::SameFamilyTransportSpec = |applied_conformances|::SameFamilyTransportSpec {
         source_schema_id: 50u64,
         target_schema_id: 50u64,
         source_coeff: 2i64,
@@ -399,23 +428,23 @@ public machine test_conformance_defaults_refinement_and_same_family_transport()
         target_offset: 1i64,
         has_proved_index_equality: false
     };
-    assert_true(|ac|::validate_same_family_record_transport(identical_affine));
+    assert_true(|applied_conformances|::validate_same_family_record_transport(identical_affine));
 
-    mutable proved_distinct_affine: |ac|::SameFamilyTransportSpec = identical_affine;
+    mutable proved_distinct_affine: |applied_conformances|::SameFamilyTransportSpec = identical_affine;
     proved_distinct_affine.target_offset = 3i64;
     proved_distinct_affine.has_proved_index_equality = true;
-    assert_true(|ac|::validate_same_family_record_transport(proved_distinct_affine));
+    assert_true(|applied_conformances|::validate_same_family_record_transport(proved_distinct_affine));
 
-    mutable unproved_distinct_affine: |ac|::SameFamilyTransportSpec = proved_distinct_affine;
+    mutable unproved_distinct_affine: |applied_conformances|::SameFamilyTransportSpec = proved_distinct_affine;
     unproved_distinct_affine.has_proved_index_equality = false;
-    assert_true(!|ac|::validate_same_family_record_transport(unproved_distinct_affine));
+    assert_true(!|applied_conformances|::validate_same_family_record_transport(unproved_distinct_affine));
 
-    mutable mismatched_schema: |ac|::SameFamilyTransportSpec = identical_affine;
+    mutable mismatched_schema: |applied_conformances|::SameFamilyTransportSpec = identical_affine;
     mismatched_schema.target_schema_id = 51u64;
-    assert_true(!|ac|::validate_same_family_record_transport(mismatched_schema));
+    assert_true(!|applied_conformances|::validate_same_family_record_transport(mismatched_schema));
 
     machine fill_diamond_candidates(
-        rows: @mutable [|ac|::InheritedDefaultCandidate],
+        rows: @mutable [|applied_conformances|::InheritedDefaultCandidate],
         method_index: u64,
         method_count: u64
     )
@@ -426,12 +455,12 @@ public machine test_conformance_defaults_refinement_and_same_family_transport()
             false -> {},
             true -> {
                 let first_slot: u64 = method_index * 2u64;
-                rows[first_slot] = |ac|::InheritedDefaultCandidate {
+                rows[first_slot] = |applied_conformances|::InheritedDefaultCandidate {
                     method_name_id: method_index + 100u64,
                     parent_trait_id: 1u64,
                     implementation_id: method_index + 5000u64
                 };
-                rows[first_slot + 1u64] = |ac|::InheritedDefaultCandidate {
+                rows[first_slot + 1u64] = |applied_conformances|::InheritedDefaultCandidate {
                     method_name_id: method_index + 100u64,
                     parent_trait_id: 2u64,
                     implementation_id: method_index + 5000u64
@@ -448,50 +477,50 @@ public machine test_open_generic_args_and_open_conformance_contracts()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    let closed_args: [|ac|::PreappliedConformanceArg; 3] = [
-        |ac|::PreappliedConformanceArg {
-            param_kind: |ac|::CONF_PARAM_TYPE,
+    let closed_arguments: [|applied_conformances|::PreappliedConformanceArg; 3] = [
+        |applied_conformances|::PreappliedConformanceArg {
+            param_kind: |applied_conformances|::CONF_PARAM_TYPE,
             is_closed_const_value: false,
             is_const_integer_type: false,
             is_generic_type_param: false
         },
-        |ac|::PreappliedConformanceArg {
-            param_kind: |ac|::CONF_PARAM_CONST,
+        |applied_conformances|::PreappliedConformanceArg {
+            param_kind: |applied_conformances|::CONF_PARAM_CONST,
             is_closed_const_value: true,
             is_const_integer_type: false,
             is_generic_type_param: false
         },
-        |ac|::PreappliedConformanceArg {
-            param_kind: |ac|::CONF_PARAM_ALWAYS_CLOSED_ROLE,
+        |applied_conformances|::PreappliedConformanceArg {
+            param_kind: |applied_conformances|::CONF_PARAM_ALWAYS_CLOSED_ROLE,
             is_closed_const_value: false,
             is_const_integer_type: false,
             is_generic_type_param: false
         }
     ];
-    assert_true(|ac|::are_preapplied_conformance_args_closed(@closed_args[..]));
+    assert_true(|applied_conformances|::are_preapplied_conformance_args_closed(@closed_arguments[..]));
 
     // Open const operand (e.g., `Base + 4` raw TypeId leaked on GenericInstance) is rejected.
-    let open_const_arg: [|ac|::PreappliedConformanceArg; 1] = [|ac|::PreappliedConformanceArg { param_kind: |ac|::CONF_PARAM_CONST, is_closed_const_value: false, is_const_integer_type: false, is_generic_type_param: false }];
-    assert_true(!|ac|::are_preapplied_conformance_args_closed(@open_const_arg[..]));
+    let open_constant_argument: [|applied_conformances|::PreappliedConformanceArg; 1] = [|applied_conformances|::PreappliedConformanceArg { param_kind: |applied_conformances|::CONF_PARAM_CONST, is_closed_const_value: false, is_const_integer_type: false, is_generic_type_param: false }];
+    assert_true(!|applied_conformances|::are_preapplied_conformance_args_closed(@open_constant_argument[..]));
 
     // Open type parameter (`GenericParam`) is rejected.
-    let open_type_arg: [|ac|::PreappliedConformanceArg; 1] = [|ac|::PreappliedConformanceArg { param_kind: |ac|::CONF_PARAM_TYPE, is_closed_const_value: false, is_const_integer_type: false, is_generic_type_param: true }];
-    assert_true(!|ac|::are_preapplied_conformance_args_closed(@open_type_arg[..]));
+    let open_type_argument: [|applied_conformances|::PreappliedConformanceArg; 1] = [|applied_conformances|::PreappliedConformanceArg { param_kind: |applied_conformances|::CONF_PARAM_TYPE, is_closed_const_value: false, is_const_integer_type: false, is_generic_type_param: true }];
+    assert_true(!|applied_conformances|::are_preapplied_conformance_args_closed(@open_type_argument[..]));
 
     // Unknown parameter kind fails closed.
-    let unknown_arg: [|ac|::PreappliedConformanceArg; 1] = [|ac|::PreappliedConformanceArg { param_kind: 99u8, is_closed_const_value: true, is_const_integer_type: true, is_generic_type_param: false }];
-    assert_true(!|ac|::are_preapplied_conformance_args_closed(@unknown_arg[..]));
+    let unknown_argument: [|applied_conformances|::PreappliedConformanceArg; 1] = [|applied_conformances|::PreappliedConformanceArg { param_kind: 99u8, is_closed_const_value: true, is_const_integer_type: true, is_generic_type_param: false }];
+    assert_true(!|applied_conformances|::are_preapplied_conformance_args_closed(@unknown_argument[..]));
 
     // Synthetic open-check callback invocation allows only trailing [base..total) params.
-    assert_true(|ac|::open_conformance_allows_callback_invocation(2u64, 2u64, 4u64));
-    assert_true(|ac|::open_conformance_allows_callback_invocation(3u64, 2u64, 4u64));
-    assert_true(!|ac|::open_conformance_allows_callback_invocation(1u64, 2u64, 4u64));
-    assert_true(!|ac|::open_conformance_allows_callback_invocation(4u64, 2u64, 4u64));
+    assert_true(|applied_conformances|::open_conformance_allows_callback_invocation(2u64, 2u64, 4u64));
+    assert_true(|applied_conformances|::open_conformance_allows_callback_invocation(3u64, 2u64, 4u64));
+    assert_true(!|applied_conformances|::open_conformance_allows_callback_invocation(1u64, 2u64, 4u64));
+    assert_true(!|applied_conformances|::open_conformance_allows_callback_invocation(4u64, 2u64, 4u64));
 
     // Member contract spec-arg alignment checks conformance padding + lowering success.
-    assert_true(|ac|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 3u64));
-    assert_true(!|ac|::open_conformance_member_contracts_admitted(false, 2u64, 1u64, 3u64));
-    assert_true(!|ac|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 2u64));
+    assert_true(|applied_conformances|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 3u64));
+    assert_true(!|applied_conformances|::open_conformance_member_contracts_admitted(false, 2u64, 1u64, 3u64));
+    assert_true(!|applied_conformances|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 2u64));
 }
 
 // #24227: nested conformance trait argument substitution and inherited member types.
@@ -499,46 +528,46 @@ public machine test_nested_conformance_trait_args_and_inherited_member_types()
     satisfies Stage04AppliedConformancesTests::run
     crashes? Trap
 {
-    let matched: |ac|::ConformanceTraitArgCheck = |ac|::ConformanceTraitArgCheck {
+    let matched: |applied_conformances|::ConformanceTraitArgCheck = |applied_conformances|::ConformanceTraitArgCheck {
         conformance_trait_matches_bound: true,
         expected_arg_count: 2u64,
         raw_arg_count: 2u64,
         substituted_args_match_expected: true
     };
-    assert_true(|ac|::nested_conformance_trait_args_match(matched));
+    assert_true(|applied_conformances|::nested_conformance_trait_args_match(matched));
 
-    mutable mismatched_sub: |ac|::ConformanceTraitArgCheck = matched;
+    mutable mismatched_sub: |applied_conformances|::ConformanceTraitArgCheck = matched;
     mismatched_sub.substituted_args_match_expected = false;
-    assert_true(!|ac|::nested_conformance_trait_args_match(mismatched_sub));
+    assert_true(!|applied_conformances|::nested_conformance_trait_args_match(mismatched_sub));
 
-    mutable mismatched_arity: |ac|::ConformanceTraitArgCheck = matched;
+    mutable mismatched_arity: |applied_conformances|::ConformanceTraitArgCheck = matched;
     mismatched_arity.raw_arg_count = 1u64;
-    assert_true(!|ac|::nested_conformance_trait_args_match(mismatched_arity));
+    assert_true(!|applied_conformances|::nested_conformance_trait_args_match(mismatched_arity));
 
-    let matching_params: [|ac|::InheritedMemberParamPair; 2] = [
-        |ac|::InheritedMemberParamPair {
+    let matching_parameters: [|applied_conformances|::InheritedMemberParamPair; 2] = [
+        |applied_conformances|::InheritedMemberParamPair {
             signature_param_name_id: 11u64,
             concrete_param_name_id: 11u64
         },
-        |ac|::InheritedMemberParamPair {
+        |applied_conformances|::InheritedMemberParamPair {
             signature_param_name_id: 22u64,
             concrete_param_name_id: 22u64
         }
     ];
-    assert_true(|ac|::use_concrete_inherited_member_types(true, 2u64, 2u64, @matching_params[..]));
-    assert_true(!|ac|::use_concrete_inherited_member_types(false, 2u64, 2u64, @matching_params[..]));
+    assert_true(|applied_conformances|::use_concrete_inherited_member_types(true, 2u64, 2u64, @matching_parameters[..]));
+    assert_true(!|applied_conformances|::use_concrete_inherited_member_types(false, 2u64, 2u64, @matching_parameters[..]));
 
-    let renamed_params: [|ac|::InheritedMemberParamPair; 2] = [
-        |ac|::InheritedMemberParamPair {
+    let renamed_parameters: [|applied_conformances|::InheritedMemberParamPair; 2] = [
+        |applied_conformances|::InheritedMemberParamPair {
             signature_param_name_id: 11u64,
             concrete_param_name_id: 11u64
         },
-        |ac|::InheritedMemberParamPair {
+        |applied_conformances|::InheritedMemberParamPair {
             signature_param_name_id: 22u64,
             concrete_param_name_id: 33u64
         }
     ];
-    assert_true(!|ac|::use_concrete_inherited_member_types(true, 2u64, 2u64, @renamed_params[..]));
+    assert_true(!|applied_conformances|::use_concrete_inherited_member_types(true, 2u64, 2u64, @renamed_parameters[..]));
 }
 
 // #24416: fail-closed untagged TypeId rejection.
@@ -547,8 +576,8 @@ public machine test_untagged_type_id_refusal()
     crashes? Trap
 {
     // #24416: tagged const/symbol/ConstInteger accepted; raw untagged TypeId refused.
-    assert_true(|ac|::resolve_tagged_spec_const_arg_status(true, false, false) == |ac|::SPEC_CONST_OK);
-    assert_true(|ac|::resolve_tagged_spec_const_arg_status(false, true, false) == |ac|::SPEC_CONST_OK);
-    assert_true(|ac|::resolve_tagged_spec_const_arg_status(false, false, true) == |ac|::SPEC_CONST_OK);
-    assert_true(|ac|::resolve_tagged_spec_const_arg_status(false, false, false) == |ac|::SPEC_CONST_UNRESOLVED);
+    assert_true(|applied_conformances|::resolve_tagged_spec_const_arg_status(true, false, false) == |applied_conformances|::SPEC_CONST_OK);
+    assert_true(|applied_conformances|::resolve_tagged_spec_const_arg_status(false, true, false) == |applied_conformances|::SPEC_CONST_OK);
+    assert_true(|applied_conformances|::resolve_tagged_spec_const_arg_status(false, false, true) == |applied_conformances|::SPEC_CONST_OK);
+    assert_true(|applied_conformances|::resolve_tagged_spec_const_arg_status(false, false, false) == |applied_conformances|::SPEC_CONST_UNRESOLVED);
 }

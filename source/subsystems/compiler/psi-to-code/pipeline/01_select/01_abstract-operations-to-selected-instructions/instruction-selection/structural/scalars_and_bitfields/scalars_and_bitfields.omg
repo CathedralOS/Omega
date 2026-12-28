@@ -5,27 +5,27 @@
 // - `scalars/` — bitfield masks and fragmented scalar lowering (`bitfields`, `fragmented_and_scalar_lowering`)
 // - `packed/` — packed integer, int256, f32x8, and primitive map lowering
 
-use scalars/bitfields.omg as sc;
-use scalars/fragmented_and_scalar_lowering.omg as fsl;
+use scalars/bitfields.omg;
+use scalars/fragmented_and_scalar_lowering.omg;
 use packed/packed_f32x8_lowering.omg as pf8;
 use packed/packed_int256_lowering.omg as pi256;
-use packed/packed_primitive_map_lowering.omg as ppm;
+use packed/packed_primitive_map_lowering.omg;
 use packed/packed_integer_lowering.omg as pi128;
 
 // 1. structural_scalars_and_bitfields.omg
 public machine ssb_low_bit_mask_u64(
     width: u64
 ) -> u64 {
-    |sc|::low_bit_mask_u64(width)
+    |bitfields|::low_bit_mask_u64(width)
 }
 
 // 2. fragmented_and_scalar_lowering.omg
 public machine ssb_emit_constant(
-    st: @mutable |fsl|::EmitState,
-    insts: @mutable [|fsl|::EmittedInst],
+    st: @mutable |fragmented_and_scalar_lowering|::EmitState,
+    insts: @mutable [|fragmented_and_scalar_lowering|::EmittedInst],
     value: u64
-) -> |fsl|::EmitVregResult {
-    |fsl|::emit_constant(st, insts, value)
+) -> |fragmented_and_scalar_lowering|::EmitVregResult {
+    |fragmented_and_scalar_lowering|::emit_constant(st, insts, value)
 }
 
 // 3. packed_f32x8_lowering.omg
@@ -51,7 +51,7 @@ public machine ssb_is_int256_op(
 public machine ssb_is_f32x8_op_id(
     op_id: u64
 ) -> bool8 {
-    |ppm|::is_f32x8_op_id(op_id)
+    |packed_primitive_map_lowering|::is_f32x8_op_id(op_id)
 }
 
 // 6. packed_integer_lowering.omg

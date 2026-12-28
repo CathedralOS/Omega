@@ -108,11 +108,11 @@ public machine admit_projected_integer(
                         true -> PROJ_OK,
                         false -> {
                             let half_shift: u64 = (bits - 1u16) as u64;
-                            let max_pos: u64 = (1u64 << half_shift) - 1u64;
+                            let maximum_position: u64 = (1u64 << half_shift) - 1u64;
                             let max_neg_mag: u64 = 1u64 << half_shift;
                             match value >= 0i64 {
                                 true ->
-                                    match (value as u64) <= max_pos {
+                                    match (value as u64) <= maximum_position {
                                         true -> PROJ_OK,
                                         false -> PROJ_ERR_INTEGER_RANGE
                                     },
@@ -342,12 +342,12 @@ public machine project_finite_family_rows(
 // forbids erased fields, and verifies each declared field appears exactly once
 // in `supplied_names`.
 machine has_duplicate_declared_field_before(
-    decls: @[FieldDeclSummary],
+    declarations: @[FieldDeclSummary],
     name: u64,
     limit: u64,
     index: u64
 ) -> bool8
-    requires limit <= decls.length
+    requires limit <= declarations.length
     requires index <= limit
     terminates by limit - index
     reaches none
@@ -355,9 +355,9 @@ machine has_duplicate_declared_field_before(
     let outcome: bool8 = match index < limit {
         false -> false,
         true ->
-            match decls[index].name_hash == name {
+            match declarations[index].name_hash == name {
                 true -> true,
-                false -> has_duplicate_declared_field_before(decls, name, limit, index + 1u64)
+                false -> has_duplicate_declared_field_before(declarations, name, limit, index + 1u64)
             }
     };
     outcome

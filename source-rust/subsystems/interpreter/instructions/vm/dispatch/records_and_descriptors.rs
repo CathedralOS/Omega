@@ -106,16 +106,16 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_shared_descriptor_copy(
         &mut self,
-        op: FastSharedDescriptorCopyOp<'_>,
+        operation: FastSharedDescriptorCopyOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let source = &op.source;
-        let expected_source_type = &op.expected_source_type;
-        let field = &op.field;
-        let result_place = &op.result_place;
-        let result_type = &op.result_type;
-        let result_qualifications = op.result_qualifications;
-        let is_affine = &op.is_affine;
-        let kind = &op.kind;
+        let source = &operation.source;
+        let expected_source_type = &operation.expected_source_type;
+        let field = &operation.field;
+        let result_place = &operation.result_place;
+        let result_type = &operation.result_type;
+        let result_qualifications = operation.result_qualifications;
+        let is_affine = &operation.is_affine;
+        let kind = &operation.kind;
         if self.structural_values.contains_key(result_place)
             || !crate::engine::custody::frontier_place_range(
                 &self.live_affine_frontier,
@@ -253,15 +253,15 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_copy_scalar_record(
         &mut self,
-        op: FastCopyScalarRecordOp<'_>,
+        operation: FastCopyScalarRecordOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let source = &op.source;
-        let expected_source_type = &op.expected_source_type;
-        let parent_field = &op.parent_field;
-        let result_place = &op.result_place;
-        let result_type = &op.result_type;
-        let is_affine = &op.is_affine;
-        let fields = op.fields;
+        let source = &operation.source;
+        let expected_source_type = &operation.expected_source_type;
+        let parent_field = &operation.parent_field;
+        let result_place = &operation.result_place;
+        let result_type = &operation.result_type;
+        let is_affine = &operation.is_affine;
+        let fields = operation.fields;
         if self.structural_values.contains_key(result_place)
             || self.scalar_array_values.contains_key(result_place)
             || !crate::engine::custody::frontier_place_range(
@@ -339,17 +339,17 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_store_scalar_record(
         &mut self,
-        op: FastStoreScalarRecordOp<'_>,
+        operation: FastStoreScalarRecordOp<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let destination = &op.destination;
-        let expected_destination_type = &op.expected_destination_type;
-        let parent_field = &op.parent_field;
-        let source = &op.source;
-        let expected_source_type = &op.expected_source_type;
-        let is_vacant = &op.is_vacant;
-        let destination_is_affine = &op.destination_is_affine;
-        let source_is_affine = &op.source_is_affine;
-        let fields = op.fields;
+        let destination = &operation.destination;
+        let expected_destination_type = &operation.expected_destination_type;
+        let parent_field = &operation.parent_field;
+        let source = &operation.source;
+        let expected_source_type = &operation.expected_source_type;
+        let is_vacant = &operation.is_vacant;
+        let destination_is_affine = &operation.destination_is_affine;
+        let source_is_affine = &operation.source_is_affine;
+        let fields = operation.fields;
         let Some(source_val) = self.structural_values.get(source) else {
             return Ok(None);
         };
@@ -362,7 +362,7 @@ impl TerminalExecution<'_> {
             return Ok(None);
         }
         let source_identity = source_val.opaque_identity;
-        let source_frontier_idx = if *source_is_affine {
+        let source_frontier_index = if *source_is_affine {
             let range =
                 crate::engine::custody::frontier_place_range(&self.live_affine_frontier, *source);
             if range.len() != 1 {
@@ -514,7 +514,7 @@ impl TerminalExecution<'_> {
                 &mut budget,
             )?;
         }
-        if let Some(index) = source_frontier_idx {
+        if let Some(index) = source_frontier_index {
             self.live_affine_frontier.remove_range(index..index + 1);
             self.structural_values.remove(source);
             self.structural_scalar_fields
@@ -532,16 +532,16 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(super) fn exec_fast_byte_sequence_subslice(
         &mut self,
-        op: FastByteSequenceSubsliceOp,
+        operation: FastByteSequenceSubsliceOp,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
-        let source = &op.source;
-        let expected_source_type = &op.expected_source_type;
-        let start_slot = &op.start_slot;
-        let end_slot = &op.end_slot;
-        let length_slot = &op.length_slot;
-        let result_place = &op.result_place;
-        let result_type = &op.result_type;
-        let is_affine = &op.is_affine;
+        let source = &operation.source;
+        let expected_source_type = &operation.expected_source_type;
+        let start_slot = &operation.start_slot;
+        let end_slot = &operation.end_slot;
+        let length_slot = &operation.length_slot;
+        let result_place = &operation.result_place;
+        let result_type = &operation.result_type;
+        let is_affine = &operation.is_affine;
         if crate::engine::custody::place_is_claimed(&self.live_claims, *source)
             || crate::engine::custody::place_is_claimed(&self.live_claims, *result_place)
             || !crate::engine::custody::frontier_place_range(

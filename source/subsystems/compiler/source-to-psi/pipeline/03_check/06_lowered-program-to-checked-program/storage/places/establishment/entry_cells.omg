@@ -8,7 +8,7 @@
 // with a single scalar `min_runtime_extent` (`runtime_extents.iter().all(|p| p > frozen_from)`
 // is mathematically identical to `min_runtime_extent > frozen_from`).
 
-use establishment.omg as est;
+use establishment.omg;
 
 public const ENTRY_CONTENTS_ANY: u64 = 0u64;
 public const ENTRY_CONTENTS_UNWRITTEN: u64 = 1u64;
@@ -88,14 +88,16 @@ machine scan_crossings_step(
         true -> {
             let state: ProjectionStepInfo = steps[index];
             let next_extent: bool8 = has_extent || state.is_extent;
-            let next_min_rt: u64 = match state.is_runtime_extent {
-                true -> min_u64(min_runtime_extent, index),
-                false -> min_runtime_extent
-            };
-            let next_frozen: u64 = match state.crossing_kind == CROSSING_SHARED_REF {
-                true -> min_u64(frozen_from, index),
-                false -> frozen_from
-            };
+            let next_min_rt: u64 = match
+            state.is_runtime_extent {
+                true -> min_u64(min_runtime_extent, index), false -> min_runtime_extent
+            }
+            ;
+            let next_frozen: u64 = match
+            state.crossing_kind == CROSSING_SHARED_REF {
+                true -> min_u64(frozen_from, index), false -> frozen_from
+            }
+            ;
             let next_excl: bool8 = exclusive_crossing || (state.crossing_kind != CROSSING_NONE && state.crossing_kind != CROSSING_SHARED_REF);
             scan_crossings_step(steps, count, index + 1u64, next_extent, next_excl, next_min_rt, next_frozen)
         }
@@ -113,13 +115,13 @@ public machine evaluate_entry_cell(
     let outcome: EntryCellOutcome = match !input.is_formal_parameter || step_count > steps.length || !valid_contents_mode {
         true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
         false -> {
-            let held: bool8 = match input.input_access == |est|::ACCESS_SHARED_BORROW {
+            let held: bool8 = match input.input_access == |establishment|::ACCESS_SHARED_BORROW {
                 true -> true,
                 false ->
-                    match input.input_access == |est|::ACCESS_MUTABLE_BORROW {
+                    match input.input_access == |establishment|::ACCESS_MUTABLE_BORROW {
                         true -> input.contents_mode == ENTRY_CONTENTS_UNWRITTEN,
                         false ->
-                            match input.input_access == |est|::ACCESS_OWNED {
+                            match input.input_access == |establishment|::ACCESS_OWNED {
                                 true -> !input.storage_ever_written,
                                 false -> false
                             }
@@ -128,18 +130,18 @@ public machine evaluate_entry_cell(
             match !held {
                 true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
                 false -> {
-                    let summary: CrossingSummary = scan_crossings_step(steps, step_count, 0u64, false, false, |est|::NO_ID, |est|::NO_ID);
+                    let summary: CrossingSummary = scan_crossings_step(steps, step_count, 0u64, false, false, |establishment|::NO_ID, |establishment|::NO_ID);
                     match summary.has_extent_step {
                         true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
                         false -> {
-                            let shared_input: bool8 = input.input_access == |est|::ACCESS_SHARED_BORROW || (input.is_shared_view && !input.storage_ever_written);
+                            let shared_input: bool8 = input.input_access == |establishment|::ACCESS_SHARED_BORROW || (input.is_shared_view && !input.storage_ever_written);
                             match summary.exclusive_crossing && !shared_input {
                                 true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
                                 false -> {
                                     // `all(|p| p > frozen_from)` is equivalent to:
                                     // either no runtime extents (`min_runtime_extent == NO_ID`),
                                     // or `min_runtime_extent > frozen_from` (which implies `frozen_from < NO_ID`).
-                                    let all_after_frozen: bool8 = summary.min_runtime_extent == |est|::NO_ID || summary.min_runtime_extent > summary.frozen_from;
+                                    let all_after_frozen: bool8 = summary.min_runtime_extent == |establishment|::NO_ID || summary.min_runtime_extent > summary.frozen_from;
                                     let frozen: bool8 = shared_input || all_after_frozen;
                                     let stable: bool8 = (frozen || !input.storage_ever_written) && input.actual_ty == input.expected_ty;
                                     EntryCellOutcome {

@@ -54,18 +54,18 @@ public machine access_covers(
 const COMPONENT_REF_U64_MAX: u64 = 18446744073709551615u64;
 
 machine scan_caller_borrows_slice(
-    args: @[CallerBorrowArg],
-    arg_index: u64,
-    arg_count: u64,
+    arguments: @[CallerBorrowArg],
+    argument_index: u64,
+    argument_count: u64,
     actual_identity: u64,
-    actual_path_len: u64,
+    actual_path_length: u64,
     required_access: u64
 ) -> ComponentRefMatch
-    requires arg_count <= args.length
-    requires arg_index <= arg_count
-    terminates by arg_count - arg_index
+    requires argument_count <= arguments.length
+    requires argument_index <= argument_count
+    terminates by argument_count - argument_index
 {
-    let outcome: ComponentRefMatch = match (arg_index >= arg_count) {
+    let outcome: ComponentRefMatch = match (argument_index >= argument_count) {
         true -> ComponentRefMatch {
                 status: CREF_NO_MATCHING_BORROW,
                 matched_index: 0u64,
@@ -73,22 +73,23 @@ machine scan_caller_borrows_slice(
                 clones_performed: 0u64
             },
         false -> {
-            let candidate: CallerBorrowArg = args[arg_index];
-            let caller_len: u64 = candidate.caller_path_len;
-            let input_len: u64 = candidate.input_path_len;
+            let candidate: CallerBorrowArg = arguments[argument_index];
+            let caller_length: u64 = candidate.caller_path_len;
+            let input_length: u64 = candidate.input_path_len;
             let matched: bool8 = candidate.access != ACCESS_OWNED && access_covers(candidate.access, required_access) && candidate.child_identity == actual_identity
                 && candidate.matches_prefix;
-            match (!matched || input_len > actual_path_len) {
-                true -> scan_caller_borrows_slice(args, arg_index + 1u64, arg_count, actual_identity, actual_path_len, required_access),
+            match (!matched || input_length > actual_path_length) {
+                true -> scan_caller_borrows_slice(arguments, argument_index + 1u64, argument_count, actual_identity, actual_path_length, required_access),
                 false -> {
-                    let suffix_len: u64 = actual_path_len - input_len;
-                    match (caller_len > COMPONENT_REF_U64_MAX - suffix_len) {
-                        true -> scan_caller_borrows_slice(args, arg_index + 1u64, arg_count, actual_identity, actual_path_len, required_access),
+                    let suffix_length: u64 = actual_path_length - input_length;
+                    match (caller_length > COMPONENT_REF_U64_MAX - suffix_length) {
+                        true ->
+                            scan_caller_borrows_slice(arguments, argument_index + 1u64, argument_count, actual_identity, actual_path_length, required_access),
                         false ->
                             ComponentRefMatch {
                                 status: CREF_OK,
-                                matched_index: arg_index,
-                                reanchored_path_len: caller_len + suffix_len,
+                                matched_index: argument_index,
+                                reanchored_path_len: caller_length + suffix_length,
                                 clones_performed: 1u64
                             }
                     }

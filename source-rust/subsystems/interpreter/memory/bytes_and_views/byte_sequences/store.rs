@@ -128,14 +128,14 @@ mod tests {
     fn owned_bytes(destination: PlaceId, source: PlaceId) -> TerminalExecution<'static> {
         let mut program = empty_program();
         let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
-        let ty = StructuralTypeId::new(1).unwrap();
+        let structural_type_id = StructuralTypeId::new(1).unwrap();
         let multiplicity = StructuralMultiplicity::Unrestricted;
         module
             .types
             .structural_types
             .push(StructuralTypeDeclaration {
                 declaration_identity: Default::default(),
-                id: ty,
+                id: structural_type_id,
                 identity: terminal_psi::TerminalIdentityIndex(0),
                 quotient_carrier: None,
                 owns_linear_claim: false,
@@ -161,7 +161,7 @@ mod tests {
                 .push(StructuralParameterDeclaration {
                     place,
                     position,
-                    structural_type: ty,
+                    structural_type: structural_type_id,
                     multiplicity,
                     access: StructuralAccess::Owned,
                     qualifications: Vec::new(),
@@ -170,7 +170,7 @@ mod tests {
                 });
             arguments.push(TerminalStructuralValue::minted(
                 u64::from(position) + 1,
-                ty,
+                structural_type_id,
                 Vec::new(),
             ));
         }

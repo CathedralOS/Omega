@@ -239,21 +239,21 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
             Some(names) => match find_sorted_name(names, identity) {
                 Some(index) => {
                     let name = &names[index].1;
-                    let mut out = String::with_capacity(name.len() + 64 + 5);
-                    out.push('`');
-                    out.push_str(name);
-                    out.push_str("` (");
-                    out.push_str(digest);
-                    out.push(')');
-                    out
+                    let mut output_text = String::with_capacity(name.len() + 64 + 5);
+                    output_text.push('`');
+                    output_text.push_str(name);
+                    output_text.push_str("` (");
+                    output_text.push_str(digest);
+                    output_text.push(')');
+                    output_text
                 }
                 None => digest.to_owned(),
             },
             None => {
-                let mut out = String::with_capacity(8 + 64);
-                out.push_str("package ");
-                out.push_str(digest);
-                out
+                let mut output_text = String::with_capacity(8 + 64);
+                output_text.push_str("package ");
+                output_text.push_str(digest);
+                output_text
             }
         }
     }

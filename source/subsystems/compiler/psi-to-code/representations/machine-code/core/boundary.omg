@@ -1,8 +1,8 @@
 // Boundary execution records, provider custody derivation, settlements, and CPU/fault/image origins.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/boundary/*.rs` 1:1.
 
-use calls.omg as cl;
-use layout/layout.omg as lay;
+use calls.omg;
+use layout/layout.omg;
 
 // BoundaryExecutionRecord tags.
 public const BOUNDARY_EXEC_ADMITTED_PROVIDER: u8 = 0u8;
@@ -78,16 +78,16 @@ public data CustodyDeriveResult [copy] {
 public data PhysicalFunctionCpuOrigins [copy] {
     machine: u64;
 
-    unmasks_interrupts: |lay|::SliceRange;
-    indirect_calls: |lay|::SliceRange;
-    model_specific_registers: |lay|::SliceRange;
+    unmasks_interrupts: |layout|::SliceRange;
+    indirect_calls: |layout|::SliceRange;
+    model_specific_registers: |layout|::SliceRange;
 }
 
 public data PhysicalBoundarySettlementFunction [copy] {
     machine: u64;
 
     rows_ok: bool8;
-    rows: |lay|::SliceRange;
+    rows: |layout|::SliceRange;
 }
 
 public data ImageAddressOrigin [copy] {
@@ -185,30 +185,30 @@ public machine derive_completion_provider_custody(
         provider_exec: ProviderExecutionRecord,
         sources: @[CompletionClaimSourceView],
         receipts: @[CompletionReceiptView],
-        out_bindings: @mutable [CompletionProviderCustodyBinding],
+        output_bindings: @mutable [CompletionProviderCustodyBinding],
         use_binary_search: bool8,
         receipt_index: u64
     ) -> CustodyDeriveResult
         requires receipt_index <= receipts.length
-        requires receipts.length <= out_bindings.length
+        requires receipts.length <= output_bindings.length
         terminates by receipts.length - receipt_index
     {
         let outcome: CustodyDeriveResult = match receipt_index < receipts.length {
             true -> {
                 let claim_id: u64 = receipts[receipt_index].claim_id;
-                let hit: |lay|::OptIndex = match use_binary_search {
+                let hit: |layout|::OptIndex = match use_binary_search {
                     true -> find_first_source_bsearch(sources, claim_id, 0u64, sources.length),
                     false -> find_source(sources, claim_id, 0u64)
                 };
                 match hit.found && hit.index < sources.length {
                     false -> CustodyDeriveResult { ok: false, count: 0u64 },
                     true -> {
-                        out_bindings[receipt_index] = CompletionProviderCustodyBinding {
+                        output_bindings[receipt_index] = CompletionProviderCustodyBinding {
                             source: sources[hit.index],
                             receipt: receipts[receipt_index],
                             provider_execution: provider_exec
                         };
-                        walk(provider_exec, sources, receipts, out_bindings, use_binary_search, receipt_index + 1u64)
+                        walk(provider_exec, sources, receipts, output_bindings, use_binary_search, receipt_index + 1u64)
                     }
                 }
             },
@@ -220,32 +220,32 @@ public machine derive_completion_provider_custody(
     machine find_first_source_bsearch(
         sources: @[CompletionClaimSourceView],
         claim_id: u64,
-        lo: u64,
-        hi: u64
-    ) -> |lay|::OptIndex
-        requires lo <= hi && hi <= sources.length
-        terminates by hi - lo
+        lower_bound: u64,
+        upper_bound: u64
+    ) -> |layout|::OptIndex
+        requires lower_bound <= upper_bound && upper_bound <= sources.length
+        terminates by upper_bound - lower_bound
     {
-        let outcome: |lay|::OptIndex = match lo < hi {
+        let outcome: |layout|::OptIndex = match lower_bound < upper_bound {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
+                let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
+                match midpoint >= lower_bound && midpoint < upper_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound && midpoint - lower_bound < upper_bound - lower_bound {
                     true ->
-                        match sources[mid].claim_id < claim_id {
-                            true -> find_first_source_bsearch(sources, claim_id, mid + 1u64, hi),
-                            false -> find_first_source_bsearch(sources, claim_id, lo, mid)
+                        match sources[midpoint].claim_id < claim_id {
+                            true -> find_first_source_bsearch(sources, claim_id, midpoint + 1u64, upper_bound),
+                            false -> find_first_source_bsearch(sources, claim_id, lower_bound, midpoint)
                         },
-                    false -> |lay|::OptIndex { found: false, index: 0u64 }
+                    false -> |layout|::OptIndex { found: false, index: 0u64 }
                 }
             },
             false ->
-                match lo < sources.length {
+                match lower_bound < sources.length {
                     true ->
-                        match sources[lo].claim_id == claim_id {
-                            true -> |lay|::OptIndex { found: true, index: lo },
-                            false -> |lay|::OptIndex { found: false, index: 0u64 }
+                        match sources[lower_bound].claim_id == claim_id {
+                            true -> |layout|::OptIndex { found: true, index: lower_bound },
+                            false -> |layout|::OptIndex { found: false, index: 0u64 }
                         },
-                    false -> |lay|::OptIndex { found: false, index: 0u64 }
+                    false -> |layout|::OptIndex { found: false, index: 0u64 }
                 }
         };
         outcome
@@ -255,17 +255,17 @@ public machine derive_completion_provider_custody(
         sources: @[CompletionClaimSourceView],
         claim_id: u64,
         source_index: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires source_index <= sources.length
         terminates by sources.length - source_index
     {
-        let outcome: |lay|::OptIndex = match source_index < sources.length {
+        let outcome: |layout|::OptIndex = match source_index < sources.length {
             true ->
                 match sources[source_index].claim_id == claim_id {
-                    true -> |lay|::OptIndex { found: true, index: source_index },
+                    true -> |layout|::OptIndex { found: true, index: source_index },
                     false -> find_source(sources, claim_id, source_index + 1u64)
                 },
-            false -> |lay|::OptIndex { found: false, index: 0u64 }
+            false -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }
@@ -281,7 +281,7 @@ public machine boundary_result_is_unit(
 public machine cpu_origins_find_unique_function(
     functions: @[PhysicalFunctionCpuOrigins],
     machine: u64
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     scan(functions, machine, 0u64, false, 0u64)
 
     machine scan(
@@ -289,22 +289,22 @@ public machine cpu_origins_find_unique_function(
         machine: u64,
         entry_index: u64,
         found_one: bool8,
-        found_idx: u64
-    ) -> |lay|::OptIndex
+        found_index: u64
+    ) -> |layout|::OptIndex
         requires entry_index <= functions.length
         terminates by functions.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < functions.length {
+        let outcome: |layout|::OptIndex = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
-                            true -> |lay|::OptIndex { found: false, index: 0u64 },
+                            true -> |layout|::OptIndex { found: false, index: 0u64 },
                             false -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
+                    false -> scan(functions, machine, entry_index + 1u64, found_one, found_index)
                 },
-            false -> |lay|::OptIndex { found: found_one, index: found_idx }
+            false -> |layout|::OptIndex { found: found_one, index: found_index }
         };
         outcome
     }
@@ -314,7 +314,7 @@ public machine cpu_origins_find_unique_function(
 public machine boundary_settlements_find_unique_function(
     functions: @[PhysicalBoundarySettlementFunction],
     machine: u64
-) -> |cl|::UniqueFunctionResult {
+) -> |calls|::UniqueFunctionResult {
     scan(functions, machine, 0u64, false, 0u64)
 
     machine scan(
@@ -322,25 +322,25 @@ public machine boundary_settlements_find_unique_function(
         machine: u64,
         entry_index: u64,
         found_one: bool8,
-        found_idx: u64
-    ) -> |cl|::UniqueFunctionResult
+        found_index: u64
+    ) -> |calls|::UniqueFunctionResult
         requires entry_index <= functions.length
         terminates by functions.length - entry_index
     {
-        let outcome: |cl|::UniqueFunctionResult = match entry_index < functions.length {
+        let outcome: |calls|::UniqueFunctionResult = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
-                            true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_DUPLICATE, index: 0u64 },
+                            true -> |calls|::UniqueFunctionResult { status: |calls|::UNIQUE_FN_DUPLICATE, index: 0u64 },
                             false -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
+                    false -> scan(functions, machine, entry_index + 1u64, found_one, found_index)
                 },
             false ->
                 match found_one {
-                    true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_OK, index: found_idx },
-                    false -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_MISSING, index: 0u64 }
+                    true -> |calls|::UniqueFunctionResult { status: |calls|::UNIQUE_FN_OK, index: found_index },
+                    false -> |calls|::UniqueFunctionResult { status: |calls|::UNIQUE_FN_MISSING, index: 0u64 }
                 }
         };
         outcome
@@ -394,7 +394,7 @@ public machine image_address_origins_require(
     check_result: bool8,
     expected_result: u8
 ) -> u8 {
-    let hit: |lay|::OptIndex = bsearch(rows, key, 0u64, rows.length);
+    let hit: |layout|::OptIndex = bsearch(rows, key, 0u64, rows.length);
     let outcome: u8 = match hit.found && hit.index < rows.length {
         false -> IMG_ORIGIN_ERR_MISSING,
         true -> {
@@ -416,38 +416,38 @@ public machine image_address_origins_require(
         key: @PlacedImageAddressLookup,
         low_index: u64,
         remaining_span: u64
-    ) -> |lay|::OptIndex
+    ) -> |layout|::OptIndex
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
         terminates by remaining_span
     {
-        let outcome: |lay|::OptIndex = match remaining_span > 0u64 {
+        let outcome: |layout|::OptIndex = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span < remaining_span && half_span < rows.length - low_index {
-                    false -> |lay|::OptIndex { found: false, index: 0u64 },
+                    false -> |layout|::OptIndex { found: false, index: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let cmp: i8 = origin_key_cmp(@rows[mid], key);
+                        let midpoint: u64 = low_index + half_span;
+                        let cmp: i8 = origin_key_cmp(@rows[midpoint], key);
                         match cmp < 0i8 {
                             true -> {
-                                let next_low: u64 = mid + 1u64;
+                                let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
                                 match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                     true -> bsearch(rows, key, next_low, next_span),
-                                    false -> |lay|::OptIndex { found: false, index: 0u64 }
+                                    false -> |layout|::OptIndex { found: false, index: 0u64 }
                                 }
                             },
                             false ->
                                 match cmp > 0i8 {
                                     true -> bsearch(rows, key, low_index, half_span),
-                                    false -> |lay|::OptIndex { found: true, index: mid }
+                                    false -> |layout|::OptIndex { found: true, index: midpoint }
                                 }
                         }
                     }
                 }
             },
-            false -> |lay|::OptIndex { found: false, index: 0u64 }
+            false -> |layout|::OptIndex { found: false, index: 0u64 }
         };
         outcome
     }

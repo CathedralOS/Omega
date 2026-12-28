@@ -138,17 +138,17 @@ pub fn access_view_input_parameter<'module>(
         .get(row.runtime_position as usize);
     let target_type = parameter.map(|param| param.structural_type);
     let mut has_carrier_identity = false;
-    let mut carrier_for_param = None;
+    let mut carrier_for_parameter = None;
     let mut duplicate_target_type = false;
     for carrier in &module.types.structural_types {
         if carrier.identity == row.carrier_identity {
             has_carrier_identity = true;
         }
         if target_type == Some(carrier.id) {
-            if carrier_for_param.is_some() {
+            if carrier_for_parameter.is_some() {
                 duplicate_target_type = true;
             } else {
-                carrier_for_param = Some(carrier);
+                carrier_for_parameter = Some(carrier);
             }
         }
     }
@@ -162,7 +162,7 @@ pub fn access_view_input_parameter<'module>(
     if duplicate_target_type {
         return Err(AccessViewInputError::CarrierIdentityMissing);
     }
-    let carrier = carrier_for_param.ok_or(AccessViewInputError::CarrierIdentityMissing)?;
+    let carrier = carrier_for_parameter.ok_or(AccessViewInputError::CarrierIdentityMissing)?;
     if carrier.identity != row.carrier_identity {
         return Err(AccessViewInputError::CarrierMismatch);
     }
@@ -219,7 +219,7 @@ mod tests {
                 additional_input_qualifications: Vec::new(),
             });
 
-        let carrier_decl = StructuralTypeDeclaration {
+        let carrier_declaration = StructuralTypeDeclaration {
             id: carrier_type_id,
             identity: carrier_id_text,
             declaration_identity: carrier_id_text,
@@ -241,7 +241,7 @@ mod tests {
         let mut module = TerminalModule::for_entry(machine_id);
         module.identities = identities.build();
         module.machines = vec![machine];
-        module.types.structural_types = vec![carrier_decl.clone()];
+        module.types.structural_types = vec![carrier_declaration.clone()];
 
         let mut row = TerminalAccessViewInput {
             machine: machine_id,
@@ -264,10 +264,10 @@ mod tests {
         assert!(access_view_input_parameter(&module, &row).is_ok());
 
         // Absent carrier identity is refused even if a type has ABSENT identity.
-        let mut absent_decl = carrier_decl.clone();
-        absent_decl.id = StructuralTypeId::new(2).unwrap();
-        absent_decl.identity = TerminalIdentityIndex::ABSENT;
-        module.types.structural_types.push(absent_decl);
+        let mut absent_declaration = carrier_declaration.clone();
+        absent_declaration.id = StructuralTypeId::new(2).unwrap();
+        absent_declaration.identity = TerminalIdentityIndex::ABSENT;
+        module.types.structural_types.push(absent_declaration);
         row.carrier_identity = TerminalIdentityIndex::ABSENT;
         assert_eq!(
             access_view_input_parameter(&module, &row),
@@ -276,7 +276,7 @@ mod tests {
 
         // Duplicate StructuralTypeId rows for the parameter type are refused.
         row.carrier_identity = carrier_id_text;
-        module.types.structural_types = vec![carrier_decl.clone(), carrier_decl];
+        module.types.structural_types = vec![carrier_declaration.clone(), carrier_declaration];
         assert_eq!(
             access_view_input_parameter(&module, &row),
             Err(AccessViewInputError::CarrierIdentityMissing)

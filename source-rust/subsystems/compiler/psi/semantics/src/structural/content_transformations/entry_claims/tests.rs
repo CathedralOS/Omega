@@ -199,11 +199,11 @@ fn qualified_entry_content_matches_each_concrete_array_element() {
     crate::plain_affine::publish_contract_claims(&mut contract, &types).unwrap();
     let rows = declared_entry_contents(&types, &domains, &Default::default(), &contract).unwrap();
     assert_eq!(rows.len(), 2);
-    for (i, row) in rows.iter().enumerate() {
-        assert_eq!(row.claim, id(i as u64 + 1));
+    for (row_index, row) in rows.iter().enumerate() {
+        assert_eq!(row.claim, id(row_index as u64 + 1));
         assert_eq!(
             row.input.segments,
-            [ContentPlaceSegment::FixedIndex(i as u64)]
+            [ContentPlaceSegment::FixedIndex(row_index as u64)]
         );
     }
     assert_eq!(rows[0].projections.len(), 1);

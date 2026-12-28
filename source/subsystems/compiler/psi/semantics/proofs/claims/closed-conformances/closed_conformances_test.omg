@@ -1,4 +1,4 @@
-use closed_conformances.omg as cc;
+use closed_conformances.omg;
 
 public trait ClosedConformancesTests {
     machine run()
@@ -28,58 +28,58 @@ public machine test_schema_classification_args_and_coverage()
     let lens_ok: [u64; 2] = [2u64, 2u64];
     let lens_empty: [u64; 0] = [];
 
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_NONGENERIC, 0u32, @no_kinds[..], false, @lens_empty[..]) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_OPEN, 0u32, @mixed_kinds[..], false, @lens_empty[..]) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 0u32, @finite_kinds[..], true, @lens_ok[..]) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 1u32, @finite_kinds[..], true, @lens_ok[..]) == |cc|::ERR_SCHEMA_CLASS);
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 0u32, @mixed_kinds[..], true, @lens_ok[..]) == |cc|::ERR_SCHEMA_CLASS);
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_NONGENERIC, 0u32, @no_kinds[..], false, @lens_empty[..]) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_OPEN, 0u32, @mixed_kinds[..], false, @lens_empty[..]) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_FINITE, 0u32, @finite_kinds[..], true, @lens_ok[..]) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_FINITE, 1u32, @finite_kinds[..], true, @lens_ok[..]) == |closed_conformances|::ERR_SCHEMA_CLASS);
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_FINITE, 0u32, @mixed_kinds[..], true, @lens_ok[..]) == |closed_conformances|::ERR_SCHEMA_CLASS);
 
-    assert_true(|cc|::binder_category_matches(2u8, 3u8));
-    assert_true(!|cc|::binder_category_matches(1u8, 3u8));
+    assert_true(|closed_conformances|::binder_category_matches(2u8, 3u8));
+    assert_true(!|closed_conformances|::binder_category_matches(1u8, 3u8));
 
-    assert_true(|cc|::argument_matches_param(
-        |cc|::ReachArgSpec {
-            kind: |cc|::ARG_CONST,
+    assert_true(|closed_conformances|::argument_matches_param(
+        |closed_conformances|::ReachArgSpec {
+            kind: |closed_conformances|::ARG_CONST,
             identity: 77u64,
             value_identity: 0u64,
             commitment: 0u64
         },
-        |cc|::ReachParamSpec {
-            kind: |cc|::PARAM_TYPE,
+        |closed_conformances|::ReachParamSpec {
+            kind: |closed_conformances|::PARAM_TYPE,
             identity: 77u64,
             is_runtime_value_carrier: true,
             commitment: 0u64
         }
     ));
-    assert_true(!|cc|::argument_matches_param(
-        |cc|::ReachArgSpec {
-            kind: |cc|::ARG_CONST,
+    assert_true(!|closed_conformances|::argument_matches_param(
+        |closed_conformances|::ReachArgSpec {
+            kind: |closed_conformances|::ARG_CONST,
             identity: 77u64,
             value_identity: 0u64,
             commitment: 0u64
         },
-        |cc|::ReachParamSpec {
-            kind: |cc|::PARAM_TYPE,
+        |closed_conformances|::ReachParamSpec {
+            kind: |closed_conformances|::PARAM_TYPE,
             identity: 77u64,
             is_runtime_value_carrier: false,
             commitment: 0u64
         }
     ));
 
-    let rows: [|cc|::SchemaRowSummary; 3] = [
-        |cc|::SchemaRowSummary {
+    let rows: [|closed_conformances|::SchemaRowSummary; 3] = [
+        |closed_conformances|::SchemaRowSummary {
             schema_id: 1u32,
             tuple_key: 0u64,
             tuple_empty: true,
             realization_id: 99u64
         },
-        |cc|::SchemaRowSummary {
+        |closed_conformances|::SchemaRowSummary {
             schema_id: 2u32,
             tuple_key: 10u64,
             tuple_empty: false,
             realization_id: 100u64
         },
-        |cc|::SchemaRowSummary {
+        |closed_conformances|::SchemaRowSummary {
             schema_id: 2u32,
             tuple_key: 20u64,
             tuple_empty: false,
@@ -87,20 +87,20 @@ public machine test_schema_classification_args_and_coverage()
         }
     ];
     let finite_keys_ok: [u64; 2] = [10u64, 20u64];
-    let finite_keys_bad_ord: [u64; 2] = [20u64, 10u64];
-    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_NONGENERIC, 1u32, 99u64, @lens_empty[..], @rows[..]) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_OPEN, 3u32, 0u64, @lens_empty[..], @rows[..]) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_OPEN, 1u32, 0u64, @lens_empty[..], @rows[..]) == |cc|::ERR_OPEN_HAS_ROWS);
-    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_FINITE, 2u32, 0u64, @finite_keys_ok[..], @rows[..]) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_FINITE, 2u32, 0u64, @finite_keys_bad_ord[..], @rows[..]) == |cc|::ERR_FINITE_ORDER);
+    let unsorted_finite_keys: [u64; 2] = [20u64, 10u64];
+    assert_true(|closed_conformances|::validate_schema_row_coverage(|closed_conformances|::SCHEMA_NONGENERIC, 1u32, 99u64, @lens_empty[..], @rows[..]) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_schema_row_coverage(|closed_conformances|::SCHEMA_OPEN, 3u32, 0u64, @lens_empty[..], @rows[..]) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_schema_row_coverage(|closed_conformances|::SCHEMA_OPEN, 1u32, 0u64, @lens_empty[..], @rows[..]) == |closed_conformances|::ERR_OPEN_HAS_ROWS);
+    assert_true(|closed_conformances|::validate_schema_row_coverage(|closed_conformances|::SCHEMA_FINITE, 2u32, 0u64, @finite_keys_ok[..], @rows[..]) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_schema_row_coverage(|closed_conformances|::SCHEMA_FINITE, 2u32, 0u64, @unsorted_finite_keys[..], @rows[..]) == |closed_conformances|::ERR_FINITE_ORDER);
 }
 
 public machine test_dispatch_clause_ops_and_effects()
     satisfies ClosedConformancesTests::run
     crashes? Trap
 {
-    let apps: [|cc|::DispatchAppEntry; 3] = [
-        |cc|::DispatchAppEntry {
+    let apps: [|closed_conformances|::DispatchAppEntry; 3] = [
+        |closed_conformances|::DispatchAppEntry {
             owner: 1u64,
             commitment: 10u64,
             fingerprint: 100u64,
@@ -108,7 +108,7 @@ public machine test_dispatch_clause_ops_and_effects()
             matching_method_count: 1u32,
             app_index: 0u64
         },
-        |cc|::DispatchAppEntry {
+        |closed_conformances|::DispatchAppEntry {
             owner: 2u64,
             commitment: 20u64,
             fingerprint: 200u64,
@@ -116,7 +116,7 @@ public machine test_dispatch_clause_ops_and_effects()
             matching_method_count: 1u32,
             app_index: 1u64
         },
-        |cc|::DispatchAppEntry {
+        |closed_conformances|::DispatchAppEntry {
             owner: 2u64,
             commitment: 20u64,
             fingerprint: 200u64,
@@ -125,41 +125,41 @@ public machine test_dispatch_clause_ops_and_effects()
             app_index: 2u64
         }
     ];
-    let d_ok: |cc|::LookupResult = |cc|::dispatch_application_lookup(@apps[..], 1u64, 5u64, 5u64, 10u64, 100u64);
-    let d_dup: |cc|::LookupResult = |cc|::dispatch_application_lookup(@apps[..], 2u64, 5u64, 5u64, 20u64, 200u64);
-    let d_bad_callee: |cc|::LookupResult = |cc|::dispatch_application_lookup(@apps[..], 1u64, 6u64, 5u64, 10u64, 100u64);
-    assert_true(d_ok.status == |cc|::ERR_OK && d_ok.value == 0u64);
-    assert_true(d_dup.status == |cc|::ERR_DISPATCH_APP_NOT_UNIQUE);
-    assert_true(d_bad_callee.status == |cc|::ERR_DISPATCH_CALLEE);
+    let d_ok: |closed_conformances|::LookupResult = |closed_conformances|::dispatch_application_lookup(@apps[..], 1u64, 5u64, 5u64, 10u64, 100u64);
+    let d_dup: |closed_conformances|::LookupResult = |closed_conformances|::dispatch_application_lookup(@apps[..], 2u64, 5u64, 5u64, 20u64, 200u64);
+    let d_bad_callee: |closed_conformances|::LookupResult = |closed_conformances|::dispatch_application_lookup(@apps[..], 1u64, 6u64, 5u64, 10u64, 100u64);
+    assert_true(d_ok.status == |closed_conformances|::ERR_OK && d_ok.value == 0u64);
+    assert_true(d_dup.status == |closed_conformances|::ERR_DISPATCH_APP_NOT_UNIQUE);
+    assert_true(d_bad_callee.status == |closed_conformances|::ERR_DISPATCH_CALLEE);
 
-    let ops: [|cc|::ClauseOpEntry; 3] = [
-        |cc|::ClauseOpEntry {
+    let operations: [|closed_conformances|::ClauseOpEntry; 3] = [
+        |closed_conformances|::ClauseOpEntry {
             owner: 1u64,
             decl_id: 50u64,
             has_body: true,
             body_machine: 8u64
         },
-        |cc|::ClauseOpEntry {
+        |closed_conformances|::ClauseOpEntry {
             owner: 2u64,
             decl_id: 60u64,
             has_body: true,
             body_machine: 9u64
         },
-        |cc|::ClauseOpEntry {
+        |closed_conformances|::ClauseOpEntry {
             owner: 2u64,
             decl_id: 60u64,
             has_body: true,
             body_machine: 10u64
         }
     ];
-    let c_ok: |cc|::LookupResult = |cc|::resolve_clause_operation(@ops[..], 1u64, 50u64);
-    let c_conflict: |cc|::LookupResult = |cc|::resolve_clause_operation(@ops[..], 2u64, 60u64);
-    let c_miss: |cc|::LookupResult = |cc|::resolve_clause_operation(@ops[..], 3u64, 50u64);
-    assert_true(c_ok.status == |cc|::ERR_OK && c_ok.value == 8u64);
-    assert_true(c_conflict.status == |cc|::ERR_CLAUSE_CONFLICT);
-    assert_true(c_miss.status == |cc|::ERR_CLAUSE_MISSING);
+    let c_ok: |closed_conformances|::LookupResult = |closed_conformances|::resolve_clause_operation(@operations[..], 1u64, 50u64);
+    let c_conflict: |closed_conformances|::LookupResult = |closed_conformances|::resolve_clause_operation(@operations[..], 2u64, 60u64);
+    let c_miss: |closed_conformances|::LookupResult = |closed_conformances|::resolve_clause_operation(@operations[..], 3u64, 50u64);
+    assert_true(c_ok.status == |closed_conformances|::ERR_OK && c_ok.value == 8u64);
+    assert_true(c_conflict.status == |closed_conformances|::ERR_CLAUSE_CONFLICT);
+    assert_true(c_miss.status == |closed_conformances|::ERR_CLAUSE_MISSING);
 
-    assert_true(|cc|::validate_clause_contract_purity(|cc|::ClausePurityFlags {
+    assert_true(|closed_conformances|::validate_clause_contract_purity(|closed_conformances|::ClausePurityFlags {
         terminates: true,
         declared_reach_empty: true,
         declared_crash_empty: true,
@@ -174,8 +174,8 @@ public machine test_dispatch_clause_ops_and_effects()
         erased_proof_empty: true,
         erased_scalar_empty: true,
         published_writes_empty: true
-    }) == |cc|::ERR_OK);
-    assert_true(|cc|::validate_selected_effects_match(|cc|::SelectedEffectsFlags {
+    }) == |closed_conformances|::ERR_OK);
+    assert_true(|closed_conformances|::validate_selected_effects_match(|closed_conformances|::SelectedEffectsFlags {
         has_declared_reach: false,
         reach_matches_body: true,
         has_declared_sync: false,
@@ -183,7 +183,7 @@ public machine test_dispatch_clause_ops_and_effects()
         has_declared_crash: false,
         crash_matches_body: true,
         deferred_invocations_match: false
-    }) == |cc|::ERR_EFFECTS_MISMATCH);
+    }) == |closed_conformances|::ERR_EFFECTS_MISMATCH);
 }
 
 public machine test_fail_closed_tags_empty_finite_and_unsorted_tables()
@@ -193,20 +193,20 @@ public machine test_fail_closed_tags_empty_finite_and_unsorted_tables()
     let bad_open_kinds: [u8; 1] = [9u8];
     let finite_kinds: [u8; 1] = [2u8];
     let empty_u64: [u64; 0] = [];
-    let rows_empty: [|cc|::SchemaRowSummary; 0] = [];
+    let rows_empty: [|closed_conformances|::SchemaRowSummary; 0] = [];
 
     // Unknown binder tag in SCHEMA_OPEN and binder_category_matches fails closed.
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_OPEN, 0u32, @bad_open_kinds[..], false, @empty_u64[..]) == |cc|::ERR_SCHEMA_CLASS);
-    assert_true(!|cc|::binder_category_matches(0u8, 0u8));
-    assert_true(!|cc|::binder_category_matches(9u8, 9u8));
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_OPEN, 0u32, @bad_open_kinds[..], false, @empty_u64[..]) == |closed_conformances|::ERR_SCHEMA_CLASS);
+    assert_true(!|closed_conformances|::binder_category_matches(0u8, 0u8));
+    assert_true(!|closed_conformances|::binder_category_matches(9u8, 9u8));
 
     // Empty finite tuple lists fail closed in both classification and row coverage.
-    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 0u32, @finite_kinds[..], true, @empty_u64[..]) == |cc|::ERR_SCHEMA_CLASS);
-    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_FINITE, 2u32, 0u64, @empty_u64[..], @rows_empty[..]) == |cc|::ERR_FINITE_COVERAGE);
+    assert_true(|closed_conformances|::validate_schema_classification(|closed_conformances|::SCHEMA_FINITE, 0u32, @finite_kinds[..], true, @empty_u64[..]) == |closed_conformances|::ERR_SCHEMA_CLASS);
+    assert_true(|closed_conformances|::validate_schema_row_coverage(|closed_conformances|::SCHEMA_FINITE, 2u32, 0u64, @empty_u64[..], @rows_empty[..]) == |closed_conformances|::ERR_FINITE_COVERAGE);
 
     // Unsorted dispatch applications and clause operations fail closed.
-    let unsorted_apps: [|cc|::DispatchAppEntry; 2] = [
-        |cc|::DispatchAppEntry {
+    let unsorted_apps: [|closed_conformances|::DispatchAppEntry; 2] = [
+        |closed_conformances|::DispatchAppEntry {
             owner: 2u64,
             commitment: 20u64,
             fingerprint: 200u64,
@@ -214,7 +214,7 @@ public machine test_fail_closed_tags_empty_finite_and_unsorted_tables()
             matching_method_count: 1u32,
             app_index: 1u64
         },
-        |cc|::DispatchAppEntry {
+        |closed_conformances|::DispatchAppEntry {
             owner: 1u64,
             commitment: 10u64,
             fingerprint: 100u64,
@@ -223,23 +223,30 @@ public machine test_fail_closed_tags_empty_finite_and_unsorted_tables()
             app_index: 0u64
         }
     ];
-    let d_unsorted: |cc|::LookupResult = |cc|::dispatch_application_lookup(@unsorted_apps[..], 1u64, 5u64, 5u64, 10u64, 100u64);
-    assert_true(d_unsorted.status == |cc|::ERR_DISPATCH_APP_NOT_UNIQUE);
+    let d_unsorted: |closed_conformances|::LookupResult = |closed_conformances|::dispatch_application_lookup(
+        @unsorted_apps[..],
+        1u64,
+        5u64,
+        5u64,
+        10u64,
+        100u64
+    );
+    assert_true(d_unsorted.status == |closed_conformances|::ERR_DISPATCH_APP_NOT_UNIQUE);
 
-    let unsorted_ops: [|cc|::ClauseOpEntry; 2] = [
-        |cc|::ClauseOpEntry {
+    let unsorted_ops: [|closed_conformances|::ClauseOpEntry; 2] = [
+        |closed_conformances|::ClauseOpEntry {
             owner: 2u64,
             decl_id: 60u64,
             has_body: true,
             body_machine: 9u64
         },
-        |cc|::ClauseOpEntry {
+        |closed_conformances|::ClauseOpEntry {
             owner: 1u64,
             decl_id: 50u64,
             has_body: true,
             body_machine: 8u64
         }
     ];
-    let c_unsorted: |cc|::LookupResult = |cc|::resolve_clause_operation(@unsorted_ops[..], 1u64, 50u64);
-    assert_true(c_unsorted.status == |cc|::ERR_CLAUSE_CONFLICT);
+    let c_unsorted: |closed_conformances|::LookupResult = |closed_conformances|::resolve_clause_operation(@unsorted_ops[..], 1u64, 50u64);
+    assert_true(c_unsorted.status == |closed_conformances|::ERR_CLAUSE_CONFLICT);
 }

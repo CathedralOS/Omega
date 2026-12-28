@@ -14,12 +14,12 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg as types_ir;
-use arguments/arguments.omg as args;
+use arguments/arguments.omg;
 use casts/cast_entries_and_suffixes.omg as cast_suffix;
 use casts/casts.omg as casts_mod;
 use arguments/expression_lists.omg as expr_lists;
 use mathematical_types.omg as math_types;
-use references.omg as refs;
+use references.omg;
 use arguments/static_names.omg as snames;
 use type_reference_dispatch.omg as dispatch;
 
@@ -28,8 +28,9 @@ public machine stage01_types_arguments_span(
     count: u64,
     generation: u32
 ) -> |spans|::PageHandleSpan
-    requires start < 4294967295u64, count <= 4294967295u64 {
-    |args|::span(start, count, generation)
+    requires start < 4294967295u64, count <= 4294967295u64
+{
+    |arguments|::span(start, count, generation)
 }
 
 public machine stage01_types_cast_entry_kind(
@@ -67,13 +68,14 @@ public machine stage01_types_mathematical_term(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> |math_types|::Read
-    crashes? Trap {
+    crashes? Trap
+{
     |math_types|::term(source, stream, cursor, generation, tables)
 }
 
 public machine stage01_types_inline_callable_error(
-) -> |refs|::TypeError {
-    |refs|::inline_callable_error()
+) -> |references|::TypeError {
+    |references|::inline_callable_error()
 }
 
 public machine stage01_types_parse_static_name(

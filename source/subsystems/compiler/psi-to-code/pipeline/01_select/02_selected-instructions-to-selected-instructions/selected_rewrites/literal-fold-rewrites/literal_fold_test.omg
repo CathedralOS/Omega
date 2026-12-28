@@ -1,20 +1,20 @@
-use pairs/pair_predicates.omg as pp;
-use rewrite/actions_and_rewrite.omg as ar;
-use pairs/pair_rules_and_catalog.omg as prc;
-use pairs/admitted_pairs_and_driver.omg as drv;
-use rewrite/candidate_and_apply.omg as ca;
-use literal_fold_rewrites.omg as lfe;
+use pairs/pair_predicates.omg;
+use rewrite/actions_and_rewrite.omg;
+use pairs/pair_rules_and_catalog.omg;
+use pairs/admitted_pairs_and_driver.omg;
+use rewrite/candidate_and_apply.omg;
+use literal_fold_rewrites.omg;
 
 public data TestBufs {
-    blocks: [|pp|::CfgBlock; 3];
-    insts: [|pp|::CfgInst; 6];
+    blocks: [|pair_predicates|::CfgBlock; 3];
+    insts: [|pair_predicates|::CfgInst; 6];
     succs: [u32; 4];
     visited: [bool8; 3];
     frontier: [u32; 4];
-    row_ops: [|pp|::RowOperand; 2];
-    sum_ops: [|ar|::SummaryOperand; 6];
+    row_ops: [|pair_predicates|::RowOperand; 2];
+    sum_ops: [|actions_and_rewrite|::SummaryOperand; 6];
     edge_regs: [u32; 2];
-    summaries: [|ar|::RegUseSummary; 5];
+    summaries: [|actions_and_rewrite|::RegUseSummary; 5];
     removed: [u32; 4];
 }
 
@@ -30,16 +30,16 @@ public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
 {
-    mutable bufs: TestBufs;
-    Test(@mutable bufs);
+    mutable buffers: TestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -53,75 +53,75 @@ public machine test_pair_predicates_and_equality_only_dfs(
     satisfies LiteralFoldTests::run
     crashes? Trap
 {
-    require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_EQ));
-    require_true(|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_ZERO));
-    require_true(!|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_LT));
+    require_true(|pair_predicates|::equality_sensing_reader(|pair_predicates|::KIND_MAT_BOOL_EQ));
+    require_true(|pair_predicates|::equality_sensing_reader(|pair_predicates|::KIND_BRANCH_ZERO));
+    require_true(!|pair_predicates|::equality_sensing_reader(|pair_predicates|::KIND_BRANCH_LT));
 
     // Row validation: 1 surviving Use (class 0) + 1 Def (class 0), scalar_result => implicit_defs_empty == true
-    bufs.row_ops[0u64] = |pp|::RowOperand {
+    bufs.row_ops[0u64] = |pair_predicates|::RowOperand {
         operand: 0u16,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         admitted: true
     };
-    bufs.row_ops[1u64] = |pp|::RowOperand {
+    bufs.row_ops[1u64] = |pair_predicates|::RowOperand {
         operand: 1u16,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         admitted: true
     };
-    require_true(|pp|::validate_immediate_row(@bufs.row_ops[..], true, true, true, true, true));
+    require_true(|pair_predicates|::validate_immediate_row(@bufs.row_ops[..], true, true, true, true, true));
     // Mismatched class fails
     bufs.row_ops[1u64].reg_class = 1u16;
-    require_true(!|pp|::validate_immediate_row(@bufs.row_ops[..], true, true, true, true, true));
+    require_true(!|pair_predicates|::validate_immediate_row(@bufs.row_ops[..], true, true, true, true, true));
 
     // CFG: block 0 (insts 0..2) -> block 1 (insts 2..4) -> block 0 (cycle!) & block 2 (insts 4..6)
     // Consumer at block 0 offset 0 defines flag bit 1; inst 1 is nop; block 1 inst 2 reads eq, inst 3 kills flag bit 1;
     // block 2 inst 4 reads ordering (<), but is unreachable because block 1 kills bit 1 before exiting!
-    bufs.insts[0u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    bufs.insts[0u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 1u64
     };
-    bufs.insts[1u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    bufs.insts[1u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 0u64
     };
-    bufs.insts[2u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_BRANCH_ZERO,
+    bufs.insts[2u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_BRANCH_ZERO,
         uses_unit_mask: 1u64,
         kills_unit_mask: 0u64
     };
-    bufs.insts[3u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    bufs.insts[3u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 1u64
     };
-    bufs.insts[4u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_BRANCH_LT,
+    bufs.insts[4u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_BRANCH_LT,
         uses_unit_mask: 1u64,
         kills_unit_mask: 0u64
     };
-    bufs.insts[5u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    bufs.insts[5u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 0u64
     };
 
-    bufs.blocks[0u64] = |pp|::CfgBlock {
+    bufs.blocks[0u64] = |pair_predicates|::CfgBlock {
         insts_start: 0u32,
         insts_len: 2u32,
         succs_start: 0u32,
         succs_len: 1u32
     };
-    bufs.blocks[1u64] = |pp|::CfgBlock {
+    bufs.blocks[1u64] = |pair_predicates|::CfgBlock {
         insts_start: 2u32,
         insts_len: 2u32,
         succs_start: 1u32,
         succs_len: 2u32
     };
-    bufs.blocks[2u64] = |pp|::CfgBlock {
+    bufs.blocks[2u64] = |pair_predicates|::CfgBlock {
         insts_start: 4u32,
         insts_len: 2u32,
         succs_start: 3u32,
@@ -134,7 +134,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
     bufs.visited[2u64] = false;
-    let ok_killed: bool8 = |pp|::swapped_unit_readers_equality_only(
+    let ok_killed: bool8 = |pair_predicates|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -151,7 +151,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
     bufs.visited[2u64] = false;
-    let rej_lt: bool8 = |pp|::swapped_unit_readers_equality_only(
+    let rej_lt: bool8 = |pair_predicates|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -167,7 +167,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
     bufs.visited[2u64] = false;
-    let rej_frontier: bool8 = |pp|::swapped_unit_readers_equality_only(
+    let rej_frontier: bool8 = |pair_predicates|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -183,7 +183,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.insts[3u64].kills_unit_mask = 1u64;
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
-    let rej_visited: bool8 = |pp|::swapped_unit_readers_equality_only(
+    let rej_visited: bool8 = |pair_predicates|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -202,7 +202,7 @@ public machine test_reg_use_summaries_and_sole_use(
     satisfies LiteralFoldTests::run
     crashes? Trap
 {
-    let zero_sum: |ar|::RegUseSummary = |ar|::RegUseSummary {
+    let zero_sum: |actions_and_rewrite|::RegUseSummary = |actions_and_rewrite|::RegUseSummary {
         defs: 0u32,
         has_use: false,
         use_block: 0u32,
@@ -220,69 +220,69 @@ public machine test_reg_use_summaries_and_sole_use(
     // v0: 1 def (blk 0, idx 0), 1 use (blk 0, idx 2, op 1) -> SOLE USE OK
     // v1: 1 def, 2 uses -> DISQUALIFIED
     // v2: 1 def, 1 use, AND mentioned in edge_regs -> DISQUALIFIED
-    bufs.sum_ops[0u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[0u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    bufs.sum_ops[1u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[1u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 2u32,
         operand: 1u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    bufs.sum_ops[2u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[2u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    bufs.sum_ops[3u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[3u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 1u32,
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    bufs.sum_ops[4u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[4u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 2u32,
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    bufs.sum_ops[5u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[5u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 2u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
     bufs.edge_regs[0u64] = 2u32;
 
-    _ = |ar|::build_reg_use_summaries(@bufs.sum_ops[..], @bufs.edge_regs[0u64..1u64], @mutable bufs.summaries[..]);
+    _ = |actions_and_rewrite|::build_reg_use_summaries(@bufs.sum_ops[..], @bufs.edge_regs[0u64..1u64], @mutable bufs.summaries[..]);
 
-    let s0: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32);
-    require_true(s0.found && s0.consumer_index == 2u32 && s0.operand == 1u16);
+    let sole_use_result_0: |actions_and_rewrite|::SoleUseResult = |actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32);
+    require_true(sole_use_result_0.found && sole_use_result_0.consumer_index == 2u32 && sole_use_result_0.operand == 1u16);
     // Use not strictly after literal_index=2 -> rejected
-    let s0_bad_pos: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 2u32, 0u32);
-    require_true(!s0_bad_pos.found);
+    let s0_bad_position: |actions_and_rewrite|::SoleUseResult = |actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 2u32, 0u32);
+    require_true(!s0_bad_position.found);
     // Multi-use v1 -> rejected
-    let s1: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 1u32);
-    require_true(!s1.found);
+    let sole_use_result_1: |actions_and_rewrite|::SoleUseResult = |actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 0u32, 1u32);
+    require_true(!sole_use_result_1.found);
     // Edge-disqualified v2 -> rejected
-    let s2: |ar|::SoleUseResult = |ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 2u32);
-    require_true(!s2.found);
+    let sole_use_result_2: |actions_and_rewrite|::SoleUseResult = |actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 0u32, 2u32);
+    require_true(!sole_use_result_2.found);
 }
 
 public machine test_sorted_lower_id_settlement_shift_and_usage(
@@ -297,25 +297,25 @@ public machine test_sorted_lower_id_settlement_shift_and_usage(
     bufs.removed[2u64] = 9u32;
     bufs.removed[3u64] = 12u32;
 
-    let first_value: |ar|::LowerIdResult = |ar|::lower_id_sorted(0u32, @bufs.removed[..]);
-    let r2: |ar|::LowerIdResult = |ar|::lower_id_sorted(2u32, @bufs.removed[..]);
-    let r4: |ar|::LowerIdResult = |ar|::lower_id_sorted(4u32, @bufs.removed[..]);
-    let r7: |ar|::LowerIdResult = |ar|::lower_id_sorted(7u32, @bufs.removed[..]);
-    let r15: |ar|::LowerIdResult = |ar|::lower_id_sorted(15u32, @bufs.removed[..]);
+    let first_lower_id_result: |actions_and_rewrite|::LowerIdResult = |actions_and_rewrite|::lower_id_sorted(0u32, @bufs.removed[..]);
+    let id_sorted_result_2: |actions_and_rewrite|::LowerIdResult = |actions_and_rewrite|::lower_id_sorted(2u32, @bufs.removed[..]);
+    let id_sorted_result_4: |actions_and_rewrite|::LowerIdResult = |actions_and_rewrite|::lower_id_sorted(4u32, @bufs.removed[..]);
+    let id_sorted_result_7: |actions_and_rewrite|::LowerIdResult = |actions_and_rewrite|::lower_id_sorted(7u32, @bufs.removed[..]);
+    let id_sorted_result_15: |actions_and_rewrite|::LowerIdResult = |actions_and_rewrite|::lower_id_sorted(15u32, @bufs.removed[..]);
 
-    require_true(first_value.ok && first_value.value == 0u32);
-    require_true(!r2.ok); // removed ID rejected!
-    require_true(r4.ok && r4.value == 3u32); // 1 element < 4
-    require_true(r7.ok && r7.value == 5u32); // 2 elements < 7
-    require_true(r15.ok && r15.value == 11u32); // 4 elements < 15
+    require_true(first_lower_id_result.ok && first_lower_id_result.value == 0u32);
+    require_true(!id_sorted_result_2.ok); // removed ID rejected!
+    require_true(id_sorted_result_4.ok && id_sorted_result_4.value == 3u32); // 1 element < 4
+    require_true(id_sorted_result_7.ok && id_sorted_result_7.value == 5u32); // 2 elements < 7
+    require_true(id_sorted_result_15.ok && id_sorted_result_15.value == 11u32); // 4 elements < 15
 
     // Settlement at index 10 has 3 removed positions < 10 ([2, 5, 9]) -> 10 - 3 = 7
-    let sh: |ar|::LowerIdResult = |ar|::shift_settlement_index(10u32, @bufs.removed[..]);
+    let sh: |actions_and_rewrite|::LowerIdResult = |actions_and_rewrite|::shift_settlement_index(10u32, @bufs.removed[..]);
     require_true(sh.ok && sh.value == 7u32);
 
     // Usage steps: vregs=10, inst_plus_term=20, succ_sites=5, edges=4, audited_defs=2
     // base = 10 + 40 + 5 = 55; audit = 2 * 2 * (20 + 4) = 96; total = 151
-    let unit_value: |ar|::FoldUsageResult = |ar|::compute_function_fold_steps(10u64, 20u64, 5u64, 4u64, 2u64);
+    let unit_value: |actions_and_rewrite|::FoldUsageResult = |actions_and_rewrite|::compute_function_fold_steps(10u64, 20u64, 5u64, 4u64, 2u64);
     require_true(unit_value.ok && unit_value.validation_steps == 151u64);
 }
 
@@ -326,31 +326,31 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
     crashes? Trap
 {
     // 1. MaterializeBooleanNotEqual is an equality-sensing reader (parity with predicates.rs).
-    require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_NE));
+    require_true(|pair_predicates|::equality_sensing_reader(|pair_predicates|::KIND_MAT_BOOL_NE));
 
     // 2. swapped_unit_readers_equality_only rejects unit_mask == 0 and clears dirty visited scratch.
-    bufs.insts[0u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    bufs.insts[0u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 1u64
     };
-    bufs.insts[1u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_MAT_BOOL_NE,
+    bufs.insts[1u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_MAT_BOOL_NE,
         uses_unit_mask: 1u64,
         kills_unit_mask: 0u64
     };
-    bufs.insts[2u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_BRANCH_LT,
+    bufs.insts[2u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_BRANCH_LT,
         uses_unit_mask: 1u64,
         kills_unit_mask: 0u64
     };
-    bufs.blocks[0u64] = |pp|::CfgBlock {
+    bufs.blocks[0u64] = |pair_predicates|::CfgBlock {
         insts_start: 0u32,
         insts_len: 2u32,
         succs_start: 0u32,
         succs_len: 1u32
     };
-    bufs.blocks[1u64] = |pp|::CfgBlock {
+    bufs.blocks[1u64] = |pair_predicates|::CfgBlock {
         insts_start: 2u32,
         insts_len: 1u32,
         succs_start: 1u32,
@@ -359,7 +359,7 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
     bufs.succs[0u64] = 1u32;
 
     // Zero unit_mask fails closed.
-    require_true(!|pp|::swapped_unit_readers_equality_only(
+    require_true(!|pair_predicates|::swapped_unit_readers_equality_only(
         @bufs.blocks[0u64..2u64],
         @bufs.insts[0u64..3u64],
         @bufs.succs[0u64..1u64],
@@ -373,7 +373,7 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
     // Dirty visited[1] = true must be cleared so block 1's KIND_BRANCH_LT is NOT skipped!
     bufs.visited[0u64] = true;
     bufs.visited[1u64] = true;
-    require_true(!|pp|::swapped_unit_readers_equality_only(
+    require_true(!|pair_predicates|::swapped_unit_readers_equality_only(
         @bufs.blocks[0u64..2u64],
         @bufs.insts[0u64..3u64],
         @bufs.succs[0u64..1u64],
@@ -387,31 +387,31 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
     // 3. Unknown access tag disqualifies register; build_reg_use_summaries clears stale summaries scratch.
     bufs.summaries[0u64].disqualified = true;
     bufs.summaries[0u64].defs = 99u32;
-    bufs.sum_ops[0u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[0u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    bufs.sum_ops[1u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[1u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 2u32,
         operand: 0u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    bufs.sum_ops[2u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[2u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    bufs.sum_ops[3u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[3u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 1u32,
@@ -419,20 +419,20 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
         vreg: 1u32,
         access: 99u8
     };
-    _ = |ar|::build_reg_use_summaries(@bufs.sum_ops[0u64..4u64], @bufs.edge_regs[0u64..0u64], @mutable bufs.summaries[..]);
-    require_true(|ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32).found);
-    require_true(!|ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 1u32).found);
+    _ = |actions_and_rewrite|::build_reg_use_summaries(@bufs.sum_ops[0u64..4u64], @bufs.edge_regs[0u64..0u64], @mutable bufs.summaries[..]);
+    require_true(|actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32).found);
+    require_true(!|actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 0u32, 1u32).found);
 
     // 4. Unsorted or duplicate removed arrays fail closed in lower_id_sorted and shift_settlement_index.
     bufs.removed[0u64] = 5u32;
     bufs.removed[1u64] = 2u32;
-    require_true(!|ar|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
-    require_true(!|ar|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
+    require_true(!|actions_and_rewrite|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
+    require_true(!|actions_and_rewrite|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
 
     bufs.removed[0u64] = 5u32;
     bufs.removed[1u64] = 5u32;
-    require_true(!|ar|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
-    require_true(!|ar|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
+    require_true(!|actions_and_rewrite|::lower_id_sorted(10u32, @bufs.removed[0u64..2u64]).ok);
+    require_true(!|actions_and_rewrite|::shift_settlement_index(10u32, @bufs.removed[0u64..2u64]).ok);
 }
 
 public machine test_entry_spill_disqualification_and_redensify_spill_vregs(
@@ -443,56 +443,56 @@ public machine test_entry_spill_disqualification_and_redensify_spill_vregs(
 {
     // 1. Entry-defined / SpillAddress / LocalStorageSlotId::Spill registers are disqualified,
     //    while an ordinary single-def single-use literal register remains foldable.
-    bufs.sum_ops[0u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[0u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    bufs.sum_ops[1u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[1u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 2u32,
         operand: 1u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    bufs.sum_ops[2u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[2u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 1u32,
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    bufs.sum_ops[3u64] = |ar|::SummaryOperand {
+    bufs.sum_ops[3u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 3u32,
         operand: 1u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
     let no_edges: [u32; 0] = [];
-    let spill_meta: [u32; 1] = [1u32];
-    _ = |ar|::build_reg_use_summaries_with_metadata(@bufs.sum_ops[0u64..4u64], @no_edges[..], @spill_meta[..], @mutable bufs.summaries[..]);
-    require_true(|ar|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32).found);
-    require_true(!|ar|::sole_use(@bufs.summaries[..], 0u32, 1u32, 1u32).found);
+    let spill_metadata: [u32; 1] = [1u32];
+    _ = |actions_and_rewrite|::build_reg_use_summaries_with_metadata(@bufs.sum_ops[0u64..4u64], @no_edges[..], @spill_metadata[..], @mutable bufs.summaries[..]);
+    require_true(|actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 0u32, 0u32).found);
+    require_true(!|actions_and_rewrite|::sole_use(@bufs.summaries[..], 0u32, 1u32, 1u32).found);
 
     // 2. redensify_spill_vregs lowers surviving spill register IDs past removed victims [1, 4].
     let removed_victims: [u32; 2] = [1u32, 4u32];
-    mutable spill_refs: [u32; 3] = [0u32, 3u32, 6u32];
-    require_true(|ar|::redensify_spill_vregs(@mutable spill_refs[..], @removed_victims[..]));
-    require_true(spill_refs[0u64] == 0u32 && spill_refs[1u64] == 2u32 && spill_refs[2u64] == 4u32);
+    mutable spill_references: [u32; 3] = [0u32, 3u32, 6u32];
+    require_true(|actions_and_rewrite|::redensify_spill_vregs(@mutable spill_references[..], @removed_victims[..]));
+    require_true(spill_references[0u64] == 0u32 && spill_references[1u64] == 2u32 && spill_references[2u64] == 4u32);
 
     // Fail closed if a spill ref hits a removed victim register (4) or removed array is unsorted.
-    mutable bad_spill_refs: [u32; 2] = [0u32, 4u32];
-    require_true(!|ar|::redensify_spill_vregs(@mutable bad_spill_refs[..], @removed_victims[..]));
+    mutable bad_spill_references: [u32; 2] = [0u32, 4u32];
+    require_true(!|actions_and_rewrite|::redensify_spill_vregs(@mutable bad_spill_references[..], @removed_victims[..]));
     let unsorted_victims: [u32; 2] = [4u32, 1u32];
     mutable spill_refs2: [u32; 2] = [0u32, 6u32];
-    require_true(!|ar|::redensify_spill_vregs(@mutable spill_refs2[..], @unsorted_victims[..]));
+    require_true(!|actions_and_rewrite|::redensify_spill_vregs(@mutable spill_refs2[..], @unsorted_victims[..]));
 }
 
 public machine test_catalog_pair_rules_and_scalar_materialization(
@@ -504,102 +504,128 @@ public machine test_catalog_pair_rules_and_scalar_materialization(
     bufs.removed[0u64] = 0u32;
 
     // 1. Catalog structure: 9 structural rows (0..8) + 23 pair-rule rows (9..31) = 32 rows, 86 total pair rules.
-    let first_value: |prc|::CatalogRow = |prc|::catalog_row(0u64);
-    require_true(first_value.is_structural && first_value.structural_kind == |prc|::STRUCT_SCALAR_CLEANUP && first_value.pair_rule_count == 0u8);
-    let r7: |prc|::CatalogRow = |prc|::catalog_row(7u64);
-    require_true(r7.is_structural && r7.structural_kind == |prc|::STRUCT_LOOP_OPTIMIZATION && r7.pair_rule_count == 0u8);
-    let r8: |prc|::CatalogRow = |prc|::catalog_row(8u64);
-    require_true(r8.is_structural && r8.structural_kind == |prc|::STRUCT_PRESSURE_AWARE_SCHEDULING);
-    let r9: |prc|::CatalogRow = |prc|::catalog_row(9u64);
-    require_true(!r9.is_structural && r9.policy_bit == |prc|::POLICY_EXACT_ADD && r9.pair_rule_count == 2u8);
-    let r31: |prc|::CatalogRow = |prc|::catalog_row(31u64);
-    require_true(!r31.is_structural && r31.policy_bit == |prc|::POLICY_SATURATING_SUBTRACT_UPPER_BOUND && r31.pair_rule_count == 4u8);
+    let first_catalog_row: |pair_rules_and_catalog|::CatalogRow = |pair_rules_and_catalog|::catalog_row(0u64);
+    require_true(first_catalog_row.is_structural && first_catalog_row.structural_kind == |pair_rules_and_catalog|::STRUCT_SCALAR_CLEANUP && first_catalog_row.pair_rule_count == 0u8);
+    let catalog_row_7: |pair_rules_and_catalog|::CatalogRow = |pair_rules_and_catalog|::catalog_row(7u64);
+    require_true(catalog_row_7.is_structural && catalog_row_7.structural_kind == |pair_rules_and_catalog|::STRUCT_LOOP_OPTIMIZATION && catalog_row_7.pair_rule_count == 0u8);
+    let r8: |pair_rules_and_catalog|::CatalogRow = |pair_rules_and_catalog|::catalog_row(8u64);
+    require_true(r8.is_structural && r8.structural_kind == |pair_rules_and_catalog|::STRUCT_PRESSURE_AWARE_SCHEDULING);
+    let catalog_row_9: |pair_rules_and_catalog|::CatalogRow = |pair_rules_and_catalog|::catalog_row(9u64);
+    require_true(!catalog_row_9.is_structural && catalog_row_9.policy_bit == |pair_rules_and_catalog|::POLICY_EXACT_ADD && catalog_row_9.pair_rule_count == 2u8);
+    let catalog_row_31: |pair_rules_and_catalog|::CatalogRow = |pair_rules_and_catalog|::catalog_row(31u64);
+    require_true(!catalog_row_31.is_structural && catalog_row_31.policy_bit == |pair_rules_and_catalog|::POLICY_SATURATING_SUBTRACT_UPPER_BOUND
+        && catalog_row_31.pair_rule_count == 4u8);
 
-    mutable all_rules: [|prc|::SelectedInstructionPairRule; 96];
-    let col_all: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_ALL, @mutable all_rules[..]);
+    mutable all_rules: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 96];
+    let col_all: |pair_rules_and_catalog|::CollectRulesResult = |pair_rules_and_catalog|::collect_enabled_pair_rules(
+        |pair_rules_and_catalog|::POLICY_ALL,
+        @mutable all_rules[..]
+    );
     require_true(col_all.ok && col_all.count == 86u64);
 
     // Undersized output buffer fails closed.
-    mutable tiny_rules: [|prc|::SelectedInstructionPairRule; 10];
-    require_true(!|prc|::collect_enabled_pair_rules(|prc|::POLICY_ALL, @mutable tiny_rules[..]).ok);
+    mutable tiny_rules: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 10];
+    require_true(!|pair_rules_and_catalog|::collect_enabled_pair_rules(|pair_rules_and_catalog|::POLICY_ALL, @mutable tiny_rules[..]).ok);
 
     // 2. Compare rules: 4 rules with EncodingNonZero(4095) and Exactly(0) bounds + swapped unit defs on left rules.
-    mutable cmp_rules: [|prc|::SelectedInstructionPairRule; 8];
-    let col_cmp: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_COMPARE, @mutable cmp_rules[..]);
+    mutable cmp_rules: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 8];
+    let col_cmp: |pair_rules_and_catalog|::CollectRulesResult = |pair_rules_and_catalog|::collect_enabled_pair_rules(
+        |pair_rules_and_catalog|::POLICY_COMPARE,
+        @mutable cmp_rules[..]
+    );
     require_true(col_cmp.ok && col_cmp.count == 4u64);
-    require_true(!|prc|::pair_admits_immediate(cmp_rules[0u64], 0u64));
-    require_true(|prc|::pair_admits_immediate(cmp_rules[0u64], 4095u64));
-    require_true(!|prc|::pair_admits_immediate(cmp_rules[0u64], 4096u64));
-    require_true(|prc|::pair_admits_immediate(cmp_rules[2u64], 0u64));
-    require_true(!|prc|::pair_admits_immediate(cmp_rules[2u64], 1u64));
-    require_true(cmp_rules[1u64].machine_effects.unit_defs == |prc|::UNIT_DEFS_OPERAND_SWAPPED);
-    require_true(|prc|::pair_victim_operand(cmp_rules[0u64]) == 1u16 && |prc|::pair_victim_operand(cmp_rules[1u64]) == 0u16);
-    let cmp_roles: |prc|::RowRoles = |prc|::pair_rewritten_row_roles(cmp_rules[0u64]);
+    require_true(!|pair_rules_and_catalog|::pair_admits_immediate(cmp_rules[0u64], 0u64));
+    require_true(|pair_rules_and_catalog|::pair_admits_immediate(cmp_rules[0u64], 4095u64));
+    require_true(!|pair_rules_and_catalog|::pair_admits_immediate(cmp_rules[0u64], 4096u64));
+    require_true(|pair_rules_and_catalog|::pair_admits_immediate(cmp_rules[2u64], 0u64));
+    require_true(!|pair_rules_and_catalog|::pair_admits_immediate(cmp_rules[2u64], 1u64));
+    require_true(cmp_rules[1u64].machine_effects.unit_defs == |pair_rules_and_catalog|::UNIT_DEFS_OPERAND_SWAPPED);
+    require_true(|pair_rules_and_catalog|::pair_victim_operand(cmp_rules[0u64]) == 1u16 && |pair_rules_and_catalog|::pair_victim_operand(cmp_rules[1u64]) == 0u16);
+    let cmp_roles: |pair_rules_and_catalog|::RowRoles = |pair_rules_and_catalog|::pair_rewritten_row_roles(cmp_rules[0u64]);
     require_true(cmp_roles.valid && cmp_roles.has_surviving_use && !cmp_roles.has_scalar_def);
 
     // 3. Extension rules: zero-extend and sign-extend literal recomputation.
-    mutable ext_rules: [|prc|::SelectedInstructionPairRule; 8];
-    let col_ext: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_EXTENSION, @mutable ext_rules[..]);
+    mutable ext_rules: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 8];
+    let col_ext: |pair_rules_and_catalog|::CollectRulesResult = |pair_rules_and_catalog|::collect_enabled_pair_rules(
+        |pair_rules_and_catalog|::POLICY_EXTENSION,
+        @mutable ext_rules[..]
+    );
     require_true(col_ext.ok && col_ext.count == 6u64);
-    let z8: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[0u64], 0x1234u64);
-    require_true(z8.ok && z8.value == 0x34u64);
-    let s8_neg: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[3u64], 0x80u64);
+    let fold_immediate_result_8: |pair_rules_and_catalog|::FoldImmediateResult = |pair_rules_and_catalog|::pair_fold_immediate(ext_rules[0u64], 0x1234u64);
+    require_true(fold_immediate_result_8.ok && fold_immediate_result_8.value == 0x34u64);
+    let s8_neg: |pair_rules_and_catalog|::FoldImmediateResult = |pair_rules_and_catalog|::pair_fold_immediate(ext_rules[3u64], 0x80u64);
     require_true(s8_neg.ok && s8_neg.value == 18446744073709551488u64); // -128i64 as u64
-    let s8_pos: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[3u64], 0x7fu64);
-    require_true(s8_pos.ok && s8_pos.value == 0x7fu64);
-    let s16_neg: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[4u64], 0x8000u64);
+    let s8_position: |pair_rules_and_catalog|::FoldImmediateResult = |pair_rules_and_catalog|::pair_fold_immediate(ext_rules[3u64], 0x7fu64);
+    require_true(s8_position.ok && s8_position.value == 0x7fu64);
+    let s16_neg: |pair_rules_and_catalog|::FoldImmediateResult = |pair_rules_and_catalog|::pair_fold_immediate(ext_rules[4u64], 0x8000u64);
     require_true(s16_neg.ok && s16_neg.value == 18446744073709518848u64); // -32768i64 as u64
-    let s32_neg: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(ext_rules[5u64], 0x80000000u64);
+    let s32_neg: |pair_rules_and_catalog|::FoldImmediateResult = |pair_rules_and_catalog|::pair_fold_immediate(ext_rules[5u64], 0x80000000u64);
     require_true(s32_neg.ok && s32_neg.value == 18446744071562067968u64); // -2147483648i64 as u64
 
     // 4. Load8Indexed invariant: index_operand == victim_operand; SaturatingAdd upper-bound folds to carrier max.
-    mutable ld_rules: [|prc|::SelectedInstructionPairRule; 2];
-    let col_ld: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_LOAD8_INDEXED, @mutable ld_rules[..]);
+    mutable ld_rules: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 2];
+    let col_ld: |pair_rules_and_catalog|::CollectRulesResult = |pair_rules_and_catalog|::collect_enabled_pair_rules(
+        |pair_rules_and_catalog|::POLICY_LOAD8_INDEXED,
+        @mutable ld_rules[..]
+    );
     require_true(col_ld.ok && col_ld.count == 1u64);
-    require_true(ld_rules[0u64].machine_effects.non_unit == |prc|::NON_UNIT_INDEXED_POINTER_READ);
-    require_true(ld_rules[0u64].machine_effects.index_operand == |prc|::pair_victim_operand(ld_rules[0u64]));
+    require_true(ld_rules[0u64].machine_effects.non_unit == |pair_rules_and_catalog|::NON_UNIT_INDEXED_POINTER_READ);
+    require_true(ld_rules[0u64].machine_effects.index_operand == |pair_rules_and_catalog|::pair_victim_operand(ld_rules[0u64]));
 
-    mutable sat_ub: [|prc|::SelectedInstructionPairRule; 8];
-    let col_ub: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_SATURATING_ADD_UPPER_BOUND, @mutable sat_ub[..]);
+    mutable sat_ub: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 8];
+    let col_ub: |pair_rules_and_catalog|::CollectRulesResult = |pair_rules_and_catalog|::collect_enabled_pair_rules(
+        |pair_rules_and_catalog|::POLICY_SATURATING_ADD_UPPER_BOUND,
+        @mutable sat_ub[..]
+    );
     require_true(col_ub.ok && col_ub.count == 8u64);
     // Index 2 is U16 right-literal -> folds to 65535.
-    let ub16: |prc|::FoldImmediateResult = |prc|::pair_fold_immediate(sat_ub[2u64], 65535u64);
-    require_true(ub16.ok && ub16.value == 65535u64 && |prc|::pair_admits_immediate(sat_ub[2u64], 65535u64));
-    require_true(!|prc|::pair_admits_immediate(sat_ub[2u64], 65534u64));
+    let fold_immediate_result_16: |pair_rules_and_catalog|::FoldImmediateResult = |pair_rules_and_catalog|::pair_fold_immediate(sat_ub[2u64], 65535u64);
+    require_true(fold_immediate_result_16.ok && fold_immediate_result_16.value == 65535u64 && |pair_rules_and_catalog|::pair_admits_immediate(
+        sat_ub[2u64],
+        65535u64
+    ));
+    require_true(!|pair_rules_and_catalog|::pair_admits_immediate(sat_ub[2u64], 65534u64));
 
     // 5. scalar_materialize_value_admits mirrors Rust's `scalar_materialization_requires_a_known_fitting_carrier`.
-    require_true(|prc|::scalar_materialize_value_admits(255u64, true, false, true, 8u16, false));
-    require_true(!|prc|::scalar_materialize_value_admits(256u64, true, false, true, 8u16, false));
-    require_true(|prc|::scalar_materialize_value_admits(8191u64, true, false, true, 13u16, false));
-    require_true(|prc|::scalar_materialize_value_admits(|prc|::MAX_U64, true, false, true, 32u16, true));
-    require_true(!|prc|::scalar_materialize_value_admits(128u64, true, false, true, 8u16, true));
-    require_true(!|prc|::scalar_materialize_value_admits(0u64, true, false, true, 128u16, false));
-    require_true(!|prc|::scalar_materialize_value_admits(0u64, true, true, true, 64u16, false));
-    require_true(!|prc|::scalar_materialize_value_admits(0u64, true, false, false, 64u16, false));
+    require_true(|pair_rules_and_catalog|::scalar_materialize_value_admits(255u64, true, false, true, 8u16, false));
+    require_true(!|pair_rules_and_catalog|::scalar_materialize_value_admits(256u64, true, false, true, 8u16, false));
+    require_true(|pair_rules_and_catalog|::scalar_materialize_value_admits(8191u64, true, false, true, 13u16, false));
+    require_true(|pair_rules_and_catalog|::scalar_materialize_value_admits(|pair_rules_and_catalog|::MAX_U64, true, false, true, 32u16, true));
+    require_true(!|pair_rules_and_catalog|::scalar_materialize_value_admits(128u64, true, false, true, 8u16, true));
+    require_true(!|pair_rules_and_catalog|::scalar_materialize_value_admits(0u64, true, false, true, 128u16, false));
+    require_true(!|pair_rules_and_catalog|::scalar_materialize_value_admits(0u64, true, true, true, 64u16, false));
+    require_true(!|pair_rules_and_catalog|::scalar_materialize_value_admits(0u64, true, false, false, 64u16, false));
 
     // 6. Operand binding & obligation discharge gates.
-    let ops_fixed_early: [|prc|::RuleOperandMeta; 2] = [
-        |prc|::RuleOperandMeta {
+    let operands_fixed_early: [|pair_rules_and_catalog|::RuleOperandMeta; 2] = [
+        |pair_rules_and_catalog|::RuleOperandMeta {
             has_fixed_view: true,
             has_tied_to: false,
             early_clobber: false
         },
-        |prc|::RuleOperandMeta {
+        |pair_rules_and_catalog|::RuleOperandMeta {
             has_fixed_view: false,
             has_tied_to: false,
             early_clobber: true
         }
     ];
-    require_true(!|prc|::pair_admits_consumer_operands(cmp_rules[0u64].unit_effects, @ops_fixed_early[..]));
-    require_true(|prc|::pair_admits_consumer_operands(sat_ub[0u64].unit_effects, @ops_fixed_early[..]));
-    require_true(!|prc|::pair_admits_producer_operands(true, true, true, @ops_fixed_early[..]));
+    require_true(!|pair_rules_and_catalog|::pair_admits_consumer_operands(cmp_rules[0u64].unit_effects, @operands_fixed_early[..]));
+    require_true(|pair_rules_and_catalog|::pair_admits_consumer_operands(sat_ub[0u64].unit_effects, @operands_fixed_early[..]));
+    require_true(!|pair_rules_and_catalog|::pair_admits_producer_operands(true, true, true, @operands_fixed_early[..]));
 
-    mutable div_zero: [|prc|::SelectedInstructionPairRule; 2];
-    let col_dz: |prc|::CollectRulesResult = |prc|::collect_enabled_pair_rules(|prc|::POLICY_EXACT_DIVIDE_ZERO, @mutable div_zero[..]);
+    mutable div_zero: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 2];
+    let col_dz: |pair_rules_and_catalog|::CollectRulesResult = |pair_rules_and_catalog|::collect_enabled_pair_rules(
+        |pair_rules_and_catalog|::POLICY_EXACT_DIVIDE_ZERO,
+        @mutable div_zero[..]
+    );
     require_true(col_dz.ok && col_dz.count == 1u64);
-    require_true(|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_EXACT_DIVIDE_U64, true));
-    require_true(!|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_EXACT_DIVIDE_U64, false));
-    require_true(!|prc|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |prc|::SEM_BITWISE_AND_I64, true));
+    require_true(|pair_rules_and_catalog|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |pair_rules_and_catalog|::SEM_EXACT_DIVIDE_U64, true));
+    require_true(!|pair_rules_and_catalog|::pair_admits_consumer_obligation(
+        div_zero[0u64].machine_effects,
+        |pair_rules_and_catalog|::SEM_EXACT_DIVIDE_U64,
+        false
+    ));
+    require_true(!|pair_rules_and_catalog|::pair_admits_consumer_obligation(div_zero[0u64].machine_effects, |pair_rules_and_catalog|::SEM_BITWISE_AND_I64, true));
 }
 
 public machine test_admitted_pair_selection_and_fixed_point_driver(
@@ -611,46 +637,46 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
     bufs.removed[0u64] = 0u32;
 
     // 1. Target constraint rows for ExactAddImm (Use+Def), CompareImm/CompareZero (Use, non-empty implicit_defs), Materialize (Def).
-    let keys: |drv|::ImmediateConstraintKeys = |drv|::ImmediateConstraintKeys {
+    let keys: |admitted_pairs_and_driver|::ImmediateConstraintKeys = |admitted_pairs_and_driver|::ImmediateConstraintKeys {
         add_i64_immediate: 10u32,
         subtract_i64_immediate: 11u32,
         compare_i64_immediate: 12u32,
         compare_i64_zero: 13u32,
         materialize_i64: 14u32,
-        load8: |drv|::KEY_NONE,
-        address_offset: |drv|::KEY_NONE,
+        load8: |admitted_pairs_and_driver|::KEY_NONE,
+        address_offset: |admitted_pairs_and_driver|::KEY_NONE,
         copy_i64: 15u32
     };
-    mutable row_ops: [|pp|::RowOperand; 4];
+    mutable row_operands: [|pair_predicates|::RowOperand; 4];
     // [0..2]: Use(0, class 0), Def(1, class 0) for ExactAddImm
-    row_ops[0u64] = |pp|::RowOperand {
+    row_operands[0u64] = |pair_predicates|::RowOperand {
         operand: 0u16,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         admitted: true
     };
-    row_ops[1u64] = |pp|::RowOperand {
+    row_operands[1u64] = |pair_predicates|::RowOperand {
         operand: 1u16,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         admitted: true
     };
     // [2..3]: Use(0, class 0) for CompareImm / CompareZero
-    row_ops[2u64] = |pp|::RowOperand {
+    row_operands[2u64] = |pair_predicates|::RowOperand {
         operand: 0u16,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         admitted: true
     };
     // [3..4]: Def(0, class 0) for MaterializeI64
-    row_ops[3u64] = |pp|::RowOperand {
+    row_operands[3u64] = |pair_predicates|::RowOperand {
         operand: 0u16,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         admitted: true
     };
-    mutable rows: [|drv|::TargetConstraintRow; 4];
-    rows[0u64] = |drv|::TargetConstraintRow {
+    mutable rows: [|admitted_pairs_and_driver|::TargetConstraintRow; 4];
+    rows[0u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 10u32,
         ops_start: 0u32,
         ops_len: 2u32,
@@ -659,7 +685,7 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    rows[1u64] = |drv|::TargetConstraintRow {
+    rows[1u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 12u32,
         ops_start: 2u32,
         ops_len: 1u32,
@@ -668,7 +694,7 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    rows[2u64] = |drv|::TargetConstraintRow {
+    rows[2u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 13u32,
         ops_start: 2u32,
         ops_len: 1u32,
@@ -677,7 +703,7 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    rows[3u64] = |drv|::TargetConstraintRow {
+    rows[3u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 14u32,
         ops_start: 3u32,
         ops_len: 1u32,
@@ -686,131 +712,169 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    mutable rules_scratch: [|prc|::SelectedInstructionPairRule; 16];
-    mutable pairs: [|drv|::AdmittedPair; 16];
+    mutable rules_scratch: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 16];
+    mutable pairs: [|admitted_pairs_and_driver|::AdmittedPair; 16];
 
-    let policy: u32 = |prc|::POLICY_EXACT_ADD | |prc|::POLICY_COMPARE | |prc|::POLICY_COPY;
-    let sel: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
+    let policy: u32 = |pair_rules_and_catalog|::POLICY_EXACT_ADD | |pair_rules_and_catalog|::POLICY_COMPARE | |pair_rules_and_catalog|::POLICY_COPY;
+    let sel: |admitted_pairs_and_driver|::SelectAdmittedPairsResult = |admitted_pairs_and_driver|::select_admitted_pairs(
         policy,
         keys,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
     // 2 (EXACT_ADD) + 4 (COMPARE) + 1 (COPY) = 7 admitted pairs.
-    require_true(sel.status == |drv|::LF_OK && sel.count == 7u64);
+    require_true(sel.status == |admitted_pairs_and_driver|::LF_OK && sel.count == 7u64);
 
     // Unique consumer lookup: CompareI64 right-literal 0 -> CompareZero (index 4); 42 -> CompareImm (index 2); 5000 -> none.
-    let cmp_zero: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 1u16, 0u64);
-    require_true(cmp_zero.found && cmp_zero.index == 4u64 && pairs[4u64].rule.rewritten == |prc|::SEM_COMPARE_I64_ZERO);
-    let cmp_imm: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 1u16, 42u64);
-    require_true(cmp_imm.found && cmp_imm.index == 2u64 && pairs[2u64].rule.rewritten == |prc|::SEM_COMPARE_I64_IMM);
-    require_true(!|drv|::admitted_pairs_for_consumer(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 1u16, 5000u64).found);
+    let cmp_zero: |admitted_pairs_and_driver|::AdmittedPairLookup = |admitted_pairs_and_driver|::admitted_pairs_for_consumer(
+        @pairs[..],
+        sel.count,
+        |pair_rules_and_catalog|::SEM_COMPARE_I64,
+        |pair_rules_and_catalog|::CARRIER_NONE,
+        1u16,
+        0u64
+    );
+    require_true(cmp_zero.found && cmp_zero.index == 4u64 && pairs[4u64].rule.rewritten == |pair_rules_and_catalog|::SEM_COMPARE_I64_ZERO);
+    let comparison_immediate: |admitted_pairs_and_driver|::AdmittedPairLookup = |admitted_pairs_and_driver|::admitted_pairs_for_consumer(
+        @pairs[..],
+        sel.count,
+        |pair_rules_and_catalog|::SEM_COMPARE_I64,
+        |pair_rules_and_catalog|::CARRIER_NONE,
+        1u16,
+        42u64
+    );
+    require_true(comparison_immediate.found && comparison_immediate.index == 2u64 && pairs[2u64].rule.rewritten == |pair_rules_and_catalog|::SEM_COMPARE_I64_IMM);
+    require_true(!|admitted_pairs_and_driver|::admitted_pairs_for_consumer(
+        @pairs[..],
+        sel.count,
+        |pair_rules_and_catalog|::SEM_COMPARE_I64,
+        |pair_rules_and_catalog|::CARRIER_NONE,
+        1u16,
+        5000u64
+    ).found);
 
     // Position and consumer-row lookups.
-    let by_pos: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_position(@pairs[..], sel.count, |prc|::SEM_EXACT_ADD_I64, |prc|::CARRIER_NONE, 0u16);
-    require_true(by_pos.found && by_pos.index == 1u64);
-    let by_row: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer_row(@pairs[..], sel.count, |prc|::SEM_COMPARE_I64, |prc|::CARRIER_NONE, 13u32);
+    let by_position: |admitted_pairs_and_driver|::AdmittedPairLookup = |admitted_pairs_and_driver|::admitted_pairs_for_position(
+        @pairs[..],
+        sel.count,
+        |pair_rules_and_catalog|::SEM_EXACT_ADD_I64,
+        |pair_rules_and_catalog|::CARRIER_NONE,
+        0u16
+    );
+    require_true(by_position.found && by_position.index == 1u64);
+    let by_row: |admitted_pairs_and_driver|::AdmittedPairLookup = |admitted_pairs_and_driver|::admitted_pairs_for_consumer_row(
+        @pairs[..],
+        sel.count,
+        |pair_rules_and_catalog|::SEM_COMPARE_I64,
+        |pair_rules_and_catalog|::CARRIER_NONE,
+        13u32
+    );
     require_true(by_row.found && by_row.index == 4u64);
 
     // Negative twin: missing target key (LOAD8_INDEXED) -> LF_ERR_UNSUPPORTED_TARGET at row 12.
-    let unsup_key: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
-        |prc|::POLICY_LOAD8_INDEXED,
+    let unsup_key: |admitted_pairs_and_driver|::SelectAdmittedPairsResult = |admitted_pairs_and_driver|::select_admitted_pairs(
+        |pair_rules_and_catalog|::POLICY_LOAD8_INDEXED,
         keys,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(unsup_key.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_key.failed_optimization_row == 13u8);
+    require_true(unsup_key.status == |admitted_pairs_and_driver|::LF_ERR_UNSUPPORTED_TARGET && unsup_key.failed_optimization_row == 13u8);
 
     // Negative twin: rewritten effect surface not admitted (e.g., x86 Materialize clobbering flags) -> LF_ERR_UNSUPPORTED_TARGET at row 14.
     rows[3u64].rewritten_effects_admitted = false;
-    let unsup_eff: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
-        |prc|::POLICY_COPY,
+    let unsup_eff: |admitted_pairs_and_driver|::SelectAdmittedPairsResult = |admitted_pairs_and_driver|::select_admitted_pairs(
+        |pair_rules_and_catalog|::POLICY_COPY,
         keys,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(unsup_eff.status == |drv|::LF_ERR_UNSUPPORTED_TARGET && unsup_eff.failed_optimization_row == 14u8);
+    require_true(unsup_eff.status == |admitted_pairs_and_driver|::LF_ERR_UNSUPPORTED_TARGET && unsup_eff.failed_optimization_row == 14u8);
     rows[3u64].rewritten_effects_admitted = true;
 
     // Negative twin: malformed constraint row (CompareImm with empty implicit_defs) -> LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH at row 11.
     rows[1u64].implicit_defs_empty = true;
-    let bad_row: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
-        |prc|::POLICY_COMPARE,
+    let bad_row: |admitted_pairs_and_driver|::SelectAdmittedPairsResult = |admitted_pairs_and_driver|::select_admitted_pairs(
+        |pair_rules_and_catalog|::POLICY_COMPARE,
         keys,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(bad_row.status == |drv|::LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH && bad_row.failed_optimization_row == 11u8);
+    require_true(bad_row.status == |admitted_pairs_and_driver|::LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH && bad_row.failed_optimization_row == 11u8);
     rows[1u64].implicit_defs_empty = false;
 
     // 2. Fixed-point execution driver: 2 productive iterations (10 -> 7 -> 5 vregs) + terminal 0-action check.
-    let budget: |drv|::WorkBudget = |drv|::WorkBudget {
+    let budget: |admitted_pairs_and_driver|::WorkBudget = |admitted_pairs_and_driver|::WorkBudget {
         max_steps: 500u64,
         max_candidates: 100u64,
         max_commits: 50u64
     };
-    mutable attempts: [|drv|::FoldAttemptTrace; 3];
-    attempts[0u64] = |drv|::FoldAttemptTrace {
+    mutable attempts: [|admitted_pairs_and_driver|::FoldAttemptTrace; 3];
+    attempts[0u64] = |admitted_pairs_and_driver|::FoldAttemptTrace {
         applied_count: 3u64,
-        usage: |drv|::WorkUsage { steps: 100u64, candidates: 10u64, commits: 3u64 },
+        usage: |admitted_pairs_and_driver|::WorkUsage { steps: 100u64, candidates: 10u64, commits: 3u64 },
         remaining_transitions: 0u64,
         post_vreg_count: 7u64,
         terminal_plan_unchanged: false
     };
-    attempts[1u64] = |drv|::FoldAttemptTrace {
+    attempts[1u64] = |admitted_pairs_and_driver|::FoldAttemptTrace {
         applied_count: 2u64,
-        usage: |drv|::WorkUsage { steps: 80u64, candidates: 8u64, commits: 2u64 },
+        usage: |admitted_pairs_and_driver|::WorkUsage { steps: 80u64, candidates: 8u64, commits: 2u64 },
         remaining_transitions: 0u64,
         post_vreg_count: 5u64,
         terminal_plan_unchanged: false
     };
-    attempts[2u64] = |drv|::FoldAttemptTrace {
+    attempts[2u64] = |admitted_pairs_and_driver|::FoldAttemptTrace {
         applied_count: 0u64,
-        usage: |drv|::WorkUsage { steps: 50u64, candidates: 4u64, commits: 0u64 },
+        usage: |admitted_pairs_and_driver|::WorkUsage { steps: 50u64, candidates: 4u64, commits: 0u64 },
         remaining_transitions: 0u64,
         post_vreg_count: 5u64,
         terminal_plan_unchanged: true
     };
-    let ok_run: |drv|::SelectedLoweringCustodySummary = |drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget);
-    require_true(ok_run.status == |drv|::LF_OK && ok_run.iterations_completed == 2u64 && ok_run.total_action_count == 5u64);
+    let ok_run: |admitted_pairs_and_driver|::SelectedLoweringCustodySummary = |admitted_pairs_and_driver|::execute_selected_lowering_fixed_point(
+        10u64,
+        @attempts[..],
+        3u64,
+        budget
+    );
+    require_true(ok_run.status == |admitted_pairs_and_driver|::LF_OK && ok_run.iterations_completed == 2u64 && ok_run.total_action_count == 5u64);
     require_true(ok_run.initial_vreg_count == 10u64 && ok_run.final_vreg_count == 5u64);
     require_true(ok_run.total_usage.steps == 230u64 && ok_run.total_usage.candidates == 22u64 && ok_run.total_usage.commits == 5u64);
 
     // Negative twin: cumulative budget exceeded on 3rd attempt (total steps 230 > 200).
-    let tight_budget: |drv|::WorkBudget = |drv|::WorkBudget {
+    let tight_budget: |admitted_pairs_and_driver|::WorkBudget = |admitted_pairs_and_driver|::WorkBudget {
         max_steps: 200u64,
         max_candidates: 100u64,
         max_commits: 50u64
     };
-    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, tight_budget).status == |drv|::LF_ERR_BUDGET_EXCEEDED);
+    require_true(|admitted_pairs_and_driver|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, tight_budget).status == |admitted_pairs_and_driver|::LF_ERR_BUDGET_EXCEEDED);
 
     // Negative twin: terminal attempt applied=0 but plan changed -> LF_ERR_TERMINAL_ATTEMPT_APPLIED.
     attempts[2u64].terminal_plan_unchanged = false;
-    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_TERMINAL_ATTEMPT_APPLIED);
+    require_true(|admitted_pairs_and_driver|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |admitted_pairs_and_driver|::LF_ERR_TERMINAL_ATTEMPT_APPLIED);
     attempts[2u64].terminal_plan_unchanged = true;
 
     // Negative twin: remaining_transitions != 0 -> LF_ERR_REMAINING_TRANSITIONS.
     attempts[1u64].remaining_transitions = 1u64;
-    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_REMAINING_TRANSITIONS);
+    require_true(|admitted_pairs_and_driver|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |admitted_pairs_and_driver|::LF_ERR_REMAINING_TRANSITIONS);
     attempts[1u64].remaining_transitions = 0u64;
 
     // Negative twin: measure mismatch (7 - 2 != 6) -> LF_ERR_MEASURE_MISMATCH.
     attempts[1u64].post_vreg_count = 6u64;
-    require_true(|drv|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_MEASURE_MISMATCH);
+    require_true(|admitted_pairs_and_driver|::execute_selected_lowering_fixed_point(10u64, @attempts[..], 3u64, budget).status == |admitted_pairs_and_driver|::LF_ERR_MEASURE_MISMATCH);
     attempts[1u64].post_vreg_count = 5u64;
 
     // Negative twin: iteration bound exceeded (initial_vreg_count == 1 allows at most 1 completed step before refusing a 2nd).
     attempts[0u64].applied_count = 1u64;
     attempts[0u64].post_vreg_count = 0u64;
-    require_true(|drv|::execute_selected_lowering_fixed_point(1u64, @attempts[..], 3u64, budget).status == |drv|::LF_ERR_ITERATION_BOUND_EXCEEDED);
+    require_true(|admitted_pairs_and_driver|::execute_selected_lowering_fixed_point(1u64, @attempts[..], 3u64, budget).status == |admitted_pairs_and_driver|::LF_ERR_ITERATION_BOUND_EXCEEDED);
 }
 
 public machine test_candidate_admission_derivation_and_apply_redensify(
@@ -821,37 +885,37 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
 {
     bufs.removed[0u64] = 0u32;
     // 1. Select admitted pairs for EXACT_ADD | COMPARE.
-    let keys: |drv|::ImmediateConstraintKeys = |drv|::ImmediateConstraintKeys {
+    let keys: |admitted_pairs_and_driver|::ImmediateConstraintKeys = |admitted_pairs_and_driver|::ImmediateConstraintKeys {
         add_i64_immediate: 10u32,
         subtract_i64_immediate: 11u32,
         compare_i64_immediate: 12u32,
         compare_i64_zero: 13u32,
         materialize_i64: 14u32,
-        load8: |drv|::KEY_NONE,
-        address_offset: |drv|::KEY_NONE,
+        load8: |admitted_pairs_and_driver|::KEY_NONE,
+        address_offset: |admitted_pairs_and_driver|::KEY_NONE,
         copy_i64: 15u32
     };
-    mutable row_ops: [|pp|::RowOperand; 3];
-    row_ops[0u64] = |pp|::RowOperand {
+    mutable row_operands: [|pair_predicates|::RowOperand; 3];
+    row_operands[0u64] = |pair_predicates|::RowOperand {
         operand: 0u16,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         admitted: true
     };
-    row_ops[1u64] = |pp|::RowOperand {
+    row_operands[1u64] = |pair_predicates|::RowOperand {
         operand: 1u16,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         admitted: true
     };
-    row_ops[2u64] = |pp|::RowOperand {
+    row_operands[2u64] = |pair_predicates|::RowOperand {
         operand: 0u16,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         admitted: true
     };
-    mutable rows: [|drv|::TargetConstraintRow; 3];
-    rows[0u64] = |drv|::TargetConstraintRow {
+    mutable rows: [|admitted_pairs_and_driver|::TargetConstraintRow; 3];
+    rows[0u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 10u32,
         ops_start: 0u32,
         ops_len: 2u32,
@@ -860,7 +924,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    rows[1u64] = |drv|::TargetConstraintRow {
+    rows[1u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 12u32,
         ops_start: 2u32,
         ops_len: 1u32,
@@ -869,7 +933,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    rows[2u64] = |drv|::TargetConstraintRow {
+    rows[2u64] = |admitted_pairs_and_driver|::TargetConstraintRow {
         key: 13u32,
         ops_start: 2u32,
         ops_len: 1u32,
@@ -878,17 +942,17 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         clobbers_empty: true,
         rewritten_effects_admitted: true
     };
-    mutable rules_scratch: [|prc|::SelectedInstructionPairRule; 16];
-    mutable pairs: [|drv|::AdmittedPair; 16];
-    let sel: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
-        |prc|::POLICY_EXACT_ADD | |prc|::POLICY_COMPARE,
+    mutable rules_scratch: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 16];
+    mutable pairs: [|admitted_pairs_and_driver|::AdmittedPair; 16];
+    let sel: |admitted_pairs_and_driver|::SelectAdmittedPairsResult = |admitted_pairs_and_driver|::select_admitted_pairs(
+        |pair_rules_and_catalog|::POLICY_EXACT_ADD | |pair_rules_and_catalog|::POLICY_COMPARE,
         keys,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(sel.status == |drv|::LF_OK && sel.count == 6u64);
+    require_true(sel.status == |admitted_pairs_and_driver|::LF_OK && sel.count == 6u64);
 
     // 2. Build a 1-block function with 5 instructions:
     //    inst 0: v1 = MaterializeI64(42)
@@ -896,8 +960,8 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     //    inst 2: v3 = MaterializeI64(0)
     //    inst 3: CompareI64(v3, v2)   [Left literal = 0 -> OperandSwapped -> CompareI64Zero(v2)]
     //    inst 4: MaterializeBooleanEqual (reads flags bit 1)
-    mutable vregs: [|ca|::VregRecord; 4];
-    vregs[0u64] = |ca|::VregRecord {
+    mutable virtual_registers: [|candidate_and_apply|::VregRecord; 4];
+    virtual_registers[0u64] = |candidate_and_apply|::VregRecord {
         id: 0u32,
         is_integer: true,
         is_address: false,
@@ -911,7 +975,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         spill_subject: 0u32,
         removed: false
     };
-    vregs[1u64] = |ca|::VregRecord {
+    virtual_registers[1u64] = |candidate_and_apply|::VregRecord {
         id: 1u32,
         is_integer: true,
         is_address: false,
@@ -925,7 +989,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         spill_subject: 0u32,
         removed: false
     };
-    vregs[2u64] = |ca|::VregRecord {
+    virtual_registers[2u64] = |candidate_and_apply|::VregRecord {
         id: 2u32,
         is_integer: true,
         is_address: false,
@@ -939,7 +1003,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         spill_subject: 0u32,
         removed: false
     };
-    vregs[3u64] = |ca|::VregRecord {
+    virtual_registers[3u64] = |candidate_and_apply|::VregRecord {
         id: 3u32,
         is_integer: true,
         is_address: false,
@@ -954,82 +1018,82 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         removed: false
     };
 
-    mutable ops: [|ca|::SelectedOpRecord; 7];
+    mutable selected_operands: [|candidate_and_apply|::SelectedOpRecord; 7];
     // inst 0: [0..1] Def v1
-    ops[0u64] = |ca|::SelectedOpRecord {
+    selected_operands[0u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
     // inst 1: [1..4] Use v0, Use v1, Def v2
-    ops[1u64] = |ca|::SelectedOpRecord {
+    selected_operands[1u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 0u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
-    ops[2u64] = |ca|::SelectedOpRecord {
+    selected_operands[2u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 1u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
-    ops[3u64] = |ca|::SelectedOpRecord {
+    selected_operands[3u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 2u16,
         vreg: 2u32,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
     // inst 2: [4..5] Def v3
-    ops[4u64] = |ca|::SelectedOpRecord {
+    selected_operands[4u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 0u16,
         vreg: 3u32,
-        access: |pp|::ACCESS_DEF,
+        access: |pair_predicates|::ACCESS_DEF,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
     // inst 3: [5..7] Use v3, Use v2
-    ops[5u64] = |ca|::SelectedOpRecord {
+    selected_operands[5u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 0u16,
         vreg: 3u32,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
-    ops[6u64] = |ca|::SelectedOpRecord {
+    selected_operands[6u64] = |candidate_and_apply|::SelectedOpRecord {
         operand: 1u16,
         vreg: 2u32,
-        access: |pp|::ACCESS_USE,
+        access: |pair_predicates|::ACCESS_USE,
         reg_class: 0u16,
         has_fixed_view: false,
         has_tied_to: false,
         early_clobber: false
     };
 
-    mutable insts: [|ca|::InstRecord; 5];
-    insts[0u64] = |ca|::InstRecord {
+    mutable instructions: [|candidate_and_apply|::InstRecord; 5];
+    instructions[0u64] = |candidate_and_apply|::InstRecord {
         id: 0u32,
         block_index: 0u32,
         inst_index_in_block: 0u32,
-        sem_kind: |prc|::SEM_MATERIALIZE_I64,
-        carrier: |prc|::CARRIER_NONE,
+        sem_kind: |pair_rules_and_catalog|::SEM_MATERIALIZE_I64,
+        carrier: |pair_rules_and_catalog|::CARRIER_NONE,
         literal_value: 42u64,
         literal_fits_u64: true,
         constraint_key: 14u32,
@@ -1050,12 +1114,12 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         consumer_effect_admitted: true,
         removed: false
     };
-    insts[1u64] = |ca|::InstRecord {
+    instructions[1u64] = |candidate_and_apply|::InstRecord {
         id: 1u32,
         block_index: 0u32,
         inst_index_in_block: 1u32,
-        sem_kind: |prc|::SEM_EXACT_ADD_I64,
-        carrier: |prc|::CARRIER_NONE,
+        sem_kind: |pair_rules_and_catalog|::SEM_EXACT_ADD_I64,
+        carrier: |pair_rules_and_catalog|::CARRIER_NONE,
         literal_value: 0u64,
         literal_fits_u64: false,
         constraint_key: 1u32,
@@ -1076,12 +1140,12 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         consumer_effect_admitted: true,
         removed: false
     };
-    insts[2u64] = |ca|::InstRecord {
+    instructions[2u64] = |candidate_and_apply|::InstRecord {
         id: 2u32,
         block_index: 0u32,
         inst_index_in_block: 2u32,
-        sem_kind: |prc|::SEM_MATERIALIZE_I64,
-        carrier: |prc|::CARRIER_NONE,
+        sem_kind: |pair_rules_and_catalog|::SEM_MATERIALIZE_I64,
+        carrier: |pair_rules_and_catalog|::CARRIER_NONE,
         literal_value: 0u64,
         literal_fits_u64: true,
         constraint_key: 14u32,
@@ -1102,12 +1166,12 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         consumer_effect_admitted: true,
         removed: false
     };
-    insts[3u64] = |ca|::InstRecord {
+    instructions[3u64] = |candidate_and_apply|::InstRecord {
         id: 3u32,
         block_index: 0u32,
         inst_index_in_block: 3u32,
-        sem_kind: |prc|::SEM_COMPARE_I64,
-        carrier: |prc|::CARRIER_NONE,
+        sem_kind: |pair_rules_and_catalog|::SEM_COMPARE_I64,
+        carrier: |pair_rules_and_catalog|::CARRIER_NONE,
         literal_value: 0u64,
         literal_fits_u64: false,
         constraint_key: 2u32,
@@ -1128,12 +1192,12 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         consumer_effect_admitted: true,
         removed: false
     };
-    insts[4u64] = |ca|::InstRecord {
+    instructions[4u64] = |candidate_and_apply|::InstRecord {
         id: 4u32,
         block_index: 0u32,
         inst_index_in_block: 4u32,
-        sem_kind: |prc|::SEM_NONE,
-        carrier: |prc|::CARRIER_NONE,
+        sem_kind: |pair_rules_and_catalog|::SEM_NONE,
+        carrier: |pair_rules_and_catalog|::CARRIER_NONE,
         literal_value: 0u64,
         literal_fits_u64: false,
         constraint_key: 3u32,
@@ -1156,99 +1220,99 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     };
 
     // Build RegUseSummaries for the 4 vregs.
-    mutable sum_ops: [|ar|::SummaryOperand; 7];
-    sum_ops[0u64] = |ar|::SummaryOperand {
+    mutable sum_operands: [|actions_and_rewrite|::SummaryOperand; 7];
+    sum_operands[0u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 0u32,
         operand: 0u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    sum_ops[1u64] = |ar|::SummaryOperand {
+    sum_operands[1u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 1u32,
         operand: 0u16,
         vreg: 0u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    sum_ops[2u64] = |ar|::SummaryOperand {
+    sum_operands[2u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 1u32,
         operand: 1u16,
         vreg: 1u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    sum_ops[3u64] = |ar|::SummaryOperand {
+    sum_operands[3u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 1u32,
         operand: 2u16,
         vreg: 2u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    sum_ops[4u64] = |ar|::SummaryOperand {
+    sum_operands[4u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 2u32,
         operand: 0u16,
         vreg: 3u32,
-        access: |pp|::ACCESS_DEF
+        access: |pair_predicates|::ACCESS_DEF
     };
-    sum_ops[5u64] = |ar|::SummaryOperand {
+    sum_operands[5u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 3u32,
         operand: 0u16,
         vreg: 3u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
-    sum_ops[6u64] = |ar|::SummaryOperand {
+    sum_operands[6u64] = |actions_and_rewrite|::SummaryOperand {
         block_index: 0u32,
         in_block_body: true,
         inst_index: 3u32,
         operand: 1u16,
         vreg: 2u32,
-        access: |pp|::ACCESS_USE
+        access: |pair_predicates|::ACCESS_USE
     };
     let no_edges: [u32; 0] = [];
-    let entry_regs: [u32; 1] = [0u32];
-    mutable summaries: [|ar|::RegUseSummary; 4];
-    _ = |ar|::build_reg_use_summaries_with_metadata(@sum_ops[..], @no_edges[..], @entry_regs[..], @mutable summaries[..]);
+    let entry_registers: [u32; 1] = [0u32];
+    mutable summaries: [|actions_and_rewrite|::RegUseSummary; 4];
+    _ = |actions_and_rewrite|::build_reg_use_summaries_with_metadata(@sum_operands[..], @no_edges[..], @entry_registers[..], @mutable summaries[..]);
 
     // Build CFG mirror for swapped-condition reader check.
-    mutable cfg_blocks: [|pp|::CfgBlock; 1];
-    cfg_blocks[0u64] = |pp|::CfgBlock {
+    mutable cfg_blocks: [|pair_predicates|::CfgBlock; 1];
+    cfg_blocks[0u64] = |pair_predicates|::CfgBlock {
         insts_start: 0u32,
         insts_len: 5u32,
         succs_start: 0u32,
         succs_len: 0u32
     };
-    mutable cfg_insts: [|pp|::CfgInst; 5];
-    cfg_insts[0u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_MAT_I64,
+    mutable cfg_instructions: [|pair_predicates|::CfgInst; 5];
+    cfg_instructions[0u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_MAT_I64,
         uses_unit_mask: 0u64,
         kills_unit_mask: 0u64
     };
-    cfg_insts[1u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    cfg_instructions[1u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 0u64
     };
-    cfg_insts[2u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_MAT_I64,
+    cfg_instructions[2u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_MAT_I64,
         uses_unit_mask: 0u64,
         kills_unit_mask: 0u64
     };
-    cfg_insts[3u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_OTHER,
+    cfg_instructions[3u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_OTHER,
         uses_unit_mask: 0u64,
         kills_unit_mask: 1u64
     };
-    cfg_insts[4u64] = |pp|::CfgInst {
-        kind: |pp|::KIND_MAT_BOOL_EQ,
+    cfg_instructions[4u64] = |pair_predicates|::CfgInst {
+        kind: |pair_predicates|::KIND_MAT_BOOL_EQ,
         uses_unit_mask: 1u64,
         kills_unit_mask: 0u64
     };
@@ -1257,19 +1321,19 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     mutable frontier: [u32; 2];
 
     // Negative twin: when inst 4 is an ordering reader (KIND_BRANCH_LT), swapped CompareI64 is refused (only 1 action derived).
-    cfg_insts[4u64].kind = |pp|::KIND_BRANCH_LT;
-    mutable actions: [|ca|::LiteralFoldAction; 4];
-    let neg_drv: |ca|::DeriveActionsResult = |ca|::derive_actions(
-        @insts[..],
-        @ops[..],
-        @vregs[..],
+    cfg_instructions[4u64].kind = |pair_predicates|::KIND_BRANCH_LT;
+    mutable actions: [|candidate_and_apply|::LiteralFoldAction; 4];
+    let neg_drv: |candidate_and_apply|::DeriveActionsResult = |candidate_and_apply|::derive_actions(
+        @instructions[..],
+        @selected_operands[..],
+        @virtual_registers[..],
         @summaries[..],
         @pairs[..],
         sel.count,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @cfg_blocks[..],
-        @cfg_insts[..],
+        @cfg_instructions[..],
         @cfg_succs[..],
         @mutable visited[..],
         @mutable frontier[..],
@@ -1278,72 +1342,74 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     require_true(!neg_drv.truncated && neg_drv.count == 1u64 && actions[0u64].consumer_id == 1u32);
 
     // Positive end-to-end: restore equality-only reader -> derive both actions!
-    cfg_insts[4u64].kind = |pp|::KIND_MAT_BOOL_EQ;
-    let pos_drv: |ca|::DeriveActionsResult = |ca|::derive_actions(
-        @insts[..],
-        @ops[..],
-        @vregs[..],
+    cfg_instructions[4u64].kind = |pair_predicates|::KIND_MAT_BOOL_EQ;
+    let position_drv: |candidate_and_apply|::DeriveActionsResult = |candidate_and_apply|::derive_actions(
+        @instructions[..],
+        @selected_operands[..],
+        @virtual_registers[..],
         @summaries[..],
         @pairs[..],
         sel.count,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @cfg_blocks[..],
-        @cfg_insts[..],
+        @cfg_instructions[..],
         @cfg_succs[..],
         @mutable visited[..],
         @mutable frontier[..],
         @mutable actions[..]
     );
-    require_true(!pos_drv.truncated && pos_drv.count == 2u64);
-    require_true(actions[0u64].literal_id == 0u32 && actions[0u64].consumer_id == 1u32 && actions[0u64].immediate == 42u64 && actions[0u64].rewritten_sem == |prc|::SEM_EXACT_ADD_I64_IMM);
-    require_true(actions[1u64].literal_id == 2u32 && actions[1u64].consumer_id == 3u32 && actions[1u64].immediate == 0u64 && actions[1u64].rewritten_sem == |prc|::SEM_COMPARE_I64_ZERO
+    require_true(!position_drv.truncated && position_drv.count == 2u64);
+    require_true(actions[0u64].literal_id == 0u32 && actions[0u64].consumer_id == 1u32 && actions[0u64].immediate == 42u64 && actions[0u64].rewritten_sem == |pair_rules_and_catalog|::SEM_EXACT_ADD_I64_IMM);
+    require_true(actions[1u64].literal_id == 2u32 && actions[1u64].consumer_id == 3u32 && actions[1u64].immediate == 0u64 && actions[1u64].rewritten_sem == |pair_rules_and_catalog|::SEM_COMPARE_I64_ZERO
         && !actions[1u64].has_result);
 
     // Apply actions + redensify instructions, operands, vregs, settlements, and spill slots!
-    mutable settlements: [|ca|::BoundarySettlement; 1];
-    settlements[0u64] = |ca|::BoundarySettlement { block_index: 0u32, instruction_index: 4u32 };
-    mutable spill_vregs: [u32; 1];
-    spill_vregs[0u64] = 2u32;
-    mutable rem_insts: [u32; 4];
-    mutable rem_vregs: [u32; 4];
-    let applied: |ca|::ApplyActionsResult = |ca|::apply_actions(
-        @mutable insts[..],
-        @mutable ops[..],
-        @mutable vregs[..],
+    mutable settlements: [|candidate_and_apply|::BoundarySettlement; 1];
+    settlements[0u64] = |candidate_and_apply|::BoundarySettlement { block_index: 0u32, instruction_index: 4u32 };
+    mutable spill_virtual_registers: [u32; 1];
+    spill_virtual_registers[0u64] = 2u32;
+    mutable removed_instruction_ids: [u32; 4];
+    mutable removed_virtual_register_ids: [u32; 4];
+    let applied: |candidate_and_apply|::ApplyActionsResult = |candidate_and_apply|::apply_actions(
+        @mutable instructions[..],
+        @mutable selected_operands[..],
+        @mutable virtual_registers[..],
         @mutable settlements[..],
-        @mutable spill_vregs[..],
+        @mutable spill_virtual_registers[..],
         @actions[..],
-        pos_drv.count,
+        position_drv.count,
         @pairs[..],
         sel.count,
         @rows[..],
-        @row_ops[..],
-        @mutable rem_insts[..],
-        @mutable rem_vregs[..]
+        @row_operands[..],
+        @mutable removed_instruction_ids[..],
+        @mutable removed_virtual_register_ids[..]
     );
     require_true(applied.ok && applied.rewritten_count == 2u64 && applied.removed_inst_count == 2u64 && applied.removed_vreg_count == 2u64);
     // Removed literals and victims:
-    require_true(insts[0u64].removed && insts[2u64].removed && vregs[1u64].removed && vregs[3u64].removed);
+    require_true(instructions[0u64].removed && instructions[2u64].removed && virtual_registers[1u64].removed && virtual_registers[3u64].removed);
     // Rewritten & redensified ExactAddI64Immediate (id 1 -> 0, ops [Use v0, Def v1], merged prov 1+1=2 ops, 1+2=3 work):
-    require_true(!insts[1u64].removed && insts[1u64].id == 0u32 && insts[1u64].sem_kind == |prc|::SEM_EXACT_ADD_I64_IMM && insts[1u64].literal_value == 42u64);
-    require_true(insts[1u64].ops_len == 2u32 && ops[1u64].vreg == 0u32 && ops[2u64].vreg == 1u32 && insts[1u64].prov_op_count == 2u16 && insts[1u64].prov_work_count == 3u16);
+    require_true(!instructions[1u64].removed && instructions[1u64].id == 0u32 && instructions[1u64].sem_kind == |pair_rules_and_catalog|::SEM_EXACT_ADD_I64_IMM
+        && instructions[1u64].literal_value == 42u64);
+    require_true(instructions[1u64].ops_len == 2u32 && selected_operands[1u64].vreg == 0u32 && selected_operands[2u64].vreg == 1u32 && instructions[1u64].prov_op_count == 2u16
+        && instructions[1u64].prov_work_count == 3u16);
     // Rewritten & redensified CompareI64Zero (id 3 -> 1, ops [Use v1]):
-    require_true(!insts[3u64].removed && insts[3u64].id == 1u32 && insts[3u64].sem_kind == |prc|::SEM_COMPARE_I64_ZERO && insts[3u64].ops_len == 1u32
-        && ops[5u64].vreg == 1u32);
+    require_true(!instructions[3u64].removed && instructions[3u64].id == 1u32 && instructions[3u64].sem_kind == |pair_rules_and_catalog|::SEM_COMPARE_I64_ZERO
+        && instructions[3u64].ops_len == 1u32 && selected_operands[5u64].vreg == 1u32);
     // Surviving trailing instruction, vreg origin, settlement, and spill slot redensified:
-    require_true(!insts[4u64].removed && insts[4u64].id == 2u32);
-    require_true(!vregs[2u64].removed && vregs[2u64].id == 1u32 && vregs[2u64].origin_instruction == 0u32);
+    require_true(!instructions[4u64].removed && instructions[4u64].id == 2u32);
+    require_true(!virtual_registers[2u64].removed && virtual_registers[2u64].id == 1u32 && virtual_registers[2u64].origin_instruction == 0u32);
     require_true(settlements[0u64].instruction_index == 2u32);
-    require_true(spill_vregs[0u64] == 1u32);
+    require_true(spill_virtual_registers[0u64] == 1u32);
 
     // Negative twin: producer_record_admits and register_admits refuse invalid metadata.
-    mutable bad_lit: |ca|::InstRecord = insts[0u64];
+    mutable bad_lit: |candidate_and_apply|::InstRecord = instructions[0u64];
     bad_lit.removed = false;
     bad_lit.prov_obligations_empty = false;
-    require_true(!|ca|::producer_record_admits(bad_lit));
-    mutable bad_vregs: [|ca|::VregRecord; 1];
-    bad_vregs[0u64] = |ca|::VregRecord {
+    require_true(!|candidate_and_apply|::producer_record_admits(bad_lit));
+    mutable bad_virtual_registers: [|candidate_and_apply|::VregRecord; 1];
+    bad_virtual_registers[0u64] = |candidate_and_apply|::VregRecord {
         id: 0u32,
         is_integer: true,
         is_address: false,
@@ -1359,9 +1425,9 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     };
     bad_lit.prov_obligations_empty = true;
     bad_lit.literal_value = 256u64;
-    require_true(!|ca|::register_admits(@bad_vregs[..], bad_lit, 0u32));
+    require_true(!|candidate_and_apply|::register_admits(@bad_virtual_registers[..], bad_lit, 0u32));
     bad_lit.literal_value = 255u64;
-    require_true(|ca|::register_admits(@bad_vregs[..], bad_lit, 0u32));
+    require_true(|candidate_and_apply|::register_admits(@bad_virtual_registers[..], bad_lit, 0u32));
 }
 
 public machine test_wired_all_literal_fold_entrypoints(
@@ -1370,25 +1436,25 @@ public machine test_wired_all_literal_fold_entrypoints(
     satisfies LiteralFoldTests::run
     crashes? Trap
 {
-    let _s: @mutable [|ar|::RegUseSummary; 5] = @mutable bufs.summaries;
+    let _s: @mutable [|actions_and_rewrite|::RegUseSummary; 5] = @mutable bufs.summaries;
 
     // 1. actions_and_rewrite.omg (fail-closed empty summaries)
-    let empty_sums: [|ar|::RegUseSummary; 0] = [];
-    require_true(!|lfe|::lf_sole_use(@empty_sums[..], 0u32, 0u32, 0u32).found);
+    let empty_sums: [|actions_and_rewrite|::RegUseSummary; 0] = [];
+    require_true(!|literal_fold_rewrites|::lf_sole_use(@empty_sums[..], 0u32, 0u32, 0u32).found);
 
     // 2. admitted_pairs_and_driver.omg (unknown semantics fails closed to KEY_NONE)
-    mutable keys: |drv|::ImmediateConstraintKeys;
-    require_true(|lfe|::lf_immediate_constraint_key(255u8, keys) == |drv|::KEY_NONE);
+    mutable keys: |admitted_pairs_and_driver|::ImmediateConstraintKeys;
+    require_true(|literal_fold_rewrites|::lf_immediate_constraint_key(255u8, keys) == |admitted_pairs_and_driver|::KEY_NONE);
 
     // 3. candidate_and_apply.omg (zeroed instruction record fails closed)
-    mutable zero_inst: |ca|::InstRecord;
-    require_true(!|lfe|::lf_producer_record_admits(zero_inst));
+    mutable zero_instruction: |candidate_and_apply|::InstRecord;
+    require_true(!|literal_fold_rewrites|::lf_producer_record_admits(zero_instruction));
 
     // 4. pair_predicates.omg (unknown reader kind fails closed to false)
-    require_true(!|lfe|::lf_equality_sensing_reader(255u8));
+    require_true(!|literal_fold_rewrites|::lf_equality_sensing_reader(255u8));
 
     // 5. pair_rules_and_catalog.omg (unknown carrier fails closed to 0 bits)
-    require_true(|lfe|::lf_carrier_maximum_bits(255u8) == 0u64);
+    require_true(|literal_fold_rewrites|::lf_carrier_maximum_bits(255u8) == 0u64);
 }
 
 public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
@@ -1398,49 +1464,49 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     crashes? Trap
 {
     bufs.removed[0u64] = 0u32;
-    let keys: |drv|::ImmediateConstraintKeys = |drv|::ImmediateConstraintKeys {
+    let keys: |admitted_pairs_and_driver|::ImmediateConstraintKeys = |admitted_pairs_and_driver|::ImmediateConstraintKeys {
         add_i64_immediate: 10u32,
-        subtract_i64_immediate: |drv|::KEY_NONE,
-        compare_i64_immediate: |drv|::KEY_NONE,
-        compare_i64_zero: |drv|::KEY_NONE,
+        subtract_i64_immediate: |admitted_pairs_and_driver|::KEY_NONE,
+        compare_i64_immediate: |admitted_pairs_and_driver|::KEY_NONE,
+        compare_i64_zero: |admitted_pairs_and_driver|::KEY_NONE,
         materialize_i64: 14u32,
-        load8: |drv|::KEY_NONE,
-        address_offset: |drv|::KEY_NONE,
-        copy_i64: |drv|::KEY_NONE
+        load8: |admitted_pairs_and_driver|::KEY_NONE,
+        address_offset: |admitted_pairs_and_driver|::KEY_NONE,
+        copy_i64: |admitted_pairs_and_driver|::KEY_NONE
     };
-    let row_ops: [|pp|::RowOperand; 2] = [
-        |pp|::RowOperand {
+    let row_operands: [|pair_predicates|::RowOperand; 2] = [
+        |pair_predicates|::RowOperand {
             operand: 0u16,
-            access: |pp|::ACCESS_USE,
+            access: |pair_predicates|::ACCESS_USE,
             reg_class: 0u16,
             admitted: true
         },
-        |pp|::RowOperand {
+        |pair_predicates|::RowOperand {
             operand: 1u16,
-            access: |pp|::ACCESS_DEF,
+            access: |pair_predicates|::ACCESS_DEF,
             reg_class: 0u16,
             admitted: true
         }
     ];
-    let rows: [|drv|::TargetConstraintRow; 1] = [|drv|::TargetConstraintRow { key: 10u32, ops_start: 0u32, ops_len: 2u32, implicit_uses_empty: true, implicit_defs_empty: true, clobbers_empty: true, rewritten_effects_admitted: true }];
-    mutable rules_scratch: [|prc|::SelectedInstructionPairRule; 8];
-    mutable pairs: [|drv|::AdmittedPair; 8];
-    let sel: |drv|::SelectAdmittedPairsResult = |drv|::select_admitted_pairs(
-        |prc|::POLICY_EXACT_ADD,
+    let rows: [|admitted_pairs_and_driver|::TargetConstraintRow; 1] = [|admitted_pairs_and_driver|::TargetConstraintRow { key: 10u32, ops_start: 0u32, ops_len: 2u32, implicit_uses_empty: true, implicit_defs_empty: true, clobbers_empty: true, rewritten_effects_admitted: true }];
+    mutable rules_scratch: [|pair_rules_and_catalog|::SelectedInstructionPairRule; 8];
+    mutable pairs: [|admitted_pairs_and_driver|::AdmittedPair; 8];
+    let sel: |admitted_pairs_and_driver|::SelectAdmittedPairsResult = |admitted_pairs_and_driver|::select_admitted_pairs(
+        |pair_rules_and_catalog|::POLICY_EXACT_ADD,
         keys,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rules_scratch[..],
         @mutable pairs[..]
     );
-    require_true(sel.status == |drv|::LF_OK && sel.count >= 1u64);
+    require_true(sel.status == |admitted_pairs_and_driver|::LF_OK && sel.count >= 1u64);
 
     // Build 40 independent (MaterializeI64, ExactAddI64) pairs (80 insts, 81 vregs, 160 ops).
-    mutable insts: [|ca|::InstRecord; 80];
-    mutable ops: [|ca|::SelectedOpRecord; 160];
-    mutable vregs: [|ca|::VregRecord; 81];
-    mutable actions: [|ca|::LiteralFoldAction; 40];
-    vregs[0u64] = |ca|::VregRecord {
+    mutable insts: [|candidate_and_apply|::InstRecord; 80];
+    mutable ops: [|candidate_and_apply|::SelectedOpRecord; 160];
+    mutable vregs: [|candidate_and_apply|::VregRecord; 81];
+    mutable actions: [|candidate_and_apply|::LiteralFoldAction; 40];
+    vregs[0u64] = |candidate_and_apply|::VregRecord {
         id: 0u32,
         is_integer: true,
         is_address: false,
@@ -1457,26 +1523,26 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     fill_40_pairs(@mutable insts[..], @mutable ops[..], @mutable vregs[..], 0u64);
     fill_40_unsorted_actions(@mutable actions[..], 0u64);
 
-    mutable settlements: [|ca|::BoundarySettlement; 1] = [|ca|::BoundarySettlement { block_index: 0u32, instruction_index: 80u32 }];
-    mutable spill_vregs: [u32; 1] = [80u32];
+    mutable settlements: [|candidate_and_apply|::BoundarySettlement; 1] = [|candidate_and_apply|::BoundarySettlement { block_index: 0u32, instruction_index: 80u32 }];
+    mutable spill_virtual_registers: [u32; 1] = [80u32];
     mutable rem_insts: [u32; 40];
     mutable rem_vregs: [u32; 40];
 
     // Negative twin 1: duplicate literal_id fails closed atomically without mutating insts.
     let saved_lit: u32 = actions[39u64].literal_id;
     actions[39u64].literal_id = actions[0u64].literal_id;
-    let dup_lit: |ca|::ApplyActionsResult = |ca|::apply_actions(
+    let dup_lit: |candidate_and_apply|::ApplyActionsResult = |candidate_and_apply|::apply_actions(
         @mutable insts[..],
         @mutable ops[..],
         @mutable vregs[..],
         @mutable settlements[..],
-        @mutable spill_vregs[..],
+        @mutable spill_virtual_registers[..],
         @actions[..],
         40u64,
         @pairs[..],
         sel.count,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rem_insts[..],
         @mutable rem_vregs[..]
     );
@@ -1486,18 +1552,18 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     // Negative twin 2: duplicate victim fails closed atomically without mutating insts.
     let saved_vic: u32 = actions[39u64].victim;
     actions[39u64].victim = actions[0u64].victim;
-    let dup_vic: |ca|::ApplyActionsResult = |ca|::apply_actions(
+    let dup_vic: |candidate_and_apply|::ApplyActionsResult = |candidate_and_apply|::apply_actions(
         @mutable insts[..],
         @mutable ops[..],
         @mutable vregs[..],
         @mutable settlements[..],
-        @mutable spill_vregs[..],
+        @mutable spill_virtual_registers[..],
         @actions[..],
         40u64,
         @pairs[..],
         sel.count,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rem_insts[..],
         @mutable rem_vregs[..]
     );
@@ -1505,33 +1571,33 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     actions[39u64].victim = saved_vic;
 
     // Positive: 40 unsorted actions heapsort removed IDs and redensify all 80 insts / 81 vregs in O(N log K).
-    let applied: |ca|::ApplyActionsResult = |ca|::apply_actions(
+    let applied: |candidate_and_apply|::ApplyActionsResult = |candidate_and_apply|::apply_actions(
         @mutable insts[..],
         @mutable ops[..],
         @mutable vregs[..],
         @mutable settlements[..],
-        @mutable spill_vregs[..],
+        @mutable spill_virtual_registers[..],
         @actions[..],
         40u64,
         @pairs[..],
         sel.count,
         @rows[..],
-        @row_ops[..],
+        @row_operands[..],
         @mutable rem_insts[..],
         @mutable rem_vregs[..]
     );
     require_true(applied.ok && applied.rewritten_count == 40u64 && applied.removed_inst_count == 40u64 && applied.removed_vreg_count == 40u64);
     verify_40_redensified(@insts[..], @vregs[..], @rem_insts[..], @rem_vregs[..], 0u64);
     require_true(settlements[0u64].instruction_index == 40u32);
-    require_true(spill_vregs[0u64] == 40u32);
+    require_true(spill_virtual_registers[0u64] == 40u32);
 
     machine fill_40_pairs(
-        insts: @mutable [|ca|::InstRecord],
-        ops: @mutable [|ca|::SelectedOpRecord],
-        vregs: @mutable [|ca|::VregRecord],
+        instructions: @mutable [|candidate_and_apply|::InstRecord],
+        selected_operands: @mutable [|candidate_and_apply|::SelectedOpRecord],
+        virtual_registers: @mutable [|candidate_and_apply|::VregRecord],
         key: u64
     )
-        requires key <= 40u64 && insts.length == 80u64 && ops.length == 160u64 && vregs.length == 81u64
+        requires key <= 40u64 && instructions.length == 80u64 && selected_operands.length == 160u64 && virtual_registers.length == 81u64
         terminates by 40u64 - key
     {
         match key < 40u64 {
@@ -1541,8 +1607,8 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                 let con_i: u64 = lit_i + 1u64;
                 let vic_v: u64 = key * 2u64 + 1u64;
                 let res_v: u64 = vic_v + 1u64;
-                let op_base: u64 = key * 4u64;
-                vregs[vic_v] = |ca|::VregRecord {
+                let operand_base: u64 = key * 4u64;
+                virtual_registers[vic_v] = |candidate_and_apply|::VregRecord {
                     id: vic_v as u32,
                     is_integer: true,
                     is_address: false,
@@ -1556,7 +1622,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                     spill_subject: 0u32,
                     removed: false
                 };
-                vregs[res_v] = |ca|::VregRecord {
+                virtual_registers[res_v] = |candidate_and_apply|::VregRecord {
                     id: res_v as u32,
                     is_integer: true,
                     is_address: false,
@@ -1570,52 +1636,52 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                     spill_subject: 0u32,
                     removed: false
                 };
-                ops[op_base] = |ca|::SelectedOpRecord {
+                selected_operands[operand_base] = |candidate_and_apply|::SelectedOpRecord {
                     operand: 0u16,
                     vreg: vic_v as u32,
-                    access: |pp|::ACCESS_DEF,
+                    access: |pair_predicates|::ACCESS_DEF,
                     reg_class: 0u16,
                     has_fixed_view: false,
                     has_tied_to: false,
                     early_clobber: false
                 };
-                ops[op_base + 1u64] = |ca|::SelectedOpRecord {
+                selected_operands[operand_base + 1u64] = |candidate_and_apply|::SelectedOpRecord {
                     operand: 0u16,
                     vreg: 0u32,
-                    access: |pp|::ACCESS_USE,
+                    access: |pair_predicates|::ACCESS_USE,
                     reg_class: 0u16,
                     has_fixed_view: false,
                     has_tied_to: false,
                     early_clobber: false
                 };
-                ops[op_base + 2u64] = |ca|::SelectedOpRecord {
+                selected_operands[operand_base + 2u64] = |candidate_and_apply|::SelectedOpRecord {
                     operand: 1u16,
                     vreg: vic_v as u32,
-                    access: |pp|::ACCESS_USE,
+                    access: |pair_predicates|::ACCESS_USE,
                     reg_class: 0u16,
                     has_fixed_view: false,
                     has_tied_to: false,
                     early_clobber: false
                 };
-                ops[op_base + 3u64] = |ca|::SelectedOpRecord {
+                selected_operands[operand_base + 3u64] = |candidate_and_apply|::SelectedOpRecord {
                     operand: 2u16,
                     vreg: res_v as u32,
-                    access: |pp|::ACCESS_DEF,
+                    access: |pair_predicates|::ACCESS_DEF,
                     reg_class: 0u16,
                     has_fixed_view: false,
                     has_tied_to: false,
                     early_clobber: false
                 };
-                insts[lit_i] = |ca|::InstRecord {
+                instructions[lit_i] = |candidate_and_apply|::InstRecord {
                     id: lit_i as u32,
                     block_index: 0u32,
                     inst_index_in_block: lit_i as u32,
-                    sem_kind: |prc|::SEM_MATERIALIZE_I64,
-                    carrier: |prc|::CARRIER_NONE,
+                    sem_kind: |pair_rules_and_catalog|::SEM_MATERIALIZE_I64,
+                    carrier: |pair_rules_and_catalog|::CARRIER_NONE,
                     literal_value: 10u64 + key,
                     literal_fits_u64: true,
                     constraint_key: 14u32,
-                    ops_start: op_base as u32,
+                    ops_start: operand_base as u32,
                     ops_len: 1u32,
                     implicit_uses_mask: 0u64,
                     implicit_defs_mask: 0u64,
@@ -1632,16 +1698,16 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                     consumer_effect_admitted: true,
                     removed: false
                 };
-                insts[con_i] = |ca|::InstRecord {
+                instructions[con_i] = |candidate_and_apply|::InstRecord {
                     id: con_i as u32,
                     block_index: 0u32,
                     inst_index_in_block: con_i as u32,
-                    sem_kind: |prc|::SEM_EXACT_ADD_I64,
-                    carrier: |prc|::CARRIER_NONE,
+                    sem_kind: |pair_rules_and_catalog|::SEM_EXACT_ADD_I64,
+                    carrier: |pair_rules_and_catalog|::CARRIER_NONE,
                     literal_value: 0u64,
                     literal_fits_u64: false,
                     constraint_key: 1u32,
-                    ops_start: (op_base + 1u64) as u32,
+                    ops_start: (operand_base + 1u64) as u32,
                     ops_len: 3u32,
                     implicit_uses_mask: 0u64,
                     implicit_defs_mask: 0u64,
@@ -1658,13 +1724,13 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                     consumer_effect_admitted: true,
                     removed: false
                 };
-                fill_40_pairs(insts, ops, vregs, key + 1u64)
+                fill_40_pairs(instructions, selected_operands, virtual_registers, key + 1u64)
             }
         };
     }
 
     machine fill_40_unsorted_actions(
-        actions: @mutable [|ca|::LiteralFoldAction],
+        actions: @mutable [|candidate_and_apply|::LiteralFoldAction],
         index: u64
     )
         requires index <= 40u64 && actions.length == 40u64
@@ -1678,7 +1744,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                 let con_i: u64 = lit_i + 1u64;
                 let vic_v: u64 = key * 2u64 + 1u64;
                 let res_v: u64 = vic_v + 1u64;
-                actions[index] = |ca|::LiteralFoldAction {
+                actions[index] = |candidate_and_apply|::LiteralFoldAction {
                     block_index: 0u32,
                     literal_inst_idx: lit_i as u32,
                     literal_id: lit_i as u32,
@@ -1691,7 +1757,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                     immediate: 10u64 + key,
                     immediate_constraint: 10u32,
                     pair_index: 0u32,
-                    rewritten_sem: |prc|::SEM_EXACT_ADD_I64_IMM
+                    rewritten_sem: |pair_rules_and_catalog|::SEM_EXACT_ADD_I64_IMM
                 };
                 fill_40_unsorted_actions(actions, index + 1u64)
             }
@@ -1699,13 +1765,17 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     }
 
     machine verify_40_redensified(
-        insts: @[|ca|::InstRecord],
-        vregs: @[|ca|::VregRecord],
-        rem_insts: @[u32],
-        rem_vregs: @[u32],
+        instructions: @[|candidate_and_apply|::InstRecord],
+        virtual_registers: @[|candidate_and_apply|::VregRecord],
+        removed_instruction_ids: @[u32],
+        removed_virtual_register_ids: @[u32],
         key: u64
     )
-        requires key <= 40u64 && insts.length == 80u64 && vregs.length == 81u64 && rem_insts.length == 40u64 && rem_vregs.length == 40u64
+        requires key <= 40u64
+            && instructions.length == 80u64
+            && virtual_registers.length == 81u64
+            && removed_instruction_ids.length == 40u64
+            && removed_virtual_register_ids.length == 40u64
         terminates by 40u64 - key
         crashes? Trap
     {
@@ -1716,12 +1786,12 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
                 let con_i: u64 = lit_i + 1u64;
                 let vic_v: u64 = key * 2u64 + 1u64;
                 let res_v: u64 = vic_v + 1u64;
-                require_true(rem_insts[key] == (lit_i as u32) && rem_vregs[key] == (vic_v as u32));
-                require_true(insts[lit_i].removed && !insts[con_i].removed && insts[con_i].id == (key as u32));
-                require_true(insts[con_i].sem_kind == |prc|::SEM_EXACT_ADD_I64_IMM && insts[con_i].literal_value == 10u64 + key);
-                require_true(vregs[vic_v].removed && !vregs[res_v].removed && vregs[res_v].id == ((key + 1u64) as u32));
-                require_true(vregs[res_v].origin_instruction == (key as u32));
-                verify_40_redensified(insts, vregs, rem_insts, rem_vregs, key + 1u64)
+                require_true(removed_instruction_ids[key] == (lit_i as u32) && removed_virtual_register_ids[key] == (vic_v as u32));
+                require_true(instructions[lit_i].removed && !instructions[con_i].removed && instructions[con_i].id == (key as u32));
+                require_true(instructions[con_i].sem_kind == |pair_rules_and_catalog|::SEM_EXACT_ADD_I64_IMM && instructions[con_i].literal_value == 10u64 + key);
+                require_true(virtual_registers[vic_v].removed && !virtual_registers[res_v].removed && virtual_registers[res_v].id == ((key + 1u64) as u32));
+                require_true(virtual_registers[res_v].origin_instruction == (key as u32));
+                verify_40_redensified(instructions, virtual_registers, removed_instruction_ids, removed_virtual_register_ids, key + 1u64)
             }
         };
     }

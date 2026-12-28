@@ -106,7 +106,7 @@ machine install_by_caller_kind(
     concrete_type: u64,
     public_owner_type: u64,
     has_byte_or_view_binding: bool8,
-    dest_already_occupied: bool8
+    destination_already_occupied: bool8
 ) -> ReturnInstallResult {
     let outcome: ReturnInstallResult = match (caller_kind == CALLER_UNIT || caller_kind == CALLER_OWNED_CLEANUPS) {
         true -> {
@@ -156,7 +156,7 @@ machine install_by_caller_kind(
                                 concrete_type,
                                 public_owner_type,
                                 has_byte_or_view_binding,
-                                dest_already_occupied
+                                destination_already_occupied
                             ),
                         false ->
                             ReturnInstallResult {
@@ -180,9 +180,9 @@ machine install_structural_return(
     concrete_type: u64,
     public_owner_type: u64,
     has_byte_or_view_binding: bool8,
-    dest_already_occupied: bool8
+    destination_already_occupied: bool8
 ) -> ReturnInstallResult {
-    let outcome: ReturnInstallResult = match (dest_already_occupied) {
+    let outcome: ReturnInstallResult = match (destination_already_occupied) {
         true -> ReturnInstallResult {
                 status: COMP_MALFORMED,
                 installed_type: 0u64,

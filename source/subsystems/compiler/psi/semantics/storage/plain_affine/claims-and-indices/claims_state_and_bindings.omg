@@ -229,7 +229,7 @@ public machine check_put_claim(
 machine splits_intrinsic_claim_loop(
     claims: @[LiveClaimRow],
     place: u64,
-    arg_path: InlinePath,
+    argument_path: InlinePath,
     index: u64
 ) -> bool8
     requires index <= claims.length
@@ -239,9 +239,9 @@ machine splits_intrinsic_claim_loop(
         true -> false,
         false -> {
             let count: LiveClaimRow = claims[index];
-            match (count.live && count.place == place && path_starts_with(arg_path, count.path) && (!paths_equal(arg_path, count.path))) {
+            match (count.live && count.place == place && path_starts_with(argument_path, count.path) && (!paths_equal(argument_path, count.path))) {
                 true -> true,
-                false -> splits_intrinsic_claim_loop(claims, place, arg_path, index + 1u64)
+                false -> splits_intrinsic_claim_loop(claims, place, argument_path, index + 1u64)
             }
         }
     };
@@ -251,7 +251,7 @@ machine splits_intrinsic_claim_loop(
 machine count_taken_claims_loop(
     claims: @[LiveClaimRow],
     place: u64,
-    arg_path: InlinePath,
+    argument_path: InlinePath,
     index: u64,
     accumulator: u64
 ) -> u64
@@ -263,9 +263,9 @@ machine count_taken_claims_loop(
         true -> accumulator,
         false -> {
             let count: LiveClaimRow = claims[index];
-            match (count.live && count.place == place && path_starts_with(count.path, arg_path)) {
-                true -> count_taken_claims_loop(claims, place, arg_path, index + 1u64, accumulator + 1u64),
-                false -> count_taken_claims_loop(claims, place, arg_path, index + 1u64, accumulator)
+            match (count.live && count.place == place && path_starts_with(count.path, argument_path)) {
+                true -> count_taken_claims_loop(claims, place, argument_path, index + 1u64, accumulator + 1u64),
+                false -> count_taken_claims_loop(claims, place, argument_path, index + 1u64, accumulator)
             }
         }
     };
@@ -279,7 +279,7 @@ public machine check_take_claims(
     access_owned: bool8,
     path_is_inline: bool8,
     place: u64,
-    arg_path: InlinePath
+    argument_path: InlinePath
 ) -> ClaimOpOutcome {
     let outcome: ClaimOpOutcome = match (access_owned) {
         false -> ClaimOpOutcome { ok: true, code: 0u64, taken_count: 0u64 },
@@ -287,13 +287,13 @@ public machine check_take_claims(
             match (path_is_inline) {
                 false -> ClaimOpOutcome { ok: false, code: 7u64, taken_count: 0u64 },
                 true -> {
-                    match (hits_window_loop(windows, place, arg_path, 0u64)) {
+                    match (hits_window_loop(windows, place, argument_path, 0u64)) {
                         true -> ClaimOpOutcome { ok: false, code: 2u64, taken_count: 0u64 },
                         false -> {
-                            match (splits_intrinsic_claim_loop(claims, place, arg_path, 0u64)) {
+                            match (splits_intrinsic_claim_loop(claims, place, argument_path, 0u64)) {
                                 true -> ClaimOpOutcome { ok: false, code: 4u64, taken_count: 0u64 },
                                 false -> {
-                                    let taken: u64 = count_taken_claims_loop(claims, place, arg_path, 0u64, 0u64);
+                                    let taken: u64 = count_taken_claims_loop(claims, place, argument_path, 0u64, 0u64);
                                     ClaimOpOutcome { ok: true, code: 0u64, taken_count: taken }
                                 }
                             }

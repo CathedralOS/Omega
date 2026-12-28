@@ -569,11 +569,11 @@ impl<'input, T> InstalledCallingIndex<'input, T> {
                 by_signature,
                 abi_of,
             } => {
-                let sig = abi.id();
-                let start = by_signature.partition_point(|(key, _)| *key < sig);
+                let signature = abi.id();
+                let start = by_signature.partition_point(|(key, _)| *key < signature);
                 let mut matching = by_signature[start..]
                     .iter()
-                    .take_while(|(key, _)| *key == sig)
+                    .take_while(|(key, _)| *key == signature)
                     .map(|(_, row)| *row)
                     .filter(|row| abi_of(row) == abi);
                 matching.next().filter(|_| matching.next().is_none())

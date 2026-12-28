@@ -1,5 +1,7 @@
 # 05 - Prepared typed trees to lowered program
 
+[Body lowering](src/side_table_lowering/bodies/bodies.rs) collects [borrowed names](src/side_table_lowering/bodies/control/borrowed_names.rs) before translating statements. It builds [ranking expressions](src/side_table_lowering/bodies/control/rankings.rs) for termination checks and records [binding spans](src/side_table_lowering/bodies/control/binding_spans.rs) for diagnostics. [Collection lowering](src/side_table_lowering/bodies/values/collections.rs) owns the default index and range contracts. [Literal conversion](src/side_table_lowering/bodies/values/literals.rs) supplies values for expressions and coercions.
+
 Lifecycle plans select base and length by resolved extent ordinals. Access issuers use resolved sibling imports, and assembly services and SIMD rounds use the selected declaration symbols.
 
 Lowering uses typed operands for scalar layout and contract checks. Each nominal record retains its declaration identity separately from its specialized storage identity.

@@ -19,7 +19,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -47,7 +48,8 @@ machine imported(
     generic: bool8
 )
     requires split <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
@@ -121,7 +123,8 @@ machine imported(
 
 public machine test_data_access_policy_uses_the_selected_file()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     imported(
         "use other.omg as other; trait Permit {} Policy satisfies Permit {} data Lease access |other|::Policy {}public trait Permit {} public Policy satisfies Permit {}",
         103,
@@ -141,7 +144,8 @@ machine root_declaration(
 
 public machine test_access_policy_selects_the_conformance_for_data_and_domains()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "trait Permit {} Policy satisfies Permit {} DomainPolicy satisfies Permit {} data Lease access Policy { mark: u32; } data Guard { mark: u32; } domain Guard::Held access DomainPolicy;";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -202,7 +206,8 @@ public machine test_access_policy_selects_the_conformance_for_data_and_domains()
 
 public machine test_access_policy_subject_uses_declaration_order_independent_of_policy_arguments()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "trait Permit {} Policy<Owner, Resource> satisfies Permit {} data Lease<Resource, Owner> access Policy<Owner, Resource> { value: Resource; owner: Owner; }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -242,13 +247,13 @@ public machine test_access_policy_subject_uses_declaration_order_independent_of_
                             check(start + 1 < typed.pool.args.length);
                             let resource_name: u32 = |side|::lookup_name_id(@resolved.names, "Resource");
                             let owner_name: u32 = |side|::lookup_name_id(@resolved.names, "Owner");
-                            let resource_param: u32 = |side|::find_child_by_name_and_kind(@resolved, lease, resource_name, |side|::KIND_GENERIC_PARAM);
-                            let owner_param: u32 = |side|::find_child_by_name_and_kind(@resolved, lease, owner_name, |side|::KIND_GENERIC_PARAM);
-                            check(resource_param != 0);
-                            check(owner_param != 0);
-                            check(resource_param != owner_param);
-                            check(|types|::type_data_a(@typed.pool, |types|::pool_args_get(@typed.pool, start)) == resource_param);
-                            check(|types|::type_data_a(@typed.pool, |types|::pool_args_get(@typed.pool, start + 1)) == owner_param);
+                            let resource_parameter: u32 = |side|::find_child_by_name_and_kind(@resolved, lease, resource_name, |side|::KIND_GENERIC_PARAM);
+                            let owner_parameter: u32 = |side|::find_child_by_name_and_kind(@resolved, lease, owner_name, |side|::KIND_GENERIC_PARAM);
+                            check(resource_parameter != 0);
+                            check(owner_parameter != 0);
+                            check(resource_parameter != owner_parameter);
+                            check(|types|::type_data_a(@typed.pool, |types|::pool_args_get(@typed.pool, start)) == resource_parameter);
+                            check(|types|::type_data_a(@typed.pool, |types|::pool_args_get(@typed.pool, start + 1)) == owner_parameter);
                             |syntax|::parsed_text_release(move page);
                             |types|::typed_syntax_side_table_release(move typed);
                         }
@@ -262,7 +267,8 @@ public machine test_access_policy_subject_uses_declaration_order_independent_of_
 
 public machine test_access_policy_binds_explicit_lifetimes_in_authored_order()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "trait Permit {} Policy<'first, 'second> satisfies Permit {} data Lease<'storage, 'view> access Policy<'view, 'storage> { mark: u32; }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -343,7 +349,8 @@ public machine test_access_policy_binds_explicit_lifetimes_in_authored_order()
 
 public machine test_access_policy_lifetime_arguments_must_match_the_selected_policy()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "trait Permit {} Policy satisfies Permit {} data Guard<'storage> access Policy<'storage> { mark: u32; }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -383,7 +390,8 @@ public machine test_access_policy_lifetime_arguments_must_match_the_selected_pol
 
 public machine test_data_access_policy_rejects_unresolved_and_retired_dropped_by()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     refused("data Lease access Missing::Policy { mark: u32; }");
     refused("data Lease access Missing { mark: u32; }");
     match |syntax|::parsed_text_create() {
@@ -401,7 +409,8 @@ public machine test_data_access_policy_rejects_unresolved_and_retired_dropped_by
     machine refused(
         bytes: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
@@ -432,7 +441,8 @@ machine local_policy(
     accepted: bool8,
     generic: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -475,7 +485,8 @@ machine local_policy(
 // evaluator checks which trait the selected implementation satisfies.
 public machine test_access_policy_selects_only_the_declared_implementation()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     local_policy("trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;", true, false);
     local_policy("data Policy {} trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;", true, false);
     local_policy("data Seal {} domain Seal::Issued access Policy; trait Permit {} Policy satisfies Permit {} ", true, false);
@@ -520,7 +531,8 @@ machine typed_domain(
     status: u32,
     name_start: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -565,7 +577,8 @@ machine typed_domain(
 
 public machine test_progress_profile_requires_policy_and_forbids_predicates()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     typed_domain(
         "trait Permit {} Policy satisfies Permit {} public data Token [copy] { id: u64; } public domain Token::Fair satisfies ProgressProfile access Policy;",
         0,
@@ -584,7 +597,8 @@ public machine test_progress_profile_requires_policy_and_forbids_predicates()
 
 public machine test_domain_entries_preserve_fixed_byte_destination()
     satisfies DomainPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     expect_width(
         "domain [u8; 3]::Text; domain [u8; 3]::Digits; data State { out: [u8; 3] in Text & Digits; } machine write(state: @mutable State) { state.out = \"000\" as + Text + Digits; }",
         true
@@ -598,7 +612,8 @@ public machine test_domain_entries_preserve_fixed_byte_destination()
         bytes: @[u8],
         valid: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;

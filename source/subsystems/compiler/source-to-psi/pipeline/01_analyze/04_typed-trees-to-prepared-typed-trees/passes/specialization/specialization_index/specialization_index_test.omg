@@ -28,7 +28,7 @@ machine empty_symbol_flag(
 
 machine empty_entry(
 ) -> |spec_index|::ApplicationIndexEntry {
-    let invalid_sym: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 0u32, generation: 0u32, is_valid: false };
+    let invalid_symbol: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 0u32, generation: 0u32, is_valid: false };
     |spec_index|::ApplicationIndexEntry {
         hash: 0u64,
         key: |spec_index|::ApplicationKeyDescriptor {
@@ -40,8 +40,8 @@ machine empty_entry(
             argument_offset: 0u64,
             argument_length: 0u64
         },
-        generated_machine: invalid_sym,
-        generated_state: invalid_sym
+        generated_machine: invalid_symbol,
+        generated_state: invalid_symbol
     }
 }
 
@@ -75,20 +75,20 @@ public machine test_symbol_flags_generations_and_dirty_closed_refresh()
     );
     assert_true(!invalid_outcome.recorded);
 
-    let sym_gen1: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 1u32, is_valid: true };
-    let sym_gen2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 2u32, is_valid: true };
-    let sym_other: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
+    let symbol_gen1: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 1u32, is_valid: true };
+    let symbol_gen2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 3u32, generation: 2u32, is_valid: true };
+    let symbol_other: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
 
-    let set_one: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE);
+    let set_one: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], symbol_gen1, |spec_index|::FLAG_BODYLESS_MACHINE);
     assert_true(set_one.recorded && set_one.slot == 3u64);
-    let set_two: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], sym_gen1, |spec_index|::FLAG_TRAIT_SIGNATURE);
+    let set_two: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], symbol_gen1, |spec_index|::FLAG_TRAIT_SIGNATURE);
     assert_true(set_two.recorded);
-    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
-    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_TRAIT_SIGNATURE));
-    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen2, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen1, |spec_index|::FLAG_TRAIT_SIGNATURE));
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen2, |spec_index|::FLAG_BODYLESS_MACHINE));
 
     mutable closed_slots: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let first_active: [|spec_index|::SymbolIdentity; 1] = [sym_gen1];
+    let first_active: [|spec_index|::SymbolIdentity; 1] = [symbol_gen1];
     let count_clean: |output|::OutputCounts = |spec_index|::refresh_closed_requirements(
         @mutable symbol_flags[..],
         @mutable closed_slots[..],
@@ -108,10 +108,10 @@ public machine test_symbol_flags_generations_and_dirty_closed_refresh()
         true
     );
     assert_true(count_after_first.written_count == 1u64);
-    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
 
     // Refresh with a different closed symbol: old closed bit clears while unrelated flags stay intact.
-    let second_active: [|spec_index|::SymbolIdentity; 1] = [sym_other];
+    let second_active: [|spec_index|::SymbolIdentity; 1] = [symbol_other];
     let count_after_second: |output|::OutputCounts = |spec_index|::refresh_closed_requirements(
         @mutable symbol_flags[..],
         @mutable closed_slots[..],
@@ -121,15 +121,19 @@ public machine test_symbol_flags_generations_and_dirty_closed_refresh()
         true
     );
     assert_true(count_after_second.written_count == 1u64);
-    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
-    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
-    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_other, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen1, |spec_index|::FLAG_CLOSED_REQUIREMENT));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_other, |spec_index|::FLAG_CLOSED_REQUIREMENT));
 
     // Generation bump on slot 3 replaces all generation 1 flags.
-    let set_gen2: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(@mutable symbol_flags[..], sym_gen2, |spec_index|::FLAG_STATIC_MACHINE_CONTRACT);
+    let set_gen2: |spec_index|::SetFlagOutcome = |spec_index|::set_symbol_flag(
+        @mutable symbol_flags[..],
+        symbol_gen2,
+        |spec_index|::FLAG_STATIC_MACHINE_CONTRACT
+    );
     assert_true(set_gen2.recorded);
-    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
-    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], sym_gen2, |spec_index|::FLAG_STATIC_MACHINE_CONTRACT));
+    assert_true(!|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen1, |spec_index|::FLAG_BODYLESS_MACHINE));
+    assert_true(|spec_index|::has_symbol_flag(@symbol_flags[..], symbol_gen2, |spec_index|::FLAG_STATIC_MACHINE_CONTRACT));
 }
 
 machine insert_extra_entries_loop(
@@ -323,39 +327,39 @@ public machine test_application_index_collisions_and_load_factor_rehash()
         |spec_index|::EMPTY_BUCKET
     ];
 
-    let gen_m0: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 50u32, generation: 1u32, is_valid: true };
-    let gen_m1: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 51u32, generation: 1u32, is_valid: true };
+    let generic_m0: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 50u32, generation: 1u32, is_valid: true };
+    let generic_m1: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 51u32, generation: 1u32, is_valid: true };
     let forced_hash: u64 = 1234567890123456u64;
-    let ins0: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
+    let first_application_insert_result: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
         @mutable entries[..],
         0u64,
         @mutable buckets[..],
         0u64,
         forced_hash,
         first_key,
-        gen_m0,
-        gen_m0
+        generic_m0,
+        generic_m0
     );
-    assert_true(ins0.inserted && ins0.entry_index == 0u64 && ins0.new_bucket_count == 16u64);
+    assert_true(first_application_insert_result.inserted && first_application_insert_result.entry_index == 0u64 && first_application_insert_result.new_bucket_count == 16u64);
 
-    let ins1: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
+    let second_application_insert_result: |spec_index|::ApplicationInsertResult = |spec_index|::application_index_insert(
         @mutable entries[..],
-        ins0.new_entry_count,
+        first_application_insert_result.new_entry_count,
         @mutable buckets[..],
-        ins0.new_bucket_count,
+        first_application_insert_result.new_bucket_count,
         forced_hash,
         colliding_key,
-        gen_m1,
-        gen_m1
+        generic_m1,
+        generic_m1
     );
-    assert_true(ins1.inserted && ins1.entry_index == 1u64 && ins1.new_bucket_count == 16u64);
+    assert_true(second_application_insert_result.inserted && second_application_insert_result.entry_index == 1u64 && second_application_insert_result.new_bucket_count == 16u64);
 
     // Insert 14 more entries (total 16) to cross the 70% threshold on 16 buckets -> rehashes to 32 buckets.
     let bulk: |spec_index|::ApplicationInsertResult = insert_extra_entries_loop(
         @mutable entries[..],
-        ins1.new_entry_count,
+        second_application_insert_result.new_entry_count,
         @mutable buckets[..],
-        ins1.new_bucket_count,
+        second_application_insert_result.new_bucket_count,
         @arguments[..],
         @trait_argument_slots[..],
         @payload_bytes[..],
@@ -364,7 +368,7 @@ public machine test_application_index_collisions_and_load_factor_rehash()
     );
     assert_true(bulk.new_entry_count == 16u64 && bulk.new_bucket_count == 32u64);
 
-    let find0: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
+    let first_application_lookup_result: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
         @entries[..],
         bulk.new_entry_count,
         @buckets[..],
@@ -375,9 +379,9 @@ public machine test_application_index_collisions_and_load_factor_rehash()
         @trait_argument_slots[..],
         @payload_bytes[..]
     );
-    assert_true(find0.found && find0.entry_index == 0u64);
+    assert_true(first_application_lookup_result.found && first_application_lookup_result.entry_index == 0u64);
 
-    let find1: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
+    let second_application_lookup_result: |spec_index|::ApplicationLookupResult = |spec_index|::application_index_find(
         @entries[..],
         bulk.new_entry_count,
         @buckets[..],
@@ -388,7 +392,7 @@ public machine test_application_index_collisions_and_load_factor_rehash()
         @trait_argument_slots[..],
         @payload_bytes[..]
     );
-    assert_true(find1.found && find1.entry_index == 1u64);
+    assert_true(second_application_lookup_result.found && second_application_lookup_result.entry_index == 1u64);
 
     let probe_key: |spec_index|::ApplicationKeyDescriptor = |spec_index|::ApplicationKeyDescriptor {
         template_arena: 11u32,
@@ -418,28 +422,35 @@ public machine test_case_branches_guarded_canonicalization_and_search()
     satisfies Stage04SpecializationIndexTests::run
     crashes? Trap
 {
-    let s2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 2u32, generation: 1u32, is_valid: true };
-    let s5: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
-    let s5_g2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 2u32, is_valid: true };
-    let s9: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 9u32, generation: 1u32, is_valid: true };
-    let s7: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 7u32, generation: 1u32, is_valid: true };
+    let first_symbol_identity: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 2u32, generation: 1u32, is_valid: true };
+    let second_symbol_identity: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
+    let third_symbol_identity: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 2u32, is_valid: true };
+    let fourth_symbol_identity: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 9u32, generation: 1u32, is_valid: true };
+    let fifth_symbol_identity: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 7u32, generation: 1u32, is_valid: true };
 
-    mutable branches: [|spec_index|::SymbolIdentity; 6] = [s2, s5, s9, s5_g2, s5, s2];
+    mutable branches: [|spec_index|::SymbolIdentity; 6] = [
+        first_symbol_identity,
+        second_symbol_identity,
+        fourth_symbol_identity,
+        third_symbol_identity,
+        second_symbol_identity,
+        first_symbol_identity
+    ];
     // Fast-path: first 3 entries are already strictly sorted.
     let fast_count: u64 = |spec_index|::canonicalize_appended_case_branches(@mutable branches[..], 2u64, 3u64);
     assert_true(fast_count == 3u64);
-    assert_true(|spec_index|::contains_case_branch(@branches[..], fast_count, s5));
-    assert_true(!|spec_index|::contains_case_branch(@branches[..], fast_count, s7));
+    assert_true(|spec_index|::contains_case_branch(@branches[..], fast_count, second_symbol_identity));
+    assert_true(!|spec_index|::contains_case_branch(@branches[..], fast_count, fifth_symbol_identity));
 
     // Out-of-order + duplicate suffix triggers sort + dedup.
     let dedup_count: u64 = |spec_index|::canonicalize_appended_case_branches(@mutable branches[..], 3u64, 6u64);
     assert_true(dedup_count == 4u64);
-    assert_true(|spec_index|::symbol_order_equal(branches[0u64], s2));
-    assert_true(|spec_index|::symbol_order_equal(branches[1u64], s5));
-    assert_true(|spec_index|::symbol_order_equal(branches[2u64], s5_g2));
-    assert_true(|spec_index|::symbol_order_equal(branches[3u64], s9));
-    assert_true(|spec_index|::contains_case_branch(@branches[..], dedup_count, s5_g2));
-    assert_true(!|spec_index|::contains_case_branch(@branches[..], dedup_count, s7));
+    assert_true(|spec_index|::symbol_order_equal(branches[0u64], first_symbol_identity));
+    assert_true(|spec_index|::symbol_order_equal(branches[1u64], second_symbol_identity));
+    assert_true(|spec_index|::symbol_order_equal(branches[2u64], third_symbol_identity));
+    assert_true(|spec_index|::symbol_order_equal(branches[3u64], fourth_symbol_identity));
+    assert_true(|spec_index|::contains_case_branch(@branches[..], dedup_count, third_symbol_identity));
+    assert_true(!|spec_index|::contains_case_branch(@branches[..], dedup_count, fifth_symbol_identity));
 }
 
 public machine test_preparation_growth_and_entry_arity_fast_paths()

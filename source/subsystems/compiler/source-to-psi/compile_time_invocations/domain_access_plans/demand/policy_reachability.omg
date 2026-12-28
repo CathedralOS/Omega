@@ -372,13 +372,13 @@ machine transitive_reachability_loop(
                                                 pending_roots,
                                                 pending_count
                                             );
-                                            let sig_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, symbol, 0u64);
-                                            match sig_index < trait_sigs.length {
+                                            let signature_index: u64 = |declaration_lookup|::find_trait_signature_loop(trait_sigs, symbol, 0u64);
+                                            match signature_index < trait_sigs.length {
                                                 true -> {
                                                     push_matching_pairs_loop(
                                                         selected_provider_targets,
                                                         selected_provider_targets.length,
-                                                        trait_sigs[sig_index].owner_trait_symbol,
+                                                        trait_sigs[signature_index].owner_trait_symbol,
                                                         0u64,
                                                         pending_roots,
                                                         pending_count

@@ -2,11 +2,11 @@
 // Mirrors `source-rust/subsystems/source/format/format.rs` over caller-owned
 // flat arenas (`FormatWorkspace` or arbitrary growable slices).
 
-use format/rules.omg as rl;
-use format/stream.omg as st;
-use format/printer/scan.omg as sc;
-use format/printer/printer.omg as pr;
-use format/verify.omg as vf;
+use format/rules.omg;
+use format/stream.omg;
+use format/printer/scan.omg;
+use format/printer/printer.omg;
+use format/verify.omg;
 
 public const FMT_OK: u8 = 0;
 public const FMT_ERR_UTF8: u8 = 1;
@@ -28,15 +28,15 @@ public data FormatResult [copy] {
 // with zero heap allocations. For arbitrarily large files, call
 // `format_text_slices` directly with dynamically sized buffers.
 public data FormatWorkspace {
-    tokens: [|st|::CodeToken; 4096];
-    comments: [|st|::Comment; 1024];
+    tokens: [|stream|::CodeToken; 4096];
+    comments: [|stream|::Comment; 1024];
     delim_match: [u32; 4096];
     generic_close: [u32; 4096];
     delim_stack: [u32; 512];
-    scratch: [|sc|::ListItem; 1024];
-    frames: [|pr|::PrintFrame; 2048];
-    verify_tokens: [|st|::CodeToken; 4096];
-    verify_comments: [|st|::Comment; 1024];
+    scratch: [|scan|::ListItem; 1024];
+    frames: [|printer|::PrintFrame; 2048];
+    verify_tokens: [|stream|::CodeToken; 4096];
+    verify_comments: [|stream|::Comment; 1024];
 }
 
 machine fail_fmt(
@@ -56,10 +56,10 @@ machine map_stream_err(
     code: u8
 ) -> u8 {
     transition code {
-        |st|::STREAM_ERR_UTF8 -> FMT_ERR_UTF8,
-        |st|::STREAM_ERR_LEX -> FMT_ERR_LEX,
-        |st|::STREAM_ERR_TOKEN_CAP -> FMT_ERR_TOKEN_CAP,
-        |st|::STREAM_ERR_COMMENT_CAP -> FMT_ERR_COMMENT_CAP,
+        |stream|::STREAM_ERR_UTF8 -> FMT_ERR_UTF8,
+        |stream|::STREAM_ERR_LEX -> FMT_ERR_LEX,
+        |stream|::STREAM_ERR_TOKEN_CAP -> FMT_ERR_TOKEN_CAP,
+        |stream|::STREAM_ERR_COMMENT_CAP -> FMT_ERR_COMMENT_CAP,
         _ -> FMT_ERR_LEX
     }
 }
@@ -68,19 +68,19 @@ machine map_stream_err(
 // and the hosted CLI's growable slabs).
 public machine format_text_slices(
     source: @[u8],
-    rules: |rl|::FormatRules,
-    tokens: @mutable [|st|::CodeToken],
-    comments: @mutable [|st|::Comment],
+    rules: |rules|::FormatRules,
+    tokens: @mutable [|stream|::CodeToken],
+    comments: @mutable [|stream|::Comment],
     delim_match: @mutable [u32],
     generic_close: @mutable [u32],
     delim_stack: @mutable [u32],
-    scratch: @mutable [|sc|::ListItem],
-    frames: @mutable [|pr|::PrintFrame],
-    verify_tokens: @mutable [|st|::CodeToken],
-    verify_comments: @mutable [|st|::Comment],
+    scratch: @mutable [|scan|::ListItem],
+    frames: @mutable [|printer|::PrintFrame],
+    verify_tokens: @mutable [|stream|::CodeToken],
+    verify_comments: @mutable [|stream|::Comment],
     out: @mutable [u8]
 ) -> FormatResult {
-    let meta: |st|::TokenModelMeta = |st|::build_token_model(source, tokens, comments);
+    let meta: |stream|::TokenModelMeta = |stream|::build_token_model(source, tokens, comments);
     let outcome: FormatResult = match !meta.ok {
         true -> fail_fmt(map_stream_err(meta.err_code), meta.err_pos),
         _ -> {
@@ -109,25 +109,25 @@ public machine format_text_slices(
 
     machine run_print(
         source: @[u8],
-        rules: |rl|::FormatRules,
-        tokens: @mutable [|st|::CodeToken],
-        comments: @[|st|::Comment],
-        meta: |st|::TokenModelMeta,
+        rules: |rules|::FormatRules,
+        tokens: @mutable [|stream|::CodeToken],
+        comments: @[|stream|::Comment],
+        meta: |stream|::TokenModelMeta,
         delim_match: @mutable [u32],
         generic_close: @mutable [u32],
         delim_stack: @mutable [u32],
-        scratch: @mutable [|sc|::ListItem],
-        frames: @mutable [|pr|::PrintFrame],
-        verify_tokens: @mutable [|st|::CodeToken],
-        verify_comments: @mutable [|st|::Comment],
+        scratch: @mutable [|scan|::ListItem],
+        frames: @mutable [|printer|::PrintFrame],
+        verify_tokens: @mutable [|stream|::CodeToken],
+        verify_comments: @mutable [|stream|::Comment],
         out: @mutable [u8]
     ) -> FormatResult {
         let delim_ok: bool8 = match meta.token_count > 0 {
             true -> {
-                let matched_ok: bool8 = |sc|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
+                let matched_ok: bool8 = |scan|::compute_delim_match(tokens, meta.token_count, delim_match, delim_stack);
                 match matched_ok {
                     true -> {
-                        |sc|::compute_generic_brackets(source, tokens, @delim_match[..], meta.token_count, generic_close);
+                        |scan|::compute_generic_brackets(source, tokens, @delim_match[..], meta.token_count, generic_close);
                         true
                     },
                     false -> false
@@ -138,7 +138,7 @@ public machine format_text_slices(
         let outcome: FormatResult = match !delim_ok {
             true -> fail_fmt(FMT_ERR_OUT_CAP, 0),
             false -> {
-                let pres: |pr|::PrintResult = |pr|::print(source, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
+                let pres: |printer|::PrintResult = |printer|::print(source, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
                 match !pres.ok || pres.out_len > out.length {
                     true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),
                     false -> run_verify(source, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
@@ -150,17 +150,17 @@ public machine format_text_slices(
 
     machine run_verify(
         source: @[u8],
-        tokens: @[|st|::CodeToken],
-        comments: @[|st|::Comment],
-        meta: |st|::TokenModelMeta,
+        tokens: @[|stream|::CodeToken],
+        comments: @[|stream|::Comment],
+        meta: |stream|::TokenModelMeta,
         out: @[u8],
         out_len: u64,
-        verify_tokens: @mutable [|st|::CodeToken],
-        verify_comments: @mutable [|st|::Comment]
+        verify_tokens: @mutable [|stream|::CodeToken],
+        verify_comments: @mutable [|stream|::Comment]
     ) -> FormatResult
         requires out_len <= out.length
     {
-        let outcome: FormatResult = match |st|::spans_eq(source, 0u64, source.length, out, 0u64, out_len) {
+        let outcome: FormatResult = match |stream|::spans_eq(source, 0u64, source.length, out, 0u64, out_len) {
             true -> FormatResult {
                     out_len: out_len,
                     err_pos: 0,
@@ -169,8 +169,8 @@ public machine format_text_slices(
                     ok: true
                 },
             _ -> {
-                let vcode: u8 = |vf|::verify_preserved(source, tokens, comments, meta, @out[0..out_len], verify_tokens, verify_comments);
-                match vcode != |vf|::VERIFY_OK {
+                let vcode: u8 = |verify|::verify_preserved(source, tokens, comments, meta, @out[0..out_len], verify_tokens, verify_comments);
+                match vcode != |verify|::VERIFY_OK {
                     true -> fail_fmt(FMT_ERR_VERIFY, vcode as u64),
                     _ -> FormatResult {
                             out_len: out_len,
@@ -189,11 +189,11 @@ public machine format_text_slices(
 public machine format_text(
     source: @[u8],
     ws: @mutable FormatWorkspace,
-    out: @mutable [u8]
+    output_bytes: @mutable [u8]
 ) -> FormatResult {
     format_text_slices(
         source,
-        |rl|::default_rules(),
+        |rules|::default_rules(),
         @mutable ws.tokens[..],
         @mutable ws.comments[..],
         @mutable ws.delim_match[..],
@@ -203,6 +203,6 @@ public machine format_text(
         @mutable ws.frames[..],
         @mutable ws.verify_tokens[..],
         @mutable ws.verify_comments[..],
-        out
+        output_bytes
     )
 }

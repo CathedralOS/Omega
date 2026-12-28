@@ -543,14 +543,15 @@ impl<const N: usize> OpBuf<N> {
     }
 }
 
-fn encoded_len(ops: &[Op]) -> i32 {
-    ops.iter()
+fn encoded_len(operations: &[Op]) -> i32 {
+    operations
+        .iter()
         .map(|&instruction| op_len(instruction) as i32)
         .sum()
 }
 
-fn emit_slice(bytes: &mut Vec<u8>, ops: &[Op]) {
-    for &instruction in ops {
+fn emit_slice(bytes: &mut Vec<u8>, operations: &[Op]) {
+    for &instruction in operations {
         emit_op(bytes, instruction);
     }
 }
@@ -954,9 +955,9 @@ fn emit_trunc_landed(bytes: &mut Vec<u8>, target: IntCarrier, result: u8) {
 // Emits compact x86-64 IEEE-754 predicate sequences directly on the scalar bit
 // pattern (or `vcmpunord{ss,sd}` for `IsNan`) instead of running the full 150-byte
 // classifier state machine.
-fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
+fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, registers: &[u8]) {
     let double = !form.is_binary32();
-    let (source, result) = (regs[0], regs[1]);
+    let (source, result) = (registers[0], registers[1]);
     let copy_in = if double {
         Op::Mov64 {
             dst: result,
@@ -1160,9 +1161,9 @@ fn emit_predicate_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, re
 
 // 0 = NaN, 1 = Inf, 2 = Normal, 3 = Subnormal, 4 = Zero. Non-NaN results also
 // pack the sign bit into bit 32.
-fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, regs: &[u8]) {
+fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, registers: &[u8]) {
     let double = !form.is_binary32();
-    let result = regs[1];
+    let result = registers[1];
     let restore = Op::Xfer {
         to_xmm: false,
         wide: true,
@@ -1179,7 +1180,7 @@ fn emit_classify_program(bytes: &mut Vec<u8>, form: IeeeFloatArithmeticForm, reg
             to_xmm: true,
             wide: double,
             xmm: LEFT,
-            gpr: regs[0],
+            gpr: registers[0],
         },
         restore,
         Op::ShiftGpr64 {
@@ -1362,10 +1363,10 @@ fn mxcsr_envelope(rounding: IeeeFloatRoundingDirection, arith: Op) -> [Op; 7] {
 fn emit_program(
     bytes: &mut Vec<u8>,
     form: IeeeFloatArithmeticForm,
-    regs: &[u8],
+    registers: &[u8],
 ) -> Result<(), Error> {
     let double = !form.is_binary32();
-    let result = regs[form.operand_count()];
+    let result = registers[form.operand_count()];
     let mv_in = |gpr, xmm, wide| Op::Xfer {
         to_xmm: true,
         wide,
@@ -1397,7 +1398,10 @@ fn emit_program(
             };
             emit_slice(
                 bytes,
-                &[mv_in(regs[0], LEFT, double), mv_in(regs[1], RIGHT, double)],
+                &[
+                    mv_in(registers[0], LEFT, double),
+                    mv_in(registers[1], RIGHT, double),
+                ],
             );
             emit_slice(
                 bytes,
@@ -1414,7 +1418,7 @@ fn emit_program(
             emit_op(bytes, mv_out);
         }
         FloatOp::DirectedSquareRoot { rounding } => {
-            emit_op(bytes, mv_in(regs[0], LEFT, double));
+            emit_op(bytes, mv_in(registers[0], LEFT, double));
             emit_slice(bytes, &mxcsr_envelope(rounding, in_place(double, 0x51)));
             emit_op(bytes, mv_out);
         }
@@ -1422,9 +1426,9 @@ fn emit_program(
             emit_slice(
                 bytes,
                 &[
-                    mv_in(regs[0], LEFT, double),
-                    mv_in(regs[1], RIGHT, double),
-                    mv_in(regs[2], ADDEND, double),
+                    mv_in(registers[0], LEFT, double),
+                    mv_in(registers[1], RIGHT, double),
+                    mv_in(registers[2], ADDEND, double),
                 ],
             );
             let fma = Op::Fma {
@@ -1444,17 +1448,17 @@ fn emit_program(
         | FloatOp::IsInfinite
         | FloatOp::IsFinite
         | FloatOp::IsNormal
-        | FloatOp::IsSubnormal => emit_predicate_program(bytes, form, regs),
-        FloatOp::Classify => emit_classify_program(bytes, form, regs),
+        | FloatOp::IsSubnormal => emit_predicate_program(bytes, form, registers),
+        FloatOp::Classify => emit_classify_program(bytes, form, registers),
         FloatOp::Compare(cmp) => {
             use semantic_vocabulary::IeeeFloatComparisonOperation as Rel;
             let (left_reg, right_reg, pred) = match cmp {
-                Rel::Equal => (regs[0], regs[1], CMP_EQ),
-                Rel::NotEqual => (regs[0], regs[1], CMP_NE),
-                Rel::Less => (regs[0], regs[1], CMP_LT),
-                Rel::LessOrEqual => (regs[0], regs[1], CMP_LE),
-                Rel::Greater => (regs[1], regs[0], CMP_LT),
-                Rel::GreaterOrEqual => (regs[1], regs[0], CMP_LE),
+                Rel::Equal => (registers[0], registers[1], CMP_EQ),
+                Rel::NotEqual => (registers[0], registers[1], CMP_NE),
+                Rel::Less => (registers[0], registers[1], CMP_LT),
+                Rel::LessOrEqual => (registers[0], registers[1], CMP_LE),
+                Rel::Greater => (registers[1], registers[0], CMP_LT),
+                Rel::GreaterOrEqual => (registers[1], registers[0], CMP_LE),
             };
             emit_slice(
                 bytes,
@@ -1480,15 +1484,15 @@ fn emit_program(
         FloatOp::MultiplyThenAdd => emit_slice(
             bytes,
             &[
-                mv_in(regs[0], LEFT, double),
-                mv_in(regs[1], RIGHT, double),
+                mv_in(registers[0], LEFT, double),
+                mv_in(registers[1], RIGHT, double),
                 Op::Scalar {
                     double,
                     opcode: 0x59,
                     dst: LEFT,
                     src: RIGHT,
                 },
-                mv_in(regs[2], ADDEND, double),
+                mv_in(registers[2], ADDEND, double),
                 Op::Scalar {
                     double,
                     opcode: 0x58,
@@ -1501,7 +1505,7 @@ fn emit_program(
         FloatOp::Negate => emit_slice(
             bytes,
             &[
-                mv_in(regs[0], LEFT, double),
+                mv_in(registers[0], LEFT, double),
                 Op::AllOnes(RIGHT),
                 Op::ShlXmm {
                     quad: double,
@@ -1519,13 +1523,17 @@ fn emit_program(
         FloatOp::SquareRoot => {
             emit_slice(
                 bytes,
-                &[mv_in(regs[0], LEFT, double), in_place(double, 0x51), mv_out],
+                &[
+                    mv_in(registers[0], LEFT, double),
+                    in_place(double, 0x51),
+                    mv_out,
+                ],
             );
         }
         FloatOp::ConvertFormat => emit_slice(
             bytes,
             &[
-                mv_in(regs[0], LEFT, !double),
+                mv_in(registers[0], LEFT, !double),
                 in_place(!double, 0x5a),
                 mv_out,
             ],
@@ -1533,21 +1541,21 @@ fn emit_program(
         FloatOp::TruncateToInteger {
             target,
             domain: IeeeFloatToIntegerDomain::Trapping,
-        } => emit_trapping_trunc(bytes, double, target, regs[0], result),
+        } => emit_trapping_trunc(bytes, double, target, registers[0], result),
         FloatOp::TruncateToInteger { target, .. } => {
-            emit_op(bytes, mv_in(regs[0], LEFT, double));
+            emit_op(bytes, mv_in(registers[0], LEFT, double));
             if !double {
                 emit_op(bytes, in_place(false, 0x5a));
             }
             emit_trunc_landed(bytes, target, result);
         }
-        FloatOp::FromInteger(IntCarrier::U64) => emit_from_u64(bytes, double, regs[0], result),
+        FloatOp::FromInteger(IntCarrier::U64) => emit_from_u64(bytes, double, registers[0], result),
         FloatOp::FromInteger(source_carrier) if source_carrier.bits() < 32 => {
             let shift = (32 - source_carrier.bits()) as u8;
             emit_slice(
                 bytes,
                 &[
-                    mv_in(regs[0], LEFT, false),
+                    mv_in(registers[0], LEFT, false),
                     Op::ShlXmm {
                         quad: false,
                         xmm: LEFT,
@@ -1575,7 +1583,7 @@ fn emit_program(
             &[
                 Op::Mov32 {
                     dst: result,
-                    src: regs[0],
+                    src: registers[0],
                 },
                 Op::IntToFloat {
                     double,
@@ -1593,7 +1601,7 @@ fn emit_program(
                     double,
                     wide: source_carrier.bits() == 64,
                     xmm: LEFT,
-                    gpr: regs[0],
+                    gpr: registers[0],
                 },
                 mv_out,
             ],
@@ -1632,8 +1640,8 @@ fn emit_program(
             emit_slice(
                 bytes,
                 &[
-                    mv_in(regs[0], LEFT, double),
-                    mv_in(regs[1], RIGHT, double),
+                    mv_in(registers[0], LEFT, double),
+                    mv_in(registers[1], RIGHT, double),
                     Op::Scalar {
                         double,
                         opcode,
@@ -1648,9 +1656,9 @@ fn emit_program(
     Ok(())
 }
 
-fn canonical(form: IeeeFloatArithmeticForm, regs: &[u8]) -> Result<Vec<u8>, Error> {
+fn canonical(form: IeeeFloatArithmeticForm, registers: &[u8]) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::with_capacity(24);
-    emit_program(&mut bytes, form, regs)?;
+    emit_program(&mut bytes, form, registers)?;
     Ok(bytes)
 }
 

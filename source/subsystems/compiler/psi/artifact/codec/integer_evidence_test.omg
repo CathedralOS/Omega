@@ -1,5 +1,5 @@
 use integer_evidence.omg as evidence;
-use codec.omg as cep;
+use codec.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
@@ -45,29 +45,29 @@ machine contract_bytes_eq(
 }
 
 machine fill_contract_props_48(
-    out: @mutable [|evidence|::ScalarContractProp],
+    output: @mutable [|evidence|::ScalarContractProp],
     reverse: bool8,
     index: u64
 )
-    requires out.length == 48u64 && index <= 48u64
+    requires output.length == 48u64 && index <= 48u64
     terminates by 48u64 - index
 {
     match index < 48u64 {
         false -> {},
         true -> {
-            let val_id: u64 = match reverse {
+            let value_id: u64 = match reverse {
                 true -> 48u64 - index,
                 false -> index + 1u64
             };
-            out[index] = |evidence|::ScalarContractProp {
+            output[index] = |evidence|::ScalarContractProp {
                 relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
-                left_value_id: val_id,
+                left_value_id: value_id,
                 right_value_id: 0u64,
                 left_literal: 0i128,
                 right_literal: 100i128,
                 carrier: |scalar|::unsigned_type(64)
             };
-            fill_contract_props_48(out, reverse, index + 1u64)
+            fill_contract_props_48(output, reverse, index + 1u64)
         }
     };
 }
@@ -173,7 +173,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
     mutable order: [u64; 48];
 
     // 1. Reversed 48 props -> O(N log N) heapsort produces canonical byte stream.
-    let res_rev: |bytes|::WriteResult = |cep|::write_contract_requires_list_with_scratch(
+    let reversed_write_result: |bytes|::WriteResult = |codec|::write_contract_requires_list_with_scratch(
         @mutable out_rev[..],
         0u64,
         @rev_props[..],
@@ -182,11 +182,11 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable lens[..],
         @mutable order[..]
     );
-    require_ok(res_rev.ok && res_rev.next_pos > 2048u64 && res_rev.next_pos <= 4096u64);
+    require_ok(reversed_write_result.ok && reversed_write_result.next_pos > 2048u64 && reversed_write_result.next_pos <= 4096u64);
     require_ok(out_rev[0u64] == 48u8 && out_rev[1u64] == 0u8 && out_rev[2u64] == 0u8 && out_rev[3u64] == 0u8);
 
     // 2. Already-sorted 48 props -> O(N) fast path produces byte-for-byte identical output.
-    let res_asc: |bytes|::WriteResult = |cep|::write_contract_requires_list_with_scratch(
+    let result_asc: |bytes|::WriteResult = |codec|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -195,12 +195,12 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable lens[..],
         @mutable order[..]
     );
-    require_ok(res_asc.ok && res_asc.next_pos == res_rev.next_pos);
-    require_ok(contract_bytes_eq(@out_rev[0u64..res_rev.next_pos], @out_asc[0u64..res_rev.next_pos], 0u64));
+    require_ok(result_asc.ok && result_asc.next_pos == reversed_write_result.next_pos);
+    require_ok(contract_bytes_eq(@out_rev[0u64..reversed_write_result.next_pos], @out_asc[0u64..reversed_write_result.next_pos], 0u64));
 
     // 3. Unbounded ensures writer encodes 48 props cleanly with count header == 48.
-    let res_ens: |bytes|::WriteResult = |cep|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
-    require_ok(res_ens.ok && res_ens.next_pos > 2048u64 && out_asc[0u64] == 48u8);
+    let ensures_write_result: |bytes|::WriteResult = |codec|::write_contract_ensures_list_unbounded(@mutable out_asc[..], 0u64, @asc_props[..]);
+    require_ok(ensures_write_result.ok && ensures_write_result.next_pos > 2048u64 && out_asc[0u64] == 48u8);
 
     // 4. Legacy fixed-32 wrappers still refuse 48 props.
     require_ok(!|evidence|::write_contract_requires_list(@mutable out_asc[..], 0u64, @asc_props[..]).ok);
@@ -208,7 +208,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     // 5. Negative twin 1: non-adjacent duplicate past index 32 (heapsort path) fails closed.
     rev_props[44u64] = rev_props[5u64];
-    require_ok(!|cep|::write_contract_requires_list_with_scratch(
+    require_ok(!|codec|::write_contract_requires_list_with_scratch(
         @mutable out_rev[..],
         0u64,
         @rev_props[..],
@@ -220,7 +220,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     // 6. Negative twin 2: adjacent duplicate in ascending order (O(N) fast path) fails closed.
     asc_props[40u64] = asc_props[39u64];
-    require_ok(!|cep|::write_contract_requires_list_with_scratch(
+    require_ok(!|codec|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -232,7 +232,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
     // 7. Negative twin 3: undersized pool (2048 < 2256 bytes) or order scratch fails closed.
     fill_contract_props_48(@mutable asc_props[..], false, 0u64);
-    require_ok(!|cep|::write_contract_requires_list_with_scratch(
+    require_ok(!|codec|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -241,7 +241,7 @@ public machine test_contract_prop_lists_unbounded_heapsort()
         @mutable lens[..],
         @mutable order[..]
     ).ok);
-    require_ok(!|cep|::write_contract_requires_list_with_scratch(
+    require_ok(!|codec|::write_contract_requires_list_with_scratch(
         @mutable out_asc[..],
         0u64,
         @asc_props[..],
@@ -258,14 +258,14 @@ public machine test_embedded_sum_prop_encoding_and_refusals()
 {
     mutable payload: |evidence|::Payload;
     payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
-    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let u64_type: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     let ok_prop: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
         relation_tag: |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL,
         left_value_id: 1u64,
         right_value_id: 2u64,
         left_literal: 10i128,
         right_literal: 99i128,
-        carrier: u64_ty
+        carrier: u64_type
     };
     require_ok(|evidence|::encode_scalar_contract_prop(@mutable payload, ok_prop));
     // Matches dsc_mn_s1.psi:64221 byte-for-byte: count(1), tag(16), left count(5), ..., right count(1), lit(99).

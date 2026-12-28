@@ -580,15 +580,15 @@ machine collect_parent_status(
     surviving: @[SurvivingEntry],
     at_pos: u64,
     loc: u64,
-    exclude_idx: u64,
+    exclude_index: u64,
     emitted: @[bool8],
     handles: @[u64],
-    out: @mutable [u64],
+    output: @mutable [u64],
     s_idx: u64,
     count: u64,
     unemitted: u64
 ) -> ParentScan
-    requires s_idx <= surviving.length && count <= out.length && unemitted <= s_idx
+    requires s_idx <= surviving.length && count <= output.length && unemitted <= s_idx
     terminates by surviving.length - s_idx
 {
     let outcome: ParentScan = match s_idx >= surviving.length {
@@ -599,7 +599,7 @@ machine collect_parent_status(
             },
         _ -> {
             let entry: SurvivingEntry = surviving[s_idx];
-            match entry.pos == at_pos && entry.loc == loc && entry.birth_idx != exclude_idx {
+            match entry.pos == at_pos && entry.loc == loc && entry.birth_idx != exclude_index {
                 true ->
                     match entry.birth_idx >= num_births || entry.birth_idx >= emitted.length || entry.birth_idx >= handles.length {
                         true -> ParentScan { emitted_count: 0u64, unemitted_count: 0u64, overflow: true },
@@ -607,34 +607,34 @@ machine collect_parent_status(
                             match emitted[entry.birth_idx] {
                                 true -> {
                                     let handle: u64 = handles[entry.birth_idx];
-                                    match contains_u64(out, count, handle, 0u64) {
+                                    match contains_u64(output, count, handle, 0u64) {
                                         true ->
                                             collect_parent_status(
                                                 num_births,
                                                 surviving,
                                                 at_pos,
                                                 loc,
-                                                exclude_idx,
+                                                exclude_index,
                                                 emitted,
                                                 handles,
-                                                out,
+                                                output,
                                                 s_idx + 1u64,
                                                 count,
                                                 unemitted
                                             ),
                                         _ ->
-                                            match count < out.length {
+                                            match count < output.length {
                                                 true -> {
-                                                    out[count] = handle;
+                                                    output[count] = handle;
                                                     collect_parent_status(
                                                         num_births,
                                                         surviving,
                                                         at_pos,
                                                         loc,
-                                                        exclude_idx,
+                                                        exclude_index,
                                                         emitted,
                                                         handles,
-                                                        out,
+                                                        output,
                                                         s_idx + 1u64,
                                                         count + 1u64,
                                                         unemitted
@@ -650,17 +650,17 @@ machine collect_parent_status(
                                         surviving,
                                         at_pos,
                                         loc,
-                                        exclude_idx,
+                                        exclude_index,
                                         emitted,
                                         handles,
-                                        out,
+                                        output,
                                         s_idx + 1u64,
                                         count,
                                         unemitted + 1u64
                                     )
                             }
                     },
-                _ -> collect_parent_status(num_births, surviving, at_pos, loc, exclude_idx, emitted, handles, out, s_idx + 1u64, count, unemitted)
+                _ -> collect_parent_status(num_births, surviving, at_pos, loc, exclude_index, emitted, handles, output, s_idx + 1u64, count, unemitted)
             }
         }
     };
@@ -707,17 +707,17 @@ machine backing_dfs(
     visited: @mutable [bool8],
     stack: @mutable [u64],
     sp: u64,
-    rem_pops: u64,
+    remaining_pops: u64,
     out_roots: @mutable [u64],
     rcount: u64
 ) -> LoanWrite
     requires births.length <= visited.length && births.length <= stack.length && sp <= stack.length && rcount <= out_roots.length
-    terminates by rem_pops
+    terminates by remaining_pops
 {
     let outcome: LoanWrite = match sp == 0u64 {
         true -> LoanWrite::Written { count: rcount },
         _ ->
-            match rem_pops == 0u64 {
+            match remaining_pops == 0u64 {
                 true -> LoanWrite::Refused,
                 _ -> {
                     let next_sp: u64 = sp - 1u64;
@@ -729,18 +729,18 @@ machine backing_dfs(
                             match right.kind == BIRTH_INCOMING || right.origin_kind == ORIGIN_DIRECT_OWNER || right.origin_kind == ORIGIN_INCOMING_PARAM {
                                 true ->
                                     match contains_u64(out_roots, rcount, right.owner_or_param, 0u64) {
-                                        true -> backing_dfs(births, surviving, visited, stack, next_sp, rem_pops - 1u64, out_roots, rcount),
+                                        true -> backing_dfs(births, surviving, visited, stack, next_sp, remaining_pops - 1u64, out_roots, rcount),
                                         _ ->
                                             match rcount < out_roots.length {
                                                 true -> {
                                                     out_roots[rcount] = right.owner_or_param;
-                                                    backing_dfs(births, surviving, visited, stack, next_sp, rem_pops - 1u64, out_roots, rcount + 1u64)
+                                                    backing_dfs(births, surviving, visited, stack, next_sp, remaining_pops - 1u64, out_roots, rcount + 1u64)
                                                 },
                                                 _ -> LoanWrite::Refused
                                             }
                                     },
                                 _ -> {
-                                    let p2: PushSurvivingOutcome = push_surviving(
+                                    let push_surviving_outcome: PushSurvivingOutcome = push_surviving(
                                         births.length,
                                         surviving,
                                         right.at_pos,
@@ -750,12 +750,12 @@ machine backing_dfs(
                                         visited,
                                         stack,
                                         next_sp,
-                                        rem_pops,
+                                        remaining_pops,
                                         0u64
                                     );
-                                    match p2.overflow {
+                                    match push_surviving_outcome.overflow {
                                         true -> LoanWrite::Refused,
-                                        _ -> backing_dfs(births, surviving, visited, stack, p2.sp, rem_pops - 1u64, out_roots, rcount)
+                                        _ -> backing_dfs(births, surviving, visited, stack, push_surviving_outcome.sp, remaining_pops - 1u64, out_roots, rcount)
                                     }
                                 }
                             }
@@ -803,7 +803,7 @@ machine push_surviving(
                                         _ -> {
                                             visited[entry.birth_idx] = true;
                                             stack[sp] = entry.birth_idx;
-                                            let next_rem: u64 = match rem_unvisited > 0u64 {
+                                            let next_remaining: u64 = match rem_unvisited > 0u64 {
                                                 true -> rem_unvisited - 1u64,
                                                 _ -> 0u64
                                             };
@@ -817,7 +817,7 @@ machine push_surviving(
                                                 visited,
                                                 stack,
                                                 sp + 1u64,
-                                                next_rem,
+                                                next_remaining,
                                                 index + 1u64
                                             )
                                         }

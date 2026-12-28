@@ -1,14 +1,14 @@
 // IEEE order laws factor through IeeeOrderVal. The same proposition is used
 // for the theorem, for each recursor motive and for the lift to IeeeMeaning.
-use integer_core_and_order.omg as ico;
-use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
-use {psi_mathematical_term_arena}/reduction/remap_memo.omg as rm;
+use integer_core_and_order.omg;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as term_reduction;
+use {psi_mathematical_term_arena}/reduction/remap_memo.omg as remapping_cache;
 use {psi_mathematical_term_arena}/declarations/signature_shape.omg as shape;
 
 data Context [copy] {
-    ops: |ico|::IeeeOps;
-    bin: |ico|::BinaryOps;
-    bl: |ico|::BinaryOrderLaws;
+    ops: |integer_core_and_order|::IeeeOps;
+    bin: |integer_core_and_order|::BinaryOps;
+    bl: |integer_core_and_order|::BinaryOrderLaws;
     key: u32;
     rec: u32;
     meaning: u32;
@@ -45,41 +45,41 @@ const FINITE: u8 = 2u8;
 const POS_INF: u8 = 3u8;
 
 public machine emit(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
-    bin: |ico|::BinaryOps,
-    bl: |ico|::BinaryOrderLaws,
-    ops: |ico|::IeeeOps
-) -> |ico|::IeeeOrderLaws {
-    let first_value: u32 = |ico|::term_variable(state, terms, 0);
-    let second_value: u32 = |ico|::term_variable(state, terms, 1);
-    let third_value: u32 = |ico|::term_variable(state, terms, 2);
-    let v3: u32 = |ico|::term_variable(state, terms, 3);
-    let v4: u32 = |ico|::term_variable(state, terms, 4);
-    let two: u32 = |ico|::term_two(state, terms);
-    let yes: u32 = |ico|::term_two_one(state, terms);
-    let no: u32 = |ico|::term_two_zero(state, terms);
-    let impossible: u32 = |ico|::term_id(state, terms, two, no, yes);
-    let sort: u32 = |ico|::term_sort_type(state, terms, |ico|::TYPE_ZERO);
-    let ty: u32 = |ico|::term_pi2(state, terms, sort, impossible, second_value);
-    let elim: u32 = |ico|::proof_two_disc(state, terms, memo, work, false, second_value, first_value);
-    let body: u32 = |ico|::term_lambda2(state, terms, sort, impossible, elim);
-    let absurd: u32 = |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Variable { index: 1 });
-    let key: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val);
-    let record: u32 = |ico|::term_constant_level(state, terms, ops.ord_val +| 5, |ico|::TYPE_ZERO);
-    let meaning: u32 = |ico|::term_constant_zero(state, terms, ops.ieee_meaning);
-    let signed: u32 = |ico|::term_constant_zero(state, terms, bin.bin_int);
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
+    bin: |integer_core_and_order|::BinaryOps,
+    bl: |integer_core_and_order|::BinaryOrderLaws,
+    ops: |integer_core_and_order|::IeeeOps
+) -> |integer_core_and_order|::IeeeOrderLaws {
+    let first_value: u32 = |integer_core_and_order|::term_variable(state, terms, 0);
+    let second_value: u32 = |integer_core_and_order|::term_variable(state, terms, 1);
+    let third_value: u32 = |integer_core_and_order|::term_variable(state, terms, 2);
+    let v3: u32 = |integer_core_and_order|::term_variable(state, terms, 3);
+    let v4: u32 = |integer_core_and_order|::term_variable(state, terms, 4);
+    let two: u32 = |integer_core_and_order|::term_two(state, terms);
+    let yes: u32 = |integer_core_and_order|::term_two_one(state, terms);
+    let no: u32 = |integer_core_and_order|::term_two_zero(state, terms);
+    let impossible: u32 = |integer_core_and_order|::term_id(state, terms, two, no, yes);
+    let sort: u32 = |integer_core_and_order|::term_sort_type(state, terms, |integer_core_and_order|::TYPE_ZERO);
+    let term_type: u32 = |integer_core_and_order|::term_pi2(state, terms, sort, impossible, second_value);
+    let elim: u32 = |integer_core_and_order|::proof_two_disc(state, terms, memo, work, false, second_value, first_value);
+    let body: u32 = |integer_core_and_order|::term_lambda2(state, terms, sort, impossible, elim);
+    let absurd: u32 = |integer_core_and_order|::define(state, terms, declarations, term_type, body, 2, |shape|::Conclusion::Variable { index: 1 });
+    let key: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ops.ord_val);
+    let record: u32 = |integer_core_and_order|::term_constant_level(state, terms, ops.ord_val +| 5, |integer_core_and_order|::TYPE_ZERO);
+    let ieee_meaning_type: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ops.ieee_meaning);
+    let binary_integer_type: u32 = |integer_core_and_order|::term_constant_zero(state, terms, bin.bin_int);
     let context: Context = Context {
         ops: ops,
         bin: bin,
         bl: bl,
         key: key,
         rec: record,
-        meaning: meaning,
-        signed: signed,
+        meaning: ieee_meaning_type,
+        signed: binary_integer_type,
         two: two,
         yes: yes,
         no: no,
@@ -112,7 +112,7 @@ public machine emit(
         same: true,
         lower: true
     };
-    mutable result: |ico|::IeeeOrderLaws = |ico|::IeeeOrderLaws {
+    mutable result: |integer_core_and_order|::IeeeOrderLaws = |integer_core_and_order|::IeeeOrderLaws {
         ieee_meaning: ops.ieee_meaning,
         ieee_nan: ops.ieee_nan,
         ieee_neg_inf: ops.ieee_neg_inf,
@@ -125,19 +125,43 @@ public machine emit(
         ieee_le: ops.ieee_le,
         ..
     };
-    result.ieee_eq_sym_eq = prove(state, terms, memo, work, decls, context, Law::Symmetry { eq: eq, witness: bl.bin_eq_sym });
-    result.ieee_eq_sym = equality_symmetry(state, terms, memo, work, decls, context, result.ieee_eq_sym_eq);
-    result.ieee_eq_to_le = prove(state, terms, memo, work, decls, context, Law::Weakening { premise: eq, goal: le, witness: bl.bin_eq_to_le });
-    result.ieee_lt_to_le = prove(state, terms, memo, work, decls, context, Law::Weakening { premise: lt, goal: le, witness: bl.bin_lt_to_le });
-    result.ieee_eq_trans = prove(state, terms, memo, work, decls, context, Law::Transitivity { first: eq, second: eq, goal: eq, witness: bl.bin_eq_trans });
-    result.ieee_le_trans = prove(state, terms, memo, work, decls, context, Law::Transitivity { first: le, second: le, goal: le, witness: bl.bin_le_trans });
-    result.ieee_lt_trans = prove(state, terms, memo, work, decls, context, Law::Transitivity { first: lt, second: lt, goal: lt, witness: bl.bin_lt_trans });
+    result.ieee_eq_sym_eq = prove(state, terms, memo, work, declarations, context, Law::Symmetry { eq: eq, witness: bl.bin_eq_sym });
+    result.ieee_eq_sym = equality_symmetry(state, terms, memo, work, declarations, context, result.ieee_eq_sym_eq);
+    result.ieee_eq_to_le = prove(state, terms, memo, work, declarations, context, Law::Weakening { premise: eq, goal: le, witness: bl.bin_eq_to_le });
+    result.ieee_lt_to_le = prove(state, terms, memo, work, declarations, context, Law::Weakening { premise: lt, goal: le, witness: bl.bin_lt_to_le });
+    result.ieee_eq_trans = prove(
+        state,
+        terms,
+        memo,
+        work,
+        declarations,
+        context,
+        Law::Transitivity { first: eq, second: eq, goal: eq, witness: bl.bin_eq_trans }
+    );
+    result.ieee_le_trans = prove(
+        state,
+        terms,
+        memo,
+        work,
+        declarations,
+        context,
+        Law::Transitivity { first: le, second: le, goal: le, witness: bl.bin_le_trans }
+    );
+    result.ieee_lt_trans = prove(
+        state,
+        terms,
+        memo,
+        work,
+        declarations,
+        context,
+        Law::Transitivity { first: lt, second: lt, goal: lt, witness: bl.bin_lt_trans }
+    );
     result.ieee_lt_le_trans = prove(
         state,
         terms,
         memo,
         work,
-        decls,
+        declarations,
         context,
         Law::Transitivity { first: lt, second: le, goal: lt, witness: bl.bin_lt_le_trans }
     );
@@ -146,11 +170,11 @@ public machine emit(
         terms,
         memo,
         work,
-        decls,
+        declarations,
         context,
         Law::Transitivity { first: le, second: lt, goal: lt, witness: bl.bin_le_lt_trans }
     );
-    result.ieee_eq_nonzero_finite_to_id = nonzero_identity(state, terms, memo, work, decls, context);
+    result.ieee_eq_nonzero_finite_to_id = nonzero_identity(state, terms, memo, work, declarations, context);
     result
 }
 
@@ -182,22 +206,22 @@ machine relation(
 }
 
 machine premise_type(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     rel: u32,
     first_value: u32,
     second_value: u32
 ) -> u32 {
-    let position: u32 = |ico|::term_apply2(state, terms, rel, first_value, second_value);
-    |ico|::term_id(state, terms, context.two, position, context.yes)
+    let position: u32 = |integer_core_and_order|::term_apply2(state, terms, rel, first_value, second_value);
+    |integer_core_and_order|::term_id(state, terms, context.two, position, context.yes)
 }
 
 machine proposition(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     context: Context,
     law: Law,
     lifted: bool8,
@@ -208,55 +232,55 @@ machine proposition(
     let outcome: u32 = match law {
         Law::Symmetry { eq,.. } -> {
             let rel: u32 = relation(eq, lifted);
-            let xy: u32 = |ico|::term_apply2(state, terms, rel, first_value, second_value);
-            let yx: u32 = |ico|::term_apply2(state, terms, rel, second_value, first_value);
-            |ico|::term_id(state, terms, context.two, xy, yx)
+            let xy: u32 = |integer_core_and_order|::term_apply2(state, terms, rel, first_value, second_value);
+            let yx: u32 = |integer_core_and_order|::term_apply2(state, terms, rel, second_value, first_value);
+            |integer_core_and_order|::term_id(state, terms, context.two, xy, yx)
         },
         Law::Weakening { premise, goal,.. } -> {
             let handle: u32 = premise_type(state, terms, context, relation(premise, lifted), first_value, second_value);
             let position: u32 = premise_type(state, terms, context, relation(goal, lifted), first_value, second_value);
-            |ico|::term_arrow(state, terms, memo, work, handle, position)
+            |integer_core_and_order|::term_arrow(state, terms, memo, work, handle, position)
         },
         Law::Transitivity { first, second, goal,.. } -> {
             let header: u32 = premise_type(state, terms, context, relation(first, lifted), first_value, second_value);
             let key: u32 = premise_type(state, terms, context, relation(second, lifted), second_value, third_value);
             let pointer: u32 = premise_type(state, terms, context, relation(goal, lifted), first_value, third_value);
-            |ico|::term_arrow2(state, terms, memo, work, header, key, pointer)
+            |integer_core_and_order|::term_arrow2(state, terms, memo, work, header, key, pointer)
         }
     };
     outcome
 }
 
 machine tail_type(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     context: Context,
     law: Law,
     lifted: bool8,
-    ty: u32,
+    term_type: u32,
     first_value: u32
 ) -> u32 {
     let outcome: u32 = match ternary(law) {
         false -> {
             let goal: u32 = proposition(state, terms, memo, work, context, law, lifted, first_value, context.v0, context.v0);
-            |ico|::term_pi(state, terms, ty, goal)
+            |integer_core_and_order|::term_pi(state, terms, term_type, goal)
         },
         true -> {
             let goal: u32 = proposition(state, terms, memo, work, context, law, lifted, first_value, context.v1, context.v0);
-            |ico|::term_pi2(state, terms, ty, ty, goal)
+            |integer_core_and_order|::term_pi2(state, terms, term_type, term_type, goal)
         }
     };
     outcome
 }
 
 machine prove(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
     context: Context,
     law: Law
 ) -> u32 {
@@ -265,8 +289,8 @@ machine prove(
         false -> context.v1
     };
     let tail: u32 = tail_type(state, terms, memo, work, context, law, false, context.key, first_value);
-    let ty: u32 = |ico|::term_pi(state, terms, context.key, tail);
-    let motive: u32 = |ico|::term_lambda(state, terms, context.key, tail);
+    let term_type: u32 = |integer_core_and_order|::term_pi(state, terms, context.key, tail);
+    let motive: u32 = |integer_core_and_order|::term_lambda(state, terms, context.key, tail);
     let nan: u32 = left_branch(state, terms, memo, work, context, law, NAN);
     let ninf: u32 = left_branch(state, terms, memo, work, context, law, NEG_INF);
     let pinf: u32 = left_branch(state, terms, memo, work, context, law, POS_INF);
@@ -277,45 +301,45 @@ machine prove(
         Law::Weakening { .. } -> 3,
         Law::Transitivity { .. } -> 5
     };
-    let lemma: u32 = |ico|::define(state, terms, decls, ty, body, arity, |shape|::Conclusion::TwoIdentity);
+    let lemma: u32 = |integer_core_and_order|::define(state, terms, declarations, term_type, body, arity, |shape|::Conclusion::TwoIdentity);
     let value_tail: u32 = tail_type(state, terms, memo, work, context, law, true, context.meaning, first_value);
-    let value_ty: u32 = |ico|::term_pi(state, terms, context.meaning, value_tail);
-    let ox: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_to_ord, first_value);
-    let last: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_to_ord, context.v0);
+    let value_ty: u32 = |integer_core_and_order|::term_pi(state, terms, context.meaning, value_tail);
+    let ox: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_to_ord, first_value);
+    let last: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_to_ord, context.v0);
     let proof: u32 = match ternary(law) {
         false -> {
-            let lift: u32 = |ico|::term_apply2(state, terms, lemma, ox, last);
-            |ico|::term_lambda2(state, terms, context.meaning, context.meaning, lift)
+            let lift: u32 = |integer_core_and_order|::term_apply2(state, terms, lemma, ox, last);
+            |integer_core_and_order|::term_lambda2(state, terms, context.meaning, context.meaning, lift)
         },
         true -> {
-            let middle: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_to_ord, context.v1);
-            let lift: u32 = |ico|::term_apply3(state, terms, lemma, ox, middle, last);
-            |ico|::term_lambda3(state, terms, context.meaning, context.meaning, context.meaning, lift)
+            let middle: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_to_ord, context.v1);
+            let lift: u32 = |integer_core_and_order|::term_apply3(state, terms, lemma, ox, middle, last);
+            |integer_core_and_order|::term_lambda3(state, terms, context.meaning, context.meaning, context.meaning, lift)
         }
     };
-    |ico|::define(state, terms, decls, value_ty, proof, arity, |shape|::Conclusion::TwoIdentity)
+    |integer_core_and_order|::define(state, terms, declarations, value_ty, proof, arity, |shape|::Conclusion::TwoIdentity)
 }
 
 // Branch tags are in numeric order. The inductive constructors are in the
 // declaration order NaN, negative infinity, positive infinity, finite.
 machine key_value(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     tag: u8,
     payload: u32
 ) -> u32 {
     transition {
-        tag == NAN -> |ico|::term_constant_zero(state, terms, context.ops.ord_val +| 1),
-        tag == NEG_INF -> |ico|::term_constant_zero(state, terms, context.ops.ord_val +| 2),
-        tag == POS_INF -> |ico|::term_constant_zero(state, terms, context.ops.ord_val +| 3),
-        _ -> |ico|::term_apply1(state, terms, context.ops.ord_val +| 4, payload)
+        tag == NAN -> |integer_core_and_order|::term_constant_zero(state, terms, context.ops.ord_val +| 1),
+        tag == NEG_INF -> |integer_core_and_order|::term_constant_zero(state, terms, context.ops.ord_val +| 2),
+        tag == POS_INF -> |integer_core_and_order|::term_constant_zero(state, terms, context.ops.ord_val +| 3),
+        _ -> |integer_core_and_order|::term_apply1(state, terms, context.ops.ord_val +| 4, payload)
     }
 }
 
 machine split_key(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     motive: u32,
     nan: u32,
@@ -323,17 +347,17 @@ machine split_key(
     pinf: u32,
     payload: u32
 ) -> u32 {
-    let finite: u32 = |ico|::term_lambda(state, terms, context.signed, payload);
+    let finite: u32 = |integer_core_and_order|::term_lambda(state, terms, context.signed, payload);
     let args: [u32; 6] = [motive, nan, ninf, pinf, finite, context.v0];
-    let cases: u32 = |ico|::term_apply_many(state, terms, context.rec, @args[..]);
-    |ico|::term_lambda(state, terms, context.key, cases)
+    let cases: u32 = |integer_core_and_order|::term_apply_many(state, terms, context.rec, @args[..]);
+    |integer_core_and_order|::term_lambda(state, terms, context.key, cases)
 }
 
 machine left_branch(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     context: Context,
     law: Law,
     first_byte: u8
@@ -342,14 +366,14 @@ machine left_branch(
         true ->
             match law {
                 Law::Weakening { .. } -> {
-                    let bot: u32 = |ico|::term_apply2(state, terms, context.absurd, context.impossible, context.v0);
-                    |ico|::term_lambda2(state, terms, context.key, context.impossible, bot)
+                    let bot: u32 = |integer_core_and_order|::term_apply2(state, terms, context.absurd, context.impossible, context.v0);
+                    |integer_core_and_order|::term_lambda2(state, terms, context.key, context.impossible, bot)
                 },
                 Law::Transitivity { second,.. } -> {
                     let position: u32 = premise_type(state, terms, context, second.key, context.v2, context.v1);
-                    let bot: u32 = |ico|::term_apply2(state, terms, context.absurd, context.impossible, context.v1);
-                    let elim: u32 = |ico|::term_lambda2(state, terms, context.impossible, position, bot);
-                    |ico|::term_lambda2(state, terms, context.key, context.key, elim)
+                    let bot: u32 = |integer_core_and_order|::term_apply2(state, terms, context.absurd, context.impossible, context.v1);
+                    let elim: u32 = |integer_core_and_order|::term_lambda2(state, terms, context.impossible, position, bot);
+                    |integer_core_and_order|::term_lambda2(state, terms, context.key, context.key, elim)
                 },
                 Law::Symmetry { .. } -> split_right(state, terms, memo, work, context, law, first_byte)
             },
@@ -359,10 +383,10 @@ machine left_branch(
 }
 
 machine split_right(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     context: Context,
     law: Law,
     first_byte: u8
@@ -375,11 +399,11 @@ machine split_right(
     let goal: u32 = match ternary(law) {
         true -> {
             let position: u32 = proposition(state, terms, memo, work, context, law, false, first_value, context.v1, context.v0);
-            |ico|::term_pi(state, terms, context.key, position)
+            |integer_core_and_order|::term_pi(state, terms, context.key, position)
         },
         false -> proposition(state, terms, memo, work, context, law, false, first_value, context.v0, context.v0)
     };
-    let motive: u32 = |ico|::term_lambda(state, terms, context.key, goal);
+    let motive: u32 = |integer_core_and_order|::term_lambda(state, terms, context.key, goal);
     let nan: u32 = right_branch(state, terms, memo, work, context, law, first_byte, NAN);
     let ninf: u32 = right_branch(state, terms, memo, work, context, law, first_byte, NEG_INF);
     let pinf: u32 = right_branch(state, terms, memo, work, context, law, first_byte, POS_INF);
@@ -388,10 +412,10 @@ machine split_right(
 }
 
 machine right_branch(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
     context: Context,
     law: Law,
     first_byte: u8,
@@ -400,35 +424,35 @@ machine right_branch(
     let outcome: u32 = match law {
         Law::Symmetry { eq, witness } ->
             match first_byte == FINITE && byte == FINITE {
-                true -> |ico|::term_apply2(state, terms, witness, context.v2, context.v0),
+                true -> |integer_core_and_order|::term_apply2(state, terms, witness, context.v2, context.v0),
                 false -> {
                     let value: u32 = match holds(eq, first_byte, byte) {
                         true -> context.yes,
                         false -> context.no
                     };
-                    |ico|::term_refl(state, terms, context.two, value)
+                    |integer_core_and_order|::term_refl(state, terms, context.two, value)
                 }
             },
         Law::Weakening { premise, goal, witness } ->
             match {
                 first_byte == FINITE && byte == FINITE -> {
                     let position: u32 = premise_type(state, terms, context, premise.binary, context.v2, context.v0);
-                    let proof: u32 = |ico|::term_apply3(state, terms, witness, context.v3, context.v1, context.v0);
-                    |ico|::term_lambda(state, terms, position, proof)
+                    let proof: u32 = |integer_core_and_order|::term_apply3(state, terms, witness, context.v3, context.v1, context.v0);
+                    |integer_core_and_order|::term_lambda(state, terms, position, proof)
                 },
                 holds(premise, first_byte, byte) -> {
-                    let pointer: u32 = |ico|::term_id(state, terms, context.two, context.yes, context.yes);
-                    let proof: u32 = |ico|::term_refl(state, terms, context.two, context.yes);
-                    |ico|::term_lambda(state, terms, pointer, proof)
+                    let pointer: u32 = |integer_core_and_order|::term_id(state, terms, context.two, context.yes, context.yes);
+                    let proof: u32 = |integer_core_and_order|::term_refl(state, terms, context.two, context.yes);
+                    |integer_core_and_order|::term_lambda(state, terms, pointer, proof)
                 },
                 _ -> {
                     let value: u32 = match holds(goal, first_byte, byte) {
                         true -> context.yes,
                         false -> context.no
                     };
-                    let place: u32 = |ico|::term_id(state, terms, context.two, value, context.yes);
-                    let proof: u32 = |ico|::term_apply2(state, terms, context.absurd, place, context.v0);
-                    |ico|::term_lambda(state, terms, context.impossible, proof)
+                    let place: u32 = |integer_core_and_order|::term_id(state, terms, context.two, value, context.yes);
+                    let proof: u32 = |integer_core_and_order|::term_apply2(state, terms, context.absurd, place, context.v0);
+                    |integer_core_and_order|::term_lambda(state, terms, context.impossible, proof)
                 }
             },
         Law::Transitivity { first, second, goal, witness } ->
@@ -438,13 +462,13 @@ machine right_branch(
                     let second_value: u32 = key_value(state, terms, context, byte, context.v2);
                     let prefix: u32 = premise_type(state, terms, context, second.key, second_value, context.v1);
                     let payload: u32 = match byte == FINITE {
-                        true -> |ico|::term_variable(state, terms, 5),
+                        true -> |integer_core_and_order|::term_variable(state, terms, 5),
                         false -> context.v4
                     };
                     let first_value: u32 = key_value(state, terms, context, first_byte, payload);
                     let quotient: u32 = premise_type(state, terms, context, goal.key, first_value, context.v2);
-                    let bot: u32 = |ico|::term_apply2(state, terms, context.absurd, quotient, context.v1);
-                    |ico|::term_lambda3(state, terms, context.key, context.impossible, prefix, bot)
+                    let bot: u32 = |integer_core_and_order|::term_apply2(state, terms, context.absurd, quotient, context.v1);
+                    |integer_core_and_order|::term_lambda3(state, terms, context.key, context.impossible, prefix, bot)
                 },
                 _ -> {
                     let payload: u32 = match byte == FINITE {
@@ -454,7 +478,7 @@ machine right_branch(
                     let left_value: u32 = key_value(state, terms, context, first_byte, payload);
                     let right_value: u32 = key_value(state, terms, context, byte, context.v2);
                     let predicate: u32 = proposition(state, terms, memo, work, context, law, false, left_value, right_value, context.v0);
-                    let motive: u32 = |ico|::term_lambda(state, terms, context.key, predicate);
+                    let motive: u32 = |integer_core_and_order|::term_lambda(state, terms, context.key, predicate);
                     let nan: u32 = chain(state, terms, context, first, second, goal, witness, first_byte, byte, NAN);
                     let ninf: u32 = chain(state, terms, context, first, second, goal, witness, first_byte, byte, NEG_INF);
                     let pinf: u32 = chain(state, terms, context, first, second, goal, witness, first_byte, byte, POS_INF);
@@ -467,8 +491,8 @@ machine right_branch(
 }
 
 machine reduced(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     range_value: Relation,
     first_byte: u8,
@@ -478,15 +502,15 @@ machine reduced(
 ) -> u32 {
     let outcome: u32 = match {
         first_byte == FINITE && byte == FINITE -> premise_type(state, terms, context, range_value.binary, first_value, second_value),
-        holds(range_value, first_byte, byte) -> |ico|::term_id(state, terms, context.two, context.yes, context.yes),
+        holds(range_value, first_byte, byte) -> |integer_core_and_order|::term_id(state, terms, context.two, context.yes, context.yes),
         _ -> context.impossible
     };
     outcome
 }
 
 machine chain(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     first: Relation,
     second: Relation,
@@ -505,124 +529,124 @@ machine chain(
         true -> 2,
         false -> 1
     };
-    let first_value: u32 = |ico|::term_variable(state, terms, z_width +| y_width);
-    let second_value: u32 = |ico|::term_variable(state, terms, z_width);
+    let first_value: u32 = |integer_core_and_order|::term_variable(state, terms, z_width +| y_width);
+    let second_value: u32 = |integer_core_and_order|::term_variable(state, terms, z_width);
     let position: u32 = reduced(state, terms, context, first, first_byte, first_value, byte, second_value);
-    let y1: u32 = |ico|::term_variable(state, terms, z_width +| 1);
+    let y1: u32 = |integer_core_and_order|::term_variable(state, terms, z_width +| 1);
     let quotient: u32 = reduced(state, terms, context, second, byte, y1, depth, context.v1);
     let proof: u32 = match {
         (byte != FINITE || depth != FINITE) && !holds(second, byte, depth) -> {
-            let x2: u32 = |ico|::term_variable(state, terms, z_width +| y_width +| 2);
+            let x2: u32 = |integer_core_and_order|::term_variable(state, terms, z_width +| y_width +| 2);
             let target: u32 = reduced(state, terms, context, goal, first_byte, x2, depth, context.v2);
-            |ico|::term_apply2(state, terms, context.absurd, target, context.v0)
+            |integer_core_and_order|::term_apply2(state, terms, context.absurd, target, context.v0)
         },
         first_byte == FINITE && byte == FINITE && depth == FINITE -> {
-            let x2: u32 = |ico|::term_variable(state, terms, 6);
+            let x2: u32 = |integer_core_and_order|::term_variable(state, terms, 6);
             let args: [u32; 5] = [x2, context.v4, context.v2, context.v1, context.v0];
-            let lemma: u32 = |ico|::term_constant_zero(state, terms, witness);
-            |ico|::term_apply_many(state, terms, lemma, @args[..])
+            let lemma: u32 = |integer_core_and_order|::term_constant_zero(state, terms, witness);
+            |integer_core_and_order|::term_apply_many(state, terms, lemma, @args[..])
         },
-        _ -> |ico|::term_refl(state, terms, context.two, context.yes)
+        _ -> |integer_core_and_order|::term_refl(state, terms, context.two, context.yes)
     };
-    |ico|::term_lambda2(state, terms, position, quotient, proof)
+    |integer_core_and_order|::term_lambda2(state, terms, position, quotient, proof)
 }
 
 machine equality_symmetry(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
     context: Context,
     symmetry: u32
 ) -> u32 {
     let handle: u32 = premise_type(state, terms, context, context.ops.ieee_eq, context.v1, context.v0);
     let position: u32 = premise_type(state, terms, context, context.ops.ieee_eq, context.v0, context.v1);
-    let implication: u32 = |ico|::term_arrow(state, terms, memo, work, handle, position);
-    let ty: u32 = |ico|::term_pi2(state, terms, context.meaning, context.meaning, implication);
-    let xy: u32 = |ico|::term_apply2(state, terms, context.ops.ieee_eq, context.v2, context.v1);
-    let yx: u32 = |ico|::term_apply2(state, terms, context.ops.ieee_eq, context.v1, context.v2);
-    let eq: u32 = |ico|::term_apply2(state, terms, symmetry, context.v2, context.v1);
-    let reverse: u32 = |ico|::proof_sym(state, terms, memo, work, context.two, xy, yx, eq);
-    let proof: u32 = |ico|::proof_trans(state, terms, memo, work, context.two, yx, xy, context.yes, reverse, context.v0);
-    let body: u32 = |ico|::term_lambda3(state, terms, context.meaning, context.meaning, handle, proof);
-    |ico|::define(state, terms, decls, ty, body, 3, |shape|::Conclusion::TwoIdentity)
+    let implication: u32 = |integer_core_and_order|::term_arrow(state, terms, memo, work, handle, position);
+    let term_type: u32 = |integer_core_and_order|::term_pi2(state, terms, context.meaning, context.meaning, implication);
+    let xy: u32 = |integer_core_and_order|::term_apply2(state, terms, context.ops.ieee_eq, context.v2, context.v1);
+    let yx: u32 = |integer_core_and_order|::term_apply2(state, terms, context.ops.ieee_eq, context.v1, context.v2);
+    let eq: u32 = |integer_core_and_order|::term_apply2(state, terms, symmetry, context.v2, context.v1);
+    let reverse: u32 = |integer_core_and_order|::proof_sym(state, terms, memo, work, context.two, xy, yx, eq);
+    let proof: u32 = |integer_core_and_order|::proof_trans(state, terms, memo, work, context.two, yx, xy, context.yes, reverse, context.v0);
+    let body: u32 = |integer_core_and_order|::term_lambda3(state, terms, context.meaning, context.meaning, handle, proof);
+    |integer_core_and_order|::define(state, terms, declarations, term_type, body, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // Equality of keys implies equality of meanings at a nonzero finite value.
 // The nonzero hypothesis rules out the separate negative-zero constructor.
 machine nonzero_identity(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    memo: @mutable [|rm|::RemapSlot],
-    work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|tw|::Declaration],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
+    memo: @mutable [|remapping_cache|::RemapSlot],
+    work: @mutable [|term_reduction|::RemapFrame],
+    declarations: @mutable [|term_reduction|::Declaration],
     context: Context
 ) -> u32 {
-    let zero: u32 = |ico|::term_constant_zero(state, terms, context.bin.bin_zero);
-    let q_zero: u32 = |ico|::term_id(state, terms, context.signed, context.v0, zero);
-    let empty: u32 = |ico|::term_empty(state, terms);
-    let nz: u32 = |ico|::term_arrow(state, terms, memo, work, q_zero, empty);
-    let fq: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_finite, context.v0);
+    let zero: u32 = |integer_core_and_order|::term_constant_zero(state, terms, context.bin.bin_zero);
+    let q_zero: u32 = |integer_core_and_order|::term_id(state, terms, context.signed, context.v0, zero);
+    let empty: u32 = |integer_core_and_order|::term_empty(state, terms);
+    let nz: u32 = |integer_core_and_order|::term_arrow(state, terms, memo, work, q_zero, empty);
+    let fq: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_finite, context.v0);
     let eq: u32 = premise_type(state, terms, context, context.ops.ieee_eq, context.v1, fq);
-    let goal: u32 = |ico|::term_id(state, terms, context.meaning, context.v1, fq);
-    let theorem: u32 = |ico|::term_arrow2(state, terms, memo, work, nz, eq, goal);
-    let tail: u32 = |ico|::term_pi(state, terms, context.signed, theorem);
-    let ty: u32 = |ico|::term_pi(state, terms, context.meaning, tail);
-    let motive: u32 = |ico|::term_lambda(state, terms, context.meaning, tail);
-    let target: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_finite, context.v2);
+    let goal: u32 = |integer_core_and_order|::term_id(state, terms, context.meaning, context.v1, fq);
+    let theorem: u32 = |integer_core_and_order|::term_arrow2(state, terms, memo, work, nz, eq, goal);
+    let tail: u32 = |integer_core_and_order|::term_pi(state, terms, context.signed, theorem);
+    let term_type: u32 = |integer_core_and_order|::term_pi(state, terms, context.meaning, tail);
+    let motive: u32 = |integer_core_and_order|::term_lambda(state, terms, context.meaning, tail);
+    let target: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_finite, context.v2);
     let nan: u32 = impossible_identity(state, terms, context, nz, context.ops.ieee_nan, target);
     let ninf: u32 = impossible_identity(state, terms, context, nz, context.ops.ieee_neg_inf, target);
     let pinf: u32 = impossible_identity(state, terms, context, nz, context.ops.ieee_pos_inf, target);
 
     let zero_eq: u32 = premise_type(state, terms, context, context.bin.bin_eq, zero, context.v1);
-    let zq: u32 = |ico|::term_apply3(state, terms, context.bl.bin_eq_true_to_id, zero, context.v2, context.v0);
-    let qz: u32 = |ico|::proof_sym(state, terms, memo, work, context.signed, zero, context.v2, zq);
-    let bot: u32 = |ico|::term_apply(state, terms, context.v1, qz);
-    let nzero: u32 = |ico|::term_constant_zero(state, terms, context.ops.ieee_neg_zero);
-    let nzero_goal: u32 = |ico|::term_id(state, terms, context.meaning, nzero, target);
-    let contradiction: u32 = |ico|::term_empty_elim(state, terms, nzero_goal, bot);
-    let negative: u32 = |ico|::term_lambda3(state, terms, context.signed, nz, zero_eq, contradiction);
+    let zq: u32 = |integer_core_and_order|::term_apply3(state, terms, context.bl.bin_eq_true_to_id, zero, context.v2, context.v0);
+    let qz: u32 = |integer_core_and_order|::proof_sym(state, terms, memo, work, context.signed, zero, context.v2, zq);
+    let bot: u32 = |integer_core_and_order|::term_apply(state, terms, context.v1, qz);
+    let ieee_negative_zero: u32 = |integer_core_and_order|::term_constant_zero(state, terms, context.ops.ieee_neg_zero);
+    let nzero_goal: u32 = |integer_core_and_order|::term_id(state, terms, context.meaning, ieee_negative_zero, target);
+    let contradiction: u32 = |integer_core_and_order|::term_empty_elim(state, terms, nzero_goal, bot);
+    let negative: u32 = |integer_core_and_order|::term_lambda3(state, terms, context.signed, nz, zero_eq, contradiction);
 
     let finite: u32 = finite_identity(state, terms, context, nz);
-    let record: u32 = |ico|::term_constant_level(state, terms, context.ops.ieee_meaning_rec, |ico|::TYPE_ZERO);
+    let record: u32 = |integer_core_and_order|::term_constant_level(state, terms, context.ops.ieee_meaning_rec, |integer_core_and_order|::TYPE_ZERO);
     let args: [u32; 7] = [motive, nan, ninf, pinf, negative, finite, context.v0];
-    let cases: u32 = |ico|::term_apply_many(state, terms, record, @args[..]);
-    let proof: u32 = |ico|::term_lambda(state, terms, context.meaning, cases);
-    |ico|::define(state, terms, decls, ty, proof, 4, |shape|::Conclusion::Identity { declaration: context.ops.ieee_meaning })
+    let cases: u32 = |integer_core_and_order|::term_apply_many(state, terms, record, @args[..]);
+    let proof: u32 = |integer_core_and_order|::term_lambda(state, terms, context.meaning, cases);
+    |integer_core_and_order|::define(state, terms, declarations, term_type, proof, 4, |shape|::Conclusion::Identity { declaration: context.ops.ieee_meaning })
 }
 
 machine impossible_identity(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     nz: u32,
     ctor: u32,
     target: u32
 ) -> u32 {
-    let first_value: u32 = |ico|::term_constant_zero(state, terms, ctor);
-    let goal: u32 = |ico|::term_id(state, terms, context.meaning, first_value, target);
-    let bot: u32 = |ico|::term_apply2(state, terms, context.absurd, goal, context.v0);
-    |ico|::term_lambda3(state, terms, context.signed, nz, context.impossible, bot)
+    let first_value: u32 = |integer_core_and_order|::term_constant_zero(state, terms, ctor);
+    let goal: u32 = |integer_core_and_order|::term_id(state, terms, context.meaning, first_value, target);
+    let bot: u32 = |integer_core_and_order|::term_apply2(state, terms, context.absurd, goal, context.v0);
+    |integer_core_and_order|::term_lambda3(state, terms, context.signed, nz, context.impossible, bot)
 }
 
 machine finite_identity(
-    state: @mutable |ico|::IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
+    state: @mutable |integer_core_and_order|::IntegerProofState,
+    terms: @mutable [|term_reduction|::TermNode],
     context: Context,
     nz: u32
 ) -> u32 {
     let handle: u32 = premise_type(state, terms, context, context.bin.bin_eq, context.v2, context.v1);
-    let eq: u32 = |ico|::term_apply3(state, terms, context.bl.bin_eq_true_to_id, context.v3, context.v2, context.v0);
-    let aw: u32 = |ico|::term_id(state, terms, context.signed, context.v4, context.v0);
-    let left: u32 = |ico|::term_variable(state, terms, 5);
-    let fa: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_finite, left);
-    let fw: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_finite, context.v1);
-    let position: u32 = |ico|::term_id(state, terms, context.meaning, fa, fw);
-    let motive: u32 = |ico|::term_lambda2(state, terms, context.signed, aw, position);
-    let start: u32 = |ico|::term_apply1(state, terms, context.ops.ieee_finite, context.v3);
-    let base: u32 = |ico|::term_refl(state, terms, context.meaning, start);
-    let proof: u32 = |ico|::term_id_elim(state, terms, motive, base, context.v2, eq);
-    let cases: u32 = |ico|::term_lambda3(state, terms, context.signed, nz, handle, proof);
-    |ico|::term_lambda(state, terms, context.signed, cases)
+    let eq: u32 = |integer_core_and_order|::term_apply3(state, terms, context.bl.bin_eq_true_to_id, context.v3, context.v2, context.v0);
+    let aw: u32 = |integer_core_and_order|::term_id(state, terms, context.signed, context.v4, context.v0);
+    let left: u32 = |integer_core_and_order|::term_variable(state, terms, 5);
+    let fa: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_finite, left);
+    let fw: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_finite, context.v1);
+    let position: u32 = |integer_core_and_order|::term_id(state, terms, context.meaning, fa, fw);
+    let motive: u32 = |integer_core_and_order|::term_lambda2(state, terms, context.signed, aw, position);
+    let start: u32 = |integer_core_and_order|::term_apply1(state, terms, context.ops.ieee_finite, context.v3);
+    let base: u32 = |integer_core_and_order|::term_refl(state, terms, context.meaning, start);
+    let proof: u32 = |integer_core_and_order|::term_id_elim(state, terms, motive, base, context.v2, eq);
+    let cases: u32 = |integer_core_and_order|::term_lambda3(state, terms, context.signed, nz, handle, proof);
+    |integer_core_and_order|::term_lambda(state, terms, context.signed, cases)
 }

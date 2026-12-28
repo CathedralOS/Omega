@@ -409,35 +409,35 @@ impl NormalLevel {
     }
 
     #[inline]
-    fn record_param(&mut self, param: u32, offset: u64) {
+    fn record_param(&mut self, parameter: u32, offset: u64) {
         self.constant = self.constant.max(offset);
         self.max_param_offset = self.max_param_offset.max(offset);
         if self.spill.is_empty() {
             if self.inline_len == 0 {
-                self.inline[0] = (param, offset);
+                self.inline[0] = (parameter, offset);
                 self.inline_len = 1;
                 return;
             }
             let last_index = self.inline_len - 1;
-            let (last_param, last_offset) = self.inline[last_index];
-            if param >= last_param {
-                if param == last_param {
+            let (last_parameter, last_offset) = self.inline[last_index];
+            if parameter >= last_parameter {
+                if parameter == last_parameter {
                     if offset > last_offset {
                         self.inline[last_index].1 = offset;
                     }
                 } else if self.inline_len < INLINE_LEVEL_PARAMS {
-                    self.inline[self.inline_len] = (param, offset);
+                    self.inline[self.inline_len] = (parameter, offset);
                     self.inline_len += 1;
                 } else {
                     self.spill.reserve(INLINE_LEVEL_PARAMS + 1);
                     self.spill.extend_from_slice(&self.inline);
-                    self.spill.push((param, offset));
+                    self.spill.push((parameter, offset));
                 }
                 return;
             }
-            let (first_param, first_offset) = self.inline[0];
-            let lookup = if param <= first_param {
-                if param == first_param {
+            let (first_parameter, first_offset) = self.inline[0];
+            let lookup = if parameter <= first_parameter {
+                if parameter == first_parameter {
                     if offset > first_offset {
                         self.inline[0].1 = offset;
                     }
@@ -448,7 +448,7 @@ impl NormalLevel {
                 Err(1)
             } else {
                 match self.inline[1..last_index]
-                    .binary_search_by_key(&param, |&(entry_param, _)| entry_param)
+                    .binary_search_by_key(&parameter, |&(entry_param, _)| entry_param)
                 {
                     Ok(index) => Ok(1 + index),
                     Err(index) => Err(1 + index),
@@ -463,21 +463,21 @@ impl NormalLevel {
                 Err(index) => {
                     if self.inline_len < INLINE_LEVEL_PARAMS {
                         self.inline.copy_within(index..self.inline_len, index + 1);
-                        self.inline[index] = (param, offset);
+                        self.inline[index] = (parameter, offset);
                         self.inline_len += 1;
                     } else {
                         self.spill.reserve(INLINE_LEVEL_PARAMS + 1);
                         self.spill.extend_from_slice(&self.inline[..index]);
-                        self.spill.push((param, offset));
+                        self.spill.push((parameter, offset));
                         self.spill.extend_from_slice(&self.inline[index..]);
                     }
                 }
             }
         } else {
-            if let Some((last_param, last_offset)) = self.spill.last_mut() {
-                match (*last_param).cmp(&param) {
+            if let Some((last_parameter, last_offset)) = self.spill.last_mut() {
+                match (*last_parameter).cmp(&parameter) {
                     std::cmp::Ordering::Less => {
-                        self.spill.push((param, offset));
+                        self.spill.push((parameter, offset));
                         return;
                     }
                     std::cmp::Ordering::Equal => {
@@ -490,8 +490,8 @@ impl NormalLevel {
                 }
             }
             let last_index = self.spill.len() - 1;
-            let lookup = if param <= self.spill[0].0 {
-                if param == self.spill[0].0 {
+            let lookup = if parameter <= self.spill[0].0 {
+                if parameter == self.spill[0].0 {
                     Ok(0)
                 } else {
                     Err(0)
@@ -500,7 +500,7 @@ impl NormalLevel {
                 Err(1)
             } else {
                 match self.spill[1..last_index]
-                    .binary_search_by_key(&param, |&(entry_param, _)| entry_param)
+                    .binary_search_by_key(&parameter, |&(entry_param, _)| entry_param)
                 {
                     Ok(index) => Ok(1 + index),
                     Err(index) => Err(1 + index),
@@ -512,7 +512,7 @@ impl NormalLevel {
                         self.spill[index].1 = offset;
                     }
                 }
-                Err(index) => self.spill.insert(index, (param, offset)),
+                Err(index) => self.spill.insert(index, (parameter, offset)),
             }
         }
     }
@@ -640,23 +640,23 @@ mod tests {
     #[test]
     fn normal_level_handles_inline_and_spill_parameter_sets() {
         // 6 distinct parameters spill beyond INLINE_LEVEL_PARAMS (4) in both orders.
-        let mut lhs = Level::Parameter(5);
-        for param in [3, 1, 4, 0, 2] {
-            lhs = lhs.maximum(Level::Parameter(param));
+        let mut left_term = Level::Parameter(5);
+        for parameter in [3, 1, 4, 0, 2] {
+            left_term = left_term.maximum(Level::Parameter(parameter));
         }
-        let mut rhs = Level::Parameter(0);
-        for param in 1..=5 {
-            rhs = rhs.maximum(Level::Parameter(param));
+        let mut right_term = Level::Parameter(0);
+        for parameter in 1..=5 {
+            right_term = right_term.maximum(Level::Parameter(parameter));
         }
-        assert!(levels_equal(&lhs, &rhs));
-        assert!(level_leq(&lhs, &rhs));
-        assert!(level_leq(&rhs, &lhs));
-        assert_eq!(lhs.parameter_arity(), 6);
+        assert!(levels_equal(&left_term, &right_term));
+        assert!(level_leq(&left_term, &right_term));
+        assert!(level_leq(&right_term, &left_term));
+        assert_eq!(left_term.parameter_arity(), 6);
 
-        let boosted = rhs
+        let boosted = right_term
             .clone()
             .maximum(Level::Parameter(3).successor().unwrap());
-        assert!(level_leq(&lhs, &boosted));
-        assert!(!level_leq(&boosted, &lhs));
+        assert!(level_leq(&left_term, &boosted));
+        assert!(!level_leq(&boosted, &left_term));
     }
 }

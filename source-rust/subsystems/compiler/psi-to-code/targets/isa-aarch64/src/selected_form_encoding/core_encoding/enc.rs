@@ -34,32 +34,37 @@ pub(in crate::selected_form_encoding) const fn rr(opcode: u32, rd: u8, rn: u8) -
     opcode | ((rn as u32) << 5) | rd as u32
 }
 
-pub(in crate::selected_form_encoding) const fn rri12(opcode: u32, rd: u8, rn: u8, imm: u16) -> u32 {
-    opcode | ((imm as u32) << 10) | ((rn as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn rri12(
+    opcode: u32,
+    rd: u8,
+    rn: u8,
+    immediate: u16,
+) -> u32 {
+    opcode | ((immediate as u32) << 10) | ((rn as u32) << 5) | rd as u32
 }
 
 pub(in crate::selected_form_encoding) const fn mov(rd: u8, rm: u8) -> u32 {
     0xaa00_03e0 | ((rm as u32) << 16) | rd as u32
 }
 
-pub(in crate::selected_form_encoding) const fn movz(rd: u8, imm: u16, shift: u8) -> u32 {
-    0xd280_0000 | ((shift as u32) << 21) | ((imm as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn movz(rd: u8, immediate: u16, shift: u8) -> u32 {
+    0xd280_0000 | ((shift as u32) << 21) | ((immediate as u32) << 5) | rd as u32
 }
 
-pub(in crate::selected_form_encoding) const fn movn(rd: u8, imm: u16, shift: u8) -> u32 {
-    0x9280_0000 | ((shift as u32) << 21) | ((imm as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn movn(rd: u8, immediate: u16, shift: u8) -> u32 {
+    0x9280_0000 | ((shift as u32) << 21) | ((immediate as u32) << 5) | rd as u32
 }
 
-pub(in crate::selected_form_encoding) const fn movk(rd: u8, imm: u16, shift: u8) -> u32 {
-    0xf280_0000 | ((shift as u32) << 21) | ((imm as u32) << 5) | rd as u32
+pub(in crate::selected_form_encoding) const fn movk(rd: u8, immediate: u16, shift: u8) -> u32 {
+    0xf280_0000 | ((shift as u32) << 21) | ((immediate as u32) << 5) | rd as u32
 }
 
 pub(in crate::selected_form_encoding) const fn cmp_reg(rn: u8, rm: u8) -> u32 {
     0xeb00_001f | ((rm as u32) << 16) | ((rn as u32) << 5)
 }
 
-pub(in crate::selected_form_encoding) const fn cmp_imm(wide: bool, rn: u8, imm: u16) -> u32 {
-    (if wide { 0xf100_001f } else { 0x7100_001f }) | ((imm as u32) << 10) | ((rn as u32) << 5)
+pub(in crate::selected_form_encoding) const fn cmp_imm(wide: bool, rn: u8, immediate: u16) -> u32 {
+    (if wide { 0xf100_001f } else { 0x7100_001f }) | ((immediate as u32) << 10) | ((rn as u32) << 5)
 }
 
 pub(in crate::selected_form_encoding) const fn msub(rd: u8, rn: u8, rm: u8, ra: u8) -> u32 {
@@ -165,27 +170,27 @@ impl<const N: usize> WordBuf<N> {
 }
 
 pub(in crate::selected_form_encoding) fn words_to_bytes_16(words: [u32; 4]) -> [u8; 16] {
-    let mut out = [0u8; 16];
+    let mut output_bytes = [0u8; 16];
     for (index, word) in words.into_iter().enumerate() {
-        out[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        output_bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
-    out
+    output_bytes
 }
 
 pub(in crate::selected_form_encoding) fn words_to_bytes_20(words: [u32; 5]) -> [u8; 20] {
-    let mut out = [0u8; 20];
+    let mut output_bytes = [0u8; 20];
     for (index, word) in words.into_iter().enumerate() {
-        out[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        output_bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
     }
-    out
+    output_bytes
 }
 
 pub(in crate::selected_form_encoding) fn to_bytes(words: &[u32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(words.len() * 4);
+    let mut encoded_bytes = Vec::with_capacity(words.len() * 4);
     for &word in words {
-        out.extend_from_slice(&word.to_le_bytes());
+        encoded_bytes.extend_from_slice(&word.to_le_bytes());
     }
-    out
+    encoded_bytes
 }
 
 pub(in crate::selected_form_encoding) fn check_bytes(

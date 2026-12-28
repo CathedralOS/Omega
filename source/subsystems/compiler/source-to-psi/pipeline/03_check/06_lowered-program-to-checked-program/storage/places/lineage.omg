@@ -208,18 +208,18 @@ machine search_u64_sorted(
     let outcome: bool8 = match lo < hi {
         false -> false,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> false,
                 true -> {
-                    let value: u64 = siblings[mid];
+                    let value: u64 = siblings[midpoint];
                     match value == target {
                         true -> true,
                         false ->
                             match value < target {
                                 true -> search_u64_sorted(siblings, target, next_lo, hi, limit),
-                                false -> search_u64_sorted(siblings, target, lo, mid, limit)
+                                false -> search_u64_sorted(siblings, target, lo, midpoint, limit)
                             }
                     }
                 }
@@ -472,16 +472,17 @@ machine addr_seg(
     requires index < seg_offsets.length
 {
     let state: u64 = seg_offsets[index];
-    let outcome: Segment = match state <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
-        false -> seg_any_element(),
-        true -> {
+    let outcome: Segment = match
+    state <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
+        false -> seg_any_element(), true -> {
             let position: u64 = state + depth;
             match position < segments.length {
                 true -> segments[position],
                 false -> seg_any_element()
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -502,14 +503,14 @@ machine partition_same_root(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match roots[mid] == target_root && natives[mid] == target_native {
+                    match roots[midpoint] == target_root && natives[midpoint] == target_native {
                         true -> partition_same_root(roots, natives, target_root, target_native, next_lo, hi, limit),
-                        false -> partition_same_root(roots, natives, target_root, target_native, lo, mid, limit)
+                        false -> partition_same_root(roots, natives, target_root, target_native, lo, midpoint, limit)
                     }
             }
         }
@@ -534,14 +535,14 @@ machine partition_less_root(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match compare_root_native(roots[mid], natives[mid], target_root, target_native) == ORD_LESS {
+                    match compare_root_native(roots[midpoint], natives[midpoint], target_root, target_native) == ORD_LESS {
                         true -> partition_less_root(roots, natives, target_root, target_native, next_lo, hi, limit),
-                        false -> partition_less_root(roots, natives, target_root, target_native, lo, mid, limit)
+                        false -> partition_less_root(roots, natives, target_root, target_native, lo, midpoint, limit)
                     }
             }
         }
@@ -566,14 +567,14 @@ machine partition_same_seg(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match segment_eq(addr_seg(seg_offsets, segments, mid, depth), target) {
+                    match segment_eq(addr_seg(seg_offsets, segments, midpoint, depth), target) {
                         true -> partition_same_seg(seg_offsets, segments, depth, target, next_lo, hi, limit),
-                        false -> partition_same_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+                        false -> partition_same_seg(seg_offsets, segments, depth, target, lo, midpoint, limit)
                     }
             }
         }
@@ -598,14 +599,14 @@ machine partition_less_seg(
     let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let next_lo: u64 = mid + 1u64;
-            match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
+            let midpoint: u64 = lo + (hi - lo) / 2u64;
+            let next_lo: u64 = midpoint + 1u64;
+            match lo <= midpoint && midpoint < hi && next_lo <= hi && hi - next_lo < hi - lo && midpoint - lo < hi - lo {
                 false -> lo,
                 true ->
-                    match compare_segment(addr_seg(seg_offsets, segments, mid, depth), target) == ORD_LESS {
+                    match compare_segment(addr_seg(seg_offsets, segments, midpoint, depth), target) == ORD_LESS {
                         true -> partition_less_seg(seg_offsets, segments, depth, target, next_lo, hi, limit),
-                        false -> partition_less_seg(seg_offsets, segments, depth, target, lo, mid, limit)
+                        false -> partition_less_seg(seg_offsets, segments, depth, target, lo, midpoint, limit)
                     }
             }
         }
@@ -627,11 +628,11 @@ machine any_seg_overlaps_first(
     let outcome: bool8 = match at < end {
         false -> false,
         true -> {
-            let seg: Segment = addr_seg(seg_offsets, segments, at, depth);
-            match segment_eq(seg, first) {
+            let segment: Segment = addr_seg(seg_offsets, segments, at, depth);
+            match segment_eq(segment, first) {
                 true -> any_seg_overlaps_first(seg_offsets, segments, depth, first, at + 1u64, end),
                 false ->
-                    match single_segment_may_overlap_empty_fields(first, seg) {
+                    match single_segment_may_overlap_empty_fields(first, segment) {
                         true -> true,
                         false -> any_seg_overlaps_first(seg_offsets, segments, depth, first, at + 1u64, end)
                     }
@@ -690,12 +691,12 @@ machine check_overlapping_field_groups(
     let outcome: bool8 = match l_at < l_end {
         false -> false,
         true -> {
-            let seg: Segment = addr_seg(l_offsets, l_segs, l_at, depth);
-            let matched: bool8 = match seg.kind == SEG_FIELD && seg.a < fields.field_count && seg.a + 1u64 < field_offsets.length {
+            let segment: Segment = addr_seg(l_offsets, l_segs, l_at, depth);
+            let matched: bool8 = match segment.kind == SEG_FIELD && segment.a < fields.field_count && segment.a + 1u64 < field_offsets.length {
                 false -> false,
                 true -> {
-                    let s0: u64 = field_offsets[seg.a];
-                    let s1: u64 = field_offsets[seg.a + 1u64];
+                    let s0: u64 = field_offsets[segment.a];
+                    let s1: u64 = field_offsets[segment.a + 1u64];
                     match s0 <= s1 && s1 <= field_siblings.length {
                         false -> true,
                         true -> check_field_siblings_in_right(field_siblings, s0, s1, r_offsets, r_segs, r_start, r_end, depth)
@@ -705,7 +706,7 @@ machine check_overlapping_field_groups(
             match matched {
                 true -> true,
                 false -> {
-                    let next_l: u64 = partition_same_seg(l_offsets, l_segs, depth, seg, l_at + 1u64, l_end, l_end);
+                    let next_l: u64 = partition_same_seg(l_offsets, l_segs, depth, segment, l_at + 1u64, l_end, l_end);
                     match next_l <= l_end && l_end - next_l < l_end - l_at {
                         false -> false,
                         true ->
@@ -742,9 +743,9 @@ machine clamped_advance(
     let outcome: u64 = match start <= 4611686018427387903u64 && depth <= 4611686018427387903u64 {
         false -> end,
         true -> {
-            let cand: u64 = start + depth;
-            match cand <= end {
-                true -> cand,
+            let candidate: u64 = start + depth;
+            match candidate <= end {
+                true -> candidate,
                 false -> end
             }
         }
@@ -785,8 +786,8 @@ machine overlap_paths_step(
             match steps_remaining == 0u64 {
                 true -> true,
                 false -> {
-                    let top_idx: u64 = sp - 1u64;
-                    let frame: OverlapFrame = stack[top_idx];
+                    let top_index: u64 = sp - 1u64;
+                    let frame: OverlapFrame = stack[top_index];
                     match frame.ls < frame.le && frame.le < l_offsets.length && frame.rs < frame.re && frame.re < r_offsets.length {
                         false -> true,
                         true ->
@@ -804,14 +805,14 @@ machine overlap_paths_step(
                                                 r_offsets,
                                                 r_segs,
                                                 stack,
-                                                top_idx,
+                                                top_index,
                                                 steps_remaining - 1u64
                                             ),
                                         true -> {
                                             let left_segment: Segment = addr_seg(l_offsets, l_segs, frame.li, frame.depth);
                                             let right_segment: Segment = addr_seg(r_offsets, r_segs, frame.ri, frame.depth);
-                                            let seg_ord: u8 = compare_segment(left_segment, right_segment);
-                                            match seg_ord == ORD_LESS {
+                                            let segment_ordering: u8 = compare_segment(left_segment, right_segment);
+                                            match segment_ordering == ORD_LESS {
                                                 true -> {
                                                     let l_next: u64 = partition_less_seg(
                                                         l_offsets,
@@ -822,7 +823,7 @@ machine overlap_paths_step(
                                                         frame.le,
                                                         frame.le
                                                     );
-                                                    stack[top_idx] = OverlapFrame {
+                                                    stack[top_index] = OverlapFrame {
                                                         ls: frame.ls,
                                                         le: frame.le,
                                                         rs: frame.rs,
@@ -846,7 +847,7 @@ machine overlap_paths_step(
                                                     )
                                                 },
                                                 false ->
-                                                    match seg_ord == ORD_GREATER {
+                                                    match segment_ordering == ORD_GREATER {
                                                         true -> {
                                                             let r_next: u64 = partition_less_seg(
                                                                 r_offsets,
@@ -857,7 +858,7 @@ machine overlap_paths_step(
                                                                 frame.re,
                                                                 frame.re
                                                             );
-                                                            stack[top_idx] = OverlapFrame {
+                                                            stack[top_index] = OverlapFrame {
                                                                 ls: frame.ls,
                                                                 le: frame.le,
                                                                 rs: frame.rs,
@@ -902,7 +903,7 @@ machine overlap_paths_step(
                                                                         frame.re,
                                                                         frame.re
                                                                     );
-                                                                    stack[top_idx] = OverlapFrame {
+                                                                    stack[top_index] = OverlapFrame {
                                                                         ls: frame.ls,
                                                                         le: frame.le,
                                                                         rs: frame.rs,
@@ -948,7 +949,7 @@ machine overlap_paths_step(
                                             let l1: u64 = l_offsets[frame.ls + 1u64];
                                             let first_value: u64 = r_offsets[frame.rs];
                                             let second_value: u64 = r_offsets[frame.rs + 1u64];
-                                            let hit: bool8 = match l0 <= l1 && l1 <= l_segs.length && first_value <= second_value && second_value <= r_segs.length {
+                                            let match_found: bool8 = match l0 <= l1 && l1 <= l_segs.length && first_value <= second_value && second_value <= r_segs.length {
                                                 false -> true,
                                                 true -> {
                                                     let l_cur: u64 = clamped_advance(l0, frame.depth, l1);
@@ -956,7 +957,7 @@ machine overlap_paths_step(
                                                     may_overlap_paths(fields, field_offsets, field_siblings, l_segs, l_cur, l1, r_segs, r_cur, second_value)
                                                 }
                                             };
-                                            match hit {
+                                            match match_found {
                                                 true -> true,
                                                 false ->
                                                     overlap_paths_step(
@@ -968,7 +969,7 @@ machine overlap_paths_step(
                                                         r_offsets,
                                                         r_segs,
                                                         stack,
-                                                        top_idx,
+                                                        top_index,
                                                         steps_remaining - 1u64
                                                     )
                                             }
@@ -987,7 +988,7 @@ machine overlap_paths_step(
                                                     // O(1) identical-segment fast path via sorted endpoints.
                                                     match segment_eq(first, l_last) && segment_eq(first, r_first) && segment_eq(first, r_last) {
                                                         true -> {
-                                                            stack[top_idx] = OverlapFrame {
+                                                            stack[top_index] = OverlapFrame {
                                                                 ls: frame.ls,
                                                                 le: frame.le,
                                                                 rs: frame.rs,
@@ -1043,7 +1044,7 @@ machine overlap_paths_step(
                                                                     match field_hit {
                                                                         true -> true,
                                                                         false -> {
-                                                                            stack[top_idx] = OverlapFrame {
+                                                                            stack[top_index] = OverlapFrame {
                                                                                 ls: frame.ls,
                                                                                 le: frame.le,
                                                                                 rs: frame.rs,
@@ -1745,7 +1746,7 @@ public machine form_storage_boundaries(
     zero_u64_slice(entry_values, 0u64, place_count);
     zero_u64_slice(call_content_counts, 0u64, op_count);
     zero_u64_slice(call_case_counts, 0u64, op_count);
-    let pass1: StorageBoundariesResult = boundaries_pass1(
+    let storage_boundaries_result: StorageBoundariesResult = boundaries_pass1(
         origins,
         0u64,
         place_count,
@@ -1767,10 +1768,10 @@ public machine form_storage_boundaries(
         0u64,
         0u64
     );
-    let outcome: StorageBoundariesResult = match pass1.status == STATUS_OK {
-        false -> pass1,
+    let outcome: StorageBoundariesResult = match storage_boundaries_result.status == STATUS_OK {
+        false -> storage_boundaries_result,
         true ->
-            match pass1.call_content_count <= call_contents.length && pass1.call_case_count <= call_cases.length {
+            match storage_boundaries_result.call_content_count <= call_contents.length && storage_boundaries_result.call_case_count <= call_cases.length {
                 false -> StorageBoundariesResult {
                         status: STATUS_BUFFER_TOO_SMALL,
                         entry_case_count: 0u64,
@@ -1781,7 +1782,7 @@ public machine form_storage_boundaries(
                     prefix_sum_offsets(call_content_counts, call_content_offsets, call_content_cursors, 0u64, op_count, 0u64);
                     prefix_sum_offsets(call_case_counts, call_case_offsets, call_case_cursors, 0u64, op_count, 0u64);
                     boundaries_pass2(origins, 0u64, op_count, call_content_cursors, call_contents, call_case_cursors, call_cases);
-                    pass1
+                    storage_boundaries_result
                 }
             }
     };

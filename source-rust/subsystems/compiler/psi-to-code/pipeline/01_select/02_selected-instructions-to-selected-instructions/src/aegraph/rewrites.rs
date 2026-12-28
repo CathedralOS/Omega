@@ -2448,26 +2448,26 @@ mod tests {
             let caps = rows.rewrite_caps(&[], None);
             let mut graph = AeGraph::with_capacity(32);
             let input = graph.add(ENode::External(VirtualRegisterId(0)));
-            let c_ff00 = graph.add(ENode::Const(0xff00));
-            let c_0ff0 = graph.add(ENode::Const(0x0ff0));
-            let c_00ff = graph.add(ENode::Const(0x00ff));
-            let c_0f00 = graph.add(ENode::Const(0x0f00));
-            let c_0f = graph.add(ENode::Const(0x0f));
-            let c_f0 = graph.add(ENode::Const(0xf0));
-            let c_ff = graph.add(ENode::Const(0xff));
-            let c_55 = graph.add(ENode::Const(0x55));
+            let mask_ff00 = graph.add(ENode::Const(0xff00));
+            let mask_0ff0 = graph.add(ENode::Const(0x0ff0));
+            let mask_00ff = graph.add(ENode::Const(0x00ff));
+            let mask_0f00 = graph.add(ENode::Const(0x0f00));
+            let mask_0f = graph.add(ENode::Const(0x0f));
+            let mask_f0 = graph.add(ENode::Const(0xf0));
+            let mask_ff = graph.add(ENode::Const(0xff));
+            let mask_55 = graph.add(ENode::Const(0x55));
 
-            let inner_and = graph.add(ENode::And(input, c_ff00));
-            let double_and = graph.add(ENode::And(inner_and, c_0ff0));
-            let expected_and = graph.add(ENode::And(input, c_0f00));
-            let disjoint_and = graph.add(ENode::And(inner_and, c_00ff));
+            let inner_and = graph.add(ENode::And(input, mask_ff00));
+            let double_and = graph.add(ENode::And(inner_and, mask_0ff0));
+            let expected_and = graph.add(ENode::And(input, mask_0f00));
+            let disjoint_and = graph.add(ENode::And(inner_and, mask_00ff));
 
-            let inner_or = graph.add(ENode::Or(input, c_0f));
-            let double_or = graph.add(ENode::Or(inner_or, c_f0));
-            let expected_or = graph.add(ENode::Or(input, c_ff));
+            let inner_or = graph.add(ENode::Or(input, mask_0f));
+            let double_or = graph.add(ENode::Or(inner_or, mask_f0));
+            let expected_or = graph.add(ENode::Or(input, mask_ff));
 
-            let inner_xor = graph.add(ENode::Xor(input, c_55));
-            let double_xor = graph.add(ENode::Xor(inner_xor, c_55));
+            let inner_xor = graph.add(ENode::Xor(input, mask_55));
+            let double_xor = graph.add(ENode::Xor(inner_xor, mask_55));
 
             saturate(&mut graph, caps, 4);
 

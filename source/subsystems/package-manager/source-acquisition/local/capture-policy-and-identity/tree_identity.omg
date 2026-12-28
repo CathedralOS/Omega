@@ -7,14 +7,14 @@
 
 use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as dde;
-use local_capture_policy_and_identity.omg as lc;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
+use local_capture_policy_and_identity.omg;
 
 const TREE_STAGE_BYTES: u64 = 8192u64;
 
 public data TreeIdentity {
-    encoder: |dde|::DomainDigestEncoder;
+    encoder: |digest_encoder|::DomainDigestEncoder;
     stage: [u8; 8192];
     stage_len: u64;
 }
@@ -57,11 +57,11 @@ machine stage_bytes(
                 let rem: u64 = bytes.length - pos;
                 match state.stage_len == 0u64 && rem > TREE_STAGE_BYTES {
                     true -> {
-                        let span_len: u64 = ((rem - 1u64) / TREE_STAGE_BYTES) *| TREE_STAGE_BYTES;
-                        match span_len > 0u64 && span_len < rem {
+                        let span_length: u64 = ((rem - 1u64) / TREE_STAGE_BYTES) *| TREE_STAGE_BYTES;
+                        match span_length > 0u64 && span_length < rem {
                             true -> {
-                                |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @bytes[pos..pos + span_len]);
-                                feed(state, bytes, pos + span_len)
+                                |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @bytes[pos..pos + span_length]);
+                                feed(state, bytes, pos + span_length)
                             },
                             false -> {
                                 |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @bytes[pos..pos + TREE_STAGE_BYTES]);
@@ -70,10 +70,11 @@ machine stage_bytes(
                         }
                     },
                     false -> {
-                        let used: u64 = match state.stage_len <= TREE_STAGE_BYTES {
-                            true -> state.stage_len,
-                            false -> TREE_STAGE_BYTES
-                        };
+                        let used: u64 = match
+                        state.stage_len <= TREE_STAGE_BYTES {
+                            true -> state.stage_len, false -> TREE_STAGE_BYTES
+                        }
+                        ;
                         let avail: u64 = TREE_STAGE_BYTES - used;
                         let take: u64 = match rem <= avail {
                             true -> rem,
@@ -98,7 +99,7 @@ machine stage_u64(
     state: @mutable TreeIdentity,
     value: u64
 ) {
-    let enc_bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    let enc_bytes: [u8; 8] = |codec_bytes|::u64_to_le_bytes(value);
     stage_bytes(state, @enc_bytes[..]);
 }
 
@@ -106,7 +107,7 @@ machine stage_u16(
     state: @mutable TreeIdentity,
     value: u16
 ) {
-    let enc_bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    let enc_bytes: [u8; 2] = |codec_bytes|::u16_to_le_bytes(value);
     stage_bytes(state, @enc_bytes[..]);
 }
 
@@ -150,7 +151,7 @@ public machine add_directory(
 ) {
     add_path(state, path);
     stage_bytes(state, "directory");
-    stage_u16(state, |lc|::CANONICAL_DIRECTORY_MODE as u16);
+    stage_u16(state, |local_capture_policy_and_identity|::CANONICAL_DIRECTORY_MODE as u16);
 }
 
 // File length is framed once. Capture must supply exactly length bytes
@@ -197,11 +198,12 @@ public machine add_symlink(
 public machine finish(
     state: @TreeIdentity
 ) -> [u8; 32] {
-    let tail_len: u64 = match state.stage_len <= TREE_STAGE_BYTES {
-        true -> state.stage_len,
-        false -> TREE_STAGE_BYTES
-    };
-    |blake3|::finalize_with_tail(@state.encoder.hasher, @state.stage[..tail_len])
+    let tail_length: u64 = match
+    state.stage_len <= TREE_STAGE_BYTES {
+        true -> state.stage_len, false -> TREE_STAGE_BYTES
+    }
+    ;
+    |blake3|::finalize_with_tail(@state.encoder.hasher, @state.stage[..tail_length])
 }
 
 // Batch-hash independent acquired files (including `< 8 KiB` files) using

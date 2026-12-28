@@ -291,9 +291,14 @@ fn main() {
 
     // Detached descendant must be terminated with the Job Object when primary exits.
     let survivor_marker = scratch.path().join("survivor.txt");
-    let marker_arg = survivor_marker.to_str().unwrap().as_bytes();
+    let marker_argument = survivor_marker.to_str().unwrap().as_bytes();
     assert_eq!(
-        run(&[b"descendant", marker_arg], Default::default(), timeout).status,
+        run(
+            &[b"descendant", marker_argument],
+            Default::default(),
+            timeout
+        )
+        .status,
         RunStatus::Exited(19)
     );
     std::thread::sleep(Duration::from_millis(450));

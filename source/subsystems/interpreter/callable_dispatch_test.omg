@@ -1,15 +1,15 @@
 use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
-use memory/storage.omg as st;
-use boundaries.omg as bnd;
+use memory/storage.omg;
+use boundaries.omg;
 use callable_dispatch.omg as dispatch;
 use engine.omg;
 use engine_test.omg as fixtures;
-use interpreter.omg as iep;
-use instructions/values.omg as vals;
+use interpreter.omg;
+use instructions/values.omg as scalar_values;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
-use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
@@ -43,64 +43,64 @@ machine header(
 // Descriptor 51 selects machine 8 under callable contract 23. The SSA
 // operand, descriptor, machine ID and table positions are all different.
 machine build_call(
-    bufs: @mutable |fixtures|::EngineTestBufs,
+    buffers: @mutable |fixtures|::EngineTestBufs,
     returns_record: bool8
 ) -> u64
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
     let start: u64 = writer.offset;
-    header(@mutable writer, @mutable bufs.semantic[..], 1);
+    header(@mutable writer, @mutable buffers.semantic[..], 1);
     let blocks: u64 = writer.offset;
-    |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
-    let ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 23, .. };
-    |fixtures|::write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 71, 6, ty);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 138);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 51);
-    |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    |fixtures|::write_block_prefix(@mutable writer, @mutable buffers.semantic[..], 10, 2);
+    let scalar_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_CALLABLE, contract_id: 23, .. };
+    |fixtures|::write_op_header_scalar(@mutable writer, @mutable buffers.semantic[..], 71, 6, scalar_type);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 138);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 51);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable buffers.semantic[..]);
     match returns_record {
         true -> {
-            |fixtures|::write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 72, 17, 31);
+            |fixtures|::write_op_header_struct(@mutable writer, @mutable buffers.semantic[..], 72, 17, 31);
         },
         false -> {
-            |fixtures|::write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 72);
+            |fixtures|::write_op_header_unit(@mutable writer, @mutable buffers.semantic[..], 72);
         }
     };
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 139);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 6);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 23);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    |fixtures|::write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 81);
+    _ = |wire|::write_u8(@mutable writer, @mutable buffers.semantic[..], 139);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 6);
+    _ = |wire|::write_id(@mutable writer, @mutable buffers.semantic[..], 23);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable buffers.semantic[..], 0);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable buffers.semantic[..]);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable buffers.semantic[..], 81);
     let second: u64 = writer.offset;
-    |fixtures|::register_entry_machine(bufs, 0, blocks, second);
-    let cat_72: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_72[0].body.start = start;
-    header(@mutable writer, @mutable bufs.semantic[..], 8);
+    |fixtures|::register_entry_machine(buffers, 0, blocks, second);
+    let machine_rows_for_body_start_at_0: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start_at_0[0].body.start = start;
+    header(@mutable writer, @mutable buffers.semantic[..], 8);
     let next: u64 = writer.offset;
-    |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
-    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 82);
-    let cat_77: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_77[1] = cat_77[0];
-    let cat_78: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_78[1].body.machine_id = 8;
-    let cat_79: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_79[1].body.start = second;
-    let cat_80: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_80[1].body.blocks_start = next;
-    let cat_81: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
-    cat_81[1].body.blocks_end = writer.offset;
-    let cat_82: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
-    cat_82[0] = |callable|::CallableContractRow { contract_id: 23, .. };
-    let cat_83: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
-    cat_83[0] = |callable|::MachineDescriptorRow { descriptor_id: 51, contract_id: 23, machine_id: 8, .. };
+    |fixtures|::write_block_prefix(@mutable writer, @mutable buffers.semantic[..], 10, 0);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable buffers.semantic[..], 82);
+    let machine_rows_to_copy_at_1: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_to_copy_at_1[1] = machine_rows_to_copy_at_1[0];
+    let machine_rows_for_machine_id_at_1: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_machine_id_at_1[1].body.machine_id = 8;
+    let machine_rows_for_body_start_at_1: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_body_start_at_1[1].body.start = second;
+    let machine_rows_for_blocks_start_at_1: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_blocks_start_at_1[1].body.blocks_start = next;
+    let machine_rows_for_blocks_end_at_1: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable buffers.catalog_bufs);
+    machine_rows_for_blocks_end_at_1[1].body.blocks_end = writer.offset;
+    let contract_rows_to_initialize_at_0: @mutable [|storage|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable buffers.catalog_bufs);
+    contract_rows_to_initialize_at_0[0] = |callable|::CallableContractRow { contract_id: 23, .. };
+    let descriptor_rows_to_initialize_at_0: @mutable [|storage|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable buffers.catalog_bufs);
+    descriptor_rows_to_initialize_at_0[0] = |callable|::MachineDescriptorRow { descriptor_id: 51, contract_id: 23, machine_id: 8, .. };
     writer.offset
 }
 
@@ -112,7 +112,7 @@ public machine test_closed_descriptor_call_enters_selected_machine(
     crashes? Trap
 {
     let length: u64 = build_call(bufs, false);
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
@@ -126,15 +126,15 @@ public machine test_closed_descriptor_call_enters_selected_machine(
             |fixtures|::require_ok(!|report|::matches_sync_obligation_count(
                 bytes,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 0
             ));
             |fixtures|::require_ok(|report|::matches_execution_calls(
                 bytes,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 0
             ));
             |fixtures|::require_ok(|engine|::init(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, 10, @mutable bufs.vm) == |engine|::INIT_OK);
@@ -150,8 +150,8 @@ public machine test_closed_descriptor_call_enters_selected_machine(
             |fixtures|::require_ok(!|report|::matches_execution_calls(
                 bytes,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 0
             ));
             summary.counts.task_activation_demand_count = 0;
@@ -159,18 +159,18 @@ public machine test_closed_descriptor_call_enters_selected_machine(
             |fixtures|::require_ok(!|report|::matches_execution_calls(
                 bytes,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 0
             ));
             summary.counts.callable_descriptor_count = 2;
-            let cat_122: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
-            cat_122[1] = |callable|::MachineDescriptorRow { descriptor_id: 52, contract_id: 23, machine_id: 9, .. };
+            let descriptor_rows_to_initialize_at_1: @mutable [|storage|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+            descriptor_rows_to_initialize_at_1[1] = |callable|::MachineDescriptorRow { descriptor_id: 52, contract_id: 23, machine_id: 9, .. };
             |fixtures|::require_ok(!|report|::matches_execution_calls(
                 bytes,
                 @summary,
-                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
-                |st|::catalog_machines(@bufs.catalog_bufs),
+                |storage|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |storage|::catalog_machines(@bufs.catalog_bufs),
                 0
             ));
         }
@@ -187,11 +187,11 @@ public machine test_closed_descriptor_call_places_owned_result(
     crashes? Trap
 {
     let start: u64 = build_call(bufs, true);
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
-    let value: |vals|::ScalarVal = |vals|::callable_val(23, 51);
+    let value: |scalar_values|::ScalarVal = |scalar_values|::callable_val(23, 51);
     let shape: |dispatch|::CallShape = |dispatch|::CallShape { .. };
     mutable site: |operations|::Operation = |operations|::Operation {
         place: 17,
@@ -206,13 +206,13 @@ public machine test_closed_descriptor_call_places_owned_result(
     let proof_end: u64 = writer.offset;
     write_result(@mutable writer, @mutable bufs.semantic[..], 43);
     summary.expanded_length = writer.offset;
-    let contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    let contracts: @mutable [|storage|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     contracts[0].result_tag = |tags|::CALL_RESULT_STRUCTURAL;
     contracts[0].proof_result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
     contracts[0].result_start = start;
     contracts[0].proof_contract_start = proof_end;
     contracts[0].result_end = split;
-    let rows: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    let rows: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     rows[1].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
     rows[1].contract.result_structural_place_id = 43;
     rows[1].contract.result_structural_type_id = 31;
@@ -244,12 +244,12 @@ public machine test_closed_descriptor_call_places_owned_result(
     site.claims.count = 1;
     |fixtures|::require_ok(!|dispatch|::supported_result(@site));
     site.claims.count = 0;
-    let proof: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    let proof: @mutable [|storage|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     proof[0].proof_contract_start = proof_end -| 1;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
-    let reset: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    let reset: @mutable [|storage|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     reset[0].proof_contract_start = proof_end;
-    let changed: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    let changed: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     changed[1].contract.result_structural_type_id = 32;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, shape, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
 
@@ -286,11 +286,11 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
     crashes? Trap
 {
     _ = build_call(bufs, false);
-    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
+    mutable summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
-    let value: |vals|::ScalarVal = |vals|::callable_val(23, 51);
+    let value: |scalar_values|::ScalarVal = |scalar_values|::callable_val(23, 51);
     mutable site: |operations|::Operation;
     let unit: |dispatch|::CallShape = |dispatch|::CallShape { .. };
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 8);
@@ -309,27 +309,27 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
     site.scalar.identity = 0;
     let with_record: |dispatch|::CallShape = |dispatch|::CallShape { structural: 1, .. };
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
-    let contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    let contracts: @mutable [|storage|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     contracts[0].structural_parameter_count = 1;
     contracts[0].parameter_order_count = 1;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
-    let machines: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    let machines: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     machines[1].contract.structural_parameter_count = 1;
     machines[1].contract.parameter_order_count = 1;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, with_record, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 8);
-    let reset_contracts: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    let reset_contracts: @mutable [|storage|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
     reset_contracts[0].structural_parameter_count = 0;
     reset_contracts[0].parameter_order_count = 0;
-    let reset_machines: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    let reset_machines: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     reset_machines[1].contract.structural_parameter_count = 0;
     reset_machines[1].contract.parameter_order_count = 0;
-    let cat_144: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
-    cat_144[0].contract_id = 24;
+    let descriptor_rows_for_contract_id_at_0_with_contract_24: @mutable [|storage|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    descriptor_rows_for_contract_id_at_0_with_contract_24[0].contract_id = 24;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
-    let cat_146: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
-    cat_146[0].contract_id = 23;
-    let cat_147: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
-    cat_147[1] = cat_147[0];
+    let descriptor_rows_for_contract_id_at_0_with_contract_23: @mutable [|storage|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    descriptor_rows_for_contract_id_at_0_with_contract_23[0].contract_id = 23;
+    let descriptor_rows_to_copy_at_1: @mutable [|storage|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    descriptor_rows_to_copy_at_1[1] = descriptor_rows_to_copy_at_1[0];
     summary.counts.callable_descriptor_count = 2;
     |fixtures|::require_ok(|dispatch|::resolve(value, 23, unit, @bufs.semantic[..], @site, @summary.counts, @bufs.catalog_bufs) == 0);
     summary.counts.callable_descriptor_count = 1;
@@ -345,16 +345,16 @@ public machine test_interpreter_entrypoints(
     crashes? Trap
 {
     // boundaries: find_boundary_row positive hit + negative miss
-    mutable bnd_rows: [|access_calling|::BoundaryMachineRow; 1];
-    bnd_rows[0u64].boundary_id = 42u64;
-    let found: |bnd|::BoundaryLookup = |iep|::find_boundary_row(@bnd_rows[..], 42u64);
+    mutable boundary_rows: [|access_calling|::BoundaryMachineRow; 1];
+    boundary_rows[0u64].boundary_id = 42u64;
+    let found: |boundaries|::BoundaryLookup = |interpreter|::find_boundary_row(@boundary_rows[..], 42u64);
     |fixtures|::require_ok(found.found && found.index == 0u64);
-    let missed: |bnd|::BoundaryLookup = |iep|::find_boundary_row(@bnd_rows[..], 99u64);
+    let missed: |boundaries|::BoundaryLookup = |interpreter|::find_boundary_row(@boundary_rows[..], 99u64);
     |fixtures|::require_ok(!missed.found);
 
     // callable_dispatch: empty/truncated payload fails closed
     let empty_bytes: [u8; 0] = [];
-    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@empty_bytes[..], 0u64, 0u64));
+    |fixtures|::require_ok(!|interpreter|::callable_scalar_payload(@empty_bytes[..], 0u64, 0u64));
 
     // Callee, contract, one scalar, four empty runtime lists, two
     // requirement obligations and no crash continuations.
@@ -366,36 +366,36 @@ public machine test_interpreter_entrypoints(
     call[44] = 2;
     call[48] = 3;
     call[56] = 7;
-    |fixtures|::require_ok(|iep|::callable_scalar_payload(@call[..], 0, 68));
-    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 67));
-    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 69));
+    |fixtures|::require_ok(|interpreter|::callable_scalar_payload(@call[..], 0, 68));
+    |fixtures|::require_ok(!|interpreter|::callable_scalar_payload(@call[..], 0, 67));
+    |fixtures|::require_ok(!|interpreter|::callable_scalar_payload(@call[..], 0, 69));
     call[56] = 0;
-    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 68));
+    |fixtures|::require_ok(!|interpreter|::callable_scalar_payload(@call[..], 0, 68));
     call[56] = 7;
     call[64] = 1;
-    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 68));
+    |fixtures|::require_ok(!|interpreter|::callable_scalar_payload(@call[..], 0, 68));
     call[64] = 0;
     call[36] = 1;
-    |fixtures|::require_ok(!|iep|::callable_scalar_payload(@call[..], 0, 68));
+    |fixtures|::require_ok(!|interpreter|::callable_scalar_payload(@call[..], 0, 68));
 
     // engine: verify_trusted_manifest fails closed on mismatched hex for empty artifact
-    let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0u64, 0u64);
+    let summary: |module_inspection|::ModuleSummary = |fixtures|::make_single_machine_summary(0u64, 0u64);
     let zeros_hex: [u8; 64] = "0000000000000000000000000000000000000000000000000000000000000000";
-    |fixtures|::require_ok(!|iep|::verify_trusted_manifest(@empty_bytes[..], @summary, @zeros_hex[..]));
+    |fixtures|::require_ok(!|interpreter|::verify_trusted_manifest(@empty_bytes[..], @summary, @zeros_hex[..]));
 
     // record_requests: unsigned 64-bit word accepted, 32-bit rejected
-    let u64_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let u64_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 64u16,
         contract_id: 0u64
     };
-    let u32_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+    let u32_type: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: |places|::INT_WIRE_UNSIGNED,
         width_bits: 32u16,
         contract_id: 0u64
     };
-    |fixtures|::require_ok(|iep|::record_request_is_unsigned_word(u64_ty));
-    |fixtures|::require_ok(!|iep|::record_request_is_unsigned_word(u32_ty));
+    |fixtures|::require_ok(|interpreter|::record_request_is_unsigned_word(u64_type));
+    |fixtures|::require_ok(!|interpreter|::record_request_is_unsigned_word(u32_type));
 }

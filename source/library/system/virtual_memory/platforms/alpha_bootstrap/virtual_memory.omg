@@ -1,4 +1,4 @@
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
@@ -22,7 +22,7 @@ data CursorSlot [linear]
     base: address;
     length: u64;
     live [erased]: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody;
-    ticket: |vm|::OsPageTicket;
+    ticket: |virtual_memory|::OsPageTicket;
 }
 
 machine claim_cursor_slot(
@@ -69,7 +69,7 @@ machine update_cursor_words(
 
 machine retire_cursor_slot(
     slot: CursorSlot
-) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
+) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     requires slot.length == 8u64
     reaches none
 {
@@ -83,47 +83,47 @@ machine retire_cursor_slot(
     }
 }
 
-public AlphaBootstrapVirtualMemory satisfies |vm|::VirtualMemoryHost {
+public AlphaBootstrapVirtualMemory satisfies |virtual_memory|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
-    ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
+    ) -> |virtual_memory|::VirtualMemoryResult
+        reaches |virtual_memory|::OsPageMemory
     {
-        let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+        let aligned: u64 = |virtual_memory|::page_round_up_4k(byte_count);
         transition aligned < 4096u64 || aligned > ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE {
-            true -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 }),
+            true -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }),
             false -> bump_allocate(aligned)
         }
 
         machine grant_checked(
             base: u64,
             size: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires base != 0u64, base <= 18446744073709551615u64 - size
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
         {
-            |vm|::grant_zeroed_mapping(base as address, size)
+            |virtual_memory|::grant_zeroed_mapping(base as address, size)
         }
 
         machine bump_allocate(
             aligned: u64
-        ) -> |vm|::VirtualMemoryResult
+        ) -> |virtual_memory|::VirtualMemoryResult
             requires aligned >= 4096u64, aligned <= ALPHA_MEMORY_LIMIT - ALPHA_HEAP_FIRST_PAGE
-            reaches |vm|::OsPageMemory
+            reaches |virtual_memory|::OsPageMemory
         {
-            let outcome: |vm|::VirtualMemoryResult = match grant_checked(ALPHA_HEAP_CURSOR_ADDR, 8u64) {
-                |vm|::VirtualMemoryResult::Failed { code } -> (|vm|::VirtualMemoryResult::Failed { code: code }),
-                |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            let outcome: |virtual_memory|::VirtualMemoryResult = match grant_checked(ALPHA_HEAP_CURSOR_ADDR, 8u64) {
+                |virtual_memory|::VirtualMemoryResult::Failed { code } -> (|virtual_memory|::VirtualMemoryResult::Failed { code: code }),
+                |virtual_memory|::VirtualMemoryResult::Ok { mapping } -> {
                     let { base, length, region as region_handle, ticket } = move mapping;
                     match (base as u64) == ALPHA_HEAP_CURSOR_ADDR && (base as u64) % 8u64 == 0u64 && length == 8u64 {
                         false -> {
-                            let _raw: |vm|::RawMapping = |vm|::discard_mapping(|vm|::forget_zeroed(|backing|::AcquiredRegion {
+                            let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(|virtual_memory|::forget_zeroed(|backing|::AcquiredRegion {
                                 base: base,
                                 length: length,
                                 region: move region_handle,
                                 ticket: move ticket
                             }));
-                            |vm|::VirtualMemoryResult::Failed { code: -12i32 }
+                            |virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 }
                         },
                         true -> {
                             let live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, u64, base> in |resident|::Resident::Live<|resident|::Movable>, base, 8u64, 0u64, 1u64> in |each|::EachAt::Custody = |resident|::adopt_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, u64, base, 8u64, 1u64, length>(move region_handle);
@@ -134,11 +134,11 @@ public AlphaBootstrapVirtualMemory satisfies |vm|::VirtualMemoryHost {
                                 ticket: move ticket
                             };
                             let allocated_base: u64 = claim_cursor_slot(@mutable slot, aligned);
-                            let _raw: |vm|::RawMapping = |vm|::discard_mapping(retire_cursor_slot(move slot));
+                            let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(retire_cursor_slot(move slot));
                             match aligned <= ALPHA_MEMORY_LIMIT && allocated_base >= ALPHA_HEAP_FIRST_PAGE && allocated_base <= ALPHA_MEMORY_LIMIT - aligned
                                     && allocated_base <= 18446744073709551615u64 - aligned {
                                 true -> grant_checked(allocated_base, aligned),
-                                false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
+                                false -> (|virtual_memory|::VirtualMemoryResult::Failed { code: -12i32 })
                             }
                         }
                     }
@@ -149,11 +149,11 @@ public AlphaBootstrapVirtualMemory satisfies |vm|::VirtualMemoryHost {
     }
 
     machine deallocate(
-        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
+        storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |virtual_memory|::OsPageTicket>
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         // Bump-allocated zeroed Alpha pages are not recycled in this minimal bootstrap provider.
-        let _raw: |vm|::RawMapping = |vm|::discard_mapping(move storage);
+        let _raw: |virtual_memory|::RawMapping = |virtual_memory|::discard_mapping(move storage);
     }
 }

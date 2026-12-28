@@ -4,24 +4,25 @@
 // checks, `wrong_owner`, `punctuation_case`, `public_scan_case`,
 // `public_scan_wrong_offset_case`, and `run_corpus_suite`.
 
-use corpus.omg as corpus_mod;
-use lexer_scan_test.omg as batch_mod;
-use {epsilon_bootstrap_common}/alpha_vm.omg as alpha_mod;
+use corpus.omg;
+use lexer_scan_test.omg;
+use {epsilon_bootstrap_common}/alpha_vm.omg;
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
-use {epsilon_bootstrap_common}/composition.omg as composition_mod;
-use {epsilon_bootstrap_common}/process.omg as process_mod;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {epsilon_bootstrap_common}/composition.omg;
+use {epsilon_bootstrap_common}/process.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 machine encode_eval_rejection_frame(
     code: u32,
     offset: u32
 ) -> [u8; 6]
-    reaches none {
+    reaches none
+{
     [
         2u8,
         (code & 255u32) as u8,
@@ -43,15 +44,16 @@ machine run_evaluator_case(
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
     let selected_outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(64u64 +| source.length +| stdin_payload.length) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
-            match |composition_mod|::epsilon_request(closure, source, stdin_payload, move req_init) {
+            match |composition|::epsilon_request(closure, source, stdin_payload, move req_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
@@ -60,15 +62,15 @@ machine run_evaluator_case(
                     let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                     let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                     let wrote_req: bool8 = blocks? write_with_suffix(work_dir, label, ".request", @req_raw[0..req_length]);
-                    let proc_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(evaluator_exe, @req_raw[0..req_length], 0u64);
+                    let proc_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(evaluator_exe, @req_raw[0..req_length], 0u64);
                     |byte_buffer|::buffer_close(move req_buf);
                     match proc_res.ok && proc_res.exit_code == 0u32 {
                         false -> {
-                            |process_mod|::release_process_result(move proc_res);
+                            |process|::release_process_result(move proc_res);
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
                         },
                         true -> {
-                            let |process_mod|::ProcessResult {
+                            let |process|::ProcessResult {
                                 ok as _,
                                 timed_out as _,
                                 exit_code as _,
@@ -95,9 +97,10 @@ machine run_evaluator_case(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_length];
@@ -120,9 +123,10 @@ machine write_with_suffix(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as init_name } ->
@@ -140,7 +144,7 @@ machine write_with_suffix(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as name_buf } -> {
                             let n_raw: @[u8] = |pages|::as_slice::<u8>(@name_buf.run);
                             let n_length: u64 = |byte_buffer|::min_u64(name_buf.length, n_raw.length);
-                            let ok: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, @n_raw[0..n_length], contents);
+                            let ok: bool8 = blocks? |corpus|::write_work_file(work_dir, @n_raw[0..n_length], contents);
                             |byte_buffer|::buffer_close(move name_buf);
                             ok
                         }
@@ -166,12 +170,13 @@ machine verify_rejection_18(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let wrote_src: bool8 = blocks? write_with_suffix(work_dir, label, ".epsilon", invalid_source);
-    let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(compiler_exe, invalid_source, 0u64);
-    let |process_mod|::ProcessResult {
+    let comp_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(compiler_exe, invalid_source, 0u64);
+    let |process|::ProcessResult {
         ok as comp_ok,
         timed_out as _,
         exit_code as comp_exit_code,
@@ -234,9 +239,10 @@ machine verify_rejection_18(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_length];
@@ -247,11 +253,11 @@ machine verify_rejection_18(
         let alpha_ok: bool8 = match wrote_out && has_alpha_host {
             false -> !has_alpha_host && wrote_out,
             true -> {
-                let alpha_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, alpha_host_tape, invalid_source, 0u64);
+                let alpha_res: |process|::ProcessResult = blocks? |process|::execute_alpha(repo_root, host_kind, alpha_host_tape, invalid_source, 0u64);
                 let a_raw: @[u8] = |pages|::as_slice::<u8>(@alpha_res.stdout.run);
                 let a_length: u64 = |byte_buffer|::min_u64(alpha_res.stdout.length, a_raw.length);
                 let matched: bool8 = alpha_res.ok && alpha_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@a_raw[0..a_length], obs_slice);
-                |process_mod|::release_process_result(move alpha_res);
+                |process|::release_process_result(move alpha_res);
                 matched
             }
         };
@@ -299,17 +305,18 @@ machine compile_and_check_alpha(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
-    let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_compiler_exe, gamma_receipt, 0u64);
+    crashes? Abort
+{
+    let comp_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(alpha_compiler_exe, gamma_receipt, 0u64);
     let outcome: bool8 = match comp_res.ok && comp_res.exit_code == 0u32 {
         false -> {
-            |process_mod|::release_process_result(move comp_res);
+            |process|::release_process_result(move comp_res);
             false
         },
         true -> {
-            let |process_mod|::ProcessResult {
+            let |process|::ProcessResult {
                 ok as _,
                 timed_out as _,
                 exit_code as _,
@@ -321,14 +328,14 @@ machine compile_and_check_alpha(
             let t_length: u64 = |byte_buffer|::min_u64(tape_buf.length, t_raw.length);
             let tape_slice: @[u8] = @t_raw[0..t_length];
             let wrote_tape: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha.tape", tape_slice);
-            let vm_outcome: |alpha_mod|::AlphaObserveOutcome = |alpha_mod|::observe_alpha_tape(tape_slice, payload);
+            let vm_outcome: |alpha_vm|::AlphaObserveOutcome = |alpha_vm|::observe_alpha_tape(tape_slice, payload);
             let vm_raw: @[u8] = |pages|::as_slice::<u8>(@vm_outcome.stdout.run);
             let vm_length: u64 = |byte_buffer|::min_u64(vm_outcome.stdout.length, vm_raw.length);
             let vm_ok: bool8 = wrote_tape && vm_outcome.ok && !vm_outcome.trapped && vm_outcome.exit_code == 0u32 && |byte_buffer|::bytes_equal(
                 @vm_raw[0..vm_length],
                 expected_output
             );
-            |alpha_mod|::release_alpha_outcome(move vm_outcome);
+            |alpha_vm|::release_alpha_outcome(move vm_outcome);
             let seed_ok: bool8 = match vm_ok {
                 false -> false,
                 true -> blocks? run_seed(repo_root, work_dir, name, tape_slice, payload, expected_output, host_kind)
@@ -350,15 +357,16 @@ machine compile_and_check_alpha(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-        let run_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_slice, payload, 0u64);
+        crashes? Abort
+    {
+        let run_res: |process|::ProcessResult = blocks? |process|::execute_alpha(repo_root, host_kind, tape_slice, payload, 0u64);
         let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
         let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
         let wrote_out: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha.output", @r_raw[0..r_length]);
         let matched: bool8 = wrote_out && run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@r_raw[0..r_length], expected_output);
-        |process_mod|::release_process_result(move run_res);
+        |process|::release_process_result(move run_res);
         matched
     }
 }
@@ -386,18 +394,19 @@ machine run_scan_target(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let wrote_src: bool8 = blocks? write_with_suffix(work_dir, name, ".epsilon", source);
-    let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(compiler_exe, source, 0u64);
+    let comp_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(compiler_exe, source, 0u64);
     let outcome: bool8 = match wrote_src && comp_res.ok && comp_res.exit_code == 0u32 {
         false -> {
-            |process_mod|::release_process_result(move comp_res);
+            |process|::release_process_result(move comp_res);
             false
         },
         true -> {
-            let |process_mod|::ProcessResult {
+            let |process|::ProcessResult {
                 ok as _,
                 timed_out as _,
                 exit_code as _,
@@ -457,22 +466,23 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_length];
         let alpha_host_ok: bool8 = match check_alpha_host && has_alpha_host {
             false -> true,
             true -> {
-                let a_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, alpha_host_tape, source, 0u64);
+                let a_res: |process|::ProcessResult = blocks? |process|::execute_alpha(repo_root, host_kind, alpha_host_tape, source, 0u64);
                 let a_raw: @[u8] = |pages|::as_slice::<u8>(@a_res.stdout.run);
                 let a_length: u64 = |byte_buffer|::min_u64(a_res.stdout.length, a_raw.length);
                 let a_slice: @[u8] = @a_raw[0..a_length];
                 let wrote_ao: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha-compiler-output", a_slice);
                 let matched: bool8 = wrote_ao && a_res.ok && a_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(a_slice, obs_slice);
-                |process_mod|::release_process_result(move a_res);
+                |process|::release_process_result(move a_res);
                 matched
             }
         };
@@ -480,9 +490,9 @@ machine run_scan_target(
         let outcome: bool8 = match alpha_host_ok && wrote_obs {
             false -> false,
             true ->
-                match |composition_mod|::decode_module(obs_slice) {
-                    |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } ->
-                        match runtime == |composition_mod|::RUNTIME_STORAGE && module_start <= obs_slice.length {
+                match |composition|::decode_module(obs_slice) {
+                    |composition|::DecodeModuleOutcome::Ok { module_start, runtime } ->
+                        match runtime == |composition|::RUNTIME_STORAGE && module_start <= obs_slice.length {
                             false -> false,
                             true ->
                                 blocks? build_and_verify_target(
@@ -508,8 +518,8 @@ machine run_scan_target(
                                     host_kind
                                 )
                         },
-                    |composition_mod|::DecodeModuleOutcome::Refused { is_rejected as _ } -> false,
-                    |composition_mod|::DecodeModuleOutcome::Invalid -> false
+                    |composition|::DecodeModuleOutcome::Refused { is_rejected as _ } -> false,
+                    |composition|::DecodeModuleOutcome::Invalid -> false
                 }
         };
         outcome
@@ -539,13 +549,14 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(generated.length +| 8192u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as tgt_init } ->
-                match blocks? |composition_mod|::program_source(repo_root, generated, false, "", runtime, move tgt_init) {
+                match blocks? |composition|::program_source(repo_root, generated, false, "", runtime, move tgt_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -605,13 +616,14 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(target_delta.length +| support.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
-                match |process_mod|::delta_request(target_delta, support, 1u32, move req_init) {
+                match |process|::delta_request(target_delta, support, 1u32, move req_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -619,15 +631,15 @@ machine run_scan_target(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
                         let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
-                        let d_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
+                        let d_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
                         |byte_buffer|::buffer_close(move req_buf);
                         match d_res.ok && d_res.exit_code == 0u32 {
                             false -> {
-                                |process_mod|::release_process_result(move d_res);
+                                |process|::release_process_result(move d_res);
                                 false
                             },
                             true -> {
-                                let |process_mod|::ProcessResult {
+                                let |process|::ProcessResult {
                                     ok as _,
                                     timed_out as _,
                                     exit_code as _,
@@ -693,17 +705,18 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-        let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, receipt, 0u64);
+        crashes? Abort
+    {
+        let g_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(gamma_exe, receipt, 0u64);
         let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
-                |process_mod|::release_process_result(move g_res);
+                |process|::release_process_result(move g_res);
                 false
             },
             true -> {
-                let |process_mod|::ProcessResult {
+                let |process|::ProcessResult {
                     ok as _,
                     timed_out as _,
                     exit_code as _,
@@ -725,7 +738,7 @@ machine run_scan_target(
                                 let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
-                                let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
+                                let made: bool8 = blocks? |process|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
                                 let ran_ok: bool8 = match made {
                                     false -> false,
                                     true ->
@@ -782,15 +795,16 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let wrote_in: bool8 = blocks? write_with_suffix(work_dir, name, ".input", payload);
         let wrote_exp: bool8 = match wrote_in {
             false -> false,
             true -> blocks? write_with_suffix(work_dir, name, ".expected", expected_output)
         };
-        let nat_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(native_exe, payload, 0u64);
+        let nat_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(native_exe, payload, 0u64);
         let n_raw: @[u8] = |pages|::as_slice::<u8>(@nat_res.stdout.run);
         let n_length: u64 = |byte_buffer|::min_u64(nat_res.stdout.length, n_raw.length);
         let n_slice: @[u8] = @n_raw[0..n_length];
@@ -799,7 +813,7 @@ machine run_scan_target(
             true -> blocks? write_with_suffix(work_dir, name, ".native.output", n_slice)
         };
         let nat_ok: bool8 = wrote_nat && nat_res.ok && nat_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(n_slice, expected_output);
-        |process_mod|::release_process_result(move nat_res);
+        |process|::release_process_result(move nat_res);
         let eval_ok: bool8 = match nat_ok {
             false -> false,
             true -> blocks? check_evaluator_matches(work_dir, evaluator_exe, closure, name, source, payload, expected_output)
@@ -830,9 +844,10 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(name.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as l_init } ->
@@ -897,9 +912,10 @@ machine run_scan_target(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let call_pattern: @[u8] = "token_tag(self.scanner.token_kind)";
         let replacement: @[u8] = "token_tag(self.scanner.diagnostic_code)";
         let outcome: bool8 = match |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
@@ -959,9 +975,10 @@ public machine run_lexer_scan_suite(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as cg_init } ->
@@ -973,7 +990,7 @@ public machine run_lexer_scan_suite(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as cg_path } -> {
                     let cg_raw: @[u8] = |pages|::as_slice::<u8>(@cg_path.run);
                     let cg_length: u64 = |byte_buffer|::min_u64(cg_path.length, cg_raw.length);
-                    let has_cg: bool8 = blocks? |corpus_mod|::file_exists(@cg_raw[0..cg_length]);
+                    let has_cg: bool8 = blocks? |corpus|::file_exists(@cg_raw[0..cg_length]);
                     let ok: bool8 = blocks? prepare_alpha_host_and_run(
                         repo_root,
                         work_dir,
@@ -1013,9 +1030,10 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let should_build_host: bool8 = has_alpha_compiler && has_compiler_gamma;
         transition should_build_host {
             false ->
@@ -1066,9 +1084,10 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as rc_init } ->
@@ -1080,15 +1099,15 @@ public machine run_lexer_scan_suite(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as rc_buf } -> {
                         let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rc_buf.run);
                         let rc_length: u64 = |byte_buffer|::min_u64(rc_buf.length, rc_raw.length);
-                        let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_compiler_exe, @rc_raw[0..rc_length], 0u64);
+                        let comp_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(alpha_compiler_exe, @rc_raw[0..rc_length], 0u64);
                         |byte_buffer|::buffer_close(move rc_buf);
                         match comp_res.ok && comp_res.exit_code == 0u32 {
                             false -> {
-                                |process_mod|::release_process_result(move comp_res);
+                                |process|::release_process_result(move comp_res);
                                 false
                             },
                             true -> {
-                                let |process_mod|::ProcessResult {
+                                let |process|::ProcessResult {
                                     ok as _,
                                     timed_out as _,
                                     exit_code as _,
@@ -1134,13 +1153,14 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let t_raw: @[u8] = |pages|::as_slice::<u8>(@tape_buf.run);
         let t_length: u64 = |byte_buffer|::min_u64(tape_buf.length, t_raw.length);
         let tape_slice: @[u8] = @t_raw[0..t_length];
-        let wrote_tape: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, "scan-compiler.alpha.tape", tape_slice);
+        let wrote_tape: bool8 = blocks? |corpus|::write_work_file(work_dir, "scan-compiler.alpha.tape", tape_slice);
         wrote_tape && blocks? run_all_lexer_targets(
             repo_root,
             work_dir,
@@ -1175,9 +1195,10 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let str_ok: bool8 = blocks? run_batch_case(
             repo_root,
             work_dir,
@@ -1196,7 +1217,7 @@ public machine run_lexer_scan_suite(
             "lexing/lexer_public_main.epsilon",
             true,
             true,
-            |batch_mod|::build_string_batch(),
+            |lexer_scan_test|::build_string_batch(),
             host_kind
         );
         let pub_ok: bool8 = match str_ok {
@@ -1220,7 +1241,7 @@ public machine run_lexer_scan_suite(
                     "lexing/lexer_public_main.epsilon",
                     false,
                     false,
-                    |batch_mod|::build_lexical_batch(),
+                    |lexer_scan_test|::build_lexical_batch(),
                     host_kind
                 )
         };
@@ -1245,7 +1266,7 @@ public machine run_lexer_scan_suite(
         };
         transition punct_ok {
             false -> false,
-            true -> blocks? |corpus_mod|::run_corpus_suite(repo_root, work_dir, compiler_exe, delta_exe, gamma_exe, support, host_kind)
+            true -> blocks? |corpus|::run_corpus_suite(repo_root, work_dir, compiler_exe, delta_exe, gamma_exe, support, host_kind)
         }
     }
 
@@ -1267,17 +1288,18 @@ public machine run_lexer_scan_suite(
         public_entry_rel: @[u8],
         check_alpha_host: bool8,
         check_wrong_owner: bool8,
-        batch: |batch_mod|::BatchOutcome,
+        batch: |lexer_scan_test|::BatchOutcome,
         host_kind: u8
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match batch {
-            |batch_mod|::BatchOutcome::Failed -> false,
-            |batch_mod|::BatchOutcome::Ok { request, expected } -> {
+            |lexer_scan_test|::BatchOutcome::Failed -> false,
+            |lexer_scan_test|::BatchOutcome::Ok { request, expected } -> {
                 let ok: bool8 = blocks? run_batch_with_buffers(
                     repo_root,
                     work_dir,
@@ -1331,9 +1353,10 @@ public machine run_lexer_scan_suite(
         ) -> bool8
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let req_raw: @[u8] = |pages|::as_slice::<u8>(@request.run);
             let req_length: u64 = |byte_buffer|::min_u64(request.length, req_raw.length);
             let exp_raw: @[u8] = |pages|::as_slice::<u8>(@expected.run);
@@ -1341,7 +1364,7 @@ public machine run_lexer_scan_suite(
             let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                    match blocks? |corpus_mod|::build_scan_source(repo_root, is_public, public_entry_rel, move s_init) {
+                    match blocks? |corpus|::build_scan_source(repo_root, is_public, public_entry_rel, move s_init) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |byte_buffer|::buffer_close(move kept);
                             false
@@ -1396,9 +1419,10 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let punct_ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as r_init } ->
@@ -1426,7 +1450,7 @@ public machine run_lexer_scan_suite(
                             "lexing/lexer_punctuation_main.epsilon",
                             false,
                             false,
-                            |corpus_mod|::build_punctuation_payload_and_expected(move r_init, move e_init),
+                            |corpus|::build_punctuation_payload_and_expected(move r_init, move e_init),
                             host_kind
                         )
                 }
@@ -1449,13 +1473,14 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                match blocks? |corpus_mod|::build_scan_source(repo_root, true, "lexing/lexer_public_main.epsilon", move s_init) {
+                match blocks? |corpus|::build_scan_source(repo_root, true, "lexing/lexer_public_main.epsilon", move s_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -1493,9 +1518,10 @@ public machine run_lexer_scan_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_length: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
         let source: @[u8] = @s_raw[0..s_length];
@@ -1550,10 +1576,11 @@ public machine run_lexer_scan_standalone(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
-    crashes? Abort {
-    let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
+    crashes? Abort
+{
+    let host_kind: u8 = blocks? |process|::detect_host_kind();
     let outcome: bool8 = match host_kind <= 5u8 {
         false -> false,
         true ->
@@ -1584,21 +1611,22 @@ public machine run_lexer_scan_standalone(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? |composition_mod|::load_support(repo_root, move output),
+            |byte_buffer|::BufferOpenOutcome::Failed -> blocks? |composition|::load_support(repo_root, move output),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |byte_buffer|::join_path(stages_dir, "support.bin", move p_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
-                        blocks? |composition_mod|::load_support(repo_root, move output)
+                        blocks? |composition|::load_support(repo_root, move output)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_path } -> {
                         let sp_raw: @[u8] = |pages|::as_slice::<u8>(@sup_path.run);
                         let sp_length: u64 = |byte_buffer|::min_u64(sup_path.length, sp_raw.length);
-                        let exists: bool8 = blocks? |corpus_mod|::file_exists(@sp_raw[0..sp_length]);
+                        let exists: bool8 = blocks? |corpus|::file_exists(@sp_raw[0..sp_length]);
                         let res: |byte_buffer|::BufferGrowOutcome = blocks? choose_support_read(exists, @sp_raw[0..sp_length], repo_root, move output);
                         |byte_buffer|::buffer_close(move sup_path);
                         res
@@ -1615,12 +1643,13 @@ public machine run_lexer_scan_standalone(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition exists {
                 true -> blocks? |byte_buffer|::read_file_exact(support_path, move output),
-                false -> blocks? |composition_mod|::load_support(repo_root, move output)
+                false -> blocks? |composition|::load_support(repo_root, move output)
             }
         }
     }
@@ -1634,10 +1663,11 @@ public machine run_lexer_scan_standalone(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
         crashes? Trap
-        crashes? Abort {
-        transition host_kind == |process_mod|::HOST_WINDOWS_X64 {
+        crashes? Abort
+    {
+        transition host_kind == |process|::HOST_WINDOWS_X64 {
             true -> blocks? resolve_with_exe_suffix(directory, primary_name, alt_name, ".exe", move output),
             false -> blocks? resolve_with_exe_suffix(directory, primary_name, alt_name, "", move output)
         }
@@ -1651,9 +1681,10 @@ public machine run_lexer_scan_standalone(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? check_candidate_name(directory, primary_name, exe_suffix, move output) {
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as hit } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move hit },
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept1 } ->
@@ -1682,9 +1713,10 @@ public machine run_lexer_scan_standalone(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
+            reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable active: |byte_buffer|::ByteBuffer = move output;
             |byte_buffer|::buffer_clear(@mutable active);
             let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(base_name.length +| suffix.length +| 8u64) {
@@ -1712,7 +1744,7 @@ public machine run_lexer_scan_standalone(
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_buf } -> {
                                             let f_raw: @[u8] = |pages|::as_slice::<u8>(@full_buf.run);
                                             let f_length: u64 = |byte_buffer|::min_u64(full_buf.length, f_raw.length);
-                                            let exists: bool8 = blocks? |corpus_mod|::file_exists(@f_raw[0..f_length]);
+                                            let exists: bool8 = blocks? |corpus|::file_exists(@f_raw[0..f_length]);
                                             match exists {
                                                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move full_buf },
                                                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move full_buf }
@@ -1736,9 +1768,10 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as d_init } ->
@@ -1800,9 +1833,10 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let d_raw: @[u8] = |pages|::as_slice::<u8>(@delta_buf.run);
         let d_length: u64 = |byte_buffer|::min_u64(delta_buf.length, d_raw.length);
         let delta_exe: @[u8] = @d_raw[0..d_length];
@@ -1812,7 +1846,7 @@ public machine run_lexer_scan_standalone(
         let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as cl_init } ->
-                match blocks? |composition_mod|::load_evaluator_closure(repo_root, move cl_init) {
+                match blocks? |composition|::load_evaluator_closure(repo_root, move cl_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -1850,9 +1884,10 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ev_init } ->
@@ -1894,9 +1929,10 @@ public machine run_lexer_scan_standalone(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? resolve_binary_in_dir(stages_dir, "epsilon", "epsilon-p2", host_kind, move ev_init) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as found } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move found },
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
@@ -1916,9 +1952,10 @@ public machine run_lexer_scan_standalone(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         mutable active: |byte_buffer|::ByteBuffer = move output;
         |byte_buffer|::buffer_clear(@mutable active);
         let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::join_path(work_dir, "scan-evaluator", move active) {
@@ -1926,7 +1963,7 @@ public machine run_lexer_scan_standalone(
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ev_path } -> {
                 let ev_raw: @[u8] = |pages|::as_slice::<u8>(@ev_path.run);
                 let ev_length: u64 = |byte_buffer|::min_u64(ev_path.length, ev_raw.length);
-                let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, closure, 1u32, @ev_raw[0..ev_length], host_kind);
+                let built: bool8 = blocks? |process|::build_delta_native(delta_exe, gamma_exe, support, closure, 1u32, @ev_raw[0..ev_length], host_kind);
                 match built {
                     true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move ev_path },
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move ev_path }
@@ -1948,13 +1985,14 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as cs_init } ->
-                match blocks? |composition_mod|::compiler_source(repo_root, true, closure, move cs_init) {
+                match blocks? |composition|::compiler_source(repo_root, true, closure, move cs_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -1992,16 +2030,17 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let cs_raw: @[u8] = |pages|::as_slice::<u8>(@comp_src_buf.run);
         let cs_length: u64 = |byte_buffer|::min_u64(comp_src_buf.length, cs_raw.length);
         let comp_src: @[u8] = @cs_raw[0..cs_length];
         let outcome: bool8 = match |byte_buffer|::buffer_open(comp_src.length +| support.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
-                match |process_mod|::delta_request(comp_src, support, 1u32, move req_init) {
+                match |process|::delta_request(comp_src, support, 1u32, move req_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -2009,15 +2048,15 @@ public machine run_lexer_scan_standalone(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
                         let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
-                        let d_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
+                        let d_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
                         |byte_buffer|::buffer_close(move req_buf);
                         match d_res.ok && d_res.exit_code == 0u32 {
                             false -> {
-                                |process_mod|::release_process_result(move d_res);
+                                |process|::release_process_result(move d_res);
                                 false
                             },
                             true -> {
-                                let |process_mod|::ProcessResult {
+                                let |process|::ProcessResult {
                                     ok as _,
                                     timed_out as _,
                                     exit_code as _,
@@ -2028,7 +2067,7 @@ public machine run_lexer_scan_standalone(
                                 let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rc_buf.run);
                                 let rc_length: u64 = |byte_buffer|::min_u64(rc_buf.length, rc_raw.length);
                                 let receipt: @[u8] = @rc_raw[0..rc_length];
-                                let wrote_cg: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, "compiler.gamma", receipt);
+                                let wrote_cg: bool8 = blocks? |corpus|::write_work_file(work_dir, "compiler.gamma", receipt);
                                 let ok: bool8 = match wrote_cg {
                                     false -> false,
                                     true ->
@@ -2067,17 +2106,18 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
-        let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, comp_receipt, 0u64);
+        crashes? Abort
+    {
+        let g_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(gamma_exe, comp_receipt, 0u64);
         let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
-                |process_mod|::release_process_result(move g_res);
+                |process|::release_process_result(move g_res);
                 false
             },
             true -> {
-                let |process_mod|::ProcessResult {
+                let |process|::ProcessResult {
                     ok as _,
                     timed_out as _,
                     exit_code as _,
@@ -2099,7 +2139,7 @@ public machine run_lexer_scan_standalone(
                                 let cp_raw: @[u8] = |pages|::as_slice::<u8>(@comp_path.run);
                                 let cp_length: u64 = |byte_buffer|::min_u64(comp_path.length, cp_raw.length);
                                 let comp_exe: @[u8] = @cp_raw[0..cp_length];
-                                let made: bool8 = blocks? |process_mod|::make_executable_file(comp_exe, @b_raw[0..b_length], host_kind);
+                                let made: bool8 = blocks? |process|::make_executable_file(comp_exe, @b_raw[0..b_length], host_kind);
                                 let ran_ok: bool8 = match made {
                                     false -> false,
                                     true ->
@@ -2140,13 +2180,14 @@ public machine run_lexer_scan_standalone(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
-                match blocks? |process_mod|::gamma_backend_source(repo_root, "alpha", move src_init) {
+                match blocks? |process|::gamma_backend_source(repo_root, "alpha", move src_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
                         false
@@ -2154,15 +2195,15 @@ public machine run_lexer_scan_standalone(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
                         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
                         let s_length: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
-                        let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, @s_raw[0..s_length], 0u64);
+                        let g_res: |process|::ProcessResult = blocks? |corpus|::run_simple_process(gamma_exe, @s_raw[0..s_length], 0u64);
                         |byte_buffer|::buffer_close(move src_buf);
                         match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
                             false -> {
-                                |process_mod|::release_process_result(move g_res);
+                                |process|::release_process_result(move g_res);
                                 false
                             },
                             true -> {
-                                let |process_mod|::ProcessResult {
+                                let |process|::ProcessResult {
                                     ok as _,
                                     timed_out as _,
                                     exit_code as _,
@@ -2184,7 +2225,7 @@ public machine run_lexer_scan_standalone(
                                                 let ap_raw: @[u8] = |pages|::as_slice::<u8>(@ap_path.run);
                                                 let ap_length: u64 = |byte_buffer|::min_u64(ap_path.length, ap_raw.length);
                                                 let alpha_comp_exe: @[u8] = @ap_raw[0..ap_length];
-                                                let made: bool8 = blocks? |process_mod|::make_executable_file(alpha_comp_exe, @ab_raw[0..ab_length], host_kind);
+                                                let made: bool8 = blocks? |process|::make_executable_file(alpha_comp_exe, @ab_raw[0..ab_length], host_kind);
                                                 let ran: bool8 = match made {
                                                     false -> false,
                                                     true ->

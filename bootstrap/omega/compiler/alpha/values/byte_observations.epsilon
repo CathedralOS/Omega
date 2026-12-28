@@ -178,33 +178,33 @@ machine OmegaScalarCompiler::byte_branch(@mutable self, opcode: i32, bound: i32,
 // r6 counts pending continuation bytes. r7 and r8 bound the next byte,
 // excluding overlong encodings, surrogates and values above U+10FFFF.
 machine OmegaScalarCompiler::emit_utf8_step(@mutable self, loop_label: i32, bad: i32) -> i32 {
-    let lead: i32 = self.tape.new_label();
-    let two: i32 = self.tape.new_label();
-    let three: i32 = self.tape.new_label();
-    let four: i32 = self.tape.new_label();
-    let e0: i32 = self.tape.new_label();
-    let ed: i32 = self.tape.new_label();
-    let f0: i32 = self.tape.new_label();
-    let f4: i32 = self.tape.new_label();
-    return (self.tape.emit_rx_label(13, 6, lead) == 1) &&
+    let lead_byte_label: i32 = self.tape.new_label();
+    let two_byte_label: i32 = self.tape.new_label();
+    let three_byte_label: i32 = self.tape.new_label();
+    let four_byte_label: i32 = self.tape.new_label();
+    let lead_e0_label: i32 = self.tape.new_label();
+    let lead_ed_label: i32 = self.tape.new_label();
+    let lead_f0_label: i32 = self.tape.new_label();
+    let lead_f4_label: i32 = self.tape.new_label();
+    return (self.tape.emit_rx_label(13, 6, lead_byte_label) == 1) &&
         (self.tape.emit_rrx_label(15, 4, 7, bad) == 1) &&
         (self.tape.emit_rrx_label(15, 8, 4, bad) == 1) &&
         (self.tape.emit_rr(4, 6, 5) == 1) &&
         (self.tape.emit_imm(7, 128, 0) == 1) && (self.tape.emit_imm(8, 191, 0) == 1) &&
         (self.tape.emit_jump_label(12, loop_label) == 1) &&
-        (self.tape.define_label(lead) == 1) &&
+        (self.tape.define_label(lead_byte_label) == 1) &&
         (self.byte_branch(15, 128, loop_label) == 1) && (self.byte_branch(15, 194, bad) == 1) &&
-        (self.byte_branch(15, 224, two) == 1) && (self.byte_branch(16, 224, e0) == 1) &&
-        (self.byte_branch(16, 237, ed) == 1) && (self.byte_branch(15, 240, three) == 1) &&
-        (self.byte_branch(16, 240, f0) == 1) && (self.byte_branch(15, 244, four) == 1) &&
-        (self.byte_branch(16, 244, f4) == 1) && (self.tape.emit_jump_label(12, bad) == 1) &&
-        (self.utf8_lead(two, 1, 128, 191, loop_label) == 1) &&
-        (self.utf8_lead(three, 2, 128, 191, loop_label) == 1) &&
-        (self.utf8_lead(four, 3, 128, 191, loop_label) == 1) &&
-        (self.utf8_lead(e0, 2, 160, 191, loop_label) == 1) &&
-        (self.utf8_lead(ed, 2, 128, 159, loop_label) == 1) &&
-        (self.utf8_lead(f0, 3, 144, 191, loop_label) == 1) &&
-        (self.utf8_lead(f4, 3, 128, 143, loop_label) == 1);
+        (self.byte_branch(15, 224, two_byte_label) == 1) && (self.byte_branch(16, 224, lead_e0_label) == 1) &&
+        (self.byte_branch(16, 237, lead_ed_label) == 1) && (self.byte_branch(15, 240, three_byte_label) == 1) &&
+        (self.byte_branch(16, 240, lead_f0_label) == 1) && (self.byte_branch(15, 244, four_byte_label) == 1) &&
+        (self.byte_branch(16, 244, lead_f4_label) == 1) && (self.tape.emit_jump_label(12, bad) == 1) &&
+        (self.utf8_lead(two_byte_label, 1, 128, 191, loop_label) == 1) &&
+        (self.utf8_lead(three_byte_label, 2, 128, 191, loop_label) == 1) &&
+        (self.utf8_lead(four_byte_label, 3, 128, 191, loop_label) == 1) &&
+        (self.utf8_lead(lead_e0_label, 2, 160, 191, loop_label) == 1) &&
+        (self.utf8_lead(lead_ed_label, 2, 128, 159, loop_label) == 1) &&
+        (self.utf8_lead(lead_f0_label, 3, 144, 191, loop_label) == 1) &&
+        (self.utf8_lead(lead_f4_label, 3, 128, 143, loop_label) == 1);
 }
 
 machine OmegaScalarCompiler::utf8_lead(@mutable self, label: i32, tails: i32, low: i32, high: i32, loop_label: i32) -> i32 {

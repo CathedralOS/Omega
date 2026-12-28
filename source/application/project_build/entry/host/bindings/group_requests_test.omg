@@ -1,8 +1,8 @@
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {lowered_program_names}/publication_facts.omg as published;
-use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
-use {psi_artifact_codec}/publication/declaration_tags.omg as decl;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg;
 use product/group_imports_test.omg as selection;
 use host/bindings/group_requests.omg as adapter;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -33,7 +33,7 @@ public trait GroupRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -42,7 +42,7 @@ machine check(
     condition: bool8
 )
     ensures condition
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition condition {
@@ -166,7 +166,7 @@ machine prepare_plan(
     buffer: @mutable |fixtures|::Buffers,
     with_requests: bool8
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     |publish|::reset_publish_input(@mutable buffer.input);
@@ -235,7 +235,7 @@ machine publish_plan(
     buffer: @mutable |fixtures|::Buffers,
     with_requests: bool8
 ) -> |publish|::CanonicalPublishResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_plan(buffer, with_requests);
@@ -247,7 +247,7 @@ machine invoke(
     published: |publish|::CanonicalPublishResult
 ) -> |receiver|::Invocation
     terminates?
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check(published.ok && published.written > 0 && published.written <= buffer.artifact.length);
@@ -261,7 +261,7 @@ public machine test_group_receiver_requires_sites_only_with_the_service(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -290,7 +290,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -713,164 +713,164 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
 // A duplicate on the last occupied bytes succeeds. Only the same
 // registration may reuse its tag, and the evaluated loan must still be valid.
 machine check_full_tag_pool(
-    vm: @mutable |storage|::InterpreterState
+    interpreter: @mutable |storage|::InterpreterState
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable tags: |tickets|::GroupTags;
     tags.used = tags.bytes.length - 4;
-    check(|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
+    check(|adapter|::retain_tag(@mutable tags, 1, "unit", interpreter));
     check(tags.count == 1 && tags.used == tags.bytes.length);
-    check(|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
-    check(!|adapter|::retain_tag(@mutable tags, 0, "unit", vm));
-    check(!|adapter|::retain_tag(@mutable tags, 1, "unix", vm));
-    mutable mutable_tag_binding: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    check(|adapter|::retain_tag(@mutable tags, 1, "unit", interpreter));
+    check(!|adapter|::retain_tag(@mutable tags, 0, "unit", interpreter));
+    check(!|adapter|::retain_tag(@mutable tags, 1, "unix", interpreter));
+    mutable mutable_tag_binding: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 1);
     mutable_tag_binding.access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::set_tmp_place(vm, 1, mutable_tag_binding);
-    check(!|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
-    mutable shared_tag_binding: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    |fixtures|::set_tmp_place(interpreter, 1, mutable_tag_binding);
+    check(!|adapter|::retain_tag(@mutable tags, 1, "unit", interpreter));
+    mutable shared_tag_binding: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 1);
     shared_tag_binding.access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::set_tmp_place(vm, 1, shared_tag_binding);
+    |fixtures|::set_tmp_place(interpreter, 1, shared_tag_binding);
     check(tags.count == 1 && tags.used == tags.bytes.length);
 }
 
 // A helper can configure an issued group. Target code 1 names linux_x86_64
 // and the request disables Psi for that registration and target only.
 machine exercise_engine(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     host: @mutable |tickets|::Activation,
-    act_bufs: @mutable |tickets|::ActivationBuffers,
+    activation_buffers: @mutable |tickets|::ActivationBuffers,
     rows: @[|records|::StructuralRow],
     invocation: u64
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 16, boundary_id: 9, request: |source|::Request::ConfigureTestEngine }];
-    vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 16, boundary_id: 10 };
-    check(|adapter|::setting_at(@calls[..], vm.waiting.call.site, 0) in |adapter|::Setting::Other);
-    vm.waiting.call.site.boundary_id = 9;
-    let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
+    interpreter.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 16, boundary_id: 10 };
+    check(|adapter|::setting_at(@calls[..], interpreter.waiting.call.site, 0) in |adapter|::Setting::Other);
+    interpreter.waiting.call.site.boundary_id = 9;
+    let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], interpreter.waiting.call.site, 0);
     check(setting in |adapter|::Setting::Engine);
     // The tag's byte view cannot substitute for the three integer selectors.
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    vm.waiting.call.structural_count = 1;
-    vm.waiting.call.scalar_count = 3;
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));
-    |fixtures|::set_tmp_scalar(vm, 1, |values|::u64_val(0));
-    |fixtures|::set_tmp_scalar(vm, 2, |values|::u64_val(2));
-    mutable shared_engine_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    interpreter.waiting.call.structural_count = 1;
+    interpreter.waiting.call.scalar_count = 3;
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(1));
+    |fixtures|::set_tmp_scalar(interpreter, 1, |values|::u64_val(0));
+    |fixtures|::set_tmp_scalar(interpreter, 2, |values|::u64_val(2));
+    mutable shared_engine_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     shared_engine_receiver.access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::set_tmp_place(vm, 0, shared_engine_receiver);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    mutable mutable_engine_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    |fixtures|::set_tmp_place(interpreter, 0, shared_engine_receiver);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    mutable mutable_engine_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     mutable_engine_receiver.access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::set_tmp_place(vm, 0, mutable_engine_receiver);
-    mutable selector_with_high_bits: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    |fixtures|::set_tmp_place(interpreter, 0, mutable_engine_receiver);
+    mutable selector_with_high_bits: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 0);
     selector_with_high_bits.hi = 1;
-    |fixtures|::set_tmp_scalar(vm, 0, selector_with_high_bits);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    mutable restored_selector: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    |fixtures|::set_tmp_scalar(interpreter, 0, selector_with_high_bits);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    mutable restored_selector: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 0);
     restored_selector.hi = 0;
-    |fixtures|::set_tmp_scalar(vm, 0, restored_selector);
-    mutable narrow_selector: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
+    |fixtures|::set_tmp_scalar(interpreter, 0, restored_selector);
+    mutable narrow_selector: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 1);
     narrow_selector.width_bits = 32;
-    |fixtures|::set_tmp_scalar(vm, 1, narrow_selector);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    mutable full_width_selector: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 1);
+    |fixtures|::set_tmp_scalar(interpreter, 1, narrow_selector);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    mutable full_width_selector: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 1);
     full_width_selector.width_bits = 64;
-    |fixtures|::set_tmp_scalar(vm, 1, full_width_selector);
-    |fixtures|::set_tmp_scalar(vm, 2, |values|::bool_val(true));
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    |fixtures|::set_tmp_scalar(vm, 2, |values|::u64_val(2));
+    |fixtures|::set_tmp_scalar(interpreter, 1, full_width_selector);
+    |fixtures|::set_tmp_scalar(interpreter, 2, |values|::bool_val(true));
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    |fixtures|::set_tmp_scalar(interpreter, 2, |values|::u64_val(2));
     check(|engines|::for_profile(@host.groups[0].engines, 2u8).psi == 0u8);
-    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
+    check(|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
     check(host.tags.count == 2 && host.tags.used == 8);
 }
 
 // Output fixtures carry byte views. An explicit empty expectation must
 // survive Build return and a rejected update must preserve the prior value.
 machine exercise_expectations(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     host: @mutable |tickets|::Activation,
-    act_bufs: @mutable |tickets|::ActivationBuffers,
+    activation_buffers: @mutable |tickets|::ActivationBuffers,
     rows: @[|records|::StructuralRow],
     invocation: u64
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let calls: [|source|::Call; 1] = [|source|::Call { machine_id: 4, operation_id: 17, boundary_id: 10, request: |source|::Request::ConfigureTestFixture }];
-    vm.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 17, boundary_id: 10 };
-    let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], vm.waiting.call.site, 0);
+    interpreter.waiting.call.site = |requests|::Site { machine_id: 4, operation_id: 17, boundary_id: 10 };
+    let setting: |adapter|::Setting = |adapter|::setting_at(@calls[..], interpreter.waiting.call.site, 0);
     check(setting in |adapter|::Setting::Fixture);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    vm.waiting.call.structural_count = 3;
-    vm.waiting.call.scalar_count = 1;
-    |fixtures|::set_tmp_place(vm, 1, |storage|::PlaceBinding { kind: |storage|::PLACE_BYTES_SEMANTIC, access: |tags|::ACCESS_SHARED_BORROW,.. });
-    |fixtures|::set_tmp_place(vm, 2, |storage|::PlaceBinding { kind: |storage|::PLACE_BYTES_ARENA, access: |tags|::ACCESS_SHARED_BORROW, len: 2,.. });
-    |fixtures|::set_byte(vm, 0, 0u8);
-    |fixtures|::set_byte(vm, 1, 255u8);
-    vm.byte_arena_used = 2;
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
-    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    interpreter.waiting.call.structural_count = 3;
+    interpreter.waiting.call.scalar_count = 1;
+    |fixtures|::set_tmp_place(interpreter, 1, |storage|::PlaceBinding { kind: |storage|::PLACE_BYTES_SEMANTIC, access: |tags|::ACCESS_SHARED_BORROW,.. });
+    |fixtures|::set_tmp_place(interpreter, 2, |storage|::PlaceBinding { kind: |storage|::PLACE_BYTES_ARENA, access: |tags|::ACCESS_SHARED_BORROW, len: 2,.. });
+    |fixtures|::set_byte(interpreter, 0, 0u8);
+    |fixtures|::set_byte(interpreter, 1, 255u8);
+    interpreter.byte_arena_used = 2;
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(0));
+    check(|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
     check(
-        match |streams|::lookup_stdin(@act_bufs.streams, 0) {
+        match |streams|::lookup_stdin(@activation_buffers.streams, 0) {
             |streams|::View::Present { start, length } -> {
-                let data: @[u8] = |streams|::bytes_slice(@act_bufs.streams);
-                length == 2 && start < data.length && start + 1u64 < data.length && data[start] == 0u8 && data[start + 1u64] == 255u8
+                let data: @[u8] = |streams|::bytes_slice(@activation_buffers.streams);
+                length == 2 && start < data.length && start + 1u64 < data.length && data [start] == 0u8 && data [start + 1u64] == 255u8
             },
             _ -> false
         }
     );
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(3));
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));
-    mutable expectation_with_high_bits: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(3));
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(1));
+    mutable expectation_with_high_bits: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 0);
     expectation_with_high_bits.hi = 1;
-    |fixtures|::set_tmp_scalar(vm, 0, expectation_with_high_bits);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    mutable restored_expectation: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    |fixtures|::set_tmp_scalar(interpreter, 0, expectation_with_high_bits);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    mutable restored_expectation: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 0);
     restored_expectation.hi = 0;
-    |fixtures|::set_tmp_scalar(vm, 0, restored_expectation);
-    mutable nonempty_argument: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    |fixtures|::set_tmp_scalar(interpreter, 0, restored_expectation);
+    mutable nonempty_argument: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 1);
     nonempty_argument.len = 1;
-    |fixtures|::set_tmp_place(vm, 1, nonempty_argument);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "x", rows, vm));
-    mutable empty_argument: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+    |fixtures|::set_tmp_place(interpreter, 1, nonempty_argument);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "x", rows, interpreter));
+    mutable empty_argument: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 1);
     empty_argument.len = 0;
-    |fixtures|::set_tmp_place(vm, 1, empty_argument);
-    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    |fixtures|::set_byte(vm, 1, 65u8);
-    vm.byte_arena_used = 1;
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(2));
-    |fixtures|::set_tmp_place(vm, 2, |fixtures|::vm_tmp_place(vm, 1));
-    mutable mutable_expectation_input: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+    |fixtures|::set_tmp_place(interpreter, 1, empty_argument);
+    check(|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    |fixtures|::set_byte(interpreter, 1, 65u8);
+    interpreter.byte_arena_used = 1;
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(2));
+    |fixtures|::set_tmp_place(interpreter, 2, |fixtures|::vm_tmp_place(interpreter, 1));
+    mutable mutable_expectation_input: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 2);
     mutable_expectation_input.access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::set_tmp_place(vm, 2, mutable_expectation_input);
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
-    mutable shared_expectation_input: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+    |fixtures|::set_tmp_place(interpreter, 2, mutable_expectation_input);
+    check(!|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
+    mutable shared_expectation_input: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 2);
     shared_expectation_input.access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::set_tmp_place(vm, 2, shared_expectation_input);
-    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
+    |fixtures|::set_tmp_place(interpreter, 2, shared_expectation_input);
+    check(|adapter|::configure(host, activation_buffers, invocation, setting, "", rows, interpreter));
 }
 
 // Present explicit pending calls for the inspected fixture. Publication
 // of actual selected operations and the interpreter replies are separate.
 machine exercise(
-    vm: @mutable |storage|::InterpreterState,
+    interpreter: @mutable |storage|::InterpreterState,
     host: @mutable |tickets|::Activation,
-    act_bufs: @mutable |tickets|::ActivationBuffers,
+    activation_buffers: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let root: u64 = host.original.root;
-    vm.waiting.serial = 8;
-    vm.waiting.call = |requests|::Pending {
+    interpreter.waiting.serial = 8;
+    interpreter.waiting.call = |requests|::Pending {
         available: true,
         serial: 8,
         receiver_root: root,
@@ -882,7 +882,7 @@ machine exercise(
     };
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, host.group_layout.tests_field as u64);
     |fixtures|::set_tmp_place(
-        vm,
+        interpreter,
         0,
         |storage|::PlaceBinding {
             kind: |storage|::PLACE_HOME,
@@ -893,30 +893,30 @@ machine exercise(
             ..
         }
     );
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    mutable nested_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
+    mutable nested_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     nested_receiver.path = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, 61);
-    |fixtures|::set_tmp_place(vm, 0, nested_receiver);
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    mutable group_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    |fixtures|::set_tmp_place(interpreter, 0, nested_receiver);
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
+    mutable group_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     group_receiver.path = path;
-    |fixtures|::set_tmp_place(vm, 0, group_receiver);
-    mutable mutable_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    |fixtures|::set_tmp_place(interpreter, 0, group_receiver);
+    mutable mutable_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     mutable_receiver.access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::set_tmp_place(vm, 0, mutable_receiver);
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    mutable shared_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+    |fixtures|::set_tmp_place(interpreter, 0, mutable_receiver);
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
+    mutable shared_receiver: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(interpreter, 0);
     shared_receiver.access = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::set_tmp_place(vm, 0, shared_receiver);
-    check(|adapter|::dispatch(host, act_bufs, 10, vm) in |tickets|::Result::Refused);
+    |fixtures|::set_tmp_place(interpreter, 0, shared_receiver);
+    check(|adapter|::dispatch(host, activation_buffers, 10, interpreter) in |tickets|::Result::Refused);
     check(host.issued == 0);
-    match |adapter|::respond(host, act_bufs, 9, vm) {
+    match |adapter|::respond(host, activation_buffers, 9, interpreter) {
         |requests|::Response::Unsigned { serial, value } -> check(serial == 8 && value == 0),
         _ -> {
             crash Trap;
         }
     };
-    vm.waiting.call = |requests|::Pending {
+    interpreter.waiting.call = |requests|::Pending {
         available: true,
         serial: 9,
         receiver_root: root,
@@ -928,27 +928,27 @@ machine exercise(
         result_type: 5,
         ..
     };
-    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    vm.waiting.serial = 9;
-    mutable narrow_ticket: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    |fixtures|::set_tmp_scalar(interpreter, 0, |values|::u64_val(0));
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
+    interpreter.waiting.serial = 9;
+    mutable narrow_ticket: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 0);
     narrow_ticket.width_bits = 32;
-    |fixtures|::set_tmp_scalar(vm, 0, narrow_ticket);
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    mutable full_width_ticket: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(vm, 0);
+    |fixtures|::set_tmp_scalar(interpreter, 0, narrow_ticket);
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
+    mutable full_width_ticket: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(interpreter, 0);
     full_width_ticket.width_bits = 64;
-    |fixtures|::set_tmp_scalar(vm, 0, full_width_ticket);
-    vm.waiting.call.scoped_reference = false;
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
-    vm.waiting.call.scoped_reference = true;
+    |fixtures|::set_tmp_scalar(interpreter, 0, full_width_ticket);
+    interpreter.waiting.call.scoped_reference = false;
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
+    interpreter.waiting.call.scoped_reference = true;
     check(host.consumed == 0);
-    match |adapter|::respond(host, act_bufs, 9, vm) {
+    match |adapter|::respond(host, activation_buffers, 9, interpreter) {
         |requests|::Response::ScopedReference { serial, result_type } -> check(serial == 9 && result_type == 5),
         _ -> {
             crash Trap;
         }
     };
-    check(|adapter|::dispatch(host, act_bufs, 9, vm) in |tickets|::Result::Refused);
+    check(|adapter|::dispatch(host, activation_buffers, 9, interpreter) in |tickets|::Result::Refused);
 
     check(host.group_count == 1 && host.groups[0].index == 0);
 }
@@ -959,14 +959,14 @@ machine exercise(
 machine publish_registration(
     buffer: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     prepare_plan(buffer, true);
     buffer.input.structural_fields[1].id = 2;
     buffer.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
     buffer.input.structural_types[4].descriptor_cleanup = true;
-    buffer.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |decl|::SEG_FIELD, u64_a: 2, .. };
+    buffer.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |declaration_tags|::SEG_FIELD, u64_a: 2, .. };
     buffer.input.path_seg_count = 1;
     buffer.input.struct_args[0] = |publish|::PublishedStructArg {
         place_id: 1,
@@ -976,7 +976,7 @@ machine publish_registration(
     };
     buffer.input.struct_arg_count = 1;
     buffer.input.struct_ops[0] = |publish|::PublishedStructOp {
-        op_tag: |ops|::OP_BOUNDARY_CALL,
+        op_tag: |structural_operation_encode|::OP_BOUNDARY_CALL,
         result_kind: |tags|::CALL_RESULT_SCALAR,
         id_a: 7,
         count_a: 1,
@@ -1003,7 +1003,7 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1070,7 +1070,7 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies GroupRequestTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates?
     crashes? Trap
 {
@@ -1095,14 +1095,14 @@ public trait SuspendedStorageTests {
     machine run(
         state: @mutable |storage|::InterpreterState
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data StorageTest = machine(state: @mutable |storage|::InterpreterState) reaches |os_vm|::OsPageMemory crashes? Trap;
+public data StorageTest = machine(state: @mutable |storage|::InterpreterState) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_state<const Test: StorageTest>()
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |storage|::create_interpreter_state() {
@@ -1121,7 +1121,7 @@ public machine test_record_field_must_be_unique_on_its_owner(
     state: @mutable |storage|::InterpreterState
 )
     satisfies SuspendedStorageTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     check(!|storage|::unique_record_field(state, 2, 7, 3));
@@ -1137,7 +1137,7 @@ public machine test_vacant_home_rejects_invalid_or_occupied_roots(
     state: @mutable |storage|::InterpreterState
 )
     satisfies SuspendedStorageTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable home: |storage|::PlaceBinding = |storage|::empty_place();
@@ -1159,7 +1159,7 @@ public machine test_only_committed_arena_bytes_are_visible(
     state: @mutable |storage|::InterpreterState
 )
     satisfies SuspendedStorageTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let allocation: |storage|::ArenaAllocResult = |storage|::arena_alloc(state, 3);
@@ -1178,7 +1178,7 @@ public machine test_invalid_snapshot_preserves_binary_fixture(
     state: @mutable |storage|::InterpreterState
 )
     satisfies SuspendedStorageTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |streams|::allocate(1, 1) {

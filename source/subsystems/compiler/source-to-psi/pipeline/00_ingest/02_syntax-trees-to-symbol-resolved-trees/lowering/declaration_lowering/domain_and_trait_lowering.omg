@@ -136,7 +136,7 @@ machine plan_proof_facts_loop(
                     ),
                 false -> {
                     let is_mem: bool8 = fact_kinds[index] == FACT_KIND_MEMBERSHIP;
-                    let next_expr: u32 = match is_mem {
+                    let next_expression: u32 = match is_mem {
                         true -> expr_count,
                         false -> saturating_inc_u32(expr_count)
                     };
@@ -148,7 +148,16 @@ machine plan_proof_facts_loop(
                         true -> saturating_inc_u32(pending_mem_count),
                         false -> pending_mem_count
                     };
-                    plan_proof_facts_loop(fact_kinds, excluded_offsets, has_authored_exposure, index + 1u64, next_expr, next_mem, next_pending, skipped_count)
+                    plan_proof_facts_loop(
+                        fact_kinds,
+                        excluded_offsets,
+                        has_authored_exposure,
+                        index + 1u64,
+                        next_expression,
+                        next_mem,
+                        next_pending,
+                        skipped_count
+                    )
                 }
             }
         }

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use publish_canonical_psiart.omg as publisher;
 use production/publication/translation_arenas.omg as arenas_mod;
 use production/publication/structure/block_state.omg;
@@ -48,14 +48,14 @@ machine proved_arithmetic(
     slot: u64
 ) -> bool8 {
     let insts: @[|lowered_ir|::LoweredInst] = |lowered_ir|::insts_slice(program);
-    let inst_count: u64 = program.inst_count as u64;
-    let scan_limit: u64 = match inst_count <= insts.length {
-        true -> inst_count,
+    let instruction_count: u64 = program.inst_count as u64;
+    let scan_limit: u64 = match instruction_count <= insts.length {
+        true -> instruction_count,
         false -> insts.length
     };
     transition slot > scan_limit {
         true -> false,
-        false -> scan(insts, verdict, slot, scan_limit, scan_limit == inst_count)
+        false -> scan(insts, verdict, slot, scan_limit, scan_limit == instruction_count)
     }
 
     machine scan(
@@ -121,23 +121,23 @@ machine emit_integer_site(
     let left: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
     let right: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
     let value: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
-    let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
+    let first_scalar_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let shift: bool8 = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
-    let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    let lhs_fact: |facts|::OperandFact = |evidence|::fact(
+    let second_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+    let left_operand_fact: |facts|::OperandFact = |evidence|::fact(
         verdict,
         instruction.arg_a,
         left,
         @workspace.input,
-        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
+        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
         state.first_op
     );
-    mutable rhs_fact: |facts|::OperandFact = |evidence|::fact(
+    mutable right_operand_fact: |facts|::OperandFact = |evidence|::fact(
         verdict,
         instruction.arg_b,
         right,
         @workspace.input,
-        |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
+        |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
         state.first_op
     );
     // Translate only the exact pair established at this use. An
@@ -147,7 +147,7 @@ machine emit_integer_site(
             let sum: |checked_verdict|::BoundedSum = |checked_verdict|::bounded_sum_at(verdict, slot);
             match sum.left == instruction.arg_a && sum.right == instruction.arg_b {
                 true -> {
-                    rhs_fact.fits_with = left;
+                    right_operand_fact.fits_with = left;
                 },
                 false -> {}
             };
@@ -159,7 +159,7 @@ machine emit_integer_site(
             let order: |checked_verdict|::ValueOrder = |checked_verdict|::operand_order_at(verdict, slot);
             match order.lower == instruction.arg_b && order.upper == instruction.arg_a {
                 true -> {
-                    rhs_fact.at_most_value = left;
+                    right_operand_fact.at_most_value = left;
                 },
                 false -> {}
             };
@@ -168,21 +168,21 @@ machine emit_integer_site(
     };
     let wrapping_or_saturating_div_rem: bool8 = safety == |structural|::OP_WRAPPING_INTEGER_DIVIDE || safety == |structural|::OP_WRAPPING_INTEGER_REMAINDER
         || safety == |structural|::OP_SATURATING_INTEGER_DIVIDE || safety == |structural|::OP_SATURATING_INTEGER_REMAINDER;
-    let divisor_known_zero: bool8 = (rhs_fact.is_const || rhs_fact.has_bounds) && rhs_fact.lo_neg == 0u8 && rhs_fact.lo_mag == 0u64 && rhs_fact.hi_neg == 0u8
-        && rhs_fact.hi_mag == 0u64;
+    let divisor_known_zero: bool8 = (right_operand_fact.is_const || right_operand_fact.has_bounds) && right_operand_fact.lo_neg == 0u8 && right_operand_fact.lo_mag == 0u64
+        && right_operand_fact.hi_neg == 0u8 && right_operand_fact.hi_mag == 0u64;
     match wrapping_or_saturating_div_rem && verdict.admitted && verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
-            && !rhs_fact.is_const && !divisor_known_zero {
+            && !right_operand_fact.is_const && !divisor_known_zero {
         true -> {
-            rhs_fact.nonzero = true;
+            right_operand_fact.nonzero = true;
         },
         false -> {}
     };
     let outcome: |block_state|::MachineBlockState = match {
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        left == 0 || right == 0 || !|value_bindings|::is_local_integer(value) || !|value_bindings|::is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
+        left == 0 || right == 0 || !|value_bindings|::is_local_integer(value) || !|value_bindings|::is_local_integer(first_scalar_type) || !|scalar_body|::same_type(value, second_scalar_type) || (!shift && !|scalar_body|::same_type(value, first_scalar_type)) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-        safety != 0 && !|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, safety, left, right, value, rhs, lhs_fact, rhs_fact) ->
+        safety != 0 && !|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, safety, left, right, value, first_scalar_type, left_operand_fact, right_operand_fact) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         _ -> {
             workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
@@ -203,14 +203,14 @@ machine emit_integer_site(
             workspace.input.struct_op_count = index + 1;
             workspace.input.ops[target] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
-                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: ty },
+                result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: second_scalar_type },
                 kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
                 constant: index,
                 ..
             };
             workspace.input.op_count = target + 1;
             |arenas_mod|::set_val_remap(arenas, slot, state.next_value_id);
-            |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(ty));
+            |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(second_scalar_type));
             mutable next: |block_state|::MachineBlockState = |block_state|::block_state_with_op_and_value(
                 state,
                 |block_state|::increment_u64_clamped(state.next_op_id),
@@ -306,7 +306,7 @@ machine emit_exact_cast(
                 instruction.arg_a,
                 source,
                 @workspace.input,
-                |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
+                |dynamic_buffer|::as_slice::<bool8>(@arenas.block.changed_homes),
                 state.first_op
             );
             match {
@@ -462,12 +462,12 @@ machine emit_inequality(
 ) -> |block_state|::MachineBlockState {
     let left: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
     let right: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
-    let lhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
-    let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
+    let left_operand: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
+    let second_scalar_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     let kind: u8 = match {
-        |scalar_body|::is_boolean(lhs) && |scalar_body|::same_type(lhs, rhs) -> |scalar_body|::BOOLEAN_EQUAL,
-        |value_bindings|::is_local_integer(lhs) && |value_bindings|::is_local_integer(rhs) -> |scalar_body|::INTEGER_EQUAL,
+        |scalar_body|::is_boolean(left_operand) && |scalar_body|::same_type(left_operand, second_scalar_type) -> |scalar_body|::BOOLEAN_EQUAL,
+        |value_bindings|::is_local_integer(left_operand) && |value_bindings|::is_local_integer(second_scalar_type) -> |scalar_body|::INTEGER_EQUAL,
         _ -> 0
     };
     let outcome: |block_state|::MachineBlockState = match {
@@ -511,69 +511,69 @@ public machine emit_logical(
         _ -> 4
     };
     let block: u64 = workspace.input.blocks.count;
-    let param: u64 = workspace.input.blocks.param_count;
-    let arg: u64 = workspace.input.arg_count;
+    let parameter: u64 = workspace.input.blocks.param_count;
+    let argument_value: u64 = workspace.input.arg_count;
     let outcome: |block_state|::MachineBlockState = match {
         !|scalar_body|::is_boolean(carrier) || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         workspace.input.op_count > |canonical_publish|::CANONICAL_MAX_OPS -| needed -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-        block >= |scalar_body|::MAX_BLOCKS - 1 || param >= workspace.input.blocks.params.length || arg >= |canonical_publish|::CANONICAL_MAX_ARGS - 1 || slot >= arenas.val_remap.length || slot >= arenas.val_types.length ->
+        block >= |scalar_body|::MAX_BLOCKS - 1 || parameter >= workspace.input.blocks.params.length || argument_value >= |canonical_publish|::CANONICAL_MAX_ARGS - 1 || slot >= arenas.val_remap.length || slot >= arenas.val_types.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
             // Keep the original branch condition. Only the values entering
             // the join need the logical expression's contextual width.
             mutable next: |block_state|::MachineBlockState = state;
-            let lhs: u64 = match keep_left {
+            let left_operand: u64 = match keep_left {
                 true -> left,
                 false -> emit_negated(|scalar_body|::BOOLEAN_NOT, left, 0, carrier, carrier, @mutable next, workspace)
             };
-            let rhs: u64 = match keep_right {
+            let right_operand: u64 = match keep_right {
                 true -> right,
                 false -> emit_negated(|scalar_body|::BOOLEAN_NOT, right, 0, carrier, carrier, @mutable next, workspace)
             };
-            let id: u64 = (block -| state.first_block) +| 1;
-            let and_op: bool8 = instruction.op == |lowered_ir|::OP_LOG_AND;
-            workspace.input.args[arg] = match and_op {
-                true -> rhs,
-                false -> lhs
+            let entry_id: u64 = (block -| state.first_block) +| 1;
+            let and_operation: bool8 = instruction.op == |lowered_ir|::OP_LOG_AND;
+            workspace.input.args[argument_value] = match and_operation {
+                true -> right_operand,
+                false -> left_operand
             };
-            workspace.input.args[arg + 1] = match and_op {
-                true -> lhs,
-                false -> rhs
+            workspace.input.args[argument_value + 1] = match and_operation {
+                true -> left_operand,
+                false -> right_operand
             };
-            workspace.input.arg_count = arg + 2;
+            workspace.input.arg_count = argument_value + 2;
             workspace.input.blocks.rows[block] = |scalar_body|::ScalarBlock {
-                id: id,
+                id: entry_id,
                 first_param: state.segment_param,
-                param_count: param -| state.segment_param,
+                param_count: parameter -| state.segment_param,
                 first_op: state.segment_op,
                 op_count: workspace.input.op_count -| state.segment_op,
                 exit: |scalar_body|::ScalarExit::Conditional {
                     condition: left,
                     when_true: |scalar_body|::ScalarSuccessor {
                         edge: state.next_edge_id,
-                        target: id +| 1,
-                        argument_start: arg,
+                        target: entry_id +| 1,
+                        argument_start: argument_value,
                         argument_count: 1
                     },
                     when_false: |scalar_body|::ScalarSuccessor {
                         edge: state.next_edge_id +| 1,
-                        target: id +| 1,
-                        argument_start: arg + 1,
+                        target: entry_id +| 1,
+                        argument_start: argument_value + 1,
                         argument_count: 1
                     }
                 },
                 ..
             };
             workspace.input.blocks.count = block + 1;
-            workspace.input.blocks.params[param] = |scalar_body|::ScalarValue { id: next.next_value_id, scalar_type: carrier };
-            workspace.input.blocks.param_count = param + 1;
+            workspace.input.blocks.params[parameter] = |scalar_body|::ScalarValue { id: next.next_value_id, scalar_type: carrier };
+            workspace.input.blocks.param_count = parameter + 1;
             |arenas_mod|::set_val_remap(arenas, slot, next.next_value_id);
             |arenas_mod|::set_val_types(arenas, slot, |value_bindings|::pack_scalar_type(carrier));
             next.next_value_id = next.next_value_id +| 1;
             next.next_edge_id = state.next_edge_id +| 2;
             next.segment_op = workspace.input.op_count;
-            next.segment_param = param;
+            next.segment_param = parameter;
             next.entry_block = false;
             next
         }
@@ -589,21 +589,21 @@ machine emit_scalar_dispatch_value(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
-    let op_slot: u64 = workspace.input.op_count;
+    let operation_slot: u64 = workspace.input.op_count;
     let struct_slot: u64 = workspace.input.struct_op_count;
-    let outcome: |block_state|::MachineBlockState = match op_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length {
+    let outcome: |block_state|::MachineBlockState = match operation_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length {
         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         false -> {
             workspace.input.struct_ops[struct_slot] = struct_op;
             workspace.input.struct_op_count = struct_slot + 1u64;
-            workspace.input.ops[op_slot] = |scalar_body|::ScalarOperation {
+            workspace.input.ops[operation_slot] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
                 result: |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: result_scalar },
                 kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
                 constant: struct_slot,
                 ..
             };
-            workspace.input.op_count = op_slot + 1u64;
+            workspace.input.op_count = operation_slot + 1u64;
             |arenas_mod|::set_val_remap(arenas, inst_slot, state.next_value_id);
             |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar));
             |block_state|::block_state_with_op_and_value(
@@ -626,13 +626,13 @@ public machine emit_scalar_bit_op(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    let bit_op: u32 = instruction.arg_a;
+    let bit_operation: u32 = instruction.arg_a;
     let is_word: bool8 = instruction.type_id == |typed_table|::TYPE_U32 || instruction.type_id == |typed_table|::TYPE_U64;
     let operand_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
     let operand_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    let outcome: |block_state|::MachineBlockState = match bit_op <= (|structural|::BIT_OP_COUNT_ONES as u32) && instruction.imm_u64 == 0u64 && is_word
-            && operand_id != 0u64 && |scalar_body|::same_type(operand_type, result_scalar) {
+    let outcome: |block_state|::MachineBlockState = match bit_operation <= (|structural|::BIT_OP_COUNT_ONES as u32) && instruction.imm_u64 == 0u64
+            && is_word && operand_id != 0u64 && |scalar_body|::same_type(operand_type, result_scalar) {
         false -> invalid,
         true ->
             emit_scalar_dispatch_value(
@@ -641,7 +641,7 @@ public machine emit_scalar_bit_op(
                 |canonical_publish|::PublishedStructOp {
                     op_tag: |structural|::OP_INTEGER_BIT_OP,
                     result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
-                    sub_tag: bit_op as u8,
+                    sub_tag: bit_operation as u8,
                     id_a: operand_id,
                     ..
                 },
@@ -717,11 +717,11 @@ public machine emit_float_operation_op(
     let unsupported: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
     let is_f32_fma: bool8 = instruction.arg_a == 14u32 && instruction.selection == 0u32;
     let is_f64_fma: bool8 = instruction.arg_a == 15u32 && instruction.selection == 0u32;
-    let args_start: u64 = instruction.arg_b as u64;
-    let arg_count: u64 = instruction.imm_u64;
+    let arguments_start: u64 = instruction.arg_b as u64;
+    let argument_count: u64 = instruction.imm_u64;
     let outcome: |block_state|::MachineBlockState = match {
         !is_f32_fma && !is_f64_fma -> unsupported,
-        arg_count != 3u64 || args_start >(program.arg_count as u64) || 3u64 >(program.arg_count as u64) - args_start || args_start > program.args.length || 3u64 > program.args.length - args_start ->
+        argument_count != 3u64 || arguments_start >(program.arg_count as u64) || 3u64 >(program.arg_count as u64) - arguments_start || arguments_start > program.args.length || 3u64 > program.args.length - arguments_start ->
             invalid,
         _ -> {
             let expected_type_id: u32 = match is_f32_fma {
@@ -729,19 +729,19 @@ public machine emit_float_operation_op(
                 false -> |typed_table|::TYPE_F64
             };
             let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-            let left_raw: u32 = |lowered_ir|::args_at(program, args_start);
-            let right_raw: u32 = |lowered_ir|::args_at(program, args_start + 1u64);
-            let addend_raw: u32 = |lowered_ir|::args_at(program, args_start + 2u64);
+            let left_raw: u32 = |lowered_ir|::args_at(program, arguments_start);
+            let right_raw: u32 = |lowered_ir|::args_at(program, arguments_start + 1u64);
+            let addend_raw: u32 = |lowered_ir|::args_at(program, arguments_start + 2u64);
             let left_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), left_raw);
             let right_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), right_raw);
             let addend_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), addend_raw);
-            let left_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), left_raw);
-            let right_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), right_raw);
-            let addend_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), addend_raw);
+            let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), left_raw);
+            let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), right_raw);
+            let addend_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), addend_raw);
             match instruction.type_id == expected_type_id && left_id != 0u64 && right_id != 0u64 && addend_id != 0u64 && |scalar_body|::same_type(
-                    left_ty,
+                    left_type,
                     result_scalar
-                ) && |scalar_body|::same_type(right_ty, result_scalar) && |scalar_body|::same_type(addend_ty, result_scalar) {
+                ) && |scalar_body|::same_type(right_type, result_scalar) && |scalar_body|::same_type(addend_type, result_scalar) {
                 false -> invalid,
                 true ->
                     emit_scalar_dispatch_value(

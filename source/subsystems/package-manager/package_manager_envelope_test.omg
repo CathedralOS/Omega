@@ -1,12 +1,12 @@
 use package_manager_envelope.omg as env;
-use package_manager.omg as pm_ep;
+use package_manager.omg;
 use driver/driver.omg as pm_drv;
 use driver/review/build_edit.omg as pm_bedit;
 use driver/review/review_admission.omg as pm_radm;
 use driver/staged_entry.omg as pm_sentry;
 use driver/transactions/publication_recovery.omg as pm_precov;
-use {shapes_and_policy_validation}/boundary_shape_graph.omg as bsg;
-use {signature_and_declaration_validation}/declaration_and_boundary_validation.omg as dbv;
+use {shapes_and_policy_validation}/boundary_shape_graph.omg;
+use {signature_and_declaration_validation}/declaration_and_boundary_validation.omg;
 
 public trait PackageManagerEnvelopeTests {
     machine run()
@@ -16,7 +16,8 @@ public trait PackageManagerEnvelopeTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine require_ok(
 
 public machine test_validate_package_manager_envelope()
     satisfies PackageManagerEnvelopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(true);
     require_ok(ok.status == |env|::PM_SUB_ENVELOPE_OK);
     require_ok(ok.checked_subpackages == 93u64);
@@ -37,29 +39,20 @@ public machine test_validate_package_manager_envelope()
 
     // pm_sub_39 (planning_selection): https:// is network source; file:// and local path are not.
     let https_url: [u8; 10] = [
-        104u8,
-        116u8,
-        116u8,
-        112u8,
-        115u8,
-        58u8,
-        47u8,
-        47u8,
-        120u8,
-        47u8
+        104u8, 116u8, 116u8, 112u8, 115u8, 58u8, 47u8, 47u8, 120u8, 47u8
     ];
     let local_path: [u8; 5] = [47u8, 112u8, 107u8, 103u8, 47u8];
     require_ok(|env|::package_manager_is_network_source(@https_url[..]));
     require_ok(!|env|::package_manager_is_network_source(@local_path[..]));
 
     // pm_sub_87 (shapes_and_policy_validation): empty graph with no roots is valid (0); out-of-range root fails closed (2).
-    let empty_shapes: [|bsg|::BoundaryShape; 0] = [];
-    let empty_fields: [|bsg|::BoundaryField; 0] = [];
+    let empty_shapes: [|boundary_shape_graph|::BoundaryShape; 0] = [];
+    let empty_fields: [|boundary_shape_graph|::BoundaryField; 0] = [];
     let no_roots: [u64; 0] = [];
     let bad_roots: [u64; 1] = [0u64];
     mutable colors: [u8; 0] = [];
-    mutable frames: [|bsg|::ShapeFrame; 0] = [];
-    mutable occupied: [|bsg|::ByteRange; 0] = [];
+    mutable frames: [|boundary_shape_graph|::ShapeFrame; 0] = [];
+    mutable occupied: [|boundary_shape_graph|::ByteRange; 0] = [];
     require_ok(|env|::package_manager_validate_boundary_shape_graph(
         @empty_shapes[..],
         @empty_fields[..],
@@ -78,10 +71,10 @@ public machine test_validate_package_manager_envelope()
     ) == 2u8);
 
     // pm_sub_88 (signature_and_declaration_validation): matching plan+row accepts (0); empty plans fail closed (1).
-    let plans: [|dbv|::ProviderPlanHeader; 1] = [|dbv|::ProviderPlanHeader { schema_decl_id: 10u32, first_row: 0u64, row_count: 1u64 }];
-    let empty_plans: [|dbv|::ProviderPlanHeader; 0] = [];
-    let rows: [|dbv|::ProviderRowKey; 1] = [|dbv|::ProviderRowKey { owner_id: 2u32, path_id: 3u32, binding_kind: 1u8, realization_decl_id: 77u32, intrinsic_exec_id: 0u32 }];
-    let entry: |dbv|::BoundaryRealizationEntry = |dbv|::BoundaryRealizationEntry {
+    let plans: [|declaration_and_boundary_validation|::ProviderPlanHeader; 1] = [|declaration_and_boundary_validation|::ProviderPlanHeader { schema_decl_id: 10u32, first_row: 0u64, row_count: 1u64 }];
+    let empty_plans: [|declaration_and_boundary_validation|::ProviderPlanHeader; 0] = [];
+    let rows: [|declaration_and_boundary_validation|::ProviderRowKey; 1] = [|declaration_and_boundary_validation|::ProviderRowKey { owner_id: 2u32, path_id: 3u32, binding_kind: 1u8, realization_decl_id: 77u32, intrinsic_exec_id: 0u32 }];
+    let entry: |declaration_and_boundary_validation|::BoundaryRealizationEntry = |declaration_and_boundary_validation|::BoundaryRealizationEntry {
         operator_decl_id: 10u32,
         operator_owner_id: 2u32,
         requirement_path_id: 3u32,
@@ -97,32 +90,32 @@ public machine test_validate_package_manager_envelope()
     // Negative twin 1: zero encoder budget fails closed in phase 1 (git & cache).
     mutable bad_p1: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
     bad_p1.encoder_max_bytes = 0u64;
-    let res_p1: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p1);
-    require_ok(res_p1.status == |env|::PM_ENVELOPE_ERR_GIT_AND_CACHE && res_p1.checked_subpackages == 0u64);
+    let result_p1: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p1);
+    require_ok(result_p1.status == |env|::PM_ENVELOPE_ERR_GIT_AND_CACHE && result_p1.checked_subpackages == 0u64);
 
     // Negative twin 2: parent-directory traversal in canonical origin fails closed in phase 2.
     mutable bad_p2: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
     bad_p2.origin_has_parent_dir = true;
-    let res_p2: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p2);
-    require_ok(res_p2.status == |env|::PM_ENVELOPE_ERR_RESOLUTION_AND_REVIEW && res_p2.checked_subpackages == 18u64);
+    let result_p2: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p2);
+    require_ok(result_p2.status == |env|::PM_ENVELOPE_ERR_RESOLUTION_AND_REVIEW && result_p2.checked_subpackages == 18u64);
 
     // Negative twin 3: invalid workspace declaration kind fails closed in phase 3.
     mutable bad_p3: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
     bad_p3.workspace_decl_kind = 99u64;
-    let res_p3: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p3);
-    require_ok(res_p3.status == |env|::PM_ENVELOPE_ERR_ACQUISITION_AND_CLOSURE && res_p3.checked_subpackages == 36u64);
+    let result_p3: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p3);
+    require_ok(result_p3.status == |env|::PM_ENVELOPE_ERR_ACQUISITION_AND_CLOSURE && result_p3.checked_subpackages == 36u64);
 
     // Negative twin 4: zero compiler identity fails closed in phase 4 (lockfile & policy).
     mutable bad_p4: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
     bad_p4.compiler_id_hi = 0u64;
-    let res_p4: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p4);
-    require_ok(res_p4.status == |env|::PM_ENVELOPE_ERR_LOCKFILE_AND_POLICY && res_p4.checked_subpackages == 54u64);
+    let result_p4: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p4);
+    require_ok(result_p4.status == |env|::PM_ENVELOPE_ERR_LOCKFILE_AND_POLICY && result_p4.checked_subpackages == 54u64);
 
     // Negative twin 5: unsupported policy row schema version fails closed in phase 5 (evidence & boundaries).
     mutable bad_p5: |env|::PackageManagerClosureSpec = |env|::default_package_manager_closure_spec();
     bad_p5.policy_row_schema_version = 0u16;
-    let res_p5: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p5);
-    require_ok(res_p5.status == |env|::PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES && res_p5.checked_subpackages == 72u64);
+    let result_p5: |env|::PackageManagerEnvelopeResult = |env|::admit_package_manager_closure(bad_p5);
+    require_ok(result_p5.status == |env|::PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES && result_p5.checked_subpackages == 72u64);
 
     // pm_sub_91 (pm_bundled_build_store): strictly ascending targets are canonical; descending targets refuse.
     let canon_ok: [u32; 2] = [1u32, 2u32];
@@ -133,7 +126,8 @@ public machine test_validate_package_manager_envelope()
 
 public machine test_wired_all_package_manager_submodules()
     satisfies PackageManagerEnvelopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|env|::verify_all_package_manager_submodules_wired(1u16, true));
     // Negative twins: zero ordinal fails foreign locator; out-of-range walk root fails CSR walk.
     require_ok(!|env|::verify_all_package_manager_submodules_wired(0u16, true));
@@ -142,23 +136,24 @@ public machine test_wired_all_package_manager_submodules()
 
 public machine test_package_manager_entrypoints_wiring()
     satisfies PackageManagerEnvelopeTests::run
-    crashes? Trap {
-    let disabled: |env|::PackageManagerEnvelopeResult = |pm_ep|::pm_validate_envelope(false);
+    crashes? Trap
+{
+    let disabled: |env|::PackageManagerEnvelopeResult = |package_manager|::pm_validate_envelope(false);
     require_ok(disabled.status == |env|::PM_ENVELOPE_ERR_DISABLED && disabled.checked_subpackages == 0u64);
 
-    require_ok(|pm_ep|::pm_is_lockfile_valid(|pm_drv|::LockfileStatus::Valid));
-    require_ok(!|pm_ep|::pm_is_lockfile_valid(|pm_drv|::LockfileStatus::InvalidFraming));
-    require_ok(|pm_ep|::pm_is_locked_project_inspection_mode(true));
-    require_ok(!|pm_ep|::pm_is_locked_project_inspection_mode(false));
+    require_ok(|package_manager|::pm_is_lockfile_valid(|pm_drv|::LockfileStatus::Valid));
+    require_ok(!|package_manager|::pm_is_lockfile_valid(|pm_drv|::LockfileStatus::InvalidFraming));
+    require_ok(|package_manager|::pm_is_locked_project_inspection_mode(true));
+    require_ok(!|package_manager|::pm_is_locked_project_inspection_mode(false));
 
-    let reason_msg: @[u8] = |pm_ep|::pm_manual_reason_message(|pm_bedit|::ManualReason::AcceptedRequestMissing);
-    require_ok(reason_msg.length > 0u64);
+    let reason_message: @[u8] = |package_manager|::pm_manual_reason_message(|pm_bedit|::ManualReason::AcceptedRequestMissing);
+    require_ok(reason_message.length > 0u64);
 
-    require_ok(|pm_ep|::pm_is_valid_git_revision("main"));
-    require_ok(!|pm_ep|::pm_is_valid_git_revision(""));
+    require_ok(|package_manager|::pm_is_valid_git_revision("main"));
+    require_ok(!|package_manager|::pm_is_valid_git_revision(""));
 
     let empty_bytes: [u8; 0] = [];
-    let pub_act: |pm_precov|::Action = |pm_ep|::pm_publication_next_action(
+    let pub_act: |pm_precov|::Action = |package_manager|::pm_publication_next_action(
         |pm_precov|::Request::Begin,
         @empty_bytes[..],
         @empty_bytes[..],
@@ -176,7 +171,7 @@ public machine test_package_manager_entrypoints_wiring()
     };
     require_ok(is_invalid_journal);
 
-    let rev_state: |pm_radm|::ReviewState = |pm_ep|::pm_inspect_review_admission(
+    let rev_state: |pm_radm|::ReviewState = |package_manager|::pm_inspect_review_admission(
         false,
         false,
         false,
@@ -192,15 +187,15 @@ public machine test_package_manager_entrypoints_wiring()
     };
     require_ok(is_missing_build);
 
-    let staged: |pm_sentry|::StagedEntry = |pm_ep|::pm_staged_entry("pkg/build.omg", false);
+    let staged: |pm_sentry|::StagedEntry = |package_manager|::pm_staged_entry("pkg/build.omg", false);
     require_ok(staged.parent_end == 3u64 && staged.name_start == 4u64 && staged.name_end == 13u64);
 
     // Lockfile v4 default limits match Rust PackageLockRecoveryLimits::default().
-    let lock_limits: |pm_drv|::LockfileLimits = |pm_ep|::pm_default_lockfile_limits();
+    let lock_limits: |pm_drv|::LockfileLimits = |package_manager|::pm_default_lockfile_limits();
     require_ok(lock_limits.maximum_bytes == 134217728u64 && lock_limits.maximum_targets == 32u64 && lock_limits.maximum_packages == 16384u64 && lock_limits.maximum_dependency_requests == 262144u64
         && lock_limits.maximum_decisions == 65536u64 && lock_limits.maximum_policy_elements == 1048576u64);
 
     // Local source-acquisition entrypoint positive/negative twin.
-    require_ok(|pm_ep|::pm_local_valid_source_relative_path("src/main.omg"));
-    require_ok(!|pm_ep|::pm_local_valid_source_relative_path("../escape.omg"));
+    require_ok(|package_manager|::pm_local_valid_source_relative_path("src/main.omg"));
+    require_ok(!|package_manager|::pm_local_valid_source_relative_path("../escape.omg"));
 }

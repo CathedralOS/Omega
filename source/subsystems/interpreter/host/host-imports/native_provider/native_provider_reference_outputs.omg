@@ -195,14 +195,14 @@ public machine capture_is_lifetime_anchored(
         let outcome: bool8 = match dependency_index < dependency_count {
             false -> false,
             true -> {
-                let dep: LifetimeDependencyRow = dependencies[dependency_index];
-                let access_ok: bool8 = dep.argument_index == capture_argument_index && access_admits_referent(output_access, dep.access);
+                let dependency: LifetimeDependencyRow = dependencies[dependency_index];
+                let access_ok: bool8 = dependency.argument_index == capture_argument_index && access_admits_referent(output_access, dependency.access);
                 let matched: bool8 = match access_ok {
                     false -> false,
                     true ->
-                        match dep.kind == DEP_REFERENT {
+                        match dependency.kind == DEP_REFERENT {
                             true -> !path_has_referent_step,
-                            false -> path_has_referent_step && path_prefix_before_last_referent == dep.anchor_prefix_key
+                            false -> path_has_referent_step && path_prefix_before_last_referent == dependency.anchor_prefix_key
                         }
                 };
                 match matched {

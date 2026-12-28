@@ -1,7 +1,7 @@
 // Reserved toolchain entry identities. Only source resolution of an
 // authenticated system declaration can issue one of these coordinates.
 // Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/system_boundary.rs`.
-use encoding.omg as enc;
+use encoding.omg;
 
 public data SystemBoundary [copy] {
     case LinuxX64Openat;
@@ -20,23 +20,23 @@ public data SystemBoundary [copy] {
 
 public machine system_boundary_entry(
     output: @mutable [u8],
-    writer: @mutable |enc|::Writer,
+    writer: @mutable |encoding|::Writer,
     boundary: SystemBoundary
 ) {
-    |enc|::append(output, writer, "nominal(toolchain-owner,");
+    |encoding|::append(output, writer, "nominal(toolchain-owner,");
     match boundary {
-        SystemBoundary::LinuxX64Openat -> |enc|::atom(output, writer, "path", "system::LinuxX64Openat::entry"),
-        SystemBoundary::LinuxX64Read -> |enc|::atom(output, writer, "path", "system::LinuxX64Read::entry"),
-        SystemBoundary::LinuxX64Close -> |enc|::atom(output, writer, "path", "system::LinuxX64Close::entry"),
-        SystemBoundary::LinuxArm64Openat -> |enc|::atom(output, writer, "path", "system::LinuxArm64Openat::entry"),
-        SystemBoundary::LinuxArm64Read -> |enc|::atom(output, writer, "path", "system::LinuxArm64Read::entry"),
-        SystemBoundary::LinuxArm64Close -> |enc|::atom(output, writer, "path", "system::LinuxArm64Close::entry"),
-        SystemBoundary::MacosGetpid -> |enc|::atom(output, writer, "path", "system::MacosGetpid::entry"),
-        SystemBoundary::MacosSysctl -> |enc|::atom(output, writer, "path", "system::MacosSysctl::entry"),
-        SystemBoundary::TopologyOpen -> |enc|::atom(output, writer, "path", "system::TopologyOpen::entry"),
-        SystemBoundary::TopologyRead -> |enc|::atom(output, writer, "path", "system::TopologyRead::entry"),
-        SystemBoundary::TopologyClose -> |enc|::atom(output, writer, "path", "system::TopologyClose::entry"),
-        SystemBoundary::TopologySysconf -> |enc|::atom(output, writer, "path", "system::TopologySysconf::entry")
+        SystemBoundary::LinuxX64Openat -> |encoding|::atom(output, writer, "path", "system::LinuxX64Openat::entry"),
+        SystemBoundary::LinuxX64Read -> |encoding|::atom(output, writer, "path", "system::LinuxX64Read::entry"),
+        SystemBoundary::LinuxX64Close -> |encoding|::atom(output, writer, "path", "system::LinuxX64Close::entry"),
+        SystemBoundary::LinuxArm64Openat -> |encoding|::atom(output, writer, "path", "system::LinuxArm64Openat::entry"),
+        SystemBoundary::LinuxArm64Read -> |encoding|::atom(output, writer, "path", "system::LinuxArm64Read::entry"),
+        SystemBoundary::LinuxArm64Close -> |encoding|::atom(output, writer, "path", "system::LinuxArm64Close::entry"),
+        SystemBoundary::MacosGetpid -> |encoding|::atom(output, writer, "path", "system::MacosGetpid::entry"),
+        SystemBoundary::MacosSysctl -> |encoding|::atom(output, writer, "path", "system::MacosSysctl::entry"),
+        SystemBoundary::TopologyOpen -> |encoding|::atom(output, writer, "path", "system::TopologyOpen::entry"),
+        SystemBoundary::TopologyRead -> |encoding|::atom(output, writer, "path", "system::TopologyRead::entry"),
+        SystemBoundary::TopologyClose -> |encoding|::atom(output, writer, "path", "system::TopologyClose::entry"),
+        SystemBoundary::TopologySysconf -> |encoding|::atom(output, writer, "path", "system::TopologySysconf::entry")
     };
-    |enc|::append(output, writer, ")");
+    |encoding|::append(output, writer, ")");
 }

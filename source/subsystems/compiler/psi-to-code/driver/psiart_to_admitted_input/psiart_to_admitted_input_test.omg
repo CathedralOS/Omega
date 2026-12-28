@@ -7,7 +7,7 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/slab_stream.omg;
 use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -15,8 +15,8 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use lowering/zeroed_record_fields.omg as record_fields;
 use hosted_storage.omg as hosted;
 use psiart_to_admitted_input.omg as bridge;
@@ -49,7 +49,7 @@ public data BridgeLookupTestBufs {
     ad_ops: [|abstract_ir|::AdmittedOpInput; 64];
 }
 
-public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
+public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 machine lower_test_input(
     selected_profile: u8,
@@ -60,29 +60,29 @@ machine lower_test_input(
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
-    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_parameters: @mutable [|scalar_body|::ScalarValue],
     block_literals: @[u8],
     record_rows: @[|record_inputs|::Input],
     proof_rows: @[[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @[|record_inputs|::RecordResult],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
-    ad_types: @mutable [u8],
-    ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
-    ad_args: @mutable [u32],
-    ad_ev_idx: @mutable [u16],
-    ad_ev_rows: @mutable [|abstract_ir|::IntegerEvidence],
-    ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput],
-    ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput],
-    ad_ops: @mutable [|abstract_ir|::AdmittedOpInput]
+    admitted_types: @mutable [u8],
+    admitted_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    admitted_arguments: @mutable [u32],
+    admitted_evidence_index: @mutable [u16],
+    admitted_evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    admitted_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    admitted_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    admitted_operations: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |bridge|::BlockTranslationStatus
-    requires ad_ops.length <= 4294967295u64
-        && ad_blks.length <= 4294967295u64
-        && ad_fns.length <= 4294967295u64
-        && ad_args.length <= 4294967295u64
-        && ad_bindings.length <= 4294967295u64
-        && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64
+    requires admitted_operations.length <= 4294967295u64
+        && admitted_blocks.length <= 4294967295u64
+        && admitted_functions.length <= 4294967295u64
+        && admitted_arguments.length <= 4294967295u64
+        && admitted_bindings.length <= 4294967295u64
+        && admitted_evidence_index.length <= 4294967295u64
+        && admitted_evidence_rows.length <= 4294967295u64
 {
     let no_places: [|retained|::Place; 0] = [];
     let no_fields: [|retained|::Field; 0] = [];
@@ -103,46 +103,46 @@ machine lower_test_input(
         operations,
         arguments,
         block_rows,
-        block_params,
+        block_parameters,
         block_literals,
         record_rows,
         proof_rows,
         rt_rows,
         rr_rows,
         input_program,
-        ad_types,
-        ad_bindings,
-        ad_args,
-        ad_ev_idx,
-        ad_ev_rows,
-        ad_fns,
-        ad_blks,
-        ad_ops
+        admitted_types,
+        admitted_bindings,
+        admitted_arguments,
+        admitted_evidence_index,
+        admitted_evidence_rows,
+        admitted_functions,
+        admitted_blocks,
+        admitted_operations
     )
 }
 
 public machine with_bridge_lookup_bufs<const Test: BridgeLookupTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: BridgeLookupTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: BridgeLookupTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait PsiartToAdmittedInputTests {
     machine run(
         bufs: @mutable BridgeLookupTestBufs
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -156,10 +156,10 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable encoder: |de|::DomainDigestEncoder;
+    mutable encoder: |digest_encoder|::DomainDigestEncoder;
     require_ok(|semantics|::FLOAT_SEMANTIC_FIXED_OP_COUNT == |catalogue|::FIXED_OPERATIONS);
     require_ok(|catalogue|::fixed(|catalogue|::FIXED_OPERATIONS).result == 0);
     require_ok(|catalogue|::projection(0).format == 0);
@@ -168,7 +168,7 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
     check_operations(@mutable encoder, |catalogue|::FIXED_OPERATIONS);
 
     machine check_projection(
-        encoder: @mutable |de|::DomainDigestEncoder,
+        encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         format: u8
     )
         crashes? Trap
@@ -181,7 +181,7 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
     }
 
     machine check_operations(
-        encoder: @mutable |de|::DomainDigestEncoder,
+        encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         remaining: u8
     )
         crashes? Trap
@@ -217,11 +217,11 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Case 1: Contiguous 1-based machine IDs (1 = entry, 2 = helper) and
@@ -242,7 +242,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     bufs.machines[0u64].body.entry_block = 1u64;
     bufs.machines[0u64].body.first_block = 0u64;
     bufs.machines[0u64].body.block_count = 1u64;
-    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty };
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type };
 
     bufs.machines[1u64].id = 2u64;
     bufs.machines[1u64].first_parameter = 0u64;
@@ -254,11 +254,11 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     bufs.machines[1u64].body.entry_block = 1u64;
     bufs.machines[1u64].body.first_block = 1u64;
     bufs.machines[1u64].body.block_count = 2u64;
-    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type };
 
-    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type };
     bufs.arguments[0u64] = 1u64;
-    bufs.block_params[0u64] = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+    bufs.block_params[0u64] = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type };
     bufs.program.blocks.param_count = 1u64;
     bufs.program.blocks.count = 3u64;
     bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
@@ -440,11 +440,11 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Machine 1 (entry, 0 params) binds wire ValueIds 10 (u64), 20 (u64), and 30 (u64).
@@ -467,7 +467,7 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     bufs.machines[0u64].body.entry_block = 1u64;
     bufs.machines[0u64].body.first_block = 0u64;
     bufs.machines[0u64].body.block_count = 1u64;
-    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 30u64, scalar_type: u64_ty };
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 30u64, scalar_type: u64_type };
 
     bufs.machines[1u64].id = 2u64;
     bufs.machines[1u64].first_parameter = 0u64;
@@ -479,28 +479,28 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     bufs.machines[1u64].body.entry_block = 1u64;
     bufs.machines[1u64].body.first_block = 1u64;
     bufs.machines[1u64].body.block_count = 1u64;
-    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 40u64, scalar_type: bool_ty };
+    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 40u64, scalar_type: bool_type };
 
-    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 10u64, scalar_type: bool_ty };
-    bufs.parameters[1u64] = |scalar_body|::ScalarValue { id: 20u64, scalar_type: bool_ty };
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 10u64, scalar_type: bool_type };
+    bufs.parameters[1u64] = |scalar_body|::ScalarValue { id: 20u64, scalar_type: bool_type };
 
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: u64_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 7u64,
         ..
     };
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: u64_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 9u64,
         ..
     };
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 30u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 30u64, scalar_type: u64_type },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         left: 10u64,
         right: 20u64,
@@ -508,7 +508,7 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     };
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 40u64, scalar_type: bool_ty },
+        result: |scalar_body|::ScalarValue { id: 40u64, scalar_type: bool_type },
         kind: |scalar_body|::BOOLEAN_EQUAL,
         left: 10u64,
         right: 20u64,
@@ -573,10 +573,10 @@ public machine test_native_machine_summary_stream_reads_aligned_rows(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable enc: |de|::DomainDigestEncoder;
+    mutable digest_encoder: |digest_encoder|::DomainDigestEncoder;
     mutable fp: [u8; 32];
     fp[0u64] = 3u8;
     mutable content_sha: [u8; 32];
@@ -609,7 +609,7 @@ public machine test_native_machine_summary_stream_reads_aligned_rows(
     ];
     mutable slab_bytes: [u8; 256];
     let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
-        @mutable enc,
+        @mutable digest_encoder,
         |loading|::TerminalPsiIdentity {
             vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
             program_fingerprint: fp
@@ -619,14 +619,14 @@ public machine test_native_machine_summary_stream_reads_aligned_rows(
         @mutable slab_bytes[..]
     );
     require_ok(encoded.status == |sec6|::SUMMARY_OK && encoded.written_bytes == 256u64);
-    let view: |slab_stream|::AlignedMachineSlabView = |bridge|::open_native_machine_summary_slab(@mutable enc, @slab_bytes[..]);
+    let view: |slab_stream|::AlignedMachineSlabView = |bridge|::open_native_machine_summary_slab(@mutable digest_encoder, @slab_bytes[..]);
     require_ok(view.status == |slab_stream|::STREAM_OK && view.header.machine_count == 2u32);
     require_ok(|bridge|::verify_native_machine_summary_stream(@slab_bytes[..], @view) == |slab_stream|::STREAM_OK);
     let row1: |slab_stream|::AlignedMachineRowRead = |bridge|::read_native_machine_summary_at(@slab_bytes[..], @view, 1u64);
     require_ok(row1.status == |slab_stream|::STREAM_OK && row1.record.decl_id == 9u64 && row1.record.ret_lo == -8i64 && row1.record.frame_bytes == 48u32);
     require_ok(|bridge|::read_native_machine_summary_at(@slab_bytes[..], @view, 2u64).status == |slab_stream|::STREAM_ERR_INDEX_OUT_OF_RANGE);
     slab_bytes[48u64] = slab_bytes[48u64] ^ 1u8;
-    require_ok(|bridge|::open_native_machine_summary_slab(@mutable enc, @slab_bytes[..]).status == |slab_stream|::STREAM_ERR_DIGEST_MISMATCH);
+    require_ok(|bridge|::open_native_machine_summary_slab(@mutable digest_encoder, @slab_bytes[..]).status == |slab_stream|::STREAM_ERR_DIGEST_MISMATCH);
 }
 
 // Regression for #28068: recursive groups allocate stub blocks and simultaneous
@@ -635,11 +635,11 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     // Case 1: Entry machine calls a single-entry self-recursive `count_down(n: u64)`
@@ -659,7 +659,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.machines[0u64].body.entry_block = 1u64;
     bufs.machines[0u64].body.first_block = 0u64;
     bufs.machines[0u64].body.block_count = 1u64;
-    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type };
 
     bufs.machines[1u64].id = 2u64;
     bufs.machines[1u64].recursive_group = 1u64;
@@ -672,21 +672,21 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.machines[1u64].body.entry_block = 1u64;
     bufs.machines[1u64].body.first_block = 1u64;
     bufs.machines[1u64].body.block_count = 3u64;
-    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_ty };
+    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_type };
 
-    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type };
     bufs.arguments[0u64] = 1u64;
     bufs.arguments[1u64] = 5u64;
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 5u64,
         ..
     };
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
         kind: |scalar_body|::SCALAR_CALL,
         callee: 2u64,
         argument_start: 0u64,
@@ -695,14 +695,14 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     };
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 0u64,
         ..
     };
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_type },
         kind: |scalar_body|::INTEGER_EQUAL,
         left: 1u64,
         right: 2u64,
@@ -710,14 +710,14 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     };
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 1u64,
         ..
     };
     bufs.operations[5u64] = |scalar_body|::ScalarOperation {
         id: 4u64,
-        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_type },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         left: 1u64,
         right: 4u64,
@@ -725,7 +725,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     };
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 5u64,
-        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: u64_type },
         kind: |scalar_body|::SCALAR_CALL,
         callee: 2u64,
         argument_start: 1u64,
@@ -829,7 +829,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.machines[0u64].body.entry_block = 1u64;
     bufs.machines[0u64].body.first_block = 0u64;
     bufs.machines[0u64].body.block_count = 1u64;
-    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty };
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_type };
 
     bufs.machines[1u64].id = 2u64;
     bufs.machines[1u64].recursive_group = 2u64;
@@ -842,7 +842,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.machines[1u64].body.entry_block = 1u64;
     bufs.machines[1u64].body.first_block = 1u64;
     bufs.machines[1u64].body.block_count = 1u64;
-    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+    bufs.machines[1u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type };
 
     bufs.machines[2u64].id = 3u64;
     bufs.machines[2u64].recursive_group = 2u64;
@@ -855,23 +855,23 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs.machines[2u64].body.entry_block = 1u64;
     bufs.machines[2u64].body.first_block = 2u64;
     bufs.machines[2u64].body.block_count = 1u64;
-    bufs.machines[2u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty };
+    bufs.machines[2u64].body.result = |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type };
 
-    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
-    bufs.parameters[1u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty };
+    bufs.parameters[0u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type };
+    bufs.parameters[1u64] = |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type };
     bufs.arguments[0u64] = 1u64;
     bufs.arguments[1u64] = 1u64;
     bufs.arguments[2u64] = 1u64;
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u64_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 7u64,
         ..
     };
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
         kind: |scalar_body|::SCALAR_CALL,
         callee: 2u64,
         argument_start: 0u64,
@@ -880,7 +880,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     };
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: u64_type },
         kind: |scalar_body|::SCALAR_CALL,
         callee: 3u64,
         argument_start: 0u64,
@@ -889,7 +889,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     };
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
         kind: |scalar_body|::SCALAR_CALL,
         callee: 3u64,
         argument_start: 1u64,
@@ -898,7 +898,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     };
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u64_type },
         kind: |scalar_body|::SCALAR_CALL,
         callee: 2u64,
         argument_start: 2u64,
@@ -967,12 +967,12 @@ public machine test_field_runtime_index_record_array_write_and_read(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     // Place 1: container struct `{ prefix: u64, items: [Item; 2] }` where `Item = { tag: u8, target: u64 }` -> 5 scalar leaves.
     // Place 2: source `Item` record `{ tag: u8, target: u64 }` -> 2 scalar leaves.
     // Place 3: destination `Item` record `{ tag: u8, target: u64 }` -> 2 scalar leaves.
@@ -985,35 +985,35 @@ public machine test_field_runtime_index_record_array_write_and_read(
     locals.layout.first[1u64] = 5u16;
     locals.layout.first[2u64] = 7u16;
     locals.layout.first[3u64] = 9u16;
-    locals.layout.fields[0u64] = u64_ty;
-    locals.layout.fields[1u64] = u8_ty;
-    locals.layout.fields[2u64] = u64_ty;
-    locals.layout.fields[3u64] = u8_ty;
-    locals.layout.fields[4u64] = u64_ty;
-    locals.layout.fields[5u64] = u8_ty;
-    locals.layout.fields[6u64] = u64_ty;
-    locals.layout.fields[7u64] = u8_ty;
-    locals.layout.fields[8u64] = u64_ty;
-    locals.layout.fields[9u64] = u64_ty;
-    locals.layout.fields[10u64] = u64_ty;
+    locals.layout.fields[0u64] = u64_type;
+    locals.layout.fields[1u64] = u8_type;
+    locals.layout.fields[2u64] = u64_type;
+    locals.layout.fields[3u64] = u8_type;
+    locals.layout.fields[4u64] = u64_type;
+    locals.layout.fields[5u64] = u8_type;
+    locals.layout.fields[6u64] = u64_type;
+    locals.layout.fields[7u64] = u8_type;
+    locals.layout.fields[8u64] = u64_type;
+    locals.layout.fields[9u64] = u64_type;
+    locals.layout.fields[10u64] = u64_type;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buf: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
-    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
-    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
     mutable empty_record_rows: [|record_inputs|::Input; 0];
-    let empty_args: [u64; 1] = [0u64];
+    let empty_arguments: [u64; 1] = [0u64];
 
     // A borrowed pair of {word: u64, flag: u8} has a 16-byte stride.
     // Refuse a partial row and a different type in the second row.
     locals.layout.place_count = 5;
     locals.layout.first[4] = 11;
     locals.layout.field_count = 15;
-    locals.layout.fields[11] = u64_ty;
-    locals.layout.fields[12] = u8_ty;
-    locals.layout.fields[13] = u8_ty;
-    locals.layout.fields[14] = u8_ty;
+    locals.layout.fields[11] = u64_type;
+    locals.layout.fields[12] = u8_type;
+    locals.layout.fields[13] = u8_type;
+    locals.layout.fields[14] = u8_type;
     locals.layout.parameters.span = |record_inputs|::Span { count: 1, fields: 4, .. };
     let records: |record_inputs|::Table = |record_inputs|::Table { count: 1 };
     mutable inputs: [|record_inputs|::Input; 1];
@@ -1029,9 +1029,9 @@ public machine test_field_runtime_index_record_array_write_and_read(
     require_ok(!|record_fields|::bind_parameters(
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         @records,
         @inputs[..],
         @no_blocks[..]
@@ -1040,84 +1040,84 @@ public machine test_field_runtime_index_record_array_write_and_read(
     require_ok(!|record_fields|::bind_parameters(
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         @records,
         @inputs[..],
         @no_blocks[..]
     ));
-    locals.layout.fields[13] = u64_ty;
+    locals.layout.fields[13] = u64_type;
     require_ok(|record_fields|::bind_parameters(
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         @records,
         @inputs[..],
         @no_blocks[..]
     ));
-    require_ok(homes_buf[4].address == 1 && homes_buf[4].alignment == 8 && fields_buf[13].byte_offset == 16 && fields_buf[14].byte_offset == 24);
+    require_ok(homes_buffer[4].address == 1 && homes_buffer[4].alignment == 8 && fields_buffer[13].byte_offset == 16 && fields_buffer[14].byte_offset == 24);
     locals.layout.parameters.span = |record_inputs|::Span { .. };
     locals.layout.place_count = 4;
     locals.layout.field_count = 11;
 
     // Establish container (place 1) with materialized address in vreg 1, and source item (place 2) in vreg 2.
-    homes_buf[0u64] = |record_fields|::RecordHome {
+    homes_buffer[0u64] = |record_fields|::RecordHome {
         reference: true,
         address: 1u64,
         count: 5u64,
         alignment: 8u16,
         ..
     };
-    fields_buf[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32 };
-    fields_buf[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 1u32 };
-    fields_buf[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32 };
-    fields_buf[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 1u32 };
-    fields_buf[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32 };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 8u32 };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 1u32 };
+    fields_buffer[2u64] = |record_fields|::FieldBytes { byte_offset: 16u32, byte_size: 8u32 };
+    fields_buffer[3u64] = |record_fields|::FieldBytes { byte_offset: 24u32, byte_size: 1u32 };
+    fields_buffer[4u64] = |record_fields|::FieldBytes { byte_offset: 32u32, byte_size: 8u32 };
 
-    homes_buf[1u64] = |record_fields|::RecordHome {
+    homes_buffer[1u64] = |record_fields|::RecordHome {
         reference: true,
         address: 2u64,
         count: 2u64,
         alignment: 8u16,
         ..
     };
-    fields_buf[5u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 1u32 };
-    fields_buf[6u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
+    fields_buffer[5u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 1u32 };
+    fields_buffer[6u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
 
-    let rt_idx: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+    let rt_index: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
         value: 3u64,
         obligation: 1u64,
         extent: 2u64,
         field: 2u64,
-        carrier: u64_ty,
+        carrier: u64_type,
         ..
     };
 
     // Positive write: container.items[idx] = src_item (`[Field(1), RuntimeIndex]`).
-    let write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let write_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1u64,
         kind: 118u8,
         left: 1u64,
         right: 2u64,
         constant: 2u64,
         constant_high: 0u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
         ..
     };
     let write_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        write_op,
-        rt_idx,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        write_operation,
+        rt_index,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0u64,
@@ -1127,56 +1127,56 @@ public machine test_field_runtime_index_record_array_write_and_read(
     require_ok(write_step.ok && write_step.next_dest > 0u64);
 
     // Positive read: let out_item = container.items[idx] (`OP_STRUCTURAL_LEAF_COPY` with `[Field(1), RuntimeIndex]`).
-    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let read_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2u64,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
         left: 3u64,
         right: 1u64,
         constant: 2u64,
         constant_high: 0u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
         ..
     };
     let read_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        read_op,
-        rt_idx,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_operation,
+        rt_index,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         write_step.next_dest,
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(read_step.ok && read_step.next_dest > write_step.next_dest && homes_buf[2u64].count == 2u64);
+    require_ok(read_step.ok && read_step.next_dest > write_step.next_dest && homes_buffer[2u64].count == 2u64);
 
     // The u8 tag repeats every 16 bytes, including alignment of the
     // neighboring u64. Multiplying by its scalar size would alias padding.
-    mutable tag_index: |scalar_body|::RuntimeIndex = rt_idx;
+    mutable tag_index: |scalar_body|::RuntimeIndex = rt_index;
     tag_index.element_fields = 2;
     let tag_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         left: 1,
         right: 4,
-        result: |scalar_body|::ScalarValue { id: 0, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0, scalar_type: unit_type },
         ..
     };
     let tag_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         tag_store,
         tag_index,
         |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -1190,12 +1190,12 @@ public machine test_field_runtime_index_record_array_write_and_read(
     let oversized: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
         tag_store,
         tag_index,
         |abstract_ir|::SCALAR_TYPE_UNIT,
@@ -1207,19 +1207,19 @@ public machine test_field_runtime_index_record_array_write_and_read(
     require_ok(!oversized.ok);
 
     // Negative twin 1: field range exceeds container (`field: 5` + `extent: 2 * 2 = 4` > 5).
-    mutable bad_range_idx: |scalar_body|::RuntimeIndex = rt_idx;
-    bad_range_idx.field = 5u64;
+    mutable bad_range_index: |scalar_body|::RuntimeIndex = rt_index;
+    bad_range_index.field = 5u64;
     let bad_range_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        read_op,
-        bad_range_idx,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_operation,
+        bad_range_index,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         read_step.next_dest,
@@ -1229,19 +1229,19 @@ public machine test_field_runtime_index_record_array_write_and_read(
     require_ok(!bad_range_step.ok);
 
     // Negative twin 2: mismatched destination record field type (`u64` vs `u8`).
-    mutable bad_type_op: |scalar_body|::ScalarOperation = read_op;
-    bad_type_op.left = 4u64;
+    mutable bad_type_operation: |scalar_body|::ScalarOperation = read_operation;
+    bad_type_operation.left = 4u64;
     let bad_type_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        bad_type_op,
-        rt_idx,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_type_operation,
+        rt_index,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         read_step.next_dest,
@@ -1255,12 +1255,12 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let i32_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
-    let f64_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
-    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
+    let f64_type: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
+    let bool_type: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
 
     bufs.program.identity.vocabulary_marker = 143u16;
@@ -1278,26 +1278,26 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs.machines[0u64].body.entry_block = 1u64;
     bufs.machines[0u64].body.first_block = 0u64;
     bufs.machines[0u64].body.block_count = 1u64;
-    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 9u64, scalar_type: i32_ty };
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 9u64, scalar_type: i32_type };
 
     // fib(15)=610, fib(14)=377 -> F64::from_i32 -> Float::divide -> * 100.0 -> compare -> I32::from_f64_sat.
     bufs.operations[0u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
-        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: i32_ty },
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: i32_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 610u64,
         ..
     };
     bufs.operations[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: i32_ty },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: i32_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 377u64,
         ..
     };
     bufs.operations[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: f64_ty },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: f64_type },
         kind: |scalar_body|::SCALAR_CALL,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_FROM_I32_F64 },
         argument_start: 0u64,
@@ -1306,7 +1306,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
     bufs.operations[3u64] = |scalar_body|::ScalarOperation {
         id: 4u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f64_ty },
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f64_type },
         kind: |scalar_body|::SCALAR_CALL,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_FROM_I32_F64 },
         argument_start: 1u64,
@@ -1315,7 +1315,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
     bufs.operations[4u64] = |scalar_body|::ScalarOperation {
         id: 5u64,
-        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: f64_ty },
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: f64_type },
         kind: |scalar_body|::SCALAR_CALL,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_DIV_F64 },
         argument_start: 2u64,
@@ -1324,14 +1324,14 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
     bufs.operations[5u64] = |scalar_body|::ScalarOperation {
         id: 6u64,
-        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: f64_ty },
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: f64_type },
         kind: |structural|::OP_IEEE_FLOAT_CONSTANT,
         constant: 4636737291354636288u64,
         ..
     };
     bufs.operations[6u64] = |scalar_body|::ScalarOperation {
         id: 7u64,
-        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: f64_ty },
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: f64_type },
         kind: |scalar_body|::SCALAR_CALL,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_MUL_F64 },
         argument_start: 4u64,
@@ -1340,7 +1340,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
     bufs.operations[7u64] = |scalar_body|::ScalarOperation {
         id: 8u64,
-        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_ty },
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_type },
         kind: |structural|::OP_IEEE_FLOAT_COMPARE,
         left: 7u64,
         right: 6u64,
@@ -1349,7 +1349,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
     bufs.operations[8u64] = |scalar_body|::ScalarOperation {
         id: 9u64,
-        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: i32_ty },
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: i32_type },
         kind: |scalar_body|::SCALAR_CALL,
         external: |scalar_body|::ExternalCall::NumericFloat { sub_op: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 },
         argument_start: 6u64,
@@ -1376,7 +1376,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     };
 
     // Positive twin: lowers all float constants, compares, and numeric float boundary calls.
-    let ok_res: |bridge|::BlockTranslationStatus = lower_test_input(
+    let success_result: |bridge|::BlockTranslationStatus = lower_test_input(
         |target_profile_mod|::PROFILE_WINDOWS_X64,
         @mutable bufs.program,
         @bufs.machines[..],
@@ -1401,7 +1401,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
         @mutable bufs.ad_blks[..],
         @mutable bufs.ad_ops[..]
     );
-    require_ok(ok_res.ok && bufs.input_program.operation_count == 9u64);
+    require_ok(success_result.ok && bufs.input_program.operation_count == 9u64);
     require_ok(bufs.ad_ops[5u64].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.ad_ops[5u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_F64
         && bufs.ad_ops[5u64].immediate_magnitude == 4636737291354636288u64);
     require_ok(bufs.ad_ops[4u64].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && bufs.ad_ops[4u64].immediate_magnitude == (|abstract_ir|::FLOAT_OP_DIV_F64 as u64));
@@ -1473,42 +1473,42 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let u32_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     mutable locals: |record_fields|::LocalFields;
     locals.next_register = 10u64;
     locals.layout.place_count = 2u64;
     locals.layout.field_count = 4u64;
     locals.layout.first[0u64] = 0u16;
     locals.layout.first[1u64] = 2u16;
-    locals.layout.fields[0u64] = u32_ty;
-    locals.layout.fields[1u64] = u64_ty;
-    locals.layout.fields[2u64] = u32_ty;
-    locals.layout.fields[3u64] = u64_ty;
+    locals.layout.fields[0u64] = u32_type;
+    locals.layout.fields[1u64] = u64_type;
+    locals.layout.fields[2u64] = u32_type;
+    locals.layout.fields[3u64] = u64_type;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buf: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
-    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
-    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
     mutable empty_record_rows: [|record_inputs|::Input; 0];
-    let empty_args: [u64; 1] = [0u64];
+    let empty_arguments: [u64; 1] = [0u64];
     let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
 
-    homes_buf[0u64] = |record_fields|::RecordHome { address: 4u64, count: 2u64, alignment: 8u16, .. };
-    fields_buf[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 4u32 };
-    fields_buf[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
+    homes_buffer[0u64] = |record_fields|::RecordHome { address: 4u64, count: 2u64, alignment: 8u16, .. };
+    fields_buffer[0u64] = |record_fields|::FieldBytes { byte_offset: 0u32, byte_size: 4u32 };
+    fields_buffer[1u64] = |record_fields|::FieldBytes { byte_offset: 8u32, byte_size: 8u32 };
 
-    let move_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let move_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1u64,
         kind: |structural|::OP_MOVE_STRUCTURAL_VALUE,
         left: 2u64,
         right: 1u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
         ..
     };
 
@@ -1516,13 +1516,13 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     let ok_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        move_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        move_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -1530,21 +1530,21 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(ok_step.ok && homes_buf[1u64].count == 2u64 && homes_buf[1u64].address == 4u64);
-    require_ok(fields_buf[2u64].byte_offset == 0u32 && fields_buf[2u64].byte_size == 4u32);
-    require_ok(fields_buf[3u64].byte_offset == 8u32 && fields_buf[3u64].byte_size == 8u32);
+    require_ok(ok_step.ok && homes_buffer[1u64].count == 2u64 && homes_buffer[1u64].address == 4u64);
+    require_ok(fields_buffer[2u64].byte_offset == 0u32 && fields_buffer[2u64].byte_size == 4u32);
+    require_ok(fields_buffer[3u64].byte_offset == 8u32 && fields_buffer[3u64].byte_size == 8u32);
 
     // Negative twin: moving again into already-occupied destination place 2 fails closed.
     let bad_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        move_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        move_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -1559,36 +1559,36 @@ public machine test_zeroed_record_fields_float_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable locals: |record_fields|::LocalFields;
     locals.next_register = 10u64;
     locals.layout.place_count = 2u64;
     locals.layout.field_count = 3u64;
-    let f32_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(32u16);
-    let f64_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
-    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let f32_type: |scalar_body|::ScalarType = |scalar_body|::float_type(32u16);
+    let f64_type: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     locals.layout.first[0u64] = 0u16;
-    locals.layout.fields[0u64] = f32_ty;
-    locals.layout.fields[1u64] = f64_ty;
+    locals.layout.fields[0u64] = f32_type;
+    locals.layout.fields[1u64] = f64_type;
 
     mutable zext: [u8; |record_fields|::LOCAL_ZERO_EXT_CAPACITY];
-    mutable fields_buf: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
-    mutable homes_buf: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
-    mutable arrays_buf: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable fields_buffer: [|record_fields|::FieldBytes; |record_fields|::MAX_RECORD_FIELDS];
+    mutable homes_buffer: [|record_fields|::RecordHome; |record_fields|::LOCAL_HOMES_CAPACITY];
+    mutable arrays_buffer: [|record_fields|::ArrayHome; |record_fields|::LOCAL_HOMES_CAPACITY];
     mutable empty_records: |record_inputs|::Table;
     mutable empty_record_rows: [|record_inputs|::Input; 0];
-    let empty_args: [u64; 1] = [0u64];
+    let empty_arguments: [u64; 1] = [0u64];
     let no_rt: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { .. };
 
-    let zero_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let zero_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 1u64,
         kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
         left: 1u64,
         right: 1u64,
         constant: 2u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
         ..
     };
 
@@ -1596,13 +1596,13 @@ public machine test_zeroed_record_fields_float_twins(
     let ok_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        zero_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        zero_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -1610,29 +1610,29 @@ public machine test_zeroed_record_fields_float_twins(
         @bufs.input_program,
         @mutable bufs.ad_ops[..]
     );
-    require_ok(ok_step.ok && homes_buf[0u64].count == 2u64 && homes_buf[0u64].alignment == 8u16);
-    require_ok(fields_buf[0u64].byte_offset == 0u32 && fields_buf[0u64].byte_size == 4u32);
-    require_ok(fields_buf[1u64].byte_offset == 8u32 && fields_buf[1u64].byte_size == 8u32);
+    require_ok(ok_step.ok && homes_buffer[0u64].count == 2u64 && homes_buffer[0u64].alignment == 8u16);
+    require_ok(fields_buffer[0u64].byte_offset == 0u32 && fields_buffer[0u64].byte_size == 4u32);
+    require_ok(fields_buffer[1u64].byte_offset == 8u32 && fields_buffer[1u64].byte_size == 8u32);
 
     // Reading the local value must preserve its f32 payload without an integer extension.
-    let write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let write_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2u64,
         kind: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
         left: 1u64,
         right: 3u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
         ..
     };
     let saved: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        write_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        write_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -1641,23 +1641,23 @@ public machine test_zeroed_record_fields_float_twins(
         @mutable bufs.ad_ops[..]
     );
     require_ok(saved.ok && saved.next_dest == 0u64);
-    let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let read_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3u64,
         kind: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
         left: 1u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f32_ty },
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: f32_type },
         ..
     };
     let forwarded: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        read_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_F32,
         true,
@@ -1670,17 +1670,17 @@ public machine test_zeroed_record_fields_float_twins(
     require_ok(bufs.ad_ops[0u64].result_scalar_type == |abstract_ir|::SCALAR_TYPE_F32 && bufs.ad_ops[0u64].result_value_id == 4u64);
 
     // An address takes precedence over the tracked value. Read just four bytes.
-    homes_buf[0u64].address = 7u64;
+    homes_buffer[0u64].address = 7u64;
     let addressed: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        read_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        read_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_F32,
         true,
@@ -1695,25 +1695,25 @@ public machine test_zeroed_record_fields_float_twins(
     // Negative twin: unknown scalar field type fails closed.
     locals.layout.first[1u64] = 2u16;
     locals.layout.fields[2u64] = |scalar_body|::unknown_type();
-    let bad_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+    let bad_operation: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2u64,
         kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
         left: 2u64,
         right: 1u64,
         constant: 1u64,
-        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty },
+        result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type },
         ..
     };
     let bad_step: |record_fields|::FieldStep = |record_fields|::lower(
         @empty_records,
         @empty_record_rows[..],
-        @empty_args[..],
+        @empty_arguments[..],
         @mutable locals,
         @mutable zext[..],
-        @mutable fields_buf[..],
-        @mutable homes_buf[..],
-        @mutable arrays_buf[..],
-        bad_op,
+        @mutable fields_buffer[..],
+        @mutable homes_buffer[..],
+        @mutable arrays_buffer[..],
+        bad_operation,
         no_rt,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
@@ -1732,10 +1732,10 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     bufs.program.identity.vocabulary_marker = 143u16;
     bufs.program.identity.program_fingerprint[0u64] = 9u8;
@@ -1754,7 +1754,7 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
     bufs.machines[0u64].body.entry_block = 1u64;
     bufs.machines[0u64].body.first_block = 0u64;
     bufs.machines[0u64].body.block_count = 1u64;
-    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty };
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_type };
     bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
@@ -1767,13 +1767,13 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
 
     // Allocate a 16 KiB byte-literal buffer (> 2x legacy MAX_BYTE_LITERAL_POOL = 8192)
     // and dynamic function/block/op slices directly via `DynamicBuffer<T>`.
-    match |dyn|::allocate_zeroed::<u8>(16384u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    match |dynamic_buffer|::allocate_zeroed::<u8>(16384u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             crash Trap;
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_lits } -> {
-            mutable lit_buf: |dyn|::DynamicBuffer<u8> = move raw_lits;
-            let lit_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable lit_buf);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_lits } -> {
+            mutable literal_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_lits;
+            let lit_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable literal_buffer);
             require_ok(lit_slice.length == 16384u64);
             lit_slice[16383u64] = 42u8;
             let no_places: [|retained|::Place; 0] = [];
@@ -1814,7 +1814,7 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
             require_ok(ok_status.ok && bufs.input_program.function_count == 1u64);
 
             // Negative twin: caller provides an `ad_fns` slice of length 0 for 1 machine.
-            let short_fns: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
+            let short_functions: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
                 |target_profile_mod|::PROFILE_LINUX_X64,
                 @mutable bufs.program,
                 @no_places[..],
@@ -1844,8 +1844,8 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
                 @mutable bufs.ad_blks[..],
                 @mutable bufs.ad_ops[..]
             );
-            require_ok(!short_fns.ok && short_fns.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
-            |dyn|::release::<u8>(move lit_buf);
+            require_ok(!short_functions.ok && short_functions.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+            |dynamic_buffer|::release::<u8>(move literal_buffer);
         }
     };
 }
@@ -1857,7 +1857,7 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let _unused: u64 = bufs.program.count;
@@ -1866,10 +1866,10 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
             crash Trap;
         },
         |hosted|::DynamicInspectionBuffersOutcome::Ok { bufs as raw } -> {
-            mutable dyn_bufs: |hosted|::DynamicInspectionBuffers = move raw;
-            require_ok(|dyn|::as_slice::<u8>(@dyn_bufs.declaration_scratch).length == 1u64);
-            require_ok(|dyn|::as_slice::<|scope|::GraphMachine>(@dyn_bufs.graph_rows).length == 1u64);
-            require_ok(|dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places).length == 1u64);
+            mutable dynamic_inspection_buffers: |hosted|::DynamicInspectionBuffers = move raw;
+            require_ok(|dynamic_buffer|::as_slice::<u8>(@dynamic_inspection_buffers.declaration_scratch).length == 1u64);
+            require_ok(|dynamic_buffer|::as_slice::<|scope|::GraphMachine>(@dynamic_inspection_buffers.graph_rows).length == 1u64);
+            require_ok(|dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places).length == 1u64);
 
             // Negative twin: pure retained::retain with capacity-0 slices fails closed
             // without corrupting table cursors when retaining a 1-place layout.
@@ -1897,25 +1897,25 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
             require_ok(tables.shortage in |retained|::Shortage::Places);
             // Positive twin: geometric growth expands all 9 buffers (1 -> 2 -> 4 -> 8)
             // and retains + restores the layout cleanly in the grown DynamicBuffers.
-            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
-            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
-            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dyn_bufs));
-            require_ok(|dyn|::as_slice::<u8>(@dyn_bufs.declaration_scratch).length == 8u64);
-            require_ok(|dyn|::as_slice::<|evidence|::GoalLink>(@dyn_bufs.goals).length == 8u64);
-            require_ok(|dyn|::as_slice::<u32>(@dyn_bufs.types).length == 8u64);
-            require_ok(|dyn|::as_slice::<|scope|::GraphMachine>(@dyn_bufs.graph_rows).length == 8u64);
-            require_ok(|dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places).length == 8u64);
-            require_ok(|dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields).length == 8u64);
-            require_ok(|dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments).length == 8u64);
-            require_ok(|dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains).length == 8u64);
-            require_ok(|dyn|::as_slice::<|conditions|::Comparison>(@dyn_bufs.rl_clauses).length == 8u64);
+            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dynamic_inspection_buffers));
+            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dynamic_inspection_buffers));
+            require_ok(|hosted|::grow_dynamic_inspection_buffers(@mutable dynamic_inspection_buffers));
+            require_ok(|dynamic_buffer|::as_slice::<u8>(@dynamic_inspection_buffers.declaration_scratch).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<|evidence|::GoalLink>(@dynamic_inspection_buffers.goals).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<u32>(@dynamic_inspection_buffers.types).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<|scope|::GraphMachine>(@dynamic_inspection_buffers.graph_rows).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains).length == 8u64);
+            require_ok(|dynamic_buffer|::as_slice::<|conditions|::Comparison>(@dynamic_inspection_buffers.rl_clauses).length == 8u64);
 
             require_ok(|retained|::retain(
                 @mutable tables,
-                |dyn|::as_mut_slice::<|retained|::Place>(@mutable dyn_bufs.rl_places),
-                |dyn|::as_mut_slice::<|retained|::Field>(@mutable dyn_bufs.rl_fields),
-                |dyn|::as_mut_slice::<u64>(@mutable dyn_bufs.rl_key_segments),
-                |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
+                |dynamic_buffer|::as_mut_slice::<|retained|::Place>(@mutable dynamic_inspection_buffers.rl_places),
+                |dynamic_buffer|::as_mut_slice::<|retained|::Field>(@mutable dynamic_inspection_buffers.rl_fields),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable dynamic_inspection_buffers.rl_key_segments),
+                |dynamic_buffer|::as_mut_slice::<|retained|::DomainRow>(@mutable dynamic_inspection_buffers.rl_domains),
                 @layout,
                 @mutable span
             ));
@@ -1923,10 +1923,10 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
             mutable restored: |scalar_body|::FieldLayout;
             require_ok(|retained|::restore(
                 @tables,
-                |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
-                |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
-                |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
-                |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
+                |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
+                |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
+                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
                 span,
                 @mutable restored
             ));
@@ -1943,31 +1943,31 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
             layout.field_keys[1].element = 2;
             layout.element_sources[0] = 1;
             layout.element_sources[1] = 2;
-            require_ok(!retain_test_layout(@mutable tables, @mutable dyn_bufs, @layout, @mutable span));
+            require_ok(!retain_test_layout(@mutable tables, @mutable dynamic_inspection_buffers, @layout, @mutable span));
             require_ok(tables.shortage in |retained|::Shortage::Segments);
             require_ok(tables.place_count == 0 && tables.field_count == 0 && tables.key_segment_count == 0);
-            require_ok(|hosted|::grow_missing_layout(@mutable dyn_bufs, tables.shortage));
-            require_ok(|dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments).length == 16);
-            require_ok(|dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields).length == 8);
-            require_ok(retain_test_layout(@mutable tables, @mutable dyn_bufs, @layout, @mutable span));
+            require_ok(|hosted|::grow_missing_layout(@mutable dynamic_inspection_buffers, tables.shortage));
+            require_ok(|dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments).length == 16);
+            require_ok(|dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields).length == 8);
+            require_ok(retain_test_layout(@mutable tables, @mutable dynamic_inspection_buffers, @layout, @mutable span));
             require_ok(tables.key_segment_count == 10 && tables.shortage in |retained|::Shortage::None);
             require_ok(|retained|::restore(
                 @tables,
-                |dyn|::as_slice::<|retained|::Place>(@dyn_bufs.rl_places),
-                |dyn|::as_slice::<|retained|::Field>(@dyn_bufs.rl_fields),
-                |dyn|::as_slice::<u64>(@dyn_bufs.rl_key_segments),
-                |dyn|::as_slice::<|retained|::DomainRow>(@dyn_bufs.rl_domains),
+                |dynamic_buffer|::as_slice::<|retained|::Place>(@dynamic_inspection_buffers.rl_places),
+                |dynamic_buffer|::as_slice::<|retained|::Field>(@dynamic_inspection_buffers.rl_fields),
+                |dynamic_buffer|::as_slice::<u64>(@dynamic_inspection_buffers.rl_key_segments),
+                |dynamic_buffer|::as_slice::<|retained|::DomainRow>(@dynamic_inspection_buffers.rl_domains),
                 @span,
                 @mutable restored
             ));
             require_ok(restored.field_keys[0].ids[4] == 11 && restored.field_keys[0].element == 1 && restored.element_sources[0] == 1);
             require_ok(restored.field_keys[1].ids[4] == 12 && restored.field_keys[1].element == 2 && restored.element_sources[1] == 2);
             layout.field_keys[0].depth = layout.field_keys[0].ids.length + 1;
-            require_ok(!retain_test_layout(@mutable tables, @mutable dyn_bufs, @layout, @mutable span));
+            require_ok(!retain_test_layout(@mutable tables, @mutable dynamic_inspection_buffers, @layout, @mutable span));
             require_ok(tables.shortage in |retained|::Shortage::None);
-            require_ok(!|hosted|::grow_missing_layout(@mutable dyn_bufs, tables.shortage));
+            require_ok(!|hosted|::grow_missing_layout(@mutable dynamic_inspection_buffers, tables.shortage));
             require_ok(tables.field_count == 2 && tables.key_segment_count == 10);
-            |hosted|::release_dynamic_inspection_buffers(move dyn_bufs);
+            |hosted|::release_dynamic_inspection_buffers(move dynamic_inspection_buffers);
         }
     };
 }
@@ -1980,10 +1980,10 @@ machine retain_test_layout(
 ) -> bool8 {
     |retained|::retain(
         tables,
-        |dyn|::as_mut_slice::<|retained|::Place>(@mutable buffers.rl_places),
-        |dyn|::as_mut_slice::<|retained|::Field>(@mutable buffers.rl_fields),
-        |dyn|::as_mut_slice::<u64>(@mutable buffers.rl_key_segments),
-        |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable buffers.rl_domains),
+        |dynamic_buffer|::as_mut_slice::<|retained|::Place>(@mutable buffers.rl_places),
+        |dynamic_buffer|::as_mut_slice::<|retained|::Field>(@mutable buffers.rl_fields),
+        |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.rl_key_segments),
+        |dynamic_buffer|::as_mut_slice::<|retained|::DomainRow>(@mutable buffers.rl_domains),
         layout,
         span
     )

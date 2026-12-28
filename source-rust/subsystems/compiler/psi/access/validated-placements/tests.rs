@@ -370,11 +370,11 @@ fn multi_region_partition_point_supply_restrict_and_congruence_conflict() {
         reach,
     )
     .unwrap();
-    let err = validate_access_resources(&plan, &profile).unwrap_err();
+    let error = validate_access_resources(&plan, &profile).unwrap_err();
     assert!(
-        err.0.contains("conflicts with field `layout base`"),
+        error.0.contains("conflicts with field `layout base`"),
         "{}",
-        err.0
+        error.0
     );
 }
 
@@ -419,7 +419,7 @@ fn fragmented_bits_reject_zero_width_container_overflow_and_bit_overlaps() {
     .expect("disjoint in-bounds bit fragments should pass");
 
     // Negative 1: zero-width fragment must be rejected.
-    let err = check(vec![LayoutPlacementReport::Bits {
+    let error = check(vec![LayoutPlacementReport::Bits {
         container: 0,
         container_width: 32,
         destination_lsb: 0,
@@ -427,10 +427,10 @@ fn fragmented_bits_reject_zero_width_container_overflow_and_bit_overlaps() {
         width: 0,
     }])
     .unwrap_err();
-    assert!(err.0.contains("zero-width"), "{}", err.0);
+    assert!(error.0.contains("zero-width"), "{}", error.0);
 
     // Negative 2: destination bits extending past container_width must be rejected.
-    let err = check(vec![LayoutPlacementReport::Bits {
+    let error = check(vec![LayoutPlacementReport::Bits {
         container: 0,
         container_width: 32,
         destination_lsb: 28,
@@ -439,13 +439,13 @@ fn fragmented_bits_reject_zero_width_container_overflow_and_bit_overlaps() {
     }])
     .unwrap_err();
     assert!(
-        err.0.contains("extends past its 32-bit container"),
+        error.0.contains("extends past its 32-bit container"),
         "{}",
-        err.0
+        error.0
     );
 
     // Negative 3: overlapping source bit positions must be rejected.
-    let err = check(vec![
+    let error = check(vec![
         LayoutPlacementReport::Bits {
             container: 0,
             container_width: 32,
@@ -462,10 +462,10 @@ fn fragmented_bits_reject_zero_width_container_overflow_and_bit_overlaps() {
         },
     ])
     .unwrap_err();
-    assert!(err.0.contains("overlap in source"), "{}", err.0);
+    assert!(error.0.contains("overlap in source"), "{}", error.0);
 
     // Negative 4: overlapping destination bit positions must be rejected.
-    let err = check(vec![
+    let error = check(vec![
         LayoutPlacementReport::Bits {
             container: 0,
             container_width: 32,
@@ -482,7 +482,7 @@ fn fragmented_bits_reject_zero_width_container_overflow_and_bit_overlaps() {
         },
     ])
     .unwrap_err();
-    assert!(err.0.contains("overlap in destination"), "{}", err.0);
+    assert!(error.0.contains("overlap in destination"), "{}", error.0);
 }
 
 #[test]
@@ -555,9 +555,13 @@ fn invalid_layout_alignment_and_fragment_or_region_overflow_are_rejected() {
         let mut layout = uart_layout();
         layout.align = bad_align;
         let plan = uart_access_source(&layout);
-        let err = validate_access_fields(plan.clone(), &layout)
+        let error = validate_access_fields(plan.clone(), &layout)
             .expect_err("non-power-of-two layout alignment must fail admission");
-        assert!(err.0.contains("power-of-two layout alignment"), "{}", err.0);
+        assert!(
+            error.0.contains("power-of-two layout alignment"),
+            "{}",
+            error.0
+        );
         assert!(validate_placement(layout, plan, uart_reach()).is_err());
     }
 
@@ -603,14 +607,14 @@ fn invalid_layout_alignment_and_fragment_or_region_overflow_are_rejected() {
     );
     let profile =
         validate_resource_profile(uart_resource_profile_data(8, &uart_reach()), 8).unwrap();
-    let err = validate_access_resources(&placement, &profile)
+    let error = validate_access_resources(&placement, &profile)
         .expect_err("overflowing field region must fail closed");
-    assert!(err.0.contains("interval overflows"), "{}", err.0);
+    assert!(error.0.contains("interval overflows"), "{}", error.0);
 
     placement.access.field_regions[0].byte_offset = 0;
     placement.access.field_regions[0].byte_length = 8;
     placement.access.field_regions[0].transfer_width_bits = 0;
-    let err = validate_access_resources(&placement, &profile)
+    let error = validate_access_resources(&placement, &profile)
         .expect_err("zero transfer width must fail closed");
-    assert!(err.0.contains("zero-byte transfer width"), "{}", err.0);
+    assert!(error.0.contains("zero-byte transfer width"), "{}", error.0);
 }

@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use host/bundled/bundled_consumption.omg as consumed;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
 use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
@@ -16,14 +16,14 @@ public trait BundledConsumptionTests {
     machine run(
         work: @mutable |consumed|::Workspace
     )
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
-public data ConsumptionTest = machine(work: @mutable |consumed|::Workspace) reaches |vm|::OsPageMemory crashes? Trap;
+public data ConsumptionTest = machine(work: @mutable |consumed|::Workspace) reaches |virtual_memory|::OsPageMemory crashes? Trap;
 
 public machine with_workspace<const Test: ConsumptionTest>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |consumed|::allocate() {
@@ -117,7 +117,7 @@ public machine test_child_commitment_requires_selected_pages(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable selection: |sources|::SourceSelection;
@@ -139,7 +139,7 @@ public machine test_child_must_retain_entry_bytes_and_valid_installed_ids(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable selection: |sources|::SourceSelection;
@@ -199,15 +199,15 @@ machine product(
 
 machine copy(
     input: @[u8],
-    out: @mutable [u8]
+    output_buffer: @mutable [u8]
 ) -> bool8 {
-    |views|::view_copy_slice(input, |views|::FieldSpan { offset: 0, length: input.length }, out).ok
+    |views|::view_copy_slice(input, |views|::FieldSpan { offset: 0, length: input.length }, output_buffer).ok
 }
 
 machine start_union(
     work: @mutable |consumed|::Workspace
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     mutable selection: |sources|::SourceSelection;
     selection.kind = |sources|::SEL_ALL;
@@ -230,7 +230,7 @@ public machine test_product_union_is_independent_of_batch_order_and_source_ids(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let rows: [|member|::Entry; 4] = inventory();
@@ -266,7 +266,7 @@ public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_page
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let rows: [|member|::Entry; 4] = inventory();
@@ -291,7 +291,7 @@ public machine test_product_union_authenticates_optional_core_on_every_batch(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let rows: [|member|::Entry; 4] = inventory();
@@ -371,7 +371,7 @@ machine begin_suffix(
     prepared: @|prelude|::PreparedSources,
     work: @mutable |consumed|::Workspace
 ) -> |consumed|::Start
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let rows: [|member|::Entry; 4] = inventory();
     let outcome: |consumed|::Start = match {
@@ -385,7 +385,7 @@ public machine test_selected_build_core_is_reused_by_product(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 1];
@@ -421,7 +421,7 @@ public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
@@ -464,7 +464,7 @@ public machine test_build_helpers_share_the_pinned_product_source_set(
     work: @mutable |consumed|::Workspace
 )
     satisfies BundledConsumptionTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];

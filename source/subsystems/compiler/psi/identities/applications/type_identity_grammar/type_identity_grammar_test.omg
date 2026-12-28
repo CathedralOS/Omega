@@ -1,4 +1,4 @@
-use type_identity_grammar.omg as tig;
+use type_identity_grammar.omg;
 
 public trait TypeIdentityGrammarTests {
     machine run()
@@ -24,59 +24,59 @@ public machine test_validation_and_single_pass_carrier()
     crashes? Trap
 {
     // Valid primitives, slices, arrays, nominals, constrained, and compiler-domain types.
-    require_true(|tig|::validate_source_type_description("unit").status == |tig|::ERR_OK);
-    require_true(|tig|::validate_source_type_description("named(name(u64))").status == |tig|::ERR_OK);
-    require_true(|tig|::validate_source_type_description("slice(array(named(name(u8)),literal(16)))").status == |tig|::ERR_OK);
-    require_true(|tig|::validate_source_type_description("nominal(toolchain-owner,path(core::Flag))").status == |tig|::ERR_OK);
-    require_true(|tig|::validate_source_type_description("constrained(constrained(named(name(u64)),arithmetic-domain(name(NonZero))),compiler-domain(family(omega-layout),grammar(utf8),schema(slice(named(name(u8))))))").status == |tig|::ERR_OK);
+    require_true(|type_identity_grammar|::validate_source_type_description("unit").status == |type_identity_grammar|::ERR_OK);
+    require_true(|type_identity_grammar|::validate_source_type_description("named(name(u64))").status == |type_identity_grammar|::ERR_OK);
+    require_true(|type_identity_grammar|::validate_source_type_description("slice(array(named(name(u8)),literal(16)))").status == |type_identity_grammar|::ERR_OK);
+    require_true(|type_identity_grammar|::validate_source_type_description("nominal(toolchain-owner,path(core::Flag))").status == |type_identity_grammar|::ERR_OK);
+    require_true(|type_identity_grammar|::validate_source_type_description("constrained(constrained(named(name(u64)),arithmetic-domain(name(NonZero))),compiler-domain(family(omega-layout),grammar(utf8),schema(slice(named(name(u8))))))").status == |type_identity_grammar|::ERR_OK);
 
     // Rejects unresolved owner, zero package digest, malformed syntax, and unexpected schema region.
-    require_true(|tig|::validate_source_type_description("nominal(unresolved-owner,path(Foo))").status == |tig|::ERR_UNADMITTED_INVALID);
-    require_true(|tig|::validate_source_type_description("nominal(package-owner(32:0000000000000000000000000000000000000000000000000000000000000000),path(Foo))").status == |tig|::ERR_MALFORMED);
-    require_true(|tig|::validate_source_type_description("ref(named(name(u64)),region(owner(schema),ordinal(0)))").status == |tig|::ERR_UNADMITTED_SCOPE);
-    require_true(|tig|::validate_source_type_description("named(name())").status == |tig|::ERR_MALFORMED);
+    require_true(|type_identity_grammar|::validate_source_type_description("nominal(unresolved-owner,path(Foo))").status == |type_identity_grammar|::ERR_UNADMITTED_INVALID);
+    require_true(|type_identity_grammar|::validate_source_type_description("nominal(package-owner(32:0000000000000000000000000000000000000000000000000000000000000000),path(Foo))").status == |type_identity_grammar|::ERR_MALFORMED);
+    require_true(|type_identity_grammar|::validate_source_type_description("ref(named(name(u64)),region(owner(schema),ordinal(0)))").status == |type_identity_grammar|::ERR_UNADMITTED_SCOPE);
+    require_true(|type_identity_grammar|::validate_source_type_description("named(name())").status == |type_identity_grammar|::ERR_MALFORMED);
 
     // Single-pass carrier extraction peels nested `constrained(...)` layers.
-    let c_plain: |tig|::SpanResult = |tig|::source_type_carrier("slice(named(name(u8)))");
-    require_true(c_plain.status == |tig|::ERR_OK);
+    let c_plain: |type_identity_grammar|::SpanResult = |type_identity_grammar|::source_type_carrier("slice(named(name(u8)))");
+    require_true(c_plain.status == |type_identity_grammar|::ERR_OK);
     require_true(c_plain.start == 0u64);
     require_true(c_plain.end == 22u64);
 
     let desc: @[u8] = "constrained(constrained(ref(named(name(u64))),arithmetic-domain(name(Pos))),declared-domain(name(Aligned)))";
-    let c_nested: |tig|::SpanResult = |tig|::source_type_carrier(desc);
-    require_true(c_nested.status == |tig|::ERR_OK);
+    let c_nested: |type_identity_grammar|::SpanResult = |type_identity_grammar|::source_type_carrier(desc);
+    require_true(c_nested.status == |type_identity_grammar|::ERR_OK);
     // "constrained(constrained(" is 24 bytes; "ref(named(name(u64)))" is 21 bytes (24..45).
     require_true(c_nested.start == 24u64);
     require_true(c_nested.end == 45u64);
 
     // Compiler type atom span extraction.
-    let atom: |tig|::SpanResult = |tig|::compiler_type_atom_span("named(name(compiler-type\\(atom\\(u64\\)\\)))");
-    require_true(atom.status == |tig|::ERR_OK);
+    let atom: |type_identity_grammar|::SpanResult = |type_identity_grammar|::compiler_type_atom_span("named(name(compiler-type\\(atom\\(u64\\)\\)))");
+    require_true(atom.status == |type_identity_grammar|::ERR_OK);
     require_true(atom.start == 32u64);
     require_true(atom.end == 35u64);
-    require_true(|tig|::compiler_type_atom_span("named(name(u64))").status == |tig|::ERR_MALFORMED);
+    require_true(|type_identity_grammar|::compiler_type_atom_span("named(name(u64))").status == |type_identity_grammar|::ERR_MALFORMED);
 }
 
 public machine test_exact_owner_and_schema_region_erasure()
     satisfies TypeIdentityGrammarTests::run
     crashes? Trap
 {
-    mutable edits: [|tig|::EditRec; 34];
-    mutable regions: [|tig|::RegionRec; 33];
+    mutable edits: [|type_identity_grammar|::EditRec; 34];
+    mutable regions: [|type_identity_grammar|::RegionRec; 33];
     // Exact owner projection strips `toolchain-source-owner(32:<hex>)` -> `toolchain-owner`.
     let declared: @[u8] = "ref(nominal(toolchain-owner,path(std::Token)))";
     let exact: @[u8] = "ref(nominal(toolchain-source-owner(32:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef),path(std::Token)))";
-    require_true(|tig|::exact_type_describes(declared, exact, @mutable edits[..]));
+    require_true(|type_identity_grammar|::exact_type_describes(declared, exact, @mutable edits[..]));
     // Descriptive owner is NOT exact.
-    require_true(!|tig|::exact_type_describes(declared, declared, @mutable edits[..]));
+    require_true(!|type_identity_grammar|::exact_type_describes(declared, declared, @mutable edits[..]));
     // Mismatching nominal descriptions cannot match by owner projection.
-    require_true(!|tig|::exact_type_describes("named(name(u32))", "named(name(u64))", @mutable edits[..]));
+    require_true(!|type_identity_grammar|::exact_type_describes("named(name(u32))", "named(name(u64))", @mutable edits[..]));
     // Exact package owner matches itself.
     let pkg: @[u8] = "nominal(package-owner(32:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789),path(app::Item))";
-    require_true(|tig|::exact_type_describes(pkg, pkg, @mutable edits[..]));
+    require_true(|type_identity_grammar|::exact_type_describes(pkg, pkg, @mutable edits[..]));
 
     // Schema region erasure: zero-region fast path.
-    let first_value: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let schema_carrier_region_count_result: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "named(name(u64))",
         "named(name(u64))",
         true,
@@ -84,8 +84,8 @@ public machine test_exact_owner_and_schema_region_erasure()
         @mutable regions[..],
         @mutable edits[..]
     );
-    require_true(first_value.matched && first_value.count == 0u32);
-    let r0_miss: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    require_true(schema_carrier_region_count_result.matched && schema_carrier_region_count_result.count == 0u32);
+    let r0_miss: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "named(name(u64))",
         "named(name(u32))",
         true,
@@ -96,7 +96,7 @@ public machine test_exact_owner_and_schema_region_erasure()
     require_true(!r0_miss.matched);
 
     // Nested references: outer ref gets ordinal 0, inner ref gets ordinal 1 (pushed post-order, sorted by owner_start!).
-    let r2: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let schema_count_result: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))",
         "ref(ref-mut(named(name(u64))))",
         true,
@@ -104,10 +104,10 @@ public machine test_exact_owner_and_schema_region_erasure()
         @mutable regions[..],
         @mutable edits[..]
     );
-    require_true(r2.matched && r2.count == 2u32);
+    require_true(schema_count_result.matched && schema_count_result.count == 2u32);
 
     // Out-of-order ordinals fail sequential check when `has_first = true`, pass when `has_first = false`.
-    let r2_bad_seq: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let r2_bad_seq: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))",
         "ref(ref-mut(named(name(u64))))",
         true,
@@ -116,7 +116,7 @@ public machine test_exact_owner_and_schema_region_erasure()
         @mutable edits[..]
     );
     require_true(!r2_bad_seq.matched);
-    let r2_any_seq: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let r2_any_seq: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))",
         "ref(ref-mut(named(name(u64))))",
         false,
@@ -127,7 +127,7 @@ public machine test_exact_owner_and_schema_region_erasure()
     require_true(r2_any_seq.matched && r2_any_seq.count == 2u32);
 
     // Region-only `generic(name(Box),region(...))` erases to `named(name(Box))`!
-    let rg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let rg: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "generic(name(Box),region(owner(schema),ordinal(2)))",
         "named(name(Box))",
         true,
@@ -138,7 +138,7 @@ public machine test_exact_owner_and_schema_region_erasure()
     require_true(rg.matched && rg.count == 1u32);
 
     // Mismatched carrier with schema regions returns matched=false and count=0 (does not leak region count).
-    let rg_miss: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let rg_miss: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         "generic(name(Box),region(owner(schema),ordinal(2)))",
         "named(name(Other))",
         true,
@@ -150,7 +150,7 @@ public machine test_exact_owner_and_schema_region_erasure()
 
     // Erasing 33 region arguments needs 33 regions plus a generic-to-named edit.
     let only_regions: @[u8] = "generic(name(Box),region(owner(schema),ordinal(0)),region(owner(schema),ordinal(1)),region(owner(schema),ordinal(2)),region(owner(schema),ordinal(3)),region(owner(schema),ordinal(4)),region(owner(schema),ordinal(5)),region(owner(schema),ordinal(6)),region(owner(schema),ordinal(7)),region(owner(schema),ordinal(8)),region(owner(schema),ordinal(9)),region(owner(schema),ordinal(10)),region(owner(schema),ordinal(11)),region(owner(schema),ordinal(12)),region(owner(schema),ordinal(13)),region(owner(schema),ordinal(14)),region(owner(schema),ordinal(15)),region(owner(schema),ordinal(16)),region(owner(schema),ordinal(17)),region(owner(schema),ordinal(18)),region(owner(schema),ordinal(19)),region(owner(schema),ordinal(20)),region(owner(schema),ordinal(21)),region(owner(schema),ordinal(22)),region(owner(schema),ordinal(23)),region(owner(schema),ordinal(24)),region(owner(schema),ordinal(25)),region(owner(schema),ordinal(26)),region(owner(schema),ordinal(27)),region(owner(schema),ordinal(28)),region(owner(schema),ordinal(29)),region(owner(schema),ordinal(30)),region(owner(schema),ordinal(31)),region(owner(schema),ordinal(32)))";
-    let erased: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let erased: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         only_regions,
         "named(name(Box))",
         false,
@@ -159,7 +159,7 @@ public machine test_exact_owner_and_schema_region_erasure()
         @mutable edits[..]
     );
     require_true(erased.matched && erased.count == 33u32);
-    let missing_name: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+    let missing_name: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
         only_regions,
         "named(name(Box))",
         false,
@@ -177,39 +177,39 @@ public machine test_unbounded_type_identity_grammar_slices()
     // Capturing the carrier consumes no syntax depth. The leaf counts as one level.
     mutable deep: [u8; 1024];
     let limit: u64 = build_nested_refs(@mutable deep[..], 127u64, false);
-    require_true(|tig|::validate_source_type_description(@deep[0u64..limit]).status == |tig|::ERR_OK);
-    let carrier: |tig|::SpanResult = |tig|::source_type_carrier(@deep[0u64..limit]);
-    require_true(carrier.status == |tig|::ERR_OK && carrier.start == 0u64 && carrier.end == limit);
+    require_true(|type_identity_grammar|::validate_source_type_description(@deep[0u64..limit]).status == |type_identity_grammar|::ERR_OK);
+    let carrier: |type_identity_grammar|::SpanResult = |type_identity_grammar|::source_type_carrier(@deep[0u64..limit]);
+    require_true(carrier.status == |type_identity_grammar|::ERR_OK && carrier.start == 0u64 && carrier.end == limit);
     let over: u64 = build_nested_refs(@mutable deep[..], 128u64, false);
-    require_true(|tig|::validate_source_type_description(@deep[0u64..over]).status == |tig|::ERR_RESOURCE_LIMIT);
-    require_true(|tig|::source_type_carrier(@deep[0u64..over]).status == |tig|::ERR_RESOURCE_LIMIT);
+    require_true(|type_identity_grammar|::validate_source_type_description(@deep[0u64..over]).status == |type_identity_grammar|::ERR_RESOURCE_LIMIT);
+    require_true(|type_identity_grammar|::source_type_carrier(@deep[0u64..over]).status == |type_identity_grammar|::ERR_RESOURCE_LIMIT);
 
     // 1. 40 nested `ref(...,region(owner(schema),ordinal(k)))`:
     //    regions and edits are discovered in strictly reverse order (post-order),
     //    exercising both unbounded buffers and the O(n log n) heapsort path.
     mutable nested_decl: [u8; 2048];
     mutable nested_carr: [u8; 512];
-    let decl_len: u64 = build_nested_refs(@mutable nested_decl[..], 40u64, true);
-    let carr_len: u64 = build_nested_refs(@mutable nested_carr[..], 40u64, false);
+    let declaration_length: u64 = build_nested_refs(@mutable nested_decl[..], 40u64, true);
+    let carr_length: u64 = build_nested_refs(@mutable nested_carr[..], 40u64, false);
 
-    mutable reg_buf: [|tig|::RegionRec; 48];
-    mutable edit_buf: [|tig|::EditRec; 80];
+    mutable reg_buf: [|type_identity_grammar|::RegionRec; 48];
+    mutable edit_buf: [|type_identity_grammar|::EditRec; 80];
     dirty_regions(@mutable reg_buf[..], 0u64);
     dirty_edits(@mutable edit_buf[..], 0u64);
 
-    let r40: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
-        @nested_decl[0u64..decl_len],
-        @nested_carr[0u64..carr_len],
+    let schema_count_result: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
+        @nested_decl[0u64..declaration_length],
+        @nested_carr[0u64..carr_length],
         true,
         0u32,
         @mutable reg_buf[..],
         @mutable edit_buf[..]
     );
-    require_true(r40.matched && r40.count == 40u32);
+    require_true(schema_count_result.matched && schema_count_result.count == 40u32);
 
-    let r40_short_reg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
-        @nested_decl[0u64..decl_len],
-        @nested_carr[0u64..carr_len],
+    let r40_short_reg: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
+        @nested_decl[0u64..declaration_length],
+        @nested_carr[0u64..carr_length],
         true,
         0u32,
         @mutable reg_buf[0u64..39u64],
@@ -217,9 +217,9 @@ public machine test_unbounded_type_identity_grammar_slices()
     );
     require_true(!r40_short_reg.matched && r40_short_reg.count == 0u32);
 
-    let r40_short_edit: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
-        @nested_decl[0u64..decl_len],
-        @nested_carr[0u64..carr_len],
+    let r40_short_edit: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
+        @nested_decl[0u64..declaration_length],
+        @nested_carr[0u64..carr_length],
         true,
         0u32,
         @mutable reg_buf[..],
@@ -227,9 +227,9 @@ public machine test_unbounded_type_identity_grammar_slices()
     );
     require_true(!r40_short_edit.matched && r40_short_edit.count == 0u32);
 
-    let r40_bad_first: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
-        @nested_decl[0u64..decl_len],
-        @nested_carr[0u64..carr_len],
+    let r40_bad_first: |type_identity_grammar|::SchemaCountResult = |type_identity_grammar|::schema_carrier_region_count(
+        @nested_decl[0u64..declaration_length],
+        @nested_carr[0u64..carr_length],
         true,
         1u32,
         @mutable reg_buf[..],
@@ -242,23 +242,35 @@ public machine test_unbounded_type_identity_grammar_slices()
     //    slots, while a 69-slot slice and a mismatch fail closed.
     mutable decl_owners: [u8; 4096];
     mutable exact_owners: [u8; 8192];
-    let decl_o_len: u64 = build_owner_generic(@mutable decl_owners[..], 70u64, false);
-    let exact_o_len: u64 = build_owner_generic(@mutable exact_owners[..], 70u64, true);
+    let declaration_owner_length: u64 = build_owner_generic(@mutable decl_owners[..], 70u64, false);
+    let exact_owner_length: u64 = build_owner_generic(@mutable exact_owners[..], 70u64, true);
 
     dirty_edits(@mutable edit_buf[..], 0u64);
-    require_true(|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[..]));
+    require_true(|type_identity_grammar|::exact_type_describes(
+        @decl_owners[0u64..declaration_owner_length],
+        @exact_owners[0u64..exact_owner_length],
+        @mutable edit_buf[..]
+    ));
     // Undersized 69-edit caller slice fails closed.
-    require_true(!|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[0u64..69u64]));
+    require_true(!|type_identity_grammar|::exact_type_describes(
+        @decl_owners[0u64..declaration_owner_length],
+        @exact_owners[0u64..exact_owner_length],
+        @mutable edit_buf[0u64..69u64]
+    ));
     // Single-byte mismatch fails closed.
-    match decl_o_len >= 3u64 && decl_o_len <= 4096u64 {
+    match declaration_owner_length >= 3u64 && declaration_owner_length <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            decl_owners[decl_o_len - 3u64] = 88u8;
+            decl_owners[declaration_owner_length - 3u64] = 88u8;
         }
     };
-    require_true(!|tig|::exact_type_describes(@decl_owners[0u64..decl_o_len], @exact_owners[0u64..exact_o_len], @mutable edit_buf[..]));
+    require_true(!|type_identity_grammar|::exact_type_describes(
+        @decl_owners[0u64..declaration_owner_length],
+        @exact_owners[0u64..exact_owner_length],
+        @mutable edit_buf[..]
+    ));
 
     machine append_bytes(
         destination: @mutable [u8],
@@ -343,8 +355,8 @@ public machine test_unbounded_type_identity_grammar_slices()
         ensures result <= destination.length
     {
         let second_param: u64 = push_opens(destination, 0u64, count);
-        let p2: u64 = append_bytes(destination, second_param, "named(name(u64))");
-        push_closes(destination, p2, count, with_regions)
+        let append_bytes_result: u64 = append_bytes(destination, second_param, "named(name(u64))");
+        push_closes(destination, append_bytes_result, count, with_regions)
 
         machine push_opens(
             destination: @mutable [u8],
@@ -376,15 +388,15 @@ public machine test_unbounded_type_identity_grammar_slices()
                 true -> position,
                 false -> {
                     let ord: u64 = remaining - 1u64;
-                    let next_pos: u64 = match with_regions {
+                    let next_position: u64 = match with_regions {
                         true -> {
                             let q1: u64 = append_bytes(destination, position, ",region(owner(schema),ordinal(");
-                            let q2: u64 = append_u64_dec(destination, q1, ord);
-                            append_bytes(destination, q2, ")))")
+                            let append_u64_decimal_result: u64 = append_u64_dec(destination, q1, ord);
+                            append_bytes(destination, append_u64_decimal_result, ")))")
                         },
                         false -> append_bytes(destination, position, ")")
                     };
-                    push_closes(destination, next_pos, ord, with_regions)
+                    push_closes(destination, next_position, ord, with_regions)
                 }
             };
             outcome
@@ -398,8 +410,8 @@ public machine test_unbounded_type_identity_grammar_slices()
     ) -> u64
         ensures result <= destination.length
     {
-        let first_param: u64 = append_bytes(destination, 0u64, "generic(name(B)");
-        let second_param: u64 = push_args(destination, first_param, count, exact);
+        let first_parameter: u64 = append_bytes(destination, 0u64, "generic(name(B)");
+        let second_param: u64 = push_args(destination, first_parameter, count, exact);
         append_bytes(destination, second_param, ")")
 
         machine push_args(
@@ -427,7 +439,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     }
 
     machine dirty_regions(
-        buffer: @mutable [|tig|::RegionRec],
+        buffer: @mutable [|type_identity_grammar|::RegionRec],
         index: u64
     )
         requires index <= buffer.length
@@ -435,7 +447,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     {
         match index < buffer.length {
             true -> {
-                buffer[index] = |tig|::RegionRec { owner_start: 999999u64, ordinal: 777u32 };
+                buffer[index] = |type_identity_grammar|::RegionRec { owner_start: 999999u64, ordinal: 777u32 };
                 dirty_regions(buffer, index + 1u64)
             },
             _ -> {}
@@ -443,7 +455,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     }
 
     machine dirty_edits(
-        buffer: @mutable [|tig|::EditRec],
+        buffer: @mutable [|type_identity_grammar|::EditRec],
         index: u64
     )
         requires index <= buffer.length
@@ -451,7 +463,7 @@ public machine test_unbounded_type_identity_grammar_slices()
     {
         match index < buffer.length {
             true -> {
-                buffer[index] = |tig|::EditRec { from: 999999u64, to: 999999u64, kind: 99u32 };
+                buffer[index] = |type_identity_grammar|::EditRec { from: 999999u64, to: 999999u64, kind: 99u32 };
                 dirty_edits(buffer, index + 1u64)
             },
             _ -> {}

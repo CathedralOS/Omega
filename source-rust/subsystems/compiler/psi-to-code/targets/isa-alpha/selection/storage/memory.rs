@@ -408,16 +408,20 @@ impl Selector<'_> {
                     self.emit_copy_ptr_bytes(shape.byte_size);
                 }
                 if let Some((argument, selectors)) = replacement {
-                    let arg_root = self.place_type(argument.place)?;
-                    let arg_geometry = {
+                    let argument_root = self.place_type(argument.place)?;
+                    let argument_geometry = {
                         let native_geometry = self
                             .native_geometry
                             .as_ref()
                             .ok_or("missing native geometry for Alpha AccessorScalarAccess")?;
-                        leaf_copy_geometry(arg_root, None, &argument.path, ty, native_geometry)
+                        leaf_copy_geometry(argument_root, None, &argument.path, ty, native_geometry)
                             .ok_or("invalid Alpha accessor structural replacement geometry")?
                     };
-                    self.emit_reference_geometry_address(argument.place, &arg_geometry, selectors)?;
+                    self.emit_reference_geometry_address(
+                        argument.place,
+                        &argument_geometry,
+                        selectors,
+                    )?;
                     self.code.push(Instruction::Mov(TEMP2, SCRATCH));
                     self.code.push(Instruction::Mov(TEMP1, TEMP5));
                     self.emit_copy_ptr_bytes(shape.byte_size);
@@ -594,27 +598,27 @@ impl Selector<'_> {
 
     pub(super) fn copy_local_bytes(
         &mut self,
-        dst_place: PlaceId,
-        dst_offset: u32,
-        src_place: PlaceId,
-        src_offset: u32,
+        destination_place: PlaceId,
+        destination_offset: u32,
+        source_place: PlaceId,
+        source_offset: u32,
         byte_size: u32,
     ) -> Result<(), String> {
         if byte_size == 0 {
             return Ok(());
         }
-        self.local_address(dst_place)?;
-        if dst_offset != 0 {
+        self.local_address(destination_place)?;
+        if destination_offset != 0 {
             self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(dst_offset)),
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(destination_offset)),
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }
         self.code.push(Instruction::Mov(TEMP1, SCRATCH));
-        self.local_address(src_place)?;
-        if src_offset != 0 {
+        self.local_address(source_place)?;
+        if source_offset != 0 {
             self.code.extend([
-                Instruction::Imm(RIGHT_SCRATCH, u64::from(src_offset)),
+                Instruction::Imm(RIGHT_SCRATCH, u64::from(source_offset)),
                 Instruction::Add(SCRATCH, RIGHT_SCRATCH),
             ]);
         }

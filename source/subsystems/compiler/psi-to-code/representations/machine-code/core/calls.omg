@@ -1,7 +1,7 @@
 // Call arguments, callback materializations, call fixups, and physical internal/foreign call plans.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/*.rs` 1:1.
 
-use layout/layout.omg as lay;
+use layout/layout.omg;
 
 // InternalUnitStructuralArgumentSourceRecord tags.
 public const STRUCT_ARG_PLACEMENT: u8 = 0u8;
@@ -79,7 +79,7 @@ public data SelectedFormInternalMachineFixup [copy] {
 public data SelectedFormNormalizedForeignCallFixup [copy] {
     boundary: u64;
     addend: i64;
-    callbacks: |lay|::SliceRange;
+    callbacks: |layout|::SliceRange;
     ordinal: u32;
     opcode_row_offset: u16;
     patch_row_offset: u16;
@@ -93,7 +93,7 @@ public data InstructionSpanObligation [copy] {
     kind: u8;
     first_instruction: u32;
     second_instruction: u32;
-    sequence: |lay|::SliceRange;
+    sequence: |layout|::SliceRange;
 }
 
 public data PhysicalFunctionInternalCalls [copy] {
@@ -105,7 +105,7 @@ public data PhysicalFunctionInternalCalls [copy] {
 public data PhysicalFunctionCallOrigins [copy] {
     machine: u64;
 
-    calls: |lay|::SliceRange;
+    calls: |layout|::SliceRange;
     has_structural_types: bool8;
 }
 
@@ -147,7 +147,7 @@ public machine internal_call_plans_find_unique_function(
         machine: u64,
         entry_index: u64,
         found_one: bool8,
-        found_idx: u64
+        found_index: u64
     ) -> UniqueFunctionResult
         requires entry_index <= functions.length
         terminates by functions.length - entry_index
@@ -160,11 +160,11 @@ public machine internal_call_plans_find_unique_function(
                             true -> UniqueFunctionResult { status: UNIQUE_FN_DUPLICATE, index: 0u64 },
                             _ -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    _ -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
+                    _ -> scan(functions, machine, entry_index + 1u64, found_one, found_index)
                 },
             _ ->
                 match found_one {
-                    true -> UniqueFunctionResult { status: UNIQUE_FN_OK, index: found_idx },
+                    true -> UniqueFunctionResult { status: UNIQUE_FN_OK, index: found_index },
                     _ -> UniqueFunctionResult { status: UNIQUE_FN_MISSING, index: 0u64 }
                 }
         };
@@ -176,7 +176,7 @@ public machine internal_call_plans_find_unique_function(
 public machine call_origins_find_unique_function(
     functions: @[PhysicalFunctionCallOrigins],
     machine: u64
-) -> |lay|::OptIndex {
+) -> |layout|::OptIndex {
     scan(functions, machine, 0u64, false, 0u64)
 
     machine scan(
@@ -184,22 +184,22 @@ public machine call_origins_find_unique_function(
         machine: u64,
         entry_index: u64,
         found_one: bool8,
-        found_idx: u64
-    ) -> |lay|::OptIndex
+        found_index: u64
+    ) -> |layout|::OptIndex
         requires entry_index <= functions.length
         terminates by functions.length - entry_index
     {
-        let outcome: |lay|::OptIndex = match entry_index < functions.length {
+        let outcome: |layout|::OptIndex = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
                     true ->
                         match found_one {
-                            true -> |lay|::OptIndex { found: false, index: 0u64 },
+                            true -> |layout|::OptIndex { found: false, index: 0u64 },
                             _ -> scan(functions, machine, entry_index + 1u64, true, entry_index)
                         },
-                    _ -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
+                    _ -> scan(functions, machine, entry_index + 1u64, found_one, found_index)
                 },
-            _ -> |lay|::OptIndex { found: found_one, index: found_idx }
+            _ -> |layout|::OptIndex { found: found_one, index: found_index }
         };
         outcome
     }

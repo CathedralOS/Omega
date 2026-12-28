@@ -103,7 +103,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry_start);
 }
 "#;
-        let main = r#"use {system}/calling/calling.omg as abi;
+        let main_source = r#"use {system}/calling/calling.omg as abi;
 use {system}/calling/platforms/linux/arm64/calling.omg as linux_arm64_abi;
 use {system}/calling/platforms/darwin/arm64/calling.omg as macos_arm64_abi;
 use {system}/calling/platforms/windows/arm64/calling.omg as windows_arm64_abi;
@@ -147,7 +147,7 @@ public machine entry_start() {
 "#;
         let scratch = project::stage(
             "foreign-calling-policies-harness",
-            &[("build.omg", build), ("main.omg", main)],
+            &[("build.omg", build), ("main.omg", main_source)],
         );
         let output = project::omega(
             scratch.path(),
@@ -183,7 +183,7 @@ public machine entry_start() {
         Self { authorized }
     }
 
-    fn session(&self, spec: TargetSpec) -> Result<PolicySession<'_>, String> {
+    fn session(&self, target_specification: TargetSpec) -> Result<PolicySession<'_>, String> {
         let artifact = self.authorized.artifact();
         let view = artifact.view();
         let module = view.module();
@@ -200,9 +200,14 @@ public machine entry_start() {
                             .identities
                             .text(declaration.machine.identity())
                     })
-                    .is_some_and(|name| name.contains(spec.wrapper))
+                    .is_some_and(|name| name.contains(target_specification.wrapper))
             })
-            .ok_or_else(|| format!("missing wrapper machine `{}` in artifact", spec.wrapper))?;
+            .ok_or_else(|| {
+                format!(
+                    "missing wrapper machine `{}` in artifact",
+                    target_specification.wrapper
+                )
+            })?;
         let program = TerminalProgram::admit(&self.authorized);
         let installation = program
             .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
@@ -216,28 +221,36 @@ public machine entry_start() {
                 target_machines: None,
                 target_layouts: None,
             })
-            .map_err(|error| format!("admit supplies for {}: {error:?}", spec.wrapper))?;
+            .map_err(|error| {
+                format!(
+                    "admit supplies for {}: {error:?}",
+                    target_specification.wrapper
+                )
+            })?;
         let (parameter_type, result_type) = {
-            let entry = program
-                .entry_installed(&installation)
-                .map_err(|error| format!("entry for {}: {error:?}", spec.wrapper))?;
+            let entry = program.entry_installed(&installation).map_err(|error| {
+                format!("entry for {}: {error:?}", target_specification.wrapper)
+            })?;
             let [parameter] = entry.structural_parameters else {
                 return Err(format!(
                     "{} must take one structural parameter",
-                    spec.wrapper
+                    target_specification.wrapper
                 ));
             };
             let result_type = entry
                 .result
                 .structural()
                 .ok_or_else(|| {
-                    format!("{} must return structural BoundaryPlanResult", spec.wrapper)
+                    format!(
+                        "{} must return structural BoundaryPlanResult",
+                        target_specification.wrapper
+                    )
                 })?
                 .structural_type;
             (parameter.structural_type, result_type)
         };
         Ok(PolicySession {
-            spec,
+            spec: target_specification,
             program,
             installation,
             parameter_type,
@@ -528,46 +541,48 @@ fn encode_raw_signature(signature: &RawBoundarySignature) -> BuildTimeValue {
     }
 }
 
-fn bt_field<'a>(
+fn build_time_field<'a>(
     fields: &'a [(Box<str>, BuildTimeValue)],
     name: &str,
 ) -> Result<&'a BuildTimeValue, String> {
     fields
         .iter()
-        .find(|(k, _)| k.as_ref() == name)
-        .map(|(_, v)| v)
+        .find(|(field_name, _)| field_name.as_ref() == name)
+        .map(|(_, field_value)| field_value)
         .ok_or_else(|| format!("missing field `{name}`"))
 }
 
-fn bt_struct(value: &BuildTimeValue) -> Result<&[(Box<str>, BuildTimeValue)], String> {
+fn build_time_structure(value: &BuildTimeValue) -> Result<&[(Box<str>, BuildTimeValue)], String> {
     match value {
         BuildTimeValue::Struct { fields, .. } => Ok(fields),
         other => Err(format!("expected struct, got {other:?}")),
     }
 }
 
-fn bt_case_parts(value: &BuildTimeValue) -> Result<(&str, &[(Box<str>, BuildTimeValue)]), String> {
+fn build_time_case_parts(
+    value: &BuildTimeValue,
+) -> Result<(&str, &[(Box<str>, BuildTimeValue)]), String> {
     match value {
         BuildTimeValue::Case { variant, payload } => Ok((variant.as_ref(), payload)),
         other => Err(format!("expected case, got {other:?}")),
     }
 }
 
-fn bt_u64(value: &BuildTimeValue) -> Result<u64, String> {
+fn build_time_u64(value: &BuildTimeValue) -> Result<u64, String> {
     match value {
-        BuildTimeValue::Int(v) => Ok(*v as u64),
+        BuildTimeValue::Int(integer_value) => Ok(*integer_value as u64),
         other => Err(format!("expected int, got {other:?}")),
     }
 }
 
-fn bt_bool(value: &BuildTimeValue) -> Result<bool, String> {
+fn build_time_boolean(value: &BuildTimeValue) -> Result<bool, String> {
     match value {
-        BuildTimeValue::Bool(b) => Ok(*b),
+        BuildTimeValue::Bool(boolean_value) => Ok(*boolean_value),
         other => Err(format!("expected bool, got {other:?}")),
     }
 }
 
-fn bt_array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String> {
+fn build_time_array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String> {
     match value {
         BuildTimeValue::Array(items) => Ok(items),
         other => Err(format!("expected array, got {other:?}")),
@@ -575,7 +590,7 @@ fn bt_array(value: &BuildTimeValue) -> Result<&[BuildTimeValue], String> {
 }
 
 fn decode_register(value: &BuildTimeValue) -> Result<MachineRegister, String> {
-    let (variant, fields) = bt_case_parts(value)?;
+    let (variant, fields) = build_time_case_parts(value)?;
     Ok(match variant {
         "X86Rax" => MachineRegister::X86Rax,
         "X86Rcx" => MachineRegister::X86Rcx,
@@ -593,26 +608,32 @@ fn decode_register(value: &BuildTimeValue) -> Result<MachineRegister, String> {
         "X86R13" => MachineRegister::X86R13,
         "X86R14" => MachineRegister::X86R14,
         "X86R15" => MachineRegister::X86R15,
-        "X86Xmm" => MachineRegister::X86Xmm(bt_u64(bt_field(fields, "index")?)? as u8),
-        "Aarch64X" => MachineRegister::Aarch64X(bt_u64(bt_field(fields, "index")?)? as u8),
-        "Aarch64V" => MachineRegister::Aarch64V(bt_u64(bt_field(fields, "index")?)? as u8),
+        "X86Xmm" => {
+            MachineRegister::X86Xmm(build_time_u64(build_time_field(fields, "index")?)? as u8)
+        }
+        "Aarch64X" => {
+            MachineRegister::Aarch64X(build_time_u64(build_time_field(fields, "index")?)? as u8)
+        }
+        "Aarch64V" => {
+            MachineRegister::Aarch64V(build_time_u64(build_time_field(fields, "index")?)? as u8)
+        }
         other => return Err(format!("unknown register `{other}`")),
     })
 }
 
 fn decode_value_shape(value: &BuildTimeValue) -> Result<ValueShape, String> {
-    let fields = bt_struct(value)?;
-    let (variant, payload) = bt_case_parts(bt_field(fields, "class")?)?;
+    let fields = build_time_structure(value)?;
+    let (variant, payload) = build_time_case_parts(build_time_field(fields, "class")?)?;
     let class = match variant {
         "Integer" => ValueClass::Integer,
         "IntegerAggregate" => ValueClass::IntegerAggregate,
         "Float" => ValueClass::Float,
         "HomogeneousFloatAggregate" => ValueClass::HomogeneousFloatAggregate {
-            members: bt_u64(bt_field(payload, "members")?)? as u8,
+            members: build_time_u64(build_time_field(payload, "members")?)? as u8,
         },
         "SystemVAggregate" => {
             let decode_eightbyte_class = |name| -> Result<SystemVEightbyteClass, String> {
-                match bt_case_parts(bt_field(payload, name)?)?.0 {
+                match build_time_case_parts(build_time_field(payload, name)?)?.0 {
                     "Integer" => Ok(SystemVEightbyteClass::Integer),
                     "Sse" => Ok(SystemVEightbyteClass::Sse),
                     other => Err(format!("unknown eightbyte class `{other}`")),
@@ -627,44 +648,54 @@ fn decode_value_shape(value: &BuildTimeValue) -> Result<ValueShape, String> {
     };
     Ok(ValueShape {
         class,
-        byte_size: bt_u64(bt_field(fields, "byte_size")?)? as u32,
-        alignment: bt_u64(bt_field(fields, "alignment")?)? as u16,
+        byte_size: build_time_u64(build_time_field(fields, "byte_size")?)? as u32,
+        alignment: build_time_u64(build_time_field(fields, "alignment")?)? as u16,
     })
 }
 
 fn decode_value_location(value: &BuildTimeValue) -> Result<ValueLocation, String> {
-    let (variant, fields) = bt_case_parts(value)?;
+    let (variant, fields) = build_time_case_parts(value)?;
     Ok(match variant {
         "Register" => ValueLocation::Register {
-            register: decode_register(bt_field(fields, "register")?)?,
-            value_byte_offset: bt_u64(bt_field(fields, "value_byte_offset")?)? as u32,
-            byte_size: bt_u64(bt_field(fields, "byte_size")?)? as u32,
+            register: decode_register(build_time_field(fields, "register")?)?,
+            value_byte_offset: build_time_u64(build_time_field(fields, "value_byte_offset")?)?
+                as u32,
+            byte_size: build_time_u64(build_time_field(fields, "byte_size")?)? as u32,
         },
         "Stack" => ValueLocation::Stack {
-            stack_byte_offset: bt_u64(bt_field(fields, "stack_byte_offset")?)? as u32,
-            value_byte_offset: bt_u64(bt_field(fields, "value_byte_offset")?)? as u32,
-            byte_size: bt_u64(bt_field(fields, "byte_size")?)? as u32,
-            alignment: bt_u64(bt_field(fields, "alignment")?)? as u16,
+            stack_byte_offset: build_time_u64(build_time_field(fields, "stack_byte_offset")?)?
+                as u32,
+            value_byte_offset: build_time_u64(build_time_field(fields, "value_byte_offset")?)?
+                as u32,
+            byte_size: build_time_u64(build_time_field(fields, "byte_size")?)? as u32,
+            alignment: build_time_u64(build_time_field(fields, "alignment")?)? as u16,
         },
         "Indirect" => {
-            let (ptr_variant, ptr_fields) = bt_case_parts(bt_field(fields, "pointer")?)?;
-            let pointer = match ptr_variant {
-                "Register" => IndirectPointerLocation::Register(decode_register(bt_field(
-                    ptr_fields, "register",
-                )?)?),
+            let (pointer_variant, pointer_fields) =
+                build_time_case_parts(build_time_field(fields, "pointer")?)?;
+            let pointer = match pointer_variant {
+                "Register" => IndirectPointerLocation::Register(decode_register(
+                    build_time_field(pointer_fields, "register")?,
+                )?),
                 "Stack" => IndirectPointerLocation::Stack {
-                    stack_byte_offset: bt_u64(bt_field(ptr_fields, "stack_byte_offset")?)? as u32,
-                    alignment: bt_u64(bt_field(ptr_fields, "alignment")?)? as u16,
+                    stack_byte_offset: build_time_u64(build_time_field(
+                        pointer_fields,
+                        "stack_byte_offset",
+                    )?)? as u32,
+                    alignment: build_time_u64(build_time_field(pointer_fields, "alignment")?)?
+                        as u16,
                 },
                 other => return Err(format!("unknown IndirectPointerLocation `{other}`")),
             };
-            let has_copy = bt_bool(bt_field(fields, "has_copy")?)?;
+            let has_copy = build_time_boolean(build_time_field(fields, "has_copy")?)?;
             ValueLocation::Indirect {
                 pointer,
                 copy_stack_byte_offset: has_copy
-                    .then_some(bt_u64(bt_field(fields, "copy_stack_byte_offset")?)? as u32),
-                byte_size: bt_u64(bt_field(fields, "byte_size")?)? as u32,
-                alignment: bt_u64(bt_field(fields, "alignment")?)? as u16,
+                    .then_some(
+                        build_time_u64(build_time_field(fields, "copy_stack_byte_offset")?)? as u32,
+                    ),
+                byte_size: build_time_u64(build_time_field(fields, "byte_size")?)? as u32,
+                alignment: build_time_u64(build_time_field(fields, "alignment")?)? as u16,
             }
         }
         other => return Err(format!("unknown ValueLocation `{other}`")),
@@ -672,21 +703,21 @@ fn decode_value_location(value: &BuildTimeValue) -> Result<ValueLocation, String
 }
 
 fn decode_placement(value: &BuildTimeValue) -> Result<ValuePlacement, String> {
-    let fields = bt_struct(value)?;
-    let count = bt_u64(bt_field(fields, "location_count")?)? as usize;
-    let items = bt_array(bt_field(fields, "locations")?)?;
+    let fields = build_time_structure(value)?;
+    let count = build_time_u64(build_time_field(fields, "location_count")?)? as usize;
+    let items = build_time_array(build_time_field(fields, "locations")?)?;
     let mut locations = Vec::with_capacity(count);
     for item in items.iter().take(count) {
         locations.push(decode_value_location(item)?);
     }
     Ok(ValuePlacement {
-        shape: decode_value_shape(bt_field(fields, "shape")?)?,
+        shape: decode_value_shape(build_time_field(fields, "shape")?)?,
         locations,
     })
 }
 
 fn decode_state_set(value: &BuildTimeValue) -> Result<MachineStateSet, String> {
-    let fields = bt_struct(value)?;
+    let fields = build_time_structure(value)?;
     let mut states = Vec::new();
     for (name, state) in [
         ("general_registers", MachineState::GeneralRegisters),
@@ -699,7 +730,7 @@ fn decode_state_set(value: &BuildTimeValue) -> Result<MachineStateSet, String> {
         ("debug_state", MachineState::DebugState),
         ("extended_state", MachineState::ExtendedState),
     ] {
-        if bt_bool(bt_field(fields, name)?)? {
+        if build_time_boolean(build_time_field(fields, name)?)? {
             states.push(state);
         }
     }
@@ -710,65 +741,77 @@ fn decode_plan_result(
     value: &BuildTimeValue,
     policy: CallingPolicy,
 ) -> Result<BoundaryPlanResult, String> {
-    let (variant, payload) = bt_case_parts(value)?;
+    let (variant, payload) = build_time_case_parts(value)?;
     match variant {
         "Rejected" => {
-            let reason_fields = bt_struct(bt_field(payload, "reason")?)?;
-            let reason = format!("{:?}", bt_field(reason_fields, "reason")?);
+            let reason_fields = build_time_structure(build_time_field(payload, "reason")?)?;
+            let reason = format!("{:?}", build_time_field(reason_fields, "reason")?);
             Ok(BoundaryPlanResult::Rejected(CallingPolicyRejection::new(
                 reason,
             )))
         }
         "Accepted" => {
-            let plan = bt_struct(bt_field(payload, "plan")?)?;
-            let call = bt_struct(bt_field(plan, "call")?)?;
-            let parameter_count = bt_u64(bt_field(call, "parameter_count")?)? as usize;
-            let parameter_items = bt_array(bt_field(call, "parameters")?)?;
+            let plan = build_time_structure(build_time_field(payload, "plan")?)?;
+            let call = build_time_structure(build_time_field(plan, "call")?)?;
+            let parameter_count =
+                build_time_u64(build_time_field(call, "parameter_count")?)? as usize;
+            let parameter_items = build_time_array(build_time_field(call, "parameters")?)?;
             let mut parameters = Vec::with_capacity(parameter_count);
             for item in parameter_items.iter().take(parameter_count) {
                 parameters.push(decode_placement(item)?);
             }
-            let has_result = bt_bool(bt_field(call, "has_result")?)?;
+            let has_result = build_time_boolean(build_time_field(call, "has_result")?)?;
             let result = has_result
-                .then(|| decode_placement(bt_field(call, "result")?))
+                .then(|| decode_placement(build_time_field(call, "result")?))
                 .transpose()?;
-            let clobber_struct = bt_struct(bt_field(call, "ordinary_clobbers")?)?;
-            let clobber_count = bt_u64(bt_field(clobber_struct, "register_count")?)? as usize;
-            let clobber_items = bt_array(bt_field(clobber_struct, "registers")?)?;
+            let clobber_struct =
+                build_time_structure(build_time_field(call, "ordinary_clobbers")?)?;
+            let clobber_count =
+                build_time_u64(build_time_field(clobber_struct, "register_count")?)? as usize;
+            let clobber_items = build_time_array(build_time_field(clobber_struct, "registers")?)?;
             let mut clobbers = Vec::with_capacity(clobber_count);
             for item in clobber_items.iter().take(clobber_count) {
                 clobbers.push(decode_register(item)?);
             }
-            let entry_control = match bt_case_parts(bt_field(call, "entry_control")?)? {
-                ("CallReturn", _) => EntryControl::CallReturn,
-                ("InterruptReturn", _) => EntryControl::InterruptReturn,
-                ("SupervisorCall", fields) => EntryControl::SupervisorCall {
-                    number_register: decode_register(bt_field(fields, "number_register")?)?,
-                    immediate: bt_u64(bt_field(fields, "immediate")?)? as u16,
-                },
-                (other, _) => return Err(format!("unknown EntryControl `{other}`")),
-            };
-            let state = bt_struct(bt_field(plan, "state")?)?;
-            let initial_regime = match bt_case_parts(bt_field(state, "initial_regime")?)? {
-                ("X86Long64", _) => MachineRegime::X86Long64,
-                ("Aarch64A64", fields) => MachineRegime::Aarch64A64 {
-                    exception_level: bt_u64(bt_field(fields, "exception_level")?)? as u8,
-                },
-                (other, _) => return Err(format!("unknown MachineRegime `{other}`")),
-            };
-            let stack = match bt_case_parts(bt_field(state, "stack")?)? {
+            let entry_control =
+                match build_time_case_parts(build_time_field(call, "entry_control")?)? {
+                    ("CallReturn", _) => EntryControl::CallReturn,
+                    ("InterruptReturn", _) => EntryControl::InterruptReturn,
+                    ("SupervisorCall", fields) => EntryControl::SupervisorCall {
+                        number_register: decode_register(build_time_field(
+                            fields,
+                            "number_register",
+                        )?)?,
+                        immediate: build_time_u64(build_time_field(fields, "immediate")?)? as u16,
+                    },
+                    (other, _) => return Err(format!("unknown EntryControl `{other}`")),
+                };
+            let state = build_time_structure(build_time_field(plan, "state")?)?;
+            let initial_regime =
+                match build_time_case_parts(build_time_field(state, "initial_regime")?)? {
+                    ("X86Long64", _) => MachineRegime::X86Long64,
+                    ("Aarch64A64", fields) => MachineRegime::Aarch64A64 {
+                        exception_level: build_time_u64(build_time_field(
+                            fields,
+                            "exception_level",
+                        )?)? as u8,
+                    },
+                    (other, _) => return Err(format!("unknown MachineRegime `{other}`")),
+                };
+            let stack = match build_time_case_parts(build_time_field(state, "stack")?)? {
                 ("Interrupted", _) => EntryStack::Interrupted,
                 ("Dedicated", fields) => EntryStack::Dedicated {
-                    class: bt_u64(bt_field(fields, "class")?)? as u16,
+                    class: build_time_u64(build_time_field(fields, "class")?)? as u16,
                 },
                 ("ProviderSelected", _) => EntryStack::ProviderSelected,
                 (other, _) => return Err(format!("unknown EntryStack `{other}`")),
             };
-            let preemption = match bt_case_parts(bt_field(state, "preemption")?)? {
+            let preemption = match build_time_case_parts(build_time_field(state, "preemption")?)? {
                 ("NotApplicable", _) => Preemption::NotApplicable,
                 ("Masked", _) => Preemption::Masked,
                 ("Nestable", fields) => Preemption::Nestable {
-                    maximum_depth: bt_u64(bt_field(fields, "maximum_depth")?)? as u16,
+                    maximum_depth: build_time_u64(build_time_field(fields, "maximum_depth")?)?
+                        as u16,
                 },
                 ("ProviderDefined", _) => Preemption::ProviderDefined,
                 (other, _) => return Err(format!("unknown Preemption `{other}`")),
@@ -780,16 +823,20 @@ fn decode_plan_result(
                     result,
                     callback_materializations: Vec::new(),
                     ordinary_clobbers: RegisterSet::new(clobbers),
-                    stack_alignment: bt_u64(bt_field(call, "stack_alignment")?)? as u16,
-                    shadow_bytes: bt_u64(bt_field(call, "shadow_bytes")?)? as u16,
+                    stack_alignment: build_time_u64(build_time_field(call, "stack_alignment")?)?
+                        as u16,
+                    shadow_bytes: build_time_u64(build_time_field(call, "shadow_bytes")?)? as u16,
                     entry_control,
                 },
                 state: calling_conventions::StatePlan {
                     initial_regime,
-                    interrupted_state: decode_state_set(bt_field(state, "interrupted_state")?)?,
-                    saved_state: decode_state_set(bt_field(state, "saved_state")?)?,
-                    restored_state: decode_state_set(bt_field(state, "restored_state")?)?,
-                    permitted_transitive_use: decode_state_set(bt_field(
+                    interrupted_state: decode_state_set(build_time_field(
+                        state,
+                        "interrupted_state",
+                    )?)?,
+                    saved_state: decode_state_set(build_time_field(state, "saved_state")?)?,
+                    restored_state: decode_state_set(build_time_field(state, "restored_state")?)?,
+                    permitted_transitive_use: decode_state_set(build_time_field(
                         state,
                         "permitted_transitive_use",
                     )?)?,
@@ -930,41 +977,45 @@ fn generated_signatures(seed: u64, count: usize) -> Vec<GeneratedSignature> {
     const NARROW_INTEGERS: [Scalar; 3] = [Scalar::I8, Scalar::I16, Scalar::I32];
     const PARAMETER_COUNTS: [usize; 10] = [1, 2, 3, 4, 6, 8, 9, 10, 12, 14];
 
-    let mut rng = SplitMix64(seed);
-    let make_value = |rng: &mut SplitMix64| -> GeneratedValue {
-        let roll = rng.unit();
+    let mut generator = SplitMix64(seed);
+    let make_value = |generator: &mut SplitMix64| -> GeneratedValue {
+        let roll = generator.unit();
         if roll < 0.35 {
-            return GeneratedValue::new(false, vec![rng.pick(&INTEGERS)]);
+            return GeneratedValue::new(false, vec![generator.pick(&INTEGERS)]);
         }
         if roll < 0.55 {
-            return GeneratedValue::new(false, vec![rng.pick(&FLOATS)]);
+            return GeneratedValue::new(false, vec![generator.pick(&FLOATS)]);
         }
         if roll < 0.75 {
-            let count = 1 + rng.below(4);
-            if rng.unit() < 0.3 {
-                let mut fields: Vec<_> = (0..count - 1).map(|_| rng.pick(&RECORD_FIELDS)).collect();
-                let at = rng.below(fields.len() + 1);
+            let count = 1 + generator.below(4);
+            if generator.unit() < 0.3 {
+                let mut fields: Vec<_> = (0..count - 1)
+                    .map(|_| generator.pick(&RECORD_FIELDS))
+                    .collect();
+                let at = generator.below(fields.len() + 1);
                 fields.insert(at, Scalar::I128);
                 fields.truncate(3);
                 return GeneratedValue::new(true, fields);
             }
-            let fields = (0..count).map(|_| rng.pick(&RECORD_FIELDS)).collect();
+            let fields = (0..count).map(|_| generator.pick(&RECORD_FIELDS)).collect();
             return GeneratedValue::new(true, fields);
         }
         if roll < 0.90 {
-            let member = rng.pick(&FLOATS);
-            return GeneratedValue::new(true, vec![member; 1 + rng.below(4)]);
+            let member = generator.pick(&FLOATS);
+            return GeneratedValue::new(true, vec![member; 1 + generator.below(4)]);
         }
-        let fields = (0..1 + rng.below(3))
-            .map(|_| rng.pick(&NARROW_INTEGERS))
+        let fields = (0..1 + generator.below(3))
+            .map(|_| generator.pick(&NARROW_INTEGERS))
             .collect();
         GeneratedValue::new(true, fields)
     };
     (0..count)
         .map(|_| {
-            let parameter_count = rng.pick(&PARAMETER_COUNTS);
-            let parameters = (0..parameter_count).map(|_| make_value(&mut rng)).collect();
-            let result = (rng.unit() >= 0.3).then(|| make_value(&mut rng));
+            let parameter_count = generator.pick(&PARAMETER_COUNTS);
+            let parameters = (0..parameter_count)
+                .map(|_| make_value(&mut generator))
+                .collect();
+            let result = (generator.unit() >= 0.3).then(|| make_value(&mut generator));
             GeneratedSignature { parameters, result }
         })
         .collect()
@@ -1048,32 +1099,35 @@ fn assert_policy_matches_reference(
     label: &str,
     raw: &RawBoundarySignature,
 ) {
-    let spec = session.spec;
-    let expected = reference_plan(spec.policy, raw);
-    let actual = session
-        .evaluate(raw)
-        .unwrap_or_else(|err| panic!("{} ({label}): execution error: {err}", spec.name));
+    let target_specification = session.spec;
+    let expected = reference_plan(target_specification.policy, raw);
+    let actual = session.evaluate(raw).unwrap_or_else(|error| {
+        panic!(
+            "{} ({label}): execution error: {error}",
+            target_specification.name
+        )
+    });
     match (expected, actual) {
         (Some(expected_plan), BoundaryPlanResult::Accepted(actual_plan)) => {
             assert_eq!(
                 actual_plan.call, expected_plan.call,
                 "{} ({label}): CallPlan differs from target primitive",
-                spec.name
+                target_specification.name
             );
             assert_eq!(
                 actual_plan.state, expected_plan.state,
                 "{} ({label}): StatePlan differs from target primitive",
-                spec.name
+                target_specification.name
             );
             let classified = CallSignature::of_placements(
                 &actual_plan.call.parameters,
                 actual_plan.call.result.as_ref(),
             );
             validate_boundary_plan_result(BoundaryPlanResult::Accepted(actual_plan), &classified)
-                .unwrap_or_else(|err| {
+                .unwrap_or_else(|error| {
                     panic!(
-                        "{} ({label}): accepted plan failed compiler validation: {err}",
-                        spec.name
+                        "{} ({label}): accepted plan failed compiler validation: {error}",
+                        target_specification.name
                     )
                 });
         }
@@ -1081,14 +1135,14 @@ fn assert_policy_matches_reference(
         (Some(_), BoundaryPlanResult::Rejected(reason)) => {
             panic!(
                 "{} ({label}): Omega policy rejected signature accepted by target primitive: {}",
-                spec.name,
+                target_specification.name,
                 reason.reason()
             );
         }
         (None, BoundaryPlanResult::Accepted(plan)) => {
             panic!(
                 "{} ({label}): Omega policy accepted signature refused by target primitive: {plan:?}",
-                spec.name
+                target_specification.name
             );
         }
     }
@@ -1102,21 +1156,25 @@ fn assert_policy_matches_reference(
 fn omega_calling_policies_match_target_primitives_on_generated_abi_matrix() {
     let compiled = CompiledPolicies::shared();
     let signatures = generated_signatures(SEED, 60);
-    for spec in HOSTED_TARGETS {
-        let session = compiled.session(spec).unwrap();
+    for target_specification in HOSTED_TARGETS {
+        let session = compiled.session(target_specification).unwrap();
         let mut accepted = 0usize;
         let mut rejected = 0usize;
-        for (index, sig) in signatures.iter().enumerate() {
-            let raw = raw_signature_from_generated(sig);
+        for (index, signature) in signatures.iter().enumerate() {
+            let raw = raw_signature_from_generated(signature);
             assert_policy_matches_reference(&session, &format!("gen#{index}"), &raw);
-            if reference_plan(spec.policy, &raw).is_some() {
+            if reference_plan(target_specification.policy, &raw).is_some() {
                 accepted += 1;
             } else {
                 rejected += 1;
             }
         }
-        assert!(accepted > 0, "{}: expected accepted signatures", spec.name);
-        if spec.policy == CallingPolicy::SystemVAMD64 {
+        assert!(
+            accepted > 0,
+            "{}: expected accepted signatures",
+            target_specification.name
+        );
+        if target_specification.policy == CallingPolicy::SystemVAMD64 {
             assert!(
                 rejected > 0,
                 "linux_x86_64: expected rejected eightbyte-crossing i128 records"
@@ -1191,8 +1249,8 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
     nested_hfa.parameters = vec![1, 5, 4];
     nested_hfa.result = Some(4);
 
-    for spec in HOSTED_TARGETS {
-        let session = compiled.session(spec).unwrap();
+    for target_specification in HOSTED_TARGETS {
+        let session = compiled.session(target_specification).unwrap();
         assert_policy_matches_reference(&session, "nested_hfa_and_zst", &nested_hfa);
     }
 
@@ -1238,21 +1296,21 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
         ..Default::default()
     };
 
-    for spec in HOSTED_TARGETS {
-        let session = compiled.session(spec).unwrap();
-        for (name, sig) in [
+    for target_specification in HOSTED_TARGETS {
+        let session = compiled.session(target_specification).unwrap();
+        for (name, signature) in [
             ("bad_align", &bad_align),
             ("with_callback", &with_callback),
             ("bad_root", &bad_root),
             ("bad_zst", &bad_zst),
         ] {
             let result = session
-                .evaluate(sig)
-                .unwrap_or_else(|err| panic!("{} ({name}): {err}", spec.name));
+                .evaluate(signature)
+                .unwrap_or_else(|error| panic!("{} ({name}): {error}", target_specification.name));
             assert!(
                 matches!(result, BoundaryPlanResult::Rejected(_)),
                 "{} ({name}): expected Rejected, got {result:?}",
-                spec.name
+                target_specification.name
             );
         }
     }
@@ -1267,13 +1325,13 @@ fn omega_calling_policies_cover_nested_arrays_zero_sized_and_negative_twins() {
         parameters: vec![0],
         ..Default::default()
     };
-    let sysv_spec = HOSTED_TARGETS
+    let sysv_specification = HOSTED_TARGETS
         .iter()
         .copied()
         .find(|target| target.name == "linux_x86_64")
         .unwrap();
     let result = compiled
-        .session(sysv_spec)
+        .session(sysv_specification)
         .unwrap()
         .evaluate(&huge_sysv)
         .unwrap();
@@ -1295,13 +1353,13 @@ fn linux_syscalls_require_the_declared_target_supervisor_call() {
             let parent = selected
                 .map(|name| format!(": |abi|::Calling<|views|::{name}>"))
                 .unwrap_or_default();
-            let main = source.replace(
+            let main_source = source.replace(
                 ": |abi|::Calling<|views|::LinuxX86ByteViewCalling>",
                 &parent,
             );
             let scratch = project::stage(
                 "linux-syscall-policy",
-                &[("build.omg", build), ("main.omg", &main)],
+                &[("build.omg", build), ("main.omg", &main_source)],
             );
             let output = project::omega(
                 scratch.path(),
@@ -1390,7 +1448,7 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
         );
-        let main = format!(
+        let main_source = format!(
             r#"use {{system}}/calling/calling.omg as abi;
 {import_line}
 
@@ -1406,7 +1464,7 @@ public machine entry_start() {{}}
         );
         let scratch = project::stage(
             &format!("e2e-c-policy-{target_name}"),
-            &[("build.omg", &build), ("main.omg", &main)],
+            &[("build.omg", &build), ("main.omg", &main_source)],
         );
         let output = project::omega(
             scratch.path(),
@@ -1493,8 +1551,8 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
         .is_ok_and(|version_output| version_output.status.success());
 
     // First verify 100% agreement with target primitives on all 1440 x 5 = 7200 evaluations.
-    for spec in HOSTED_TARGETS {
-        let session = compiled.session(spec).unwrap();
+    for target_specification in HOSTED_TARGETS {
+        let session = compiled.session(target_specification).unwrap();
         let mut accepted = 0usize;
         let mut rejected = 0usize;
         for (signature_index, signature) in signatures.iter().enumerate() {
@@ -1504,7 +1562,7 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
                 &format!("full#{k}", k = signature_index),
                 &raw,
             );
-            if reference_plan(spec.policy, &raw).is_some() {
+            if reference_plan(target_specification.policy, &raw).is_some() {
                 accepted += 1;
             } else {
                 rejected += 1;
@@ -1512,7 +1570,7 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
         }
         println!(
             "{}: {} signatures, {} accepted & identical to target primitives, {} identically refused",
-            spec.name,
+            target_specification.name,
             signatures.len(),
             accepted,
             rejected
@@ -1593,10 +1651,11 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
         let source_path = clang_directory.join("signatures.c");
         std::fs::write(&source_path, c_source).unwrap();
         let mut mir_bytes = BTreeMap::new();
-        for spec in HOSTED_TARGETS {
-            let machine_ir_path = clang_directory.join(format!("{}.mir", spec.name));
+        for target_specification in HOSTED_TARGETS {
+            let machine_ir_path =
+                clang_directory.join(format!("{}.mir", target_specification.name));
             let status = Command::new(&clang)
-                .arg(format!("--target={}", spec.clang_triple))
+                .arg(format!("--target={}", target_specification.clang_triple))
                 .args(["-O0", "-ffreestanding", "-fno-stack-protector", "-S"])
                 .args(["-mllvm", "-stop-after=finalize-isel"])
                 .arg(&source_path)
@@ -1604,9 +1663,13 @@ fn omega_calling_policies_match_full_1440_clang_abi_matrix() {
                 .arg(&machine_ir_path)
                 .status()
                 .expect("run clang");
-            assert!(status.success(), "clang failed for {}", spec.name);
+            assert!(
+                status.success(),
+                "clang failed for {}",
+                target_specification.name
+            );
             mir_bytes.insert(
-                spec.name,
+                target_specification.name,
                 std::fs::metadata(&machine_ir_path).unwrap().len(),
             );
         }

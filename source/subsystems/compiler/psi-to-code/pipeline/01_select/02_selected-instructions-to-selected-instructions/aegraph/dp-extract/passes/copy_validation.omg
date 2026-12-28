@@ -78,7 +78,7 @@ machine ingest_destinations_step(
     total_uses: @[u32],
     dests: @mutable [CopyValidationDest],
     index: u64,
-    prev_reg: u32,
+    previous_register: u32,
     sorted: u64
 ) -> CopyIngestResult
     requires before.length <= dests.length && index <= before.length
@@ -89,11 +89,11 @@ machine ingest_destinations_step(
         true -> CopyIngestResult { ok: 1u64, sorted: sorted },
         false -> {
             let register_id: u32 = before[index].dst_reg;
-            let reg_u: u64 = register_id as u64;
-            match reg_u < total_uses.length {
+            let register_u: u64 = register_id as u64;
+            match register_u < total_uses.length {
                 false -> CopyIngestResult { ok: 0u64, sorted: 0u64 },
                 true -> {
-                    let ext: u32 = total_uses[reg_u];
+                    let ext: u32 = total_uses[register_u];
                     match ext == COPY_U32_MAX {
                         true -> CopyIngestResult { ok: 0u64, sorted: 0u64 },
                         false -> {
@@ -105,7 +105,7 @@ machine ingest_destinations_step(
                                 orig_kind: COPY_SRC_NONE,
                                 repl_kind: COPY_SRC_NONE
                             };
-                            let next_sorted: u64 = match index > 0u64 && register_id <= prev_reg {
+                            let next_sorted: u64 = match index > 0u64 && register_id <= previous_register {
                                 true -> 0u64,
                                 false -> sorted
                             };
@@ -235,10 +235,10 @@ machine lookup_destination_step(
     dests: @[CopyValidationDest],
     count: u64,
     target: u32,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> CopyLookupResult
-    requires count <= dests.length && lo <= count && span <= count - lo
+    requires count <= dests.length && lower_bound <= count && span <= count - lower_bound
     ensures result.pos <= count
     reaches none
     terminates by span
@@ -248,17 +248,17 @@ machine lookup_destination_step(
         false -> {
             let half: u64 = span / 2u64;
             let remaining: u64 = span - half;
-            match half < span && half < count - lo && remaining >= 1u64 {
+            match half < span && half < count - lower_bound && remaining >= 1u64 {
                 false -> CopyLookupResult { pos: 0u64, found: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: u32 = dests[mid].register;
+                    let midpoint: u64 = lower_bound + half;
+                    let current: u32 = dests[midpoint].register;
                     match current == target {
-                        true -> CopyLookupResult { pos: mid, found: 1u64 },
+                        true -> CopyLookupResult { pos: midpoint, found: 1u64 },
                         false ->
                             match current < target {
-                                true -> lookup_destination_step(dests, count, target, mid + 1u64, remaining - 1u64),
-                                false -> lookup_destination_step(dests, count, target, lo, half)
+                                true -> lookup_destination_step(dests, count, target, midpoint + 1u64, remaining - 1u64),
+                                false -> lookup_destination_step(dests, count, target, lower_bound, half)
                             }
                     }
                 }
@@ -287,13 +287,13 @@ machine resolve_row_source(
                     match row.kind == COPY_ROW_COPY_I64 {
                         false -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
                         true -> {
-                            let src_u: u64 = row.src_reg as u64;
-                            match src_u < total_uses.length {
+                            let source_u: u64 = row.src_reg as u64;
+                            match source_u < total_uses.length {
                                 false -> CopySourceVal { value: 0u64, kind: COPY_SRC_NONE, ok: 0u32 },
                                 true -> {
                                     let found: CopyLookupResult = lookup_destination_step(@dests[0u64..count], count, row.src_reg, 0u64, count);
                                     match found.found == 1u64 && found.pos < count {
-                                        false -> CopySourceVal { value: src_u, kind: COPY_SRC_INPUT, ok: 1u32 },
+                                        false -> CopySourceVal { value: source_u, kind: COPY_SRC_INPUT, ok: 1u32 },
                                         true -> {
                                             let position: u64 = found.pos;
                                             match is_original {
@@ -350,11 +350,11 @@ machine eval_program_step(
             match source.ok == 1u32 {
                 false -> false,
                 true -> {
-                    let dst_hit: CopyLookupResult = lookup_destination_step(@dests[0u64..count], count, row.dst_reg, 0u64, count);
-                    match dst_hit.found == 1u64 && dst_hit.pos < count {
+                    let destination_hit: CopyLookupResult = lookup_destination_step(@dests[0u64..count], count, row.dst_reg, 0u64, count);
+                    match destination_hit.found == 1u64 && destination_hit.pos < count {
                         false -> false,
                         true -> {
-                            let dpos: u64 = dst_hit.pos;
+                            let dpos: u64 = destination_hit.pos;
                             let recorded: bool8 = match is_original {
                                 true ->
                                     match dests[dpos].orig_kind != COPY_SRC_NONE {

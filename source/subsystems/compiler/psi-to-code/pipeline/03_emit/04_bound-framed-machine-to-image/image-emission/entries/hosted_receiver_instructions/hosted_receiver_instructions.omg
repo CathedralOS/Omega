@@ -41,13 +41,13 @@ machine u32_at(
             match offset + 4u64 <= bytes.length {
                 false -> U32Result { ok: false, value: 0u32 },
                 true -> {
-                    let b0: u32 = bytes[offset] as u32;
-                    let b1: u32 = bytes[offset + 1u64] as u32;
-                    let b2: u32 = bytes[offset + 2u64] as u32;
-                    let b3: u32 = bytes[offset + 3u64] as u32;
+                    let input_byte_0: u32 = bytes[offset] as u32;
+                    let input_byte_1: u32 = bytes[offset + 1u64] as u32;
+                    let input_byte_2: u32 = bytes[offset + 2u64] as u32;
+                    let input_byte_3: u32 = bytes[offset + 3u64] as u32;
                     U32Result {
                         ok: true,
-                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                        value: input_byte_0 | (input_byte_1 << 8u32) | (input_byte_2 << 16u32) | (input_byte_3 << 24u32)
                     }
                 }
             }
@@ -95,19 +95,19 @@ public machine rip_relative(
     address: u64,
     field: u64
 ) -> U64Result {
-    let field_addr: U64Result = checked_add_u64(address, field);
-    let disp_res: U32Result = u32_at(bytes, field);
-    let outcome: U64Result = match !field_addr.ok || !disp_res.ok {
+    let field_address: U64Result = checked_add_u64(address, field);
+    let displacement_result: U32Result = u32_at(bytes, field);
+    let outcome: U64Result = match !field_address.ok || !displacement_result.ok {
         true -> U64Result { ok: false, value: 0u64 },
         false -> {
-            let rip: U64Result = checked_add_u64(field_addr.value, 4u64);
+            let rip: U64Result = checked_add_u64(field_address.value, 4u64);
             match !rip.ok {
                 true -> U64Result { ok: false, value: 0u64 },
                 false ->
-                    match (disp_res.value & 0x80000000u32) == 0u32 {
-                        true -> checked_add_u64(rip.value, disp_res.value as u64),
+                    match (displacement_result.value & 0x80000000u32) == 0u32 {
+                        true -> checked_add_u64(rip.value, displacement_result.value as u64),
                         false -> {
-                            let mag: u64 = 0x100000000u64 - (disp_res.value as u64);
+                            let mag: u64 = 0x100000000u64 - (displacement_result.value as u64);
                             match rip.value >= mag {
                                 false -> U64Result { ok: false, value: 0u64 },
                                 true -> U64Result { ok: true, value: rip.value - mag }
@@ -135,7 +135,7 @@ public machine verify_aarch64_adrp_add(
                 false -> {
                     let imm21: u32 = ((((page_word >> 5u32) & 0x7ffffu32) << 2u32) | ((page_word >> 29u32) & 3u32)) & 0x1fffffu32;
                     let page_base: u64 = pc & (MAX_U64 ^ 0xfffu64);
-                    let add_off: u64 = ((add_word >> 10u32) & 0xfffu32) as u64;
+                    let add_offset: u64 = ((add_word >> 10u32) & 0xfffu32) as u64;
                     let page_target: U64Result = match (imm21 & 0x100000u32) == 0u32 {
                         true -> {
                             let delta: u64 = (imm21 as u64) << 12u64;
@@ -153,8 +153,8 @@ public machine verify_aarch64_adrp_add(
                     match !page_target.ok {
                         true -> false,
                         false -> {
-                            let final_addr: U64Result = checked_add_u64(page_target.value, add_off);
-                            final_addr.ok && final_addr.value == expected
+                            let final_address: U64Result = checked_add_u64(page_target.value, add_offset);
+                            final_address.ok && final_address.value == expected
                         }
                     }
                 }
@@ -216,18 +216,18 @@ public machine verify_aarch64_branch26(
     let outcome: bool8 = match (pc & 3u64) != 0u64 {
         true -> false,
         false -> {
-            let expected_op: u32 = match is_call {
+            let expected_operation: u32 = match is_call {
                 true -> 0x94000000u32,
                 false -> 0x14000000u32
             };
-            match (word & 0xfc000000u32) != expected_op {
+            match (word & 0xfc000000u32) != expected_operation {
                 true -> false,
                 false -> {
                     let imm26: u32 = word & 0x03ffffffu32;
                     match (imm26 & 0x02000000u32) == 0u32 {
                         true -> {
-                            let disp: u64 = (imm26 as u64) << 2u64;
-                            let target: U64Result = checked_add_u64(pc, disp);
+                            let displacement: u64 = (imm26 as u64) << 2u64;
+                            let target: U64Result = checked_add_u64(pc, displacement);
                             target.ok && target.value == expected
                         },
                         false -> {

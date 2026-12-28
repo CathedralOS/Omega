@@ -4,7 +4,7 @@ use codecs/layout/native_record_places.omg as homes;
 // or sum supplies only the fields in its active constructor.
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/scalar_machine_body.omg as scalar;
-use codecs/structural/structural_operation_encode.omg as ops;
+use codecs/structural/structural_operation_encode.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -57,11 +57,11 @@ public machine evaluate(
     fields: @[Field]
 ) -> Field {
     mutable reader: |wire|::WireReader;
-    let count_res: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
+    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     mutable stack: [Field; 256];
-    transition count_res.status == |err|::CODEC_OK && count_res.value <= 4294967295u64 {
+    transition count_result.status == |err|::CODEC_OK && count_result.value <= 4294967295u64 {
         false -> Field { .. },
-        true -> rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count_res.value as u32)
+        true -> rows(bytes, @mutable reader, subject, fields, @mutable stack[..], 0, count_result.value as u32)
     }
 
     machine rows(
@@ -82,21 +82,21 @@ public machine evaluate(
             _ -> {
                 let tag: u8 = |wire|::read_u8(reader, bytes).value;
                 let kind: u8 = match tag {
-                    25 -> |ops|::OP_EXACT_INTEGER_ADD,
-                    26 -> |ops|::OP_EXACT_INTEGER_SUBTRACT,
-                    27 -> |ops|::OP_EXACT_INTEGER_MULTIPLY,
-                    28 -> |ops|::OP_EXACT_INTEGER_DIVIDE,
-                    29 -> |ops|::OP_EXACT_INTEGER_REMAINDER,
+                    25 -> |structural_operation_encode|::OP_EXACT_INTEGER_ADD,
+                    26 -> |structural_operation_encode|::OP_EXACT_INTEGER_SUBTRACT,
+                    27 -> |structural_operation_encode|::OP_EXACT_INTEGER_MULTIPLY,
+                    28 -> |structural_operation_encode|::OP_EXACT_INTEGER_DIVIDE,
+                    29 -> |structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER,
                     _ -> 0
                 };
                 match {
                     kind != 0 && live >= 2 -> {
-                        let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+                        let scalar_type: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
                         let left: |ranges|::ScalarInterval = stack[live - 2].value;
                         let right: |ranges|::ScalarInterval = stack[live - 1].value;
                         _ = |wire|::read_u32(reader, bytes);
                         _ = |wire|::read_u32(reader, bytes);
-                        let value: |ranges|::ScalarInterval = exact(kind, ty, left, right);
+                        let value: |ranges|::ScalarInterval = exact(kind, scalar_type, left, right);
                         match value.valid {
                             false -> invalid,
                             true -> {
@@ -128,18 +128,19 @@ public machine evaluate(
 // operation could collapse it back to a singleton.
 machine exact(
     kind: u8,
-    ty: |scalar|::ScalarType,
+    scalar_type: |scalar|::ScalarType,
     left: |ranges|::ScalarInterval,
     right: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
     let outcome: |ranges|::ScalarInterval = match {
-        !|scalar|::same_type(ty, left.ty) || !|scalar|::same_type(ty, right.ty) -> invalid,
-        (kind == |ops|::OP_EXACT_INTEGER_DIVIDE || kind == |ops|::OP_EXACT_INTEGER_REMAINDER) && (left.lo < 0 || right.lo <= 0) -> invalid,
-        kind == |ops|::OP_EXACT_INTEGER_REMAINDER -> |ranges|::structural(kind, 0, left, right, ty),
+        !|scalar|::same_type(scalar_type, left.ty) || !|scalar|::same_type(scalar_type, right.ty) -> invalid,
+        (kind == |structural_operation_encode|::OP_EXACT_INTEGER_DIVIDE || kind == |structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER) && (left.lo < 0 || right.lo <= 0) ->
+            invalid,
+        kind == |structural_operation_encode|::OP_EXACT_INTEGER_REMAINDER -> |ranges|::structural(kind, 0, left, right, scalar_type),
         left.lo != left.hi || right.lo != right.hi -> invalid,
         _ -> {
-            let value: |ranges|::ScalarInterval = |ranges|::structural(kind, 0, left, right, ty);
+            let value: |ranges|::ScalarInterval = |ranges|::structural(kind, 0, left, right, scalar_type);
             match value.lo == value.hi {
                 true -> value,
                 false -> invalid
@@ -257,10 +258,10 @@ public machine literal(
     reader: @mutable |wire|::WireReader
 ) -> |ranges|::ScalarInterval {
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
-    let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
+    let scalar_type: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
     mutable literal: |integers|::IntegerValue;
     let outcome: |ranges|::ScalarInterval = match |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
-        true -> |scalar|::literal_range(literal.low, ty),
+        true -> |scalar|::literal_range(literal.low, scalar_type),
         false -> invalid
     };
     outcome

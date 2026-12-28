@@ -283,18 +283,18 @@ public machine is_valid_utf8(
         let outcome: bool8 = match index == bytes.length {
             true -> true,
             false -> {
-                let b0: u8 = bytes[index];
+                let input_byte_0: u8 = bytes[index];
                 let i1: u64 = index + 1u64;
-                match b0 < 128u8 {
+                match input_byte_0 < 128u8 {
                     true -> walk(bytes, i1),
                     false -> {
                         match i1 < bytes.length {
                             true -> {
-                                let b1: u8 = bytes[i1];
+                                let input_byte_1: u8 = bytes[i1];
                                 let i2: u64 = i1 + 1u64;
-                                match b0 >= 194u8 && b0 <= 223u8 {
+                                match input_byte_0 >= 194u8 && input_byte_0 <= 223u8 {
                                     true -> {
-                                        match is_utf8_cont(b1) {
+                                        match is_utf8_cont(input_byte_1) {
                                             true -> walk(bytes, i2),
                                             false -> false
                                         }
@@ -302,36 +302,36 @@ public machine is_valid_utf8(
                                     false -> {
                                         match i2 < bytes.length {
                                             true -> {
-                                                let b2: u8 = bytes[i2];
+                                                let input_byte_2: u8 = bytes[i2];
                                                 let i3: u64 = i2 + 1u64;
-                                                match b0 >= 224u8 && b0 <= 239u8 {
+                                                match input_byte_0 >= 224u8 && input_byte_0 <= 239u8 {
                                                     true -> {
-                                                        let ok_b1: bool8 = match b0 == 224u8 {
-                                                            true -> b1 >= 160u8 && b1 <= 191u8,
+                                                        let ok_b1: bool8 = match input_byte_0 == 224u8 {
+                                                            true -> input_byte_1 >= 160u8 && input_byte_1 <= 191u8,
                                                             false ->
-                                                                match b0 == 237u8 {
-                                                                    true -> b1 >= 128u8 && b1 <= 159u8,
-                                                                    false -> is_utf8_cont(b1)
+                                                                match input_byte_0 == 237u8 {
+                                                                    true -> input_byte_1 >= 128u8 && input_byte_1 <= 159u8,
+                                                                    false -> is_utf8_cont(input_byte_1)
                                                                 }
                                                         };
-                                                        match ok_b1 && is_utf8_cont(b2) {
+                                                        match ok_b1 && is_utf8_cont(input_byte_2) {
                                                             true -> walk(bytes, i3),
                                                             false -> false
                                                         }
                                                     },
                                                     false -> {
-                                                        match b0 >= 240u8 && b0 <= 244u8 && i3 < bytes.length {
+                                                        match input_byte_0 >= 240u8 && input_byte_0 <= 244u8 && i3 < bytes.length {
                                                             true -> {
-                                                                let b3: u8 = bytes[i3];
-                                                                let ok_b1: bool8 = match b0 == 240u8 {
-                                                                    true -> b1 >= 144u8 && b1 <= 191u8,
+                                                                let input_byte_3: u8 = bytes[i3];
+                                                                let ok_b1: bool8 = match input_byte_0 == 240u8 {
+                                                                    true -> input_byte_1 >= 144u8 && input_byte_1 <= 191u8,
                                                                     false ->
-                                                                        match b0 == 244u8 {
-                                                                            true -> b1 >= 128u8 && b1 <= 143u8,
-                                                                            false -> is_utf8_cont(b1)
+                                                                        match input_byte_0 == 244u8 {
+                                                                            true -> input_byte_1 >= 128u8 && input_byte_1 <= 143u8,
+                                                                            false -> is_utf8_cont(input_byte_1)
                                                                         }
                                                                 };
-                                                                match ok_b1 && is_utf8_cont(b2) && is_utf8_cont(b3) {
+                                                                match ok_b1 && is_utf8_cont(input_byte_2) && is_utf8_cont(input_byte_3) {
                                                                     true -> walk(bytes, i3 + 1u64),
                                                                     false -> false
                                                                 }
@@ -501,9 +501,9 @@ public machine build_entry_is_valid(
         true -> false,
         false -> {
             let name_start: u64 = find_last_slash_plus_one(relative, 0u64, 0u64);
-            let name_len: u64 = relative.length - name_start;
+            let name_length: u64 = relative.length - name_start;
             // Must have non-empty stem before `.omg` (4 bytes), so name_len >= 5.
-            match name_len < 5u64 {
+            match name_length < 5u64 {
                 true -> false,
                 false -> {
                     let end: u64 = relative.length;

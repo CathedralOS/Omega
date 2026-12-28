@@ -10,7 +10,7 @@ use filesystem/platforms/windows/raw/path_query.omg;
 use filesystem/platforms/windows/raw/position.omg;
 use filesystem/platforms/windows/raw/reparse.omg;
 use filesystem/platforms/windows/raw/transfer.omg;
-use filesystem/platforms/windows/filesystem_host.omg as win_fs;
+use filesystem/platforms/windows/filesystem_host.omg as windows_filesystem;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Native `WindowsFilesystemHost` implementation.
@@ -21,13 +21,14 @@ use {omega}/language/core/authority/filesystem_authority.omg as authority;
 
 // Selected in `system/build.omg` for Windows targets. Each method forwards to
 // the underlying adapter while preserving its declared filesystem reach.
-NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
+NativeWindowsFilesystem satisfies |windows_filesystem|::WindowsFilesystemHost {
     machine remove_tree(
         path: @[u8] in |paths|::Path
     ) -> i32
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |removal_removal|::windows_remove_tree(path)
     }
 
@@ -37,7 +38,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         count: u64
     ) -> i64
         reaches |authority|::FilesystemMetadataQuery
-        blocks? {
+        blocks?
+    {
         blocks? |reparse|::windows_filesystem_native_read_link(path, output, count)
     }
 
@@ -46,33 +48,37 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         exclusive: bool8,
         nonblocking: bool8
     ) -> i32
-        blocks? {
+        blocks?
+    {
         blocks? |lock|::windows_filesystem_native_lock_file(handle, exclusive, nonblocking)
     }
 
     machine unlock_file(
         handle: u64
     ) -> i32
-        blocks? {
+        blocks?
+    {
         blocks? |lock|::windows_filesystem_native_unlock_file(handle)
     }
 
     machine directory_page(
         handle: u64,
-        output: @mutable |win_fs|::WindowsDirectoryPage
-    ) -> |win_fs|::WindowsDirectoryPageResult
+        output: @mutable |windows_filesystem|::WindowsDirectoryPage
+    ) -> |windows_filesystem|::WindowsDirectoryPageResult
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-        blocks? {
+        blocks?
+    {
         blocks? |directory_entry|::windows_directory_page(handle, output)
     }
 
     machine directory_nth(
         path: @[u8] in |paths|::Path,
         ordinal: u64
-    ) -> |win_fs|::WindowsDirectoryEntryResult
+    ) -> |windows_filesystem|::WindowsDirectoryEntryResult
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |directory_entry|::windows_filesystem_native_directory_nth(path, ordinal)
     }
 
@@ -81,25 +87,28 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         output: @mutable [u8]
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery
-        blocks? {
+        blocks?
+    {
         blocks? |path_query|::windows_filesystem_native_canonicalize(path, output)
     }
 
     machine directory_count(
         path: @[u8] in |paths|::Path
-    ) -> |win_fs|::WindowsDirectoryCountResult
+    ) -> |windows_filesystem|::WindowsDirectoryCountResult
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |directory|::windows_directory_count_names(path, false)
     }
 
     machine directory_has_entry(
         path: @[u8] in |paths|::Path
-    ) -> |win_fs|::WindowsDirectoryCountResult
+    ) -> |windows_filesystem|::WindowsDirectoryCountResult
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |directory|::windows_directory_count_names(path, true)
     }
 
@@ -110,7 +119,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         offset: i64
     ) -> i64
         reaches |authority|::FilesystemContentRead
-        blocks? {
+        blocks?
+    {
         blocks? |position|::windows_filesystem_native_read_at(handle, buffer, count, offset)
     }
 
@@ -120,7 +130,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         offset: i64
     ) -> i64
         reaches |authority|::FilesystemContentWrite
-        blocks? {
+        blocks?
+    {
         blocks? |position|::windows_filesystem_native_write_at(handle, bytes, offset)
     }
 
@@ -129,7 +140,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         length: i64
     ) -> i32
         reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-        blocks? {
+        blocks?
+    {
         blocks? |file_control|::windows_filesystem_native_set_file_length(handle, length)
     }
 
@@ -138,7 +150,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         readonly: bool8
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-        blocks? {
+        blocks?
+    {
         blocks? |file_control|::windows_filesystem_native_set_handle_readonly(handle, readonly)
     }
 
@@ -147,24 +160,27 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         readonly: bool8
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-        blocks? {
+        blocks?
+    {
         blocks? |file_control|::windows_filesystem_native_set_path_readonly(path, readonly)
     }
 
     machine metadata(
         handle: u64
-    ) -> |win_fs|::WindowsMetadataResult
+    ) -> |windows_filesystem|::WindowsMetadataResult
         reaches |authority|::FilesystemMetadataQuery
-        blocks? {
+        blocks?
+    {
         blocks? |classifier|::windows_filesystem_native_metadata(handle)
     }
 
     machine read_metadata(
         path: @[u8] in |paths|::Path,
         no_follow: bool8
-    ) -> |win_fs|::WindowsMetadataResult
+    ) -> |windows_filesystem|::WindowsMetadataResult
         reaches |authority|::FilesystemMetadataQuery
-        blocks? {
+        blocks?
+    {
         blocks? |classifier|::windows_filesystem_native_read_metadata(path, no_follow)
     }
 
@@ -176,7 +192,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         flags_and_attributes: u32
     ) -> u64
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_create_file(path, desired_access, share_mode, creation_disposition, flags_and_attributes)
     }
 
@@ -185,14 +202,16 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         bytes: @[u8]
     ) -> i64
         reaches |authority|::FilesystemContentWrite
-        blocks? {
+        blocks?
+    {
         blocks? |transfer|::windows_filesystem_native_write_file(handle, bytes)
     }
 
     machine close_handle(
         handle: u64
     ) -> i32
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_close_handle(handle)
     }
 
@@ -207,14 +226,16 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         count: u64
     ) -> i64
         reaches |authority|::FilesystemContentRead
-        blocks? {
+        blocks?
+    {
         blocks? |transfer|::windows_filesystem_native_read_file(handle, buffer, count)
     }
 
     machine flush_file_buffers(
         handle: u64
     ) -> i32
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_flush_file_buffers(handle)
     }
 
@@ -223,7 +244,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         distance: i64,
         method: u32
     ) -> i64
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_set_file_pointer(handle, distance, method)
     }
 
@@ -239,7 +261,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         flags: u32
     ) -> i32
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_move_file(from, to, flags)
     }
 
@@ -248,17 +271,19 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         to: @[u8] in |paths|::Path
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_rename_file(from, to)
     }
 
     machine symlink(
         target: @[u8] in |paths|::Path,
         link: @[u8] in |paths|::Path,
-        kind: |win_fs|::SymlinkTarget
+        kind: |windows_filesystem|::SymlinkTarget
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_symlink(target, link, kind)
     }
 
@@ -267,7 +292,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         link: @[u8] in |paths|::Path
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_hard_link(original, link)
     }
 
@@ -277,15 +303,17 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         write_time: u64
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_set_file_time(handle, access_time, write_time)
     }
 
     machine get_file_time(
         handle: u64
-    ) -> |win_fs|::WindowsFileTimeResult
+    ) -> |windows_filesystem|::WindowsFileTimeResult
         reaches |authority|::FilesystemMetadataQuery
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_get_file_time(handle)
     }
 
@@ -294,7 +322,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         attributes: u32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_set_file_attributes(path, attributes)
     }
 
@@ -302,7 +331,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         path: @[u8] in |paths|::Path
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_create_directory(path)
     }
 
@@ -310,7 +340,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         path: @[u8] in |paths|::Path
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_remove_directory(path)
     }
 
@@ -318,7 +349,8 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         path: @[u8] in |paths|::Path
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation
-        blocks? {
+        blocks?
+    {
         blocks? |control|::windows_filesystem_native_delete_file(path)
     }
 }

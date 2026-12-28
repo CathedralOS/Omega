@@ -1,18 +1,18 @@
 // applications/copy.rs substitutes a template's parameter occurrences in
 // declaration order. Stage 03 has already interned the resulting signature.
 // Stage 05 may only select rows that are present in that immutable pool.
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {syntax_trees_text}/storage/relocation.omg;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 use {typed_trees_type_system_indices}/type_rows.omg;
-use {prepared_source}/prepared_syntax_side_table.omg as pside;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {prepared_source}/prepared_syntax_side_table.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Substitution [linear] {
     active: bool8;
     limit: u64;
-    ids: |dyn|::DynamicBuffer<u32>;
+    ids: |dynamic_buffer|::DynamicBuffer<u32>;
 }
 
 public data SubstitutionCreateOutcome {
@@ -22,11 +22,12 @@ public data SubstitutionCreateOutcome {
 
 public machine substitution_create(
 ) -> SubstitutionCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SubstitutionCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> SubstitutionCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as ids } -> SubstitutionCreateOutcome::Ok {
+    let outcome: SubstitutionCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SubstitutionCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ids } ->
+            SubstitutionCreateOutcome::Ok {
                 bindings: Substitution { active: false, limit: 0u64, ids: move ids }
             }
     };
@@ -36,10 +37,10 @@ public machine substitution_create(
 public machine substitution_release(
     bindings: Substitution
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { active as _, limit as _, ids } = move bindings;
-    |dyn|::release::<u32>(move ids);
+    |dynamic_buffer|::release::<u32>(move ids);
 }
 
 public machine lookup(
@@ -47,48 +48,48 @@ public machine lookup(
     declared: u32
 ) -> u32 {
     let index: u64 = declared as u64;
-    let ids: @[u32] = |dyn|::as_slice::<u32>(@bindings.ids);
+    let identifiers: @[u32] = |dynamic_buffer|::as_slice::<u32>(@bindings.ids);
     transition {
         !bindings.active -> declared,
-        index == 0 || index > bindings.limit || index > ids.length -> |tside|::TYPE_NONE,
-        _ -> ids[index - 1]
+        index == 0 || index > bindings.limit || index > identifiers.length -> |typed_syntax_side_table|::TYPE_NONE,
+        _ -> identifiers[index - 1]
     }
 }
 
 public machine bind(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec_id: u32,
     bindings: @mutable Substitution
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     bind_into(resolved, typed, prepared, spec_id, spec_id, bindings)
 }
 
 public machine bind_into(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec_id: u32,
     destination_id: u32,
     bindings: @mutable Substitution
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let destination: u64 = destination_id as u64;
-    let id: u64 = spec_id as u64;
+    let specialization_id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     bindings.active = true;
     bindings.limit = 0;
     match {
-        destination == 0 || destination > prepared.specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id >(prepared.specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
-        |pside|::spec_arg_count_get(@prepared.specs, id - 1) == 0 -> {
+        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0 || specialization_id >(prepared.specs.count as u64) || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_TYPES -> {},
+        |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1) == 0 -> {
             bindings.active = false;
         },
-        !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, count) -> {},
-        _ -> project(resolved, typed, prepared, id - 1, destination - 1, 0, count, bindings)
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, count) -> {},
+        _ -> project(resolved, typed, prepared, specialization_id - 1, destination - 1, 0, count, bindings)
     };
 }
 
@@ -98,23 +99,23 @@ const INLINE_GENERIC_ARGS: u64 = 32;
 // the types it reaches. A type that does not fit the small table, or that
 // the marker cannot describe, takes the image of a complete binding.
 public machine applied_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec_id: u32,
     destination_id: u32,
     declared: u32
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let destination: u64 = destination_id as u64;
-    let id: u64 = spec_id as u64;
+    let specialization_id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     let outcome: u32 = match {
-        destination == 0 || destination > prepared.specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id > prepared.specs.count as u64 || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES ->
-            |tside|::TYPE_NONE,
-        |pside|::spec_arg_count_get(@prepared.specs, id - 1) == 0 -> declared,
-        declared == 0 || declared as u64 > count -> |tside|::TYPE_NONE,
+        destination == 0 || destination > prepared.specs.count as u64 || destination > |prepared_syntax_side_table|::MAX_SPECS || specialization_id == 0 || specialization_id > prepared.specs.count as u64 || specialization_id > |prepared_syntax_side_table|::MAX_SPECS || count > |typed_syntax_side_table|::MAX_TYPES ->
+            |typed_syntax_side_table|::TYPE_NONE,
+        |prepared_syntax_side_table|::spec_arg_count_get(@prepared.specs, specialization_id - 1) == 0 -> declared,
+        declared == 0 || declared as u64 > count -> |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
             mutable rows: [|type_rows|::TypeRow; |type_rows|::SMALL_TYPE_ROWS];
             mutable width: u64 = 0u64;
@@ -124,7 +125,7 @@ public machine applied_type(
                     @mutable rows[..],
                     declared,
                     @mutable width,
-                    |tside|::MAX_TYPES
+                    |typed_syntax_side_table|::MAX_TYPES
                 ) {
                 true -> {
                     let first: u32 = |type_rows|::next_higher(@rows[..], 0);
@@ -137,35 +138,35 @@ public machine applied_type(
                                 resolved,
                                 typed,
                                 prepared,
-                                id - 1,
+                                specialization_id - 1,
                                 destination - 1,
                                 count,
                                 @mutable rows[..],
                                 first,
                                 declared,
-                                |tside|::MAX_TYPES,
+                                |typed_syntax_side_table|::MAX_TYPES,
                                 @mutable mapped[..]
                             )
                         },
                         false ->
-                            match |dyn|::allocate_zeroed::<u32>(width) {
-                                |dyn|::CreateOutcome::Failed -> |tside|::TYPE_NONE,
-                                |dyn|::CreateOutcome::Ok { buffer as created } -> {
-                                    mutable scratch: |dyn|::DynamicBuffer<u32> = move created;
+                            match |dynamic_buffer|::allocate_zeroed::<u32>(width) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> |typed_syntax_side_table|::TYPE_NONE,
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as created } -> {
+                                    mutable scratch: |dynamic_buffer|::DynamicBuffer<u32> = move created;
                                     let image: u32 = close(
                                         resolved,
                                         typed,
                                         prepared,
-                                        id - 1,
+                                        specialization_id - 1,
                                         destination - 1,
                                         count,
                                         @mutable rows[..],
                                         first,
                                         declared,
-                                        |tside|::MAX_TYPES,
-                                        |dyn|::as_mut_slice::<u32>(@mutable scratch)
+                                        |typed_syntax_side_table|::MAX_TYPES,
+                                        |dynamic_buffer|::as_mut_slice::<u32>(@mutable scratch)
                                     );
-                                    |dyn|::release::<u32>(move scratch);
+                                    |dynamic_buffer|::release::<u32>(move scratch);
                                     image
                                 }
                             }
@@ -178,17 +179,17 @@ public machine applied_type(
     outcome
 
     machine bound_type(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         spec_id: u32,
         destination_id: u32,
         declared: u32
     ) -> u32
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let outcome: u32 = match substitution_create() {
-            SubstitutionCreateOutcome::Failed -> |tside|::TYPE_NONE,
+            SubstitutionCreateOutcome::Failed -> |typed_syntax_side_table|::TYPE_NONE,
             SubstitutionCreateOutcome::Ok { bindings as created } -> {
                 mutable bindings: Substitution = move created;
                 bind_into(resolved, typed, prepared, spec_id, destination_id, @mutable bindings);
@@ -201,8 +202,8 @@ public machine applied_type(
     }
 
     machine mark(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        pool: @|tside|::TypePool,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pool: @|typed_syntax_side_table|::TypePool,
         rows: @mutable [|type_rows|::TypeRow],
         current: u32,
         width: @mutable u64,
@@ -213,8 +214,9 @@ public machine applied_type(
         let slot: u64 = (current as u64) -| 1;
         let outcome: bool8 = match {
             current == 0 -> true,
-            remaining == 0 || slot >= |tside|::MAX_TYPES -> false,
-            is_wrapper(|tside|::pool_kind_get(pool, slot)) && !mark_child(rows, slot, |tside|::pool_data_a_get(pool, slot)) -> false,
+            remaining == 0 || slot >= |typed_syntax_side_table|::MAX_TYPES -> false,
+            is_wrapper(|typed_syntax_side_table|::pool_kind_get(pool, slot)) && !mark_child(rows, slot, |typed_syntax_side_table|::pool_data_a_get(pool, slot)) ->
+                false,
             applies_data(resolved, pool, slot) && !mark_application(pool, rows, width, slot) -> false,
             _ -> {
                 let next: u32 = |type_rows|::next_lower(@rows[..], current);
@@ -237,25 +239,25 @@ public machine applied_type(
     }
 
     machine mark_application(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         rows: @mutable [|type_rows|::TypeRow],
         width: @mutable u64,
         slot: u64
     ) -> bool8
-        requires slot < |tside|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_TYPES
     {
-        let count: u64 = |tside|::pool_data_c_get(pool, slot) as u64;
+        let count: u64 = |typed_syntax_side_table|::pool_data_c_get(pool, slot) as u64;
         match count > $width {
             true -> {
                 $width = count;
             },
             false -> {}
         };
-        mark_arguments(pool, rows, slot, |tside|::pool_data_b_get(pool, slot) as u64, count)
+        mark_arguments(pool, rows, slot, |typed_syntax_side_table|::pool_data_b_get(pool, slot) as u64, count)
     }
 
     machine mark_arguments(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         rows: @mutable [|type_rows|::TypeRow],
         parent: u64,
         index: u64,
@@ -266,16 +268,16 @@ public machine applied_type(
         let outcome: bool8 = match {
             remaining == 0 -> true,
             index >= pool.args.length || index >= pool.args_count as u64 -> false,
-            !mark_child(rows, parent, |tside|::pool_args_get(pool, index)) -> false,
+            !mark_child(rows, parent, |typed_syntax_side_table|::pool_args_get(pool, index)) -> false,
             _ -> mark_arguments(pool, rows, parent, index + 1, remaining - 1)
         };
         outcome
     }
 
     machine close(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         spec: u64,
         destination: u64,
         limit: u64,
@@ -285,19 +287,29 @@ public machine applied_type(
         remaining: u64,
         mapped: @mutable [u32]
     ) -> u32
-        requires limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+        requires limit <= |typed_syntax_side_table|::MAX_TYPES
+            && spec < |prepared_syntax_side_table|::MAX_SPECS
+            && destination < |prepared_syntax_side_table|::MAX_SPECS
         terminates by remaining
     {
         let slot: u64 = (current as u64) -| 1;
         let outcome: u32 = match {
             current == 0 -> |type_rows|::image(@rows[..], declared),
-            remaining == 0 || slot >= limit || slot >= |tside|::MAX_TYPES -> |tside|::TYPE_NONE,
+            remaining == 0 || slot >= limit || slot >= |typed_syntax_side_table|::MAX_TYPES -> |typed_syntax_side_table|::TYPE_NONE,
             _ -> {
-                let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
+                let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
                 let image: u32 = match {
-                    kind == |tside|::TY_KIND_ARRAY ->
-                        array_image(resolved, typed, prepared, spec, slot, |type_rows|::image(@rows[..], |tside|::pool_data_a_get(@typed.pool, slot))),
-                    is_wrapper(kind) -> wrapper_image(resolved, @typed.pool, slot, |type_rows|::image(@rows[..], |tside|::pool_data_a_get(@typed.pool, slot))),
+                    kind == |typed_syntax_side_table|::TY_KIND_ARRAY ->
+                        array_image(
+                            resolved,
+                            typed,
+                            prepared,
+                            spec,
+                            slot,
+                            |type_rows|::image(@rows[..], |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot))
+                        ),
+                    is_wrapper(kind) ->
+                        wrapper_image(resolved, @typed.pool, slot, |type_rows|::image(@rows[..], |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot))),
                     applies_data(resolved, @typed.pool, slot) -> close_data(resolved, @typed.pool, @rows[..], slot, mapped),
                     _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
                 };
@@ -306,7 +318,7 @@ public machine applied_type(
                         let next: u32 = |type_rows|::next_higher(@rows[..], current);
                         close(resolved, typed, prepared, spec, destination, limit, rows, next, declared, remaining - 1, mapped)
                     },
-                    false -> |tside|::TYPE_NONE
+                    false -> |typed_syntax_side_table|::TYPE_NONE
                 }
             }
         };
@@ -314,30 +326,30 @@ public machine applied_type(
     }
 
     machine close_data(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        pool: @|tside|::TypePool,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        pool: @|typed_syntax_side_table|::TypePool,
         rows: @[|type_rows|::TypeRow],
         slot: u64,
         mapped: @mutable [u32]
     ) -> u32
-        requires slot < |tside|::MAX_TYPES
+        requires slot < |typed_syntax_side_table|::MAX_TYPES
     {
-        let declared: u64 = |tside|::pool_data_b_get(pool, slot) as u64;
-        let count: u64 = |tside|::pool_data_c_get(pool, slot) as u64;
+        let declared: u64 = |typed_syntax_side_table|::pool_data_b_get(pool, slot) as u64;
+        let count: u64 = |typed_syntax_side_table|::pool_data_c_get(pool, slot) as u64;
         let selected_outcome: u32 = match {
             count == 0 -> (slot + 1) as u32,
-            declared > pool.args.length || count > pool.args.length - declared -> |tside|::TYPE_NONE,
-            count > mapped.length -> |tside|::TYPE_NONE,
+            declared > pool.args.length || count > pool.args.length - declared -> |typed_syntax_side_table|::TYPE_NONE,
+            count > mapped.length -> |typed_syntax_side_table|::TYPE_NONE,
             _ -> {
                 let outcome: MappedArgsOutcome = map_rows(pool, rows, declared, count, 0, true, mapped);
-                mapped_instance(resolved, pool, |tside|::pool_data_a_get(pool, slot), (slot + 1) as u32, outcome, @mapped[0..count])
+                mapped_instance(resolved, pool, |typed_syntax_side_table|::pool_data_a_get(pool, slot), (slot + 1) as u32, outcome, @mapped[0..count])
             }
         };
         selected_outcome
     }
 
     machine map_rows(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         rows: @[|type_rows|::TypeRow],
         declared: u64,
         count: u64,
@@ -351,9 +363,9 @@ public machine applied_type(
         let outcome: MappedArgsOutcome = match offset < count {
             false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
             true -> {
-                let argument: u32 = |tside|::pool_args_get(pool, declared + offset);
+                let argument: u32 = |typed_syntax_side_table|::pool_args_get(pool, declared + offset);
                 let image: u32 = |type_rows|::image(rows, argument);
-                match image == |tside|::TYPE_NONE {
+                match image == |typed_syntax_side_table|::TYPE_NONE {
                     true -> MappedArgsOutcome { valid: false, unchanged: false },
                     false -> {
                         mapped[offset] = image;
@@ -369,40 +381,42 @@ public machine applied_type(
 machine is_wrapper(
     kind: u8
 ) -> bool8 {
-    kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY
+    kind == |typed_syntax_side_table|::TY_KIND_REFERENCE || kind == |typed_syntax_side_table|::TY_KIND_SLICE || kind == |typed_syntax_side_table|::TY_KIND_ARRAY
 }
 
 machine is_erased_instance(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     ty: u32
 ) -> bool8 {
-    ty != |tside|::TYPE_NONE && |tside|::type_kind(pool, ty) == |tside|::TY_KIND_GENERIC_INSTANCE && all_erased_data(resolved, |tside|::type_data_a(pool, ty))
+    ty != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::type_kind(pool, ty) == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+        && all_erased_data(resolved, |typed_syntax_side_table|::type_data_a(pool, ty))
 }
 
 machine wrapper_image(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     slot: u64,
     child: u32
 ) -> u32
-    requires slot < |tside|::MAX_TYPES
+    requires slot < |typed_syntax_side_table|::MAX_TYPES
 {
     let outcome: u32 = match {
-        child == |tside|::TYPE_NONE -> |tside|::TYPE_NONE,
-        child == |tside|::pool_data_a_get(pool, slot) -> (slot + 1) as u32,
+        child == |typed_syntax_side_table|::TYPE_NONE -> |typed_syntax_side_table|::TYPE_NONE,
+        child == |typed_syntax_side_table|::pool_data_a_get(pool, slot) -> (slot + 1) as u32,
         _ -> {
-            let found: u32 = |tside|::find_type(
+            let found: u32 = |typed_syntax_side_table|::find_type(
                 pool,
-                |tside|::pool_kind_get(pool, slot),
+                |typed_syntax_side_table|::pool_kind_get(pool, slot),
                 child,
-                |tside|::pool_data_b_get(pool, slot),
-                |tside|::pool_data_c_get(pool, slot)
+                |typed_syntax_side_table|::pool_data_b_get(pool, slot),
+                |typed_syntax_side_table|::pool_data_c_get(pool, slot)
             );
             match {
-                found != |tside|::TYPE_NONE -> found,
-                |tside|::pool_kind_get(pool, slot) == |tside|::TY_KIND_REFERENCE && is_erased_instance(resolved, pool, child) -> (slot + 1) as u32,
-                _ -> |tside|::TYPE_NONE
+                found != |typed_syntax_side_table|::TYPE_NONE -> found,
+                |typed_syntax_side_table|::pool_kind_get(pool, slot) == |typed_syntax_side_table|::TY_KIND_REFERENCE && is_erased_instance(resolved, pool, child) ->
+                    (slot + 1) as u32,
+                _ -> |typed_syntax_side_table|::TYPE_NONE
             }
         }
     };
@@ -413,47 +427,53 @@ machine wrapper_image(
 // specialization. Resolve bound lengths to the closed array interned by Stage
 // 04, and fail closed when a parameter is unbound or uninterned.
 machine array_image(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
     slot: u64,
     child: u32
 ) -> u32
-    requires spec < |pside|::MAX_SPECS && slot < |tside|::MAX_TYPES
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_TYPES
 {
-    let outcome: u32 = match child == |tside|::TYPE_NONE {
-        true -> |tside|::TYPE_NONE,
+    let outcome: u32 = match child == |typed_syntax_side_table|::TYPE_NONE {
+        true -> |typed_syntax_side_table|::TYPE_NONE,
         false ->
-            match |tside|::array_length(@typed.pool, (slot + 1u64) as u32) {
-                |tside|::FixedArrayLength::ConstParameter { symbol } -> {
+            match |typed_syntax_side_table|::array_length(@typed.pool, (slot + 1u64) as u32) {
+                |typed_syntax_side_table|::FixedArrayLength::ConstParameter { symbol } -> {
                     let position: u64 = argument_position(resolved, @prepared.specs, spec, symbol);
-                    let extent: |pside|::ConstValue = argument_constant(@typed.pool, prepared, position);
-                    match extent.kind == |pside|::CONST_UINT {
-                        true -> |tside|::find_array(@typed.pool, child, |tside|::FixedArrayLength::Literal { value: extent.u64_val }),
-                        false -> |tside|::TYPE_NONE
+                    let extent: |prepared_syntax_side_table|::ConstValue = argument_constant(@typed.pool, prepared, position);
+                    match extent.kind == |prepared_syntax_side_table|::CONST_UINT {
+                        true ->
+                            |typed_syntax_side_table|::find_array(
+                                @typed.pool,
+                                child,
+                                |typed_syntax_side_table|::FixedArrayLength::Literal { value: extent.u64_val }
+                            ),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
                     }
                 },
-                |tside|::FixedArrayLength::Literal { value as _ } -> wrapper_image(resolved, @typed.pool, slot, child),
-                |tside|::FixedArrayLength::Expression { module as _, type_reference as _ } -> wrapper_image(resolved, @typed.pool, slot, child),
-                |tside|::FixedArrayLength::Missing -> |tside|::TYPE_NONE
+                |typed_syntax_side_table|::FixedArrayLength::Literal { value as _ } -> wrapper_image(resolved, @typed.pool, slot, child),
+                |typed_syntax_side_table|::FixedArrayLength::Expression { module as _, type_reference as _ } ->
+                    wrapper_image(resolved, @typed.pool, slot, child),
+                |typed_syntax_side_table|::FixedArrayLength::Missing -> |typed_syntax_side_table|::TYPE_NONE
             }
     };
     outcome
 }
 
 machine applies_data(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     slot: u64
 ) -> bool8
-    requires slot < |tside|::MAX_TYPES
+    requires slot < |typed_syntax_side_table|::MAX_TYPES
 {
-    let owner: u64 = |tside|::pool_data_a_get(pool, slot) as u64;
+    let owner: u64 = |typed_syntax_side_table|::pool_data_a_get(pool, slot) as u64;
     let outcome: bool8 = match {
-        |tside|::pool_kind_get(pool, slot) != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
-        owner == 0 || owner > |rside|::MAX_SYMBOLS || owner > resolved.symbol_count as u64 -> false,
-        _ -> |rside|::symbol_kind_get(resolved, owner - 1) == |rside|::KIND_DATA
+        |typed_syntax_side_table|::pool_kind_get(pool, slot) != |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> false,
+        owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner > resolved.symbol_count as u64 -> false,
+        _ -> |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) == |resolved_syntax_side_table|::KIND_DATA
     };
     outcome
 }
@@ -461,39 +481,42 @@ machine applies_data(
 // Pool rows refer to previously interned children. A zero image for an
 // unrelated owner stays local to that row. Only a use of it must refuse.
 machine project(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
     destination: u64,
     slot: u64,
     limit: u64,
     bindings: @mutable Substitution
 )
-    requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-    reaches |vm|::OsPageMemory
+    requires slot <= limit
+        && limit <= |typed_syntax_side_table|::MAX_TYPES
+        && spec < |prepared_syntax_side_table|::MAX_SPECS
+        && destination < |prepared_syntax_side_table|::MAX_SPECS
+    reaches |virtual_memory|::OsPageMemory
     terminates by limit - slot
 {
     match slot < limit {
         false -> {},
         true -> {
-            let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
-            let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+            let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
+            let owner: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
             let image: u32 = match {
-                kind == |tside|::TY_KIND_ARRAY -> array_image(resolved, typed, prepared, spec, slot, lookup(bindings, owner)),
+                kind == |typed_syntax_side_table|::TY_KIND_ARRAY -> array_image(resolved, typed, prepared, spec, slot, lookup(bindings, owner)),
                 is_wrapper(kind) -> wrapper_image(resolved, @typed.pool, slot, lookup(bindings, owner)),
                 applies_data(resolved, @typed.pool, slot) -> project_generic_instance(resolved, @typed.pool, bindings, slot, owner, (slot + 1) as u32, limit),
                 _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
             };
             // Growth can relocate the backing pages. Check the fresh view
             // before publishing this image or advancing the visible prefix.
-            let ids_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.ids);
-            match limit <= ids_mut.length {
+            let mutable_ids: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.ids);
+            match limit <= mutable_ids.length {
                 false -> {
                     bindings.limit = 0u64;
                 },
                 true -> {
-                    ids_mut[slot] = image;
+                    mutable_ids[slot] = image;
                     bindings.limit = slot + 1;
                     project(resolved, typed, prepared, spec, destination, slot + 1, limit, bindings)
                 }
@@ -504,28 +527,35 @@ machine project(
 
 // These images do not depend on the image of another pool row.
 machine childless_image(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
     destination: u64,
     slot: u64,
     limit: u64
 ) -> u32
-    requires slot < limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+    requires slot < limit
+        && limit <= |typed_syntax_side_table|::MAX_TYPES
+        && spec < |prepared_syntax_side_table|::MAX_SPECS
+        && destination < |prepared_syntax_side_table|::MAX_SPECS
 {
-    let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
-    let first: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+    let kind: u8 = |typed_syntax_side_table|::pool_kind_get(@typed.pool, slot);
+    let first: u32 = |typed_syntax_side_table|::pool_data_a_get(@typed.pool, slot);
     let outcome: u32 = match {
-        kind == |tside|::TY_KIND_GENERIC_PARAM ->
-            |pside|::argument_type(@prepared.specs, argument_position(resolved, @prepared.specs, spec, first), |tside|::sym_types_slice(typed)),
-        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM ->
+            |prepared_syntax_side_table|::argument_type(
+                @prepared.specs,
+                argument_position(resolved, @prepared.specs, spec, first),
+                |typed_syntax_side_table|::sym_types_slice(typed)
+            ),
+        kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE -> {
             let owner: u64 = first as u64;
             match {
-                owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
-                |tside|::boolean_family(resolved, first) -> boolean_image(resolved, typed, prepared, spec, slot),
-                |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_CONFORMANCE || |rside|::type_parameters_get(resolved, owner - 1).count != |tside|::pool_data_c_get(@typed.pool, slot) ->
-                    |tside|::TYPE_NONE,
+                owner == 0 || owner > |resolved_syntax_side_table|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |typed_syntax_side_table|::TYPE_NONE,
+                |typed_syntax_side_table|::boolean_family(resolved, first) -> boolean_image(resolved, typed, prepared, spec, slot),
+                |resolved_syntax_side_table|::symbol_kind_get(resolved, owner - 1) != |resolved_syntax_side_table|::KIND_CONFORMANCE || |resolved_syntax_side_table|::type_parameters_get(resolved, owner - 1).count != |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) ->
+                    |typed_syntax_side_table|::TYPE_NONE,
                 _ ->
                     implementation_image(
                         resolved,
@@ -542,9 +572,9 @@ machine childless_image(
                     )
             }
         },
-        kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_ATOMIC ->
+        kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_POLICY_INTEGER || kind == |typed_syntax_side_table|::TY_KIND_FLOAT || kind == |typed_syntax_side_table|::TY_KIND_STR || kind == |typed_syntax_side_table|::TY_KIND_UNIT || kind == |typed_syntax_side_table|::TY_KIND_NEVER || kind == |typed_syntax_side_table|::TY_KIND_DATA || kind == |typed_syntax_side_table|::TY_KIND_MACHINE || kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT || kind == |typed_syntax_side_table|::TY_KIND_ATOMIC ->
             (slot + 1) as u32,
-        _ -> |tside|::TYPE_NONE
+        _ -> |typed_syntax_side_table|::TYPE_NONE
     };
     outcome
 }
@@ -553,33 +583,34 @@ machine childless_image(
 // projecting a call result into a different caller. Reuse the prepared
 // value lookup for literal, inferred and named arguments.
 machine boolean_image(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
     slot: u64
 ) -> u32
-    requires spec < |pside|::MAX_SPECS && slot < |tside|::MAX_TYPES
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS && slot < |typed_syntax_side_table|::MAX_TYPES
 {
-    let start: u64 = |tside|::pool_data_b_get(@typed.pool, slot) as u64;
+    let start: u64 = |typed_syntax_side_table|::pool_data_b_get(@typed.pool, slot) as u64;
     let outcome: u32 = match {
-        |tside|::pool_data_c_get(@typed.pool, slot) != 1 || start >= typed.pool.args_count as u64 || start >= typed.pool.args.length -> |tside|::TYPE_NONE,
+        |typed_syntax_side_table|::pool_data_c_get(@typed.pool, slot) != 1 || start >= typed.pool.args_count as u64 || start >= typed.pool.args.length ->
+            |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
-            let argument: u32 = |tside|::pool_args_get(@typed.pool, start);
-            match |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
+            let argument: u32 = |typed_syntax_side_table|::pool_args_get(@typed.pool, start);
+            match |typed_syntax_side_table|::type_kind(@typed.pool, argument) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
                 true -> {
-                    let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
+                    let binder: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
                     let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
-                    let width: |pside|::ConstValue = argument_constant(@typed.pool, prepared, position);
-                    match width.kind == |pside|::CONST_UINT {
-                        true -> |tside|::find_boolean(@typed.pool, width.u64_val),
-                        false -> |tside|::TYPE_NONE
+                    let width: |prepared_syntax_side_table|::ConstValue = argument_constant(@typed.pool, prepared, position);
+                    match width.kind == |prepared_syntax_side_table|::CONST_UINT {
+                        true -> |typed_syntax_side_table|::find_boolean(@typed.pool, width.u64_val),
+                        false -> |typed_syntax_side_table|::TYPE_NONE
                     }
                 },
                 false ->
-                    match |tside|::argument_extent(@typed.pool, argument) {
-                        |tside|::FixedArrayLength::Literal { value } -> |tside|::find_boolean(@typed.pool, value),
-                        _ -> |tside|::TYPE_NONE
+                    match |typed_syntax_side_table|::argument_extent(@typed.pool, argument) {
+                        |typed_syntax_side_table|::FixedArrayLength::Literal { value } -> |typed_syntax_side_table|::find_boolean(@typed.pool, value),
+                        _ -> |typed_syntax_side_table|::TYPE_NONE
                     }
             }
         }
@@ -591,23 +622,27 @@ machine boolean_image(
 // binders belong to the callee. Use a caller row only when the provider
 // and every closed index agree. No result annotation is consulted.
 machine implementation_image(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
     destination: u64,
     source: u64,
     candidate: u64,
     limit: u64
 ) -> u32
-    requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+    requires source < limit
+        && candidate <= limit
+        && limit <= |typed_syntax_side_table|::MAX_TYPES
+        && spec < |prepared_syntax_side_table|::MAX_SPECS
+        && destination < |prepared_syntax_side_table|::MAX_SPECS
 {
-    let kinds: @[u8] = |tside|::pool_kind_slice(@typed.pool);
-    let data_a: @[u32] = |tside|::pool_data_a_slice(@typed.pool);
-    let data_b: @[u32] = |tside|::pool_data_b_slice(@typed.pool);
-    let data_c: @[u32] = |tside|::pool_data_c_slice(@typed.pool);
-    let args: @[u32] = |tside|::pool_args_slice(@typed.pool);
-    let src_kind: u8 = match source < kinds.length {
+    let kinds: @[u8] = |typed_syntax_side_table|::pool_kind_slice(@typed.pool);
+    let data_a: @[u32] = |typed_syntax_side_table|::pool_data_a_slice(@typed.pool);
+    let data_b: @[u32] = |typed_syntax_side_table|::pool_data_b_slice(@typed.pool);
+    let data_c: @[u32] = |typed_syntax_side_table|::pool_data_c_slice(@typed.pool);
+    let arguments: @[u32] = |typed_syntax_side_table|::pool_args_slice(@typed.pool);
+    let source_kind: u8 = match source < kinds.length {
         true -> kinds[source],
         false -> 0u8
     };
@@ -623,12 +658,12 @@ machine implementation_image(
         true -> data_c[source],
         false -> 0u32
     };
-    scan(resolved, typed, prepared, kinds, data_a, data_b, data_c, args, spec, destination, src_kind, src_a, src_b, src_c, candidate, limit)
+    scan(resolved, typed, prepared, kinds, data_a, data_b, data_c, arguments, spec, destination, source_kind, src_a, src_b, src_c, candidate, limit)
 
     machine scan(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+        prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
         kinds: @[u8],
         data_a: @[u32],
         data_b: @[u32],
@@ -643,11 +678,14 @@ machine implementation_image(
         candidate: u64,
         limit: u64
     ) -> u32
-        requires candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+        requires candidate <= limit
+            && limit <= |typed_syntax_side_table|::MAX_TYPES
+            && spec < |prepared_syntax_side_table|::MAX_SPECS
+            && destination < |prepared_syntax_side_table|::MAX_SPECS
         terminates by limit - candidate
     {
         let outcome: u32 = match candidate < limit {
-            false -> |tside|::TYPE_NONE,
+            false -> |typed_syntax_side_table|::TYPE_NONE,
             true -> {
                 let c_kind: u8 = match candidate < kinds.length {
                     true -> kinds[candidate],
@@ -668,7 +706,7 @@ machine implementation_image(
                 match {
                     c_kind == src_kind && c_a == src_a && c_c == src_c && matching_indices(resolved, typed, prepared, args, spec, destination, src_b, c_b, src_c as u64) ->
                         (candidate + 1) as u32,
-                    spec == destination -> |tside|::TYPE_NONE,
+                    spec == destination -> |typed_syntax_side_table|::TYPE_NONE,
                     _ ->
                         scan(
                             resolved,
@@ -705,49 +743,55 @@ data ProviderArgument [copy] {
 }
 
 machine provider_argument(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     spec: u64,
     argument: u32
 ) -> ProviderArgument
-    requires spec < |pside|::MAX_SPECS
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS
 {
-    let outcome: ProviderArgument = match |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
+    let outcome: ProviderArgument = match |typed_syntax_side_table|::type_kind(@typed.pool, argument) == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM {
         false -> closed_argument(resolved, @typed.pool, argument),
         true -> {
-            let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
+            let binder: u32 = |typed_syntax_side_table|::type_data_a(@typed.pool, argument);
             let slot: u64 = binder as u64;
             let index: u64 = argument_position(resolved, @prepared.specs, spec, binder);
             match {
-                slot == 0 || slot > typed.sym_types.length || slot > resolved.parameter_role.length || index >= |pside|::MAX_SPEC_ARGS || index >= prepared.specs.type_args_count as u64 ->
+                slot == 0 || slot > typed.sym_types.length || slot > resolved.parameter_role.length || index >= |prepared_syntax_side_table|::MAX_SPEC_ARGS || index >= prepared.specs.type_args_count as u64 ->
                     ProviderArgument { .. },
-                |rside|::parameter_role_get(resolved, slot - 1) == |rside|::PARAMETER_VALUE && |pside|::spec_structured_types_get(@prepared.specs, index) != 0 -> {
-                    let actual: ProviderArgument = closed_argument(resolved, @typed.pool, |pside|::spec_structured_types_get(@prepared.specs, index));
-                    match actual.integer && actual.ty == |tside|::sym_types_get(typed, slot - 1) && (!|pside|::spec_has_const_value_get(@prepared.specs, index)
-                            || actual.value == |pside|::spec_const_values_get(@prepared.specs, index)) {
+                |resolved_syntax_side_table|::parameter_role_get(resolved, slot - 1) == |resolved_syntax_side_table|::PARAMETER_VALUE && |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, index) != 0 -> {
+                    let actual: ProviderArgument = closed_argument(
+                        resolved,
+                        @typed.pool,
+                        |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, index)
+                    );
+                    match actual.integer && actual.ty == |typed_syntax_side_table|::sym_types_get(typed, slot - 1) && (!|prepared_syntax_side_table|::spec_has_const_value_get(
+                            @prepared.specs,
+                            index
+                        ) || actual.value == |prepared_syntax_side_table|::spec_const_values_get(@prepared.specs, index)) {
                         true -> actual,
                         false -> ProviderArgument { .. }
                     }
                 },
-                |rside|::parameter_role_get(resolved, slot - 1) == |rside|::PARAMETER_VALUE -> {
-                    let value: |pside|::ConstValue = argument_constant(@typed.pool, prepared, index);
-                    match value.kind == |pside|::CONST_UINT {
+                |resolved_syntax_side_table|::parameter_role_get(resolved, slot - 1) == |resolved_syntax_side_table|::PARAMETER_VALUE -> {
+                    let value: |prepared_syntax_side_table|::ConstValue = argument_constant(@typed.pool, prepared, index);
+                    match value.kind == |prepared_syntax_side_table|::CONST_UINT {
                         true -> ProviderArgument {
-                                ty: |tside|::sym_types_get(typed, slot - 1),
+                                ty: |typed_syntax_side_table|::sym_types_get(typed, slot - 1),
                                 integer: true,
                                 value: value.u64_val
                             },
                         false -> ProviderArgument { .. }
                     }
                 },
-                |pside|::spec_has_const_value_get(@prepared.specs, index) || |rside|::parameter_role_get(resolved, slot - 1) != |rside|::PARAMETER_TYPE ->
+                |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, index) || |resolved_syntax_side_table|::parameter_role_get(resolved, slot - 1) != |resolved_syntax_side_table|::PARAMETER_TYPE ->
                     ProviderArgument { .. },
                 _ -> {
-                    let ty: u32 = |pside|::argument_type(@prepared.specs, index, |tside|::sym_types_slice(typed));
-                    match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_CONST_INTEGER {
+                    let type_id: u32 = |prepared_syntax_side_table|::argument_type(@prepared.specs, index, |typed_syntax_side_table|::sym_types_slice(typed));
+                    match |typed_syntax_side_table|::type_kind(@typed.pool, type_id) == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER {
                         true -> ProviderArgument { .. },
-                        false -> closed_argument(resolved, @typed.pool, ty)
+                        false -> closed_argument(resolved, @typed.pool, type_id)
                     }
                 }
             }
@@ -757,30 +801,30 @@ machine provider_argument(
 }
 
 machine closed_argument(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     id: u32
 ) -> ProviderArgument {
-    let kind: u8 = |tside|::type_kind(pool, id);
+    let kind: u8 = |typed_syntax_side_table|::type_kind(pool, id);
     let outcome: ProviderArgument = match {
-        kind == |tside|::TY_KIND_CONST_INTEGER ->
+        kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER ->
             ProviderArgument {
                 integer: true,
-                ty: |tside|::type_data_a(pool, id),
-                value: (|tside|::type_data_b(pool, id) as u64) | ((|tside|::type_data_c(pool, id) as u64) << 32u64)
+                ty: |typed_syntax_side_table|::type_data_a(pool, id),
+                value: (|typed_syntax_side_table|::type_data_b(pool, id) as u64) | ((|typed_syntax_side_table|::type_data_c(pool, id) as u64) << 32u64)
             },
-        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA ->
+        kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_FLOAT || kind == |typed_syntax_side_table|::TY_KIND_BOOL || kind == |typed_syntax_side_table|::TY_KIND_STR || kind == |typed_syntax_side_table|::TY_KIND_UNIT || kind == |typed_syntax_side_table|::TY_KIND_NEVER || kind == |typed_syntax_side_table|::TY_KIND_DATA ->
             ProviderArgument { ty: id, .. },
-        id != |tside|::TYPE_NONE && |tside|::structured_argument(resolved, pool, id) == id -> ProviderArgument { ty: id, .. },
+        id != |typed_syntax_side_table|::TYPE_NONE && |typed_syntax_side_table|::structured_argument(resolved, pool, id) == id -> ProviderArgument { ty: id, .. },
         _ -> ProviderArgument { .. }
     };
     outcome
 }
 
 machine matching_indices(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     args: @[u32],
     spec: u64,
     destination: u64,
@@ -788,7 +832,7 @@ machine matching_indices(
     right: u64,
     remaining: u64
 ) -> bool8
-    requires spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+    requires spec < |prepared_syntax_side_table|::MAX_SPECS && destination < |prepared_syntax_side_table|::MAX_SPECS
     terminates by remaining
 {
     let outcome: bool8 = match {
@@ -797,7 +841,7 @@ machine matching_indices(
         _ -> {
             let original: ProviderArgument = provider_argument(resolved, typed, prepared, spec, args[left]);
             let image: ProviderArgument = provider_argument(resolved, typed, prepared, destination, args[right]);
-            match original.ty != |tside|::TYPE_NONE && original.ty == image.ty && original.integer == image.integer && original.value == image.value {
+            match original.ty != |typed_syntax_side_table|::TYPE_NONE && original.ty == image.ty && original.integer == image.integer && original.value == image.value {
                 true -> matching_indices(resolved, typed, prepared, args, spec, destination, left + 1, right + 1, remaining - 1),
                 false -> false
             }
@@ -812,13 +856,13 @@ data MappedArgsOutcome [copy] {
 }
 
 machine all_erased_data(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     owner: u32
 ) -> bool8 {
-    check_children(resolved, |rside|::first_child_symbol(resolved, owner), resolved.symbol_count)
+    check_children(resolved, |resolved_syntax_side_table|::first_child_symbol(resolved, owner), resolved.symbol_count)
 
     machine check_children(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         child: u32,
         remaining: u32
     ) -> bool8
@@ -828,9 +872,10 @@ machine all_erased_data(
         let outcome: bool8 = match {
             child == 0u32 -> true,
             remaining == 0u32 || slot >= resolved.symbol_kind.length || slot >= resolved.erased_field.length -> false,
-            |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT -> false,
-            |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD && !|rside|::erased_field_get(resolved, slot) -> false,
-            _ -> check_children(resolved, |rside|::next_sibling_symbol(resolved, child), remaining - 1u32)
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_VARIANT -> false,
+            |resolved_syntax_side_table|::symbol_kind_get(resolved, slot) == |resolved_syntax_side_table|::KIND_FIELD && !|resolved_syntax_side_table|::erased_field_get(resolved, slot) ->
+                false,
+            _ -> check_children(resolved, |resolved_syntax_side_table|::next_sibling_symbol(resolved, child), remaining - 1u32)
         };
         outcome
     }
@@ -839,20 +884,20 @@ machine all_erased_data(
 // A record whose fields are all erased keeps its declared application when
 // the exact one was never interned.
 machine compatible_erased_arg(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     candidate_arg: u32,
     target_arg: u32
 ) -> bool8 {
-    let left_kind: u8 = |tside|::type_kind(pool, candidate_arg);
-    let right_kind: u8 = |tside|::type_kind(pool, target_arg);
-    let left_index: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || left_kind == |tside|::TY_KIND_CONST_INTEGER;
-    let right_index: bool8 = right_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_CONST_INTEGER;
-    let has_symbolic: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_INPUT_INDEX;
+    let left_kind: u8 = |typed_syntax_side_table|::type_kind(pool, candidate_arg);
+    let right_kind: u8 = |typed_syntax_side_table|::type_kind(pool, target_arg);
+    let left_index: bool8 = left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || left_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER;
+    let right_index: bool8 = right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER;
+    let has_symbolic: bool8 = left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX;
     candidate_arg == target_arg || (left_index && right_index && has_symbolic)
 }
 
 machine compatible_erased_args(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     args: @[u32],
     base: u64,
     mapped: @[u32],
@@ -875,23 +920,23 @@ machine compatible_erased_args(
 }
 
 machine find_compatible_erased_instance(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     owner: u32,
     mapped: @[u32],
     slot: u64,
     limit: u64
 ) -> u32
-    requires slot <= limit && limit <= |tside|::MAX_TYPES
+    requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_TYPES
 {
-    let kinds: @[u8] = |tside|::pool_kind_slice(pool);
-    let data_a: @[u32] = |tside|::pool_data_a_slice(pool);
-    let data_b: @[u32] = |tside|::pool_data_b_slice(pool);
-    let data_c: @[u32] = |tside|::pool_data_c_slice(pool);
-    let args: @[u32] = |tside|::pool_args_slice(pool);
-    scan(pool, kinds, data_a, data_b, data_c, args, owner, mapped, slot, limit)
+    let kinds: @[u8] = |typed_syntax_side_table|::pool_kind_slice(pool);
+    let data_a: @[u32] = |typed_syntax_side_table|::pool_data_a_slice(pool);
+    let data_b: @[u32] = |typed_syntax_side_table|::pool_data_b_slice(pool);
+    let data_c: @[u32] = |typed_syntax_side_table|::pool_data_c_slice(pool);
+    let arguments: @[u32] = |typed_syntax_side_table|::pool_args_slice(pool);
+    scan(pool, kinds, data_a, data_b, data_c, arguments, owner, mapped, slot, limit)
 
     machine scan(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         kinds: @[u8],
         data_a: @[u32],
         data_b: @[u32],
@@ -902,13 +947,13 @@ machine find_compatible_erased_instance(
         slot: u64,
         limit: u64
     ) -> u32
-        requires slot <= limit && limit <= |tside|::MAX_TYPES
+        requires slot <= limit && limit <= |typed_syntax_side_table|::MAX_TYPES
         terminates by limit - slot
     {
         let outcome: u32 = match slot == limit {
-            true -> |tside|::TYPE_NONE,
+            true -> |typed_syntax_side_table|::TYPE_NONE,
             false -> {
-                let matches: bool8 = slot < kinds.length && slot < data_a.length && slot < data_b.length && slot < data_c.length && kinds[slot] == |tside|::TY_KIND_GENERIC_INSTANCE
+                let matches: bool8 = slot < kinds.length && slot < data_a.length && slot < data_b.length && slot < data_c.length && kinds[slot] == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
                     && data_a[slot] == owner && (data_c[slot] as u64) == mapped.length && compatible_erased_args(pool, args, data_b[slot] as u64, mapped, 0u64);
                 match matches {
                     true -> (slot + 1u64) as u32,
@@ -921,64 +966,64 @@ machine find_compatible_erased_instance(
 }
 
 machine mapped_instance(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     owner: u32,
     original: u32,
     outcome: MappedArgsOutcome,
     mapped: @[u32]
 ) -> u32 {
     let found: u32 = match {
-        !outcome.valid -> |tside|::TYPE_NONE,
+        !outcome.valid -> |typed_syntax_side_table|::TYPE_NONE,
         outcome.unchanged -> original,
-        _ -> |tside|::find_generic_instance(pool, owner, mapped)
+        _ -> |typed_syntax_side_table|::find_generic_instance(pool, owner, mapped)
     };
     let erased: bool8 = all_erased_data(resolved, owner);
     let pool_limit: u64 = pool.count as u64;
     // Wide applications historically require an exact match before erasure.
-    let compatible: u32 = match found == |tside|::TYPE_NONE && outcome.valid && erased && mapped.length <= INLINE_GENERIC_ARGS {
+    let compatible: u32 = match found == |typed_syntax_side_table|::TYPE_NONE && outcome.valid && erased && mapped.length <= INLINE_GENERIC_ARGS {
         true -> find_compatible_erased_instance(pool, owner, mapped, 0u64, pool_limit),
         false -> found
     };
     transition {
-        compatible != |tside|::TYPE_NONE -> compatible,
+        compatible != |typed_syntax_side_table|::TYPE_NONE -> compatible,
         erased -> original,
-        _ -> |tside|::TYPE_NONE
+        _ -> |typed_syntax_side_table|::TYPE_NONE
     }
 }
 
 machine project_generic_instance(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     bindings: @mutable Substitution,
     slot: u64,
     owner: u32,
     original: u32,
     limit: u64
 ) -> u32
-    requires slot < limit && limit <= |tside|::MAX_TYPES
-    reaches |vm|::OsPageMemory
+    requires slot < limit && limit <= |typed_syntax_side_table|::MAX_TYPES
+    reaches |virtual_memory|::OsPageMemory
 {
-    let declared: u64 = |tside|::pool_data_b_get(pool, slot) as u64;
-    let count: u64 = |tside|::pool_data_c_get(pool, slot) as u64;
+    let declared: u64 = |typed_syntax_side_table|::pool_data_b_get(pool, slot) as u64;
+    let count: u64 = |typed_syntax_side_table|::pool_data_c_get(pool, slot) as u64;
     // The prefix holds type images. Refill the tail from offset zero for
     // each application, without exposing it through bindings.limit.
     let end: u64 = limit + count;
     let selected_outcome: u32 = match {
         count == 0 -> original,
-        declared > pool.args.length || count > pool.args.length - declared || declared + count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
-        !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, end) -> |tside|::TYPE_NONE,
-        limit > bindings.ids.length || count > bindings.ids.length - limit -> |tside|::TYPE_NONE,
+        declared > pool.args.length || count > pool.args.length - declared || declared + count >(pool.args_count as u64) -> |typed_syntax_side_table|::TYPE_NONE,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, end) -> |typed_syntax_side_table|::TYPE_NONE,
+        limit > bindings.ids.length || count > bindings.ids.length - limit -> |typed_syntax_side_table|::TYPE_NONE,
         _ -> {
-            let ids: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.ids);
-            let outcome: MappedArgsOutcome = fill_mapped(pool, declared, slot, limit, count, 0u64, true, ids);
-            mapped_instance(resolved, pool, owner, original, outcome, @ids[limit..end])
+            let identifiers: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable bindings.ids);
+            let outcome: MappedArgsOutcome = fill_mapped(pool, declared, slot, limit, count, 0u64, true, identifiers);
+            mapped_instance(resolved, pool, owner, original, outcome, @identifiers[limit..end])
         }
     };
     selected_outcome
 
     machine fill_mapped(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         declared: u64,
         initialized: u64,
         base: u64,
@@ -998,11 +1043,11 @@ machine project_generic_instance(
         let outcome: MappedArgsOutcome = match offset < count {
             false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
             true -> {
-                let raw: u32 = |tside|::pool_args_get(pool, declared + offset);
+                let raw: u32 = |typed_syntax_side_table|::pool_args_get(pool, declared + offset);
                 let index: u64 = raw as u64;
                 match {
                     index == 0u64 || index > initialized -> MappedArgsOutcome { valid: false, unchanged: false },
-                    ids[index - 1u64] == |tside|::TYPE_NONE -> MappedArgsOutcome { valid: false, unchanged: false },
+                    ids[index - 1u64] == |typed_syntax_side_table|::TYPE_NONE -> MappedArgsOutcome { valid: false, unchanged: false },
                     _ -> {
                         let image: u32 = ids[index - 1u64];
                         ids[base + offset] = image;
@@ -1023,26 +1068,26 @@ public data EnclosingArguments [copy] {
 }
 
 public machine enclosing_arguments(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    specs: @|pside|::SpecializationTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    specs: @|prepared_syntax_side_table|::SpecializationTable,
     slot: u64
 ) -> EnclosingArguments
-    requires slot < |pside|::MAX_SPECS
+    requires slot < |prepared_syntax_side_table|::MAX_SPECS
 {
-    let member: u64 = |pside|::spec_template_sym_get(specs, slot) as u64;
+    let member: u64 = |prepared_syntax_side_table|::spec_template_sym_get(specs, slot) as u64;
     let index: u64 = member -| 1;
     let outcome: EnclosingArguments = match {
-        index >= |rside|::MAX_SYMBOLS || member == 0 -> EnclosingArguments { .. },
-        |pside|::spec_provider_get(specs, slot) == 0 && (|pside|::spec_arg_count_get(specs, slot) == 0 || |rside|::type_parameters_get(resolved, index).count != 0) ->
+        index >= |resolved_syntax_side_table|::MAX_SYMBOLS || member == 0 -> EnclosingArguments { .. },
+        |prepared_syntax_side_table|::spec_provider_get(specs, slot) == 0 && (|prepared_syntax_side_table|::spec_arg_count_get(specs, slot) == 0 || |resolved_syntax_side_table|::type_parameters_get(resolved, index).count != 0) ->
             EnclosingArguments { .. },
         _ -> {
-            let parent: u64 = |rside|::symbol_parent_get(resolved, index) as u64;
+            let parent: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, index) as u64;
             let enclosing: u64 = parent -| 1;
-            match enclosing < |rside|::MAX_SYMBOLS && parent > 0 {
+            match enclosing < |resolved_syntax_side_table|::MAX_SYMBOLS && parent > 0 {
                 false -> EnclosingArguments { .. },
                 true -> EnclosingArguments {
                         owner: parent,
-                        count: |rside|::type_parameters_get(resolved, enclosing).count as u64
+                        count: |resolved_syntax_side_table|::type_parameters_get(resolved, enclosing).count as u64
                     }
             }
         }
@@ -1051,41 +1096,43 @@ public machine enclosing_arguments(
 }
 
 public machine argument_position(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    specs: @|pside|::SpecializationTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    specs: @|prepared_syntax_side_table|::SpecializationTable,
     slot: u64,
     parameter: u32
 ) -> u64
-    requires slot < |pside|::MAX_SPECS
+    requires slot < |prepared_syntax_side_table|::MAX_SPECS
 {
-    let id: u64 = parameter as u64;
-    let binder: u64 = id -| 1;
+    let parameter_id: u64 = parameter as u64;
+    let binder: u64 = parameter_id -| 1;
     let outer: EnclosingArguments = enclosing_arguments(resolved, specs, slot);
-    let member: u64 = |pside|::spec_template_sym_get(specs, slot) as u64;
+    let member: u64 = |prepared_syntax_side_table|::spec_template_sym_get(specs, slot) as u64;
     let outcome: u64 = match {
-        binder >= |rside|::MAX_SYMBOLS || id == 0 || id >(resolved.symbol_count as u64) || member == 0 || member > |rside|::MAX_SYMBOLS ->
-            |pside|::MAX_SPEC_ARGS,
-        |rside|::symbol_kind_get(resolved, binder) != |rside|::KIND_GENERIC_PARAM -> |pside|::MAX_SPEC_ARGS,
+        binder >= |resolved_syntax_side_table|::MAX_SYMBOLS || parameter_id == 0 || parameter_id >(resolved.symbol_count as u64) || member == 0 || member > |resolved_syntax_side_table|::MAX_SYMBOLS ->
+            |prepared_syntax_side_table|::MAX_SPEC_ARGS,
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, binder) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
+            |prepared_syntax_side_table|::MAX_SPEC_ARGS,
         _ -> {
-            let owner: u64 = |rside|::symbol_parent_get(resolved, binder) as u64;
+            let owner: u64 = |resolved_syntax_side_table|::symbol_parent_get(resolved, binder) as u64;
             let scope: u64 = owner -| 1;
             let base: u64 = match owner == member {
                 true -> outer.count,
                 false -> 0
             };
             match {
-                scope >= |rside|::MAX_SYMBOLS || owner == 0 || (owner != member && owner != outer.owner) -> |pside|::MAX_SPEC_ARGS,
+                scope >= |resolved_syntax_side_table|::MAX_SYMBOLS || owner == 0 || (owner != member && owner != outer.owner) ->
+                    |prepared_syntax_side_table|::MAX_SPEC_ARGS,
                 _ -> {
-                    let parameters: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, scope);
+                    let parameters: |relocation|::PageHandleSpan = |resolved_syntax_side_table|::type_parameters_get(resolved, scope);
                     let first: u64 = parameters.start.arena_index as u64;
-                    let index: u64 = |rside|::symbol_decl_index_get(resolved, binder) as u64;
-                    let start: u64 = |pside|::spec_arg_start_get(specs, slot) as u64;
-                    let count: u64 = |pside|::spec_arg_count_get(specs, slot) as u64;
+                    let index: u64 = |resolved_syntax_side_table|::symbol_decl_index_get(resolved, binder) as u64;
+                    let start: u64 = |prepared_syntax_side_table|::spec_arg_start_get(specs, slot) as u64;
+                    let count: u64 = |prepared_syntax_side_table|::spec_arg_count_get(specs, slot) as u64;
                     let ordinal: u64 = index -| (first -| 1);
-                    match first > 0 && index >= first - 1 && ordinal < (parameters.count as u64) && base +| ordinal < count && start <= |pside|::MAX_SPEC_ARGS
-                            && count <= |pside|::MAX_SPEC_ARGS - start {
+                    match first > 0 && index >= first - 1 && ordinal < (parameters.count as u64) && base +| ordinal < count && start <= |prepared_syntax_side_table|::MAX_SPEC_ARGS
+                            && count <= |prepared_syntax_side_table|::MAX_SPEC_ARGS - start {
                         true -> start +| base +| ordinal,
-                        false -> |pside|::MAX_SPEC_ARGS
+                        false -> |prepared_syntax_side_table|::MAX_SPEC_ARGS
                     }
                 }
             }
@@ -1097,37 +1144,40 @@ public machine argument_position(
 // A static value may name a declaration, carry a literal, or be inferred
 // from a type equation. All three use the same specialization position.
 public machine name_constant(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     instance: u32,
     symbol: u32
-) -> |pside|::ConstValue {
-    let id: u64 = symbol as u64;
+) -> |prepared_syntax_side_table|::ConstValue {
+    let symbol_id: u64 = symbol as u64;
     let owner: u64 = instance as u64;
-    let outcome: |pside|::ConstValue = match {
-        id == 0 || id > resolved.symbol_kind.length -> |pside|::const_none(),
-        |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_GENERIC_PARAM -> |pside|::get_sym_const(prepared, symbol),
-        owner == 0 || owner > prepared.specs.count as u64 || owner > |pside|::MAX_SPECS -> |pside|::const_none(),
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
+        symbol_id == 0 || symbol_id > resolved.symbol_kind.length -> |prepared_syntax_side_table|::const_none(),
+        |resolved_syntax_side_table|::symbol_kind_get(resolved, symbol_id - 1) != |resolved_syntax_side_table|::KIND_GENERIC_PARAM ->
+            |prepared_syntax_side_table|::get_sym_const(prepared, symbol),
+        owner == 0 || owner > prepared.specs.count as u64 || owner > |prepared_syntax_side_table|::MAX_SPECS -> |prepared_syntax_side_table|::const_none(),
         _ -> argument_constant(@typed.pool, prepared, argument_position(resolved, @prepared.specs, owner - 1, symbol))
     };
     outcome
 }
 
 machine argument_constant(
-    pool: @|tside|::TypePool,
-    prepared: @|pside|::PreparedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
+    prepared: @|prepared_syntax_side_table|::PreparedSyntaxSideTable,
     position: u64
-) -> |pside|::ConstValue {
-    let outcome: |pside|::ConstValue = match {
-        position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
-        |pside|::spec_has_const_value_get(@prepared.specs, position) -> |pside|::argument_const_value(@prepared.specs, position),
-        |pside|::spec_structured_types_get(@prepared.specs, position) != 0 ->
-            match |tside|::argument_extent(pool, |pside|::spec_structured_types_get(@prepared.specs, position)) {
-                |tside|::FixedArrayLength::Literal { value } -> |pside|::const_uint(value),
-                _ -> |pside|::const_none()
+) -> |prepared_syntax_side_table|::ConstValue {
+    let outcome: |prepared_syntax_side_table|::ConstValue = match {
+        position >= |prepared_syntax_side_table|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 ->
+            |prepared_syntax_side_table|::const_none(),
+        |prepared_syntax_side_table|::spec_has_const_value_get(@prepared.specs, position) ->
+            |prepared_syntax_side_table|::argument_const_value(@prepared.specs, position),
+        |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, position) != 0 ->
+            match |typed_syntax_side_table|::argument_extent(pool, |prepared_syntax_side_table|::spec_structured_types_get(@prepared.specs, position)) {
+                |typed_syntax_side_table|::FixedArrayLength::Literal { value } -> |prepared_syntax_side_table|::const_uint(value),
+                _ -> |prepared_syntax_side_table|::const_none()
             },
-        _ -> |pside|::get_sym_const(prepared, |pside|::spec_type_args_get(@prepared.specs, position))
+        _ -> |prepared_syntax_side_table|::get_sym_const(prepared, |prepared_syntax_side_table|::spec_type_args_get(@prepared.specs, position))
     };
     outcome
 }

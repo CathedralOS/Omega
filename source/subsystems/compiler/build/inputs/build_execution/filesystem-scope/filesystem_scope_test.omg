@@ -1,4 +1,4 @@
-use delegated_and_successor.omg as ds;
+use delegated_and_successor.omg;
 use filesystem_scope_core.omg as core;
 use filesystem_scope.omg as entrypoints;
 
@@ -34,21 +34,21 @@ machine require_true(
 
 machine append_literal(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     text: @[u8]
 ) -> PoolWrite
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     ensures result.next_len <= pool.length
     crashes? Trap
 {
-    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
+    let outcome: PoolWrite = match text.length <= pool.length - pool_length {
         false -> {
             crash Trap;
         },
         true -> {
-            copy_literal(pool, pool_len, text, 0u64);
-            let span: |core|::TextSpan = |core|::TextSpan { offset: pool_len, len: text.length };
-            PoolWrite { span: span, next_len: pool_len + text.length }
+            copy_literal(pool, pool_length, text, 0u64);
+            let span: |core|::TextSpan = |core|::TextSpan { offset: pool_length, len: text.length };
+            PoolWrite { span: span, next_len: pool_length + text.length }
         }
     };
     outcome
@@ -79,69 +79,75 @@ public machine test_required_outputs_and_scope_policy()
     crashes? Trap
 {
     mutable pool: [u8; 512];
-    let first_param: PoolWrite = append_literal(@mutable pool[..], 0u64, "dir/z.bin");
-    let second_param: PoolWrite = append_literal(@mutable pool[..], first_param.next_len, "dir-a");
-    let p2: PoolWrite = append_literal(@mutable pool[..], second_param.next_len, "dir.b");
-    let p3: PoolWrite = append_literal(@mutable pool[..], p2.next_len, "dir0");
-    let p4: PoolWrite = append_literal(@mutable pool[..], p3.next_len, "dir/a.bin");
-    let p5: PoolWrite = append_literal(@mutable pool[..], p4.next_len, "dir");
-    let p6: PoolWrite = append_literal(@mutable pool[..], p5.next_len, "dir/child");
-    let p7: PoolWrite = append_literal(@mutable pool[..], p6.next_len, "dir-sibling");
-    let p8: PoolWrite = append_literal(@mutable pool[..], p7.next_len, "dir.sibling");
-    let p9: PoolWrite = append_literal(@mutable pool[..], p8.next_len, "../escape");
-    let p10: PoolWrite = append_literal(@mutable pool[..], p9.next_len, "/work/src");
-    let p11: PoolWrite = append_literal(@mutable pool[..], p10.next_len, "/work/out");
-    let p12: PoolWrite = append_literal(@mutable pool[..], p11.next_len, "/work");
-    let p13: PoolWrite = append_literal(@mutable pool[..], p12.next_len, "/work/other");
+    let separator_write_result: PoolWrite = append_literal(@mutable pool[..], 0u64, "dir/z.bin");
+    let separator_write_result_2: PoolWrite = append_literal(@mutable pool[..], separator_write_result.next_len, "dir-a");
+    let separator_write_result_3: PoolWrite = append_literal(@mutable pool[..], separator_write_result_2.next_len, "dir.b");
+    let separator_write_result_4: PoolWrite = append_literal(@mutable pool[..], separator_write_result_3.next_len, "dir0");
+    let separator_write_result_5: PoolWrite = append_literal(@mutable pool[..], separator_write_result_4.next_len, "dir/a.bin");
+    let separator_write_result_6: PoolWrite = append_literal(@mutable pool[..], separator_write_result_5.next_len, "dir");
+    let separator_write_result_7: PoolWrite = append_literal(@mutable pool[..], separator_write_result_6.next_len, "dir/child");
+    let separator_write_result_8: PoolWrite = append_literal(@mutable pool[..], separator_write_result_7.next_len, "dir-sibling");
+    let separator_write_result_9: PoolWrite = append_literal(@mutable pool[..], separator_write_result_8.next_len, "dir.sibling");
+    let separator_write_result_10: PoolWrite = append_literal(@mutable pool[..], separator_write_result_9.next_len, "../escape");
+    let separator_write_result_11: PoolWrite = append_literal(@mutable pool[..], separator_write_result_10.next_len, "/work/src");
+    let separator_write_result_12: PoolWrite = append_literal(@mutable pool[..], separator_write_result_11.next_len, "/work/out");
+    let separator_write_result_13: PoolWrite = append_literal(@mutable pool[..], separator_write_result_12.next_len, "/work");
+    let separator_write_result_14: PoolWrite = append_literal(@mutable pool[..], separator_write_result_13.next_len, "/work/other");
 
     // 1. Canonical sorting + non-colliding ASCII sibling prefixes.
     let empty_span: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
     mutable inputs: [|core|::TextSpan; 8];
-    inputs[0u64] = first_param.span;
-    inputs[1u64] = second_param.span;
-    inputs[2u64] = p2.span;
-    inputs[3u64] = p3.span;
-    inputs[4u64] = p4.span;
+    inputs[0u64] = separator_write_result.span;
+    inputs[1u64] = separator_write_result_2.span;
+    inputs[2u64] = separator_write_result_3.span;
+    inputs[3u64] = separator_write_result_4.span;
+    inputs[4u64] = separator_write_result_5.span;
     mutable roster: [|core|::TextSpan; 8];
     mutable scratch: [|core|::TextSpan; 8];
     let ok: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 5u64, @mutable roster[..], @mutable scratch[..]);
     require_true(ok.status == |core|::SCOPE_OK);
     require_true(ok.count == 5u64);
-    require_true(|core|::spans_equal(@pool[..], roster[0u64], second_param.span));
-    require_true(|core|::spans_equal(@pool[..], roster[1u64], p2.span));
-    require_true(|core|::spans_equal(@pool[..], roster[2u64], p4.span));
-    require_true(|core|::spans_equal(@pool[..], roster[3u64], first_param.span));
-    require_true(|core|::spans_equal(@pool[..], roster[4u64], p3.span));
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], separator_write_result_2.span));
+    require_true(|core|::spans_equal(@pool[..], roster[1u64], separator_write_result_3.span));
+    require_true(|core|::spans_equal(@pool[..], roster[2u64], separator_write_result_5.span));
+    require_true(|core|::spans_equal(@pool[..], roster[3u64], separator_write_result.span));
+    require_true(|core|::spans_equal(@pool[..], roster[4u64], separator_write_result_4.span));
 
     // Verify required outputs against sorted completed list (all present vs missing one vs unsorted).
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 5u64, @roster[..], 5u64) == |core|::SCOPE_OK);
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 5u64, @roster[..], 4u64) == |core|::SCOPE_ERR_MISSING_REQUIRED_OUTPUT);
     mutable unsorted_comp: [|core|::TextSpan; 2];
-    unsorted_comp[0u64] = p3.span;
-    unsorted_comp[1u64] = second_param.span;
+    unsorted_comp[0u64] = separator_write_result_4.span;
+    unsorted_comp[1u64] = separator_write_result_2.span;
     require_true(|core|::verify_required_outputs_sorted(@pool[..], @roster[..], 1u64, @unsorted_comp[..], 2u64) == |core|::SCOPE_ERR_MISSING_REQUIRED_OUTPUT);
 
     // 2. Reject duplicates without partially mutating out_roster.
-    roster[0u64] = p13.span;
-    inputs[0u64] = second_param.span;
-    inputs[1u64] = p2.span;
-    inputs[2u64] = second_param.span;
-    let dup: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 3u64, @mutable roster[..], @mutable scratch[..]);
-    require_true(dup.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
-    require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
+    roster[0u64] = separator_write_result_14.span;
+    inputs[0u64] = separator_write_result_2.span;
+    inputs[1u64] = separator_write_result_3.span;
+    inputs[2u64] = separator_write_result_2.span;
+    let required_outputs_outcome: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
+        @pool[..],
+        @inputs[..],
+        3u64,
+        @mutable roster[..],
+        @mutable scratch[..]
+    );
+    require_true(required_outputs_outcome.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], separator_write_result_14.span));
 
     // 3. Reject ancestor/descendant collision across ASCII siblings ('-'=45, '.'=46, '/'=47).
-    inputs[0u64] = p6.span;
-    inputs[1u64] = p7.span;
-    inputs[2u64] = p8.span;
-    inputs[3u64] = p5.span;
+    inputs[0u64] = separator_write_result_7.span;
+    inputs[1u64] = separator_write_result_8.span;
+    inputs[2u64] = separator_write_result_9.span;
+    inputs[3u64] = separator_write_result_6.span;
     let collide: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(@pool[..], @inputs[..], 4u64, @mutable roster[..], @mutable scratch[..]);
     require_true(collide.status == |core|::SCOPE_ERR_DUPLICATE_OR_COLLISION);
-    require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], separator_write_result_14.span));
 
     // 4. Reject non-canonical relative names without mutating out_roster.
-    inputs[0u64] = second_param.span;
-    inputs[1u64] = p9.span;
+    inputs[0u64] = separator_write_result_2.span;
+    inputs[1u64] = separator_write_result_10.span;
     let bad_name: |core|::RequiredOutputsOutcome = |core|::canonicalize_required_outputs(
         @pool[..],
         @inputs[..],
@@ -150,44 +156,74 @@ public machine test_required_outputs_and_scope_policy()
         @mutable scratch[..]
     );
     require_true(bad_name.status == |core|::SCOPE_ERR_NON_CANONICAL_NAME && bad_name.conflict_index == 1u64);
-    require_true(|core|::spans_equal(@pool[..], roster[0u64], p13.span));
+    require_true(|core|::spans_equal(@pool[..], roster[0u64], separator_write_result_14.span));
     require_true(!|core|::relative_name_is_canonical(@pool[..], empty_span, false));
     require_true(|core|::relative_name_is_canonical(@pool[..], empty_span, true));
 
     // 5. Write-root fence, drift detection, and OOB span refusal.
     let oob_key: |core|::TextSpan = |core|::TextSpan { offset: pool.length + 1u64, len: 1u64 };
-    require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p11.span, p11.span, p11.span) == |core|::SCOPE_OK);
-    require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p12.span, p12.span, p12.span) == |core|::SCOPE_ERR_WRITE_COVERS_SOURCE);
-    require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p11.span, p13.span, p11.span) == |core|::SCOPE_ERR_WRITE_KEY_DRIFTED);
-    require_true(|core|::admit_write_root_keys(@pool[..], p10.span, p11.span, p11.span, p12.span) == |core|::SCOPE_ERR_WRITE_COVERS_SOURCE);
-    require_true(|core|::admit_write_root_keys(@pool[..], oob_key, p11.span, p11.span, p11.span) == |core|::SCOPE_ERR_NON_CANONICAL_NAME);
+    require_true(|core|::admit_write_root_keys(
+        @pool[..],
+        separator_write_result_11.span,
+        separator_write_result_12.span,
+        separator_write_result_12.span,
+        separator_write_result_12.span
+    ) == |core|::SCOPE_OK);
+    require_true(|core|::admit_write_root_keys(
+        @pool[..],
+        separator_write_result_11.span,
+        separator_write_result_13.span,
+        separator_write_result_13.span,
+        separator_write_result_13.span
+    ) == |core|::SCOPE_ERR_WRITE_COVERS_SOURCE);
+    require_true(|core|::admit_write_root_keys(
+        @pool[..],
+        separator_write_result_11.span,
+        separator_write_result_12.span,
+        separator_write_result_14.span,
+        separator_write_result_12.span
+    ) == |core|::SCOPE_ERR_WRITE_KEY_DRIFTED);
+    require_true(|core|::admit_write_root_keys(
+        @pool[..],
+        separator_write_result_11.span,
+        separator_write_result_12.span,
+        separator_write_result_12.span,
+        separator_write_result_13.span
+    ) == |core|::SCOPE_ERR_WRITE_COVERS_SOURCE);
+    require_true(|core|::admit_write_root_keys(
+        @pool[..],
+        oob_key,
+        separator_write_result_12.span,
+        separator_write_result_12.span,
+        separator_write_result_12.span
+    ) == |core|::SCOPE_ERR_NON_CANONICAL_NAME);
 
     // 6. Scope custody state, access summaries, private snapshot check, program admission, preparation policy.
-    let s0: |core|::ScopeCustodyState = |core|::scope_for_admitted_root(true, true, false, 0u64);
-    require_true(|core|::scope_ensure_canonical_source_metadata(s0) == |core|::SCOPE_ERR_MISSING_CANONICAL_METADATA);
-    let s1: |core|::ScopeCustodyState = |core|::scope_with_package_activation(
+    let scope_custody_state: |core|::ScopeCustodyState = |core|::scope_for_admitted_root(true, true, false, 0u64);
+    require_true(|core|::scope_ensure_canonical_source_metadata(scope_custody_state) == |core|::SCOPE_ERR_MISSING_CANONICAL_METADATA);
+    let scope_custody_state_2: |core|::ScopeCustodyState = |core|::scope_with_package_activation(
         |core|::scope_with_execution_profile(|core|::scope_for_admitted_root(true, true, true, 77u64), true, 3u16),
         99u64,
         1u8
     );
-    require_true(|core|::scope_ensure_canonical_source_metadata(s1) == |core|::SCOPE_OK);
-    require_true(|core|::scope_validate_captured_source_metadata(s1, 77u64) == |core|::SCOPE_OK);
-    require_true(|core|::scope_validate_captured_source_metadata(s1, 88u64) == |core|::SCOPE_ERR_METADATA_MISMATCH);
-    require_true(|core|::scope_validate_scoped_package_input(s1, 77u64, true) == |core|::SCOPE_OK);
-    require_true(|core|::scope_validate_scoped_package_input(s1, 77u64, false) == |core|::SCOPE_ERR_SCOPED_SUBSET_MISMATCH);
-    let s2: |core|::ScopeCustodyState = |core|::scope_bind_captured_source(s1, 77u64);
-    let access: |core|::ScopeAccessSummary = |core|::scope_filesystem_access(s2);
+    require_true(|core|::scope_ensure_canonical_source_metadata(scope_custody_state_2) == |core|::SCOPE_OK);
+    require_true(|core|::scope_validate_captured_source_metadata(scope_custody_state_2, 77u64) == |core|::SCOPE_OK);
+    require_true(|core|::scope_validate_captured_source_metadata(scope_custody_state_2, 88u64) == |core|::SCOPE_ERR_METADATA_MISMATCH);
+    require_true(|core|::scope_validate_scoped_package_input(scope_custody_state_2, 77u64, true) == |core|::SCOPE_OK);
+    require_true(|core|::scope_validate_scoped_package_input(scope_custody_state_2, 77u64, false) == |core|::SCOPE_ERR_SCOPED_SUBSET_MISMATCH);
+    let scope_custody_state_3: |core|::ScopeCustodyState = |core|::scope_bind_captured_source(scope_custody_state_2, 77u64);
+    let access: |core|::ScopeAccessSummary = |core|::scope_filesystem_access(scope_custody_state_3);
     require_true(access.access_kind == |core|::ACCESS_CAPTURED_SCOPED);
     require_true(access.read_root_count == 0u64);
-    require_true(|core|::scope_is_private_snapshot_execution(s2, access));
-    require_true(|core|::scope_admit_program_files(s2, 2u64, 1u64, true) == |core|::SCOPE_OK);
-    require_true(|core|::scope_admit_program_files(s2, 2u64, 0u64, false) == |core|::SCOPE_ERR_PROGRAM_READ_OUTSIDE_SOURCE);
+    require_true(|core|::scope_is_private_snapshot_execution(scope_custody_state_3, access));
+    require_true(|core|::scope_admit_program_files(scope_custody_state_3, 2u64, 1u64, true) == |core|::SCOPE_OK);
+    require_true(|core|::scope_admit_program_files(scope_custody_state_3, 2u64, 0u64, false) == |core|::SCOPE_ERR_PROGRAM_READ_OUTSIDE_SOURCE);
     let unsponsored: |core|::ScopeCustodyState = |core|::scope_for_root(false, false);
     require_true(|core|::scope_admit_program_files(unsponsored, 0u64, 0u64, false) == |core|::SCOPE_OK);
     require_true(|core|::scope_admit_program_files(unsponsored, 0u64, 1u64, true) == |core|::SCOPE_ERR_PROGRAM_NEEDS_PRIVATE_STAGING);
     require_true(|core|::scope_staged_output_tree_mode(unsponsored, false) == |core|::STAGED_TREE_EMPTY_UNREACHABLE);
     require_true(|core|::scope_staged_output_tree_mode(unsponsored, true) == |core|::STAGED_TREE_NONE_UNSPONSORED);
-    require_true(|core|::scope_staged_output_tree_mode(s2, true) == |core|::STAGED_TREE_CAPTURE_SPONSORED);
+    require_true(|core|::scope_staged_output_tree_mode(scope_custody_state_3, true) == |core|::STAGED_TREE_CAPTURE_SPONSORED);
 
     // Preparation policy checks (including unknown snapshot_capture_kind > 2).
     let d_combined: |core|::PrepareScopeDecision = |core|::prepare_filesystem_scope_policy(
@@ -210,7 +246,7 @@ public machine test_required_outputs_and_scope_policy()
         |core|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY
     );
     require_true(d_retained.status == |core|::SCOPE_ERR_RETAINED_NEEDS_SNAPSHOT);
-    let d_no_pkg: |core|::PrepareScopeDecision = |core|::prepare_filesystem_scope_policy(
+    let missing_package_decision: |core|::PrepareScopeDecision = |core|::prepare_filesystem_scope_policy(
         false,
         false,
         false,
@@ -219,7 +255,7 @@ public machine test_required_outputs_and_scope_policy()
         true,
         |core|::SNAPSHOT_CAPTURE_PACKAGE_INVENTORY
     );
-    require_true(d_no_pkg.status == |core|::SCOPE_ERR_INVENTORY_NEEDS_PACKAGE);
+    require_true(missing_package_decision.status == |core|::SCOPE_ERR_INVENTORY_NEEDS_PACKAGE);
     let d_scoped: |core|::PrepareScopeDecision = |core|::prepare_filesystem_scope_policy(true, false, true, true, false, true, |core|::SNAPSHOT_CAPTURE_SCOPED);
     require_true(d_scoped.status == |core|::SCOPE_OK);
     require_true(d_scoped.uses_admitted_root);
@@ -247,89 +283,160 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     let p_a_one_dir: PoolWrite = append_literal(@mutable pool[..], p_c_sub.next_len, "a/one.txt/dir");
 
     let empty_span: |core|::TextSpan = |core|::TextSpan { offset: 0u64, len: 0u64 };
-    mutable files: [|ds|::MemoryFileEntry; 8];
+    mutable files: [|delegated_and_successor|::MemoryFileEntry; 8];
     mutable dirs: [|core|::TextSpan; 8];
 
     // Mirrors `memory_filesystem_tree_handles_ascending_out_of_order_overwrites_and_dir_rules`.
-    let second_value: |ds|::MemoryTreeCounts = |ds|::memory_write_file(@pool[..], @mutable files[..], 0u64, @mutable dirs[..], 0u64, p_a_one.span, p_first.span);
-    require_true(second_value.status == |ds|::FS_OK);
-    let r2: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    let memory_write_file_result: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable files[..],
-        second_value.file_count,
+        0u64,
         @mutable dirs[..],
-        second_value.dir_count,
+        0u64,
+        p_a_one.span,
+        p_first.span
+    );
+    require_true(memory_write_file_result.status == |delegated_and_successor|::FS_OK);
+    let memory_tree_counts: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
+        @pool[..],
+        @mutable files[..],
+        memory_write_file_result.file_count,
+        @mutable dirs[..],
+        memory_write_file_result.dir_count,
         p_b_two.span,
         p_second.span
     );
-    require_true(r2.status == |ds|::FS_OK);
-    let r3: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    require_true(memory_tree_counts.status == |delegated_and_successor|::FS_OK);
+    let memory_tree_counts_2: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable files[..],
-        r2.file_count,
+        memory_tree_counts.file_count,
         @mutable dirs[..],
-        r2.dir_count,
+        memory_tree_counts.dir_count,
         p_b_two.span,
         p_updated.span
     );
-    require_true(r3.status == |ds|::FS_OK);
-    require_true(r3.file_count == 2u64);
-    let r4: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    require_true(memory_tree_counts_2.status == |delegated_and_successor|::FS_OK);
+    require_true(memory_tree_counts_2.file_count == 2u64);
+    let memory_tree_counts_3: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable files[..],
-        r3.file_count,
+        memory_tree_counts_2.file_count,
         @mutable dirs[..],
-        r3.dir_count,
+        memory_tree_counts_2.dir_count,
         p_a_alpha.span,
         p_earlier.span
     );
-    require_true(r4.status == |ds|::FS_OK);
-    require_true(r4.file_count == 3u64);
+    require_true(memory_tree_counts_3.status == |delegated_and_successor|::FS_OK);
+    require_true(memory_tree_counts_3.file_count == 3u64);
 
-    let rd_alpha: |ds|::MemoryReadResult = |ds|::memory_read_file(@pool[..], @files[..], r4.file_count, @dirs[..], r4.dir_count, p_a_alpha.span);
-    require_true(rd_alpha.status == |ds|::FS_OK && |core|::spans_equal(@pool[..], rd_alpha.content, p_earlier.span));
-    let rd_one: |ds|::MemoryReadResult = |ds|::memory_read_file(@pool[..], @files[..], r4.file_count, @dirs[..], r4.dir_count, p_a_one.span);
-    require_true(rd_one.status == |ds|::FS_OK && |core|::spans_equal(@pool[..], rd_one.content, p_first.span));
-    let rd_two: |ds|::MemoryReadResult = |ds|::memory_read_file(@pool[..], @files[..], r4.file_count, @dirs[..], r4.dir_count, p_b_two.span);
-    require_true(rd_two.status == |ds|::FS_OK && |core|::spans_equal(@pool[..], rd_two.content, p_updated.span));
-    let rd_dir: |ds|::MemoryReadResult = |ds|::memory_read_file(@pool[..], @files[..], r4.file_count, @dirs[..], r4.dir_count, p_a.span);
-    require_true(rd_dir.status == |ds|::FS_ERR_IS_A_DIRECTORY);
-    let wr_dir: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    let rd_alpha: |delegated_and_successor|::MemoryReadResult = |delegated_and_successor|::memory_read_file(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_3.file_count,
+        @dirs[..],
+        memory_tree_counts_3.dir_count,
+        p_a_alpha.span
+    );
+    require_true(rd_alpha.status == |delegated_and_successor|::FS_OK && |core|::spans_equal(@pool[..], rd_alpha.content, p_earlier.span));
+    let rd_one: |delegated_and_successor|::MemoryReadResult = |delegated_and_successor|::memory_read_file(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_3.file_count,
+        @dirs[..],
+        memory_tree_counts_3.dir_count,
+        p_a_one.span
+    );
+    require_true(rd_one.status == |delegated_and_successor|::FS_OK && |core|::spans_equal(@pool[..], rd_one.content, p_first.span));
+    let rd_two: |delegated_and_successor|::MemoryReadResult = |delegated_and_successor|::memory_read_file(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_3.file_count,
+        @dirs[..],
+        memory_tree_counts_3.dir_count,
+        p_b_two.span
+    );
+    require_true(rd_two.status == |delegated_and_successor|::FS_OK && |core|::spans_equal(@pool[..], rd_two.content, p_updated.span));
+    let rd_dir: |delegated_and_successor|::MemoryReadResult = |delegated_and_successor|::memory_read_file(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_3.file_count,
+        @dirs[..],
+        memory_tree_counts_3.dir_count,
+        p_a.span
+    );
+    require_true(rd_dir.status == |delegated_and_successor|::FS_ERR_IS_A_DIRECTORY);
+    let wr_dir: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable files[..],
-        r4.file_count,
+        memory_tree_counts_3.file_count,
         @mutable dirs[..],
-        r4.dir_count,
+        memory_tree_counts_3.dir_count,
         p_a.span,
         p_first.span
     );
-    require_true(wr_dir.status == |ds|::FS_ERR_IS_A_DIRECTORY);
-    let wr_child: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    require_true(wr_dir.status == |delegated_and_successor|::FS_ERR_IS_A_DIRECTORY);
+    let wr_child: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable files[..],
-        r4.file_count,
+        memory_tree_counts_3.file_count,
         @mutable dirs[..],
-        r4.dir_count,
+        memory_tree_counts_3.dir_count,
         p_a_one_child.span,
         p_first.span
     );
-    require_true(wr_child.status == |ds|::FS_ERR_INVALID_INPUT);
+    require_true(wr_child.status == |delegated_and_successor|::FS_ERR_INVALID_INPUT);
 
-    let d1: |ds|::MemoryTreeCounts = |ds|::memory_create_dir(@pool[..], @files[..], r4.file_count, @mutable dirs[..], r4.dir_count, p_c_sub.span);
-    require_true(d1.status == |ds|::FS_OK);
-    let d2: |ds|::MemoryTreeCounts = |ds|::memory_create_dir(@pool[..], @files[..], d1.file_count, @mutable dirs[..], d1.dir_count, p_c_sub.span);
-    require_true(d2.status == |ds|::FS_OK && d2.dir_count == d1.dir_count);
-    let d_exists: |ds|::MemoryTreeCounts = |ds|::memory_create_dir(@pool[..], @files[..], d2.file_count, @mutable dirs[..], d2.dir_count, p_a_one.span);
-    require_true(d_exists.status == |ds|::FS_ERR_ALREADY_EXISTS);
-    let d_under_file: |ds|::MemoryTreeCounts = |ds|::memory_create_dir(@pool[..], @files[..], d2.file_count, @mutable dirs[..], d2.dir_count, p_a_one_dir.span);
-    require_true(d_under_file.status == |ds|::FS_ERR_INVALID_INPUT);
-    let rd_c_sub: |ds|::MemoryReadResult = |ds|::memory_read_file(@pool[..], @files[..], d2.file_count, @dirs[..], d2.dir_count, p_c_sub.span);
-    require_true(rd_c_sub.status == |ds|::FS_ERR_IS_A_DIRECTORY);
+    let memory_tree_counts_4: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_create_dir(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_3.file_count,
+        @mutable dirs[..],
+        memory_tree_counts_3.dir_count,
+        p_c_sub.span
+    );
+    require_true(memory_tree_counts_4.status == |delegated_and_successor|::FS_OK);
+    let memory_tree_counts_5: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_create_dir(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_4.file_count,
+        @mutable dirs[..],
+        memory_tree_counts_4.dir_count,
+        p_c_sub.span
+    );
+    require_true(memory_tree_counts_5.status == |delegated_and_successor|::FS_OK && memory_tree_counts_5.dir_count == memory_tree_counts_4.dir_count);
+    let d_exists: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_create_dir(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_5.file_count,
+        @mutable dirs[..],
+        memory_tree_counts_5.dir_count,
+        p_a_one.span
+    );
+    require_true(d_exists.status == |delegated_and_successor|::FS_ERR_ALREADY_EXISTS);
+    let d_under_file: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_create_dir(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_5.file_count,
+        @mutable dirs[..],
+        memory_tree_counts_5.dir_count,
+        p_a_one_dir.span
+    );
+    require_true(d_under_file.status == |delegated_and_successor|::FS_ERR_INVALID_INPUT);
+    let rd_c_sub: |delegated_and_successor|::MemoryReadResult = |delegated_and_successor|::memory_read_file(
+        @pool[..],
+        @files[..],
+        memory_tree_counts_5.file_count,
+        @dirs[..],
+        memory_tree_counts_5.dir_count,
+        p_c_sub.span
+    );
+    require_true(rd_c_sub.status == |delegated_and_successor|::FS_ERR_IS_A_DIRECTORY);
 
     // Full files buffer fails closed WITHOUT partially creating new parent dirs in `dirs`.
-    mutable small_files: [|ds|::MemoryFileEntry; 1];
+    mutable small_files: [|delegated_and_successor|::MemoryFileEntry; 1];
     mutable small_dirs: [|core|::TextSpan; 4];
-    let sf1: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    let memory_tree_counts_6: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable small_files[..],
         0u64,
@@ -338,58 +445,63 @@ public machine test_delegated_memory_tree_and_successor_freeze()
         p_a_one.span,
         p_first.span
     );
-    require_true(sf1.status == |ds|::FS_OK && sf1.file_count == 1u64 && sf1.dir_count == 1u64);
-    let sf_full: |ds|::MemoryTreeCounts = |ds|::memory_write_file(
+    require_true(memory_tree_counts_6.status == |delegated_and_successor|::FS_OK && memory_tree_counts_6.file_count == 1u64 && memory_tree_counts_6.dir_count == 1u64);
+    let sf_full: |delegated_and_successor|::MemoryTreeCounts = |delegated_and_successor|::memory_write_file(
         @pool[..],
         @mutable small_files[..],
-        sf1.file_count,
+        memory_tree_counts_6.file_count,
         @mutable small_dirs[..],
-        sf1.dir_count,
+        memory_tree_counts_6.dir_count,
         p_b_two.span,
         p_second.span
     );
-    require_true(sf_full.status == |ds|::FS_ERR_CAPACITY && sf_full.file_count == 1u64 && sf_full.dir_count == 1u64);
+    require_true(sf_full.status == |delegated_and_successor|::FS_ERR_CAPACITY && sf_full.file_count == 1u64 && sf_full.dir_count == 1u64);
 
     // Delegated header & BuildDirectory helpers.
-    let mem_ro: |ds|::DelegatedFilesystemHeader = |ds|::DelegatedFilesystemHeader {
+    let mem_ro: |delegated_and_successor|::DelegatedFilesystemHeader = |delegated_and_successor|::DelegatedFilesystemHeader {
         id: 1u64,
-        backing_kind: |ds|::DELEGATED_MEMORY,
+        backing_kind: |delegated_and_successor|::DELEGATED_MEMORY,
         memory_writable: false,
         directory_handle: 0u64,
-        directory_access: |ds|::DIR_ACCESS_READ_ONLY,
-        directory_provider: |ds|::PROVIDER_VIRTUAL
+        directory_access: |delegated_and_successor|::DIR_ACCESS_READ_ONLY,
+        directory_provider: |delegated_and_successor|::PROVIDER_VIRTUAL
     };
-    let dir_a: |ds|::DelegatedFilesystemHeader = |ds|::DelegatedFilesystemHeader {
+    let dir_a: |delegated_and_successor|::DelegatedFilesystemHeader = |delegated_and_successor|::DelegatedFilesystemHeader {
         id: 2u64,
-        backing_kind: |ds|::DELEGATED_DIRECTORY,
+        backing_kind: |delegated_and_successor|::DELEGATED_DIRECTORY,
         memory_writable: false,
         directory_handle: 42u64,
-        directory_access: |ds|::DIR_ACCESS_READ_WRITE,
-        directory_provider: |ds|::PROVIDER_REAL_SCOPED
+        directory_access: |delegated_and_successor|::DIR_ACCESS_READ_WRITE,
+        directory_provider: |delegated_and_successor|::PROVIDER_REAL_SCOPED
     };
-    let dir_b: |ds|::DelegatedFilesystemHeader = |ds|::DelegatedFilesystemHeader {
+    let dir_b: |delegated_and_successor|::DelegatedFilesystemHeader = |delegated_and_successor|::DelegatedFilesystemHeader {
         id: 3u64,
-        backing_kind: |ds|::DELEGATED_DIRECTORY,
+        backing_kind: |delegated_and_successor|::DELEGATED_DIRECTORY,
         memory_writable: false,
         directory_handle: 42u64,
-        directory_access: |ds|::DIR_ACCESS_READ_WRITE,
-        directory_provider: |ds|::PROVIDER_REAL_SCOPED
+        directory_access: |delegated_and_successor|::DIR_ACCESS_READ_WRITE,
+        directory_provider: |delegated_and_successor|::PROVIDER_REAL_SCOPED
     };
-    require_true(!|ds|::delegated_is_writable(mem_ro));
-    require_true(|ds|::delegated_provider(mem_ro) == |ds|::PROVIDER_VIRTUAL);
-    require_true(|ds|::delegated_is_writable(dir_a));
-    require_true(|ds|::delegated_equals(dir_a, dir_b));
-    require_true(!|ds|::delegated_equals(mem_ro, dir_a));
-    require_true(|ds|::delegated_check_write_permission(@pool[..], mem_ro, p_a_one.span) == |ds|::FS_ERR_PERMISSION_DENIED);
-    require_true(|ds|::delegated_check_write_permission(@pool[..], dir_a, p_a_one.span) == |ds|::FS_OK);
-    require_true(|ds|::build_directory_provider(|ds|::BUILD_DIR_CAPTURED) == |ds|::PROVIDER_CAPTURED);
-    require_true(|ds|::build_directory_provider(|ds|::BUILD_DIR_STAGING) == |ds|::PROVIDER_REAL_SCOPED);
-    require_true(|ds|::map_snapshot_error(|ds|::SNAPSHOT_ERR_SYMLINK_TRAVERSAL) == |ds|::FS_ERR_PERMISSION_DENIED);
-    require_true(|ds|::map_snapshot_error(|ds|::SNAPSHOT_ERR_NOT_FILE) == |ds|::FS_ERR_IS_A_DIRECTORY);
+    require_true(!|delegated_and_successor|::delegated_is_writable(mem_ro));
+    require_true(|delegated_and_successor|::delegated_provider(mem_ro) == |delegated_and_successor|::PROVIDER_VIRTUAL);
+    require_true(|delegated_and_successor|::delegated_is_writable(dir_a));
+    require_true(|delegated_and_successor|::delegated_equals(dir_a, dir_b));
+    require_true(!|delegated_and_successor|::delegated_equals(mem_ro, dir_a));
+    require_true(|delegated_and_successor|::delegated_check_write_permission(@pool[..], mem_ro, p_a_one.span) == |delegated_and_successor|::FS_ERR_PERMISSION_DENIED);
+    require_true(|delegated_and_successor|::delegated_check_write_permission(@pool[..], dir_a, p_a_one.span) == |delegated_and_successor|::FS_OK);
+    require_true(|delegated_and_successor|::build_directory_provider(|delegated_and_successor|::BUILD_DIR_CAPTURED) == |delegated_and_successor|::PROVIDER_CAPTURED);
+    require_true(|delegated_and_successor|::build_directory_provider(|delegated_and_successor|::BUILD_DIR_STAGING) == |delegated_and_successor|::PROVIDER_REAL_SCOPED);
+    require_true(|delegated_and_successor|::map_snapshot_error(|delegated_and_successor|::SNAPSHOT_ERR_SYMLINK_TRAVERSAL) == |delegated_and_successor|::FS_ERR_PERMISSION_DENIED);
+    require_true(|delegated_and_successor|::map_snapshot_error(|delegated_and_successor|::SNAPSHOT_ERR_NOT_FILE) == |delegated_and_successor|::FS_ERR_IS_A_DIRECTORY);
 
     // Prefix join test.
-    let joined: |ds|::JoinPrefixOutcome = |ds|::join_directory_prefix(@mutable pool[..], p_a_one_dir.next_len, p_a.span, p_c_sub.span);
-    require_true(joined.status == |ds|::FS_OK);
+    let joined: |delegated_and_successor|::JoinPrefixOutcome = |delegated_and_successor|::join_directory_prefix(
+        @mutable pool[..],
+        p_a_one_dir.next_len,
+        p_a.span,
+        p_c_sub.span
+    );
+    require_true(joined.status == |delegated_and_successor|::FS_OK);
     let p_expected_join: PoolWrite = append_literal(@mutable pool[..], joined.next_pool_len, "a/c/sub");
     require_true(|core|::spans_equal(@pool[..], joined.span, p_expected_join.span));
 
@@ -403,78 +515,78 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     let p_r: PoolWrite = append_literal(@mutable pool[..], p_missing.next_len, "R");
     let p_s: PoolWrite = append_literal(@mutable pool[..], p_r.next_len, "S");
 
-    mutable tree_entries: [|ds|::SuccessorSourceEntry; 4];
-    tree_entries[0u64] = |ds|::SuccessorSourceEntry {
+    mutable tree_entries: [|delegated_and_successor|::SuccessorSourceEntry; 4];
+    tree_entries[0u64] = |delegated_and_successor|::SuccessorSourceEntry {
         name: p_board.span,
-        entry_kind: |ds|::ENTRY_KIND_DIRECTORY,
+        entry_kind: |delegated_and_successor|::ENTRY_KIND_DIRECTORY,
         payload: empty_span,
         executable: false
     };
-    tree_entries[1u64] = |ds|::SuccessorSourceEntry {
+    tree_entries[1u64] = |delegated_and_successor|::SuccessorSourceEntry {
         name: p_board_settings.span,
-        entry_kind: |ds|::ENTRY_KIND_FILE,
+        entry_kind: |delegated_and_successor|::ENTRY_KIND_FILE,
         payload: p_r.span,
         executable: false
     };
-    tree_entries[2u64] = |ds|::SuccessorSourceEntry {
+    tree_entries[2u64] = |delegated_and_successor|::SuccessorSourceEntry {
         name: p_secret.span,
-        entry_kind: |ds|::ENTRY_KIND_FILE,
+        entry_kind: |delegated_and_successor|::ENTRY_KIND_FILE,
         payload: p_s.span,
         executable: false
     };
-    tree_entries[3u64] = |ds|::SuccessorSourceEntry {
+    tree_entries[3u64] = |delegated_and_successor|::SuccessorSourceEntry {
         name: p_alias.span,
-        entry_kind: |ds|::ENTRY_KIND_SYMLINK,
+        entry_kind: |delegated_and_successor|::ENTRY_KIND_SYMLINK,
         payload: p_board.span,
         executable: false
     };
 
-    mutable out_entries: [|ds|::SuccessorSourceEntry; 4];
-    let sel_board: |ds|::SuccessorFreezeOutcome = |ds|::successor_select_captured_entries(
+    mutable out_entries: [|delegated_and_successor|::SuccessorSourceEntry; 4];
+    let sel_board: |delegated_and_successor|::SuccessorFreezeOutcome = |delegated_and_successor|::successor_select_captured_entries(
         @pool[..],
         @tree_entries[..],
         4u64,
         p_board.span,
         @mutable out_entries[..]
     );
-    require_true(sel_board.status == |ds|::FS_OK);
+    require_true(sel_board.status == |delegated_and_successor|::FS_OK);
     require_true(sel_board.selected_count == 1u64);
     require_true(|core|::spans_equal(@pool[..], out_entries[0u64].name, p_settings.span));
     require_true(|core|::spans_equal(@pool[..], out_entries[0u64].payload, p_r.span));
 
     // Reject file, symlink, and missing targets; accept empty root.
-    let sel_file: |ds|::SuccessorFreezeOutcome = |ds|::successor_select_captured_entries(
+    let sel_file: |delegated_and_successor|::SuccessorFreezeOutcome = |delegated_and_successor|::successor_select_captured_entries(
         @pool[..],
         @tree_entries[..],
         4u64,
         p_board_settings.span,
         @mutable out_entries[..]
     );
-    require_true(sel_file.status == |ds|::FS_ERR_NOT_A_DIRECTORY);
-    let sel_symlink: |ds|::SuccessorFreezeOutcome = |ds|::successor_select_captured_entries(
+    require_true(sel_file.status == |delegated_and_successor|::FS_ERR_NOT_A_DIRECTORY);
+    let sel_symlink: |delegated_and_successor|::SuccessorFreezeOutcome = |delegated_and_successor|::successor_select_captured_entries(
         @pool[..],
         @tree_entries[..],
         4u64,
         p_alias.span,
         @mutable out_entries[..]
     );
-    require_true(sel_symlink.status == |ds|::FS_ERR_NOT_A_DIRECTORY);
-    let sel_missing: |ds|::SuccessorFreezeOutcome = |ds|::successor_select_captured_entries(
+    require_true(sel_symlink.status == |delegated_and_successor|::FS_ERR_NOT_A_DIRECTORY);
+    let sel_missing: |delegated_and_successor|::SuccessorFreezeOutcome = |delegated_and_successor|::successor_select_captured_entries(
         @pool[..],
         @tree_entries[..],
         4u64,
         p_missing.span,
         @mutable out_entries[..]
     );
-    require_true(sel_missing.status == |ds|::FS_ERR_NOT_A_DIRECTORY);
-    let sel_root: |ds|::SuccessorFreezeOutcome = |ds|::successor_select_captured_entries(
+    require_true(sel_missing.status == |delegated_and_successor|::FS_ERR_NOT_A_DIRECTORY);
+    let sel_root: |delegated_and_successor|::SuccessorFreezeOutcome = |delegated_and_successor|::successor_select_captured_entries(
         @pool[..],
         @tree_entries[..],
         4u64,
         empty_span,
         @mutable out_entries[..]
     );
-    require_true(sel_root.status == |ds|::FS_OK && sel_root.selected_count == 4u64);
+    require_true(sel_root.status == |delegated_and_successor|::FS_OK && sel_root.selected_count == 4u64);
 
     // Out-of-bounds span comparisons and unsorted slices must fail closed.
     let oob_span: |core|::TextSpan = |core|::TextSpan { offset: pool.length + 1u64, len: 1u64 };
@@ -482,9 +594,9 @@ public machine test_delegated_memory_tree_and_successor_freeze()
     require_true(|core|::compare_spans(@pool[..], oob_span, p_board.span) == 3u8);
     let dirs_sorted: [|core|::TextSpan; 1] = [p_board.span];
     require_true(|core|::binary_search_span(@pool[..], @dirs_sorted[..], 0u64, 1u64, oob_span) == 1u64);
-    require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_sorted[..], 1u64, oob_span));
+    require_true(!|delegated_and_successor|::memory_contains_dir(@pool[..], @dirs_sorted[..], 1u64, oob_span));
     let dirs_unsorted: [|core|::TextSpan; 2] = [p_secret.span, p_board.span];
-    require_true(!|ds|::memory_contains_dir(@pool[..], @dirs_unsorted[..], 2u64, p_board.span));
+    require_true(!|delegated_and_successor|::memory_contains_dir(@pool[..], @dirs_unsorted[..], 2u64, p_board.span));
 }
 
 public machine test_wired_filesystem_scope_entrypoints()
@@ -505,43 +617,43 @@ public machine test_wired_filesystem_scope_entrypoints()
 
 machine append_indexed_path(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     path_number: u64,
     with_child_segment: bool8
 ) -> PoolWrite
     requires pool.length <= 4096u64
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     requires path_number < 100u64
     ensures result.next_len <= pool.length
     crashes? Trap
 {
-    let outcome: PoolWrite = match pool_len + 11u64 <= pool.length {
+    let outcome: PoolWrite = match pool_length + 11u64 <= pool.length {
         false -> {
             crash Trap;
         },
         true -> {
             let tens_digit: u8 = (48u64 + (path_number / 10u64)) as u8;
             let ones_digit: u8 = (48u64 + (path_number % 10u64)) as u8;
-            pool[pool_len] = 100u8;
-            pool[pool_len + 1u64] = 105u8;
-            pool[pool_len + 2u64] = 114u8;
-            pool[pool_len + 3u64] = tens_digit;
-            pool[pool_len + 4u64] = ones_digit;
+            pool[pool_length] = 100u8;
+            pool[pool_length + 1u64] = 105u8;
+            pool[pool_length + 2u64] = 114u8;
+            pool[pool_length + 3u64] = tens_digit;
+            pool[pool_length + 4u64] = ones_digit;
             match with_child_segment {
                 false -> PoolWrite {
-                        span: |core|::TextSpan { offset: pool_len, len: 5u64 },
-                        next_len: pool_len + 5u64
+                        span: |core|::TextSpan { offset: pool_length, len: 5u64 },
+                        next_len: pool_length + 5u64
                     },
                 true -> {
-                    pool[pool_len + 5u64] = 47u8;
-                    pool[pool_len + 6u64] = 111u8;
-                    pool[pool_len + 7u64] = 117u8;
-                    pool[pool_len + 8u64] = 116u8;
-                    pool[pool_len + 9u64] = 46u8;
-                    pool[pool_len + 10u64] = 98u8;
+                    pool[pool_length + 5u64] = 47u8;
+                    pool[pool_length + 6u64] = 111u8;
+                    pool[pool_length + 7u64] = 117u8;
+                    pool[pool_length + 8u64] = 116u8;
+                    pool[pool_length + 9u64] = 46u8;
+                    pool[pool_length + 10u64] = 98u8;
                     PoolWrite {
-                        span: |core|::TextSpan { offset: pool_len, len: 11u64 },
-                        next_len: pool_len + 11u64
+                        span: |core|::TextSpan { offset: pool_length, len: 11u64 },
+                        next_len: pool_length + 11u64
                     }
                 }
             }
@@ -552,14 +664,14 @@ machine append_indexed_path(
 
 machine fill_reverse_indexed_paths(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     inputs: @mutable [|core|::TextSpan],
     expected_sorted: @mutable [|core|::TextSpan],
     count: u64,
     index: u64
 ) -> u64
     requires pool.length <= 4096u64
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     requires count <= 100u64
     requires count <= inputs.length
     requires count <= expected_sorted.length
@@ -569,10 +681,10 @@ machine fill_reverse_indexed_paths(
     crashes? Trap
 {
     let outcome: u64 = match index == count {
-        true -> pool_len,
+        true -> pool_length,
         false -> {
             let reverse_number: u64 = (count - 1u64) - index;
-            let written: PoolWrite = append_indexed_path(pool, pool_len, reverse_number, true);
+            let written: PoolWrite = append_indexed_path(pool, pool_length, reverse_number, true);
             inputs[index] = written.span;
             expected_sorted[reverse_number] = written.span;
             fill_reverse_indexed_paths(pool, written.next_len, inputs, expected_sorted, count, index + 1u64)

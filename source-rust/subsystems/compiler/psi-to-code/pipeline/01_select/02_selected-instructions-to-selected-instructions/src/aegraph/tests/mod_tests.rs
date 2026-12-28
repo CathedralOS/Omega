@@ -48,7 +48,7 @@ pub(super) fn build_single_block_fn(
     target: NativeTarget,
     n_params: u32,
     extra_vregs: u32,
-    insts: Vec<SelectedInstruction>,
+    instructions: Vec<SelectedInstruction>,
     ret_vreg: VirtualRegisterId,
 ) -> (
     SelectedFunction,
@@ -60,11 +60,11 @@ pub(super) fn build_single_block_fn(
     let keys = env.selected_keys();
     let gpr64_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
     let ret_row = env.constraint(keys.return_i64).unwrap();
-    let ret_id = SelectedInstructionId(insts.len() as u32);
+    let ret_id = SelectedInstructionId(instructions.len() as u32);
 
-    let mut vregs = Vec::new();
+    let mut virtual_registers = Vec::new();
     for i in 0..n_params {
-        vregs.push(VirtualRegister {
+        virtual_registers.push(VirtualRegister {
             id: VirtualRegisterId(i),
             scalar_type: i64_type(),
             class: gpr64_class,
@@ -78,7 +78,7 @@ pub(super) fn build_single_block_fn(
     }
     for i in 0..extra_vregs {
         let vid = n_params + i;
-        vregs.push(VirtualRegister {
+        virtual_registers.push(VirtualRegister {
             id: VirtualRegisterId(vid),
             scalar_type: u64_type(),
             class: gpr64_class,
@@ -91,7 +91,7 @@ pub(super) fn build_single_block_fn(
         });
     }
 
-    let ret_inst = SelectedInstruction {
+    let return_instruction = SelectedInstruction {
         id: ret_id,
         kind: SelectedInstructionKind::ReturnScalar,
         constraint: keys.return_i64,
@@ -105,9 +105,9 @@ pub(super) fn build_single_block_fn(
     let block = SelectedBlock {
         id: SelectedBlockId(0),
         origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-        instructions: insts,
+        instructions,
         terminator: SelectedTerminator::Return {
-            instruction: ret_inst,
+            instruction: return_instruction,
             psi_return_edge: EdgeId::new(1).unwrap(),
         },
     };
@@ -127,14 +127,14 @@ pub(super) fn build_single_block_fn(
         normalized_foreign_calls: Vec::new(),
         memory_accesses: Vec::new(),
         boundary_settlements: Vec::new(),
-        virtual_registers: vregs,
+        virtual_registers,
     };
-    let func = SelectedFunction {
+    let function = SelectedFunction {
         entry_block: SelectedBlockId(0),
         blocks: vec![block].into(),
         contracts: Arc::new(contracts),
     };
-    (func, env, keys, gpr64_class)
+    (function, env, keys, gpr64_class)
 }
 
 #[test]
@@ -292,7 +292,7 @@ fn aegraph_dp_prefers_add_shifted_left_over_mul_by_3_5_9_on_both_isas() {
             let mat_row = env.constraint(keys.materialize_i64).unwrap();
             let mul_row = env.constraint(keys.multiply_i64).unwrap();
 
-            let insts = vec![
+            let instructions = vec![
                 instruction(
                     0,
                     Kind::MaterializeI64 {
@@ -304,7 +304,7 @@ fn aegraph_dp_prefers_add_shifted_left_over_mul_by_3_5_9_on_both_isas() {
                 instruction(1, Kind::WrappingMultiplyI64, mul_row, [0, 1, 2]),
             ];
             let (mut func, env, keys, gpr64) =
-                build_single_block_fn(target, 1, 2, insts, VirtualRegisterId(2));
+                build_single_block_fn(target, 1, 2, instructions, VirtualRegisterId(2));
 
             let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
             assert!(
@@ -332,12 +332,12 @@ fn aegraph_dp_fuses_multiply_add_into_madd_on_aarch64_and_keeps_valid_on_x86_64(
         let add_row = env.constraint(keys.add_i64).unwrap();
 
         // v3 = v0 * v1; v4 = v2 + v3; return v4
-        let insts = vec![
+        let instructions = vec![
             instruction(0, Kind::WrappingMultiplyI64, mul_row, [0, 1, 3]),
             instruction(1, Kind::WrappingAddI64, add_row, [2, 3, 4]),
         ];
         let (mut func, env, keys, gpr64) =
-            build_single_block_fn(target, 3, 2, insts, VirtualRegisterId(4));
+            build_single_block_fn(target, 3, 2, instructions, VirtualRegisterId(4));
 
         let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
         if target.architecture == Architecture::Aarch64 {
@@ -375,13 +375,13 @@ fn aegraph_eliminates_redundant_algebra_and_uses_proved_value_ranges() {
     // v1 = v0 ^ v0 (= 0)
     // v2 = ZeroExtendU8(v0) (elided via ProvedValueRanges: 0 <= v0 <= 255!)
     // v3 = v2 + v1 (= v0 + 0 = v0!)
-    let insts = vec![
+    let instructions = vec![
         instruction(0, Kind::BitwiseXorI64, sub_row, [0, 0, 1]),
         instruction(1, Kind::ZeroExtendU8, ext_row, [0, 2]),
         instruction(2, Kind::WrappingAddI64, add_row, [2, 1, 3]),
     ];
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 1, 3, insts, VirtualRegisterId(3));
+        build_single_block_fn(target, 1, 3, instructions, VirtualRegisterId(3));
 
     // Prove `0 <= v0 <= 200` (fits in u8!).
     let ranges = MachineValueRanges {
@@ -421,8 +421,8 @@ fn sibling_multiply_adds_share_one_product() {
     let rhs = eg.add(ENode::External(VirtualRegisterId(1)));
     let product = eg.add(ENode::Mul(lhs, rhs));
     let mut roots = Vec::new();
-    for reg in 2..5 {
-        let addend = eg.add(ENode::External(VirtualRegisterId(reg)));
+    for register in 2..5 {
+        let addend = eg.add(ENode::External(VirtualRegisterId(register)));
         let root = eg.add(ENode::Add(product, addend));
         assert!(eg.add_equivalent(root, ENode::Madd { lhs, rhs, addend }));
         roots.push(root);
@@ -567,7 +567,7 @@ fn aegraph_respects_memory_and_flag_barriers_without_reordering() {
     // Compare sets flags -> Mul(v0, 4) runs WHILE FLAGS ARE LIVE -> MaterializeBoolean reads flags.
     // On x86-64, ShiftLeftI64Immediate clobbers RFLAGS, so aegraph MUST NOT
     // introduce ShiftLeftI64Immediate while flags are live!
-    let insts = vec![
+    let instructions = vec![
         instruction(0, Kind::CompareI64, cmp_row, [0, 1]),
         instruction(
             1,
@@ -582,7 +582,7 @@ fn aegraph_respects_memory_and_flag_barriers_without_reordering() {
     ];
 
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 2, 3, insts, VirtualRegisterId(4));
+        build_single_block_fn(target, 2, 3, instructions, VirtualRegisterId(4));
     let _ = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
 
     // CompareI64 must remain before MaterializeBooleanEqual, and no
@@ -614,7 +614,7 @@ fn aegraph_fuses_chained_shifts_and_eliminates_double_negation() {
     let ext_row = env.constraint(keys.extend_integer_word).unwrap();
 
     // v1 = ~v0; v2 = ~v1 (= v0); v3 = v2 << 2; v4 = v3 << 3 (= v0 << 5)
-    let insts = vec![
+    let instructions = vec![
         instruction(0, Kind::BitwiseNotI64, ext_row, [0, 1]),
         instruction(1, Kind::BitwiseNotI64, ext_row, [1, 2]),
         instruction(2, Kind::ShiftLeftI64Immediate { shift: 2 }, ext_row, [2, 3]),
@@ -622,7 +622,7 @@ fn aegraph_fuses_chained_shifts_and_eliminates_double_negation() {
     ];
 
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 1, 4, insts, VirtualRegisterId(4));
+        build_single_block_fn(target, 1, 4, instructions, VirtualRegisterId(4));
     let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
     assert!(changed);
     assert_eq!(func.blocks[0].instructions.len(), 1);
@@ -650,14 +650,14 @@ fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
     // v1 = v0 << 2; v2 = Load64(v0); v3 = v2 + v1
     // Load64 is a memory barrier splitting v1 and v3 into separate regions;
     // Load64 must stay in order and never be moved or fused.
-    let insts = vec![
+    let instructions = vec![
         instruction(0, Kind::ShiftLeftI64Immediate { shift: 2 }, ext_row, [0, 1]),
         instruction(1, Kind::Load64 { byte_offset: 0 }, load_row, [0, 2]),
         instruction(2, Kind::WrappingAddI64, add_row, [2, 1, 3]),
     ];
 
     for (load_base, lookback) in [(0, false), (1, false), (0, true), (1, true)] {
-        let mut body = insts.clone();
+        let mut body = instructions.clone();
         body[1].operands[0].virtual_register = VirtualRegisterId(load_base);
         let load = body[1].clone();
         let (mut function, environment, keys, class) =
@@ -689,7 +689,7 @@ fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
             assert_eq!(output[1].operands[1].virtual_register, VirtualRegisterId(0));
         } else {
             assert_eq!(output.len(), 3);
-            assert_eq!(output[0], insts[0]);
+            assert_eq!(output[0], instructions[0]);
             assert_eq!(output[1], load);
         }
         selected_instructions::verify_selected_function_invariants(&function).unwrap();
@@ -766,12 +766,12 @@ fn aegraph_fuses_shifted_sub_and_bitwise_shifted_forms_on_aarch64() {
 
         for (bin_kind, expected_op) in cases {
             // v2 = v1 << 3; v3 = v0 <op> v2
-            let insts = vec![
+            let instructions = vec![
                 instruction(0, Kind::ShiftLeftI64Immediate { shift: 3 }, ext_row, [1, 2]),
                 instruction(1, bin_kind, sub_row, [0, 2, 3]),
             ];
             let (mut func, env, keys, gpr64) =
-                build_single_block_fn(target, 2, 2, insts, VirtualRegisterId(3));
+                build_single_block_fn(target, 2, 2, instructions, VirtualRegisterId(3));
 
             let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
             if target.architecture == Architecture::Aarch64 {
@@ -861,13 +861,13 @@ fn arithmetic_select_folds_only_encodable_arms_on_aarch64() {
                 );
                 let (mut f, env, keys, class) =
                     build_single_block_fn(target, 2, 3, insts, VirtualRegisterId(4));
-                for inst in &f.blocks[0].instructions {
-                    for operand in &inst.operands {
+                for instruction in &f.blocks[0].instructions {
+                    for operand in &instruction.operands {
                         if operand.access == RegisterOperandAccess::Def {
                             Arc::make_mut(&mut f.contracts).virtual_registers
                                 [operand.virtual_register.0 as usize]
                                 .origin = VirtualRegisterOrigin::InstructionScratch {
-                                instruction: inst.id,
+                                instruction: instruction.id,
                                 operand: operand.operand,
                             };
                         }
@@ -1014,7 +1014,7 @@ fn aegraph_x86_64_lea_folds_scaled_add_and_displacement_chains() {
     // v2 = (v0 + 16); v3 = (v1 << 2); v4 = v2 + v3; v5 = v4 + 24
     // Reassociates and folds to 2 `lea`s:
     //   t = AddShiftedLeft(v0, v1, 2); v5 = AddImm(t, 40)
-    let insts = vec![
+    let instructions = vec![
         instruction(
             0,
             Kind::WrappingAddI64Immediate { offset: 16 },
@@ -1031,7 +1031,7 @@ fn aegraph_x86_64_lea_folds_scaled_add_and_displacement_chains() {
         ),
     ];
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 2, 4, insts, VirtualRegisterId(5));
+        build_single_block_fn(target, 2, 4, instructions, VirtualRegisterId(5));
     let changed = optimize_function_aegraph(&mut func, &env, &keys, gpr64, None);
     assert!(changed, "expected x86-64 scaled-add + disp chain to fold");
     assert_eq!(func.blocks[0].instructions.len(), 2);
@@ -1072,7 +1072,7 @@ fn aegraph_fuses_vector_mls_sqshrun_and_tracks_vec_register_pressure() {
     // v4 = v1 * v2; v5 = v3 - v4 (fuses to PackedMulSubI16x8Reg = mls.8h!);
     // v6 = v5 >> 4; v7 = narrow(v6) (fuses to sqshrun.8b #4!);
     // v8 = PackedToGpr64(v7); return v8.
-    let insts = vec![
+    let instructions = vec![
         instruction(
             0,
             Kind::PackedLoad128 { byte_offset: 0 },
@@ -1108,7 +1108,8 @@ fn aegraph_fuses_vector_mls_sqshrun_and_tracks_vec_register_pressure() {
         instruction(7, Kind::PackedToGpr64, to_gpr_row, [7, 8]),
     ];
 
-    let (mut func, env, keys, _) = build_single_block_fn(target, 1, 8, insts, VirtualRegisterId(8));
+    let (mut func, env, keys, _) =
+        build_single_block_fn(target, 1, 8, instructions, VirtualRegisterId(8));
     // Mark v1..=v7 as Vec128 registers.
     let contracts = Arc::make_mut(&mut func.contracts);
     for vr in &mut contracts.virtual_registers {
@@ -1240,7 +1241,7 @@ fn aegraph_syncs_instruction_result_origins_for_compaction_safety() {
     let add_row = env.constraint(keys.add_i64).unwrap();
 
     // v1 = Const(6); v2 = v0 * v1; v3 = v2 + 0 (v2 is dead; v3 becomes ShlImm(AddShiftedLeft(v0, v0, 1), 1))
-    let insts = vec![
+    let instructions = vec![
         instruction(
             10,
             Kind::MaterializeI64 {
@@ -1262,7 +1263,7 @@ fn aegraph_syncs_instruction_result_origins_for_compaction_safety() {
     ];
 
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 1, 4, insts, VirtualRegisterId(4));
+        build_single_block_fn(target, 1, 4, instructions, VirtualRegisterId(4));
     // Assign InstructionResult origins pointing to the original instruction IDs,
     // including an intentionally stale ID on v4 to verify full origin resync.
     let contracts = Arc::make_mut(&mut func.contracts);
@@ -1311,7 +1312,7 @@ fn aegraph_range_proven_simd_width_narrowing_positive_and_negative_twins() {
             // v8 = PackI32x4PairToI16x8Sat(v6, v7)
             // v9 = PackedToGpr64(v8) (return root)
 
-            let insts = vec![
+            let instructions = vec![
                 instruction(0, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [0, 2]),
                 instruction(
                     1,
@@ -1338,7 +1339,7 @@ fn aegraph_range_proven_simd_width_narrowing_positive_and_negative_twins() {
             ];
 
             let (mut func, env, keys, _) =
-                build_single_block_fn(target, 2, 8, insts, VirtualRegisterId(9));
+                build_single_block_fn(target, 2, 8, instructions, VirtualRegisterId(9));
             let val_a = ValueId::new(100).unwrap();
             let val_b = ValueId::new(101).unwrap();
             let contracts = Arc::make_mut(&mut func.contracts);
@@ -1462,7 +1463,7 @@ fn aegraph_range_proven_simd_narrowing_propagates_u8_widen_across_memory_barrier
     //           v2 = WidenU8x8ToI16x8(raw_b) -> proves [0, 255]
     // Barrier:  v3 = PackedLoad128(ptr)       (splits pure region!)
     // Region 2: widen v1, v2 to i32x4 pairs, add ([0, 510] <= 32767), pack to i16x8.
-    let insts = vec![
+    let instructions = vec![
         instruction(
             0,
             Kind::PackedLoad128 { byte_offset: 0 },
@@ -1510,7 +1511,7 @@ fn aegraph_range_proven_simd_narrowing_propagates_u8_widen_across_memory_barrier
     ];
 
     let (mut func, env, keys, _) =
-        build_single_block_fn(target, 1, 13, insts, VirtualRegisterId(13));
+        build_single_block_fn(target, 1, 13, instructions, VirtualRegisterId(13));
     let contracts = Arc::make_mut(&mut func.contracts);
     for vr in &mut contracts.virtual_registers {
         if (1..=12).contains(&vr.id.0) {
@@ -1564,7 +1565,7 @@ fn aegraph_range_proven_simd_chained_mul_add_collapses_to_single_mla_i16x8_on_aa
 
     // Entry params: v0 (a in [-100, 100]), v1 (b in [-100, 100]), v2 (c in [-1000, 1000]).
     // 11-op i32x4 widen-mul-add-pack chain -> must collapse to single `PackedMulAddI16x8Reg` (mla.8h)!
-    let insts = vec![
+    let instructions = vec![
         instruction(0, Kind::PackedWidenLowI16x8ToI32x4Reg, widen_lo_row, [0, 3]),
         instruction(
             1,
@@ -1600,7 +1601,7 @@ fn aegraph_range_proven_simd_chained_mul_add_collapses_to_single_mla_i16x8_on_aa
     ];
 
     let (mut func, env, keys, _) =
-        build_single_block_fn(target, 3, 12, insts, VirtualRegisterId(14));
+        build_single_block_fn(target, 3, 12, instructions, VirtualRegisterId(14));
     let val_a = ValueId::new(200).unwrap();
     let val_b = ValueId::new(201).unwrap();
     let val_c = ValueId::new(202).unwrap();
@@ -1681,7 +1682,7 @@ fn aegraph_reanchors_entry_fixed_view_abi_transport_when_entry_anchor_is_folded(
     // inst 0: v1 = 8             (folded away by aegraph!)
     // inst 1: v2 = v0 * v1       (rewritten to v2 = v0 << 3)
     // inst 2: v3 = v2 + v0       (uses v0 so v0 is live!)
-    let insts = vec![
+    let instructions = vec![
         instruction(
             0,
             Kind::MaterializeI64 {
@@ -1695,7 +1696,7 @@ fn aegraph_reanchors_entry_fixed_view_abi_transport_when_entry_anchor_is_folded(
     ];
 
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 1, 3, insts, VirtualRegisterId(3));
+        build_single_block_fn(target, 1, 3, instructions, VirtualRegisterId(3));
     let contracts = Arc::make_mut(&mut func.contracts);
     contracts.virtual_registers[0].origin = VirtualRegisterOrigin::AbiTransport {
         instruction: SelectedInstructionId(0),
@@ -1725,24 +1726,24 @@ fn aegraph_merges_work_provenance_without_duplicate_sites() {
     use selected_instructions::SelectedInstructionProvenanceData;
     use semantic_vocabulary::OperationId;
 
-    let op = OperationId::new(82).unwrap();
+    let operation_id = OperationId::new(82).unwrap();
     let mut a = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-        operations: vec![op],
+        operations: vec![operation_id],
         values: vec![],
         edges: vec![],
         obligations: vec![],
         work: vec![WorkSettlement {
-            site: PsiProvenance::Operation(op),
+            site: PsiProvenance::Operation(operation_id),
             units: 1,
         }],
     });
     let b = SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-        operations: vec![op],
+        operations: vec![operation_id],
         values: vec![],
         edges: vec![],
         obligations: vec![],
         work: vec![WorkSettlement {
-            site: PsiProvenance::Operation(op),
+            site: PsiProvenance::Operation(operation_id),
             units: 2,
         }],
     });
@@ -1782,14 +1783,14 @@ fn aegraph_treats_edge_transfer_argument_defs_as_barriers() {
     // v4: snap1 = CopyI64(v1)
     // v5: arg0  = CopyI64(v3)  -> transfers to v1
     // v6: arg1  = CopyI64(v4)  -> transfers to v2
-    let insts = vec![
+    let instructions = vec![
         mk_copy(0, 0, 3),
         mk_copy(1, 1, 4),
         mk_copy(2, 3, 5),
         mk_copy(3, 4, 6),
     ];
     let (mut func, env, keys, gpr64_actual) =
-        build_single_block_fn(target, 3, 4, insts, VirtualRegisterId(6));
+        build_single_block_fn(target, 3, 4, instructions, VirtualRegisterId(6));
     assert_eq!(gpr64_actual, gpr64);
 
     let contracts = Arc::make_mut(&mut func.contracts);
@@ -1926,7 +1927,7 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
     // `v1 = MaterializeI64(7)` + `v2 = WrappingAddI64(v0, v1)` folds to `AddImm(v0, 7)`.
     // Folded `v1` provenance must survive onto the emitted instruction while
     // `v2`'s own work settlement must NOT be doubled.
-    let insts = vec![
+    let instructions = vec![
         SelectedInstruction {
             provenance: const_prov,
             ..instruction(
@@ -1945,7 +1946,7 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
     ];
 
     let (mut func, env, keys, gpr64) =
-        build_single_block_fn(target, 1, 2, insts, VirtualRegisterId(2));
+        build_single_block_fn(target, 1, 2, instructions, VirtualRegisterId(2));
     assert!(
         optimize_function_aegraph(&mut func, &env, &keys, gpr64, None),
         "expected aegraph to fold constant addition into immediate form"
@@ -1957,19 +1958,19 @@ fn aegraph_region_rewrite_conserves_work_settlements_without_double_counting() {
     let mut total_add_work = 0u64;
     let mut has_obl_const = false;
     let mut has_inlined_obl = false;
-    for inst in &func.blocks[0].instructions {
-        assert!(inst.provenance.work_settles_only_claimed_sites());
-        if inst.provenance.obligations.contains(&obl_const) {
+    for instruction in &func.blocks[0].instructions {
+        assert!(instruction.provenance.work_settles_only_claimed_sites());
+        if instruction.provenance.obligations.contains(&obl_const) {
             has_obl_const = true;
         }
-        if inst
+        if instruction
             .provenance
             .inlined_obligations()
             .contains(&(inlined_machine, inlined_obl))
         {
             has_inlined_obl = true;
         }
-        for settlement in &inst.provenance.work {
+        for settlement in &instruction.provenance.work {
             if settlement.site == PsiProvenance::Operation(op_const) {
                 total_const_work += settlement.units;
             } else if settlement.site == PsiProvenance::Operation(op_add) {

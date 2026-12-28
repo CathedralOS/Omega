@@ -213,7 +213,7 @@ impl<'a> DescriptorDataflow<'a> {
             let DescriptorCallOrigin::Argument { source, projection } = origin else {
                 return Err("captured storage family has no original storage source");
             };
-            let ty = *machine
+            let value_type = *machine
                 .place_types
                 .get(source)
                 .ok_or("captured storage source is absent or stale")?;
@@ -227,9 +227,13 @@ impl<'a> DescriptorDataflow<'a> {
                     && projection.is_within_region_enclosing_storage()
                     && projection.original_descriptor_path().is_some_and(|path| {
                         path.is_empty()
-                            || crate::runtime_read_projection_tip(&*self.type_index, ty, path)
-                                .is_some()
-                            || crate::runtime_structural_field(&*self.type_index, ty, path)
+                            || crate::runtime_read_projection_tip(
+                                &*self.type_index,
+                                value_type,
+                                path,
+                            )
+                            .is_some()
+                            || crate::runtime_structural_field(&*self.type_index, value_type, path)
                                 .is_some()
                     })
             };
@@ -246,15 +250,23 @@ impl<'a> DescriptorDataflow<'a> {
                     // the array at the captured path.
                     let declared = match path.split_last() {
                         Some((StructuralPathSegment::FixedRange { start, end }, backing)) => {
-                            crate::runtime_structural_path_tip(&*self.type_index, ty, backing)
-                                .and_then(|array| array.shape.fixed_range_element(*start, *end))
-                                .is_some()
+                            crate::runtime_structural_path_tip(
+                                &*self.type_index,
+                                value_type,
+                                backing,
+                            )
+                            .and_then(|array| array.shape.fixed_range_element(*start, *end))
+                            .is_some()
                         }
                         _ => {
-                            crate::runtime_read_projection_tip(&*self.type_index, ty, &path)
+                            crate::runtime_read_projection_tip(&*self.type_index, value_type, &path)
                                 .is_some()
-                                || crate::runtime_structural_field(&*self.type_index, ty, &path)
-                                    .is_some()
+                                || crate::runtime_structural_field(
+                                    &*self.type_index,
+                                    value_type,
+                                    &path,
+                                )
+                                .is_some()
                         }
                     };
                     if !declared {
@@ -288,7 +300,7 @@ impl<'a> DescriptorDataflow<'a> {
                                 };
                                 let Some(referent) = crate::reference_origin_type(
                                     &*self.type_index,
-                                    ty,
+                                    value_type,
                                     &origin_path[..=crossing],
                                 ) else {
                                     return false;
@@ -451,9 +463,9 @@ impl<'a> DescriptorDataflow<'a> {
         state: &'state State,
         root: PlaceId,
     ) -> Option<&'state Value> {
-        let ty = *machine.place_types.get(&root)?;
+        let value_type = *machine.place_types.get(&root)?;
         if matches!(machine.place_definition(root)?, DescriptorDefinition::Arrival { access } if *access != StructuralAccess::Owned)
-            && !self.is_descriptor(ty)
+            && !self.is_descriptor(value_type)
         {
             state.arrival_backing.get_whole(root)
         } else {
@@ -697,10 +709,10 @@ impl<'a> DescriptorDataflow<'a> {
             return Some(StorageResolution::Projected(composed));
         }
         let base = projection.captured_address_path().ok()?;
-        let ty = *machine.place_types.get(&source)?;
+        let value_type = *machine.place_types.get(&source)?;
         let target = self.type_index.descriptor_location(
             source,
-            ty,
+            value_type,
             &projection
                 .then(&Projection::new(suffix))
                 .captured_address_path()
@@ -718,7 +730,7 @@ impl<'a> DescriptorDataflow<'a> {
                 .iter()
                 .rposition(|step| *step == StructuralPathSegment::Referent)?;
             self.type_index
-                .descriptor_location(source, ty, &base[..crossing], None)
+                .descriptor_location(source, value_type, &base[..crossing], None)
         });
         self.resolve_storage_branch(machine, state, target, depth, entry, expansions)
     }
@@ -1789,9 +1801,9 @@ impl<'a> DescriptorDataflow<'a> {
         if location.path.is_empty()
             && matches!(machine.place_definition(location.root)?, DescriptorDefinition::Arrival { access } if *access != StructuralAccess::Owned)
         {
-            let root_ty = *machine.place_types.get(&location.root)?;
-            if !self.is_descriptor(root_ty)
-                && !self.slot_kind.is_slot_indexed(&self.type_index, root_ty)
+            let root_type = *machine.place_types.get(&location.root)?;
+            if !self.is_descriptor(root_type)
+                && !self.slot_kind.is_slot_indexed(&self.type_index, root_type)
             {
                 return state.arrival_backing.get_whole(location.root)?.clone();
             }

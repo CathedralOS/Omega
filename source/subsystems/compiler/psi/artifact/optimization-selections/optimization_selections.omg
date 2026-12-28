@@ -2,8 +2,8 @@
 // BLAKE3 domain-separated identity digest.
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const PSI_OPT_COUNT: u64 = 9u64;
 public const PSI_OPT_ENCODING_VERSION: u32 = 1u32;
@@ -80,22 +80,22 @@ public machine psi_opt_sel_empty(
 }
 
 public machine psi_opt_sel_is_empty(
-    sel: PsiOptimizationSelections
+    psi_optimization_selections: PsiOptimizationSelections
 ) -> bool8 {
-    sel.mask == 0u16
+    psi_optimization_selections.mask == 0u16
 }
 
 public machine psi_opt_sel_len(
-    sel: PsiOptimizationSelections
+    psi_optimization_selections: PsiOptimizationSelections
 ) -> u64 {
-    sel.len as u64
+    psi_optimization_selections.len as u64
 }
 
 public machine psi_opt_sel_contains(
-    sel: PsiOptimizationSelections,
+    psi_optimization_selections: PsiOptimizationSelections,
     tag: u8
 ) -> bool8 {
-    (sel.mask & psi_opt_bit(tag)) != 0u16
+    (psi_optimization_selections.mask & psi_opt_bit(tag)) != 0u16
 }
 
 public machine psi_opt_sel_eq(
@@ -239,12 +239,12 @@ public machine psi_opt_sel_encode(
     out.bytes[5] = 84u8;
     out.bytes[6] = 0u8;
     out.bytes[7] = 0u8;
-    let ver: [u8; 4] = |cb|::u32_to_le_bytes(PSI_OPT_ENCODING_VERSION);
+    let ver: [u8; 4] = |codec_bytes|::u32_to_le_bytes(PSI_OPT_ENCODING_VERSION);
     out.bytes[8] = ver[0];
     out.bytes[9] = ver[1];
     out.bytes[10] = ver[2];
     out.bytes[11] = ver[3];
-    let count: [u8; 4] = |cb|::u32_to_le_bytes(tag_count as u32);
+    let count: [u8; 4] = |codec_bytes|::u32_to_le_bytes(tag_count as u32);
     out.bytes[12] = count[0];
     out.bytes[13] = count[1];
     out.bytes[14] = count[2];
@@ -295,7 +295,7 @@ public machine psi_opt_sel_decode(
                         selections: psi_opt_sel_empty()
                     },
                 false -> {
-                    let ver: u32 = |cb|::u32_from_le_bytes(encoded[8], encoded[9], encoded[10], encoded[11]);
+                    let ver: u32 = |codec_bytes|::u32_from_le_bytes(encoded[8], encoded[9], encoded[10], encoded[11]);
                     match ver != PSI_OPT_ENCODING_VERSION {
                         true -> PsiOptDecodeResult {
                                 status: PSI_OPT_DEC_UNSUPPORTED_VERSION,
@@ -304,7 +304,7 @@ public machine psi_opt_sel_decode(
                                 selections: psi_opt_sel_empty()
                             },
                         false -> {
-                            let count_u32: u32 = |cb|::u32_from_le_bytes(encoded[12], encoded[13], encoded[14], encoded[15]);
+                            let count_u32: u32 = |codec_bytes|::u32_from_le_bytes(encoded[12], encoded[13], encoded[14], encoded[15]);
                             let count: u64 = count_u32 as u64;
                             let expected: u64 = PSI_OPT_HEADER_LEN + count;
                             match encoded.length < expected {
@@ -402,16 +402,16 @@ public machine psi_opt_sel_decode(
 // Computes the 32-byte BLAKE3 domain-separated identity digest
 // (`psi.optimization-selections.v1\0` + length-prefixed canonical wire bytes).
 public machine psi_opt_sel_identity(
-    enc: @mutable |de|::DomainDigestEncoder,
-    sel: PsiOptimizationSelections
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder,
+    psi_optimization_selections: PsiOptimizationSelections
 ) -> [u8; 32] {
     let domain: [u8; 31] = "psi.optimization-selections.v1\0";
-    let wire: PsiOptEncodeResult = psi_opt_sel_encode(sel);
+    let wire: PsiOptEncodeResult = psi_opt_sel_encode(psi_optimization_selections);
     let length: u64 = match wire.len <= PSI_OPT_MAX_ENCODED_LEN {
         true -> wire.len,
         false -> PSI_OPT_MAX_ENCODED_LEN
     };
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_bytes(enc, @wire.bytes[0u64..length]);
-    |de|::dde_finish(enc)
+    |digest_encoder|::dde_init(domain_digest_encoder, @domain[..]);
+    |digest_encoder|::dde_bytes(domain_digest_encoder, @wire.bytes[0u64..length]);
+    |digest_encoder|::dde_finish(domain_digest_encoder)
 }

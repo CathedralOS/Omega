@@ -8,14 +8,16 @@ public trait AdmitCallbackStorageAndSignaturesTests {
 public data AdmitCallbackStorageAndSignaturesTestFn = machine() crashes? Trap;
 
 public machine run_admit_callback_storage_and_signatures_test<const Test: AdmitCallbackStorageAndSignaturesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_repeated_storage_overlap_and_bounds()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Matches `repeated_storage_preserves_padding_and_half_open_edges`:
     // 3 elements of 4 bits at stride 16 starting at bit 8 -> [8..12), [24..28), [40..44).
     let repeated: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {
@@ -78,7 +81,8 @@ public machine test_repeated_storage_overlap_and_bounds()
 
 public machine test_callback_private_slot_validation()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let occupied: [|callback_storage_and_signatures|::OccupiedBitRegion; 1] = [|callback_storage_and_signatures|::OccupiedBitRegion { region_kind: |callback_storage_and_signatures|::OCCUPIED_CONTIGUOUS, start_bit: 0u64, end_or_element_bits: 64u64, element_count: 0u64, stride_bits: 0u64 }];
     let disjoint_slots: [|callback_storage_and_signatures|::CallbackSlotSpec; 2] = [
         |callback_storage_and_signatures|::CallbackSlotSpec {
@@ -207,7 +211,8 @@ public machine test_callback_private_slot_validation()
 
 public machine test_terminal_calling_signature_invariants()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_formals: [|callback_storage_and_signatures|::NativeFormalIdentity; 2] = [
         |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 1u64, native_ordinal: 0u64 },
         |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 2u64, native_ordinal: 1u64 }
@@ -251,7 +256,8 @@ public machine test_terminal_calling_signature_invariants()
 
 public machine test_sorted_disjoint_bit_range_overlap_checks()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_range: |callback_storage_and_signatures|::SortedBitRange = |callback_storage_and_signatures|::SortedBitRange { start_bit: 0u64, end_bit: 0u64 };
     mutable ranges: [|callback_storage_and_signatures|::SortedBitRange; 6] = [
         empty_range,
@@ -261,72 +267,73 @@ public machine test_sorted_disjoint_bit_range_overlap_checks()
         empty_range,
         empty_range
     ];
-    let second_value: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let second_sorted_bit_range_insert_result: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
         0u64,
         64u64,
         128u64
     );
-    let r2: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let sorted_bit_range_insert_result_2: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        second_value.range_count,
+        second_sorted_bit_range_insert_result.range_count,
         192u64,
         256u64
     );
-    let r3: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let sorted_bit_range_insert_result_3: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r2.range_count,
+        sorted_bit_range_insert_result_2.range_count,
         0u64,
         32u64
     );
-    assert_true(!second_value.overlapped && !r2.overlapped && !r3.overlapped && r3.range_count == 3u64);
+    assert_true(!second_sorted_bit_range_insert_result.overlapped && !sorted_bit_range_insert_result_2.overlapped && !sorted_bit_range_insert_result_3.overlapped
+        && sorted_bit_range_insert_result_3.range_count == 3u64);
     assert_true(ranges[0u64].start_bit == 0u64 && ranges[1u64].start_bit == 64u64 && ranges[2u64].start_bit == 192u64);
 
     // Adjacent non-overlapping gap [32, 64) succeeds and slots cleanly at index 1.
-    let r4: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let sorted_bit_range_insert_result_4: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r3.range_count,
+        sorted_bit_range_insert_result_3.range_count,
         32u64,
         64u64
     );
-    assert_true(!r4.overlapped && r4.range_count == 4u64 && ranges[1u64].start_bit == 32u64);
+    assert_true(!sorted_bit_range_insert_result_4.overlapped && sorted_bit_range_insert_result_4.range_count == 4u64 && ranges[1u64].start_bit == 32u64);
 
     // Overlaps against predecessor, successor, exact match, and enclosing all fail without mutating count.
-    let ov_prev: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let ov_previous: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r4.range_count,
+        sorted_bit_range_insert_result_4.range_count,
         120u64,
         140u64
     );
     let ov_next: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r4.range_count,
+        sorted_bit_range_insert_result_4.range_count,
         160u64,
         193u64
     );
     let ov_exact: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r4.range_count,
+        sorted_bit_range_insert_result_4.range_count,
         64u64,
         128u64
     );
     let ov_enclose: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r4.range_count,
+        sorted_bit_range_insert_result_4.range_count,
         50u64,
         200u64
     );
-    assert_true(ov_prev.overlapped && ov_next.overlapped && ov_exact.overlapped && ov_enclose.overlapped);
+    assert_true(ov_previous.overlapped && ov_next.overlapped && ov_exact.overlapped && ov_enclose.overlapped);
     assert_true(ov_enclose.range_count == 4u64);
 
     // Inverted/empty bit range insertion fails closed without mutating range_count.
-    let inv_res: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let inv_result: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable ranges[..],
-        r4.range_count,
+        sorted_bit_range_insert_result_4.range_count,
         300u64,
         300u64
     );
-    assert_true(inv_res.overlapped && inv_res.range_count == 4u64);
+    assert_true(inv_result.overlapped && inv_result.range_count == 4u64);
 
     // Unsorted/overlapping existing ranges fail closed.
     mutable bad_ranges: [|callback_storage_and_signatures|::SortedBitRange; 3] = [
@@ -334,23 +341,23 @@ public machine test_sorted_disjoint_bit_range_overlap_checks()
         |callback_storage_and_signatures|::SortedBitRange { start_bit: 0u64, end_bit: 32u64 },
         empty_range
     ];
-    let unsorted_res: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let unsorted_result: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable bad_ranges[..],
         2u64,
         200u64,
         216u64
     );
-    assert_true(unsorted_res.overlapped && unsorted_res.range_count == 2u64);
+    assert_true(unsorted_result.overlapped && unsorted_result.range_count == 2u64);
 
     // Full slice fails closed (overlapped: true) instead of silently dropping the range.
     mutable full_ranges: [|callback_storage_and_signatures|::SortedBitRange; 1] = [|callback_storage_and_signatures|::SortedBitRange { start_bit: 0u64, end_bit: 16u64 }];
-    let full_res: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
+    let full_result: |callback_storage_and_signatures|::SortedBitRangeInsertResult = |callback_storage_and_signatures|::insert_disjoint_bit_range_sorted(
         @mutable full_ranges[..],
         1u64,
         32u64,
         48u64
     );
-    assert_true(full_res.overlapped && full_res.range_count == 1u64);
+    assert_true(full_result.overlapped && full_result.range_count == 1u64);
 
     // Inverted query and inverted contiguous region do not overlap; unknown region_kind fails closed (overlaps).
     let contig: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {

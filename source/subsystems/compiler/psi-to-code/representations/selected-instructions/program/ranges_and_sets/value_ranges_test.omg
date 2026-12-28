@@ -1,12 +1,12 @@
 // Unit & parity tests for `value_ranges.omg`.
 
-use ranges_and_sets/value_ranges.omg as vr;
+use ranges_and_sets/value_ranges.omg;
 use program.omg as prog_ep;
 
 public data ValueRangesTestBufs {
-    register_ranges: [|vr|::RegisterRangeEntry; 8];
+    register_ranges: [|value_ranges|::RegisterRangeEntry; 8];
     block_offsets: [u32; 8];
-    block_entries: [|vr|::RegisterRangeEntry; 8];
+    block_entries: [|value_ranges|::RegisterRangeEntry; 8];
     virtual_register_ids: [u32; 8];
     block_ids: [u32; 8];
 }
@@ -23,8 +23,8 @@ public data ValueRangesTestFn = machine(bufs: @mutable ValueRangesTestBufs) cras
 public machine with_value_ranges_bufs<const Test: ValueRangesTestFn>()
     crashes? Trap
 {
-    mutable bufs: ValueRangesTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: ValueRangesTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -48,10 +48,13 @@ machine require_true(
 }
 
 machine make_range(
-    lo: i64,
-    hi: i64
-) -> |vr|::ValueRange {
-    |vr|::ValueRange { min: |vr|::i128_from_i64(lo), max: |vr|::i128_from_i64(hi) }
+    lower_bound: i64,
+    upper_bound: i64
+) -> |value_ranges|::ValueRange {
+    |value_ranges|::ValueRange {
+        min: |value_ranges|::i128_from_i64(lower_bound),
+        max: |value_ranges|::i128_from_i64(upper_bound)
+    }
 }
 
 public machine test_selected_value_ranges_lookup_intersection_and_function_verification(
@@ -65,18 +68,18 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
     bufs.virtual_register_ids[1u64] = 1u32;
     bufs.block_ids[0u64] = 0u32;
 
-    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 100i64) };
-    bufs.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(10i64, 50i64) };
+    bufs.register_ranges[0u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 100i64) };
+    bufs.register_ranges[1u64] = |value_ranges|::RegisterRangeEntry { register: 1u32, range: make_range(10i64, 50i64) };
     bufs.block_offsets[0u64] = 0u32;
     bufs.block_offsets[1u64] = 1u32;
-    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
+    bufs.block_entries[0u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
 
-    let r0: |vr|::OptValueRange = |vr|::register_range_slice(@bufs.register_ranges[..], 2u64, 0u32);
-    require_true(r0.some && |vr|::value_range_eq(r0.value, make_range(0i64, 100i64)));
-    let r_miss: |vr|::OptValueRange = |vr|::register_range_slice(@bufs.register_ranges[..], 2u64, 5u32);
+    let option_value_range_0: |value_ranges|::OptValueRange = |value_ranges|::register_range_slice(@bufs.register_ranges[..], 2u64, 0u32);
+    require_true(option_value_range_0.some && |value_ranges|::value_range_eq(option_value_range_0.value, make_range(0i64, 100i64)));
+    let r_miss: |value_ranges|::OptValueRange = |value_ranges|::register_range_slice(@bufs.register_ranges[..], 2u64, 5u32);
     require_true(!r_miss.some);
 
-    let at_b0: |vr|::OptValueRange = |vr|::range_at_block_slices(
+    let at_b0: |value_ranges|::OptValueRange = |value_ranges|::range_at_block_slices(
         @bufs.register_ranges[..],
         2u64,
         @bufs.block_offsets[..],
@@ -86,11 +89,11 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
         0u32,
         0u32
     );
-    require_true(at_b0.some && |vr|::value_range_eq(at_b0.value, make_range(0i64, 15i64)));
+    require_true(at_b0.some && |value_ranges|::value_range_eq(at_b0.value, make_range(0i64, 15i64)));
 
     // Disjoint block refinement falls back to base range.
-    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(200i64, 300i64) };
-    let fallback: |vr|::OptValueRange = |vr|::range_at_block_slices(
+    bufs.block_entries[0u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(200i64, 300i64) };
+    let fallback: |value_ranges|::OptValueRange = |value_ranges|::range_at_block_slices(
         @bufs.register_ranges[..],
         2u64,
         @bufs.block_offsets[..],
@@ -100,12 +103,12 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
         0u32,
         0u32
     );
-    require_true(fallback.some && |vr|::value_range_eq(fallback.value, make_range(0i64, 100i64)));
-    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
+    require_true(fallback.some && |value_ranges|::value_range_eq(fallback.value, make_range(0i64, 100i64)));
+    bufs.block_entries[0u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 15i64) };
 
     // Valid table passes both verify_invariants_slices and verify_for_function_slices.
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 2u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_OK);
-    require_true(|vr|::verify_for_function_slices(
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 2u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |value_ranges|::SVR_OK);
+    require_true(|value_ranges|::verify_for_function_slices(
         @bufs.register_ranges[..],
         2u64,
         @bufs.block_offsets[..],
@@ -117,11 +120,11 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
         2u64,
         @bufs.block_ids[..],
         1u64
-    ) == |vr|::SVR_OK);
+    ) == |value_ranges|::SVR_OK);
 
     // Negative: non-dense block ID rejected when block_offsets non-empty.
     bufs.block_ids[0u64] = 3u32;
-    require_true(|vr|::verify_for_function_slices(
+    require_true(|value_ranges|::verify_for_function_slices(
         @bufs.register_ranges[..],
         2u64,
         @bufs.block_offsets[..],
@@ -133,13 +136,13 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
         2u64,
         @bufs.block_ids[..],
         1u64
-    ) == |vr|::SVR_ERR_NON_DENSE_BLOCK_IDS);
+    ) == |value_ranges|::SVR_ERR_NON_DENSE_BLOCK_IDS);
     bufs.block_ids[0u64] = 0u32;
 
     // Negative: CSR offset length mismatches block_count + 1.
     bufs.block_offsets[1u64] = 0u32;
     bufs.block_offsets[2u64] = 1u32;
-    require_true(|vr|::verify_for_function_slices(
+    require_true(|value_ranges|::verify_for_function_slices(
         @bufs.register_ranges[..],
         2u64,
         @bufs.block_offsets[..],
@@ -151,7 +154,7 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
         2u64,
         @bufs.block_ids[..],
         1u64
-    ) == |vr|::SVR_ERR_CSR_OFFSET_LEN_MISMATCH);
+    ) == |value_ranges|::SVR_ERR_CSR_OFFSET_LEN_MISMATCH);
 }
 
 public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_regs(
@@ -161,39 +164,39 @@ public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_r
     crashes? Trap
 {
     // Negative: unsorted register keys.
-    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(0i64, 10i64) };
-    bufs.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 10i64) };
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 2u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 0u64) == |vr|::SVR_ERR_NOT_STRICTLY_SORTED);
+    bufs.register_ranges[0u64] = |value_ranges|::RegisterRangeEntry { register: 1u32, range: make_range(0i64, 10i64) };
+    bufs.register_ranges[1u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 10i64) };
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 2u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 0u64) == |value_ranges|::SVR_ERR_NOT_STRICTLY_SORTED);
 
     // Negative: inverted interval bounds.
-    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(20i64, 10i64) };
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 1u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 0u64) == |vr|::SVR_ERR_INVERTED_BOUNDS);
+    bufs.register_ranges[0u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(20i64, 10i64) };
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 1u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 0u64) == |value_ranges|::SVR_ERR_INVERTED_BOUNDS);
 
     // Negative: block entries present without CSR offsets.
-    bufs.block_entries[0u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 5i64) };
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
+    bufs.block_entries[0u64] = |value_ranges|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 5i64) };
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 0u64, @bufs.block_entries[..], 1u64) == |value_ranges|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
 
     // Negative: CSR offsets do not start at zero.
     bufs.block_offsets[0u64] = 1u32;
     bufs.block_offsets[1u64] = 1u32;
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_CSR_NONZERO_START);
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |value_ranges|::SVR_ERR_CSR_NONZERO_START);
 
     // Negative: CSR terminal offset disagrees with block_entry_count.
     bufs.block_offsets[0u64] = 0u32;
     bufs.block_offsets[1u64] = 2u32;
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_CSR_TERMINAL_MISMATCH);
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 2u64, @bufs.block_entries[..], 1u64) == |value_ranges|::SVR_ERR_CSR_TERMINAL_MISMATCH);
 
     // Negative: non-monotonic CSR offsets.
     bufs.block_offsets[0u64] = 0u32;
     bufs.block_offsets[1u64] = 2u32;
     bufs.block_offsets[2u64] = 1u32;
-    require_true(|vr|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 3u64, @bufs.block_entries[..], 1u64) == |vr|::SVR_ERR_CSR_NON_MONOTONIC_OR_OOB);
+    require_true(|value_ranges|::verify_invariants_slices(@bufs.register_ranges[..], 0u64, @bufs.block_offsets[..], 3u64, @bufs.block_entries[..], 1u64) == |value_ranges|::SVR_ERR_CSR_NON_MONOTONIC_OR_OOB);
 
     // Positive + negative twin with non-dense virtual register IDs (e.g. [7, 19]).
     bufs.virtual_register_ids[0u64] = 7u32;
     bufs.virtual_register_ids[1u64] = 19u32;
-    bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 19u32, range: make_range(-50i64, 50i64) };
-    require_true(|vr|::verify_for_function_slices(
+    bufs.register_ranges[0u64] = |value_ranges|::RegisterRangeEntry { register: 19u32, range: make_range(-50i64, 50i64) };
+    require_true(|value_ranges|::verify_for_function_slices(
         @bufs.register_ranges[..],
         1u64,
         @bufs.block_offsets[..],
@@ -205,10 +208,10 @@ public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_r
         2u64,
         @bufs.block_ids[..],
         0u64
-    ) == |vr|::SVR_OK);
+    ) == |value_ranges|::SVR_OK);
 
     bufs.register_ranges[0u64].register = 99u32;
-    require_true(|vr|::verify_for_function_slices(
+    require_true(|value_ranges|::verify_for_function_slices(
         @bufs.register_ranges[..],
         1u64,
         @bufs.block_offsets[..],
@@ -220,50 +223,50 @@ public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_r
         2u64,
         @bufs.block_ids[..],
         0u64
-    ) == |vr|::SVR_ERR_UNDECLARED_REGISTER);
+    ) == |value_ranges|::SVR_ERR_UNDECLARED_REGISTER);
 }
 
 machine fill_dense_value_ranges(
-    reg_ranges: @mutable [|vr|::RegisterRangeEntry],
-    vreg_ids: @mutable [u32],
-    idx: u64,
+    register_ranges: @mutable [|value_ranges|::RegisterRangeEntry],
+    virtual_register_ids: @mutable [u32],
+    index: u64,
     count: u64
 )
-    requires count <= reg_ranges.length && count <= vreg_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx
+    requires count <= register_ranges.length && count <= virtual_register_ids.length && index <= count && count <= 1024u64
+    terminates by count - index
 {
-    match idx < count {
+    match index < count {
         false -> {},
         true -> {
-            let hi_val: i64 = ((idx + 1u64) * 10u64) as i64;
-            reg_ranges[idx] = |vr|::RegisterRangeEntry { register: idx as u32, range: make_range(0i64, hi_val) };
-            vreg_ids[idx] = idx as u32;
-            fill_dense_value_ranges(reg_ranges, vreg_ids, idx + 1u64, count)
+            let hi_value: i64 = ((index + 1u64) * 10u64) as i64;
+            register_ranges[index] = |value_ranges|::RegisterRangeEntry { register: index as u32, range: make_range(0i64, hi_value) };
+            virtual_register_ids[index] = index as u32;
+            fill_dense_value_ranges(register_ranges, virtual_register_ids, index + 1u64, count)
         }
     };
 }
 
 machine fill_sparse_vregs_and_ranges(
-    reg_ranges: @mutable [|vr|::RegisterRangeEntry],
-    vreg_ids: @mutable [u32],
-    idx: u64,
+    register_ranges: @mutable [|value_ranges|::RegisterRangeEntry],
+    virtual_register_ids: @mutable [u32],
+    index: u64,
     count: u64,
-    reverse_vregs: bool8
+    reverse_virtual_registers: bool8
 )
-    requires count <= reg_ranges.length && count <= vreg_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx
+    requires count <= register_ranges.length && count <= virtual_register_ids.length && index <= count && count <= 1024u64
+    terminates by count - index
 {
-    match idx < count {
+    match index < count {
         false -> {},
         true -> {
-            let reg_id: u32 = (idx * 2u64 + 1u64) as u32;
-            reg_ranges[idx] = |vr|::RegisterRangeEntry { register: reg_id, range: make_range(0i64, 100i64) };
-            let vreg_val: u32 = match reverse_vregs {
-                true -> (((count - 1u64 - idx) * 2u64) + 1u64) as u32,
-                false -> reg_id
+            let register_id: u32 = (index * 2u64 + 1u64) as u32;
+            register_ranges[index] = |value_ranges|::RegisterRangeEntry { register: register_id, range: make_range(0i64, 100i64) };
+            let virtual_register_value: u32 = match reverse_virtual_registers {
+                true -> (((count - 1u64 - index) * 2u64) + 1u64) as u32,
+                false -> register_id
             };
-            vreg_ids[idx] = vreg_val;
-            fill_sparse_vregs_and_ranges(reg_ranges, vreg_ids, idx + 1u64, count, reverse_vregs)
+            virtual_register_ids[index] = virtual_register_value;
+            fill_sparse_vregs_and_ranges(register_ranges, virtual_register_ids, index + 1u64, count, reverse_virtual_registers)
         }
     };
 }
@@ -271,7 +274,7 @@ machine fill_sparse_vregs_and_ranges(
 machine fill_large_block_refinements(
     block_ids: @mutable [u32],
     block_offsets: @mutable [u32],
-    block_entries: @mutable [|vr|::RegisterRangeEntry],
+    block_entries: @mutable [|value_ranges|::RegisterRangeEntry],
     blk: u64,
     block_count: u64
 )
@@ -290,8 +293,8 @@ machine fill_large_block_refinements(
             block_offsets[blk] = base as u32;
             match base < block_entries.length && base1 < block_entries.length {
                 true -> {
-                    block_entries[base] = |vr|::RegisterRangeEntry { register: base as u32, range: make_range(0i64, 5i64) };
-                    block_entries[base1] = |vr|::RegisterRangeEntry { register: base1 as u32, range: make_range(1000i64, 2000i64) };
+                    block_entries[base] = |value_ranges|::RegisterRangeEntry { register: base as u32, range: make_range(0i64, 5i64) };
+                    block_entries[base1] = |value_ranges|::RegisterRangeEntry { register: base1 as u32, range: make_range(1000i64, 2000i64) };
                 },
                 false -> {}
             };
@@ -307,36 +310,36 @@ public machine test_selected_value_ranges_unbounded_slices_above_caps(
     crashes? Trap
 {
     // 1. 80 registers (> 64), 40 blocks (> 32), 80 block refinements (> 64).
-    mutable reg_ranges: [|vr|::RegisterRangeEntry; 80];
-    mutable vreg_ids: [u32; 80];
+    mutable register_ranges: [|value_ranges|::RegisterRangeEntry; 80];
+    mutable virtual_register_ids: [u32; 80];
     mutable block_ids: [u32; 40];
     mutable block_offsets: [u32; 41];
-    mutable block_entries: [|vr|::RegisterRangeEntry; 80];
-    fill_dense_value_ranges(@mutable reg_ranges[..], @mutable vreg_ids[..], 0u64, 80u64);
+    mutable block_entries: [|value_ranges|::RegisterRangeEntry; 80];
+    fill_dense_value_ranges(@mutable register_ranges[..], @mutable virtual_register_ids[..], 0u64, 80u64);
     fill_large_block_refinements(@mutable block_ids[..], @mutable block_offsets[..], @mutable block_entries[..], 0u64, 40u64);
 
-    require_true(|prog_ep|::prog_value_ranges_verify_invariants_slices(@reg_ranges[..], 80u64, @block_offsets[..], 41u64, @block_entries[..], 80u64) == |vr|::SVR_OK);
+    require_true(|prog_ep|::prog_value_ranges_verify_invariants_slices(@register_ranges[..], 80u64, @block_offsets[..], 41u64, @block_entries[..], 80u64) == |value_ranges|::SVR_OK);
     require_true(|prog_ep|::prog_value_ranges_verify_for_function_slices(
-        @reg_ranges[..],
+        @register_ranges[..],
         80u64,
         @block_offsets[..],
         41u64,
         @block_entries[..],
         80u64,
         true,
-        @vreg_ids[..],
+        @virtual_register_ids[..],
         80u64,
         @block_ids[..],
         40u64
-    ) == |vr|::SVR_OK);
+    ) == |value_ranges|::SVR_OK);
 
     // Direct-index hit + intersection + disjoint refinement fallback on block 39.
-    let blk39_span: |vr|::BlockRangeSpan = |prog_ep|::prog_value_ranges_block_refinements_slices(@block_offsets[..], 41u64, 80u64, 39u32);
+    let blk39_span: |value_ranges|::BlockRangeSpan = |prog_ep|::prog_value_ranges_block_refinements_slices(@block_offsets[..], 41u64, 80u64, 39u32);
     require_true(blk39_span.start == 78u64 && blk39_span.end == 80u64);
-    let blk_oob_span: |vr|::BlockRangeSpan = |prog_ep|::prog_value_ranges_block_refinements_slices(@block_offsets[..], 41u64, 80u64, 40u32);
-    require_true(blk_oob_span.start == 0u64 && blk_oob_span.end == 0u64);
-    let at_78: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_range_at_block_slices(
-        @reg_ranges[..],
+    let block_oob_span: |value_ranges|::BlockRangeSpan = |prog_ep|::prog_value_ranges_block_refinements_slices(@block_offsets[..], 41u64, 80u64, 40u32);
+    require_true(block_oob_span.start == 0u64 && block_oob_span.end == 0u64);
+    let at_78: |value_ranges|::OptValueRange = |prog_ep|::prog_value_ranges_range_at_block_slices(
+        @register_ranges[..],
         80u64,
         @block_offsets[..],
         41u64,
@@ -345,9 +348,9 @@ public machine test_selected_value_ranges_unbounded_slices_above_caps(
         78u32,
         39u32
     );
-    require_true(at_78.some && |vr|::value_range_eq(at_78.value, make_range(0i64, 5i64)));
-    let at_79: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_range_at_block_slices(
-        @reg_ranges[..],
+    require_true(at_78.some && |value_ranges|::value_range_eq(at_78.value, make_range(0i64, 5i64)));
+    let at_79: |value_ranges|::OptValueRange = |prog_ep|::prog_value_ranges_range_at_block_slices(
+        @register_ranges[..],
         80u64,
         @block_offsets[..],
         41u64,
@@ -356,62 +359,62 @@ public machine test_selected_value_ranges_unbounded_slices_above_caps(
         79u32,
         39u32
     );
-    require_true(at_79.some && |vr|::value_range_eq(at_79.value, make_range(0i64, 800i64)));
+    require_true(at_79.some && |value_ranges|::value_range_eq(at_79.value, make_range(0i64, 800i64)));
 
     // 2. Sorted sparse IDs (2*i + 1) exercise O(log V) binary search path; reversed sparse IDs exercise unsorted path.
     let empty_offsets: [u32; 0] = [];
-    let empty_entries: [|vr|::RegisterRangeEntry; 0] = [];
-    fill_sparse_vregs_and_ranges(@mutable reg_ranges[..], @mutable vreg_ids[..], 0u64, 80u64, false);
+    let empty_entries: [|value_ranges|::RegisterRangeEntry; 0] = [];
+    fill_sparse_vregs_and_ranges(@mutable register_ranges[..], @mutable virtual_register_ids[..], 0u64, 80u64, false);
     require_true(|prog_ep|::prog_value_ranges_verify_for_function_slices(
-        @reg_ranges[..],
+        @register_ranges[..],
         80u64,
         @empty_offsets[..],
         0u64,
         @empty_entries[..],
         0u64,
         false,
-        @vreg_ids[..],
+        @virtual_register_ids[..],
         80u64,
         @block_ids[..],
         40u64
-    ) == |vr|::SVR_OK);
-    let sparse_hit: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_register_range_slice(@reg_ranges[..], 80u64, 159u32);
-    let sparse_miss: |vr|::OptValueRange = |prog_ep|::prog_value_ranges_register_range_slice(@reg_ranges[..], 80u64, 158u32);
-    require_true(sparse_hit.some && |vr|::value_range_eq(sparse_hit.value, make_range(0i64, 100i64)) && !sparse_miss.some);
+    ) == |value_ranges|::SVR_OK);
+    let sparse_hit: |value_ranges|::OptValueRange = |prog_ep|::prog_value_ranges_register_range_slice(@register_ranges[..], 80u64, 159u32);
+    let sparse_miss: |value_ranges|::OptValueRange = |prog_ep|::prog_value_ranges_register_range_slice(@register_ranges[..], 80u64, 158u32);
+    require_true(sparse_hit.some && |value_ranges|::value_range_eq(sparse_hit.value, make_range(0i64, 100i64)) && !sparse_miss.some);
 
-    fill_sparse_vregs_and_ranges(@mutable reg_ranges[..], @mutable vreg_ids[..], 0u64, 80u64, true);
+    fill_sparse_vregs_and_ranges(@mutable register_ranges[..], @mutable virtual_register_ids[..], 0u64, 80u64, true);
     require_true(|prog_ep|::prog_value_ranges_verify_for_function_slices(
-        @reg_ranges[..],
+        @register_ranges[..],
         80u64,
         @empty_offsets[..],
         0u64,
         @empty_entries[..],
         0u64,
         false,
-        @vreg_ids[..],
+        @virtual_register_ids[..],
         80u64,
         @block_ids[..],
         40u64
-    ) == |vr|::SVR_OK);
+    ) == |value_ranges|::SVR_OK);
 
     // Negative: single-pass precedence (inverted bounds beat unsorted keys) and undeclared register on sparse table.
-    reg_ranges[79u64].register = 160u32;
+    register_ranges[79u64].register = 160u32;
     require_true(|prog_ep|::prog_value_ranges_verify_for_function_slices(
-        @reg_ranges[..],
+        @register_ranges[..],
         80u64,
         @empty_offsets[..],
         0u64,
         @empty_entries[..],
         0u64,
         false,
-        @vreg_ids[..],
+        @virtual_register_ids[..],
         80u64,
         @block_ids[..],
         40u64
-    ) == |vr|::SVR_ERR_UNDECLARED_REGISTER);
-    let inv_unsorted: [|vr|::RegisterRangeEntry; 2] = [
-        |vr|::RegisterRangeEntry { register: 5u32, range: make_range(0i64, 10i64) },
-        |vr|::RegisterRangeEntry { register: 1u32, range: make_range(9i64, 2i64) }
+    ) == |value_ranges|::SVR_ERR_UNDECLARED_REGISTER);
+    let inv_unsorted: [|value_ranges|::RegisterRangeEntry; 2] = [
+        |value_ranges|::RegisterRangeEntry { register: 5u32, range: make_range(0i64, 10i64) },
+        |value_ranges|::RegisterRangeEntry { register: 1u32, range: make_range(9i64, 2i64) }
     ];
-    require_true(|vr|::verify_invariants_slices(@inv_unsorted[..], 2u64, @empty_offsets[..], 0u64, @empty_entries[..], 0u64) == |vr|::SVR_ERR_INVERTED_BOUNDS);
+    require_true(|value_ranges|::verify_invariants_slices(@inv_unsorted[..], 2u64, @empty_offsets[..], 0u64, @empty_entries[..], 0u64) == |value_ranges|::SVR_ERR_INVERTED_BOUNDS);
 }

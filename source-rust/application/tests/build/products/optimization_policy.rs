@@ -292,9 +292,9 @@ fn independent_supplier_uses_the_root_policy_after_rollback() {
 }
 
 fn check_supplier_policy() {
-    let repo = crate::support::repository_root();
-    package_compilation::toolchain_library::configure(&repo.join("source/library")).unwrap();
-    let fixture = repo.join("tests/fixtures/synchronization/run/independent_scalar_results");
+    let repository = crate::support::repository_root();
+    package_compilation::toolchain_library::configure(&repository.join("source/library")).unwrap();
+    let fixture = repository.join("tests/fixtures/synchronization/run/independent_scalar_results");
     let source = |name| std::fs::read_to_string(fixture.join(name)).unwrap();
     let enable = |path, name: &str| {
         source(path).replace(
@@ -365,7 +365,7 @@ fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
     let main_source = "public machine main() {}\n";
 
     // 1. Default build (no disable): succeeds with no disabled-optimization warning on stderr.
-    let default_dir = stage(
+    let default_directory = stage(
         "warn-default-on",
         &[
             ("main.omg", main_source),
@@ -380,7 +380,7 @@ fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
         ],
     );
     let default_run = omega(
-        default_dir.path(),
+        default_directory.path(),
         &[
             "build",
             "--emit-psi",
@@ -402,7 +402,7 @@ fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
     );
 
     // 2. Single disabled default-ON pass: warns on stderr naming the pass, exits 0, does not pollute stdout.
-    let single_dir = stage(
+    let single_directory = stage(
         "warn-disable-one",
         &[
             ("main.omg", main_source),
@@ -418,7 +418,7 @@ fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
         ],
     );
     let single_run = omega(
-        single_dir.path(),
+        single_directory.path(),
         &[
             "build",
             "--emit-psi",
@@ -445,7 +445,7 @@ fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
     );
 
     // 3. disable_all: warns on stderr summarizing all default optimizations disabled, exits 0, clean stdout.
-    let all_dir = stage(
+    let all_directory = stage(
         "warn-disable-all",
         &[
             ("main.omg", main_source),
@@ -461,7 +461,7 @@ fn omega_build_warns_on_stderr_when_default_optimizations_disabled() {
         ],
     );
     let all_run = omega(
-        all_dir.path(),
+        all_directory.path(),
         &[
             "build",
             "--emit-psi",

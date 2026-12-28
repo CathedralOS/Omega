@@ -228,18 +228,21 @@ fn deep_integer_math_terms_compare_order_and_hash_on_one_megabyte_stack() {
             }
             math
         };
-        let m1 = build_math(10);
-        let m2 = m1.clone();
-        let m3 = build_math(11);
-        assert_eq!(m1, m2);
-        assert_ne!(m1, m3);
-        assert_eq!(m1.cmp(&m2), std::cmp::Ordering::Equal);
-        assert_eq!(m1.cmp(&m3), std::cmp::Ordering::Less);
-        assert_eq!(m3.cmp(&m1), std::cmp::Ordering::Greater);
-        assert_eq!(hash_of(&m1), hash_of(&m2));
-        drop(m1);
-        drop(m2);
-        drop(m3);
+        let original_math = build_math(10);
+        let cloned_math = original_math.clone();
+        let different_math = build_math(11);
+        assert_eq!(original_math, cloned_math);
+        assert_ne!(original_math, different_math);
+        assert_eq!(original_math.cmp(&cloned_math), std::cmp::Ordering::Equal);
+        assert_eq!(original_math.cmp(&different_math), std::cmp::Ordering::Less);
+        assert_eq!(
+            different_math.cmp(&original_math),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(hash_of(&original_math), hash_of(&cloned_math));
+        drop(original_math);
+        drop(cloned_math);
+        drop(different_math);
     });
 }
 
@@ -264,18 +267,27 @@ fn deep_propositions_order_and_hash_on_one_megabyte_stack() {
             }
             prop
         };
-        let p1 = build_prop(0);
-        let p2 = p1.clone();
-        let p3 = build_prop(1);
-        assert_eq!(p1, p2);
-        assert_ne!(p1, p3);
-        assert_eq!(p1.cmp(&p2), std::cmp::Ordering::Equal);
-        assert_eq!(p1.cmp(&p3), std::cmp::Ordering::Less);
-        assert_eq!(p3.cmp(&p1), std::cmp::Ordering::Greater);
-        assert_eq!(hash_of(&p1), hash_of(&p2));
-        drop(p1);
-        drop(p2);
-        drop(p3);
+        let original_proposition = build_prop(0);
+        let cloned_proposition = original_proposition.clone();
+        let different_proposition = build_prop(1);
+        assert_eq!(original_proposition, cloned_proposition);
+        assert_ne!(original_proposition, different_proposition);
+        assert_eq!(
+            original_proposition.cmp(&cloned_proposition),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            original_proposition.cmp(&different_proposition),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            different_proposition.cmp(&original_proposition),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(hash_of(&original_proposition), hash_of(&cloned_proposition));
+        drop(original_proposition);
+        drop(cloned_proposition);
+        drop(different_proposition);
     });
 }
 
@@ -315,19 +327,22 @@ fn deep_proof_terms_clone_compare_order_and_hash_on_one_megabyte_stack() {
             }
             term
         };
-        let t1 = build_term(1);
-        let t2 = t1.clone();
-        let t3 = build_term(2);
-        assert_eq!(t1, t2);
-        assert_ne!(t1, t3);
-        assert_eq!(t1.cmp(&t2), std::cmp::Ordering::Equal);
-        assert_eq!(t1.cmp(&t3), std::cmp::Ordering::Less);
-        assert_eq!(t3.cmp(&t1), std::cmp::Ordering::Greater);
-        assert_eq!(hash_of(&t1), hash_of(&t2));
+        let original_term = build_term(1);
+        let cloned_term = original_term.clone();
+        let different_term = build_term(2);
+        assert_eq!(original_term, cloned_term);
+        assert_ne!(original_term, different_term);
+        assert_eq!(original_term.cmp(&cloned_term), std::cmp::Ordering::Equal);
+        assert_eq!(original_term.cmp(&different_term), std::cmp::Ordering::Less);
+        assert_eq!(
+            different_term.cmp(&original_term),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(hash_of(&original_term), hash_of(&cloned_term));
         // Drop directly on the 1 MiB stack without manual dismantling.
-        drop(t1);
-        drop(t2);
-        drop(t3);
+        drop(original_term);
+        drop(cloned_term);
+        drop(different_term);
     });
 }
 
@@ -348,28 +363,37 @@ fn deep_content_scalars_clone_compare_order_hash_and_fingerprint_on_one_megabyte
             }
             scalar
         };
-        let s1 = build_scalar("1");
-        let s2 = s1.clone();
-        let s3 = build_scalar("2");
-        assert_eq!(s1, s2);
-        assert_ne!(s1, s3);
-        assert_eq!(s1.cmp(&s2), std::cmp::Ordering::Equal);
-        assert_eq!(s1.cmp(&s3), std::cmp::Ordering::Less);
-        assert_eq!(s3.cmp(&s1), std::cmp::Ordering::Greater);
-        assert_eq!(hash_of(&s1), hash_of(&s2));
+        let original_scalar = build_scalar("1");
+        let cloned_scalar = original_scalar.clone();
+        let different_scalar = build_scalar("2");
+        assert_eq!(original_scalar, cloned_scalar);
+        assert_ne!(original_scalar, different_scalar);
+        assert_eq!(
+            original_scalar.cmp(&cloned_scalar),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            original_scalar.cmp(&different_scalar),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            different_scalar.cmp(&original_scalar),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(hash_of(&original_scalar), hash_of(&cloned_scalar));
         let algebra = ContentAlgebra {
             kind: ContentAlgebraKind::Quantity,
             parameter: "Byte".into(),
         };
-        let e1 = ContentProjectionExpression::Quantity(s1);
-        let e2 = ContentProjectionExpression::Quantity(s2);
+        let original_projection = ContentProjectionExpression::Quantity(original_scalar);
+        let cloned_projection = ContentProjectionExpression::Quantity(cloned_scalar);
         assert_eq!(
-            e1.report_fingerprint(&algebra),
-            e2.report_fingerprint(&algebra)
+            original_projection.report_fingerprint(&algebra),
+            cloned_projection.report_fingerprint(&algebra)
         );
         // Drop directly on the 1 MiB stack without manual dismantling.
-        drop(e1);
-        drop(e2);
-        drop(s3);
+        drop(original_projection);
+        drop(cloned_projection);
+        drop(different_scalar);
     });
 }

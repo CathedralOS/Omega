@@ -18,7 +18,7 @@ use tests/fixtures/entry/program.omg;
 use publication/providers/provider_selections.omg as providers;
 use publication/canonical_publish.omg as canon;
 use publication/sections/tables/publication_lists.omg as lists;
-use publication/closed_module.omg as cm;
+use publication/closed_module.omg;
 use envelope.omg as env;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
@@ -47,19 +47,19 @@ machine check(
 }
 
 public machine test_selected_providers_survive_canonical_publication(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderSelectionTests::run
     crashes? Trap
 {
-    |fixture|::unit_program(bufs);
-    |program|::add_schema(@mutable bufs.input);
-    let linux: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "linux_x86_64");
-    let mac: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "macos_arm64");
-    let duplicate: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "linux_x86_64");
-    let declaration: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "side_table::provider::Actual");
-    let identity: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Actual");
-    let application: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Actual<u64>");
+    |fixture|::unit_program(buffers);
+    |program|::add_schema(@mutable buffers.input);
+    let linux: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "linux_x86_64");
+    let mac: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "macos_arm64");
+    let duplicate: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "linux_x86_64");
+    let declaration: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "side_table::provider::Actual");
+    let identity: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "Actual");
+    let application: |wire|::ByteSpan = |program|::text(@mutable buffers.input, "Actual<u64>");
     let first: |providers|::Selection = |providers|::Selection {
         target: linux,
         schema_index: 0,
@@ -77,34 +77,38 @@ public machine test_selected_providers_survive_canonical_publication(
     second.target = mac;
     second.composition_mode = |wire|::TAG_COMPOSITION_INDEPENDENT;
     second.custody = |publication|::DeclarationCustody { kind: |publication|::CUSTODY_TOOLCHAIN_CONTRACT, .. };
-    bufs.input.interfaces.providers[0] = first;
-    bufs.input.interfaces.providers[1] = second;
-    bufs.input.interfaces.provider_count = 2;
-    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    check(published.ok && published.written <= bufs.artifact.length);
-    verify(@bufs.artifact[..published.written], false);
-    bufs.input.interfaces.providers[1].target = duplicate;
-    check(!publish(bufs));
-    bufs.input.interfaces.providers[1] = second;
-    bufs.input.interfaces.providers[0].schema_index = 1;
-    check(!publish(bufs));
-    bufs.input.interfaces.providers[0] = first;
-    bufs.input.interfaces.providers[1].custody.kind = |publication|::CUSTODY_PACKAGE;
-    check(!publish(bufs));
-    bufs.input.interfaces.providers[1] = second;
-    bufs.input.interfaces.providers[0].declaration.len = 0;
-    check(!publish(bufs));
-    |fixture|::unit_program(bufs);
-    check(bufs.input.interfaces.provider_count == 0 && publish(bufs));
+    buffers.input.interfaces.providers[0] = first;
+    buffers.input.interfaces.providers[1] = second;
+    buffers.input.interfaces.provider_count = 2;
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(published.ok && published.written <= buffers.artifact.length);
+    verify(@buffers.artifact[..published.written], false);
+    buffers.input.interfaces.providers[1].target = duplicate;
+    check(!publish(buffers));
+    buffers.input.interfaces.providers[1] = second;
+    buffers.input.interfaces.providers[0].schema_index = 1;
+    check(!publish(buffers));
+    buffers.input.interfaces.providers[0] = first;
+    buffers.input.interfaces.providers[1].custody.kind = |publication|::CUSTODY_PACKAGE;
+    check(!publish(buffers));
+    buffers.input.interfaces.providers[1] = second;
+    buffers.input.interfaces.providers[0].declaration.len = 0;
+    check(!publish(buffers));
+    |fixture|::unit_program(buffers);
+    check(buffers.input.interfaces.provider_count == 0 && publish(buffers));
 }
 
 public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderSelectionTests::run
     crashes? Trap
 {
-    |fixture|::unit_program(bufs);
+    |fixture|::unit_program(buffers);
     let owner: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(17));
     let text: @[u8] = "Entry::zuluEntry::alphau8bool";
     let parameters: [|commitment|::TextSpan; 1] = [|commitment|::TextSpan { start: 25, len: 4 }];
@@ -143,9 +147,9 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     check(number.code == |wire|::OK && number.value == 2);
     let declared: |method|::DecodedHeader = |method|::decode_header(surface, number.offset);
     check(declared.code == |wire|::OK && declared.value.requirement_identity == 2 && declared.value.has_owner_package);
-    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", owner));
-    let used: u64 = bufs.input.name_len;
-    check(|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", owner));
+    check(|canon|::append_fused_provider(@mutable buffers.input, "linux_x86_64", "Entry", surface, "Actual", owner));
+    let used: u64 = buffers.input.name_len;
+    check(|canon|::append_fused_provider(@mutable buffers.input, "linux_x86_64", "Entry", surface, "Actual", owner));
     // Construct the same schema from method spellings. The existing selection
     // accepts the duplicate only if both paths produced identical bytes.
     mutable declaration: |services|::Declaration;
@@ -161,7 +165,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], ""));
     check(|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
     check(!|services|::publish_fused(
-        @mutable bufs.input,
+        @mutable buffers.input,
         "linux_x86_64",
         "Entry",
         owner.package_digest,
@@ -174,7 +178,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
         @mutable encoded[..size - 1]
     ));
     check(|services|::publish_fused(
-        @mutable bufs.input,
+        @mutable buffers.input,
         "linux_x86_64",
         "Entry",
         owner.package_digest,
@@ -188,7 +192,7 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     ));
     |services|::reset(@mutable declaration);
     check(!|services|::publish_fused(
-        @mutable bufs.input,
+        @mutable buffers.input,
         "linux_x86_64",
         "Entry",
         owner.package_digest,
@@ -200,28 +204,32 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
         @mutable decl_indices[..],
         @mutable encoded[..]
     ));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Other", owner));
+    check(!|canon|::append_fused_provider(@mutable buffers.input, "linux_x86_64", "Entry", surface, "Other", owner));
     let other: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(42));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", other));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", surface, "Actual", |publication|::DeclarationCustody { .. }));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", @surface[..size - 1], "Actual", owner));
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "", "Other", surface, "Actual", owner));
-    check(bufs.input.name_len == used && bufs.input.interfaces.provider_count == 1 && bufs.input.interfaces.schema_count == 1);
-    bufs.input.name_len = |canon|::CANONICAL_MAX_NAMES - 1;
-    check(!|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Other", surface, "Actual", owner));
-    check(bufs.input.name_len == |canon|::CANONICAL_MAX_NAMES - 1 && bufs.input.interfaces.provider_count == 1 && bufs.input.interfaces.schema_count == 1);
-    bufs.input.name_len = used;
-    check(|canon|::append_fused_provider(@mutable bufs.input, "macos_arm64", "Entry", surface, "Actual", owner));
-    check(bufs.input.interfaces.provider_count == 2 && bufs.input.interfaces.schema_count == 1);
-    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    check(published.ok && published.written <= bufs.artifact.length);
-    verify(@bufs.artifact[..published.written], true);
+    check(!|canon|::append_fused_provider(@mutable buffers.input, "linux_x86_64", "Entry", surface, "Actual", other));
+    check(!|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Entry", surface, "Actual", |publication|::DeclarationCustody { .. }));
+    check(!|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Entry", @surface[..size - 1], "Actual", owner));
+    check(!|canon|::append_fused_provider(@mutable buffers.input, "", "Other", surface, "Actual", owner));
+    check(buffers.input.name_len == used && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
+    buffers.input.name_len = |canon|::CANONICAL_MAX_NAMES - 1;
+    check(!|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Other", surface, "Actual", owner));
+    check(buffers.input.name_len == |canon|::CANONICAL_MAX_NAMES - 1 && buffers.input.interfaces.provider_count == 1 && buffers.input.interfaces.schema_count == 1);
+    buffers.input.name_len = used;
+    check(|canon|::append_fused_provider(@mutable buffers.input, "macos_arm64", "Entry", surface, "Actual", owner));
+    check(buffers.input.interfaces.provider_count == 2 && buffers.input.interfaces.schema_count == 1);
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(published.ok && published.written <= buffers.artifact.length);
+    verify(@buffers.artifact[..published.written], true);
 }
 
 machine publish(
-    bufs: @mutable |fixture|::PublishTestBufs
+    buffers: @mutable |fixture|::PublishTestBufs
 ) -> bool8 {
-    |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok
+    |canon|::publish_canonical_psiart_v4(@buffers.input, @mutable buffers.scratch, @mutable buffers.artifact[..]).ok
 }
 
 machine verify(
@@ -230,7 +238,7 @@ machine verify(
 )
     crashes? Trap
 {
-    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |closed_module|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);

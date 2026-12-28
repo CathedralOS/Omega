@@ -403,24 +403,24 @@ public machine matches_external_exit_edges(
 public machine validate_tails(
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     tails: @TailSites,
     tail_edges: @[u64],
     tail_callees: @[u64],
     owner: u64,
     heads: @mutable [u64]
 ) -> bool8 {
-    validate_tails_slices(table, block_rows, block_params, body, params, tail_edges, tail_callees, tails.count, tails.owner_edge, owner, heads)
+    validate_tails_slices(table, block_rows, block_parameters, body, parameters, tail_edges, tail_callees, tails.count, tails.owner_edge, owner, heads)
 }
 
 public machine validate_tails_slices(
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     tail_edges: @[u64],
     tail_callees: @[u64],
     tail_count: u64,
@@ -433,11 +433,11 @@ public machine validate_tails_slices(
     validate_tails_slices_with_records(
         table,
         block_rows,
-        block_params,
+        block_parameters,
         @empty_records[..],
         @empty_transfers[..],
         body,
-        params,
+        parameters,
         tail_edges,
         tail_callees,
         tail_count,
@@ -450,7 +450,7 @@ public machine validate_tails_slices(
 public machine validate_tails_slices_with_records(
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     block_transfers: @[|inputs|::BlockInputs],
     body: @|scalar|::ScalarBodyResult,
@@ -482,7 +482,7 @@ public machine validate_tails_slices_with_records(
                 body.layout.parameters.span
             ));
             match {
-                root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) || !records_match -> false,
+                root >= block_rows.length || !signature_matches(block_parameters, block_rows[root], params, body.parameter_count, 0) || !records_match -> false,
                 _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, false, heads, root, 0)
             }
         }
@@ -586,9 +586,9 @@ public machine unique_edge_source(
 }
 
 public machine signature_matches(
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     row: |scalar|::ScalarBlock,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     count: u64,
     index: u64
 ) -> bool8
@@ -598,9 +598,9 @@ public machine signature_matches(
     let outcome: bool8 = match {
         count != row.param_count -> false,
         index == count -> true,
-        index >= params.length || row.first_param >= block_params.length || index >= block_params.length - row.first_param -> false,
-        !|scalar|::same_qualified_type(block_params[row.first_param + index].scalar_type, params[index].scalar_type) -> false,
-        _ -> signature_matches(block_params, row, params, count, index + 1)
+        index >= parameters.length || row.first_param >= block_parameters.length || index >= block_parameters.length - row.first_param -> false,
+        !|scalar|::same_qualified_type(block_parameters[row.first_param + index].scalar_type, parameters[index].scalar_type) -> false,
+        _ -> signature_matches(block_parameters, row, parameters, count, index + 1)
     };
     outcome
 }
@@ -760,21 +760,21 @@ machine formations_slices(
 // valid_ops independently enforces unique operation IDs. The equal count
 // and membership check therefore cover the entire runtime inventory.
 public machine matches_runtime_sites(
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     ids: @[u64],
     index: u64,
     matched: u64,
     native_admission: bool8
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
     let outcome: bool8 = match {
-        index >= ops.length -> matched == ids.length,
-        !native_admission && ops[index].kind == |scalar|::SELECT_MACHINE -> false,
-        ops[index].kind != |scalar|::CALL_MACHINE -> matches_runtime_sites(ops, ids, index + 1, matched, native_admission),
-        matched >= ids.length || |foundation|::bsearch_u64(ids, ops[index].id, 0, ids.length) >= ids.length -> false,
-        _ -> matches_runtime_sites(ops, ids, index + 1, matched + 1, native_admission)
+        index >= operations.length -> matched == ids.length,
+        !native_admission && operations[index].kind == |scalar|::SELECT_MACHINE -> false,
+        operations[index].kind != |scalar|::CALL_MACHINE -> matches_runtime_sites(operations, ids, index + 1, matched, native_admission),
+        matched >= ids.length || |foundation|::bsearch_u64(ids, operations[index].id, 0, ids.length) >= ids.length -> false,
+        _ -> matches_runtime_sites(operations, ids, index + 1, matched + 1, native_admission)
     };
     outcome
 }

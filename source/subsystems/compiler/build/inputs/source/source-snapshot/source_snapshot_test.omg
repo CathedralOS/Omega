@@ -1,5 +1,5 @@
-use {wire}/hashes/digest_encoder.omg as dde;
-use source_snapshot_core.omg as ss;
+use {wire}/hashes/digest_encoder.omg;
+use source_snapshot_core.omg;
 
 public trait SourceSnapshotTests {
     machine run()
@@ -7,7 +7,7 @@ public trait SourceSnapshotTests {
 }
 
 data PoolWrite [copy] {
-    span: |ss|::NameSpan;
+    span: |source_snapshot_core|::NameSpan;
     next_len: u64;
 }
 
@@ -53,21 +53,21 @@ machine copy_literal(
 
 machine append_literal(
     pool: @mutable [u8],
-    pool_len: u64,
+    pool_length: u64,
     text: @[u8]
 ) -> PoolWrite
-    requires pool_len <= pool.length
+    requires pool_length <= pool.length
     ensures result.next_len <= pool.length
     crashes? Trap
 {
-    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
+    let outcome: PoolWrite = match text.length <= pool.length - pool_length {
         false -> {
             crash Trap;
         },
         true -> {
-            copy_literal(pool, pool_len, text, 0u64);
-            let span: |ss|::NameSpan = |ss|::NameSpan { offset: pool_len, len: text.length };
-            PoolWrite { span: span, next_len: pool_len + text.length }
+            copy_literal(pool, pool_length, text, 0u64);
+            let span: |source_snapshot_core|::NameSpan = |source_snapshot_core|::NameSpan { offset: pool_length, len: text.length };
+            PoolWrite { span: span, next_len: pool_length + text.length }
         }
     };
     outcome
@@ -101,12 +101,12 @@ machine digests_equal(
 }
 
 machine make_dir_row(
-    name: |ss|::NameSpan
-) -> |ss|::CapturedMetadataRow {
+    name: |source_snapshot_core|::NameSpan
+) -> |source_snapshot_core|::CapturedMetadataRow {
     mutable depth: [u8; 32];
-    |ss|::CapturedMetadataRow {
+    |source_snapshot_core|::CapturedMetadataRow {
         name: name,
-        kind: |ss|::ROW_KIND_DIRECTORY,
+        kind: |source_snapshot_core|::ROW_KIND_DIRECTORY,
         executable: false,
         logical_byte_length: 0u64,
         has_digest: false,
@@ -115,31 +115,31 @@ machine make_dir_row(
 }
 
 machine make_file_row(
-    name: |ss|::NameSpan,
+    name: |source_snapshot_core|::NameSpan,
     executable: bool8,
     content: @[u8]
-) -> |ss|::CapturedMetadataRow {
-    |ss|::CapturedMetadataRow {
+) -> |source_snapshot_core|::CapturedMetadataRow {
+    |source_snapshot_core|::CapturedMetadataRow {
         name: name,
-        kind: |ss|::ROW_KIND_FILE,
+        kind: |source_snapshot_core|::ROW_KIND_FILE,
         executable: executable,
         logical_byte_length: content.length,
         has_digest: true,
-        content_digest: |dde|::content_identity(content)
+        content_digest: |digest_encoder|::content_identity(content)
     }
 }
 
 machine make_symlink_row(
-    name: |ss|::NameSpan,
+    name: |source_snapshot_core|::NameSpan,
     target: @[u8]
-) -> |ss|::CapturedMetadataRow {
-    |ss|::CapturedMetadataRow {
+) -> |source_snapshot_core|::CapturedMetadataRow {
+    |source_snapshot_core|::CapturedMetadataRow {
         name: name,
-        kind: |ss|::ROW_KIND_SYMLINK,
+        kind: |source_snapshot_core|::ROW_KIND_SYMLINK,
         executable: false,
         logical_byte_length: target.length,
         has_digest: true,
-        content_digest: |dde|::content_identity(target)
+        content_digest: |digest_encoder|::content_identity(target)
     }
 }
 
@@ -158,84 +158,91 @@ public machine test_canonicalize_commitments_and_order_independence()
     let p_link: PoolWrite = append_literal(@mutable pool[..], p_dir_sub_c.next_len, "link.omg");
 
     // 1. canonicalize_capture_rows sorts unsorted rows and rejects duplicates.
-    mutable unsorted: [|ss|::CapturedMetadataRow; 4] = [
+    mutable unsorted: [|source_snapshot_core|::CapturedMetadataRow; 4] = [
         make_dir_row(p_dir_b.span),
         make_dir_row(p_a.span),
         make_dir_row(p_root.span),
         make_dir_row(p_dir.span)
     ];
-    require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable unsorted[..], 4u64) == |ss|::SNAP_OK);
-    require_true(|ss|::compare_spans(@pool[..], unsorted[0].name, p_root.span) == 0i8);
-    require_true(|ss|::compare_spans(@pool[..], unsorted[1].name, p_a.span) == 0i8);
-    require_true(|ss|::compare_spans(@pool[..], unsorted[2].name, p_dir.span) == 0i8);
-    require_true(|ss|::compare_spans(@pool[..], unsorted[3].name, p_dir_b.span) == 0i8);
+    require_true(|source_snapshot_core|::canonicalize_capture_rows(@pool[..], @mutable unsorted[..], 4u64) == |source_snapshot_core|::SNAP_OK);
+    require_true(|source_snapshot_core|::compare_spans(@pool[..], unsorted[0].name, p_root.span) == 0i8);
+    require_true(|source_snapshot_core|::compare_spans(@pool[..], unsorted[1].name, p_a.span) == 0i8);
+    require_true(|source_snapshot_core|::compare_spans(@pool[..], unsorted[2].name, p_dir.span) == 0i8);
+    require_true(|source_snapshot_core|::compare_spans(@pool[..], unsorted[3].name, p_dir_b.span) == 0i8);
 
-    mutable dup_rows: [|ss|::CapturedMetadataRow; 3] = [
+    mutable dup_rows: [|source_snapshot_core|::CapturedMetadataRow; 3] = [
         make_dir_row(p_dir_b.span),
         make_dir_row(p_root.span),
         make_dir_row(p_dir_b.span)
     ];
-    require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable dup_rows[..], 3u64) == |ss|::SNAP_ERR_DUPLICATE_NAME);
+    require_true(|source_snapshot_core|::canonicalize_capture_rows(@pool[..], @mutable dup_rows[..], 3u64) == |source_snapshot_core|::SNAP_ERR_DUPLICATE_NAME);
 
     // 2. Order-independent BLAKE3 commitments via build_retained_entries_input.
-    mutable enc: |dde|::DomainDigestEncoder;
-    let file_a: |ss|::CapturedMetadataRow = make_file_row(p_a.span, false, "alpha");
-    let file_b: |ss|::CapturedMetadataRow = make_file_row(p_dir_b.span, true, "beta");
-    let link_row: |ss|::CapturedMetadataRow = make_symlink_row(p_link.span, "a.omg");
-    let ordered_in: [|ss|::CapturedMetadataRow; 4] = [file_a, make_dir_row(p_dir.span), file_b, link_row];
-    let shuffled_in: [|ss|::CapturedMetadataRow; 4] = [link_row, file_b, file_a, make_dir_row(p_dir.span)];
+    mutable enc: |digest_encoder|::DomainDigestEncoder;
+    let file_a: |source_snapshot_core|::CapturedMetadataRow = make_file_row(p_a.span, false, "alpha");
+    let file_b: |source_snapshot_core|::CapturedMetadataRow = make_file_row(p_dir_b.span, true, "beta");
+    let link_row: |source_snapshot_core|::CapturedMetadataRow = make_symlink_row(p_link.span, "a.omg");
+    let ordered_in: [|source_snapshot_core|::CapturedMetadataRow; 4] = [file_a, make_dir_row(p_dir.span), file_b, link_row];
+    let shuffled_in: [|source_snapshot_core|::CapturedMetadataRow; 4] = [link_row, file_b, file_a, make_dir_row(p_dir.span)];
 
-    mutable out_ordered: [|ss|::CapturedMetadataRow; 8];
-    mutable out_shuffled: [|ss|::CapturedMetadataRow; 8];
-    let r_ord: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+    mutable out_ordered: [|source_snapshot_core|::CapturedMetadataRow; 8];
+    mutable out_shuffled: [|source_snapshot_core|::CapturedMetadataRow; 8];
+    let r_ord: |source_snapshot_core|::RetainedInputResult = |source_snapshot_core|::build_retained_entries_input(
         @mutable enc,
         @pool[..],
         @ordered_in[..],
         4u64,
         @mutable out_ordered[..],
-        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+        |source_snapshot_core|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
     );
-    let r_shuf: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+    let r_shuf: |source_snapshot_core|::RetainedInputResult = |source_snapshot_core|::build_retained_entries_input(
         @mutable enc,
         @pool[..],
         @shuffled_in[..],
         4u64,
         @mutable out_shuffled[..],
-        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+        |source_snapshot_core|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
     );
-    require_true(r_ord.status == |ss|::SNAP_OK && r_ord.row_count == 5u64);
-    require_true(r_shuf.status == |ss|::SNAP_OK && r_shuf.row_count == 5u64);
+    require_true(r_ord.status == |source_snapshot_core|::SNAP_OK && r_ord.row_count == 5u64);
+    require_true(r_shuf.status == |source_snapshot_core|::SNAP_OK && r_shuf.row_count == 5u64);
     require_true(r_ord.aggregate_content_bytes == 14u64); // 5 ("alpha") + 4 ("beta") + 5 ("a.omg")
     require_true(digests_equal(r_ord.commitment, r_shuf.commitment));
 
     // Changing executable bit changes the commitment.
-    let file_b_nonexec: |ss|::CapturedMetadataRow = make_file_row(p_dir_b.span, false, "beta");
-    let changed_in: [|ss|::CapturedMetadataRow; 4] = [file_a, make_dir_row(p_dir.span), file_b_nonexec, link_row];
-    let r_chg: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+    let file_b_nonexec: |source_snapshot_core|::CapturedMetadataRow = make_file_row(p_dir_b.span, false, "beta");
+    let changed_in: [|source_snapshot_core|::CapturedMetadataRow; 4] = [file_a, make_dir_row(p_dir.span), file_b_nonexec, link_row];
+    let r_chg: |source_snapshot_core|::RetainedInputResult = |source_snapshot_core|::build_retained_entries_input(
         @mutable enc,
         @pool[..],
         @changed_in[..],
         4u64,
         @mutable out_shuffled[..],
-        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+        |source_snapshot_core|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
     );
-    require_true(r_chg.status == |ss|::SNAP_OK && !digests_equal(r_ord.commitment, r_chg.commitment));
+    require_true(r_chg.status == |source_snapshot_core|::SNAP_OK && !digests_equal(r_ord.commitment, r_chg.commitment));
 
     // Duplicate retained entries fail with SNAP_ERR_DUPLICATE_NAME.
-    let dup_in: [|ss|::CapturedMetadataRow; 2] = [file_a, file_a];
-    let r_dup: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(
+    let dup_in: [|source_snapshot_core|::CapturedMetadataRow; 2] = [file_a, file_a];
+    let r_dup: |source_snapshot_core|::RetainedInputResult = |source_snapshot_core|::build_retained_entries_input(
         @mutable enc,
         @pool[..],
         @dup_in[..],
         2u64,
         @mutable out_shuffled[..],
-        |ss|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+        |source_snapshot_core|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
     );
-    require_true(r_dup.status == |ss|::SNAP_ERR_DUPLICATE_NAME);
+    require_true(r_dup.status == |source_snapshot_core|::SNAP_ERR_DUPLICATE_NAME);
 
     // Row limit enforcement.
-    let r_lim: |ss|::RetainedInputResult = |ss|::build_retained_entries_input(@mutable enc, @pool[..], @ordered_in[..], 4u64, @mutable out_shuffled[..], 3u64);
-    require_true(r_lim.status == |ss|::SNAP_ERR_ROW_LIMIT);
+    let r_limit: |source_snapshot_core|::RetainedInputResult = |source_snapshot_core|::build_retained_entries_input(
+        @mutable enc,
+        @pool[..],
+        @ordered_in[..],
+        4u64,
+        @mutable out_shuffled[..],
+        3u64
+    );
+    require_true(r_limit.status == |source_snapshot_core|::SNAP_ERR_ROW_LIMIT);
 }
 
 public machine test_physical_modes_direct_children_required_members_and_requests()
@@ -254,11 +261,11 @@ public machine test_physical_modes_direct_children_required_members_and_requests
     let p_bad_rel: PoolWrite = append_literal(@mutable pool[..], p_missing.next_len, "dir/../escape.omg");
 
     // 1. Physical row admission: canonical Unix modes (0o555 dir, 0o444/0o555 file), symlink, unsupported, content ceiling.
-    let digest_a: [u8; 32] = |dde|::content_identity("payload");
-    let dir_bad_mode: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+    let digest_a: [u8; 32] = |digest_encoder|::content_identity("payload");
+    let dir_bad_mode: |source_snapshot_core|::PhysicalAdmitResult = |source_snapshot_core|::admit_physical_row(
         p_dir.span,
-        |ss|::PhysicalRowSpec {
-            kind: |ss|::ROW_KIND_DIRECTORY,
+        |source_snapshot_core|::PhysicalRowSpec {
+            kind: |source_snapshot_core|::ROW_KIND_DIRECTORY,
             is_unix: true,
             unix_mode: 493u32, // 0o755 (writable!)
             executable_flag: false,
@@ -267,54 +274,54 @@ public machine test_physical_modes_direct_children_required_members_and_requests
         },
         0u64
     );
-    require_true(dir_bad_mode.status == |ss|::SNAP_ERR_NON_CANONICAL_MODE);
+    require_true(dir_bad_mode.status == |source_snapshot_core|::SNAP_ERR_NON_CANONICAL_MODE);
 
-    let dir_ok: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+    let dir_ok: |source_snapshot_core|::PhysicalAdmitResult = |source_snapshot_core|::admit_physical_row(
         p_dir.span,
-        |ss|::PhysicalRowSpec {
-            kind: |ss|::ROW_KIND_DIRECTORY,
+        |source_snapshot_core|::PhysicalRowSpec {
+            kind: |source_snapshot_core|::ROW_KIND_DIRECTORY,
             is_unix: true,
-            unix_mode: |ss|::UNIX_MODE_DIR_CANONICAL,
+            unix_mode: |source_snapshot_core|::UNIX_MODE_DIR_CANONICAL,
             executable_flag: false,
             byte_length: 0u64,
             content_digest: digest_a
         },
         0u64
     );
-    require_true(dir_ok.status == |ss|::SNAP_OK && dir_ok.is_dir);
+    require_true(dir_ok.status == |source_snapshot_core|::SNAP_OK && dir_ok.is_dir);
 
-    let file_exec: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+    let file_exec: |source_snapshot_core|::PhysicalAdmitResult = |source_snapshot_core|::admit_physical_row(
         p_a.span,
-        |ss|::PhysicalRowSpec {
-            kind: |ss|::ROW_KIND_FILE,
+        |source_snapshot_core|::PhysicalRowSpec {
+            kind: |source_snapshot_core|::ROW_KIND_FILE,
             is_unix: true,
-            unix_mode: |ss|::UNIX_MODE_FILE_EXEC,
+            unix_mode: |source_snapshot_core|::UNIX_MODE_FILE_EXEC,
             executable_flag: false,
             byte_length: 7u64,
             content_digest: digest_a
         },
         10u64
     );
-    require_true(file_exec.status == |ss|::SNAP_OK && file_exec.row.executable && file_exec.aggregate_content_bytes == 17u64);
+    require_true(file_exec.status == |source_snapshot_core|::SNAP_OK && file_exec.row.executable && file_exec.aggregate_content_bytes == 17u64);
 
-    let file_overflow: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+    let file_overflow: |source_snapshot_core|::PhysicalAdmitResult = |source_snapshot_core|::admit_physical_row(
         p_a.span,
-        |ss|::PhysicalRowSpec {
-            kind: |ss|::ROW_KIND_FILE,
+        |source_snapshot_core|::PhysicalRowSpec {
+            kind: |source_snapshot_core|::ROW_KIND_FILE,
             is_unix: false,
             unix_mode: 0u32,
             executable_flag: false,
             byte_length: 100u64,
             content_digest: digest_a
         },
-        |ss|::CANONICAL_BUILD_SOURCE_CONTENT_BYTE_LIMIT - 50u64
+        |source_snapshot_core|::CANONICAL_BUILD_SOURCE_CONTENT_BYTE_LIMIT - 50u64
     );
-    require_true(file_overflow.status == |ss|::SNAP_ERR_CONTENT_BYTE_LIMIT);
+    require_true(file_overflow.status == |source_snapshot_core|::SNAP_ERR_CONTENT_BYTE_LIMIT);
 
-    let unsupported: |ss|::PhysicalAdmitResult = |ss|::admit_physical_row(
+    let unsupported: |source_snapshot_core|::PhysicalAdmitResult = |source_snapshot_core|::admit_physical_row(
         p_a.span,
-        |ss|::PhysicalRowSpec {
-            kind: |ss|::ROW_KIND_UNSUPPORTED,
+        |source_snapshot_core|::PhysicalRowSpec {
+            kind: |source_snapshot_core|::ROW_KIND_UNSUPPORTED,
             is_unix: true,
             unix_mode: 0u32,
             executable_flag: false,
@@ -323,10 +330,10 @@ public machine test_physical_modes_direct_children_required_members_and_requests
         },
         0u64
     );
-    require_true(unsupported.status == |ss|::SNAP_ERR_UNSUPPORTED_KIND);
+    require_true(unsupported.status == |source_snapshot_core|::SNAP_ERR_UNSUPPORTED_KIND);
 
     // 2. Direct children lookup and required_members verification on sorted tree (including "dir-other" between "dir" and "dir/").
-    let tree: [|ss|::CapturedMetadataRow; 7] = [
+    let tree: [|source_snapshot_core|::CapturedMetadataRow; 7] = [
         make_dir_row(p_root.span),
         make_dir_row(p_a.span),
         make_dir_row(p_dir.span),
@@ -336,44 +343,63 @@ public machine test_physical_modes_direct_children_required_members_and_requests
         make_dir_row(p_dir_sub_c.span)
     ];
     mutable children: [u64; 8];
-    let root_kids: |ss|::DirectChildrenResult = |ss|::direct_children_of_dir(@pool[..], @tree[..], 7u64, p_root.span, @mutable children[..]);
+    let root_kids: |source_snapshot_core|::DirectChildrenResult = |source_snapshot_core|::direct_children_of_dir(
+        @pool[..],
+        @tree[..],
+        7u64,
+        p_root.span,
+        @mutable children[..]
+    );
     // Root direct children: "a.omg" (idx 1), "dir" (idx 2), "dir-other" (idx 3).
-    require_true(root_kids.status == |ss|::SNAP_OK && root_kids.count == 3u64 && children[0] == 1u64 && children[1] == 2u64 && children[2] == 3u64);
+    require_true(root_kids.status == |source_snapshot_core|::SNAP_OK && root_kids.count == 3u64 && children[0] == 1u64 && children[1] == 2u64
+        && children[2] == 3u64);
 
-    let dir_kids: |ss|::DirectChildrenResult = |ss|::direct_children_of_dir(@pool[..], @tree[..], 7u64, p_dir.span, @mutable children[..]);
+    let dir_kids: |source_snapshot_core|::DirectChildrenResult = |source_snapshot_core|::direct_children_of_dir(
+        @pool[..],
+        @tree[..],
+        7u64,
+        p_dir.span,
+        @mutable children[..]
+    );
     // "dir" direct children: "dir/b.omg" (idx 4) and "dir/sub" (idx 5), skipping "dir-other" and "dir/sub/c.omg".
-    require_true(dir_kids.status == |ss|::SNAP_OK && dir_kids.count == 2u64 && children[0] == 4u64 && children[1] == 5u64);
+    require_true(dir_kids.status == |source_snapshot_core|::SNAP_OK && dir_kids.count == 2u64 && children[0] == 4u64 && children[1] == 5u64);
 
-    let req_ok: [|ss|::NameSpan; 2] = [p_a.span, p_dir_sub_c.span];
-    require_true(|ss|::require_source_members(@pool[..], @tree[..], 7u64, @req_ok[..], 2u64) == |ss|::SNAP_OK);
-    let req_miss: [|ss|::NameSpan; 2] = [p_a.span, p_missing.span];
-    require_true(|ss|::require_source_members(@pool[..], @tree[..], 7u64, @req_miss[..], 2u64) == |ss|::SNAP_ERR_MISSING_REQUIRED_MEMBER);
+    let present_required_members: [|source_snapshot_core|::NameSpan; 2] = [p_a.span, p_dir_sub_c.span];
+    require_true(|source_snapshot_core|::require_source_members(@pool[..], @tree[..], 7u64, @present_required_members[..], 2u64) == |source_snapshot_core|::SNAP_OK);
+    let missing_required_members: [|source_snapshot_core|::NameSpan; 2] = [p_a.span, p_missing.span];
+    require_true(|source_snapshot_core|::require_source_members(@pool[..], @tree[..], 7u64, @missing_required_members[..], 2u64) == |source_snapshot_core|::SNAP_ERR_MISSING_REQUIRED_MEMBER);
 
     // 3. Non-nested capture request validation (including "dir-other" sitting between "dir" and "dir/b.omg" in byte order!).
-    mutable good_req: [|ss|::CaptureRequestRow; 3] = [
-        |ss|::CaptureRequestRow { name: p_dir_other.span, required: true },
-        |ss|::CaptureRequestRow { name: p_dir.span, required: true },
-        |ss|::CaptureRequestRow { name: p_a.span, required: false }
+    mutable good_request: [|source_snapshot_core|::CaptureRequestRow; 3] = [
+        |source_snapshot_core|::CaptureRequestRow { name: p_dir_other.span, required: true },
+        |source_snapshot_core|::CaptureRequestRow { name: p_dir.span, required: true },
+        |source_snapshot_core|::CaptureRequestRow { name: p_a.span, required: false }
     ];
-    require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable good_req[..], 3u64) == |ss|::SNAP_OK);
+    require_true(|source_snapshot_core|::validate_capture_request_non_nested(@pool[..], @mutable good_request[..], 3u64) == |source_snapshot_core|::SNAP_OK);
 
-    mutable nested_req: [|ss|::CaptureRequestRow; 3] = [
-        |ss|::CaptureRequestRow { name: p_dir_b.span, required: true },
-        |ss|::CaptureRequestRow { name: p_dir_other.span, required: false },
-        |ss|::CaptureRequestRow { name: p_dir.span, required: true }
+    mutable nested_request: [|source_snapshot_core|::CaptureRequestRow; 3] = [
+        |source_snapshot_core|::CaptureRequestRow { name: p_dir_b.span, required: true },
+        |source_snapshot_core|::CaptureRequestRow { name: p_dir_other.span, required: false },
+        |source_snapshot_core|::CaptureRequestRow { name: p_dir.span, required: true }
     ];
-    require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable nested_req[..], 3u64) == |ss|::SNAP_ERR_NESTED_REQUEST);
+    require_true(|source_snapshot_core|::validate_capture_request_non_nested(@pool[..], @mutable nested_request[..], 3u64) == |source_snapshot_core|::SNAP_ERR_NESTED_REQUEST);
 
-    mutable bad_name_req: [|ss|::CaptureRequestRow; 1] = [|ss|::CaptureRequestRow { name: p_bad_rel.span, required: true }];
-    require_true(|ss|::validate_capture_request_non_nested(@pool[..], @mutable bad_name_req[..], 1u64) == |ss|::SNAP_ERR_NON_CANONICAL_NAME);
+    mutable bad_name_request: [|source_snapshot_core|::CaptureRequestRow; 1] = [|source_snapshot_core|::CaptureRequestRow { name: p_bad_rel.span, required: true }];
+    require_true(|source_snapshot_core|::validate_capture_request_non_nested(@pool[..], @mutable bad_name_request[..], 1u64) == |source_snapshot_core|::SNAP_ERR_NON_CANONICAL_NAME);
 
     // 4. Out-of-bounds spans fail closed instead of comparing equal to row 0.
-    let oob_name: |ss|::NameSpan = |ss|::NameSpan { offset: pool.length + 1u64, len: 2u64 };
-    require_true(|ss|::compare_spans(@pool[..], p_a.span, oob_name) == 2i8);
-    require_true(!|ss|::lookup_sorted_row(@pool[..], @tree[..], 7u64, oob_name).found);
-    require_true(|ss|::first_sorted_index_ge(@pool[..], @tree[..], 7u64, oob_name) == 7u64);
-    mutable oob_rows: [|ss|::CapturedMetadataRow; 1] = [make_dir_row(oob_name)];
-    require_true(|ss|::canonicalize_capture_rows(@pool[..], @mutable oob_rows[..], 1u64) == |ss|::SNAP_ERR_NON_CANONICAL_NAME);
-    let oob_kids: |ss|::DirectChildrenResult = |ss|::direct_children_of_dir(@pool[..], @tree[..], 7u64, oob_name, @mutable children[..]);
-    require_true(oob_kids.status == |ss|::SNAP_ERR_NON_CANONICAL_NAME && oob_kids.count == 0u64);
+    let oob_name: |source_snapshot_core|::NameSpan = |source_snapshot_core|::NameSpan { offset: pool.length + 1u64, len: 2u64 };
+    require_true(|source_snapshot_core|::compare_spans(@pool[..], p_a.span, oob_name) == 2i8);
+    require_true(!|source_snapshot_core|::lookup_sorted_row(@pool[..], @tree[..], 7u64, oob_name).found);
+    require_true(|source_snapshot_core|::first_sorted_index_ge(@pool[..], @tree[..], 7u64, oob_name) == 7u64);
+    mutable oob_rows: [|source_snapshot_core|::CapturedMetadataRow; 1] = [make_dir_row(oob_name)];
+    require_true(|source_snapshot_core|::canonicalize_capture_rows(@pool[..], @mutable oob_rows[..], 1u64) == |source_snapshot_core|::SNAP_ERR_NON_CANONICAL_NAME);
+    let oob_kids: |source_snapshot_core|::DirectChildrenResult = |source_snapshot_core|::direct_children_of_dir(
+        @pool[..],
+        @tree[..],
+        7u64,
+        oob_name,
+        @mutable children[..]
+    );
+    require_true(oob_kids.status == |source_snapshot_core|::SNAP_ERR_NON_CANONICAL_NAME && oob_kids.count == 0u64);
 }

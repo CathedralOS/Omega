@@ -286,28 +286,28 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
         self.0.projected_identity(subject)
     }
 
-    fn value(&mut self, id: ValueId, ty: ScalarType) -> Result<ScalarTerm, Self::Error> {
-        self.0.value(id, ty)
+    fn value(&mut self, id: ValueId, value_type: ScalarType) -> Result<ScalarTerm, Self::Error> {
+        self.0.value(id, value_type)
     }
     fn field(
         &mut self,
         version: ContentPlaceVersion,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         if version != ContentPlaceVersion::Current {
             return Err("a default predicate observes invocation-entry contents");
         }
-        self.0.field(version, root, path, ty)
+        self.0.field(version, root, path, value_type)
     }
     fn extent(
         &mut self,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
-        ty: IntegerType,
+        value_type: IntegerType,
     ) -> Result<ScalarTerm, Self::Error> {
-        self.0.extent(root, path, ty)
+        self.0.extent(root, path, value_type)
     }
     fn byte_predicate(
         &mut self,
@@ -321,9 +321,9 @@ impl crate::substitution::clauses::ClauseBindings for DefaultBindings {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
-        self.0.structural_read(root, path, ty)
+        self.0.structural_read(root, path, value_type)
     }
     fn case(
         &mut self,
@@ -709,7 +709,7 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
         &mut self,
         root: PlaceId,
         path: &[semantic_vocabulary::ScalarReadProjection],
-        ty: ScalarType,
+        value_type: ScalarType,
     ) -> Result<ScalarTerm, Self::Error> {
         Ok(ScalarTerm::StructuralRead {
             root: self.root,
@@ -718,7 +718,7 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
                 path,
                 semantic_vocabulary::ScalarReadProjection::Referent,
             )?,
-            scalar_type: ty,
+            scalar_type: value_type,
         })
     }
 

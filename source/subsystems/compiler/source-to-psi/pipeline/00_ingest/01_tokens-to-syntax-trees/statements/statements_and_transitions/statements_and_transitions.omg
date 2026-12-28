@@ -7,20 +7,20 @@
 
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use assembly.omg as asm;
+use assembly.omg;
 use compound_assignment.omg as compound;
 use patterns/pattern_fields.omg as pat_fields;
-use patterns/pattern_let.omg as pat_let;
+use patterns/pattern_let.omg;
 use patterns/proof_outputs.omg as proofs;
 use sequence.omg;
 use statements.omg;
 use transitions/transition_blocks.omg as tblocks;
 use transitions/transitions.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public machine parse_statements(
     source: @[u8],
@@ -57,16 +57,16 @@ public machine parse_assembly_machine_body(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
-) -> |asm|::Result
+) -> |assembly|::Result
     crashes? Trap
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |asm|::Result = match |refs|::stack_create() {
-        |refs|::StackCreateOutcome::Failed -> |asm|::Result::Incomplete,
-        |refs|::StackCreateOutcome::Ok { stack as created } -> {
-            mutable stack: |refs|::Stack = move created;
-            let parsed: |asm|::Result = |asm|::parse_machine_body(source, stream, cursor, generation, table, @mutable stack);
-            |refs|::stack_release(move stack);
+    let outcome: |assembly|::Result = match |references|::stack_create() {
+        |references|::StackCreateOutcome::Failed -> |assembly|::Result::Incomplete,
+        |references|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |references|::Stack = move created;
+            let parsed: |assembly|::Result = |assembly|::parse_machine_body(source, stream, cursor, generation, table, @mutable stack);
+            |references|::stack_release(move stack);
             parsed
         }
     };
@@ -109,7 +109,7 @@ public machine bind_pattern_let(
     initializer: |spans|::PageHandle,
     span: |spans|::SyntaxSourceSpan
 ) -> bool8 {
-    |pat_let|::bind(table, first, end, head, initializer, span)
+    |pattern_let|::bind(table, first, end, head, initializer, span)
 }
 
 // A standalone probe owns its rollback. The sequence parser has already
@@ -121,12 +121,12 @@ public machine try_parse_proof_output_binding(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |proofs|::Result
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: |proofs|::Result = match |refs|::stack_create() {
-        |refs|::StackCreateOutcome::Failed -> |proofs|::Result::Incomplete,
-        |refs|::StackCreateOutcome::Ok { stack as created } -> {
-            mutable stack: |refs|::Stack = move created;
+    let outcome: |proofs|::Result = match |references|::stack_create() {
+        |references|::StackCreateOutcome::Failed -> |proofs|::Result::Incomplete,
+        |references|::StackCreateOutcome::Ok { stack as created } -> {
+            mutable stack: |references|::Stack = move created;
             let operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
             let selectors: u32 = table.statements.selector_count;
             let names: u64 = table.statements.generated_names.owned_len;
@@ -139,7 +139,7 @@ public machine try_parse_proof_output_binding(
                     table.statements.generated_names.owned_len = names;
                 }
             };
-            |refs|::stack_release(move stack);
+            |references|::stack_release(move stack);
             parsed
         }
     };
@@ -153,7 +153,7 @@ public machine parse_transition_block(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     pending: @mutable |tblocks|::Pending,
-    parser: @mutable |refs|::Stack
+    parser: @mutable |references|::Stack
 ) -> |tblocks|::Result
     crashes? Trap
 {

@@ -4,7 +4,7 @@ use proofs/bounds/arithmetic/integer_bounds.omg;
 use proofs/bounds/ordering/value_origins.omg;
 use proofs/bounds/ordering/parameter_order.omg;
 use {lowered_program_names}/lowered_types.omg;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
 use engine/check_workspace.omg;
@@ -31,25 +31,25 @@ machine float_carrier_interval(
 // Monotonic IEEE-754 order key for non-NaN binary32/binary64 constants
 // (-0.0 and +0.0 share key 0). NaN returns an unknown interval fail-closed.
 machine float_const_order_interval(
-    inst: |lpir|::LoweredInst
+    inst: |lowered_program|::LoweredInst
 ) -> |cverdict|::Interval {
     let outcome: |cverdict|::Interval = match {
-        inst.op != |lpir|::OP_CONST_FLOAT || |value_origins|::float_const_is_nan(inst) -> |cverdict|::Interval { .. },
+        inst.op != |lowered_program|::OP_CONST_FLOAT || |value_origins|::float_const_is_nan(inst) -> |cverdict|::Interval { .. },
         inst.arg_a == 0u32 -> {
-            let mag: u64 = inst.imm_u64 & 2147483647u64;
+            let magnitude: u64 = inst.imm_u64 & 2147483647u64;
             let key: i128 = match {
-                mag == 0u64 -> 0i128,
-                (inst.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (mag as i128),
-                _ -> mag as i128
+                magnitude == 0u64 -> 0i128,
+                (inst.imm_u64 & 2147483648u64) != 0u64 -> 0i128 -% (magnitude as i128),
+                _ -> magnitude as i128
             };
             |cverdict|::Interval { known: true, minimum: key, maximum: key }
         },
         inst.arg_a == 1u32 -> {
-            let mag: u64 = inst.imm_u64 & 9223372036854775807u64;
+            let magnitude: u64 = inst.imm_u64 & 9223372036854775807u64;
             let key: i128 = match {
-                mag == 0u64 -> 0i128,
-                (inst.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (mag as i128),
-                _ -> mag as i128
+                magnitude == 0u64 -> 0i128,
+                (inst.imm_u64 & 9223372036854775808u64) != 0u64 -> 0i128 -% (magnitude as i128),
+                _ -> magnitude as i128
             };
             |cverdict|::Interval { known: true, minimum: key, maximum: key }
         },
@@ -73,12 +73,12 @@ machine int_type_bit_width(
     facts: @|lowered_types|::LoweredTypes,
     type_id: u32
 ) -> u32 {
-    let carrier_ty: u32 = unwrap_integer_carrier(@facts.pool, type_id);
-    let type_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier_ty);
+    let carrier_type: u32 = unwrap_integer_carrier(@facts.pool, type_id);
+    let type_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier_type);
     let outcome: u32 = match {
-        carrier_ty == |lowered_types|::TYPE_NONE || type_kind == |lowered_types|::TY_KIND_UNTYPED_INT -> 64u32,
+        carrier_type == |lowered_types|::TYPE_NONE || type_kind == |lowered_types|::TY_KIND_UNTYPED_INT -> 64u32,
         type_kind == |lowered_types|::TY_KIND_INT -> {
-            let bits: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_ty);
+            let bits: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_type);
             match bits == 0u32 {
                 true -> 64u32,
                 false -> bits
@@ -102,8 +102,8 @@ machine int_type_is_signed(
     facts: @|lowered_types|::LoweredTypes,
     type_id: u32
 ) -> bool8 {
-    let carrier_ty: u32 = unwrap_integer_carrier(@facts.pool, type_id);
-    |lowered_types|::type_kind(@facts.pool, carrier_ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, carrier_ty) == 1u32
+    let carrier_type: u32 = unwrap_integer_carrier(@facts.pool, type_id);
+    |lowered_types|::type_kind(@facts.pool, carrier_type) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, carrier_type) == 1u32
 }
 
 machine get_value_kb(
@@ -111,11 +111,11 @@ machine get_value_kb(
     value_id: u32,
     fallback_width: u32
 ) -> |s6_kb|::KnownBits {
-    let outcome: |s6_kb|::KnownBits = match value_id == |lpir|::VALUE_NONE {
+    let outcome: |s6_kb|::KnownBits = match value_id == |lowered_program|::VALUE_NONE {
         true -> |s6_kb|::kb_unknown(fallback_width),
         false -> {
             let value_slot: u64 = (value_id - 1u32) as u64;
-            match value_slot < |lpir|::MAX_LOWERED_INSTS {
+            match value_slot < |lowered_program|::MAX_LOWERED_INSTS {
                 true -> {
                     let stored_width: u32 = |check_workspace|::val_kb_width_at(workspace, value_slot);
                     |s6_kb|::KnownBits {
@@ -154,14 +154,14 @@ machine kb_from_interval(
         false -> |s6_kb|::kb_unknown(width),
         true -> {
             let all_bits: u64 = |s6_kb|::all_bits_u64(width);
-            let lo: u64 = range.minimum as u64;
-            let hi: u64 = range.maximum as u64;
-            match hi <= all_bits {
+            let lower_bound: u64 = range.minimum as u64;
+            let upper_bound: u64 = range.maximum as u64;
+            match upper_bound <= all_bits {
                 false -> |s6_kb|::kb_unknown(width),
                 true -> {
-                    let vary: u64 = fill_lower_bits_u64(lo ^ hi);
+                    let vary: u64 = fill_lower_bits_u64(lower_bound ^ upper_bound);
                     let fixed: u64 = all_bits & |s6_kb|::bit_not_u64(vary);
-                    |s6_kb|::KnownBits { mask: fixed, value: lo & fixed, width: width }
+                    |s6_kb|::KnownBits { mask: fixed, value: lower_bound & fixed, width: width }
                 }
             }
         }
@@ -176,7 +176,7 @@ machine get_value_kb_with_range(
     fallback_width: u32
 ) -> |s6_kb|::KnownBits {
     let base: |s6_kb|::KnownBits = get_value_kb(workspace, value_id, fallback_width);
-    let outcome: |s6_kb|::KnownBits = match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
+    let outcome: |s6_kb|::KnownBits = match value_id == |lowered_program|::VALUE_NONE || ((value_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
         true -> base,
         false -> {
             let width: u32 = match base.width == 0u32 {
@@ -206,11 +206,11 @@ machine store_value_kb(
     derive_bounds: bool8,
     signed: bool8
 ) {
-    match value_id == |lpir|::VALUE_NONE {
+    match value_id == |lowered_program|::VALUE_NONE {
         true -> {},
         false -> {
             let value_slot: u64 = (value_id - 1u32) as u64;
-            match value_slot < |lpir|::MAX_LOWERED_INSTS {
+            match value_slot < |lowered_program|::MAX_LOWERED_INSTS {
                 true -> {
                     |check_workspace|::mark_val_dirty(workspace, value_slot);
                     |check_workspace|::set_val_kb(workspace, value_slot, known.mask, known.value, known.width);
@@ -269,7 +269,7 @@ machine eval_comparison_range(
     let always_false: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 };
     let always_true: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 };
     let outcome: |cverdict|::Interval = match {
-        operation == |lpir|::OP_LOG_AND -> {
+        operation == |lowered_program|::OP_LOG_AND -> {
             let left_false: bool8 = left.known && left.minimum == 0i128 && left.maximum == 0i128;
             let right_false: bool8 = right.known && right.minimum == 0i128 && right.maximum == 0i128;
             let left_true: bool8 = left.known && left.minimum == 1i128 && left.maximum == 1i128;
@@ -280,7 +280,7 @@ machine eval_comparison_range(
                 _ -> any_bool
             }
         },
-        operation == |lpir|::OP_LOG_OR -> {
+        operation == |lowered_program|::OP_LOG_OR -> {
             let left_false: bool8 = left.known && left.minimum == 0i128 && left.maximum == 0i128;
             let right_false: bool8 = right.known && right.minimum == 0i128 && right.maximum == 0i128;
             let left_true: bool8 = left.known && left.minimum == 1i128 && left.maximum == 1i128;
@@ -292,37 +292,37 @@ machine eval_comparison_range(
             }
         },
         !left.known || !right.known -> any_bool,
-        operation == |lpir|::OP_EQ ->
+        operation == |lowered_program|::OP_EQ ->
             match {
                 left.minimum == left.maximum && right.minimum == right.maximum && left.minimum == right.minimum -> always_true,
                 left.maximum < right.minimum || right.maximum < left.minimum -> always_false,
                 _ -> any_bool
             },
-        operation == |lpir|::OP_NE ->
+        operation == |lowered_program|::OP_NE ->
             match {
                 left.maximum < right.minimum || right.maximum < left.minimum -> always_true,
                 left.minimum == left.maximum && right.minimum == right.maximum && left.minimum == right.minimum -> always_false,
                 _ -> any_bool
             },
-        operation == |lpir|::OP_LT ->
+        operation == |lowered_program|::OP_LT ->
             match {
                 left.maximum < right.minimum -> always_true,
                 left.minimum >= right.maximum -> always_false,
                 _ -> any_bool
             },
-        operation == |lpir|::OP_LE ->
+        operation == |lowered_program|::OP_LE ->
             match {
                 left.maximum <= right.minimum -> always_true,
                 left.minimum > right.maximum -> always_false,
                 _ -> any_bool
             },
-        operation == |lpir|::OP_GT ->
+        operation == |lowered_program|::OP_GT ->
             match {
                 left.minimum > right.maximum -> always_true,
                 left.maximum <= right.minimum -> always_false,
                 _ -> any_bool
             },
-        operation == |lpir|::OP_GE ->
+        operation == |lowered_program|::OP_GE ->
             match {
                 left.minimum >= right.maximum -> always_true,
                 left.maximum < right.minimum -> always_false,
@@ -423,7 +423,7 @@ machine exact_left_fits(
 // it only for immutable loads of those same two formal parameters.
 // Subtraction asks about the minuend first, opposite to a lower bound.
 machine difference_order(
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_id: u32,
     carrier: u32,
@@ -442,39 +442,39 @@ machine difference_order(
         first == 0 || second == 0 || first > program.locals.length || second > program.locals.length -> prior,
         (left_is_length || right_is_length) && carrier != |lowered_types|::TYPE_U64 -> prior,
         _ -> {
-            let target: |lpir|::LoweredMachine = |lpir|::machines_at(program, machine_slot - 1);
+            let target: |lowered_program|::LoweredMachine = |lowered_program|::machines_at(program, machine_slot - 1);
             let start: u64 = target.param_start as u64;
             let limit: u64 = start + (target.param_count as u64);
-            let a_ok: bool8 = match left_is_length {
-                false -> |lpir|::locals_at(program, first - 1).type_id == carrier,
+            let first_within_bounds: bool8 = match left_is_length {
+                false -> |lowered_program|::locals_at(program, first - 1).type_id == carrier,
                 true -> {
                     let key: u8 = |lowered_types|::type_kind(
                         @facts.pool,
-                        |lowered_types|::reference_carrier(@facts.pool, |lpir|::locals_at(program, first - 1).type_id as u32)
+                        |lowered_types|::reference_carrier(@facts.pool, |lowered_program|::locals_at(program, first - 1).type_id as u32)
                     );
                     key == |lowered_types|::TY_KIND_SLICE || key == |lowered_types|::TY_KIND_ARRAY
                 }
             };
-            let b_ok: bool8 = match right_is_length {
-                false -> |lpir|::locals_at(program, second - 1).type_id == carrier,
+            let second_within_bounds: bool8 = match right_is_length {
+                false -> |lowered_program|::locals_at(program, second - 1).type_id == carrier,
                 true -> {
                     let kind: u8 = |lowered_types|::type_kind(
                         @facts.pool,
-                        |lowered_types|::reference_carrier(@facts.pool, |lpir|::locals_at(program, second - 1).type_id as u32)
+                        |lowered_types|::reference_carrier(@facts.pool, |lowered_program|::locals_at(program, second - 1).type_id as u32)
                     );
                     kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             match {
                 first <= start || second <= start || first > limit || second > limit || limit > program.local_count as u64 -> prior,
-                !|lpir|::locals_at(program, first - 1).is_param || !|lpir|::locals_at(program, second - 1).is_param -> prior,
-                !a_ok || !b_ok -> prior,
+                !|lowered_program|::locals_at(program, first - 1).is_param || !|lowered_program|::locals_at(program, second - 1).is_param -> prior,
+                !first_within_bounds || !second_within_bounds -> prior,
                 _ -> {
                     // A direct edge is cheap and can also address parameters
                     // outside the transitive proof's bit set.
-                    let indexed: bool8 = |lpir|::comparison_index_ready(program);
+                    let indexed: bool8 = |lowered_program|::comparison_index_ready(program);
                     let head: u64 = match indexed {
-                        true -> |lpir|::first_comparison_for_owner(program, machine_slot - 1),
+                        true -> |lowered_program|::first_comparison_for_owner(program, machine_slot - 1),
                         false -> program.comparison_count
                     };
                     let direct: |branch_bounds|::Order = direct_order(
@@ -509,7 +509,7 @@ machine difference_order(
     outcome
 
     machine direct_order(
-        program: @|lpir|::LoweredProgram,
+        program: @|lowered_program|::LoweredProgram,
         owner: u64,
         carrier: u32,
         lower: u32,
@@ -525,19 +525,19 @@ machine difference_order(
         let outcome: |branch_bounds|::Order = match slot == 0 || slot > program.comparison_count || slot > program.comparisons.length || remaining == 0 {
             true -> |branch_bounds|::Order { less: true, equal: true, greater: true },
             false -> {
-                let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, slot - 1);
-                let equal: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
+                let pair: |lowered_program|::ParameterComparison = |lowered_program|::comparisons_at(program, slot - 1);
+                let equal: bool8 = pair.relation in |lowered_program|::ParameterRelation::Equal;
                 let forward: bool8 = pair.left == lower && pair.right == upper && pair.left_length == lower_length && pair.right_length == upper_length;
                 let reverse: bool8 = equal && pair.left == upper && pair.right == lower && pair.left_length == upper_length && pair.right_length == lower_length;
                 match pair.owner == owner && pair.carrier == carrier && (forward || reverse) {
                     true -> |branch_bounds|::Order {
                             less: !equal,
-                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                            equal: !(pair.relation in |lowered_program|::ParameterRelation::Less),
                             ..
                         },
                     false -> {
                         let next: u64 = match indexed {
-                            true -> |lpir|::next_comparison_for_owner(program, slot),
+                            true -> |lowered_program|::next_comparison_for_owner(program, slot),
                             false -> slot - 1
                         };
                         direct_order(program, owner, carrier, lower, lower_length, upper, upper_length, indexed, next, remaining - 1)
@@ -554,7 +554,7 @@ machine difference_order(
 // increase it. Follow only checked steps with the same carrier.
 machine fits_distance(
     graph: @mutable |call_progress|::CallGraph,
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     verdict: @|cverdict|::CheckedProgramVerdict,
     ty: u32,
     base: u32,
@@ -562,24 +562,24 @@ machine fits_distance(
 ) -> bool8
     terminates by value
 {
-    let id: u64 = |call_progress|::immutable_producer(graph, program, value);
+    let producer_id: u64 = |call_progress|::immutable_producer(graph, program, value);
     let start: u64 = base as u64;
     let outcome: bool8 = match {
-        start == 0 || start > program.insts.length || |lpir|::insts_at(program, start - 1).type_id != ty -> false,
-        id == 0 || id > value || id > program.insts.length || id > |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(verdict, id - 1) ->
+        start == 0 || start > program.insts.length || |lowered_program|::insts_at(program, start - 1).type_id != ty -> false,
+        producer_id == 0 || producer_id > value || producer_id > program.insts.length || producer_id > |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(verdict, producer_id - 1) ->
             false,
         _ -> {
-            let step: |lpir|::LoweredInst = |lpir|::insts_at(program, id - 1);
+            let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, producer_id - 1);
             let left: u64 = step.arg_a as u64;
             let right: u64 = step.arg_b as u64;
             match {
-                step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= id || right >= id -> false,
-                |lpir|::insts_at(program, left - 1).type_id != ty || |lpir|::insts_at(program, right - 1).type_id != ty -> false,
-                step.op == |lpir|::OP_SUB -> {
+                step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= producer_id || right >= producer_id -> false,
+                |lowered_program|::insts_at(program, left - 1).type_id != ty || |lowered_program|::insts_at(program, right - 1).type_id != ty -> false,
+                step.op == |lowered_program|::OP_SUB -> {
                     let local: u32 = |branch_bounds|::stable_local(program, base);
                     base == step.arg_b || (local != 0 && local == |branch_bounds|::stable_local(program, step.arg_b))
                 },
-                step.op == |lpir|::OP_DIV -> fits_distance(graph, program, verdict, ty, base, left),
+                step.op == |lowered_program|::OP_DIV -> fits_distance(graph, program, verdict, ty, base, left),
                 _ -> false
             }
         }
@@ -592,22 +592,23 @@ machine fits_distance(
 // `base + (end - base) / divisor <= end - 1 <= carrier.maximum - 1`.
 machine strictly_fits_distance(
     graph: @mutable |call_progress|::CallGraph,
-    program: @|lpir|::LoweredProgram,
+    program: @|lowered_program|::LoweredProgram,
     verdict: @|cverdict|::CheckedProgramVerdict,
     ty: u32,
     base: u32,
     value: u64
 ) -> bool8 {
-    let id: u64 = |call_progress|::immutable_producer(graph, program, value);
+    let producer_id: u64 = |call_progress|::immutable_producer(graph, program, value);
     let outcome: bool8 = match {
-        id == 0 || id > value || id > program.insts.length || id > |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(verdict, id - 1) ->
+        producer_id == 0 || producer_id > value || producer_id > program.insts.length || producer_id > |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(verdict, producer_id - 1) ->
             false,
         _ -> {
-            let step: |lpir|::LoweredInst = |lpir|::insts_at(program, id - 1);
+            let step: |lowered_program|::LoweredInst = |lowered_program|::insts_at(program, producer_id - 1);
             let left: u64 = step.arg_a as u64;
             let right: u64 = step.arg_b as u64;
             match {
-                step.op != |lpir|::OP_DIV || step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= id || right >= id -> false,
+                step.op != |lowered_program|::OP_DIV || step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= producer_id || right >= producer_id ->
+                    false,
                 !|cverdict|::range_known_at(verdict, left - 1) || |cverdict|::value_range_at(verdict, left - 1).minimum < 1 || !|cverdict|::range_known_at(verdict, right - 1) || |cverdict|::value_range_at(verdict, right - 1).minimum < 2 ->
                     false,
                 _ -> fits_distance(graph, program, verdict, ty, base, left)
@@ -621,12 +622,12 @@ machine strictly_fits_distance(
 // Sums and differences retain only the common trailing zero bits.
 machine exact_low_zeros(
     workspace: @|check_workspace|::MachineCheckWorkspace,
-    instruction: |lpir|::LoweredInst,
+    instruction: |lowered_program|::LoweredInst,
     width: u32
 ) -> |s6_kb|::KnownBits {
     let left: u64 = trailing_zeros(get_value_kb(workspace, instruction.arg_a, width), width);
     let right: u64 = trailing_zeros(get_value_kb(workspace, instruction.arg_b, width), width);
-    let mask: u64 = match instruction.op == |lpir|::OP_MUL {
+    let mask: u64 = match instruction.op == |lowered_program|::OP_MUL {
         true -> left | right,
         false -> left & right
     };

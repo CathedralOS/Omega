@@ -1,8 +1,8 @@
 // Atomic cell legality, structural place kinds, reference origin extents, and target carrier layout.
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/storage/{atomic_cell.rs, reference_origins.rs, structural_places.rs, target_carrier_layout.rs}` 1:1.
 
-use numerics/integer_carrier.omg as ic;
-use semantic-records/scalars/scalars.omg as sc;
+use numerics/integer_carrier.omg;
+use semantic-records/scalars/scalars.omg;
 
 // AtomicCellType tags matching `storage/atomic_cell.rs`.
 public const ATOMIC_CELL_BOOLEAN: u8 = 0u8;
@@ -37,11 +37,11 @@ public machine atomic_cell_boolean(
 
 public machine atomic_cell_scalar_type(
     cell: AtomicCellType
-) -> |sc|::ScalarTypeDesc {
+) -> |scalars|::ScalarTypeDesc {
     transition cell.kind {
         0u8 ->
-            |sc|::ScalarTypeDesc {
-                kind: |sc|::SCALAR_TYPE_BOOLEAN,
+            |scalars|::ScalarTypeDesc {
+                kind: |scalars|::SCALAR_TYPE_BOOLEAN,
                 int_carrier: 0u8,
                 int_sign: 0u8,
                 int_bits: 0u16,
@@ -49,8 +49,8 @@ public machine atomic_cell_scalar_type(
                 callable_contract_id: 0u64
             },
         1u8 ->
-            |sc|::ScalarTypeDesc {
-                kind: |sc|::SCALAR_TYPE_INTEGER,
+            |scalars|::ScalarTypeDesc {
+                kind: |scalars|::SCALAR_TYPE_INTEGER,
                 int_carrier: cell.int_carrier,
                 int_sign: cell.int_sign,
                 int_bits: cell.int_bits,
@@ -58,15 +58,15 @@ public machine atomic_cell_scalar_type(
                 callable_contract_id: 0u64
             },
         2u8 ->
-            |sc|::ScalarTypeDesc {
-                kind: |sc|::SCALAR_TYPE_INTEGER,
+            |scalars|::ScalarTypeDesc {
+                kind: |scalars|::SCALAR_TYPE_INTEGER,
                 int_carrier: cell.int_carrier,
                 int_sign: cell.int_sign,
                 int_bits: cell.int_bits,
                 float_format: 0u8,
                 callable_contract_id: 0u64
             },
-        _ -> |sc|::ScalarTypeDesc {
+        _ -> |scalars|::ScalarTypeDesc {
                 kind: 0u8,
                 int_carrier: 0u8,
                 int_sign: 0u8,
@@ -80,7 +80,7 @@ public machine atomic_cell_scalar_type(
 public machine atomic_cell_is_compare_exchange_only(
     cell: AtomicCellType
 ) -> bool8 {
-    cell.kind == ATOMIC_CELL_INTEGER && |sc|::atomic_cell_scalar_is_compare_exchange_only(atomic_cell_scalar_type(cell))
+    cell.kind == ATOMIC_CELL_INTEGER && |scalars|::atomic_cell_scalar_is_compare_exchange_only(atomic_cell_scalar_type(cell))
 }
 
 public machine atomic_cell_is_supported(
@@ -88,10 +88,10 @@ public machine atomic_cell_is_supported(
 ) -> bool8 {
     let outcome: bool8 = match cell.kind {
         0u8 -> true,
-        1u8 -> |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell)),
+        1u8 -> |scalars|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell)),
         2u8 ->
-            cell.int_carrier == |sc|::INT_CARRIER_FIXED && (cell.int_sign == |ic|::SIGN_SIGNED || cell.int_sign == |ic|::SIGN_UNSIGNED) && (cell.int_bits == 8u16
-                || cell.int_bits == 16u16 || cell.int_bits == 32u16 || cell.int_bits == 64u16) && cell.bounded_min <= cell.bounded_max,
+            cell.int_carrier == |scalars|::INT_CARRIER_FIXED && (cell.int_sign == |integer_carrier|::SIGN_SIGNED || cell.int_sign == |integer_carrier|::SIGN_UNSIGNED)
+                && (cell.int_bits == 8u16 || cell.int_bits == 16u16 || cell.int_bits == 32u16 || cell.int_bits == 64u16) && cell.bounded_min <= cell.bounded_max,
         _ -> false
     };
     outcome
@@ -104,7 +104,7 @@ public machine atomic_cell_has_bounds(
 }
 
 public machine atomic_cell_from_scalar(
-    scalar: |sc|::ScalarTypeDesc
+    scalar: |scalars|::ScalarTypeDesc
 ) -> OptAtomicCellType {
     let outcome: OptAtomicCellType = match scalar.kind {
         1u8 -> OptAtomicCellType { some: true, cell: atomic_cell_boolean() },

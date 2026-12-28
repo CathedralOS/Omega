@@ -417,32 +417,54 @@ mod scalar_aggregate_tests {
     }
     #[test]
     fn scalar_record_requires_complete_ordered_typed_fields() {
-        let d = declaration();
-        let p = payload();
-        assert!(p.validate_scalar_against(&d, |_| None).is_ok());
-        let mut bad = p.clone();
+        let record_declaration = declaration();
+        let record_payload = payload();
+        assert!(
+            record_payload
+                .validate_scalar_against(&record_declaration, |_| None)
+                .is_ok()
+        );
+        let mut bad = record_payload.clone();
         bad.fields.swap(0, 1);
-        assert!(bad.validate_scalar_against(&d, |_| None).is_err());
-        let mut bad = p.clone();
+        assert!(
+            bad.validate_scalar_against(&record_declaration, |_| None)
+                .is_err()
+        );
+        let mut bad = record_payload.clone();
         bad.fields.pop();
-        assert!(bad.validate_scalar_against(&d, |_| None).is_err());
-        let mut bad = p.clone();
-        bad.fields.push(p.fields[0].clone());
-        assert!(bad.validate_scalar_against(&d, |_| None).is_err());
-        let mut bad = p.clone();
+        assert!(
+            bad.validate_scalar_against(&record_declaration, |_| None)
+                .is_err()
+        );
+        let mut bad = record_payload.clone();
+        bad.fields.push(record_payload.fields[0].clone());
+        assert!(
+            bad.validate_scalar_against(&record_declaration, |_| None)
+                .is_err()
+        );
+        let mut bad = record_payload.clone();
         bad.fields[0].contents =
             crate::boundary::values::scalar_contents(TerminalScalarValue::Boolean(true));
-        assert!(bad.validate_scalar_against(&d, |_| None).is_err());
-        let mut bad = p.clone();
+        assert!(
+            bad.validate_scalar_against(&record_declaration, |_| None)
+                .is_err()
+        );
+        let mut bad = record_payload.clone();
         bad.fields[0].contents =
             crate::boundary::values::scalar_contents(TerminalScalarValue::Integer {
                 scalar_type: integer(),
                 value: IntegerValue::Signed(i128::MAX),
             });
-        assert!(bad.validate_scalar_against(&d, |_| None).is_err());
-        let mut bad = p.clone();
+        assert!(
+            bad.validate_scalar_against(&record_declaration, |_| None)
+                .is_err()
+        );
+        let mut bad = record_payload.clone();
         bad.structural_type = StructuralTypeId::new(2).unwrap();
-        assert!(bad.validate_scalar_against(&d, |_| None).is_err());
+        assert!(
+            bad.validate_scalar_against(&record_declaration, |_| None)
+                .is_err()
+        );
     }
     #[test]
     fn scalar_storage_keeps_the_declared_carrier_and_rejects_overflow() {
@@ -496,9 +518,9 @@ mod scalar_aggregate_tests {
     #[test]
     fn record_and_sum_discriminators_cannot_be_interchanged() {
         let record = declaration();
-        let p = payload();
+        let record_payload = payload();
         let case = StructuralCaseId::new(1).unwrap();
-        let mut tagged = p.clone();
+        let mut tagged = record_payload.clone();
         tagged.result_case = Some(case);
         assert!(tagged.validate_scalar_against(&record, |_| None).is_err());
         let StructuralTypeShape::Record { fields, .. } = record.shape.clone() else {
@@ -513,7 +535,11 @@ mod scalar_aggregate_tests {
                 fields,
             }],
         };
-        assert!(p.validate_scalar_against(&sum, |_| None).is_err());
+        assert!(
+            record_payload
+                .validate_scalar_against(&sum, |_| None)
+                .is_err()
+        );
         assert!(tagged.validate_scalar_against(&sum, |_| None).is_ok());
         tagged.result_case = Some(StructuralCaseId::new(2).unwrap());
         assert!(tagged.validate_scalar_against(&sum, |_| None).is_err());

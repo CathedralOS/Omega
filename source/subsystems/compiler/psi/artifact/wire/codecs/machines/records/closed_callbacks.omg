@@ -5,7 +5,7 @@ use codecs/layout/record_inputs.omg as inputs;
 // machine to its retained template parameters. Keep the selected public
 // declaration on each call until the callee's body has been read.
 use codecs/machines/scalar_machine_body.omg as scalar;
-use {psi_callable_encoding}/machine_declarations.omg as decl;
+use {psi_callable_encoding}/machine_declarations.omg;
 use {wire}/cursor.omg;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -83,11 +83,9 @@ public machine matches(
     selected: @Selection,
     callee: @|scalar|::ScalarBodyResult
 ) -> bool8 {
-    selected.identity != 0 && !|decl|::is_zero_digest(@selected.contract) && selected.identity == callee.semantic_declaration && equal(
-        @selected.contract,
-        @callee.contract,
-        32
-    ) && callee.termination_guaranteed == selected.terminates && callee.crash_mask == selected.crashes && published(selected.writes, callee) && !callee.has_services
+    selected.identity != 0 && !|machine_declarations|::is_zero_digest(@selected.contract) && selected.identity == callee.semantic_declaration
+        && equal(@selected.contract, @callee.contract, 32) && callee.termination_guaranteed == selected.terminates && callee.crash_mask == selected.crashes
+        && published(selected.writes, callee) && !callee.has_services
 }
 
 public machine published(
@@ -122,11 +120,11 @@ machine equal(
 machine commitment(
     input: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
-    out: @mutable [u8; 32]
+    output_bytes: @mutable [u8; 32]
 ) -> bool8 {
     let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(input, cursor_position, 32);
-    span.ok && span.start <= span.end && span.end <= input.length && |bytes|::write_bytes(@mutable out[..], 0, @input[span.start..span.end]).ok
-        && !|decl|::is_zero_digest(out)
+    span.ok && span.start <= span.end && span.end <= input.length && |bytes|::write_bytes(@mutable output_bytes[..], 0, @input[span.start..span.end]).ok
+        && !|machine_declarations|::is_zero_digest(output_bytes)
 }
 
 machine byte(
@@ -152,8 +150,8 @@ machine count(
 public machine read(
     input: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
-    header: @|decl|::CheckedMachineDeclaration,
-    ops: @mutable [|scalar|::ScalarOperation],
+    header: @|machine_declarations|::CheckedMachineDeclaration,
+    operations: @mutable [|scalar|::ScalarOperation],
     body: @|scalar|::ScalarBodyResult,
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
@@ -162,8 +160,9 @@ public machine read(
     expected: @mutable Effects
 ) -> bool8 {
     let outcome: bool8 = match {
-        body.operation_count > ops.length -> false,
-        !header.has_specialization -> byte(input, cursor_position, 0) && complete(selections, @selection_rows[..], @ops[..body.operation_count], 0, false),
+        body.operation_count > operations.length -> false,
+        !header.has_specialization ->
+            byte(input, cursor_position, 0) && complete(selections, @selection_rows[..], @operations[..body.operation_count], 0, false),
         header.specialization.has_capture || body.has_services || body.has_indirect_call || body.crash_exit_count != 0 || body.has_trapping_integer -> false,
         !byte(input, cursor_position, 1) || !count(input, cursor_position, header.specialization.template_semantic_declaration as u64) -> false,
         _ -> {
@@ -183,14 +182,14 @@ public machine read(
                         cursor_position,
                         selections,
                         selection_rows,
-                        @mutable ops[..body.operation_count],
+                        @mutable operations[..body.operation_count],
                         @mutable app,
                         records,
                         record_rows,
                         body.layout.parameters.span,
                         0,
                         calls.value as u64
-                    ) && count(input, cursor_position, 0) && complete(selections, @selection_rows[..], @ops[..body.operation_count], 0, true)
+                    ) && count(input, cursor_position, 0) && complete(selections, @selection_rows[..], @operations[..body.operation_count], 0, true)
                         && validate(@app, expected)
                 }
             }
@@ -204,22 +203,22 @@ public machine read(
 machine complete(
     selections: @SelectionPool,
     selection_rows: @[Selection],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     index: u64,
     specialized: bool8
 ) -> bool8
-    requires index <= ops.length
-    terminates by ops.length - index
+    requires index <= operations.length
+    terminates by operations.length - index
 {
     let outcome: bool8 = match {
-        index == ops.length -> true,
+        index == operations.length -> true,
         _ -> {
-            let op_entry: |scalar|::ScalarOperation = ops[index];
+            let op_entry: |scalar|::ScalarOperation = operations[index];
             let expected: bool8 = specialized && |scalar|::direct_call(op_entry.kind);
             let sel: Selection = get_selection(selections, selection_rows, op_entry.selection_slot);
             match {
                 op_entry.has_binding != expected || (sel.identity != 0) != expected -> false,
-                _ -> complete(selections, selection_rows, ops, index + 1, specialized)
+                _ -> complete(selections, selection_rows, operations, index + 1, specialized)
             }
         }
     };
@@ -601,12 +600,12 @@ public data Effects [copy] {
 // in telescope order, once per parameter regardless of call count.
 machine validate(
     app: @Application,
-    out: @mutable Effects
+    output: @mutable Effects
 ) -> bool8 {
     let effects: u8 = fold(app, 0, 0);
-    out.crashes = effects & 3;
-    out.terminates = (effects & 4) == 0;
-    out.writes = app.projections.published;
+    output.crashes = effects & 3;
+    output.terminates = (effects & 4) == 0;
+    output.writes = app.projections.published;
     effects != 255 && |writes|::complete(@app.projections, 0)
 }
 

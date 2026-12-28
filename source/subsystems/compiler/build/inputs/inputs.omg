@@ -12,24 +12,24 @@
 // - `source/`                  — source ingestion, import resolution, consumption, and canonical fs
 // - `trees/`                   — captured source, namespace/memory, portable paths, and staged output trees
 
-use {build_input_trees}/portable_paths.omg as pp;
-use build_handoffs.omg as bh;
-use dependency_graph.omg as dg;
-use input_identity.omg as id;
+use {build_input_trees}/portable_paths.omg;
+use build_handoffs.omg;
+use dependency_graph.omg;
+use input_identity.omg;
 use inputs_subpackages.omg as isub;
-use package_construction.omg as pc;
+use package_construction.omg;
 
 public machine validate_input_relative_path(
     path: @[u8]
 ) -> u8 {
-    |pp|::validate_canonical_relative_path(path)
+    |portable_paths|::validate_canonical_relative_path(path)
 }
 
 public machine validate_input_symlink_target(
     target: @[u8],
     link_relative_path: @[u8]
 ) -> u8 {
-    |pp|::validate_symlink_target(target, link_relative_path)
+    |portable_paths|::validate_symlink_target(target, link_relative_path)
 }
 
 // 1. build_handoffs.omg
@@ -37,31 +37,34 @@ public machine inputs_resolve_instance_purpose(
     compilation_purpose: u8,
     import_scope: u8
 ) -> u8
-    reaches none {
-    |bh|::resolve_instance_purpose(compilation_purpose, import_scope)
+    reaches none
+{
+    |build_handoffs|::resolve_instance_purpose(compilation_purpose, import_scope)
 }
 
 public machine inputs_collect_required_handoff_instances_into(
-    root_package: |dg|::PackageKeyDigest,
+    root_package: |dependency_graph|::PackageKeyDigest,
     compilation_purpose: u8,
-    edges: @[|dg|::PackageDependencyEdge],
-    out_entries: @mutable [|bh|::HandoffInstanceKey]
-) -> |bh|::RequiredInstancesSliceResult
-    reaches none {
-    |bh|::collect_required_handoff_instances_into(root_package, compilation_purpose, edges, out_entries)
+    edges: @[|dependency_graph|::PackageDependencyEdge],
+    out_entries: @mutable [|build_handoffs|::HandoffInstanceKey]
+) -> |build_handoffs|::RequiredInstancesSliceResult
+    reaches none
+{
+    |build_handoffs|::collect_required_handoff_instances_into(root_package, compilation_purpose, edges, out_entries)
 }
 
 public machine inputs_validate_dependency_handoff_bundle_with_scratch(
-    root_package: @|dg|::PackageKeyDigest,
-    known_packages: @[|dg|::PackageKeyDigest],
-    required_entries: @[|bh|::HandoffInstanceKey],
+    root_package: @|dependency_graph|::PackageKeyDigest,
+    known_packages: @[|dependency_graph|::PackageKeyDigest],
+    required_entries: @[|build_handoffs|::HandoffInstanceKey],
     required_count: u64,
     required_overflowed: bool8,
-    bundles: @[|bh|::HandoffBundleRow],
+    bundles: @[|build_handoffs|::HandoffBundleRow],
     seen_flags: @mutable [bool8]
-) -> |bh|::BundleValidationResult
-    reaches none {
-    |bh|::validate_dependency_handoff_bundle_with_scratch(
+) -> |build_handoffs|::BundleValidationResult
+    reaches none
+{
+    |build_handoffs|::validate_dependency_handoff_bundle_with_scratch(
         root_package,
         known_packages,
         required_entries,
@@ -76,14 +79,15 @@ public machine inputs_validate_dependency_handoff_bundle_with_scratch(
 public machine inputs_is_snake_case(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
-    |dg|::is_snake_case(bytes)
+    reaches none
+{
+    |dependency_graph|::is_snake_case(bytes)
 }
 
 // 3. input_identity.omg
 public machine inputs_handoff_digest_domain(
 ) -> [u8; 32] {
-    |id|::handoff_digest_domain()
+    |input_identity|::handoff_digest_domain()
 }
 
 // 4. inputs_subpackages.omg
@@ -97,6 +101,7 @@ public machine inputs_snapshot_capture_mode(
 public machine inputs_is_local_package_root_excluded(
     component: @[u8]
 ) -> bool8
-    reaches none {
-    |pc|::is_local_package_root_excluded(component)
+    reaches none
+{
+    |package_construction|::is_local_package_root_excluded(component)
 }

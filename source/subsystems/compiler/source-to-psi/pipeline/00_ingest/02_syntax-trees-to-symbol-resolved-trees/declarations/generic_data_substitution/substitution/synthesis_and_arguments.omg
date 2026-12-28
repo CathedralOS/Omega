@@ -276,14 +276,14 @@ public machine plan_closed_instance_rewrite(
     template_params: @[DataParamKind],
     requires_fact_count: u64
 ) -> InstanceSynthesisPlan {
-    let prior_idx: u64 = find_prior_instance_step(existing, template_id, arg_identity_hash, 0u64);
+    let prior_index: u64 = find_prior_instance_step(existing, template_id, arg_identity_hash, 0u64);
     let needs_const: bool8 = has_const_or_value_param_step(template_params, 0u64);
     let needs_facts: bool8 = requires_fact_count > 0u64;
-    let outcome: InstanceSynthesisPlan = match prior_idx < existing.length {
+    let outcome: InstanceSynthesisPlan = match prior_index < existing.length {
         true ->
             InstanceSynthesisPlan {
                 action: InstanceRewriteAction::ReusePrior,
-                prior_index: prior_idx,
+                prior_index: prior_index,
                 needs_const_eval_maps: false,
                 needs_fact_evaluation: false
             },

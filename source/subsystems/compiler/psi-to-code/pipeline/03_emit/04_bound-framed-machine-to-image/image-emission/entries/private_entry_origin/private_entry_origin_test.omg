@@ -1,4 +1,4 @@
-use private_entry_origin.omg as peo;
+use private_entry_origin.omg;
 
 public trait PrivateEntryOriginTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_private_entry_origin_test<const Test: PrivateEntryOriginTestF
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -32,8 +32,8 @@ public machine test_in_place_merge_and_verify_installed_entry()
 {
     // Two sorted rows for identity 100 complement each other's optional fields,
     // plus one ordinary callback for identity 200.
-    mutable rows: [|peo|::EntryOriginRow; 3] = [
-        |peo|::EntryOriginRow {
+    mutable rows: [|private_entry_origin|::EntryOriginRow; 3] = [
+        |private_entry_origin|::EntryOriginRow {
             identity: 100u64,
             entry_hash: 500u64,
             entry_psi: 1u64,
@@ -43,14 +43,14 @@ public machine test_in_place_merge_and_verify_installed_entry()
             entry_ordinals_hash: 5u64,
             installed: true,
             has_plan: true,
-            plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+            plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
             plan_payload: 0u64,
             has_assumption: false,
             assumption_id: 0u64,
             has_scope: false,
             scope_id: 0u64
         },
-        |peo|::EntryOriginRow {
+        |private_entry_origin|::EntryOriginRow {
             identity: 100u64,
             entry_hash: 500u64,
             entry_psi: 1u64,
@@ -60,14 +60,14 @@ public machine test_in_place_merge_and_verify_installed_entry()
             entry_ordinals_hash: 5u64,
             installed: true,
             has_plan: false,
-            plan_kind: |peo|::PLAN_NONE,
+            plan_kind: |private_entry_origin|::PLAN_NONE,
             plan_payload: 0u64,
             has_assumption: true,
             assumption_id: 77u64,
             has_scope: true,
             scope_id: 88u64
         },
-        |peo|::EntryOriginRow {
+        |private_entry_origin|::EntryOriginRow {
             identity: 200u64,
             entry_hash: 600u64,
             entry_psi: 1u64,
@@ -77,7 +77,7 @@ public machine test_in_place_merge_and_verify_installed_entry()
             entry_ordinals_hash: 11u64,
             installed: false,
             has_plan: false,
-            plan_kind: |peo|::PLAN_NONE,
+            plan_kind: |private_entry_origin|::PLAN_NONE,
             plan_payload: 0u64,
             has_assumption: false,
             assumption_id: 0u64,
@@ -85,12 +85,12 @@ public machine test_in_place_merge_and_verify_installed_entry()
             scope_id: 0u64
         }
     ];
-    let merged: |peo|::MergeOriginsResult = |peo|::merge_sorted_origins_in_place(@mutable rows[..], 3u64);
-    assert_true(merged.status == |peo|::STATUS_OK && merged.merged_len == 2u64);
+    let merged: |private_entry_origin|::MergeOriginsResult = |private_entry_origin|::merge_sorted_origins_in_place(@mutable rows[..], 3u64);
+    assert_true(merged.status == |private_entry_origin|::STATUS_OK && merged.merged_len == 2u64);
     assert_true(rows[0u64].has_plan && rows[0u64].has_assumption && rows[0u64].has_scope);
     assert_true(rows[1u64].identity == 200u64);
 
-    let ok_cand: |peo|::PrivateEntryCandidate = |peo|::PrivateEntryCandidate {
+    let ok_candidate: |private_entry_origin|::PrivateEntryCandidate = |private_entry_origin|::PrivateEntryCandidate {
         identity: 100u64,
         identity_caller_psi: 1u64,
         source_psi: 1u64,
@@ -109,13 +109,13 @@ public machine test_in_place_merge_and_verify_installed_entry()
         exec_scope_operation: 42u64,
         exec_entry_operation: 42u64,
         has_bridge_plan: true,
-        bridge_plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        bridge_plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
         bridge_plan_payload: 0u64
     };
-    assert_true(|peo|::verify_private_entry_origin(@rows[..], merged.merged_len, ok_cand) == |peo|::STATUS_OK);
+    assert_true(|private_entry_origin|::verify_private_entry_origin(@rows[..], merged.merged_len, ok_candidate) == |private_entry_origin|::STATUS_OK);
 
     // Mismatched operation fails closed
-    let bad_cand: |peo|::PrivateEntryCandidate = |peo|::PrivateEntryCandidate {
+    let bad_candidate: |private_entry_origin|::PrivateEntryCandidate = |private_entry_origin|::PrivateEntryCandidate {
         identity: 100u64,
         identity_caller_psi: 1u64,
         source_psi: 1u64,
@@ -134,18 +134,18 @@ public machine test_in_place_merge_and_verify_installed_entry()
         exec_scope_operation: 42u64,
         exec_entry_operation: 99u64,
         has_bridge_plan: true,
-        bridge_plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        bridge_plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
         bridge_plan_payload: 0u64
     };
-    assert_true(|peo|::verify_private_entry_origin(@rows[..], merged.merged_len, bad_cand) == |peo|::ERR_MISMATCH);
+    assert_true(|private_entry_origin|::verify_private_entry_origin(@rows[..], merged.merged_len, bad_candidate) == |private_entry_origin|::ERR_MISMATCH);
 }
 
 public machine test_recipe_conflict_detection()
     satisfies PrivateEntryOriginTests::run
     crashes? Trap
 {
-    mutable rows: [|peo|::EntryOriginRow; 2] = [
-        |peo|::EntryOriginRow {
+    mutable rows: [|private_entry_origin|::EntryOriginRow; 2] = [
+        |private_entry_origin|::EntryOriginRow {
             identity: 55u64,
             entry_hash: 1u64,
             entry_psi: 1u64,
@@ -155,14 +155,14 @@ public machine test_recipe_conflict_detection()
             entry_ordinals_hash: 5u64,
             installed: true,
             has_plan: true,
-            plan_kind: |peo|::PLAN_ACK_NO_ERROR_CODE,
+            plan_kind: |private_entry_origin|::PLAN_ACK_NO_ERROR_CODE,
             plan_payload: 0u64,
             has_assumption: false,
             assumption_id: 0u64,
             has_scope: false,
             scope_id: 0u64
         },
-        |peo|::EntryOriginRow {
+        |private_entry_origin|::EntryOriginRow {
             identity: 55u64,
             entry_hash: 1u64,
             entry_psi: 1u64,
@@ -172,7 +172,7 @@ public machine test_recipe_conflict_detection()
             entry_ordinals_hash: 5u64,
             installed: true,
             has_plan: true,
-            plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+            plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
             plan_payload: 0u64,
             has_assumption: false,
             assumption_id: 0u64,
@@ -180,15 +180,15 @@ public machine test_recipe_conflict_detection()
             scope_id: 0u64
         }
     ];
-    let outcome: |peo|::MergeOriginsResult = |peo|::merge_sorted_origins_in_place(@mutable rows[..], 2u64);
-    assert_true(outcome.status == |peo|::ERR_RECIPE_CONFLICT && outcome.conflict_identity == 55u64);
+    let outcome: |private_entry_origin|::MergeOriginsResult = |private_entry_origin|::merge_sorted_origins_in_place(@mutable rows[..], 2u64);
+    assert_true(outcome.status == |private_entry_origin|::ERR_RECIPE_CONFLICT && outcome.conflict_identity == 55u64);
 }
 
 public machine test_fail_closed_private_entry_origin()
     satisfies PrivateEntryOriginTests::run
     crashes? Trap
 {
-    let base: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
+    let base: |private_entry_origin|::EntryOriginRow = |private_entry_origin|::EntryOriginRow {
         identity: 10u64,
         entry_hash: 1u64,
         entry_psi: 1u64,
@@ -198,7 +198,7 @@ public machine test_fail_closed_private_entry_origin()
         entry_ordinals_hash: 5u64,
         installed: true,
         has_plan: true,
-        plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
         plan_payload: 0u64,
         has_assumption: true,
         assumption_id: 77u64,
@@ -207,7 +207,7 @@ public machine test_fail_closed_private_entry_origin()
     };
 
     // 1. Conflict on entry_machine (and other identity metadata) fails closed atomically without mutating earlier merged rows.
-    let row0: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
+    let row0: |private_entry_origin|::EntryOriginRow = |private_entry_origin|::EntryOriginRow {
         identity: 10u64,
         entry_hash: 1u64,
         entry_psi: 1u64,
@@ -217,14 +217,14 @@ public machine test_fail_closed_private_entry_origin()
         entry_ordinals_hash: 5u64,
         installed: true,
         has_plan: true,
-        plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
         plan_payload: 0u64,
         has_assumption: false,
         assumption_id: 0u64,
         has_scope: false,
         scope_id: 0u64
     };
-    let row1: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
+    let row1: |private_entry_origin|::EntryOriginRow = |private_entry_origin|::EntryOriginRow {
         identity: 10u64,
         entry_hash: 1u64,
         entry_psi: 1u64,
@@ -234,14 +234,14 @@ public machine test_fail_closed_private_entry_origin()
         entry_ordinals_hash: 5u64,
         installed: true,
         has_plan: false,
-        plan_kind: |peo|::PLAN_NONE,
+        plan_kind: |private_entry_origin|::PLAN_NONE,
         plan_payload: 0u64,
         has_assumption: true,
         assumption_id: 77u64,
         has_scope: true,
         scope_id: 88u64
     };
-    let row2_bad_machine: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
+    let row2_bad_machine: |private_entry_origin|::EntryOriginRow = |private_entry_origin|::EntryOriginRow {
         identity: 10u64,
         entry_hash: 1u64,
         entry_psi: 1u64,
@@ -251,20 +251,20 @@ public machine test_fail_closed_private_entry_origin()
         entry_ordinals_hash: 5u64,
         installed: true,
         has_plan: false,
-        plan_kind: |peo|::PLAN_NONE,
+        plan_kind: |private_entry_origin|::PLAN_NONE,
         plan_payload: 0u64,
         has_assumption: false,
         assumption_id: 0u64,
         has_scope: false,
         scope_id: 0u64
     };
-    mutable conflict_rows: [|peo|::EntryOriginRow; 3] = [row0, row1, row2_bad_machine];
-    let c_res: |peo|::MergeOriginsResult = |peo|::merge_sorted_origins_in_place(@mutable conflict_rows[..], 3u64);
-    assert_true(c_res.status == |peo|::ERR_RECIPE_CONFLICT && c_res.conflict_identity == 10u64);
+    mutable conflict_rows: [|private_entry_origin|::EntryOriginRow; 3] = [row0, row1, row2_bad_machine];
+    let c_res: |private_entry_origin|::MergeOriginsResult = |private_entry_origin|::merge_sorted_origins_in_place(@mutable conflict_rows[..], 3u64);
+    assert_true(c_res.status == |private_entry_origin|::ERR_RECIPE_CONFLICT && c_res.conflict_identity == 10u64);
     assert_true(!conflict_rows[0u64].has_assumption && !conflict_rows[0u64].has_scope);
 
     // 2. Unsorted entries fail closed in merge_sorted_origins_in_place and lookup_entry_origin.
-    let hi_row: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
+    let hi_row: |private_entry_origin|::EntryOriginRow = |private_entry_origin|::EntryOriginRow {
         identity: 20u64,
         entry_hash: 1u64,
         entry_psi: 1u64,
@@ -274,19 +274,19 @@ public machine test_fail_closed_private_entry_origin()
         entry_ordinals_hash: 5u64,
         installed: true,
         has_plan: true,
-        plan_kind: |peo|::PLAN_ACK_ERROR_CODE,
+        plan_kind: |private_entry_origin|::PLAN_ACK_ERROR_CODE,
         plan_payload: 0u64,
         has_assumption: true,
         assumption_id: 77u64,
         has_scope: true,
         scope_id: 88u64
     };
-    mutable unsorted_rows: [|peo|::EntryOriginRow; 2] = [hi_row, base];
-    assert_true(|peo|::merge_sorted_origins_in_place(@mutable unsorted_rows[..], 2u64).status == |peo|::ERR_MISMATCH);
-    assert_true(!|peo|::lookup_entry_origin(@unsorted_rows[..], 2u64, 10u64).found);
+    mutable unsorted_rows: [|private_entry_origin|::EntryOriginRow; 2] = [hi_row, base];
+    assert_true(|private_entry_origin|::merge_sorted_origins_in_place(@mutable unsorted_rows[..], 2u64).status == |private_entry_origin|::ERR_MISMATCH);
+    assert_true(!|private_entry_origin|::lookup_entry_origin(@unsorted_rows[..], 2u64, 10u64).found);
 
     // 3. Invalid plan_kind (e.g. has_plan=true with PLAN_NONE or kind >= 4) fails closed in merge and verify.
-    let bad_plan_row: |peo|::EntryOriginRow = |peo|::EntryOriginRow {
+    let bad_plan_row: |private_entry_origin|::EntryOriginRow = |private_entry_origin|::EntryOriginRow {
         identity: 10u64,
         entry_hash: 1u64,
         entry_psi: 1u64,
@@ -303,10 +303,10 @@ public machine test_fail_closed_private_entry_origin()
         has_scope: true,
         scope_id: 88u64
     };
-    mutable bad_plan_arr: [|peo|::EntryOriginRow; 1] = [bad_plan_row];
-    assert_true(|peo|::merge_sorted_origins_in_place(@mutable bad_plan_arr[..], 1u64).status == |peo|::ERR_MISMATCH);
+    mutable bad_plan_arr: [|private_entry_origin|::EntryOriginRow; 1] = [bad_plan_row];
+    assert_true(|private_entry_origin|::merge_sorted_origins_in_place(@mutable bad_plan_arr[..], 1u64).status == |private_entry_origin|::ERR_MISMATCH);
 
-    let bad_plan_cand: |peo|::PrivateEntryCandidate = |peo|::PrivateEntryCandidate {
+    let bad_plan_candidate: |private_entry_origin|::PrivateEntryCandidate = |private_entry_origin|::PrivateEntryCandidate {
         identity: 10u64,
         identity_caller_psi: 1u64,
         source_psi: 1u64,
@@ -328,7 +328,7 @@ public machine test_fail_closed_private_entry_origin()
         bridge_plan_kind: 99u64,
         bridge_plan_payload: 0u64
     };
-    assert_true(|peo|::verify_private_entry_origin(@bad_plan_arr[..], 1u64, bad_plan_cand) == |peo|::ERR_MISMATCH);
+    assert_true(|private_entry_origin|::verify_private_entry_origin(@bad_plan_arr[..], 1u64, bad_plan_candidate) == |private_entry_origin|::ERR_MISMATCH);
 }
 
 public machine test_unique_scope_lookup_soa()
@@ -337,26 +337,44 @@ public machine test_unique_scope_lookup_soa()
 {
     let s_machines: [u64; 5] = [1u64, 2u64, 2u64, 4u64, 7u64];
     let s_ops: [u64; 5] = [10u64, 20u64, 20u64, 5u64, 9u64];
-    let sorted: bool8 = |peo|::scope_keys_sorted(@s_machines[..], @s_ops[..]);
+    let sorted: bool8 = |private_entry_origin|::scope_keys_sorted(@s_machines[..], @s_ops[..]);
     assert_true(sorted);
 
-    let second_value: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 1u64, 10u64, sorted);
-    let r_dup: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 2u64, 20u64, sorted);
-    let r4: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 5u64, sorted);
-    let r_miss: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 6u64, sorted);
-    assert_true(second_value.status == |peo|::SCOPE_LOOKUP_UNIQUE && second_value.index == 0u64);
-    assert_true(r_dup.status == |peo|::SCOPE_LOOKUP_DUPLICATE);
-    assert_true(r4.status == |peo|::SCOPE_LOOKUP_UNIQUE && r4.index == 3u64);
-    assert_true(r_miss.status == |peo|::SCOPE_LOOKUP_MISSING);
+    let second_scope_lookup_result: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(
+        @s_machines[..],
+        @s_ops[..],
+        1u64,
+        10u64,
+        sorted
+    );
+    let r_dup: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 2u64, 20u64, sorted);
+    let scope_lookup_result_4: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(
+        @s_machines[..],
+        @s_ops[..],
+        4u64,
+        5u64,
+        sorted
+    );
+    let r_miss: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 4u64, 6u64, sorted);
+    assert_true(second_scope_lookup_result.status == |private_entry_origin|::SCOPE_LOOKUP_UNIQUE && second_scope_lookup_result.index == 0u64);
+    assert_true(r_dup.status == |private_entry_origin|::SCOPE_LOOKUP_DUPLICATE);
+    assert_true(scope_lookup_result_4.status == |private_entry_origin|::SCOPE_LOOKUP_UNIQUE && scope_lookup_result_4.index == 3u64);
+    assert_true(r_miss.status == |private_entry_origin|::SCOPE_LOOKUP_MISSING);
 
     let u_machines: [u64; 4] = [4u64, 1u64, 4u64, 2u64];
     let u_ops: [u64; 4] = [5u64, 10u64, 5u64, 20u64];
-    let unsorted: bool8 = |peo|::scope_keys_sorted(@u_machines[..], @u_ops[..]);
+    let unsorted: bool8 = |private_entry_origin|::scope_keys_sorted(@u_machines[..], @u_ops[..]);
     assert_true(!unsorted);
-    let u2: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 2u64, 20u64, unsorted);
-    let u_dup: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 4u64, 5u64, unsorted);
-    let u_miss: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 9u64, 9u64, unsorted);
-    assert_true(u2.status == |peo|::SCOPE_LOOKUP_UNIQUE && u2.index == 3u64);
-    assert_true(u_dup.status == |peo|::SCOPE_LOOKUP_DUPLICATE);
-    assert_true(u_miss.status == |peo|::SCOPE_LOOKUP_MISSING);
+    let scope_lookup_result_2: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(
+        @u_machines[..],
+        @u_ops[..],
+        2u64,
+        20u64,
+        unsorted
+    );
+    let u_dup: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 4u64, 5u64, unsorted);
+    let u_miss: |private_entry_origin|::ScopeLookupResult = |private_entry_origin|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 9u64, 9u64, unsorted);
+    assert_true(scope_lookup_result_2.status == |private_entry_origin|::SCOPE_LOOKUP_UNIQUE && scope_lookup_result_2.index == 3u64);
+    assert_true(u_dup.status == |private_entry_origin|::SCOPE_LOOKUP_DUPLICATE);
+    assert_true(u_miss.status == |private_entry_origin|::SCOPE_LOOKUP_MISSING);
 }

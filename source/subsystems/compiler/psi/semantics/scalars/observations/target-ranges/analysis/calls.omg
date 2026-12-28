@@ -63,15 +63,15 @@ public machine is_reflexive_tautology(
 
 machine find_substitution_loop(
     subs: @[SubstitutionRow],
-    sub_len: u64,
+    sub_length: u64,
     index: u64,
     formal_id: u64
 ) -> SubstTermResult
-    requires sub_len <= subs.length
-    requires index <= sub_len
-    terminates by sub_len - index
+    requires sub_length <= subs.length
+    requires index <= sub_length
+    terminates by sub_length - index
 {
-    let outcome: SubstTermResult = match (index >= sub_len) {
+    let outcome: SubstTermResult = match (index >= sub_length) {
         true -> SubstTermResult {
                 ok: false,
                 term: ScalarTermRow { kind: TERM_INT, id_or_val: 0u64 }
@@ -80,7 +80,7 @@ machine find_substitution_loop(
             let row: SubstitutionRow = subs[index];
             match (row.formal_id == formal_id) {
                 true -> SubstTermResult { ok: true, term: row.replacement },
-                false -> find_substitution_loop(subs, sub_len, index + 1u64, formal_id)
+                false -> find_substitution_loop(subs, sub_length, index + 1u64, formal_id)
             }
         }
     };
@@ -91,12 +91,12 @@ machine find_substitution_loop(
 public machine substitute_scalar_term(
     term: ScalarTermRow,
     subs: @[SubstitutionRow],
-    sub_len: u64
+    sub_length: u64
 ) -> SubstTermResult
-    requires sub_len <= subs.length
+    requires sub_length <= subs.length
 {
     transition (term.kind == TERM_VALUE) {
-        true -> find_substitution_loop(subs, sub_len, 0u64, term.id_or_val),
+        true -> find_substitution_loop(subs, sub_length, 0u64, term.id_or_val),
         false -> SubstTermResult { ok: true, term: term }
     }
 }
@@ -105,15 +105,15 @@ public machine substitute_scalar_term(
 public machine substitute_atomic_prop(
     prop: AtomicProp,
     subs: @[SubstitutionRow],
-    sub_len: u64
+    sub_length: u64
 ) -> SubstPropResult
-    requires sub_len <= subs.length
+    requires sub_length <= subs.length
 {
     let outcome: SubstPropResult = match (prop.kind == PROP_TRUTH || prop.kind == PROP_FALSEHOOD) {
         true -> SubstPropResult { ok: true, prop: prop },
         false -> {
-            let left_bound: SubstTermResult = substitute_scalar_term(prop.left, subs, sub_len);
-            let range_value: SubstTermResult = substitute_scalar_term(prop.right, subs, sub_len);
+            let left_bound: SubstTermResult = substitute_scalar_term(prop.left, subs, sub_length);
+            let range_value: SubstTermResult = substitute_scalar_term(prop.right, subs, sub_length);
             match (!left_bound.ok || !range_value.ok) {
                 true -> SubstPropResult { ok: false, prop: prop },
                 false -> SubstPropResult {

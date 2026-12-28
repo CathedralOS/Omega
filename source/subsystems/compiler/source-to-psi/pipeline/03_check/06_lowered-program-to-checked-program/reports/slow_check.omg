@@ -171,7 +171,7 @@ public machine resolve_machine_stats(
         true -> metas[machine_id - 1u64].blocks,
         false -> 0u64
     };
-    let ops: u64 = match has_meta {
+    let operations: u64 = match has_meta {
         true -> metas[machine_id - 1u64].ops,
         false -> 0u64
     };
@@ -185,7 +185,7 @@ public machine resolve_machine_stats(
     };
     EffectiveStats {
         blocks: blocks,
-        ops: ops,
+        ops: operations,
         obligations: eff_obs,
         show_knowledge: knowledge > 0u64,
         knowledge: knowledge
@@ -243,17 +243,17 @@ public machine start_in_flight(
     let outcome: StartResult = match index < slots.length {
         false -> StartResult { token: 0u64, next_token: next_token },
         true -> {
-            let tok: u64 = match next_token == 0u64 {
+            let token: u64 = match next_token == 0u64 {
                 true -> 1u64,
                 false -> next_token
             };
-            let next_tok: u64 = match tok < 18446744073709551615u64 {
-                true -> tok + 1u64,
+            let next_tok: u64 = match token < 18446744073709551615u64 {
+                true -> token + 1u64,
                 false -> 1u64
             };
             slots[index] = InFlightMachine {
                 active: true,
-                token: tok,
+                token: token,
                 phase_id: phase_id,
                 subphase_id: 0u64,
                 machine_id: machine_id,
@@ -263,7 +263,7 @@ public machine start_in_flight(
                 has_reported: false,
                 last_reported_ms: 0u64
             };
-            StartResult { token: tok, next_token: next_tok }
+            StartResult { token: token, next_token: next_tok }
         }
     };
     outcome
@@ -280,7 +280,7 @@ public machine update_subphase(
     knowledge: u64,
     samples: @mutable [SubphaseSample]
 ) -> SubphaseTracker {
-    let next_samples_len: u64 = match tracker.subphase_id != 0u64 {
+    let next_samples_length: u64 = match tracker.subphase_id != 0u64 {
         true -> {
             let dur: u64 = saturating_sub_u64(now_ms, tracker.started_ms);
             match dur > 0u64 && tracker.samples_len < samples.length {
@@ -315,7 +315,7 @@ public machine update_subphase(
     SubphaseTracker {
         subphase_id: new_subphase_id,
         started_ms: now_ms,
-        samples_len: next_samples_len
+        samples_len: next_samples_length
     }
 }
 
@@ -338,7 +338,7 @@ public machine finish_in_flight(
             let state: InFlightMachine = slots[index];
             let elapsed: u64 = saturating_sub_u64(now_ms, state.started_ms);
             slots[index] = empty_in_flight();
-            let next_len: u64 = match completed_len < completed.length {
+            let next_length: u64 = match completed_len < completed.length {
                 true -> {
                     completed[completed_len] = CompletedMachine {
                         phase_id: state.phase_id,
@@ -353,7 +353,7 @@ public machine finish_in_flight(
             };
             FinishResult {
                 exceeded_threshold: elapsed >= threshold_ms,
-                completed_len: next_len
+                completed_len: next_length
             }
         }
     };
@@ -379,10 +379,11 @@ machine poll_machines_step(
                 false -> poll_machines_step(slots, index + 1u64, now_ms, threshold_ms, out_machine_ids, reported),
                 true -> {
                     let elapsed: u64 = saturating_sub_u64(now_ms, state.started_ms);
-                    let due: bool8 = match state.has_reported {
-                        false -> true,
-                        true -> saturating_sub_u64(now_ms, state.last_reported_ms) >= threshold_ms
-                    };
+                    let due: bool8 = match
+                    state.has_reported {
+                        false -> true, true -> saturating_sub_u64(now_ms, state.last_reported_ms) >= threshold_ms
+                    }
+                    ;
                     match elapsed >= threshold_ms && due {
                         true -> {
                             slots[index] = InFlightMachine {
@@ -479,10 +480,10 @@ machine insert_top_step(
 {
     match current > 0u64 && current < top.length {
         true -> {
-            let prev: CompletedMachine = top[current - 1u64];
-            match completed_comes_before(item, prev) {
+            let previous: CompletedMachine = top[current - 1u64];
+            match completed_comes_before(item, previous) {
                 true -> {
-                    top[current] = prev;
+                    top[current] = previous;
                     insert_top_step(top, current - 1u64, item)
                 },
                 false -> {

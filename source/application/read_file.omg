@@ -1,10 +1,10 @@
 // File and standard input reads for authored source. The buffer owns its pages until the
 // consumer releases it. Only the prefix ending at EOF is part of the input.
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/virtual_memory/pages.omg as vm_pages;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/filesystem/filesystem.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -15,7 +15,7 @@ public data Buffer [linear] {
 
 public data Result {
     case Loaded(buffer: Buffer, length: u64);
-    case Failed(kind: |fs|::ErrorKind);
+    case Failed(kind: |filesystem|::ErrorKind);
     case OutOfMemory;
 }
 
@@ -40,7 +40,7 @@ public machine as_mut_slice<'view>(
 public machine release(
     buffer: Buffer
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -74,7 +74,7 @@ public data Allocation {
 public machine allocate(
     size: u64
 ) -> Allocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -89,11 +89,11 @@ public machine allocate(
 // Fill one reusable chunk, retrying interrupted and short reads until EOF
 // or the smaller of stop and the available capacity.
 public machine read_chunk(
-    file: |fs|::File,
+    file: |filesystem|::File,
     output: @mutable [u8],
     stop: u64
-) -> |fs|::IoResult
-    reaches |auth|::FilesystemContentRead
+) -> |filesystem|::IoResult
+    reaches |filesystem_authority|::FilesystemContentRead
     blocks?
     terminates?
 {
@@ -101,18 +101,18 @@ public machine read_chunk(
 }
 
 machine fill(
-    file: |fs|::File,
+    file: |filesystem|::File,
     output: @mutable [u8],
     position: u64,
     stop: u64
-) -> |fs|::IoResult
-    reaches |auth|::FilesystemContentRead
+) -> |filesystem|::IoResult
+    reaches |filesystem_authority|::FilesystemContentRead
     blocks?
     terminates?
 {
-    let outcome: |fs|::IoResult = match {
-        position > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
-        position == output.length || position >= stop -> |fs|::IoResult::Ok { count: position },
+    let outcome: |filesystem|::IoResult = match {
+        position > output.length -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        position == output.length || position >= stop -> |filesystem|::IoResult::Ok { count: position },
         _ -> {
             let available: u64 = match output.length <= stop {
                 true -> output.length - position,
@@ -122,19 +122,19 @@ machine fill(
                 true -> available,
                 false -> 65536
             };
-            let next: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable output[position..output.length], left);
+            let next: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable output[position..output.length], left);
             match next {
-                |fs|::IoResult::Error { kind } -> {
+                |filesystem|::IoResult::Error { kind } -> {
                     match kind {
-                        |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, position, stop),
-                        _ -> |fs|::IoResult::Error { kind: kind }
+                        |filesystem|::ErrorKind::Interrupted -> blocks? fill(file, output, position, stop),
+                        _ -> |filesystem|::IoResult::Error { kind: kind }
                     }
                 },
-                |fs|::IoResult::Ok { count } -> {
+                |filesystem|::IoResult::Ok { count } -> {
                     match {
-                        count == 0 -> |fs|::IoResult::Ok { count: position },
+                        count == 0 -> |filesystem|::IoResult::Ok { count: position },
                         count <= left && count <= output.length - position -> blocks? fill(file, output, position + count, stop),
-                        _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+                        _ -> |filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
                     }
                 }
             }
@@ -162,7 +162,7 @@ machine transfer(
 machine grow(
     buffer: Buffer
 ) -> Allocation
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -198,7 +198,7 @@ machine grow(
 
 public machine read_stdin(
 ) -> Result
-    reaches |process|::StandardInput + |vm|::OsPageMemory
+    reaches |process|::StandardInput + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -215,7 +215,7 @@ machine read_stdin_to_end(
     owned: Buffer,
     filled: u64
 ) -> Result
-    reaches |process|::StandardInput + |vm|::OsPageMemory
+    reaches |process|::StandardInput + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -232,19 +232,19 @@ machine read_stdin_to_end(
             }
         },
         _ -> {
-            let read: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable output[filled..]);
+            let read: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable output[filled..]);
             match read {
-                |fs|::IoResult::Error { kind } -> {
+                |filesystem|::IoResult::Error { kind } -> {
                     release(move buffer);
                     Result::Failed { kind: kind }
                 },
-                |fs|::IoResult::Ok { count } -> {
+                |filesystem|::IoResult::Ok { count } -> {
                     match {
                         count == 0 -> Result::Loaded { buffer: move buffer, length: filled },
                         count <= capacity - filled -> blocks? read_stdin_to_end(move buffer, filled + count),
                         _ -> {
                             release(move buffer);
-                            Result::Failed { kind: |fs|::ErrorKind::InvalidInput }
+                            Result::Failed { kind: |filesystem|::ErrorKind::InvalidInput }
                         }
                     }
                 }
@@ -256,12 +256,12 @@ machine read_stdin_to_end(
 
 // stop includes the single byte used to distinguish exact fit from excess.
 public machine read_to_end(
-    file: |fs|::File,
+    file: |filesystem|::File,
     owned: Buffer,
     start: u64,
     stop: u64
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -269,13 +269,13 @@ public machine read_to_end(
 {
     mutable buffer: Buffer = move owned;
     let capacity: u64 = buffer.storage.count;
-    let got: |fs|::IoResult = blocks? fill(file, as_mut_slice(@mutable buffer), start, stop);
+    let got: |filesystem|::IoResult = blocks? fill(file, as_mut_slice(@mutable buffer), start, stop);
     let outcome: Result = match got {
-        |fs|::IoResult::Error { kind } -> {
+        |filesystem|::IoResult::Error { kind } -> {
             release(move buffer);
             Result::Failed { kind: kind }
         },
-        |fs|::IoResult::Ok { count } -> {
+        |filesystem|::IoResult::Ok { count } -> {
             match {
                 count < capacity || count == stop -> Result::Loaded { buffer: move buffer, length: count },
                 _ -> {
@@ -292,34 +292,34 @@ public machine read_to_end(
 
 public machine open(
     path: @[u8]
-) -> |fs|::OpenResult
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+) -> |filesystem|::OpenResult
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let outcome: |fs|::OpenResult = match |bytes|::no_nul(path) {
-        false -> |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+    let outcome: |filesystem|::OpenResult = match |bytes|::no_nul(path) {
+        false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? open_path(path)
     };
     outcome
 
     machine open_path(
         path: @[u8]
-    ) -> |fs|::OpenResult
+    ) -> |filesystem|::OpenResult
         requires |bytes|::no_nul(path)
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         blocks?
         terminates?
     {
-        blocks? |fs|::Filesystem::open(path as + |paths|::Path)
+        blocks? |filesystem|::Filesystem::open(path as + |paths|::Path)
     }
 }
 
 machine read_open(
-    file: |fs|::File,
+    file: |filesystem|::File,
     stop: u64
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -333,24 +333,24 @@ machine read_open(
 }
 
 machine read_and_close(
-    file: |fs|::File,
+    file: |filesystem|::File,
     stop: u64
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let result: Result = blocks? read_open(file, stop);
-    _ = blocks? |fs|::Filesystem::close(file);
+    _ = blocks? |filesystem|::Filesystem::close(file);
     result
 }
 
 public machine read(
     path: @[u8]
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -365,15 +365,15 @@ public machine read_prefix(
     path: @[u8],
     stop: u64
 ) -> Result
-    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: Result = match blocks? open(path) {
-        |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
-        |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file, stop)
+        |filesystem|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
+        |filesystem|::OpenResult::Ok { file } -> blocks? read_and_close(file, stop)
     };
     outcome
 }
@@ -384,23 +384,23 @@ public machine read_source(
     path: @[u8],
     executable: @mutable bool8
 ) -> Result
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
 {
     let outcome: Result = match blocks? open(path) {
-        |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
-        |fs|::OpenResult::Ok { file } -> {
-            match blocks? |fs|::Filesystem::metadata(file) {
-                |fs|::MetadataResult::Error { kind } -> {
-                    _ = blocks? |fs|::Filesystem::close(file);
+        |filesystem|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
+        |filesystem|::OpenResult::Ok { file } -> {
+            match blocks? |filesystem|::Filesystem::metadata(file) {
+                |filesystem|::MetadataResult::Error { kind } -> {
+                    _ = blocks? |filesystem|::Filesystem::close(file);
                     Result::Failed { kind: kind }
                 },
-                |fs|::MetadataResult::Ok { meta } -> {
+                |filesystem|::MetadataResult::Ok { meta } -> {
                     $executable = match meta.permissions {
-                        |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
+                        |filesystem|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
                         _ -> false
                     };
                     blocks? read_and_close(file, 18446744073709551615u64)

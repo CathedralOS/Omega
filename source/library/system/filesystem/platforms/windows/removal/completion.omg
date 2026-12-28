@@ -1,5 +1,5 @@
 use filesystem/platforms/windows/removal/native.omg as removal_io;
-use filesystem/platforms/windows/raw/native.omg as win_io;
+use filesystem/platforms/windows/raw/native.omg as windows_native_io;
 use filesystem/platforms/windows/raw/private_handles.omg as private_handle;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
@@ -56,7 +56,7 @@ machine windows_removal_close(
     ) -> u32 {
         let outcome: u32 = match closed != 0 {
             true -> 0,
-            false -> (windows_removal_error(|win_io|::WindowsFilesystemIo::c_get_last_error()))
+            false -> (windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error()))
         };
         outcome
     }
@@ -82,7 +82,7 @@ machine windows_removal_dispose(
         requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
     {
-        let code: u32 = windows_removal_error(|win_io|::WindowsFilesystemIo::c_get_last_error());
+        let code: u32 = windows_removal_error(|windows_native_io|::WindowsFilesystemIo::c_get_last_error());
         blocks? windows_removal_close(handle, code)
     }
 }

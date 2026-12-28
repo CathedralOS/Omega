@@ -1,16 +1,16 @@
 // Functional tests for `pm_source_patch_audit`.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use source_patch_audit.omg as spa;
+use {wire}/hashes/digest_encoder.omg;
+use source_patch_audit.omg;
 
 public data AuditTestBufs {
-    enc: |de|::DomainDigestEncoder;
-    out: |spa|::BoundedOut;
-    lines: [|spa|::SourceLineSpan; 16];
-    base_snaps: [|spa|::SnapshotEntrySummary; 8];
-    cand_snaps: [|spa|::SnapshotEntrySummary; 8];
-    edits: [|spa|::EditStep; 32];
-    hunks: [|spa|::HunkRange; 16];
+    enc: |digest_encoder|::DomainDigestEncoder;
+    out: |source_patch_audit|::BoundedOut;
+    lines: [|source_patch_audit|::SourceLineSpan; 16];
+    base_snaps: [|source_patch_audit|::SnapshotEntrySummary; 8];
+    cand_snaps: [|source_patch_audit|::SnapshotEntrySummary; 8];
+    edits: [|source_patch_audit|::EditStep; 32];
+    hunks: [|source_patch_audit|::HunkRange; 16];
 }
 
 public trait SourcePatchAuditTests {
@@ -63,31 +63,31 @@ machine eq_out_lit_loop(
 }
 
 machine eq_out(
-    out: @|spa|::BoundedOut,
+    output: @|source_patch_audit|::BoundedOut,
     lit: @[u8]
 ) -> bool8 {
-    transition out.len == lit.length && lit.length <= |spa|::MAX_OUT_BUF {
-        true -> eq_out_lit_loop(@out.buf[..], lit, 0u64),
+    transition output.len == lit.length && lit.length <= |source_patch_audit|::MAX_OUT_BUF {
+        true -> eq_out_lit_loop(@output.buf[..], lit, 0u64),
         false -> false
     }
 }
 
 // Test 1: BoundedOutput batched clean-ASCII escaping, stack u64/hex32 formatting, and ceiling enforcement.
 public machine test_bounded_output_and_escaping(
-    bufs: @mutable AuditTestBufs
+    buffers: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
     crashes? Trap
 {
-    |spa|::bounded_out_init(@mutable bufs.out, 256u64);
-    require_true(|spa|::bounded_out_push(@mutable bufs.out, "count=") == |spa|::AUDIT_OK);
-    require_true(|spa|::bounded_out_push_u64(@mutable bufs.out, 4096u64) == |spa|::AUDIT_OK);
-    require_true(|spa|::bounded_out_push(@mutable bufs.out, " zero=") == |spa|::AUDIT_OK);
-    require_true(|spa|::bounded_out_push_u64(@mutable bufs.out, 0u64) == |spa|::AUDIT_OK);
-    require_true(eq_out(@bufs.out, "count=4096 zero=0"));
+    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 256u64);
+    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "count=") == |source_patch_audit|::AUDIT_OK);
+    require_true(|source_patch_audit|::bounded_out_push_u64(@mutable buffers.out, 4096u64) == |source_patch_audit|::AUDIT_OK);
+    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, " zero=") == |source_patch_audit|::AUDIT_OK);
+    require_true(|source_patch_audit|::bounded_out_push_u64(@mutable buffers.out, 0u64) == |source_patch_audit|::AUDIT_OK);
+    require_true(eq_out(@buffers.out, "count=4096 zero=0"));
 
     // Batched escaping: clean ASCII runs + backslash + NUL/tab control escapes.
-    |spa|::bounded_out_init(@mutable bufs.out, 256u64);
+    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 256u64);
     mutable raw: [u8; 9];
     raw[0] = 97u8; // 'a'
     raw[1] = 98u8; // 'b'
@@ -98,198 +98,209 @@ public machine test_bounded_output_and_escaping(
     raw[6] = 100u8; // 'd'
     raw[7] = 101u8; // 'e'
     raw[8] = 127u8; // DEL -> "\\x7f"
-    require_true(|spa|::bounded_out_push_escaped(@mutable bufs.out, @raw[..]) == |spa|::AUDIT_OK);
-    require_true(eq_out(@bufs.out, "ab\\\\c\\x09\\x00de\\x7f"));
+    require_true(|source_patch_audit|::bounded_out_push_escaped(@mutable buffers.out, @raw[..]) == |source_patch_audit|::AUDIT_OK);
+    require_true(eq_out(@buffers.out, "ab\\\\c\\x09\\x00de\\x7f"));
 
     // Output ceiling triggers ERR_OUTPUT_EXCEEDED without truncating silently or partially mutating out.
-    |spa|::bounded_out_init(@mutable bufs.out, 5u64);
-    require_true(|spa|::bounded_out_push(@mutable bufs.out, "hello") == |spa|::AUDIT_OK);
-    require_true(|spa|::bounded_out_push(@mutable bufs.out, "!") == |spa|::ERR_OUTPUT_EXCEEDED);
-    |spa|::bounded_out_init(@mutable bufs.out, 4u64);
-    require_true(|spa|::bounded_out_push(@mutable bufs.out, "x") == |spa|::AUDIT_OK);
-    require_true(|spa|::bounded_out_push_escaped(@mutable bufs.out, @raw[..]) == |spa|::ERR_OUTPUT_EXCEEDED);
-    require_true(eq_out(@bufs.out, "x"));
+    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 5u64);
+    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "hello") == |source_patch_audit|::AUDIT_OK);
+    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "!") == |source_patch_audit|::ERR_OUTPUT_EXCEEDED);
+    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 4u64);
+    require_true(|source_patch_audit|::bounded_out_push(@mutable buffers.out, "x") == |source_patch_audit|::AUDIT_OK);
+    require_true(|source_patch_audit|::bounded_out_push_escaped(@mutable buffers.out, @raw[..]) == |source_patch_audit|::ERR_OUTPUT_EXCEEDED);
+    require_true(eq_out(@buffers.out, "x"));
 
     // File content commitment is deterministic and sensitive to content changes.
-    let c1: [u8; 32] = |spa|::file_content_commitment(@mutable bufs.enc, "abc");
-    let c2: [u8; 32] = |spa|::file_content_commitment(@mutable bufs.enc, "abd");
-    require_true(c1[0] != c2[0] || c1[1] != c2[1]);
-    |spa|::bounded_out_init(@mutable bufs.out, 64u64);
-    require_true(|spa|::bounded_out_push_hex32(@mutable bufs.out, @c1) == |spa|::AUDIT_OK);
-    require_true(bufs.out.len == 64u64);
+    let file_content_commitment_result: [u8; 32] = |source_patch_audit|::file_content_commitment(@mutable buffers.enc, "abc");
+    let file_content_commitment_result_2: [u8; 32] = |source_patch_audit|::file_content_commitment(@mutable buffers.enc, "abd");
+    require_true(file_content_commitment_result[0] != file_content_commitment_result_2[0] || file_content_commitment_result[1] != file_content_commitment_result_2[1]);
+    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 64u64);
+    require_true(|source_patch_audit|::bounded_out_push_hex32(@mutable buffers.out, @file_content_commitment_result) == |source_patch_audit|::AUDIT_OK);
+    require_true(buffers.out.len == 64u64);
 }
 
 // Test 2: Line counting/splitting, model-text classification, sorted snapshot merge, and 3-line hunk coalescing.
 public machine test_lines_snapshot_merge_and_hunks(
-    bufs: @mutable AuditTestBufs
+    buffers: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
     crashes? Trap
 {
-    require_true(|spa|::source_line_count("") == 0u64);
-    require_true(|spa|::source_line_count("a\nb\n") == 2u64);
-    require_true(|spa|::source_line_count("a\nb") == 2u64);
-    let split_res: |spa|::SplitLinesResult = |spa|::split_lines_into("alpha\nbeta", @mutable bufs.lines[..]);
-    require_true(!split_res.capacity_exceeded && split_res.count == 2u64 && bufs.lines[0].start == 0u64 && bufs.lines[0].len == 5u64 && bufs.lines[0].has_lf
-        && bufs.lines[1].start == 6u64 && bufs.lines[1].len == 4u64 && !bufs.lines[1].has_lf);
-    let split_ov: |spa|::SplitLinesResult = |spa|::split_lines_into("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17", @mutable bufs.lines[..]);
+    require_true(|source_patch_audit|::source_line_count("") == 0u64);
+    require_true(|source_patch_audit|::source_line_count("a\nb\n") == 2u64);
+    require_true(|source_patch_audit|::source_line_count("a\nb") == 2u64);
+    let split_result: |source_patch_audit|::SplitLinesResult = |source_patch_audit|::split_lines_into("alpha\nbeta", @mutable buffers.lines[..]);
+    require_true(!split_result.capacity_exceeded && split_result.count == 2u64 && buffers.lines[0].start == 0u64 && buffers.lines[0].len == 5u64
+        && buffers.lines[0].has_lf && buffers.lines[1].start == 6u64 && buffers.lines[1].len == 4u64 && !buffers.lines[1].has_lf);
+    let split_ov: |source_patch_audit|::SplitLinesResult = |source_patch_audit|::split_lines_into(
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17",
+        @mutable buffers.lines[..]
+    );
     require_true(split_ov.capacity_exceeded && split_ov.count == 16u64);
 
     mutable with_nul: [u8; 3];
     with_nul[0] = 65u8;
     with_nul[1] = 0u8;
     with_nul[2] = 66u8;
-    require_true(|spa|::is_model_text("plain text\n", true));
-    require_true(!|spa|::is_model_text(@with_nul[..], true));
-    require_true(!|spa|::is_model_text("bad utf8", false));
+    require_true(|source_patch_audit|::is_model_text("plain text\n", true));
+    require_true(!|source_patch_audit|::is_model_text(@with_nul[..], true));
+    require_true(!|source_patch_audit|::is_model_text("bad utf8", false));
 
     // Sorted snapshot merge: path 1 unchanged, path 2 modified (binary -> standalone audit), path 3 deleted, path 4 added.
-    bufs.base_snaps[0] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[0] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 1,
         kind_and_content_hash: 100,
         requires_standalone_audit: false
     };
-    bufs.base_snaps[1] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[1] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 2,
         kind_and_content_hash: 200,
         requires_standalone_audit: false
     };
-    bufs.base_snaps[2] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[2] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 3,
         kind_and_content_hash: 300,
         requires_standalone_audit: false
     };
 
-    bufs.cand_snaps[0] = |spa|::SnapshotEntrySummary {
+    buffers.cand_snaps[0] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 1,
         kind_and_content_hash: 100,
         requires_standalone_audit: false
     };
-    bufs.cand_snaps[1] = |spa|::SnapshotEntrySummary {
+    buffers.cand_snaps[1] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 2,
         kind_and_content_hash: 201,
         requires_standalone_audit: true
     };
-    bufs.cand_snaps[2] = |spa|::SnapshotEntrySummary {
+    buffers.cand_snaps[2] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 4,
         kind_and_content_hash: 400,
         requires_standalone_audit: false
     };
 
-    let mask: |spa|::MergeDiffSummary = |spa|::merge_changed_entries(@bufs.base_snaps[..], 3u64, @bufs.cand_snaps[..], 3u64);
+    let mask: |source_patch_audit|::MergeDiffSummary = |source_patch_audit|::merge_changed_entries(@buffers.base_snaps[..], 3u64, @buffers.cand_snaps[..], 3u64);
     require_true(!mask.capacity_exceeded && mask.changed_count == 3u64 && mask.incomplete_count == 1u64);
 
     // Unsorted or duplicate path_id in merge_changed_entries fails closed.
-    bufs.base_snaps[1].path_id = 3;
-    bufs.base_snaps[2].path_id = 2;
-    let m_unsorted: |spa|::MergeDiffSummary = |spa|::merge_changed_entries(@bufs.base_snaps[..], 3u64, @bufs.cand_snaps[..], 3u64);
+    buffers.base_snaps[1].path_id = 3;
+    buffers.base_snaps[2].path_id = 2;
+    let m_unsorted: |source_patch_audit|::MergeDiffSummary = |source_patch_audit|::merge_changed_entries(
+        @buffers.base_snaps[..],
+        3u64,
+        @buffers.cand_snaps[..],
+        3u64
+    );
     require_true(m_unsorted.capacity_exceeded && m_unsorted.incomplete_count == 1u64);
 
     // 14 edits: changes at 1, 5 (overlap -> single hunk [0..9]) and 13 (separate hunk [10..14]).
-    bufs.edits[0] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 0 };
-    bufs.edits[1] = |spa|::EditStep { kind: |spa|::EDIT_REMOVE, line_idx: 1 };
-    bufs.edits[2] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 2 };
-    bufs.edits[3] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 3 };
-    bufs.edits[4] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 4 };
-    bufs.edits[5] = |spa|::EditStep { kind: |spa|::EDIT_ADD, line_idx: 5 };
-    bufs.edits[6] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 6 };
-    bufs.edits[7] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 7 };
-    bufs.edits[8] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 8 };
-    bufs.edits[9] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 9 };
-    bufs.edits[10] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 10 };
-    bufs.edits[11] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 11 };
-    bufs.edits[12] = |spa|::EditStep { kind: |spa|::EDIT_EQUAL, line_idx: 12 };
-    bufs.edits[13] = |spa|::EditStep { kind: |spa|::EDIT_ADD, line_idx: 13 };
-    let hc: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@bufs.edits[0u64..14u64], @mutable bufs.hunks[..]);
-    require_true(!hc.capacity_exceeded && hc.count == 2u64 && bufs.hunks[0].start == 0u64 && bufs.hunks[0].end == 9u64 && bufs.hunks[1].start == 10u64
-        && bufs.hunks[1].end == 14u64);
+    buffers.edits[0] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 0 };
+    buffers.edits[1] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_REMOVE, line_idx: 1 };
+    buffers.edits[2] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 2 };
+    buffers.edits[3] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 3 };
+    buffers.edits[4] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 4 };
+    buffers.edits[5] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_ADD, line_idx: 5 };
+    buffers.edits[6] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 6 };
+    buffers.edits[7] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 7 };
+    buffers.edits[8] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 8 };
+    buffers.edits[9] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 9 };
+    buffers.edits[10] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 10 };
+    buffers.edits[11] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 11 };
+    buffers.edits[12] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_EQUAL, line_idx: 12 };
+    buffers.edits[13] = |source_patch_audit|::EditStep { kind: |source_patch_audit|::EDIT_ADD, line_idx: 13 };
+    let hc: |source_patch_audit|::CoalesceHunksResult = |source_patch_audit|::coalesce_hunk_ranges_into(@buffers.edits[0u64..14u64], @mutable buffers.hunks[..]);
+    require_true(!hc.capacity_exceeded && hc.count == 2u64 && buffers.hunks[0].start == 0u64 && buffers.hunks[0].end == 9u64 && buffers.hunks[1].start == 10u64
+        && buffers.hunks[1].end == 14u64);
 
     // Unknown EditStep.kind fails closed without mutating hunks.
-    bufs.edits[13] = |spa|::EditStep { kind: 99u8, line_idx: 13 };
-    let hc_bad: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@bufs.edits[0u64..14u64], @mutable bufs.hunks[..]);
-    require_true(hc_bad.capacity_exceeded && hc_bad.count == 0u64 && bufs.hunks[0].start == 0u64 && bufs.hunks[0].end == 9u64);
+    buffers.edits[13] = |source_patch_audit|::EditStep { kind: 99u8, line_idx: 13 };
+    let hc_bad: |source_patch_audit|::CoalesceHunksResult = |source_patch_audit|::coalesce_hunk_ranges_into(
+        @buffers.edits[0u64..14u64],
+        @mutable buffers.hunks[..]
+    );
+    require_true(hc_bad.capacity_exceeded && hc_bad.count == 0u64 && buffers.hunks[0].start == 0u64 && buffers.hunks[0].end == 9u64);
 }
 
 // Test 3: SourceAdapter and PackageSourceRequest::parse precedence (`inspect_source/request.rs`).
 public machine test_inspect_source_request_parsing(
-    bufs: @mutable AuditTestBufs
+    buffers: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
     crashes? Trap
 {
-    |spa|::bounded_out_init(@mutable bufs.out, 8u64);
-    require_true(|spa|::parse_source_adapter("local") == |spa|::ADAPTER_LOCAL);
-    require_true(|spa|::parse_source_adapter("git") == |spa|::ADAPTER_GIT);
-    require_true(|spa|::parse_source_adapter("http") == |spa|::ADAPTER_INVALID);
+    |source_patch_audit|::bounded_out_init(@mutable buffers.out, 8u64);
+    require_true(|source_patch_audit|::parse_source_adapter("local") == |source_patch_audit|::ADAPTER_LOCAL);
+    require_true(|source_patch_audit|::parse_source_adapter("git") == |source_patch_audit|::ADAPTER_GIT);
+    require_true(|source_patch_audit|::parse_source_adapter("http") == |source_patch_audit|::ADAPTER_INVALID);
 
-    let r_empty: |spa|::LocalRequestParseResult = |spa|::parse_local_source_request("   \t\n", false);
-    require_true(r_empty.err == |spa|::ERR_EMPTY_LOCATOR);
+    let r_empty: |source_patch_audit|::LocalRequestParseResult = |source_patch_audit|::parse_local_source_request("   \t\n", false);
+    require_true(r_empty.err == |source_patch_audit|::ERR_EMPTY_LOCATOR);
 
-    let r_ok_plain: |spa|::LocalRequestParseResult = |spa|::parse_local_source_request("./pkg", false);
-    require_true(r_ok_plain.err == |spa|::REQ_OK && r_ok_plain.path_offset == 0u64);
+    let r_ok_plain: |source_patch_audit|::LocalRequestParseResult = |source_patch_audit|::parse_local_source_request("./pkg", false);
+    require_true(r_ok_plain.err == |source_patch_audit|::REQ_OK && r_ok_plain.path_offset == 0u64);
 
-    let r_ok_file: |spa|::LocalRequestParseResult = |spa|::parse_local_source_request("file:///tmp/pkg", false);
-    require_true(r_ok_file.err == |spa|::REQ_OK && r_ok_file.path_offset == 7u64);
+    let r_ok_file: |source_patch_audit|::LocalRequestParseResult = |source_patch_audit|::parse_local_source_request("file:///tmp/pkg", false);
+    require_true(r_ok_file.err == |source_patch_audit|::REQ_OK && r_ok_file.path_offset == 7u64);
 
     // UnsupportedFileUrl takes precedence over LocalSourceCannotUseRevision!
-    let r_bad_url: |spa|::LocalRequestParseResult = |spa|::parse_local_source_request("file://relative/pkg", true);
-    require_true(r_bad_url.err == |spa|::ERR_UNSUPPORTED_FILE_URL);
+    let r_bad_url: |source_patch_audit|::LocalRequestParseResult = |source_patch_audit|::parse_local_source_request("file://relative/pkg", true);
+    require_true(r_bad_url.err == |source_patch_audit|::ERR_UNSUPPORTED_FILE_URL);
 
-    let r_rev: |spa|::LocalRequestParseResult = |spa|::parse_local_source_request("/tmp/pkg", true);
-    require_true(r_rev.err == |spa|::ERR_LOCAL_CANNOT_USE_REV);
+    let r_rev: |source_patch_audit|::LocalRequestParseResult = |source_patch_audit|::parse_local_source_request("/tmp/pkg", true);
+    require_true(r_rev.err == |source_patch_audit|::ERR_LOCAL_CANNOT_USE_REV);
 }
 
 // Test 4: Single-pass relative path depth scan and in-place last-wins sorted snapshot compaction.
 public machine test_path_depth_scan_and_snapshot_compaction(
-    bufs: @mutable AuditTestBufs
+    buffers: @mutable AuditTestBufs
 )
     satisfies SourcePatchAuditTests::run
     crashes? Trap
 {
-    let file_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("src/sub/main.omg", false);
+    let file_scan: |source_patch_audit|::PathDepthScanResult = |source_patch_audit|::scan_relative_path_depth("src/sub/main.omg", false);
     require_true(file_scan.component_count == 3u64 && file_scan.directory_depth == 2u64);
 
-    let dir_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("src/sub", true);
+    let dir_scan: |source_patch_audit|::PathDepthScanResult = |source_patch_audit|::scan_relative_path_depth("src/sub", true);
     require_true(dir_scan.component_count == 2u64 && dir_scan.directory_depth == 2u64);
 
-    let root_file_scan: |spa|::PathDepthScanResult = |spa|::scan_relative_path_depth("build.omg", false);
+    let root_file_scan: |source_patch_audit|::PathDepthScanResult = |source_patch_audit|::scan_relative_path_depth("build.omg", false);
     require_true(root_file_scan.component_count == 1u64 && root_file_scan.directory_depth == 0u64);
 
-    bufs.base_snaps[0] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[0] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 1u64,
         kind_and_content_hash: 100u64,
         requires_standalone_audit: false
     };
-    bufs.base_snaps[1] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[1] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 2u64,
         kind_and_content_hash: 200u64,
         requires_standalone_audit: false
     };
-    bufs.base_snaps[2] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[2] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 2u64,
         kind_and_content_hash: 250u64,
         requires_standalone_audit: true
     };
-    bufs.base_snaps[3] = |spa|::SnapshotEntrySummary {
+    buffers.base_snaps[3] = |source_patch_audit|::SnapshotEntrySummary {
         path_id: 3u64,
         kind_and_content_hash: 300u64,
         requires_standalone_audit: false
     };
-    let compacted_count: u64 = |spa|::compact_sorted_snapshot_entries_keep_last(@mutable bufs.base_snaps[..], 4u64);
+    let compacted_count: u64 = |source_patch_audit|::compact_sorted_snapshot_entries_keep_last(@mutable buffers.base_snaps[..], 4u64);
     require_true(compacted_count == 3u64);
-    require_true(bufs.base_snaps[0].path_id == 1u64 && bufs.base_snaps[0].kind_and_content_hash == 100u64);
-    require_true(bufs.base_snaps[1].path_id == 2u64 && bufs.base_snaps[1].kind_and_content_hash == 250u64 && bufs.base_snaps[1].requires_standalone_audit);
-    require_true(bufs.base_snaps[2].path_id == 3u64 && bufs.base_snaps[2].kind_and_content_hash == 300u64);
+    require_true(buffers.base_snaps[0].path_id == 1u64 && buffers.base_snaps[0].kind_and_content_hash == 100u64);
+    require_true(buffers.base_snaps[1].path_id == 2u64 && buffers.base_snaps[1].kind_and_content_hash == 250u64 && buffers.base_snaps[1].requires_standalone_audit);
+    require_true(buffers.base_snaps[2].path_id == 3u64 && buffers.base_snaps[2].kind_and_content_hash == 300u64);
 
     // Unsorted snapshot entries fail closed without mutating entries.
-    bufs.base_snaps[0].path_id = 5u64;
-    bufs.base_snaps[1].path_id = 2u64;
-    let bad_compact: u64 = |spa|::compact_sorted_snapshot_entries_keep_last(@mutable bufs.base_snaps[..], 2u64);
-    require_true(bad_compact == 0u64 && bufs.base_snaps[0].path_id == 5u64 && bufs.base_snaps[1].path_id == 2u64);
+    buffers.base_snaps[0].path_id = 5u64;
+    buffers.base_snaps[1].path_id = 2u64;
+    let bad_compact: u64 = |source_patch_audit|::compact_sorted_snapshot_entries_keep_last(@mutable buffers.base_snaps[..], 2u64);
+    require_true(bad_compact == 0u64 && buffers.base_snaps[0].path_id == 5u64 && buffers.base_snaps[1].path_id == 2u64);
 }
 
 machine fill_edits_20_hunks(
-    edits: @mutable [|spa|::EditStep],
+    edits: @mutable [|source_patch_audit|::EditStep],
     index: u64
 )
     requires edits.length == 200u64 && index <= 200u64
@@ -299,10 +310,10 @@ machine fill_edits_20_hunks(
         true -> {
             // Every 10th edit (0, 10, ..., 190) is EDIT_ADD; gap of 9 > 2 * CONTEXT_LINES (6) => 20 distinct hunks (> 16).
             let kind: u8 = match index % 10u64 == 0u64 {
-                true -> |spa|::EDIT_ADD,
-                _ -> |spa|::EDIT_EQUAL
+                true -> |source_patch_audit|::EDIT_ADD,
+                _ -> |source_patch_audit|::EDIT_EQUAL
             };
-            edits[index] = |spa|::EditStep { kind: kind, line_idx: index };
+            edits[index] = |source_patch_audit|::EditStep { kind: kind, line_idx: index };
             fill_edits_20_hunks(edits, index + 1u64)
         },
         _ -> {}
@@ -338,37 +349,37 @@ public machine test_unbounded_source_patch_audit_slices(
     mutable raw600: [u8; 600];
     fill_raw_bytes600(@mutable raw600[..], 0u64);
     mutable out640: [u8; 640];
-    let esc_ok: |spa|::BoundedSliceResult = |spa|::bounded_slice_push_escaped(@mutable out640[..], 0u64, 640u64, @raw600[..]);
-    require_true(esc_ok.err == |spa|::AUDIT_OK && esc_ok.len == 601u64 && out640[599u64] == 92u8 && out640[600u64] == 92u8);
+    let esc_ok: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_escaped(@mutable out640[..], 0u64, 640u64, @raw600[..]);
+    require_true(esc_ok.err == |source_patch_audit|::AUDIT_OK && esc_ok.len == 601u64 && out640[599u64] == 92u8 && out640[600u64] == 92u8);
     // Negative twin: 600-byte budget rejects 601-byte escaped output without advancing length.
-    let esc_over: |spa|::BoundedSliceResult = |spa|::bounded_slice_push_escaped(@mutable out640[..], 0u64, 600u64, @raw600[..]);
-    require_true(esc_over.err == |spa|::ERR_OUTPUT_EXCEEDED && esc_over.len == 0u64);
+    let esc_over: |source_patch_audit|::BoundedSliceResult = |source_patch_audit|::bounded_slice_push_escaped(@mutable out640[..], 0u64, 600u64, @raw600[..]);
+    require_true(esc_over.err == |source_patch_audit|::ERR_OUTPUT_EXCEEDED && esc_over.len == 0u64);
 
     // 2. Line splitting past MAX_DIFF_LINES = 16: 24 lines into a 24-span slice.
     let text24: @[u8] = "l01\nl02\nl03\nl04\nl05\nl06\nl07\nl08\nl09\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\nl20\nl21\nl22\nl23\nl24";
-    mutable spans24: [|spa|::SourceLineSpan; 24];
-    let sp_ok: |spa|::SplitLinesResult = |spa|::split_lines_into(text24, @mutable spans24[..]);
+    mutable spans24: [|source_patch_audit|::SourceLineSpan; 24];
+    let sp_ok: |source_patch_audit|::SplitLinesResult = |source_patch_audit|::split_lines_into(text24, @mutable spans24[..]);
     require_true(!sp_ok.capacity_exceeded && sp_ok.count == 24u64 && spans24[0u64].has_lf && !spans24[23u64].has_lf);
     // Negative twin: undersized 16-span slice fails closed with capacity_exceeded.
-    mutable spans16: [|spa|::SourceLineSpan; 16];
-    require_true(|spa|::split_lines_into(text24, @mutable spans16[..]).capacity_exceeded);
+    mutable spans16: [|source_patch_audit|::SourceLineSpan; 16];
+    require_true(|source_patch_audit|::split_lines_into(text24, @mutable spans16[..]).capacity_exceeded);
 
     // 3. Hunk coalescing past MAX_EDITS = 32 and 16 hunks: 200 edits -> 20 distinct hunks.
-    mutable edits200: [|spa|::EditStep; 200];
+    mutable edits200: [|source_patch_audit|::EditStep; 200];
     fill_edits_20_hunks(@mutable edits200[..], 0u64);
-    mutable hunks20: [|spa|::HunkRange; 20];
-    let hk_ok: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks20[..]);
+    mutable hunks20: [|source_patch_audit|::HunkRange; 20];
+    let hk_ok: |source_patch_audit|::CoalesceHunksResult = |source_patch_audit|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks20[..]);
     require_true(!hk_ok.capacity_exceeded && hk_ok.count == 20u64);
     require_true(hunks20[0u64].start == 0u64 && hunks20[0u64].end == 4u64 && hunks20[19u64].start == 187u64 && hunks20[19u64].end == 194u64);
 
     // Negative twin 1: undersized 16-hunk output fails closed without mutating hunks.
-    mutable hunks16: [|spa|::HunkRange; 16];
-    hunks16[0u64] = |spa|::HunkRange { start: 999u64, end: 999u64 };
-    let hk_over: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks16[..]);
+    mutable hunks16: [|source_patch_audit|::HunkRange; 16];
+    hunks16[0u64] = |source_patch_audit|::HunkRange { start: 999u64, end: 999u64 };
+    let hk_over: |source_patch_audit|::CoalesceHunksResult = |source_patch_audit|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks16[..]);
     require_true(hk_over.capacity_exceeded && hk_over.count == 0u64 && hunks16[0u64].start == 999u64);
 
     // Negative twin 2: unknown edit kind at index 190 fails closed.
     edits200[190u64].kind = 99u8;
-    let hk_bad: |spa|::CoalesceHunksResult = |spa|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks20[..]);
+    let hk_bad: |source_patch_audit|::CoalesceHunksResult = |source_patch_audit|::coalesce_hunk_ranges_into(@edits200[..], @mutable hunks20[..]);
     require_true(hk_bad.capacity_exceeded && hk_bad.count == 0u64);
 }

@@ -196,21 +196,21 @@ public machine forward_fixed_views_in_block_with_scratch(
 
     machine seed_entry_sources(
         block_index: u32,
-        vregs: @[ForwardVregInfo],
+        virtual_registers: @[ForwardVregInfo],
         sources: @mutable [FixedSourceEntry],
-        vreg_index: u64,
+        virtual_register_index: u64,
         source_count: u64
     ) -> u64
-        requires vregs.length <= 4294967295u64 && vreg_index <= vregs.length
+        requires virtual_registers.length <= 4294967295u64 && virtual_register_index <= virtual_registers.length
         requires source_count <= sources.length
         ensures result <= sources.length
-        terminates by vregs.length - vreg_index
+        terminates by virtual_registers.length - virtual_register_index
     {
-        let outcome: u64 = match (vreg_index < vregs.length) {
+        let outcome: u64 = match (virtual_register_index < virtual_registers.length) {
             false -> source_count,
             true -> {
-                let info: ForwardVregInfo = vregs[vreg_index];
-                let reg_id: u32 = vreg_index as u32;
+                let info: ForwardVregInfo = virtual_registers[virtual_register_index];
+                let reg_id: u32 = virtual_register_index as u32;
                 let eligible: bool8 = info.has_entry_fixed_view && info.entry_fixed_mask != 0u64 && info.total_defs == 0u32 && !info.used_in_multiple_blocks
                     && info.has_use_block && info.use_block_index == block_index && !info.used_in_terminator && source_count < sources.length
                     && !source_conflicts(@sources[..], source_count, reg_id, info.entry_fixed_mask, 0u64);
@@ -221,9 +221,9 @@ public machine forward_fixed_views_in_block_with_scratch(
                             fixed_view: info.entry_fixed_view,
                             view_mask: info.entry_fixed_mask
                         };
-                        seed_entry_sources(block_index, vregs, sources, vreg_index + 1u64, source_count + 1u64)
+                        seed_entry_sources(block_index, virtual_registers, sources, virtual_register_index + 1u64, source_count + 1u64)
                     },
-                    false -> seed_entry_sources(block_index, vregs, sources, vreg_index + 1u64, source_count)
+                    false -> seed_entry_sources(block_index, virtual_registers, sources, virtual_register_index + 1u64, source_count)
                 }
             }
         };
@@ -291,7 +291,7 @@ public machine forward_fixed_views_in_block_with_scratch(
 
     machine path_is_clear(
         instructions: @[ForwardInstRow],
-        vregs: @[ForwardVregInfo],
+        virtual_registers: @[ForwardVregInfo],
         target_mask: u64,
         mid_index: u64,
         end_index: u64
@@ -307,11 +307,14 @@ public machine forward_fixed_views_in_block_with_scratch(
                     row.operand_fixed_view_mask,
                     target_mask
                 );
-                let def_slot: u64 = row.def_register as u64;
-                let def_clobbers: bool8 = row.has_def_reg && (def_slot >= vregs.length || views_overlap_mask(vregs[def_slot].all_fixed_views_mask, target_mask));
-                match clobbered || def_clobbers {
+                let definition_slot: u64 = row.def_register as u64;
+                let definition_clobbers: bool8 = row.has_def_reg && (definition_slot >= virtual_registers.length || views_overlap_mask(
+                    virtual_registers[definition_slot].all_fixed_views_mask,
+                    target_mask
+                ));
+                match clobbered || definition_clobbers {
                     true -> false,
-                    false -> path_is_clear(instructions, vregs, target_mask, mid_index + 1u64, end_index)
+                    false -> path_is_clear(instructions, virtual_registers, target_mask, mid_index + 1u64, end_index)
                 }
             }
         };
@@ -349,8 +352,8 @@ public machine forward_fixed_views_in_block_with_scratch(
         sources: @mutable [FixedSourceEntry],
         source_count: u64,
         evict_mask: u64,
-        has_evict_reg: bool8,
-        evict_reg: u32,
+        has_evict_register: bool8,
+        evict_register: u32,
         read_index: u64,
         write_index: u64
     ) -> u64
@@ -363,12 +366,21 @@ public machine forward_fixed_views_in_block_with_scratch(
             false -> write_index,
             true -> {
                 let entry: FixedSourceEntry = sources[read_index];
-                let evict: bool8 = views_overlap_mask(entry.view_mask, evict_mask) || (has_evict_reg && entry.register_id == evict_reg);
+                let evict: bool8 = views_overlap_mask(entry.view_mask, evict_mask) || (has_evict_register && entry.register_id == evict_register);
                 match evict {
-                    true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index),
+                    true ->
+                        retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_register, evict_register, read_index + 1u64, write_index),
                     false -> {
                         sources[write_index] = entry;
-                        retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index + 1u64)
+                        retain_sources_non_overlapping(
+                            sources,
+                            source_count,
+                            evict_mask,
+                            has_evict_register,
+                            evict_register,
+                            read_index + 1u64,
+                            write_index + 1u64
+                        )
                     }
                 }
             }
@@ -380,8 +392,8 @@ public machine forward_fixed_views_in_block_with_scratch(
         aliases: @mutable [FixedAliasEntry],
         alias_count: u64,
         evict_mask: u64,
-        has_evict_reg: bool8,
-        evict_reg: u32,
+        has_evict_register: bool8,
+        evict_register: u32,
         read_index: u64,
         write_index: u64
     ) -> u64
@@ -394,12 +406,21 @@ public machine forward_fixed_views_in_block_with_scratch(
             false -> write_index,
             true -> {
                 let entry: FixedAliasEntry = aliases[read_index];
-                let evict: bool8 = views_overlap_mask(entry.view_mask, evict_mask) || (has_evict_reg && (entry.copy_register == evict_reg || entry.source_register == evict_reg));
+                let evict: bool8 = views_overlap_mask(entry.view_mask, evict_mask) || (has_evict_register && (entry.copy_register == evict_register
+                    || entry.source_register == evict_register));
                 match evict {
-                    true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index),
+                    true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_register, evict_register, read_index + 1u64, write_index),
                     false -> {
                         aliases[write_index] = entry;
-                        retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, read_index + 1u64, write_index + 1u64)
+                        retain_aliases_non_overlapping(
+                            aliases,
+                            alias_count,
+                            evict_mask,
+                            has_evict_register,
+                            evict_register,
+                            read_index + 1u64,
+                            write_index + 1u64
+                        )
                     }
                 }
             }
@@ -409,27 +430,27 @@ public machine forward_fixed_views_in_block_with_scratch(
 
     machine process_copy_step(
         block_index: u32,
-        inst_index: u64,
-        inst: ForwardInstRow,
+        instruction_index: u64,
+        instruction: ForwardInstRow,
         instructions: @[ForwardInstRow],
-        vregs: @mutable [ForwardVregInfo],
+        virtual_registers: @mutable [ForwardVregInfo],
         sources: @mutable [FixedSourceEntry],
         aliases: @mutable [FixedAliasEntry],
-        rewrites_out: @mutable [ForwardRewrite],
+        rewrites_output: @mutable [ForwardRewrite],
         max_rewrites: u64,
         counts: BlockForwardCounts
     ) -> CopyStepResult
-        requires instructions.length <= 4294967295u64 && vregs.length <= 4294967295u64
-        requires inst_index < instructions.length
-        requires max_rewrites == rewrites_out.length
+        requires instructions.length <= 4294967295u64 && virtual_registers.length <= 4294967295u64
+        requires instruction_index < instructions.length
+        requires max_rewrites == rewrites_output.length
         requires counts.source_count <= sources.length && counts.alias_count <= aliases.length && counts.rewrite_count <= max_rewrites
         ensures result.counts.source_count <= sources.length
         ensures result.counts.alias_count <= aliases.length
         ensures result.counts.rewrite_count <= max_rewrites
     {
-        let src_slot: u64 = inst.copy_source_register as u64;
-        let dst_slot: u64 = inst.copy_dest_register as u64;
-        let outcome: CopyStepResult = match inst.is_pure_copy && src_slot < vregs.length && dst_slot < vregs.length {
+        let source_slot: u64 = instruction.copy_source_register as u64;
+        let destination_slot: u64 = instruction.copy_dest_register as u64;
+        let outcome: CopyStepResult = match instruction.is_pure_copy && source_slot < virtual_registers.length && destination_slot < virtual_registers.length {
             false -> CopyStepResult {
                     counts: counts,
                     recorded_alias: false,
@@ -437,20 +458,20 @@ public machine forward_fixed_views_in_block_with_scratch(
                     forwarded_mask: 0u64
                 },
             true -> {
-                let src_lookup: SourceLookupResult = find_source(@sources[..], counts.source_count, inst.copy_source_register, 0u64);
-                match src_lookup.found {
+                let source_lookup: SourceLookupResult = find_source(@sources[..], counts.source_count, instruction.copy_source_register, 0u64);
+                match source_lookup.found {
                     true -> {
-                        let src_info: ForwardVregInfo = vregs[src_slot];
-                        let dst_info: ForwardVregInfo = vregs[dst_slot];
-                        let already_same_view: bool8 = !dst_info.use_ambiguous && dst_info.has_single_fixed_use && dst_info.single_fixed_use_block == block_index
-                            && dst_info.single_fixed_use_view == src_lookup.fixed_view;
-                        let can_record: bool8 = !already_same_view && !dst_info.has_entry_fixed_view && src_info.class_and_type_tag == dst_info.class_and_type_tag
-                            && !src_info.used_in_multiple_blocks && src_info.has_use_block && src_info.use_block_index == block_index && !src_info.used_in_terminator
-                            && counts.alias_count < aliases.length && !alias_conflicts(
+                        let source_info: ForwardVregInfo = virtual_registers[source_slot];
+                        let destination_info: ForwardVregInfo = virtual_registers[destination_slot];
+                        let already_same_view: bool8 = !destination_info.use_ambiguous && destination_info.has_single_fixed_use && destination_info.single_fixed_use_block == block_index
+                            && destination_info.single_fixed_use_view == source_lookup.fixed_view;
+                        let can_record: bool8 = !already_same_view && !destination_info.has_entry_fixed_view && source_info.class_and_type_tag == destination_info.class_and_type_tag
+                            && !source_info.used_in_multiple_blocks && source_info.has_use_block && source_info.use_block_index == block_index
+                            && !source_info.used_in_terminator && counts.alias_count < aliases.length && !alias_conflicts(
                             @aliases[..],
                             counts.alias_count,
-                            inst.copy_source_register,
-                            src_lookup.view_mask,
+                            instruction.copy_source_register,
+                            source_lookup.view_mask,
                             0u64
                         );
                         match can_record && counts.alias_count < aliases.length {
@@ -462,11 +483,11 @@ public machine forward_fixed_views_in_block_with_scratch(
                                 },
                             true -> {
                                 aliases[counts.alias_count] = FixedAliasEntry {
-                                    copy_register: inst.copy_dest_register,
-                                    source_register: inst.copy_source_register,
-                                    fixed_view: src_lookup.fixed_view,
-                                    view_mask: src_lookup.view_mask,
-                                    copy_inst_index: inst_index as u32
+                                    copy_register: instruction.copy_dest_register,
+                                    source_register: instruction.copy_source_register,
+                                    fixed_view: source_lookup.fixed_view,
+                                    view_mask: source_lookup.view_mask,
+                                    copy_inst_index: instruction_index as u32
                                 };
                                 CopyStepResult {
                                     counts: BlockForwardCounts {
@@ -482,10 +503,10 @@ public machine forward_fixed_views_in_block_with_scratch(
                         }
                     },
                     false -> {
-                        let alias_lookup: AliasLookupResult = find_alias(@aliases[..], counts.alias_count, inst.copy_source_register, 0u64);
+                        let alias_lookup: AliasLookupResult = find_alias(@aliases[..], counts.alias_count, instruction.copy_source_register, 0u64);
                         let alias_entry: FixedAliasEntry = alias_lookup.alias;
                         let origin_slot: u64 = alias_entry.source_register as u64;
-                        match alias_lookup.found && origin_slot < vregs.length && counts.rewrite_count < max_rewrites {
+                        match alias_lookup.found && origin_slot < virtual_registers.length && counts.rewrite_count < max_rewrites {
                             false -> CopyStepResult {
                                     counts: counts,
                                     recorded_alias: false,
@@ -493,19 +514,20 @@ public machine forward_fixed_views_in_block_with_scratch(
                                     forwarded_mask: 0u64
                                 },
                             true -> {
-                                let dst_info: ForwardVregInfo = vregs[dst_slot];
-                                let origin_info: ForwardVregInfo = vregs[origin_slot];
-                                let copy_idx_u64: u64 = alias_entry.copy_inst_index as u64;
-                                let window_ok: bool8 = copy_idx_u64 <= inst_index && (inst_index - copy_idx_u64) <= MAX_FORWARD_WINDOW;
-                                let use_idx_u64: u64 = dst_info.single_fixed_use_inst as u64;
-                                let max_use_ok: bool8 = !origin_info.has_max_non_term_use || (origin_info.max_non_term_use_index as u64) < inst_index;
-                                let pre_ok: bool8 = dst_info.total_uses == 1u32 && !dst_info.used_in_multiple_blocks && !dst_info.use_ambiguous
-                                    && dst_info.has_single_fixed_use && dst_info.single_fixed_use_block == block_index && use_idx_u64 > inst_index
-                                    && use_idx_u64 < instructions.length && dst_info.single_fixed_use_view == alias_entry.fixed_view && window_ok
-                                    && origin_info.class_and_type_tag == dst_info.class_and_type_tag && !origin_info.used_in_multiple_blocks && origin_info.has_use_block
-                                    && origin_info.use_block_index == block_index && !origin_info.used_in_terminator && max_use_ok;
-                                let path_ok: bool8 = match pre_ok && inst_index + 1u64 <= use_idx_u64 && use_idx_u64 <= instructions.length {
-                                    true -> path_is_clear(instructions, @vregs[..], alias_entry.view_mask, inst_index + 1u64, use_idx_u64),
+                                let destination_info: ForwardVregInfo = virtual_registers[destination_slot];
+                                let origin_info: ForwardVregInfo = virtual_registers[origin_slot];
+                                let copy_index_u64: u64 = alias_entry.copy_inst_index as u64;
+                                let window_ok: bool8 = copy_index_u64 <= instruction_index && (instruction_index - copy_index_u64) <= MAX_FORWARD_WINDOW;
+                                let use_index_u64: u64 = destination_info.single_fixed_use_inst as u64;
+                                let max_use_ok: bool8 = !origin_info.has_max_non_term_use || (origin_info.max_non_term_use_index as u64) < instruction_index;
+                                let pre_ok: bool8 = destination_info.total_uses == 1u32 && !destination_info.used_in_multiple_blocks && !destination_info.use_ambiguous
+                                    && destination_info.has_single_fixed_use && destination_info.single_fixed_use_block == block_index && use_index_u64 > instruction_index
+                                    && use_index_u64 < instructions.length && destination_info.single_fixed_use_view == alias_entry.fixed_view
+                                    && window_ok && origin_info.class_and_type_tag == destination_info.class_and_type_tag && !origin_info.used_in_multiple_blocks
+                                    && origin_info.has_use_block && origin_info.use_block_index == block_index && !origin_info.used_in_terminator
+                                    && max_use_ok;
+                                let path_ok: bool8 = match pre_ok && instruction_index + 1u64 <= use_index_u64 && use_index_u64 <= instructions.length {
+                                    true -> path_is_clear(instructions, @virtual_registers[..], alias_entry.view_mask, instruction_index + 1u64, use_index_u64),
                                     false -> false
                                 };
                                 match path_ok {
@@ -516,26 +538,26 @@ public machine forward_fixed_views_in_block_with_scratch(
                                             forwarded_mask: 0u64
                                         },
                                     true -> {
-                                        rewrites_out[counts.rewrite_count] = ForwardRewrite {
-                                            inst_index: inst_index as u32,
-                                            old_source_register: inst.copy_source_register,
+                                        rewrites_output[counts.rewrite_count] = ForwardRewrite {
+                                            inst_index: instruction_index as u32,
+                                            old_source_register: instruction.copy_source_register,
                                             new_source_register: alias_entry.source_register,
                                             copy_inst_index: alias_entry.copy_inst_index
                                         };
-                                        let old_src_info: ForwardVregInfo = vregs[src_slot];
-                                        let dec_uses: u32 = match old_src_info.total_uses > 0u32 {
-                                            true -> old_src_info.total_uses - 1u32,
+                                        let old_source_info: ForwardVregInfo = virtual_registers[source_slot];
+                                        let dec_uses: u32 = match old_source_info.total_uses > 0u32 {
+                                            true -> old_source_info.total_uses - 1u32,
                                             false -> 0u32
                                         };
-                                        vregs[src_slot].total_uses = dec_uses;
-                                        let orig_info: ForwardVregInfo = vregs[origin_slot];
-                                        let inc_uses: u32 = match orig_info.total_uses < 4294967295u32 {
-                                            true -> orig_info.total_uses + 1u32,
-                                            false -> orig_info.total_uses
+                                        virtual_registers[source_slot].total_uses = dec_uses;
+                                        let original_info: ForwardVregInfo = virtual_registers[origin_slot];
+                                        let inc_uses: u32 = match original_info.total_uses < 4294967295u32 {
+                                            true -> original_info.total_uses + 1u32,
+                                            false -> original_info.total_uses
                                         };
-                                        vregs[origin_slot].total_uses = inc_uses;
-                                        vregs[origin_slot].has_max_non_term_use = true;
-                                        vregs[origin_slot].max_non_term_use_index = inst_index as u32;
+                                        virtual_registers[origin_slot].total_uses = inc_uses;
+                                        virtual_registers[origin_slot].has_max_non_term_use = true;
+                                        virtual_registers[origin_slot].max_non_term_use_index = instruction_index as u32;
                                         let next_aliases: u64 = remove_alias_at(aliases, counts.alias_count, alias_lookup.alias_index, 0u64, 0u64);
                                         let next_sources: u64 = retain_sources_non_overlapping(
                                             sources,
@@ -572,14 +594,14 @@ public machine forward_fixed_views_in_block_with_scratch(
         sources: @mutable [FixedSourceEntry],
         source_count: u64,
         evict_mask: u64,
-        has_evict_reg: bool8,
-        evict_reg: u32
+        has_evict_register: bool8,
+        evict_register: u32
     ) -> u64
         requires source_count <= sources.length
         ensures result <= sources.length
     {
         transition should_retain {
-            true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
+            true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_register, evict_register, 0u64, 0u64),
             false -> source_count
         }
     }
@@ -589,21 +611,21 @@ public machine forward_fixed_views_in_block_with_scratch(
         aliases: @mutable [FixedAliasEntry],
         alias_count: u64,
         evict_mask: u64,
-        has_evict_reg: bool8,
-        evict_reg: u32
+        has_evict_register: bool8,
+        evict_register: u32
     ) -> u64
         requires alias_count <= aliases.length
         ensures result <= aliases.length
     {
         transition should_retain {
-            true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
+            true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_register, evict_register, 0u64, 0u64),
             false -> alias_count
         }
     }
 
     machine invalidate_step(
-        inst: ForwardInstRow,
-        vregs: @[ForwardVregInfo],
+        instruction: ForwardInstRow,
+        virtual_registers: @[ForwardVregInfo],
         sources: @mutable [FixedSourceEntry],
         aliases: @mutable [FixedAliasEntry],
         copy_step: CopyStepResult
@@ -612,32 +634,46 @@ public machine forward_fixed_views_in_block_with_scratch(
         ensures result.source_count <= sources.length && result.alias_count <= aliases.length
         ensures result.rewrite_count == copy_step.counts.rewrite_count
     {
-        let outcome: BlockForwardCounts = match inst.is_call {
+        let outcome: BlockForwardCounts = match instruction.is_call {
             true -> BlockForwardCounts {
                     source_count: 0u64,
                     alias_count: 0u64,
                     rewrite_count: copy_step.counts.rewrite_count
                 },
             false -> {
-                let def_slot: u64 = inst.def_register as u64;
-                let def_vreg_mask: u64 = match inst.has_def_reg {
+                let definition_slot: u64 = instruction.def_register as u64;
+                let definition_virtual_register_mask: u64 = match instruction.has_def_reg {
                     false -> 0u64,
                     true ->
-                        match def_slot < vregs.length {
-                            true -> vregs[def_slot].all_fixed_views_mask,
+                        match definition_slot < virtual_registers.length {
+                            true -> virtual_registers[definition_slot].all_fixed_views_mask,
                             false -> 18446744073709551615u64
                         }
                 };
-                let effective_def_mask: u64 = match copy_step.forwarded {
-                    true -> def_vreg_mask & (~copy_step.forwarded_mask),
-                    false -> def_vreg_mask
+                let effective_definition_mask: u64 = match copy_step.forwarded {
+                    true -> definition_virtual_register_mask & (~copy_step.forwarded_mask),
+                    false -> definition_virtual_register_mask
                 };
-                let evict_mask: u64 = inst.clobber_and_implicit_def_mask | inst.operand_fixed_view_mask | effective_def_mask;
-                let evict_reg: bool8 = inst.has_def_reg && !(copy_step.recorded_alias && inst.def_register == inst.copy_dest_register);
-                let do_sources: bool8 = copy_step.counts.source_count > 0u64 && (evict_mask != 0u64 || evict_reg);
-                let do_aliases: bool8 = copy_step.counts.alias_count > 0u64 && (evict_mask != 0u64 || evict_reg);
-                let next_sources: u64 = maybe_retain_sources(do_sources, sources, copy_step.counts.source_count, evict_mask, evict_reg, inst.def_register);
-                let next_aliases: u64 = maybe_retain_aliases(do_aliases, aliases, copy_step.counts.alias_count, evict_mask, evict_reg, inst.def_register);
+                let evict_mask: u64 = instruction.clobber_and_implicit_def_mask | instruction.operand_fixed_view_mask | effective_definition_mask;
+                let evict_register: bool8 = instruction.has_def_reg && !(copy_step.recorded_alias && instruction.def_register == instruction.copy_dest_register);
+                let do_sources: bool8 = copy_step.counts.source_count > 0u64 && (evict_mask != 0u64 || evict_register);
+                let do_aliases: bool8 = copy_step.counts.alias_count > 0u64 && (evict_mask != 0u64 || evict_register);
+                let next_sources: u64 = maybe_retain_sources(
+                    do_sources,
+                    sources,
+                    copy_step.counts.source_count,
+                    evict_mask,
+                    evict_register,
+                    instruction.def_register
+                );
+                let next_aliases: u64 = maybe_retain_aliases(
+                    do_aliases,
+                    aliases,
+                    copy_step.counts.alias_count,
+                    evict_mask,
+                    evict_register,
+                    instruction.def_register
+                );
                 BlockForwardCounts {
                     source_count: next_sources,
                     alias_count: next_aliases,
@@ -650,35 +686,36 @@ public machine forward_fixed_views_in_block_with_scratch(
 
     machine record_fresh_def_step(
         block_index: u32,
-        inst: ForwardInstRow,
-        vregs: @[ForwardVregInfo],
+        instruction: ForwardInstRow,
+        virtual_registers: @[ForwardVregInfo],
         sources: @mutable [FixedSourceEntry],
         source_count: u64
     ) -> u64
         requires source_count <= sources.length
         ensures result <= sources.length
     {
-        let def_slot: u64 = inst.def_register as u64;
-        let outcome: u64 = match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_fixed_view_mask != 0u64
-                && inst.def_is_eligible_source && def_slot < vregs.length && source_count < sources.length {
+        let definition_slot: u64 = instruction.def_register as u64;
+        let outcome: u64 = match !instruction.is_normalized_foreign_call && instruction.has_def_reg && instruction.def_has_fixed_view && instruction.def_fixed_view_mask != 0u64
+                && instruction.def_is_eligible_source && definition_slot < virtual_registers.length && source_count < sources.length {
             false -> source_count,
             true -> {
-                let def_info: ForwardVregInfo = vregs[def_slot];
-                let can_push: bool8 = def_info.total_defs == 1u32 && !def_info.is_entry_defined && !def_info.has_entry_fixed_view && !def_info.used_in_multiple_blocks
-                    && def_info.has_use_block && def_info.use_block_index == block_index && !def_info.used_in_terminator && !source_conflicts(
+                let definition_info: ForwardVregInfo = virtual_registers[definition_slot];
+                let can_push: bool8 = definition_info.total_defs == 1u32 && !definition_info.is_entry_defined && !definition_info.has_entry_fixed_view
+                    && !definition_info.used_in_multiple_blocks && definition_info.has_use_block && definition_info.use_block_index == block_index
+                    && !definition_info.used_in_terminator && !source_conflicts(
                     @sources[..],
                     source_count,
-                    inst.def_register,
-                    inst.def_fixed_view_mask,
+                    instruction.def_register,
+                    instruction.def_fixed_view_mask,
                     0u64
                 );
                 match can_push {
                     false -> source_count,
                     true -> {
                         sources[source_count] = FixedSourceEntry {
-                            register_id: inst.def_register,
-                            fixed_view: inst.def_fixed_view,
-                            view_mask: inst.def_fixed_view_mask
+                            register_id: instruction.def_register,
+                            fixed_view: instruction.def_fixed_view,
+                            view_mask: instruction.def_fixed_view_mask
                         };
                         source_count + 1u64
                     }
@@ -691,46 +728,56 @@ public machine forward_fixed_views_in_block_with_scratch(
     machine scan_instructions(
         block_index: u32,
         instructions: @[ForwardInstRow],
-        vregs: @mutable [ForwardVregInfo],
+        virtual_registers: @mutable [ForwardVregInfo],
         sources: @mutable [FixedSourceEntry],
         aliases: @mutable [FixedAliasEntry],
-        rewrites_out: @mutable [ForwardRewrite],
+        rewrites_output: @mutable [ForwardRewrite],
         max_rewrites: u64,
-        inst_index: u64,
+        instruction_index: u64,
         counts: BlockForwardCounts
     ) -> BlockForwardCounts
-        requires instructions.length <= 4294967295u64 && vregs.length <= 4294967295u64
-        requires max_rewrites == rewrites_out.length
-        requires inst_index <= instructions.length
+        requires instructions.length <= 4294967295u64 && virtual_registers.length <= 4294967295u64
+        requires max_rewrites == rewrites_output.length
+        requires instruction_index <= instructions.length
         requires counts.source_count <= sources.length
         requires counts.alias_count <= aliases.length
         requires counts.rewrite_count <= max_rewrites
-        terminates by instructions.length - inst_index
+        terminates by instructions.length - instruction_index
     {
-        let outcome: BlockForwardCounts = match (inst_index < instructions.length) {
+        let outcome: BlockForwardCounts = match (instruction_index < instructions.length) {
             false -> counts,
             true -> {
-                let inst: ForwardInstRow = instructions[inst_index];
+                let instruction: ForwardInstRow = instructions[instruction_index];
                 let copy_step: CopyStepResult = process_copy_step(
                     block_index,
-                    inst_index,
-                    inst,
+                    instruction_index,
+                    instruction,
                     instructions,
-                    vregs,
+                    virtual_registers,
                     sources,
                     aliases,
-                    rewrites_out,
+                    rewrites_output,
                     max_rewrites,
                     counts
                 );
-                let after_inval: BlockForwardCounts = invalidate_step(inst, @vregs[..], sources, aliases, copy_step);
-                let final_sources: u64 = record_fresh_def_step(block_index, inst, @vregs[..], sources, after_inval.source_count);
+                let after_inval: BlockForwardCounts = invalidate_step(instruction, @virtual_registers[..], sources, aliases, copy_step);
+                let final_sources: u64 = record_fresh_def_step(block_index, instruction, @virtual_registers[..], sources, after_inval.source_count);
                 let next_counts: BlockForwardCounts = BlockForwardCounts {
                     source_count: final_sources,
                     alias_count: after_inval.alias_count,
                     rewrite_count: after_inval.rewrite_count
                 };
-                scan_instructions(block_index, instructions, vregs, sources, aliases, rewrites_out, max_rewrites, inst_index + 1u64, next_counts)
+                scan_instructions(
+                    block_index,
+                    instructions,
+                    virtual_registers,
+                    sources,
+                    aliases,
+                    rewrites_output,
+                    max_rewrites,
+                    instruction_index + 1u64,
+                    next_counts
+                )
             }
         };
         outcome
@@ -749,28 +796,28 @@ public machine compute_settlement_prefix_map(
 
     machine build(
         remove_indices: @[bool8],
-        prefix_out: @mutable [u32],
-        inst_index: u64,
+        prefix_output: @mutable [u32],
+        instruction_index: u64,
         kept_count: u32
     ) -> u32
         requires remove_indices.length <= 1048576u64
-        requires prefix_out.length == remove_indices.length + 1u64
-        requires inst_index <= remove_indices.length
-        requires (kept_count as u64) <= inst_index
-        terminates by remove_indices.length - inst_index
+        requires prefix_output.length == remove_indices.length + 1u64
+        requires instruction_index <= remove_indices.length
+        requires (kept_count as u64) <= instruction_index
+        terminates by remove_indices.length - instruction_index
     {
-        let outcome: u32 = match (inst_index < remove_indices.length) {
+        let outcome: u32 = match (instruction_index < remove_indices.length) {
             false -> {
-                prefix_out[inst_index] = kept_count;
+                prefix_output[instruction_index] = kept_count;
                 kept_count
             },
             true -> {
-                prefix_out[inst_index] = kept_count;
-                let next_kept: u32 = match remove_indices[inst_index] {
+                prefix_output[instruction_index] = kept_count;
+                let next_kept: u32 = match remove_indices[instruction_index] {
                     true -> kept_count,
                     false -> kept_count + 1u32
                 };
-                build(remove_indices, prefix_out, inst_index + 1u64, next_kept)
+                build(remove_indices, prefix_output, instruction_index + 1u64, next_kept)
             }
         };
         outcome

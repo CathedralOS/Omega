@@ -5,7 +5,7 @@
 // - `descriptors.rs`
 // - `windows/{windows.rs, job.rs, limits.rs, debug.rs, launch.rs}`
 
-use policy.omg as bp;
+use policy.omg;
 
 public const UNIX_ERRNO_EPERM: i32 = 1i32;
 public const UNIX_ERRNO_ESRCH: i32 = 3i32;
@@ -137,17 +137,17 @@ public machine container_mark_reaped(
 public machine container_try_finish(
     state: @mutable ContainerLifecycleState
 ) -> u8 {
-    let outcome: u8 = match !state.container_closed {
-        true -> FINISH_ERR_CONTAINER_NOT_CLOSED,
-        false ->
-            match !state.reaped {
-                true -> FINISH_ERR_NOT_REAPED,
-                false -> {
-                    state.finished = true;
-                    FINISH_OK
-                }
+    let outcome: u8 = match !
+    state.container_closed {
+        true -> FINISH_ERR_CONTAINER_NOT_CLOSED, false -> match !
+        state.reaped {
+            true -> FINISH_ERR_NOT_REAPED, false -> {
+                state.finished = true;
+                FINISH_OK
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -238,9 +238,9 @@ public machine parse_private_descriptor_name(
 // --- Windows Job Object Limits & Notifications (`windows/{limits.rs, job.rs, windows.rs}`) ---
 
 public machine build_windows_job_limits(
-    limits: |bp|::BoundedProcessLimits
+    limits: |policy|::BoundedProcessLimits
 ) -> WindowsJobLimitsResult {
-    let outcome: WindowsJobLimitsResult = match |bp|::validate_process_limits(limits) != |bp|::PREP_OK {
+    let outcome: WindowsJobLimitsResult = match |policy|::validate_process_limits(limits) != |policy|::PREP_OK {
         true ->
             WindowsJobLimitsResult {
                 status: JOB_LIMIT_ERR_INVALID_LIMITS,
@@ -302,9 +302,9 @@ public machine windows_job_process_notification(
     completion_key: u64,
     message_code: u32
 ) -> u8 {
-    let outcome: u8 = match completion_key != state.owner_key {
-        true -> JOB_NOTIFY_ERR_KEY_MISMATCH,
-        false -> {
+    let outcome: u8 = match completion_key !=
+    state.owner_key {
+        true -> JOB_NOTIFY_ERR_KEY_MISMATCH, false -> {
             match message_code {
                 4u32 -> {
                     state.active_processes_zero = true;
@@ -325,7 +325,8 @@ public machine windows_job_process_notification(
             };
             JOB_NOTIFY_OK
         }
-    };
+    }
+    ;
     outcome
 }
 

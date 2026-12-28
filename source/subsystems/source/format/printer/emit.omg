@@ -73,12 +73,17 @@ public machine push_span(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    let dest_pos: u64 = out_buffer.len;
-    match !out_buffer.overflow && start <= source_bytes.length && span_length <= source_bytes.length - start && dest_pos <= output_bytes.length
-            && span_length <= output_bytes.length - dest_pos {
+    let destination_position: u64 = out_buffer.len;
+    match !out_buffer.overflow && start <= source_bytes.length && span_length <= source_bytes.length - start && destination_position <= output_bytes.length
+            && span_length <= output_bytes.length - destination_position {
         true -> {
-            copy_span_words(@source_bytes[start..start + span_length], @mutable output_bytes[dest_pos..dest_pos + span_length], span_length, 0u64);
-            out_buffer.len = dest_pos + span_length;
+            copy_span_words(
+                @source_bytes[start..start + span_length],
+                @mutable output_bytes[destination_position..destination_position + span_length],
+                span_length,
+                0u64
+            );
+            out_buffer.len = destination_position + span_length;
         },
         _ -> {
             out_buffer.overflow = true;
@@ -121,12 +126,12 @@ public machine push_newline(
     let initial_length: u64 = out_buffer.len;
     match !out_buffer.overflow && initial_length <= output_bytes.length {
         true -> {
-            let trimmed_len: u64 = trim_spaces(output_bytes, initial_length);
-            match trimmed_len < output_bytes.length {
+            let trimmed_length: u64 = trim_spaces(output_bytes, initial_length);
+            match trimmed_length < output_bytes.length {
                 true -> {
-                    output_bytes[trimmed_len] = 10;
-                    out_buffer.len = trimmed_len + 1;
-                    out_buffer.line_start = trimmed_len + 1;
+                    output_bytes[trimmed_length] = 10;
+                    out_buffer.len = trimmed_length + 1;
+                    out_buffer.line_start = trimmed_length + 1;
                 },
                 _ -> {
                     out_buffer.overflow = true;
@@ -272,7 +277,7 @@ public machine emit_leading_comments_and_blank(
     match token_index < tokens.length {
         true -> {
             let token_record: |stream|::CodeToken = tokens[token_index];
-            let tok_blank: bool8 = (token_record.flags & |stream|::FLAG_BLANK_BEFORE) != 0;
+            let token_blank: bool8 = (token_record.flags & |stream|::FLAG_BLANK_BEFORE) != 0;
             match token_record.leading_len > 0 {
                 true -> {
                     emit_leading_comment_loop(
@@ -287,13 +292,13 @@ public machine emit_leading_comments_and_blank(
                         output_bytes,
                         out_buffer
                     );
-                    match tok_blank {
+                    match token_blank {
                         true -> ensure_blank_line(rules, output_bytes, out_buffer),
                         _ -> {}
                     };
                 },
                 _ -> {
-                    match allow_leading_blank && tok_blank {
+                    match allow_leading_blank && token_blank {
                         true -> ensure_blank_line(rules, output_bytes, out_buffer),
                         _ -> {}
                     };
@@ -1052,28 +1057,28 @@ public machine redundant_import_alias_start(
     ) -> u64
         requires semi >= 6, semi < tokens.length
     {
-        let alias_idx: u64 = semi - 1;
+        let alias_index: u64 = semi - 1;
         let as_idx: u64 = semi - 2;
-        let omg_idx: u64 = semi - 3;
-        let dot_idx: u64 = semi - 4;
-        let stem_idx: u64 = semi - 5;
-        let prev_stem: u64 = semi - 6;
+        let omg_index: u64 = semi - 3;
+        let dot_index: u64 = semi - 4;
+        let stem_index: u64 = semi - 5;
+        let previous_stem: u64 = semi - 6;
         let s_omg: [u8; 3] = "omg";
-        let ok_shape: bool8 = tokens[semi].kind == |stream|::FK_SEMI && tokens[alias_idx].kind == |stream|::FK_IDENT && tokens[as_idx].kind == |stream|::FK_KW_AS
-            && tokens[omg_idx].kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(
+        let ok_shape: bool8 = tokens[semi].kind == |stream|::FK_SEMI && tokens[alias_index].kind == |stream|::FK_IDENT && tokens[as_idx].kind == |stream|::FK_KW_AS
+            && tokens[omg_index].kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(
             source_bytes,
-            tokens[omg_idx].start as u64,
-            tokens[omg_idx].len as u64,
+            tokens[omg_index].start as u64,
+            tokens[omg_index].len as u64,
             @s_omg[..]
-        ) && tokens[dot_idx].kind == |stream|::FK_DOT && tokens[stem_idx].kind == |stream|::FK_IDENT && (tokens[prev_stem].kind == |stream|::FK_KW_USE
-            || tokens[prev_stem].kind == |stream|::FK_SLASH);
+        ) && tokens[dot_index].kind == |stream|::FK_DOT && tokens[stem_index].kind == |stream|::FK_IDENT && (tokens[previous_stem].kind == |stream|::FK_KW_USE
+            || tokens[previous_stem].kind == |stream|::FK_SLASH);
         let same_name: bool8 = ok_shape && |stream|::spans_eq(
             source_bytes,
-            tokens[stem_idx].start as u64,
-            tokens[stem_idx].len as u64,
+            tokens[stem_index].start as u64,
+            tokens[stem_index].len as u64,
             source_bytes,
-            tokens[alias_idx].start as u64,
-            tokens[alias_idx].len as u64
+            tokens[alias_index].start as u64,
+            tokens[alias_index].len as u64
         );
         transition same_name && as_idx < 4294967294u64 {
             true -> as_idx + 1,
@@ -1130,32 +1135,32 @@ public machine format_use_item(
         match cursor_index < item_end && !out_buffer.overflow {
             true -> {
                 let skipped: bool8 = skip_as1 > 0 && (cursor_index == skip_as1 - 1 || cursor_index == skip_as1);
-                let b1: bool8 = match cursor_index > start && has_trailing(tokens, cursor_index - 1) {
+                let output_buffer_written: bool8 = match cursor_index > start && has_trailing(tokens, cursor_index - 1) {
                     true -> {
                         emit_trailing_comment(source_bytes, tokens, comments, cursor_index - 1, output_bytes, out_buffer);
                         true
                     },
                     _ -> broke_in
                 };
-                let b2: bool8 = match cursor_index > start && has_leading(tokens, cursor_index) {
+                let output_buffer_written_2: bool8 = match cursor_index > start && has_leading(tokens, cursor_index) {
                     true -> {
                         emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, cursor_index, cont_ind, false, output_bytes, out_buffer);
                         true
                     },
-                    _ -> b1
+                    _ -> output_buffer_written
                 };
                 match skipped {
                     true -> {
                         let third_byte: bool8 = match has_inline(tokens, cursor_index) {
                             true -> {
-                                match b2 {
+                                match output_buffer_written_2 {
                                     true -> start_line(output_bytes, out_buffer, cont_ind),
                                     _ -> {}
                                 };
                                 emit_inline_comments_before(source_bytes, tokens, comments, cursor_index, output_bytes, out_buffer);
                                 false
                             },
-                            _ -> b2
+                            _ -> output_buffer_written_2
                         };
                         format_use_token_loop(
                             source_bytes,
@@ -1177,10 +1182,10 @@ public machine format_use_item(
                         let third_byte: bool8 = match cursor_index == start {
                             true -> {
                                 emit_token_text(source_bytes, tokens, comments, cursor_index, output_bytes, out_buffer);
-                                b2
+                                output_buffer_written_2
                             },
                             _ -> {
-                                let nb: bool8 = match b2 {
+                                let nb: bool8 = match output_buffer_written_2 {
                                     true -> {
                                         start_line(output_bytes, out_buffer, cont_ind);
                                         false
@@ -1326,7 +1331,7 @@ public machine format_clause(
                         )
                     },
                     _ -> {
-                        let param_count: u64 = match {
+                        let parameter_count: u64 = match {
                             token_kind == |stream|::FK_LPAREN && paren < 1024 -> paren + 1,
                             token_kind == |stream|::FK_RPAREN && paren > 0 -> paren - 1,
                             _ -> paren
@@ -1366,7 +1371,7 @@ public machine format_clause(
                             token_index + 1,
                             end,
                             token_index + 1,
-                            param_count,
+                            parameter_count,
                             nbk,
                             nbr,
                             cont_ind,

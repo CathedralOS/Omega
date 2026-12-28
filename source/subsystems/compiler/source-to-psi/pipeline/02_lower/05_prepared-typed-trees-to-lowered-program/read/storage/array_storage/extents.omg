@@ -124,11 +124,11 @@ machine push_fields_rev_loop(
         true -> sp,
         false -> {
             let next_rem: u64 = remaining - 1u64;
-            let field_idx: u64 = start + next_rem;
-            match field_idx < field_refs.length {
+            let field_index: u64 = start + next_rem;
+            match field_index < field_refs.length {
                 false -> sp,
                 true -> {
-                    work[sp] = field_refs[field_idx];
+                    work[sp] = field_refs[field_index];
                     push_fields_rev_loop(field_refs, start, next_rem, work, sp + 1u64)
                 }
             }
@@ -199,8 +199,8 @@ machine collect_open_loop(
         remaining_steps == 0u64 -> out_len,
         !cur_valid && sp == 0u64 -> out_len,
         !cur_valid -> {
-            let next_ref: u64 = work[sp - 1u64];
-            collect_open_loop(nodes, field_refs, want_kind, true, next_ref, work, sp - 1u64, apps, app_len, out_ids, out_len, remaining_steps - 1u64)
+            let next_reference: u64 = work[sp - 1u64];
+            collect_open_loop(nodes, field_refs, want_kind, true, next_reference, work, sp - 1u64, apps, app_len, out_ids, out_len, remaining_steps - 1u64)
         },
         cur_ref >= nodes.length ->
             collect_open_loop(nodes, field_refs, want_kind, false, 0u64, work, sp, apps, app_len, out_ids, out_len, remaining_steps - 1u64),

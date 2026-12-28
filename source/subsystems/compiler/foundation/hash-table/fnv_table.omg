@@ -12,7 +12,7 @@
 //   a larger power-of-two table and rehash in O(dirty) via `fnv_table_rehash_into`.
 
 use {omega}/language/core/collections/slice.omg as slice_ops;
-use {wire}/hashes/fnv1a.omg as fnv;
+use {wire}/hashes/fnv1a.omg;
 
 public const FNV_EMPTY_VALUE: u32 = 0u32;
 
@@ -76,16 +76,17 @@ machine is_power_of_two_u64(
 machine span_bytes_equal(
     source_pool: @[u8],
     left_start: u64,
-    left_len: u64,
+    left_length: u64,
     right_start: u64,
-    right_len: u64
+    right_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match left_len == right_len && left_len <= source_pool.length && left_start <= source_pool.length - left_len && right_start <= source_pool.length - right_len {
+    let outcome: bool8 = match left_length == right_length && left_length <= source_pool.length && left_start <= source_pool.length - left_length
+            && right_start <= source_pool.length - right_length {
         false -> false,
         true ->
             match left_start == right_start {
                 true -> true,
-                false -> |slice_ops|::bytes_equal(@source_pool[left_start..left_start + left_len], @source_pool[right_start..right_start + right_len])
+                false -> |slice_ops|::bytes_equal(@source_pool[left_start..left_start + left_length], @source_pool[right_start..right_start + right_length])
             }
     };
     outcome
@@ -95,16 +96,16 @@ machine span_bytes_equal(
 public machine fnv_hash_span_key(
     source_pool: @[u8],
     span_start: u64,
-    span_len: u64,
-    parent_decl: u32
+    span_length: u64,
+    parent_declaration: u32
 ) -> u64
-    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len
+    requires span_length <= source_pool.length && span_start <= source_pool.length - span_length
 {
-    mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_u32(@mutable hasher, parent_decl);
-    |fnv|::fnv1a_byte(@mutable hasher, 0xffu8);
-    |fnv|::fnv1a_bytes(@mutable hasher, @source_pool[span_start..span_start + span_len]);
-    |fnv|::fnv1a_finish(hasher)
+    mutable hasher: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_u32(@mutable hasher, parent_declaration);
+    |fnv1a|::fnv1a_byte(@mutable hasher, 0xffu8);
+    |fnv1a|::fnv1a_bytes(@mutable hasher, @source_pool[span_start..span_start + span_length]);
+    |fnv1a|::fnv1a_finish(hasher)
 }
 
 // Looks up `(span, parent_decl)` in a power-of-two open-addressed bucket table.
@@ -112,16 +113,16 @@ public machine fnv_table_lookup(
     buckets: @[FnvBucketEntry],
     source_pool: @[u8],
     span_start: u64,
-    span_len: u64,
-    parent_decl: u32
+    span_length: u64,
+    parent_declaration: u32
 ) -> FnvLookupResult {
-    let outcome: FnvLookupResult = match is_power_of_two_u64(buckets.length) && span_len <= source_pool.length && span_start <= source_pool.length - span_len {
+    let outcome: FnvLookupResult = match is_power_of_two_u64(buckets.length) && span_length <= source_pool.length && span_start <= source_pool.length - span_length {
         false -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: 0u64 },
         true -> {
             let mask: u64 = buckets.length - 1u64;
-            let start_bucket: u64 = fnv_hash_span_key(source_pool, span_start, span_len, parent_decl) & mask;
+            let start_bucket: u64 = fnv_hash_span_key(source_pool, span_start, span_length, parent_declaration) & mask;
             match start_bucket < buckets.length {
-                true -> probe(buckets, source_pool, span_start, span_len, parent_decl, mask, start_bucket, buckets.length),
+                true -> probe(buckets, source_pool, span_start, span_length, parent_declaration, mask, start_bucket, buckets.length),
                 false -> FnvLookupResult { found: false, value_id: FNV_EMPTY_VALUE, bucket_index: 0u64 }
             }
         }
@@ -359,11 +360,11 @@ public machine fnv_table_rehash_into(
         let outcome: bool8 = match dirty_index < dirty_count {
             false -> true,
             true -> {
-                let bucket_idx: u64 = old_dirty[dirty_index] as u64;
-                match bucket_idx < old_table.length {
+                let bucket_index: u64 = old_dirty[dirty_index] as u64;
+                match bucket_index < old_table.length {
                     false -> false,
                     true -> {
-                        let entry: FnvBucketEntry = old_table[bucket_idx];
+                        let entry: FnvBucketEntry = old_table[bucket_index];
                         match entry.value_id == FNV_EMPTY_VALUE {
                             true -> rehash_step(next_state, old_table, old_dirty, dirty_count, pool, new_table, new_dirty, dirty_index + 1u64),
                             false -> {
@@ -399,10 +400,11 @@ public machine fnv_table_reset(
     buckets: @mutable [FnvBucketEntry],
     dirty_buckets: @[u32]
 ) -> u64 {
-    let limit: u64 = match state.dirty_count <= dirty_buckets.length {
-        true -> state.dirty_count,
-        false -> dirty_buckets.length
-    };
+    let limit: u64 = match
+    state.dirty_count <= dirty_buckets.length {
+        true -> state.dirty_count, false -> dirty_buckets.length
+    }
+    ;
     let cleared: u64 = clear_step(buckets, dirty_buckets, limit, 0u64, 0u64);
     state.entry_count = 0u64;
     state.dirty_count = 0u64;

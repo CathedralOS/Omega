@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 // Canonical entry point and facade for Stage 03 `home_assignment`.
 //
 // Directory map:
@@ -9,56 +9,56 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 //   `prepared_conflicts`, `preservation_preference`, `same_home`
 // - `solver/`: `chordal_structure`, `exact_home_solver`, `recolor`
 
-use constraints/consecutive_tuples.omg as ct;
-use constraints/physical_requirement_and_two_address.omg as pt;
-use constraints/prepared_affinities.omg as pa;
-use constraints/prepared_conflicts.omg as pc;
-use constraints/preservation_preference.omg as pp;
-use constraints/same_home.omg as sh;
+use constraints/consecutive_tuples.omg;
+use constraints/physical_requirement_and_two_address.omg;
+use constraints/prepared_affinities.omg;
+use constraints/prepared_conflicts.omg;
+use constraints/preservation_preference.omg;
+use constraints/same_home.omg;
 use domain.omg as dm;
-use placement/placement.omg as pl;
+use placement/placement.omg;
 use placement/preference.omg as pref;
 use placement/tree.omg as ptree;
 use production.omg as prod;
-use solver/chordal_structure.omg as cs;
-use solver/exact_home_solver.omg as es;
-use solver/recolor.omg as rc;
+use solver/chordal_structure.omg;
+use solver/exact_home_solver.omg;
+use solver/recolor.omg;
 
 public machine ha_build_chordal_bitset_graph(
     vertex_count: u64,
     row_words: u64,
-    edges: @[|cs|::GraphEdge],
+    edges: @[|chordal_structure|::GraphEdge],
     link_words: @mutable [u64]
-) -> |cs|::BitsetGraphBuildResult {
-    |cs|::build_chordal_bitset_graph(vertex_count, row_words, edges, link_words)
+) -> |chordal_structure|::BitsetGraphBuildResult {
+    |chordal_structure|::build_chordal_bitset_graph(vertex_count, row_words, edges, link_words)
 }
 
 public machine ha_prepare_consecutive_tuples_into(
     domain_count: u64,
     domain_of: @[u32],
-    raw_tuples: @[|ct|::RawConsecutiveTuple],
-    tuples_out: @mutable [|ct|::ConsecutiveTupleDomains],
+    raw_tuples: @[|consecutive_tuples|::RawConsecutiveTuple],
+    tuples_out: @mutable [|consecutive_tuples|::ConsecutiveTupleDomains],
     offsets_out: @mutable [u32],
     cursors_scratch: @mutable [u32],
-    entries_out: @mutable [|ct|::DomainConsecutiveRef]
-) -> |ct|::ConsecutiveTuplesSummary {
-    |ct|::prepare_consecutive_tuples_into(domain_count, domain_of, raw_tuples, tuples_out, offsets_out, cursors_scratch, entries_out)
+    entries_out: @mutable [|consecutive_tuples|::DomainConsecutiveRef]
+) -> |consecutive_tuples|::ConsecutiveTuplesSummary {
+    |consecutive_tuples|::prepare_consecutive_tuples_into(domain_count, domain_of, raw_tuples, tuples_out, offsets_out, cursors_scratch, entries_out)
 }
 
 public machine ha_score_view_consecutive_mask_into(
     tuple_count: u64,
     domain_count: u64,
     entry_count: u64,
-    tuples: @[|ct|::ConsecutiveTupleDomains],
+    tuples: @[|consecutive_tuples|::ConsecutiveTupleDomains],
     offsets: @[u32],
-    entries: @[|ct|::DomainConsecutiveRef],
+    entries: @[|consecutive_tuples|::DomainConsecutiveRef],
     domain_index: u64,
     class_pos: u64,
     class_views: @[u16],
     viable_masks: @[u64],
     homes: @[u16]
-) -> |ct|::TupleScore {
-    |ct|::score_view_consecutive_mask_into(
+) -> |consecutive_tuples|::TupleScore {
+    |consecutive_tuples|::score_view_consecutive_mask_into(
         tuple_count,
         domain_count,
         entry_count,
@@ -77,9 +77,9 @@ public machine ha_pick_best_consecutive_view_into(
     tuple_count: u64,
     domain_count: u64,
     entry_count: u64,
-    tuples: @[|ct|::ConsecutiveTupleDomains],
+    tuples: @[|consecutive_tuples|::ConsecutiveTupleDomains],
     offsets: @[u32],
-    entries: @[|ct|::DomainConsecutiveRef],
+    entries: @[|consecutive_tuples|::DomainConsecutiveRef],
     domain_index: u64,
     candidate_mask: u64,
     default_view: u16,
@@ -87,7 +87,7 @@ public machine ha_pick_best_consecutive_view_into(
     viable_masks: @[u64],
     homes: @[u16]
 ) -> u16 {
-    |ct|::pick_best_consecutive_view_into(
+    |consecutive_tuples|::pick_best_consecutive_view_into(
         tuple_count,
         domain_count,
         entry_count,
@@ -118,39 +118,49 @@ public machine ha_point_min(
 }
 
 public machine ha_views_interfere(
-    left_view: |es|::ViewSpec,
-    right_view: |es|::ViewSpec
+    left_view: |exact_home_solver|::ViewSpec,
+    right_view: |exact_home_solver|::ViewSpec
 ) -> bool8 {
-    |es|::views_interfere(left_view, right_view)
+    |exact_home_solver|::views_interfere(left_view, right_view)
 }
 
 public machine ha_early_overlaps(
-    def_view: |es|::ViewSpec,
-    use_view: |es|::ViewSpec
+    def_view: |exact_home_solver|::ViewSpec,
+    use_view: |exact_home_solver|::ViewSpec
 ) -> bool8 {
-    |es|::early_overlaps(def_view, use_view)
+    |exact_home_solver|::early_overlaps(def_view, use_view)
 }
 
 public machine ha_validate_physical_requirement(
-    facts: |pt|::PhysicalReqFacts,
+    facts: |physical_requirement_and_two_address|::PhysicalReqFacts,
     referenced_words: @[u64],
     has_referenced_table: bool8
 ) -> u8 {
-    |pt|::validate_physical_requirement(facts, referenced_words, has_referenced_table)
+    |physical_requirement_and_two_address|::validate_physical_requirement(facts, referenced_words, has_referenced_table)
 }
 
 public machine ha_narrow_two_address_mask_into(
     offsets: @[u32],
-    entries: @[|pt|::TwoAddressHint],
+    entries: @[|physical_requirement_and_two_address|::TwoAddressHint],
     domain: u64,
     search_mask: u64,
     viable_masks: @[u64],
     active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
-    prepared_scratch: @mutable [|pt|::PreparedHint]
+    prepared_scratch: @mutable [|physical_requirement_and_two_address|::PreparedHint]
 ) -> u64 {
-    |pt|::narrow_two_address_mask_into(offsets, entries, domain, search_mask, viable_masks, active, homes, assigned_partner_mask, prepared_scratch)
+    |physical_requirement_and_two_address|::narrow_two_address_mask_into(
+        offsets,
+        entries,
+        domain,
+        search_mask,
+        viable_masks,
+        active,
+        homes,
+        assigned_partner_mask,
+        prepared_scratch
+    )
 }
 
 public machine ha_pack_selection_key(
@@ -177,7 +187,7 @@ public machine ha_affinity_views_match(
 }
 
 public machine ha_assign_homes_packed_csr_with_entry_views_into(
-    specs: @[|pl|::DomainSpec],
+    specs: @[|placement|::DomainSpec],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
     views: @[|pref|::PhysicalViewUnit],
@@ -191,7 +201,7 @@ public machine ha_assign_homes_packed_csr_with_entry_views_into(
     tree_scratch: @mutable [u64],
     homes_out: @mutable [u16]
 ) -> u32 {
-    |pl|::assign_homes_packed_csr_with_entry_views_into(
+    |placement|::assign_homes_packed_csr_with_entry_views_into(
         specs,
         conflict_offsets,
         conflict_neighbors,
@@ -209,7 +219,7 @@ public machine ha_assign_homes_packed_csr_with_entry_views_into(
 }
 
 public machine ha_assign_homes_packed_csr_into(
-    specs: @[|pl|::DomainSpec],
+    specs: @[|placement|::DomainSpec],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
     views: @[|pref|::PhysicalViewUnit],
@@ -222,7 +232,7 @@ public machine ha_assign_homes_packed_csr_into(
     tree_scratch: @mutable [u64],
     homes_out: @mutable [u16]
 ) -> u32 {
-    |pl|::assign_homes_packed_csr_into(
+    |placement|::assign_homes_packed_csr_into(
         specs,
         conflict_offsets,
         conflict_neighbors,
@@ -244,37 +254,39 @@ public machine ha_collect_x86_64_two_address_preferences_csr(
     conflict_neighbors: @[u32],
     edges_out: @mutable [|pref|::TwoAddressPreferenceEdge]
 ) -> u64
-    ensures result <= edges_out.length {
-    |pl|::collect_x86_64_two_address_preferences_csr(insts, conflict_offsets, conflict_neighbors, edges_out)
+    ensures result <= edges_out.length
+{
+    |placement|::collect_x86_64_two_address_preferences_csr(insts, conflict_offsets, conflict_neighbors, edges_out)
 }
 
 public machine ha_affinity_weight_for_block(
     block_depths: @[u32],
     block_index: u32
 ) -> u16 {
-    |pa|::affinity_weight_for_block(block_depths, block_index)
+    |prepared_affinities|::affinity_weight_for_block(block_depths, block_index)
 }
 
 public machine ha_build_prepared_affinities_weighted(
     domain_count: u64,
     domain_of: @[u32],
-    affinities: @[|pa|::CopyAffinityDesc],
+    affinities: @[|prepared_affinities|::CopyAffinityDesc],
     block_depths: @[u32],
     offsets: @mutable [u32],
-    entries: @mutable [|pa|::DomainAffinity]
+    entries: @mutable [|prepared_affinities|::DomainAffinity]
 ) -> u64
-    requires offsets.length > domain_count {
-    |pa|::build_prepared_affinities_weighted(domain_count, domain_of, affinities, block_depths, offsets, entries)
+    requires offsets.length > domain_count
+{
+    |prepared_affinities|::build_prepared_affinities_weighted(domain_count, domain_of, affinities, block_depths, offsets, entries)
 }
 
 public machine ha_propagate_entry_arg_views_csr(
     domain_count: u64,
     affinity_offsets: @[u32],
-    affinity_entries: @[|pa|::DomainAffinity],
+    affinity_entries: @[|prepared_affinities|::DomainAffinity],
     conflict_offsets: @[u32],
     conflict_neighbors: @[u32],
     candidates_masks: @[u64],
-    seeds: @[|pa|::EntryArgSeed],
+    seeds: @[|prepared_affinities|::EntryArgSeed],
     entry_masks_out: @mutable [u64],
     pending_scratch: @mutable [u32]
 ) -> u64
@@ -282,8 +294,9 @@ public machine ha_propagate_entry_arg_views_csr(
     requires domain_count < affinity_offsets.length
     requires domain_count <= candidates_masks.length
     requires domain_count <= entry_masks_out.length
-    requires domain_count <= pending_scratch.length {
-    |pa|::propagate_entry_arg_views_csr(
+    requires domain_count <= pending_scratch.length
+{
+    |prepared_affinities|::propagate_entry_arg_views_csr(
         domain_count,
         affinity_offsets,
         affinity_entries,
@@ -300,51 +313,52 @@ public machine ha_unique_entry_view(
     entry_masks: @[u64],
     domain: u64
 ) -> u16 {
-    |pa|::unique_entry_view(entry_masks, domain)
+    |prepared_affinities|::unique_entry_view(entry_masks, domain)
 }
 
 public machine ha_pack_neighbor(
     neighbor: u32,
-    pair: |pc|::DomainPair
+    pair: |prepared_conflicts|::DomainPair
 ) -> u32 {
-    |pc|::pack_neighbor(neighbor, pair)
+    |prepared_conflicts|::pack_neighbor(neighbor, pair)
 }
 
 public machine ha_neighbor_id(
     packed: u32
 ) -> u32 {
-    |pc|::neighbor_id(packed)
+    |prepared_conflicts|::neighbor_id(packed)
 }
 
 public machine ha_neighbor_pair(
     packed: u32
-) -> |pc|::DomainPair {
-    |pc|::neighbor_pair(packed)
+) -> |prepared_conflicts|::DomainPair {
+    |prepared_conflicts|::neighbor_pair(packed)
 }
 
 public machine ha_pick_preferred_view(
-    model: |pp|::PreservationModel,
+    model: |preservation_preference|::PreservationModel,
     mask: u64,
     used_mask: u64
 ) -> u16 {
-    |pp|::pick_preferred_view(model, mask, used_mask)
+    |preservation_preference|::pick_preferred_view(model, mask, used_mask)
 }
 
 public machine ha_place_scalar_homes(
-    problem: @|es|::SolverProblem,
+    problem: @|exact_home_solver|::SolverProblem,
     homes: @mutable [u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     |prod|::place_scalar_homes(problem, homes)
 }
 
 public machine ha_assign_domain_home(
-    domain: |rc|::RecolorDomain,
+    domain: |recolor|::RecolorDomain,
     extra_members: @[u32],
     view: u16,
     homes: @mutable [u16]
 ) {
-    |rc|::assign_domain_home(domain, extra_members, view, homes);
+    |recolor|::assign_domain_home(domain, extra_members, view, homes);
 }
 
 public machine ha_same_home_leader(
@@ -354,8 +368,9 @@ public machine ha_same_home_leader(
     vreg: u32
 ) -> u32
     requires reg_count <=
-    registers.length {
-    |sh|::same_home_leader(registers, reg_count, root_by_id, vreg)
+    registers.length
+{
+    |same_home|::same_home_leader(registers, reg_count, root_by_id, vreg)
 }
 
 public machine ha_same_home_has_multiple_members(
@@ -364,32 +379,33 @@ public machine ha_same_home_has_multiple_members(
     member_offsets: @[u32],
     vreg: u32
 ) -> bool8
-    requires member_offsets.length > reg_count {
-    |sh|::same_home_has_multiple_members(reg_count, root_by_id, member_offsets, vreg)
+    requires member_offsets.length > reg_count
+{
+    |same_home|::same_home_has_multiple_members(reg_count, root_by_id, member_offsets, vreg)
 }
 
 public machine ha_compute_width_mcs_csr_u32(
     domain_count: u64,
-    edges: @[|es|::SolverEdgeU32],
+    edges: @[|exact_home_solver|::SolverEdgeU32],
     edge_count: u64,
     adj_offsets: @mutable [u32],
     adj_cursor: @mutable [u32],
     adj_neighbors: @mutable [u32],
     rank: @mutable [u32],
     selected_neighbors: @mutable [u32]
-) -> |es|::WidthCsrResult {
-    |es|::compute_width_mcs_csr_u32(domain_count, edges, edge_count, adj_offsets, adj_cursor, adj_neighbors, rank, selected_neighbors)
+) -> |exact_home_solver|::WidthCsrResult {
+    |exact_home_solver|::compute_width_mcs_csr_u32(domain_count, edges, edge_count, adj_offsets, adj_cursor, adj_neighbors, rank, selected_neighbors)
 }
 
 public machine ha_project_equality_components_csr_u32(
     vreg_extent: u64,
-    legality: @[|es|::ProjectVregLegality],
-    equality_links: @[|es|::SolverEdgeU32],
+    legality: @[|exact_home_solver|::ProjectVregLegality],
+    equality_links: @[|exact_home_solver|::SolverEdgeU32],
     link_count: u64,
-    interference_in: @[|es|::SolverEdgeU32],
-    early_in: @[|es|::SolverEdgeU32],
-    copies_in: @[|es|::SolverEdgeU32],
-    homes_in: @[|es|::ProjectHomeEntry],
+    interference_in: @[|exact_home_solver|::SolverEdgeU32],
+    early_in: @[|exact_home_solver|::SolverEdgeU32],
+    copies_in: @[|exact_home_solver|::SolverEdgeU32],
+    homes_in: @[|exact_home_solver|::ProjectHomeEntry],
     has_homes: bool8,
     link_offsets: @mutable [u32],
     link_cursor: @mutable [u32],
@@ -397,12 +413,12 @@ public machine ha_project_equality_components_csr_u32(
     vreg_to_domain: @mutable [u32],
     dfs_stack: @mutable [u32],
     domain_candidates_out: @mutable [u64],
-    interference_out: @mutable [|es|::SolverEdgeU32],
-    early_out: @mutable [|es|::SolverEdgeU32],
-    copies_out: @mutable [|es|::SolverEdgeU32],
+    interference_out: @mutable [|exact_home_solver|::SolverEdgeU32],
+    early_out: @mutable [|exact_home_solver|::SolverEdgeU32],
+    copies_out: @mutable [|exact_home_solver|::SolverEdgeU32],
     domain_homes_out: @mutable [u32]
-) -> |es|::ProjectCsrResult {
-    |es|::project_equality_components_csr_u32(
+) -> |exact_home_solver|::ProjectCsrResult {
+    |exact_home_solver|::project_equality_components_csr_u32(
         vreg_extent,
         legality,
         equality_links,
@@ -427,10 +443,10 @@ public machine ha_project_equality_components_csr_u32(
 
 public machine ha_exchange_improve_into(
     domain_count: u64,
-    domains: @[|rc|::RecolorDomain],
+    domains: @[|recolor|::RecolorDomain],
     extra_members: @[u32],
     conflict_neighbors: @[u32],
-    affinities: @[|rc|::WeightedAffinity],
+    affinities: @[|recolor|::WeightedAffinity],
     alias_masks: @[u64],
     view_pres_cost: @[u8],
     budget: u64,
@@ -441,7 +457,7 @@ public machine ha_exchange_improve_into(
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64]
 ) -> bool8 {
-    |rc|::exchange_improve_into(
+    |recolor|::exchange_improve_into(
         domain_count,
         domains,
         extra_members,
@@ -461,10 +477,10 @@ public machine ha_exchange_improve_into(
 
 public machine ha_recolor_coalesce_into(
     domain_count: u64,
-    domains: @[|rc|::RecolorDomain],
+    domains: @[|recolor|::RecolorDomain],
     extra_members: @[u32],
     conflict_neighbors: @[u32],
-    affinities: @[|rc|::WeightedAffinity],
+    affinities: @[|recolor|::WeightedAffinity],
     alias_masks: @[u64],
     view_pres_cost: @[u8],
     repair_budget: u64,
@@ -476,7 +492,7 @@ public machine ha_recolor_coalesce_into(
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64]
 ) -> bool8 {
-    |rc|::recolor_coalesce_into(
+    |recolor|::recolor_coalesce_into(
         domain_count,
         domains,
         extra_members,
@@ -497,10 +513,10 @@ public machine ha_recolor_coalesce_into(
 
 public machine ha_exchange_refine_groups_into(
     domain_count: u64,
-    domains: @[|rc|::RecolorDomain],
+    domains: @[|recolor|::RecolorDomain],
     extra_members: @[u32],
     conflict_neighbors: @[u32],
-    affinities: @[|rc|::WeightedAffinity],
+    affinities: @[|recolor|::WeightedAffinity],
     alias_masks: @[u64],
     view_pres_cost: @[u8],
     budget: u64,
@@ -511,7 +527,7 @@ public machine ha_exchange_refine_groups_into(
     group_members: @mutable [u64],
     membership_epoch: @mutable [u64]
 ) -> bool8 {
-    |rc|::exchange_refine_groups_into(
+    |recolor|::exchange_refine_groups_into(
         domain_count,
         domains,
         extra_members,
@@ -531,58 +547,60 @@ public machine ha_exchange_refine_groups_into(
 
 public machine ha_build_propagation_csr(
     domain_count: u64,
-    interference: @[|es|::SolverEdge],
-    early: @[|es|::SolverEdge],
+    interference: @[|exact_home_solver|::SolverEdge],
+    early: @[|exact_home_solver|::SolverEdge],
     prop_offsets: @mutable [u32],
-    prop_edges: @mutable [|es|::PropEdge]
-) -> |es|::CertPropResult {
-    |es|::build_propagation_csr(domain_count, interference, early, prop_offsets, prop_edges)
+    prop_edges: @mutable [|exact_home_solver|::PropEdge]
+) -> |exact_home_solver|::CertPropResult {
+    |exact_home_solver|::build_propagation_csr(domain_count, interference, early, prop_offsets, prop_edges)
 }
 
 public machine ha_propagate_singleton_masks_csr(
     domain_count: u64,
     view_count: u64,
-    views: @[|es|::ViewSpec],
+    views: @[|exact_home_solver|::ViewSpec],
     prop_offsets: @[u32],
-    prop_edges: @[|es|::PropEdge],
+    prop_edges: @[|exact_home_solver|::PropEdge],
     domain_masks: @mutable [u64],
     processed: @mutable [bool8],
     queue: @mutable [u32]
 ) -> bool8 {
-    |es|::propagate_singleton_masks_csr(domain_count, view_count, views, prop_offsets, prop_edges, domain_masks, processed, queue)
+    |exact_home_solver|::propagate_singleton_masks_csr(domain_count, view_count, views, prop_offsets, prop_edges, domain_masks, processed, queue)
 }
 
 public machine ha_saved_bound_bipartite_csr(
     domain_count: u64,
     view_count: u64,
-    views: @[|es|::ViewSpec],
+    views: @[|exact_home_solver|::ViewSpec],
     domain_masks: @[u64],
     clique_count: u64,
     clique_offsets: @[u32],
     clique_entries: @[u32]
-) -> |es|::SavedBoundResult {
-    |es|::saved_bound_bipartite_csr(domain_count, view_count, views, domain_masks, clique_count, clique_offsets, clique_entries)
+) -> |exact_home_solver|::SavedBoundResult {
+    |exact_home_solver|::saved_bound_bipartite_csr(domain_count, view_count, views, domain_masks, clique_count, clique_offsets, clique_entries)
 }
 
 public machine ha_build_two_address_csr(
     domain_count: u64,
-    raw_edges: @[|pt|::TwoAddressRawEdge],
+    raw_edges: @[|physical_requirement_and_two_address|::TwoAddressRawEdge],
     offsets: @mutable [u32],
-    entries: @mutable [|pt|::TwoAddressHint]
+    entries: @mutable [|physical_requirement_and_two_address|::TwoAddressHint]
 ) -> u64
-    requires offsets.length > domain_count {
-    |pt|::build_two_address_csr(domain_count, raw_edges, offsets, entries)
+    requires offsets.length > domain_count
+{
+    |physical_requirement_and_two_address|::build_two_address_csr(domain_count, raw_edges, offsets, entries)
 }
 
 public machine ha_build_domain_conflict_csr(
     domain_count: u64,
-    edges: @[|pc|::ConflictEdgeDesc],
+    edges: @[|prepared_conflicts|::ConflictEdgeDesc],
     offsets: @mutable [u32],
     row_ends: @mutable [u32],
     entries: @mutable [u32]
 )
-    requires offsets.length > domain_count && row_ends.length >= domain_count {
-    |pc|::build_domain_conflict_csr(domain_count, edges, offsets, row_ends, entries);
+    requires offsets.length > domain_count && row_ends.length >= domain_count
+{
+    |prepared_conflicts|::build_domain_conflict_csr(domain_count, edges, offsets, row_ends, entries);
 }
 
 public machine ha_propagate_singleton_domains_csr_worklist(
@@ -599,6 +617,16 @@ public machine ha_propagate_singleton_domains_csr_worklist(
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count
     requires queue.length >= domain_count
-    requires processed.length >= domain_count {
-    |pc|::propagate_singleton_domains_csr_worklist(domain_count, offsets, row_ends, neighbors, conflict_masks_flat, domain_masks, queue, processed)
+    requires processed.length >= domain_count
+{
+    |prepared_conflicts|::propagate_singleton_domains_csr_worklist(
+        domain_count,
+        offsets,
+        row_ends,
+        neighbors,
+        conflict_masks_flat,
+        domain_masks,
+        queue,
+        processed
+    )
 }

@@ -1,9 +1,9 @@
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 // Compose admitted arrival domains over the measured handler and bridge resources.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/src/arrival.rs` 1:1.
 
-use guards/admit_installation_guards.omg as grd;
+use guards/admit_installation_guards.omg;
 
 public const ARRIVAL_OK: u32 = 0u32;
 public const ARRIVAL_ERR_UNRELATED_COMPOSITION: u32 = 1u32;
@@ -66,10 +66,10 @@ public data ArrivalComposeScratch {
 }
 
 data ArrivalDynBufs [linear] {
-    seen_vectors: |dyn|::DynamicBuffer<bool8>;
-    overflow_used: |dyn|::DynamicBuffer<bool8>;
-    overflow_keys: |dyn|::DynamicBuffer<u16>;
-    overflow_peaks: |dyn|::DynamicBuffer<u64>;
+    seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>;
+    overflow_used: |dynamic_buffer|::DynamicBuffer<bool8>;
+    overflow_keys: |dynamic_buffer|::DynamicBuffer<u16>;
+    overflow_peaks: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 data ArrivalDynAlloc {
@@ -78,76 +78,77 @@ data ArrivalDynAlloc {
 }
 
 machine release_arrivaldynbufs(
-    bufs: ArrivalDynBufs
+    buffers: ArrivalDynBufs
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::release::<u64>(move bufs.overflow_peaks);
-    |dyn|::release::<u16>(move bufs.overflow_keys);
-    |dyn|::release::<bool8>(move bufs.overflow_used);
-    |dyn|::release::<bool8>(move bufs.seen_vectors);
+    |dynamic_buffer|::release::<u64>(move buffers.overflow_peaks);
+    |dynamic_buffer|::release::<u16>(move buffers.overflow_keys);
+    |dynamic_buffer|::release::<bool8>(move buffers.overflow_used);
+    |dynamic_buffer|::release::<bool8>(move buffers.seen_vectors);
 }
 
 machine alloc_arrivaldynbufs(
 ) -> ArrivalDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dyn|::allocate_zeroed::<bool8>(256u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(256u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             ArrivalDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_seen_vectors } -> alloc_arrivaldynbufs_1(move ok_seen_vectors)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_seen_vectors } -> alloc_arrivaldynbufs_1(move ok_seen_vectors)
     };
     outcome
 }
 
 machine alloc_arrivaldynbufs_1(
-    seen_vectors: |dyn|::DynamicBuffer<bool8>
+    seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> ArrivalDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move seen_vectors);
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<bool8>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move seen_vectors);
             ArrivalDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_overflow_used } -> alloc_arrivaldynbufs_2(move seen_vectors, move ok_overflow_used)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_overflow_used } -> alloc_arrivaldynbufs_2(move seen_vectors, move ok_overflow_used)
     };
     outcome
 }
 
 machine alloc_arrivaldynbufs_2(
-    seen_vectors: |dyn|::DynamicBuffer<bool8>,
-    overflow_used: |dyn|::DynamicBuffer<bool8>
+    seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>,
+    overflow_used: |dynamic_buffer|::DynamicBuffer<bool8>
 ) -> ArrivalDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dyn|::allocate_zeroed::<u16>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<bool8>(move overflow_used);
-            |dyn|::release::<bool8>(move seen_vectors);
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u16>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<bool8>(move overflow_used);
+            |dynamic_buffer|::release::<bool8>(move seen_vectors);
             ArrivalDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_overflow_keys } -> alloc_arrivaldynbufs_3(move seen_vectors, move overflow_used, move ok_overflow_keys)
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_overflow_keys } ->
+            alloc_arrivaldynbufs_3(move seen_vectors, move overflow_used, move ok_overflow_keys)
     };
     outcome
 }
 
 machine alloc_arrivaldynbufs_3(
-    seen_vectors: |dyn|::DynamicBuffer<bool8>,
-    overflow_used: |dyn|::DynamicBuffer<bool8>,
-    overflow_keys: |dyn|::DynamicBuffer<u16>
+    seen_vectors: |dynamic_buffer|::DynamicBuffer<bool8>,
+    overflow_used: |dynamic_buffer|::DynamicBuffer<bool8>,
+    overflow_keys: |dynamic_buffer|::DynamicBuffer<u16>
 ) -> ArrivalDynAlloc
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ArrivalDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u16>(move overflow_keys);
-            |dyn|::release::<bool8>(move overflow_used);
-            |dyn|::release::<bool8>(move seen_vectors);
+    let outcome: ArrivalDynAlloc = match |dynamic_buffer|::allocate_zeroed::<u64>(128u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u16>(move overflow_keys);
+            |dynamic_buffer|::release::<bool8>(move overflow_used);
+            |dynamic_buffer|::release::<bool8>(move seen_vectors);
             ArrivalDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as ok_overflow_peaks } ->
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as ok_overflow_peaks } ->
             ArrivalDynAlloc::Ok {
                 bufs: ArrivalDynBufs {
                     seen_vectors: move seen_vectors,
@@ -174,7 +175,7 @@ machine align_and_add(
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
     let align_u64: u64 = alignment as u64;
-    let outcome: u64 = match (align_u64 == 0u64 || !|grd|::is_power_of_two_u32(alignment)) {
+    let outcome: u64 = match (align_u64 == 0u64 || !|admit_installation_guards|::is_power_of_two_u32(alignment)) {
         true -> max_u64,
         false -> {
             let mask: u64 = align_u64 - 1u64;
@@ -202,7 +203,7 @@ machine align_and_add_ok(
 ) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
     let align_u64: u64 = alignment as u64;
-    let outcome: bool8 = match (align_u64 == 0u64 || !|grd|::is_power_of_two_u32(alignment)) {
+    let outcome: bool8 = match (align_u64 == 0u64 || !|admit_installation_guards|::is_power_of_two_u32(alignment)) {
         true -> false,
         false -> {
             let mask: u64 = align_u64 - 1u64;
@@ -510,13 +511,13 @@ machine find_or_alloc_slot_iter(
 machine evaluate_history(
     entries: @[ArrivalEntryInput],
     hist: @[u64],
-    hist_len: u64,
+    hist_length: u64,
     domain_peaks: @mutable DomainPeakTable,
     overflow_used: @mutable [bool8],
     overflow_keys: @mutable [u16],
     overflow_peaks: @mutable [u64]
 ) -> u32
-    requires hist_len <= hist.length && hist_len <= 3u64
+    requires hist_length <= hist.length && hist_length <= 3u64
     requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
 {
     let zero_slot: OccupancySlot = OccupancySlot {
@@ -532,12 +533,12 @@ machine evaluate_history(
         domain_class: 0u16,
         bytes: 0u64
     };
-    let step_st: u32 = apply_history_steps_iter(entries, hist, hist_len, 0u64, false, 0u16, @mutable slots[..]);
+    let step_st: u32 = apply_history_steps_iter(entries, hist, hist_length, 0u64, false, 0u16, @mutable slots[..]);
     let outcome: u32 = match (step_st != ARRIVAL_OK) {
         true -> step_st,
         false -> {
             // Check pairwise simultaneous dedicated-domain collisions.
-            let col_ok: bool8 = check_simultaneous_collisions(entries, hist, hist_len);
+            let col_ok: bool8 = check_simultaneous_collisions(entries, hist, hist_length);
             match (!col_ok) {
                 true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
                 false -> {
@@ -556,16 +557,16 @@ machine evaluate_history(
 machine apply_history_steps_iter(
     entries: @[ArrivalEntryInput],
     hist: @[u64],
-    hist_len: u64,
+    hist_length: u64,
     step: u64,
     active_has_dom: bool8,
     active_dom: u16,
     slots: @mutable [OccupancySlot]
 ) -> u32
-    requires hist_len <= hist.length && step <= hist_len
-    terminates by hist_len - step
+    requires hist_length <= hist.length && step <= hist_length
+    terminates by hist_length - step
 {
-    let outcome: u32 = match (step >= hist_len) {
+    let outcome: u32 = match (step >= hist_length) {
         true -> ARRIVAL_OK,
         false -> {
             let e_idx: u64 = hist[step];
@@ -573,7 +574,7 @@ machine apply_history_steps_iter(
                 true -> ARRIVAL_ERR_ENTRY_MISMATCH,
                 false -> {
                     let entry: ArrivalEntryInput = entries[e_idx];
-                    match (!|grd|::is_power_of_two_u32(entry.alignment)) {
+                    match (!|admit_installation_guards|::is_power_of_two_u32(entry.alignment)) {
                         true -> ARRIVAL_ERR_ENTRY_MISMATCH,
                         false -> {
                             let next_has: bool8 = match entry.has_dedicated_domain {
@@ -593,7 +594,7 @@ machine apply_history_steps_iter(
                                         true -> ARRIVAL_ERR_OVERFLOW,
                                         false -> {
                                             slots[s_idx].bytes = align_and_add(current, entry.bytes, entry.alignment);
-                                            apply_history_steps_iter(entries, hist, hist_len, step + 1u64, next_has, next_dom, slots)
+                                            apply_history_steps_iter(entries, hist, hist_length, step + 1u64, next_has, next_dom, slots)
                                         }
                                     }
                                 }
@@ -626,18 +627,18 @@ machine check_pair_collision(
 machine check_simultaneous_collisions(
     entries: @[ArrivalEntryInput],
     hist: @[u64],
-    hist_len: u64
+    hist_length: u64
 ) -> bool8
-    requires hist_len <= hist.length && hist_len <= 3u64
+    requires hist_length <= hist.length && hist_length <= 3u64
 {
-    let outcome: bool8 = match (hist_len <= 1u64) {
+    let outcome: bool8 = match (hist_length <= 1u64) {
         true -> true,
         false -> {
             let c01: bool8 = check_pair_collision(entries, hist[0u64], hist[1u64]);
             match (c01) {
                 true -> false,
                 false -> {
-                    match (hist_len <= 2u64) {
+                    match (hist_length <= 2u64) {
                         true -> true,
                         false -> {
                             let c02: bool8 = check_pair_collision(entries, hist[0u64], hist[2u64]);
@@ -654,22 +655,22 @@ machine check_simultaneous_collisions(
 
 machine update_all_slot_peaks_iter(
     slots: @[OccupancySlot],
-    slot_idx: u64,
+    slot_index: u64,
     domain_peaks: @mutable DomainPeakTable,
     overflow_used: @mutable [bool8],
     overflow_keys: @mutable [u16],
     overflow_peaks: @mutable [u64]
 ) -> bool8
-    requires slot_idx <= slots.length
+    requires slot_index <= slots.length
     requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
-    terminates by slots.length - slot_idx
+    terminates by slots.length - slot_index
 {
-    let outcome: bool8 = match (slot_idx >= slots.length) {
+    let outcome: bool8 = match (slot_index >= slots.length) {
         true -> true,
         false -> {
-            let slot: OccupancySlot = slots[slot_idx];
+            let slot: OccupancySlot = slots[slot_index];
             match (!slot.used) {
-                true -> update_all_slot_peaks_iter(slots, slot_idx + 1u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks),
+                true -> update_all_slot_peaks_iter(slots, slot_index + 1u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks),
                 false -> {
                     let ok: bool8 = domain_peak_table_record(
                         domain_peaks,
@@ -682,7 +683,7 @@ machine update_all_slot_peaks_iter(
                     );
                     match (!ok) {
                         true -> false,
-                        false -> update_all_slot_peaks_iter(slots, slot_idx + 1u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks)
+                        false -> update_all_slot_peaks_iter(slots, slot_index + 1u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks)
                     }
                 }
             }
@@ -778,27 +779,27 @@ machine check_arch_exceptions_iter(
 machine run_nmi_branch(
     entries: @[ArrivalEntryInput],
     first: u64,
-    nmi_idx: u64,
-    mc_idx: u64,
+    nmi_index: u64,
+    mc_index: u64,
     has_nmi: bool8,
     has_mc: bool8,
     domain_peaks: @mutable DomainPeakTable,
     overflow_used: @mutable [bool8],
     overflow_keys: @mutable [u16],
     overflow_peaks: @mutable [u64],
-    prev_status: u32
+    previous_status: u32
 ) -> u32
     requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
 {
     let outcome: u32 = match (!has_nmi) {
-        true -> prev_status,
+        true -> previous_status,
         false -> {
-            let h_nmi: [u64; 3] = [first, nmi_idx, 0u64];
+            let h_nmi: [u64; 3] = [first, nmi_index, 0u64];
             let rn: u32 = evaluate_history(entries, @h_nmi[..], 2u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks);
             match (rn != ARRIVAL_OK || !has_mc) {
                 true -> rn,
                 false -> {
-                    let h_nmi_mc: [u64; 3] = [first, nmi_idx, mc_idx];
+                    let h_nmi_mc: [u64; 3] = [first, nmi_index, mc_index];
                     evaluate_history(entries, @h_nmi_mc[..], 3u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks)
                 }
             }
@@ -811,8 +812,8 @@ machine run_nmi_branch(
 machine run_histories_for_first(
     entries: @[ArrivalEntryInput],
     first: u64,
-    nmi_idx: u64,
-    mc_idx: u64,
+    nmi_index: u64,
+    mc_index: u64,
     domain_peaks: @mutable DomainPeakTable,
     overflow_used: @mutable [bool8],
     overflow_keys: @mutable [u16],
@@ -826,13 +827,13 @@ machine run_histories_for_first(
     let outcome: u32 = match (second_value != ARRIVAL_OK) {
         true -> second_value,
         false -> {
-            let has_nmi: bool8 = nmi_idx < entries.length && entries[first].vector != 2u16;
-            let has_mc: bool8 = mc_idx < entries.length && entries[first].vector != 18u16;
+            let has_nmi: bool8 = nmi_index < entries.length && entries[first].vector != 2u16;
+            let has_mc: bool8 = mc_index < entries.length && entries[first].vector != 18u16;
             let r2: u32 = run_nmi_branch(
                 entries,
                 first,
-                nmi_idx,
-                mc_idx,
+                nmi_index,
+                mc_index,
                 has_nmi,
                 has_mc,
                 domain_peaks,
@@ -844,12 +845,12 @@ machine run_histories_for_first(
             match (r2 != ARRIVAL_OK || !has_mc) {
                 true -> r2,
                 false -> {
-                    let h_mc: [u64; 3] = [first, mc_idx, 0u64];
+                    let h_mc: [u64; 3] = [first, mc_index, 0u64];
                     let rm: u32 = evaluate_history(entries, @h_mc[..], 2u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks);
                     match (rm != ARRIVAL_OK || !has_nmi) {
                         true -> rm,
                         false -> {
-                            let h_mc_nmi: [u64; 3] = [first, mc_idx, nmi_idx];
+                            let h_mc_nmi: [u64; 3] = [first, mc_index, nmi_index];
                             evaluate_history(entries, @h_mc_nmi[..], 3u64, domain_peaks, overflow_used, overflow_keys, overflow_peaks)
                         }
                     }
@@ -863,8 +864,8 @@ machine run_histories_for_first(
 machine run_all_histories_iter(
     entries: @[ArrivalEntryInput],
     first: u64,
-    nmi_idx: u64,
-    mc_idx: u64,
+    nmi_index: u64,
+    mc_index: u64,
     domain_peaks: @mutable DomainPeakTable,
     overflow_used: @mutable [bool8],
     overflow_keys: @mutable [u16],
@@ -877,10 +878,10 @@ machine run_all_histories_iter(
     let selected_outcome: u32 = match (first >= entries.length) {
         true -> ARRIVAL_OK,
         false -> {
-            let outcome: u32 = run_histories_for_first(entries, first, nmi_idx, mc_idx, domain_peaks, overflow_used, overflow_keys, overflow_peaks);
+            let outcome: u32 = run_histories_for_first(entries, first, nmi_index, mc_index, domain_peaks, overflow_used, overflow_keys, overflow_peaks);
             match (outcome != ARRIVAL_OK) {
                 true -> outcome,
-                false -> run_all_histories_iter(entries, first + 1u64, nmi_idx, mc_idx, domain_peaks, overflow_used, overflow_keys, overflow_peaks)
+                false -> run_all_histories_iter(entries, first + 1u64, nmi_index, mc_index, domain_peaks, overflow_used, overflow_keys, overflow_peaks)
             }
         }
     };
@@ -894,7 +895,7 @@ machine apply_results_to_reqs_iter(
     overflow_keys: @[u16],
     overflow_peaks: @[u64],
     index: u64,
-    reqs: @mutable [|grd|::InstalledStackRequirement]
+    reqs: @mutable [|admit_installation_guards|::InstalledStackRequirement]
 ) -> u32
     requires entries.length == reqs.length && index <= entries.length
     requires overflow_used.length == 128u64 && overflow_keys.length == 128u64 && overflow_peaks.length == 128u64
@@ -927,7 +928,7 @@ machine apply_results_to_reqs_iter(
 }
 
 machine any_req_has_arrival_iter(
-    reqs: @[|grd|::InstalledStackRequirement],
+    reqs: @[|admit_installation_guards|::InstalledStackRequirement],
     index: u64
 ) -> bool8
     requires index <= reqs.length
@@ -947,17 +948,17 @@ machine any_req_has_arrival_iter(
 
 machine entries_have_dup_placement_iter(
     entries: @[ArrivalEntryInput],
-    outer_idx: u64
+    outer_index: u64
 ) -> bool8
-    requires outer_idx <= entries.length
-    terminates by entries.length - outer_idx
+    requires outer_index <= entries.length
+    terminates by entries.length - outer_index
 {
-    let outcome: bool8 = match outer_idx >= entries.length {
+    let outcome: bool8 = match outer_index >= entries.length {
         true -> false,
         false -> {
-            match has_placement_after(entries, entries[outer_idx].placement_index, outer_idx + 1u64) {
+            match has_placement_after(entries, entries[outer_index].placement_index, outer_index + 1u64) {
                 true -> true,
-                false -> entries_have_dup_placement_iter(entries, outer_idx + 1u64)
+                false -> entries_have_dup_placement_iter(entries, outer_index + 1u64)
             }
         }
     };
@@ -966,17 +967,17 @@ machine entries_have_dup_placement_iter(
     machine has_placement_after(
         rows: @[ArrivalEntryInput],
         placement: u64,
-        inner_idx: u64
+        inner_index: u64
     ) -> bool8
-        requires inner_idx <= rows.length
-        terminates by rows.length - inner_idx
+        requires inner_index <= rows.length
+        terminates by rows.length - inner_index
     {
-        let outcome: bool8 = match inner_idx >= rows.length {
+        let outcome: bool8 = match inner_index >= rows.length {
             true -> false,
             false ->
-                match rows[inner_idx].placement_index == placement {
+                match rows[inner_index].placement_index == placement {
                     true -> true,
-                    false -> has_placement_after(rows, placement, inner_idx + 1u64)
+                    false -> has_placement_after(rows, placement, inner_index + 1u64)
                 }
         };
         outcome
@@ -986,7 +987,7 @@ machine entries_have_dup_placement_iter(
 machine check_entries_match_scope_and_reqs_iter(
     scope: ArrivalScopeSpec,
     entries: @[ArrivalEntryInput],
-    reqs: @[|grd|::InstalledStackRequirement],
+    reqs: @[|admit_installation_guards|::InstalledStackRequirement],
     index: u64,
     strictly_sorted: bool8
 ) -> bool8
@@ -1001,9 +1002,9 @@ machine check_entries_match_scope_and_reqs_iter(
             },
         false -> {
             let entry: ArrivalEntryInput = entries[index];
-            let req: |grd|::InstalledStackRequirement = reqs[index];
-            let row_ok: bool8 = req.installation_machine == scope.machine_id && req.operation_id == scope.operation_id && req.placement_index == entry.placement_index
-                && req.psi == scope.delivery_psi && req.has_fault_exclusion;
+            let requirement: |admit_installation_guards|::InstalledStackRequirement = reqs[index];
+            let row_ok: bool8 = requirement.installation_machine == scope.machine_id && requirement.operation_id == scope.operation_id && requirement.placement_index == entry.placement_index
+                && requirement.psi == scope.delivery_psi && requirement.has_fault_exclusion;
             match !row_ok {
                 true -> false,
                 false -> {
@@ -1019,20 +1020,20 @@ machine check_entries_match_scope_and_reqs_iter(
 public machine compose_arrival_domains(
     scope: ArrivalScopeSpec,
     entries: @[ArrivalEntryInput],
-    requirements: @mutable [|grd|::InstalledStackRequirement],
+    requirements: @mutable [|admit_installation_guards|::InstalledStackRequirement],
     physical_root: PhysicalStackRoot,
     scratch: @mutable ArrivalComposeScratch
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let selected_outcome: u32 = match alloc_arrivaldynbufs() {
         ArrivalDynAlloc::Failed -> ARRIVAL_ERR_ENTRY_MISMATCH,
         ArrivalDynAlloc::Ok { bufs as ab_raw } -> {
             mutable ab: ArrivalDynBufs = move ab_raw;
-            let s_sv: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ab.seen_vectors);
-            let s_ou: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ab.overflow_used);
-            let s_ok: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable ab.overflow_keys);
-            let s_op: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable ab.overflow_peaks);
+            let s_sv: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ab.seen_vectors);
+            let s_ou: @mutable [bool8] = |dynamic_buffer|::as_mut_slice::<bool8>(@mutable ab.overflow_used);
+            let s_ok: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable ab.overflow_keys);
+            let s_op: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(@mutable ab.overflow_peaks);
             let outcome: u32 = match s_sv.length != 256u64 || s_ou.length != 128u64 || s_ok.length != 128u64 || s_op.length != 128u64 {
                 true -> ARRIVAL_ERR_ENTRY_MISMATCH,
                 false -> compose_arrival_domains_with_bufs(scope, entries, requirements, physical_root, scratch, s_sv, s_ou, s_ok, s_op)
@@ -1047,7 +1048,7 @@ public machine compose_arrival_domains(
 machine compose_arrival_domains_with_bufs(
     scope: ArrivalScopeSpec,
     entries: @[ArrivalEntryInput],
-    requirements: @mutable [|grd|::InstalledStackRequirement],
+    requirements: @mutable [|admit_installation_guards|::InstalledStackRequirement],
     physical_root: PhysicalStackRoot,
     scratch: @mutable ArrivalComposeScratch,
     seen_vectors: @mutable [bool8],
@@ -1072,8 +1073,8 @@ machine compose_arrival_domains_with_bufs(
                     match (scope.fatal_count > 256u64 || scope.ack_count > 256u64 - scope.fatal_count) {
                         true -> ARRIVAL_ERR_CAPACITY,
                         false -> {
-                            let expected_len: u64 = scope.fatal_count + scope.ack_count;
-                            match (entries.length != expected_len || requirements.length != entries.length) {
+                            let expected_length: u64 = scope.fatal_count + scope.ack_count;
+                            match (entries.length != expected_length || requirements.length != entries.length) {
                                 true -> ARRIVAL_ERR_LOST_ROSTER,
                                 false -> {
                                     match (!scope.has_context_anchor) {
@@ -1101,13 +1102,13 @@ machine compose_arrival_domains_with_bufs(
                                                                                 overflow_keys,
                                                                                 overflow_peaks
                                                                             );
-                                                                            let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
-                                                                            let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
+                                                                            let nmi_index: u64 = find_vector_iter(entries, 2u16, 0u64);
+                                                                            let mc_index: u64 = find_vector_iter(entries, 18u16, 0u64);
                                                                             let eval_status: u32 = run_all_histories_iter(
                                                                                 entries,
                                                                                 0u64,
-                                                                                nmi_idx,
-                                                                                mc_idx,
+                                                                                nmi_index,
+                                                                                mc_index,
                                                                                 @mutable scratch.domain_peaks,
                                                                                 overflow_used,
                                                                                 overflow_keys,
@@ -1164,25 +1165,25 @@ public machine compute_simultaneous_placements_csr(
     let outcome: u32 = match !sorted_ok {
         true -> ARRIVAL_ERR_LOST_ROSTER,
         false -> {
-            let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
-            let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
-            let dup_nmi: bool8 = nmi_idx < entries.length && find_vector_iter(entries, 2u16, nmi_idx + 1u64) < entries.length;
-            let dup_mc: bool8 = mc_idx < entries.length && find_vector_iter(entries, 18u16, mc_idx + 1u64) < entries.length;
+            let nmi_index: u64 = find_vector_iter(entries, 2u16, 0u64);
+            let mc_index: u64 = find_vector_iter(entries, 18u16, 0u64);
+            let dup_nmi: bool8 = nmi_index < entries.length && find_vector_iter(entries, 2u16, nmi_index + 1u64) < entries.length;
+            let dup_mc: bool8 = mc_index < entries.length && find_vector_iter(entries, 18u16, mc_index + 1u64) < entries.length;
             match dup_nmi || dup_mc {
                 true -> ARRIVAL_ERR_DUPLICATE_VECTOR,
                 false -> {
-                    let no_collision: bool8 = check_nested_collisions(entries, nmi_idx, mc_idx, 0u64);
+                    let no_collision: bool8 = check_nested_collisions(entries, nmi_index, mc_index, 0u64);
                     match !no_collision {
                         true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
                         false -> {
-                            let has_nmi_dom: bool8 = nmi_idx < entries.length && entries[nmi_idx].has_dedicated_domain;
-                            let has_mc_dom: bool8 = mc_idx < entries.length && entries[mc_idx].has_dedicated_domain;
-                            let nmi_p: u64 = match nmi_idx < entries.length {
-                                true -> entries[nmi_idx].placement_index,
+                            let has_nmi_dom: bool8 = nmi_index < entries.length && entries[nmi_index].has_dedicated_domain;
+                            let has_mc_dom: bool8 = mc_index < entries.length && entries[mc_index].has_dedicated_domain;
+                            let nmi_p: u64 = match nmi_index < entries.length {
+                                true -> entries[nmi_index].placement_index,
                                 false -> 0u64
                             };
-                            let mc_p: u64 = match mc_idx < entries.length {
-                                true -> entries[mc_idx].placement_index,
+                            let mc_p: u64 = match mc_index < entries.length {
+                                true -> entries[mc_index].placement_index,
                                 false -> 0u64
                             };
                             let nested_count: u64 = match has_nmi_dom && has_mc_dom {
@@ -1209,7 +1210,7 @@ public machine compute_simultaneous_placements_csr(
                                 true -> mc_p,
                                 false -> nmi_p
                             };
-                            fill_sim_rows(entries, nmi_idx, mc_idx, nested_count, nested_first, nested_second, 0u64, 0u64, sim_offsets, sim_placements)
+                            fill_sim_rows(entries, nmi_index, mc_index, nested_count, nested_first, nested_second, 0u64, 0u64, sim_offsets, sim_placements)
                         }
                     }
                 }
@@ -1238,8 +1239,8 @@ public machine compute_simultaneous_placements_csr(
 
     machine check_nested_collisions(
         entries: @[ArrivalEntryInput],
-        nmi_idx: u64,
-        mc_idx: u64,
+        nmi_index: u64,
+        mc_index: u64,
         index: u64
     ) -> bool8
         requires index <= entries.length
@@ -1249,13 +1250,13 @@ public machine compute_simultaneous_placements_csr(
             true -> true,
             false -> {
                 let entry: ArrivalEntryInput = entries[index];
-                let hit_nmi: bool8 = entry.has_dedicated_domain && nmi_idx < entries.length && index != nmi_idx && entries[nmi_idx].has_dedicated_domain
-                    && entries[nmi_idx].domain_class == entry.domain_class;
-                let hit_mc: bool8 = entry.has_dedicated_domain && mc_idx < entries.length && index != mc_idx && entries[mc_idx].has_dedicated_domain
-                    && entries[mc_idx].domain_class == entry.domain_class;
+                let hit_nmi: bool8 = entry.has_dedicated_domain && nmi_index < entries.length && index != nmi_index && entries[nmi_index].has_dedicated_domain
+                    && entries[nmi_index].domain_class == entry.domain_class;
+                let hit_mc: bool8 = entry.has_dedicated_domain && mc_index < entries.length && index != mc_index && entries[mc_index].has_dedicated_domain
+                    && entries[mc_index].domain_class == entry.domain_class;
                 match hit_nmi || hit_mc {
                     true -> false,
-                    false -> check_nested_collisions(entries, nmi_idx, mc_idx, index + 1u64)
+                    false -> check_nested_collisions(entries, nmi_index, mc_index, index + 1u64)
                 }
             }
         };
@@ -1264,28 +1265,28 @@ public machine compute_simultaneous_placements_csr(
 
     machine write_other_dedicated(
         entries: @[ArrivalEntryInput],
-        skip_idx: u64,
-        scan_idx: u64,
+        skip_index: u64,
+        scan_index: u64,
         write_cursor: u64,
         sim_placements: @mutable [u64]
     ) -> u64
-        requires scan_idx <= entries.length
+        requires scan_index <= entries.length
         requires write_cursor <= sim_placements.length
         requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
-        terminates by entries.length - scan_idx
+        terminates by entries.length - scan_index
     {
-        let outcome: u64 = match scan_idx >= entries.length {
+        let outcome: u64 = match scan_index >= entries.length {
             true -> write_cursor,
             false -> {
-                let entry: ArrivalEntryInput = entries[scan_idx];
-                match scan_idx != skip_idx && entry.has_dedicated_domain {
-                    false -> write_other_dedicated(entries, skip_idx, scan_idx + 1u64, write_cursor, sim_placements),
+                let entry: ArrivalEntryInput = entries[scan_index];
+                match scan_index != skip_index && entry.has_dedicated_domain {
+                    false -> write_other_dedicated(entries, skip_index, scan_index + 1u64, write_cursor, sim_placements),
                     true -> {
                         match write_cursor < sim_placements.length {
                             false -> sim_placements.length + 1u64,
                             true -> {
                                 sim_placements[write_cursor] = entry.placement_index;
-                                write_other_dedicated(entries, skip_idx, scan_idx + 1u64, write_cursor + 1u64, sim_placements)
+                                write_other_dedicated(entries, skip_index, scan_index + 1u64, write_cursor + 1u64, sim_placements)
                             }
                         }
                     }
@@ -1297,8 +1298,8 @@ public machine compute_simultaneous_placements_csr(
 
     machine fill_sim_rows(
         entries: @[ArrivalEntryInput],
-        nmi_idx: u64,
-        mc_idx: u64,
+        nmi_index: u64,
+        mc_index: u64,
         nested_count: u64,
         nested_first: u64,
         nested_second: u64,
@@ -1326,8 +1327,8 @@ public machine compute_simultaneous_placements_csr(
                     true ->
                         fill_sim_rows(
                             entries,
-                            nmi_idx,
-                            mc_idx,
+                            nmi_index,
+                            mc_index,
                             nested_count,
                             nested_first,
                             nested_second,
@@ -1337,21 +1338,21 @@ public machine compute_simultaneous_placements_csr(
                             sim_placements
                         ),
                     false -> {
-                        match index == nmi_idx || index == mc_idx {
+                        match index == nmi_index || index == mc_index {
                             true -> {
-                                let next_cur: u64 = write_other_dedicated(entries, index, 0u64, write_cursor, sim_placements);
-                                match next_cur <= sim_placements.length {
+                                let next_current: u64 = write_other_dedicated(entries, index, 0u64, write_cursor, sim_placements);
+                                match next_current <= sim_placements.length {
                                     false -> ARRIVAL_ERR_CAPACITY,
                                     true ->
                                         fill_sim_rows(
                                             entries,
-                                            nmi_idx,
-                                            mc_idx,
+                                            nmi_index,
+                                            mc_index,
                                             nested_count,
                                             nested_first,
                                             nested_second,
                                             index + 1u64,
-                                            next_cur,
+                                            next_current,
                                             sim_offsets,
                                             sim_placements
                                         )
@@ -1362,8 +1363,8 @@ public machine compute_simultaneous_placements_csr(
                                     true ->
                                         fill_sim_rows(
                                             entries,
-                                            nmi_idx,
-                                            mc_idx,
+                                            nmi_index,
+                                            mc_index,
                                             nested_count,
                                             nested_first,
                                             nested_second,
@@ -1381,8 +1382,8 @@ public machine compute_simultaneous_placements_csr(
                                                         sim_placements[write_cursor] = nested_first;
                                                         fill_sim_rows(
                                                             entries,
-                                                            nmi_idx,
-                                                            mc_idx,
+                                                            nmi_index,
+                                                            mc_index,
                                                             nested_count,
                                                             nested_first,
                                                             nested_second,
@@ -1402,8 +1403,8 @@ public machine compute_simultaneous_placements_csr(
                                                         sim_placements[write_cursor + 1u64] = nested_second;
                                                         fill_sim_rows(
                                                             entries,
-                                                            nmi_idx,
-                                                            mc_idx,
+                                                            nmi_index,
+                                                            mc_index,
                                                             nested_count,
                                                             nested_first,
                                                             nested_second,

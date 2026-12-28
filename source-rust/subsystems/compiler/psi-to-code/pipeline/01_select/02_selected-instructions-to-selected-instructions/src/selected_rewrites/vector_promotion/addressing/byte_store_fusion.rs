@@ -301,12 +301,12 @@ impl Facts<'_> {
             stores[usize::from(lane)] = position;
             lane += 1;
             if lane == width {
-                let last_idx = stores[usize::from(width) - 1];
-                let mut merged_prov = rows[last_idx].provenance.clone();
+                let last_index = stores[usize::from(width) - 1];
+                let mut merged_prov = rows[last_index].provenance.clone();
                 for &store_idx in &stores[..usize::from(width) - 1] {
                     if (!rows[store_idx].provenance.work.is_empty()
                         || rows[store_idx].provenance.has_any_obligations())
-                        && (store_idx + 1..last_idx).any(|between_index| {
+                        && (store_idx + 1..last_index).any(|between_index| {
                             !stores[..usize::from(width)].contains(&between_index)
                                 && (!rows[between_index].provenance.work.is_empty()
                                     || rows[between_index].provenance.has_any_obligations()
@@ -501,7 +501,8 @@ mod tests {
         let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
         let keys = env.selected_keys();
         let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
-        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let integer_type =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let store_key = keys.store.unwrap();
         let op_id = OperationId::new(1).unwrap();
         let work_op_id = OperationId::new(2).unwrap();
@@ -548,7 +549,7 @@ mod tests {
             let entry_vreg = |id: u32| VirtualRegister {
                 id: VirtualRegisterId(id),
                 class: gpr,
-                scalar_type: ty,
+                scalar_type: integer_type,
                 origin: VirtualRegisterOrigin::EntryParameter {
                     source_value: ValueId::new(u64::from(id) + 1).unwrap(),
                     parameter_index: id as usize,
@@ -559,7 +560,7 @@ mod tests {
             let scratch_vreg = |id: u32, inst: u32| VirtualRegister {
                 id: VirtualRegisterId(id),
                 class: gpr,
-                scalar_type: ty,
+                scalar_type: integer_type,
                 origin: VirtualRegisterOrigin::InstructionScratch {
                     instruction: SelectedInstructionId(inst),
                     operand: 1,

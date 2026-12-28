@@ -233,23 +233,24 @@ pub fn verify_selected_function_invariants_with_scratch(
         for block in &function.blocks {
             scratch.live_blocks.insert(block.id.0);
         }
-        for vreg in &function.virtual_registers {
-            scratch.declared_vregs.insert(vreg.id.0);
+        for virtual_register in &function.virtual_registers {
+            scratch.declared_vregs.insert(virtual_register.id.0);
         }
     }
 
     scratch.defined_vregs.prepare_len(vreg_count);
     scratch.referenced_vregs.prepare_len(vreg_count);
 
-    let mut inst_ids_contiguous = true;
+    let mut instruction_ids_contiguous = true;
     let mut seen_insts = 0usize;
 
     // Indirect-return ABI pointers carry `entry_fixed_view: Some(...)` with an
     // `AbiTransport` or `InstructionScratch` origin, so any register with an
     // entry fixed view is live-in at function entry alongside entry origins.
-    for vreg in &function.virtual_registers {
-        if vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some() {
-            scratch.defined_vregs.insert(vreg.id.0);
+    for virtual_register in &function.virtual_registers {
+        if virtual_register.origin.is_entry_defined() || virtual_register.entry_fixed_view.is_some()
+        {
+            scratch.defined_vregs.insert(virtual_register.id.0);
         }
     }
 
@@ -290,28 +291,28 @@ pub fn verify_selected_function_invariants_with_scratch(
     // functions can skip the cold Pass 3 walk completely.
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
-        for inst in block.instructions.iter().chain(std::iter::once(term)) {
-            if inst_ids_contiguous {
-                if inst.id.0 as usize != seen_insts {
-                    inst_ids_contiguous = false;
+        for instruction in block.instructions.iter().chain(std::iter::once(term)) {
+            if instruction_ids_contiguous {
+                if instruction.id.0 as usize != seen_insts {
+                    instruction_ids_contiguous = false;
                     scratch.live_insts.prepare_len(seen_insts + 1);
                     for previous_index in 0..seen_insts {
                         scratch.live_insts.insert(previous_index as u32);
                     }
-                    scratch.live_insts.insert(inst.id.0);
+                    scratch.live_insts.insert(instruction.id.0);
                 }
             } else {
-                scratch.live_insts.insert(inst.id.0);
+                scratch.live_insts.insert(instruction.id.0);
             }
             seen_insts += 1;
-            if let Some(slot_ref) = inst.kind.slot_ref() {
+            if let Some(slot_ref) = instruction.kind.slot_ref() {
                 match slot_ref {
                     InstructionSlotRef::Frame(FrameSlotAccess { slot, .. }) => match slot {
                         FrameStorageSlotId::Local(local) => {
                             if !has_local_slot(local, scratch) {
                                 return Err(SelectedFunctionInvariantError::UnmappedLocalSlot {
                                     machine,
-                                    instruction: inst.id,
+                                    instruction: instruction.id,
                                     slot: local,
                                 });
                             }
@@ -320,7 +321,7 @@ pub fn verify_selected_function_invariants_with_scratch(
                             if !has_outgoing_slot(outgoing, scratch) {
                                 return Err(SelectedFunctionInvariantError::UnmappedOutgoingSlot {
                                     machine,
-                                    instruction: inst.id,
+                                    instruction: instruction.id,
                                     slot: outgoing,
                                 });
                             }
@@ -332,14 +333,14 @@ pub fn verify_selected_function_invariants_with_scratch(
                         if !has_local_slot(slot, scratch) {
                             return Err(SelectedFunctionInvariantError::UnmappedLocalSlot {
                                 machine,
-                                instruction: inst.id,
+                                instruction: instruction.id,
                                 slot,
                             });
                         }
                     }
                 }
             }
-            for operand in &inst.operands {
+            for operand in &instruction.operands {
                 let reg = operand.virtual_register;
                 scratch.referenced_vregs.insert(reg.0);
                 if !is_declared(reg, scratch) {
@@ -494,12 +495,12 @@ pub fn verify_selected_function_invariants_with_scratch(
     // instruction or block. Unreferenced tombstone entries left in
     // `virtual_registers` after spill/elision keep dense vreg indices stable
     // and cannot affect allocation or code emission.
-    for vreg in &function.virtual_registers {
-        if !scratch.referenced_vregs.contains(vreg.id.0) {
+    for virtual_register in &function.virtual_registers {
+        if !scratch.referenced_vregs.contains(virtual_register.id.0) {
             continue;
         }
-        if let Some(inst_id) = vreg.origin.origin_instruction() {
-            let exists = if inst_ids_contiguous {
+        if let Some(inst_id) = virtual_register.origin.origin_instruction() {
+            let exists = if instruction_ids_contiguous {
                 (inst_id.0 as usize) < seen_insts
             } else {
                 scratch.live_insts.contains(inst_id.0)
@@ -508,13 +509,13 @@ pub fn verify_selected_function_invariants_with_scratch(
                 return Err(
                     SelectedFunctionInvariantError::DanglingVirtualRegisterOrigin {
                         machine,
-                        register: vreg.id,
+                        register: virtual_register.id,
                         origin_instruction: inst_id,
                     },
                 );
             }
         }
-        if let Some(block_id) = vreg.origin.origin_block() {
+        if let Some(block_id) = virtual_register.origin.origin_block() {
             let exists = if dense {
                 (block_id.0 as usize) < block_count
             } else {
@@ -524,7 +525,7 @@ pub fn verify_selected_function_invariants_with_scratch(
                 return Err(
                     SelectedFunctionInvariantError::DanglingBlockParameterOrigin {
                         machine,
-                        register: vreg.id,
+                        register: virtual_register.id,
                         origin_block: block_id,
                     },
                 );
@@ -565,12 +566,12 @@ fn find_vreg_invariant_error(
     // with exact instruction/block attribution.
     for block in &function.blocks {
         let term = terminator_instruction(&block.terminator);
-        for inst in block.instructions.iter().chain(std::iter::once(term)) {
-            for operand in &inst.operands {
+        for instruction in block.instructions.iter().chain(std::iter::once(term)) {
+            for operand in &instruction.operands {
                 if !is_declared(operand.virtual_register) {
                     return Err(SelectedFunctionInvariantError::UndeclaredVirtualRegister {
                         machine,
-                        instruction: inst.id,
+                        instruction: instruction.id,
                         register: operand.virtual_register,
                     });
                 }
@@ -578,7 +579,7 @@ fn find_vreg_invariant_error(
                     return Err(
                         SelectedFunctionInvariantError::UndefinedVirtualRegisterUse {
                             machine,
-                            instruction: inst.id,
+                            instruction: instruction.id,
                             register: operand.virtual_register,
                         },
                     );
@@ -1073,11 +1074,11 @@ mod tests {
         // Block 0 reads v0 (ReturnScalar) before Block 1 defines v0 (Load64Frame),
         // exercising `deferred_reads` resolution without falling into Pass 3.
         let mut reordered = minimal_function();
-        let def_inst = reordered.blocks[0].instructions.remove(0);
+        let def_instruction = reordered.blocks[0].instructions.remove(0);
         let second_block = SelectedBlock {
             id: SelectedBlockId(1),
             origin: SelectedBlockOrigin::Source(BlockId::new(2).expect("nonzero block")),
-            instructions: vec![def_inst],
+            instructions: vec![def_instruction],
             terminator: reordered.blocks[0].terminator.clone(),
         };
         reordered.blocks.push(second_block);

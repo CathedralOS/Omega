@@ -1,7 +1,7 @@
 // Fixed closed nibble and byte ordering proof recipes.
 
 use literal_rows.omg;
-use {proofs_support}/wire.omg as wire_mod;
+use {proofs_support}/wire.omg;
 
 public const ORD_LESS: u32 = 282;
 public const ORD_EQUAL: u32 = 283;
@@ -93,7 +93,8 @@ public machine append_nibble_rows(
     left: u64,
     right: u64
 ) -> NibbleResult
-    requires left < 16 && right < 16 {
+    requires left < 16 && right < 16
+{
     let left_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (259 + left) as u32);
     let right_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (259 + right) as u32);
     let call_term: u32 = |literal_rows|::intern_term2(rows, 2u32, 53u32, left_term, right_term);
@@ -117,7 +118,8 @@ public machine append_split_rows(
     right: u64,
     fn_id: u32
 ) -> SplitResult
-    requires left < 256 && right < 256 {
+    requires left < 256 && right < 256
+{
     let left_nib: u64 = match fn_id == 22u32 {
         true -> left / 16,
         false -> left % 16
@@ -152,7 +154,8 @@ public machine append_byte_rows(
     left: u64,
     right: u64
 ) -> ByteMarkers
-    requires left < 256 && right < 256 {
+    requires left < 256 && right < 256
+{
     let high_res: SplitResult = append_split_rows(rows, left, right, 22u32);
     let low_res: SplitResult = append_split_rows(rows, left, right, 23u32);
     let high_order: u64 = nibble_order_kind(left / 16, right / 16);
@@ -231,13 +234,13 @@ public machine emit_diagnostic_envelope(
     right_root: u32,
     work_before_tail: u64,
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 ) {
-    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let envelope_start: u64 = |wire|::begin_envelope(request_buffer, request_state);
     let theory_start: u64 = request_state.length;
-    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    |wire|::push_bytes(request_buffer, request_state, definitions);
     let theory_bytes: u64 = match request_state.length >= theory_start {
         true -> request_state.length - theory_start,
         false -> {
@@ -266,14 +269,14 @@ public machine emit_diagnostic_envelope(
         }
     };
 
-    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+    |wire|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
     match !rows.overflow && !request_state.overflow && work_before_tail <= 10485760 && rows.proof_count <= |literal_rows|::LIT_MAX_PROOFS {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
         },
-        true -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, rows.proof_count, work_before_tail + rows.proof_count + 5)
+        true -> |wire|::push_checked_expectation(expected_buffer, expected_state, rows.proof_count, work_before_tail + rows.proof_count + 5)
     };
 }
 
@@ -287,15 +290,15 @@ public machine emit_mutated_envelope(
     field_offset: u64,
     code: u64,
     request_buffer: @mutable [u8],
-    request_state: @mutable |wire_mod|::ByteBufferState,
+    request_state: @mutable |wire|::ByteBufferState,
     expected_buffer: @mutable [u8],
-    expected_state: @mutable |wire_mod|::ByteBufferState
+    expected_state: @mutable |wire|::ByteBufferState
 ) {
     let prefix_bytes: u64 = patch_and_measure_prefix(rows, proof_1based, replacement);
 
-    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let envelope_start: u64 = |wire|::begin_envelope(request_buffer, request_state);
     let theory_start: u64 = request_state.length;
-    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    |wire|::push_bytes(request_buffer, request_state, definitions);
     let theory_bytes: u64 = match request_state.length >= theory_start {
         true -> request_state.length - theory_start,
         false -> {
@@ -345,14 +348,14 @@ public machine emit_mutated_envelope(
         false -> 0
     };
     let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + bounded_field_offset;
-    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+    |wire|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
     match !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok && field_ok {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
         },
-        true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, code, coordinate, 0u64, 0u64)
+        true -> |wire|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, code, coordinate, 0u64, 0u64)
     };
 
     machine patch_and_measure_prefix(
@@ -391,19 +394,26 @@ public machine emit_mutated_envelope(
             position: u64
         )
             requires base <= |literal_rows|::LIT_MAX_PROOF_WORDS && words.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - base && position <= words.length
-            terminates by words.length - position {
+            terminates by words.length - position
+        {
             transition position < words.length {
                 false -> {},
                 true -> copy_words_advance(rows, base, words, position)
             }
 
-            machine copy_words_advance(rows: @mutable |literal_rows|::LiteralRows, base: u64, words: @[u32], position: u64)
-            requires base <= |literal_rows|::LIT_MAX_PROOF_WORDS && words.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - base && position <= words.length
-            terminates by words.length - position
-                requires position < words.length {
-                    rows.proof_words[base + position] = words[position];
-                    copy_words(rows, base, words, position + 1)
-                }
+            machine copy_words_advance(
+                rows: @mutable |literal_rows|::LiteralRows,
+                base: u64,
+                words: @[u32],
+                position: u64
+            )
+                requires base <= |literal_rows|::LIT_MAX_PROOF_WORDS && words.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - base && position <= words.length
+                terminates by words.length - position
+                requires position < words.length
+            {
+                rows.proof_words[base + position] = words[position];
+                copy_words(rows, base, words, position + 1)
+            }
         }
 
         machine sum_prefix(
@@ -413,22 +423,29 @@ public machine emit_mutated_envelope(
             accum: u64
         ) -> u64
             requires position <= end_idx && end_idx <= |literal_rows|::LIT_MAX_PROOFS
-            terminates by end_idx - position {
+            terminates by end_idx - position
+        {
             transition position < end_idx {
                 false -> accum,
                 true -> sum_prefix_advance(rows, end_idx, position, accum)
             }
 
-            machine sum_prefix_advance(rows: @|literal_rows|::LiteralRows, end_idx: u64, position: u64, accum: u64) -> u64
-            requires position <= end_idx && end_idx <= |literal_rows|::LIT_MAX_PROOFS
-            terminates by end_idx - position
-                requires position < end_idx {
-                    let words: u64 = rows.proof_lengths[position] as u64;
-                    transition words <= 4096 && accum <= 16777216 {
-                        false -> 0xFFFFFFFFFFFFFFFFu64,
-                        true -> sum_prefix(rows, end_idx, position + 1, accum + 4 + (words * 4))
-                    }
+            machine sum_prefix_advance(
+                rows: @|literal_rows|::LiteralRows,
+                end_idx: u64,
+                position: u64,
+                accum: u64
+            ) -> u64
+                requires position <= end_idx && end_idx <= |literal_rows|::LIT_MAX_PROOFS
+                terminates by end_idx - position
+                requires position < end_idx
+            {
+                let words: u64 = rows.proof_lengths[position] as u64;
+                transition words <= 4096 && accum <= 16777216 {
+                    false -> 0xFFFFFFFFFFFFFFFFu64,
+                    true -> sum_prefix(rows, end_idx, position + 1, accum + 4 + (words * 4))
                 }
+            }
         }
     }
 }

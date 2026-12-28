@@ -462,7 +462,7 @@ mod tests {
 
         // Also reject Parameter + Field overlap on the same parameter even when
         // separated by a different parameter demand.
-        let other_param = NativeParameterId::new(37).unwrap();
+        let other_parameter = NativeParameterId::new(37).unwrap();
         let mixed_context = CallbackMaterializationContext {
             binders: Vec::new(),
             demands: vec![
@@ -471,7 +471,7 @@ mod tests {
                     requirement: CallbackRequirementId::new(34).unwrap(),
                 },
                 NativeCallbackDemand {
-                    destination: NativePlace::Parameter(other_param),
+                    destination: NativePlace::Parameter(other_parameter),
                     requirement: CallbackRequirementId::new(35).unwrap(),
                 },
                 NativeCallbackDemand {

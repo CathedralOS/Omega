@@ -355,31 +355,31 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
             _ -> 0
         }
     }
-    machine cover_outer(n1: i32, n2: i32, c1: i32) {
-        transition c1 < n1 {
-            true -> cover_inner(n1, n2, c1, 0)
+    machine cover_outer(first_case_count: i32, second_case_count: i32, first_case: i32) {
+        transition first_case < first_case_count {
+            true -> cover_inner(first_case_count, second_case_count, first_case, 0)
             _ -> done()
         }
     }
-    machine cover_inner(n1: i32, n2: i32, c1: i32, c2: i32) {
-        transition c2 < n2 {
-            true -> cover_arm(n1, n2, c1, c2, row.payload0)
-            _ -> cover_outer(n1, n2, c1 + 1)
+    machine cover_inner(first_case_count: i32, second_case_count: i32, first_case: i32, second_case: i32) {
+        transition second_case < second_case_count {
+            true -> cover_arm(first_case_count, second_case_count, first_case, second_case, row.payload0)
+            _ -> cover_outer(first_case_count, second_case_count, first_case + 1)
         }
     }
-    machine cover_arm(n1: i32, n2: i32, c1: i32, c2: i32, arm_idx: i32) {
-        transition arm_idx >= 0 {
-            true -> cover_match(n1, n2, c1, c2, arm_idx)
+    machine cover_arm(first_case_count: i32, second_case_count: i32, first_case: i32, second_case: i32, arm_index: i32) {
+        transition arm_index >= 0 {
+            true -> cover_match(first_case_count, second_case_count, first_case, second_case, arm_index)
             _ -> missing()
         }
     }
-    machine cover_match(n1: i32, n2: i32, c1: i32, c2: i32, arm_idx: i32) {
-        let a1: i32 = self.match_arm_cases[arm_idx];
-        let a2: i32 = self.match_arm_second_cases[arm_idx];
-        transition (self.parser.match_arms[arm_idx].guard < 0) &&
-            ((a1 < 0) || (a1 == c1)) && ((a2 < 0) || (a2 == c2)) {
-            true -> cover_inner(n1, n2, c1, c2 + 1)
-            _ -> cover_arm(n1, n2, c1, c2, self.parser.match_arms[arm_idx].next_arm)
+    machine cover_match(first_case_count: i32, second_case_count: i32, first_case: i32, second_case: i32, arm_index: i32) {
+        let first_arm_case: i32 = self.match_arm_cases[arm_index];
+        let second_arm_case: i32 = self.match_arm_second_cases[arm_index];
+        transition (self.parser.match_arms[arm_index].guard < 0) &&
+            ((first_arm_case < 0) || (first_arm_case == first_case)) && ((second_arm_case < 0) || (second_arm_case == second_case)) {
+            true -> cover_inner(first_case_count, second_case_count, first_case, second_case + 1)
+            _ -> cover_arm(first_case_count, second_case_count, first_case, second_case, self.parser.match_arms[arm_index].next_arm)
         }
     }
     machine done() {

@@ -97,19 +97,19 @@ public machine scalar_type_tag_eq(
 }
 
 machine all_params_match(
-    params: @[ScalarTypeTag],
+    parameters: @[ScalarTypeTag],
     expected: ScalarTypeTag,
     index: u64
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index == params.length {
+    let outcome: bool8 = match index == parameters.length {
         true -> true,
         false ->
-            match scalar_type_tag_eq(params[index], expected) {
+            match scalar_type_tag_eq(parameters[index], expected) {
                 false -> false,
-                true -> all_params_match(params, expected, index + 1u64)
+                true -> all_params_match(parameters, expected, index + 1u64)
             }
     };
     outcome
@@ -168,9 +168,9 @@ public machine validate_numeric_intrinsic_signature(
                         BoundaryCompletion::NormalReturn -> true,
                         _ -> false
                     };
-                    let params_ok: bool8 = is_callable && is_normal && !boundary.has_attachment && boundary.structural_param_count == 0u64 && scalar_parameters.length == signature.operand_count
-                        && all_params_match(scalar_parameters, signature.operand, 0u64);
-                    match !params_ok {
+                    let parameters_ok: bool8 = is_callable && is_normal && !boundary.has_attachment && boundary.structural_param_count == 0u64
+                        && scalar_parameters.length == signature.operand_count && all_params_match(scalar_parameters, signature.operand, 0u64);
+                    match !parameters_ok {
                         true -> NUMERIC_SIG_ERR_PARAMETER,
                         false -> {
                             let result_ok: bool8 = match signature.result_kind {

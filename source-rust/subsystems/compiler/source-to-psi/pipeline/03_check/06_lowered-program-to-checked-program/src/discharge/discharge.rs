@@ -2746,7 +2746,7 @@ impl Unreached {
         lowered: &TerminalMachine,
         tables: &MachineTables,
     ) -> Vec<prove::CallResultWitness> {
-        let mut out = Vec::new();
+        let mut call_result_witnesses = Vec::new();
         for call in tables.invocations.values() {
             if let Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(callee)) =
                 call.callee
@@ -2756,14 +2756,14 @@ impl Unreached {
                 && let Some(result) = operation_result(lowered, operation)
             {
                 let actuals = crate::scalar_actuals(&call.actuals);
-                out.push(prove::CallResultWitness {
+                call_result_witnesses.push(prove::CallResultWitness {
                     result,
                     actuals,
                     witnesses: witnesses.clone(),
                 });
             }
         }
-        out
+        call_result_witnesses
     }
 }
 

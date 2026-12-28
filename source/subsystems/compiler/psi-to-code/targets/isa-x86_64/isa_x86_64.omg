@@ -7,38 +7,38 @@
 // - `packed/`: SSE/AVX2/AVX-512 SIMD, planar u8, width-change, register, and memory ops
 // - `system/`: hosted kernel and system register encodings (`hosted_kernel.omg`, `system_registers.omg`)
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {psi_layouts_geometry}/scalar_fragments.omg as sf;
-use system/hosted_kernel.omg as hk;
-use float/ieee_float.omg as ifl;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {psi_layouts_geometry}/scalar_fragments.omg;
+use system/hosted_kernel.omg;
+use float/ieee_float.omg;
 use float/ieee_float_arithmetic_and_calls.omg as ifac;
-use encoding/selected_form_encoding.omg as sfe;
-use system/system_registers.omg as sr;
-use encoding/branch_forms_encoding.omg as bfe;
-use encoding/callback_field_encoding.omg as cfe;
+use encoding/selected_form_encoding.omg;
+use system/system_registers.omg;
+use encoding/branch_forms_encoding.omg;
+use encoding/callback_field_encoding.omg;
 use encoding/cpu_features_encoding.omg as cpu;
-use encoding/normalized_foreign_call_encoding.omg as nfc;
-use encoding/scalar_and_float_forms.omg as sff;
-use memory/frame_protocol.omg as fp;
-use memory/memory_and_byte_loops.omg as mbl;
-use memory/memory_validation_and_effects.omg as mve;
+use encoding/normalized_foreign_call_encoding.omg;
+use encoding/scalar_and_float_forms.omg;
+use memory/frame_protocol.omg;
+use memory/memory_and_byte_loops.omg;
+use memory/memory_validation_and_effects.omg;
 use packed/packed_avx2_vector256.omg as pa256;
 use packed/packed_avx512.omg as pa512;
-use packed/packed_memory_ops.omg as pmo;
-use packed/packed_planar_u8.omg as ppu;
-use packed/packed_register_ops.omg as pro;
-use packed/packed_simd.omg as ps;
-use packed/packed_width_changes.omg as pwc;
+use packed/packed_memory_ops.omg;
+use packed/packed_planar_u8.omg;
+use packed/packed_register_ops.omg;
+use packed/packed_simd.omg;
+use packed/packed_width_changes.omg;
 
 public machine x86_interrupt_return_bytes(
 ) -> [u8; 2] {
-    |hk|::interrupt_return_bytes()
+    |hosted_kernel|::interrupt_return_bytes()
 }
 
 public machine x86_encode_stmxcsr_rsp_displacement(
     byte_offset: u32
-) -> |ifl|::MxcsrEncoded {
-    |ifl|::encode_stmxcsr_rsp_displacement(byte_offset)
+) -> |ieee_float|::MxcsrEncoded {
+    |ieee_float|::encode_stmxcsr_rsp_displacement(byte_offset)
 }
 
 public machine x86_encode_scalar_call_template(
@@ -54,84 +54,88 @@ public machine x86_rex(
     first_value: u8,
     byte: u8
 ) -> u8
-    requires range_value < 16u8 && first_value < 16u8 && byte < 16u8 {
-    |sfe|::rex(width, range_value, first_value, byte)
+    requires range_value < 16u8 && first_value < 16u8 && byte < 16u8
+{
+    |selected_form_encoding|::rex(width, range_value, first_value, byte)
 }
 
 public machine x86_assemble_labeled_stream_into(
-    steps: @[|sfe|::LabeledStep],
+    steps: @[|selected_form_encoding|::LabeledStep],
     out: @mutable [u8],
     label_ids_scratch: @mutable [u8],
     label_offs_scratch: @mutable [u64],
     patch_offs_scratch: @mutable [u64],
     patch_targets_scratch: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sfe|::assemble_labeled_stream_into(steps, out, label_ids_scratch, label_offs_scratch, patch_offs_scratch, patch_targets_scratch)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |selected_form_encoding|::assemble_labeled_stream_into(steps, out, label_ids_scratch, label_offs_scratch, patch_offs_scratch, patch_targets_scratch)
 }
 
 public machine x86_encode_immediate_port_write(
     port: u16,
     value: u8
 ) -> [u8; 27] {
-    |sr|::encode_immediate_port_write(port, value)
+    |system_registers|::encode_immediate_port_write(port, value)
 }
 
 public machine x86_encode_selected_nonzero_branch_form(
     canonical_model: bool8,
-    alternative: |bfe|::BranchAlternativeKey,
+    alternative: |branch_forms_encoding|::BranchAlternativeKey,
     displacement: i64
-) -> |bfe|::BranchFormResult {
-    |bfe|::encode_x86_64_selected_nonzero_branch_form(canonical_model, alternative, displacement)
+) -> |branch_forms_encoding|::BranchFormResult {
+    |branch_forms_encoding|::encode_x86_64_selected_nonzero_branch_form(canonical_model, alternative, displacement)
 }
 
 public machine x86_encode_selected_jump_form(
     canonical_model: bool8,
-    alternative: |bfe|::BranchAlternativeKey,
+    alternative: |branch_forms_encoding|::BranchAlternativeKey,
     displacement: i64
-) -> |bfe|::BranchFormResult {
-    |bfe|::encode_x86_64_selected_jump_form(canonical_model, alternative, displacement)
+) -> |branch_forms_encoding|::BranchFormResult {
+    |branch_forms_encoding|::encode_x86_64_selected_jump_form(canonical_model, alternative, displacement)
 }
 
 public machine x86_validate_selected_jump_form(
     canonical_model: bool8,
-    alternative: |bfe|::BranchAlternativeKey,
+    alternative: |branch_forms_encoding|::BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
-) -> |bfe|::BranchFormResult {
-    |bfe|::validate_x86_64_selected_jump_form(canonical_model, alternative, displacement, candidate_bytes)
+) -> |branch_forms_encoding|::BranchFormResult {
+    |branch_forms_encoding|::validate_x86_64_selected_jump_form(canonical_model, alternative, displacement, candidate_bytes)
 }
 
 public machine x86_append_callback_field_fragment(
     output: @mutable [u8],
     position: u64,
-    source: |na|::MachineRegister,
-    root: |na|::MachineRegister,
-    fragment: |na|::MachineRegister,
-    container: |na|::MachineRegister,
-    placement: |sf|::LayoutPlacementReport
-) -> |sfe|::AppendResult
+    source: |native_architecture|::MachineRegister,
+    root: |native_architecture|::MachineRegister,
+    fragment: |native_architecture|::MachineRegister,
+    container: |native_architecture|::MachineRegister,
+    placement: |scalar_fragments|::LayoutPlacementReport
+) -> |selected_form_encoding|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    |cfe|::append_x86_64_callback_field_fragment(output, position, source, root, fragment, container, placement)
+    ensures result.next_len <= output.length
+{
+    |callback_field_encoding|::append_x86_64_callback_field_fragment(output, position, source, root, fragment, container, placement)
 }
 
 public machine x86_encode_cpu_feature_probe(
     feature: u8,
     destination: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output.length
+{
     |cpu|::encode_x86_64_cpu_feature_probe(feature, destination, output)
 }
 
 public machine x86_check_callback_destinations(
-    expected_callbacks: @[|nfc|::X86ExpectedCallbackContract],
-    expected_placements: @[|sf|::LayoutPlacementReport],
-    destinations: @[|nfc|::X86CallbackDestination],
-    destination_placements: @[|sf|::LayoutPlacementReport]
+    expected_callbacks: @[|normalized_foreign_call_encoding|::X86ExpectedCallbackContract],
+    expected_placements: @[|scalar_fragments|::LayoutPlacementReport],
+    destinations: @[|normalized_foreign_call_encoding|::X86CallbackDestination],
+    destination_placements: @[|scalar_fragments|::LayoutPlacementReport]
 ) -> u8 {
-    |nfc|::check_x86_64_callback_destinations(expected_callbacks, expected_placements, destinations, destination_placements)
+    |normalized_foreign_call_encoding|::check_x86_64_callback_destinations(expected_callbacks, expected_placements, destinations, destination_placements)
 }
 
 public machine x86_encode_materialize_i64(
@@ -139,10 +143,11 @@ public machine x86_encode_materialize_i64(
     bits: u64,
     self_clear_zero: bool8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires destination < 16u8
-    ensures result.next_len <= out.length {
-    |sff|::encode_materialize_i64(destination, bits, self_clear_zero, out)
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_materialize_i64(destination, bits, self_clear_zero, out)
 }
 
 public machine x86_encode_bmi1_trailing_zeros(
@@ -150,18 +155,20 @@ public machine x86_encode_bmi1_trailing_zeros(
     source: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_bmi1_trailing_zeros(is_64, source, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_bmi1_trailing_zeros(is_64, source, destination, out)
 }
 
 public machine x86_encode_bmi1_blsr_i64(
     source: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_bmi1_blsr_i64(source, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_bmi1_blsr_i64(source, destination, out)
 }
 
 public machine x86_encode_bmi1_andn_i64(
@@ -169,9 +176,10 @@ public machine x86_encode_bmi1_andn_i64(
     right: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_bmi1_andn_i64(left, right, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_bmi1_andn_i64(left, right, destination, out)
 }
 
 public machine x86_encode_bmi2_bzhi_u64(
@@ -179,9 +187,10 @@ public machine x86_encode_bmi2_bzhi_u64(
     index: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_bmi2_bzhi_u64(source, index, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_bmi2_bzhi_u64(source, index, destination, out)
 }
 
 public machine x86_encode_count_ones_swar(
@@ -189,9 +198,10 @@ public machine x86_encode_count_ones_swar(
     source: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_count_ones_swar(is_64, source, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_count_ones_swar(is_64, source, destination, out)
 }
 
 public machine x86_encode_shift_cl_i64(
@@ -200,9 +210,10 @@ public machine x86_encode_shift_cl_i64(
     count: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_shift_cl_i64(operation, source, count, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_shift_cl_i64(operation, source, count, destination, out)
 }
 
 public machine x86_encode_bitwise_and_mask(
@@ -210,16 +221,18 @@ public machine x86_encode_bitwise_and_mask(
     source: u8,
     destination: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |sff|::encode_bitwise_and_mask(width, source, destination, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |scalar_and_float_forms|::encode_bitwise_and_mask(width, source, destination, out)
 }
 
 public machine x86_gpr_register_code_of_view(
     view_id: u16
-) -> |fp|::OptRegCode
-    ensures result.code < 16u8 {
-    |fp|::gpr_register_code_of_view(view_id)
+) -> |frame_protocol|::OptRegCode
+    ensures result.code < 16u8
+{
+    |frame_protocol|::gpr_register_code_of_view(view_id)
 }
 
 public machine x86_encode_ordinary_memory(
@@ -229,10 +242,11 @@ public machine x86_encode_ordinary_memory(
     register: u8,
     byte_offset: u32,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires base < 16u8 && register < 16u8
-    ensures result.next_len <= out.length {
-    |mbl|::encode_ordinary_memory(kind, width, base, register, byte_offset, out)
+    ensures result.next_len <= out.length
+{
+    |memory_and_byte_loops|::encode_ordinary_memory(kind, width, base, register, byte_offset, out)
 }
 
 public machine x86_encode_vector_zero_bytes(
@@ -240,9 +254,10 @@ public machine x86_encode_vector_zero_bytes(
     count: u8,
     cursor: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |mbl|::encode_vector_zero_bytes(destination, count, cursor, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |memory_and_byte_loops|::encode_vector_zero_bytes(destination, count, cursor, out)
 }
 
 public machine x86_encode_vector_copy_bytes(
@@ -252,9 +267,10 @@ public machine x86_encode_vector_copy_bytes(
     cursor: u8,
     scratch: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |mbl|::encode_vector_copy_bytes(source, destination, count, cursor, scratch, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |memory_and_byte_loops|::encode_vector_copy_bytes(source, destination, count, cursor, scratch, out)
 }
 
 public machine x86_encode_streaming_copy(
@@ -264,9 +280,10 @@ public machine x86_encode_streaming_copy(
     cursor: u8,
     scratch: u8,
     out: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
-    |mbl|::encode_streaming_copy(source, destination, count, cursor, scratch, out)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= out.length
+{
+    |memory_and_byte_loops|::encode_streaming_copy(source, destination, count, cursor, scratch, out)
 }
 
 public machine x86_validate_return_home(
@@ -274,7 +291,7 @@ public machine x86_validate_return_home(
     fragment_count: u8,
     register_codes: @[u8]
 ) -> bool8 {
-    |mve|::validate_x86_64_return_home(is_aggregate, fragment_count, register_codes)
+    |memory_validation_and_effects|::validate_x86_64_return_home(is_aggregate, fragment_count, register_codes)
 }
 
 public machine x86_encode_avx2_zero_or_copy_256(
@@ -282,8 +299,9 @@ public machine x86_encode_avx2_zero_or_copy_256(
     source_ymm: u8,
     destination_ymm: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output.length
+{
     |pa256|::encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output)
 }
 
@@ -293,8 +311,9 @@ public machine x86_encode_avx512_load_store_512(
     vector_zmm: u8,
     displacement: i32,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output.length
+{
     |pa512|::encode_avx512_load_store_512(is_load, base_gpr, vector_zmm, displacement, output)
 }
 
@@ -304,10 +323,11 @@ public machine x86_append_crypto_instruction(
     operation: u8,
     destination_xmm: u8,
     source_xmm: u8
-) -> |sfe|::AppendResult
+) -> |selected_form_encoding|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    |pmo|::append_crypto_instruction(output, position, operation, destination_xmm, source_xmm)
+    ensures result.next_len <= output.length
+{
+    |packed_memory_ops|::append_crypto_instruction(output, position, operation, destination_xmm, source_xmm)
 }
 
 public machine x86_encode_concat_u8x8(
@@ -315,9 +335,10 @@ public machine x86_encode_concat_u8x8(
     right_gpr: u8,
     destination_gpr: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    |ppu|::encode_concat_u8x8(left_gpr, right_gpr, destination_gpr, output)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output.length
+{
+    |packed_planar_u8|::encode_concat_u8x8(left_gpr, right_gpr, destination_gpr, output)
 }
 
 public machine x86_encode_clmul_xor_u64x2_reg(
@@ -326,21 +347,23 @@ public machine x86_encode_clmul_xor_u64x2_reg(
     xor_xmm: u8,
     destination_xmm: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    |pro|::encode_clmul_xor_u64x2_reg(left_xmm, right_xmm, xor_xmm, destination_xmm, output)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output.length
+{
+    |packed_register_ops|::encode_clmul_xor_u64x2_reg(left_xmm, right_xmm, xor_xmm, destination_xmm, output)
 }
 
 public machine x86_encode_vex_fixed(
-    spec: |ps|::VexSpec
-) -> |ps|::VexEncoded {
-    |ps|::encode_vex_fixed(spec)
+    spec: |packed_simd|::VexSpec
+) -> |packed_simd|::VexEncoded {
+    |packed_simd|::encode_vex_fixed(spec)
 }
 
 public machine x86_encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
-) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    |pwc|::encode_saturating_f32x4_to_i32x4(destination_xmm, output)
+) -> |selected_form_encoding|::AppendResult
+    ensures result.next_len <= output.length
+{
+    |packed_width_changes|::encode_saturating_f32x4_to_i32x4(destination_xmm, output)
 }

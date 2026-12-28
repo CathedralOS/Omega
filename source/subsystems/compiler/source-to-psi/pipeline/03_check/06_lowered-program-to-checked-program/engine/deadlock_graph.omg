@@ -146,14 +146,14 @@ public machine record_lock_acquire(
     {
         match held_mask != 0u64 && src_lock < INLINE_LOCK_BITS {
             true -> {
-                let src_bit: u64 = 1u64 << src_lock;
-                match (held_mask & src_bit) != 0u64 {
+                let source_bit: u64 = 1u64 << src_lock;
+                match (held_mask & source_bit) != 0u64 {
                     true -> {
                         graph.edge_adj[src_lock] = graph.edge_adj[src_lock] | target_bit;
                     },
                     false -> {}
                 };
-                add_edges_from_held(graph, held_mask & (src_bit ^ 18446744073709551615u64), target_bit, src_lock + 1u64)
+                add_edges_from_held(graph, held_mask & (source_bit ^ 18446744073709551615u64), target_bit, src_lock + 1u64)
             },
             false -> {}
         };
@@ -507,19 +507,19 @@ public machine check_deadlock_csr(
             false -> {
                 let top: u64 = depth - 1u64;
                 let node: u64 = stack_node[top];
-                let edge_idx: u64 = stack_edge[top];
+                let edge_index: u64 = stack_edge[top];
                 match node >= lock_count {
                     true -> csr_dfs_step(lock_count, offsets, targets, top, budget - 1u64, color, stack_node, stack_edge),
                     false -> {
                         let edge_end: u64 = offsets[node + 1u64];
-                        match edge_idx >= edge_end || edge_idx >= targets.length {
+                        match edge_index >= edge_end || edge_index >= targets.length {
                             true -> {
                                 color[node] = 2u8;
                                 csr_dfs_step(lock_count, offsets, targets, top, budget - 1u64, color, stack_node, stack_edge)
                             },
                             false -> {
-                                stack_edge[top] = edge_idx + 1u64;
-                                let next_node: u64 = targets[edge_idx];
+                                stack_edge[top] = edge_index + 1u64;
+                                let next_node: u64 = targets[edge_index];
                                 match next_node >= lock_count || next_node >= color.length || next_node >= offsets.length {
                                     true -> csr_dfs_step(lock_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge),
                                     false -> {

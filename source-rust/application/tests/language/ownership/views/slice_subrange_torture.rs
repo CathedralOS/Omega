@@ -65,8 +65,8 @@ fn assert_positive_native_equals_psi_with_validators(case: &str, main_source: &s
     );
 
     // 2. Build native with `--every-validator` enabled.
-    let mut build_cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    build_cmd
+    let mut build_command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    build_command
         .args([
             "build",
             "--every-validator",
@@ -76,7 +76,7 @@ fn assert_positive_native_equals_psi_with_validators(case: &str, main_source: &s
         ])
         .current_dir(scratch.path())
         .stdin(Stdio::null());
-    let built = project::build_and_run_command(&mut build_cmd);
+    let built = project::build_and_run_command(&mut build_command);
     let build_log = format!(
         "{}{}",
         String::from_utf8_lossy(&built.compiler.stdout),
@@ -672,7 +672,7 @@ public machine main() {
 
 #[test]
 fn negative_chained_subslice_oob_and_empty_index_fail_closed() {
-    let chained_oob = r#"
+    let chained_out_of_bounds = r#"
 public machine main() {
     let arr: [u64; 6] = [1, 2, 3, 4, 5, 6];
     let s: @[u64] = @arr[..];
@@ -680,7 +680,7 @@ public machine main() {
     _ = bad.length;
 }
 "#;
-    assert_negative_fails_closed_no_ice("slice-neg-chained-oob", chained_oob);
+    assert_negative_fails_closed_no_ice("slice-neg-chained-oob", chained_out_of_bounds);
 
     let empty_index = r#"
 public machine main() {

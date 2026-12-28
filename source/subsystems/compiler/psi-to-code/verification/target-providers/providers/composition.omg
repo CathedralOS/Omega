@@ -2,8 +2,8 @@
 // and canonical selected service schema verification.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/target-providers/composition.rs` 1:1.
 
-use providers/synchronous_invocations.omg as si;
-use providers/selections.omg as sel;
+use providers/synchronous_invocations.omg;
+use providers/selections.omg;
 
 public const COMP_OK: u8 = 0u8;
 public const COMP_ERR_UNKNOWN_BOUNDARY: u8 = 1u8;
@@ -36,8 +36,8 @@ public data ServiceSchemaEntry [copy] {
     application_id: u64;
     trait_name_id: u64;
     has_trait_package: bool8;
-    trait_package_key: |si|::Digest32;
-    surface_digest: |si|::Digest32;
+    trait_package_key: |synchronous_invocations|::Digest32;
+    surface_digest: |synchronous_invocations|::Digest32;
     receivers_start: u64;
     receivers_len: u64;
 }
@@ -67,7 +67,7 @@ public data IndependentCandidatePair [copy] {
 }
 
 public data IndependentProviderModuleSpec [copy] {
-    plan_digest: |si|::Digest32;
+    plan_digest: |synchronous_invocations|::Digest32;
     machines_start: u64;
     machines_len: u64;
     boundaries_start: u64;
@@ -85,7 +85,7 @@ public data IndependentProviderModuleSpec [copy] {
 public data FoldedConstantDependencySpec [copy] {
     target_id: u64;
     requirement_id: u64;
-    plan_digest: |si|::Digest32;
+    plan_digest: |synchronous_invocations|::Digest32;
     has_candidate: bool8;
     boundary_id: u64;
     machine_id: u64;
@@ -95,7 +95,7 @@ public data FoldedConstantDependencySpec [copy] {
 public data ModuleProviderSelectionSpec [copy] {
     target_id: u64;
     has_provider_package: bool8;
-    provider_package_key: |si|::Digest32;
+    provider_package_key: |synchronous_invocations|::Digest32;
     provider_declaration_id: u64;
     provider_identity: u64;
     has_provider_application: bool8;
@@ -113,7 +113,11 @@ public data CompositionResult [copy] {
 
 public machine comp_ok(
 ) -> CompositionResult {
-    CompositionResult { status: COMP_OK, sync_status: |si|::SYNC_OK, detail_id: 0u64 }
+    CompositionResult {
+        status: COMP_OK,
+        sync_status: |synchronous_invocations|::SYNC_OK,
+        detail_id: 0u64
+    }
 }
 
 public machine comp_err(
@@ -168,7 +172,7 @@ machine find_service_decl_loop(
 }
 
 machine find_schema_receiver_loop(
-    receivers: @[|si|::ReceiverApplicationSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     start: u64,
     byte_length: u64,
     application_id: u64,
@@ -193,17 +197,17 @@ machine find_schema_receiver_loop(
 
 public data ServiceEntryResult [copy] {
     status: u8;
-    entry: |si|::SynchronousEntryIdentity;
+    entry: |synchronous_invocations|::SynchronousEntryIdentity;
 }
 
 machine empty_service_entry(
-) -> |si|::SynchronousEntryIdentity {
-    |si|::SynchronousEntryIdentity {
+) -> |synchronous_invocations|::SynchronousEntryIdentity {
+    |synchronous_invocations|::SynchronousEntryIdentity {
         application_id: 0u64,
         has_declaration: false,
         declaration_id: 0u64,
         has_package: false,
-        package_key: |si|::digest_zero()
+        package_key: |synchronous_invocations|::digest_zero()
     }
 }
 
@@ -211,7 +215,7 @@ machine match_service_schema_loop(
     schemas: @[ServiceSchemaEntry],
     start: u64,
     byte_length: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     application_id: u64,
     index: u64
 ) -> ServiceEntryResult
@@ -222,22 +226,22 @@ machine match_service_schema_loop(
         true -> {
             let sc: ServiceSchemaEntry = schemas[start + index];
             let rec_start: u64 = sc.receivers_start;
-            let rec_len: u64 = sc.receivers_len;
-            match rec_start > receivers.length || rec_len > receivers.length - rec_start {
+            let rec_length: u64 = sc.receivers_len;
+            match rec_start > receivers.length || rec_length > receivers.length - rec_start {
                 true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_service_entry() },
                 false -> {
-                    let rec_idx: u64 = find_schema_receiver_loop(receivers, rec_start, rec_len, application_id, 0u64);
-                    match rec_idx < receivers.length {
+                    let rec_index: u64 = find_schema_receiver_loop(receivers, rec_start, rec_length, application_id, 0u64);
+                    match rec_index < receivers.length {
                         true -> {
-                            let record: |si|::ReceiverApplicationSpec = receivers[rec_idx];
-                            let has_decl: bool8 = record.arg_count == 0u64 && record.lifetime_arg_count == 0u64 && record.trait_name_id != 0u64
+                            let record: |synchronous_invocations|::ReceiverApplicationSpec = receivers[rec_index];
+                            let has_declaration: bool8 = record.arg_count == 0u64 && record.lifetime_arg_count == 0u64 && record.trait_name_id != 0u64
                                 && record.trait_name_id != application_id;
                             ServiceEntryResult {
                                 status: COMP_OK,
-                                entry: |si|::SynchronousEntryIdentity {
+                                entry: |synchronous_invocations|::SynchronousEntryIdentity {
                                     application_id: application_id,
-                                    has_declaration: has_decl,
-                                    declaration_id: match has_decl {
+                                    has_declaration: has_declaration,
+                                    declaration_id: match has_declaration {
                                         true -> record.trait_name_id,
                                         false -> 0u64
                                     },
@@ -249,20 +253,20 @@ machine match_service_schema_loop(
                         false -> {
                             match sc.application_id == application_id {
                                 true -> {
-                                    let unparam: bool8 = match rec_len != 0u64 && rec_start < receivers.length {
+                                    let unparam: bool8 = match rec_length != 0u64 && rec_start < receivers.length {
                                         true -> {
-                                            let first_rec: |si|::ReceiverApplicationSpec = receivers[rec_start];
+                                            let first_rec: |synchronous_invocations|::ReceiverApplicationSpec = receivers[rec_start];
                                             first_rec.arg_count == 0u64 && first_rec.lifetime_arg_count == 0u64
                                         },
                                         false -> true
                                     };
-                                    let has_decl: bool8 = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
+                                    let has_declaration: bool8 = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
                                     ServiceEntryResult {
                                         status: COMP_OK,
-                                        entry: |si|::SynchronousEntryIdentity {
+                                        entry: |synchronous_invocations|::SynchronousEntryIdentity {
                                             application_id: application_id,
-                                            has_declaration: has_decl,
-                                            declaration_id: match has_decl {
+                                            has_declaration: has_declaration,
+                                            declaration_id: match has_declaration {
                                                 true -> sc.trait_name_id,
                                                 false -> 0u64
                                             },
@@ -281,12 +285,12 @@ machine match_service_schema_loop(
         false ->
             ServiceEntryResult {
                 status: COMP_OK,
-                entry: |si|::SynchronousEntryIdentity {
+                entry: |synchronous_invocations|::SynchronousEntryIdentity {
                     application_id: application_id,
                     has_declaration: false,
                     declaration_id: 0u64,
                     has_package: false,
-                    package_key: |si|::digest_zero()
+                    package_key: |synchronous_invocations|::digest_zero()
                 }
             }
     };
@@ -300,10 +304,10 @@ public machine resolve_service_entry_identity(
     schemas: @[ServiceSchemaEntry],
     sch_start: u64,
     sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     service_id: u64
 ) -> ServiceEntryResult {
-    let empty_entry: |si|::SynchronousEntryIdentity = empty_service_entry();
+    let empty_entry: |synchronous_invocations|::SynchronousEntryIdentity = empty_service_entry();
     let outcome: ServiceEntryResult = match svc_start > services.length || svc_len > services.length - svc_start {
         true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
         false -> {
@@ -595,7 +599,7 @@ machine append_unique_u64_buffered(
 }
 
 machine entries_nondecreasing_loop(
-    array: @[|si|::SynchronousEntryIdentity],
+    array: @[|synchronous_invocations|::SynchronousEntryIdentity],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -604,7 +608,7 @@ machine entries_nondecreasing_loop(
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match |si|::entry_lt(array[index], array[index - 1u64]) {
+            match |synchronous_invocations|::entry_lt(array[index], array[index - 1u64]) {
                 true -> false,
                 false -> entries_nondecreasing_loop(array, byte_length, index + 1u64)
             }
@@ -615,7 +619,7 @@ machine entries_nondecreasing_loop(
 }
 
 machine entries_strictly_sorted_loop(
-    array: @[|si|::SynchronousEntryIdentity],
+    array: @[|synchronous_invocations|::SynchronousEntryIdentity],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -624,7 +628,7 @@ machine entries_strictly_sorted_loop(
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match !|si|::entry_lt(array[index - 1u64], array[index]) {
+            match !|synchronous_invocations|::entry_lt(array[index - 1u64], array[index]) {
                 true -> false,
                 false -> entries_strictly_sorted_loop(array, byte_length, index + 1u64)
             }
@@ -635,7 +639,7 @@ machine entries_strictly_sorted_loop(
 }
 
 machine sift_down_entries(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     root_index: u64,
     heap_size: u64
 )
@@ -650,16 +654,16 @@ machine sift_down_entries(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match |si|::entry_lt(array[left_child], array[right_child]) {
+                    match |synchronous_invocations|::entry_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match heap_size - largest_child < heap_size - root_index && |si|::entry_lt(array[root_index], array[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && |synchronous_invocations|::entry_lt(array[root_index], array[largest_child]) {
                 true -> {
-                    let saved_root: |si|::SynchronousEntryIdentity = array[root_index];
+                    let saved_root: |synchronous_invocations|::SynchronousEntryIdentity = array[root_index];
                     array[root_index] = array[largest_child];
                     array[largest_child] = saved_root;
                     sift_down_entries(array, largest_child, heap_size)
@@ -672,7 +676,7 @@ machine sift_down_entries(
 }
 
 machine build_heap_entries(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     heap_size: u64,
     remaining_roots: u64
 )
@@ -690,7 +694,7 @@ machine build_heap_entries(
 }
 
 machine drain_heap_entries(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     heap_size: u64
 )
     requires heap_size <= array.length
@@ -699,7 +703,7 @@ machine drain_heap_entries(
     match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: |si|::SynchronousEntryIdentity = array[0u64];
+            let saved_root: |synchronous_invocations|::SynchronousEntryIdentity = array[0u64];
             array[0u64] = array[last_index];
             array[last_index] = saved_root;
             sift_down_entries(array, 0u64, last_index);
@@ -710,7 +714,7 @@ machine drain_heap_entries(
 }
 
 machine heapsort_entries(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     byte_length: u64
 )
     requires byte_length <= array.length
@@ -730,7 +734,7 @@ machine heapsort_entries(
 }
 
 machine dedup_sorted_entries_loop(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     byte_length: u64,
     read: u64,
     write: u64
@@ -740,8 +744,8 @@ machine dedup_sorted_entries_loop(
 {
     let outcome: u64 = match read < byte_length {
         true -> {
-            let current: |si|::SynchronousEntryIdentity = array[read];
-            match |si|::entry_eq(current, array[write - 1u64]) {
+            let current: |synchronous_invocations|::SynchronousEntryIdentity = array[read];
+            match |synchronous_invocations|::entry_eq(current, array[write - 1u64]) {
                 true -> dedup_sorted_entries_loop(array, byte_length, read + 1u64, write),
                 false -> {
                     array[write] = current;
@@ -755,7 +759,7 @@ machine dedup_sorted_entries_loop(
 }
 
 machine sort_and_dedup_entries(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     count: @mutable u64
 ) {
     let total_count: u64 = $count;
@@ -774,10 +778,10 @@ machine sort_and_dedup_entries(
 }
 
 machine binary_search_entry_loop(
-    array: @[|si|::SynchronousEntryIdentity],
+    array: @[|synchronous_invocations|::SynchronousEntryIdentity],
     low_index: u64,
     high_index: u64,
-    target: |si|::SynchronousEntryIdentity
+    target: |synchronous_invocations|::SynchronousEntryIdentity
 ) -> bool8
     requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index
@@ -787,11 +791,11 @@ machine binary_search_entry_loop(
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             match mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let current_entry: |si|::SynchronousEntryIdentity = array[mid_index];
-                    match |si|::entry_eq(current_entry, target) {
+                    let current_entry: |synchronous_invocations|::SynchronousEntryIdentity = array[mid_index];
+                    match |synchronous_invocations|::entry_eq(current_entry, target) {
                         true -> true,
                         false -> {
-                            match |si|::entry_lt(target, current_entry) {
+                            match |synchronous_invocations|::entry_lt(target, current_entry) {
                                 true -> binary_search_entry_loop(array, low_index, mid_index, target),
                                 false -> {
                                     let next_low: u64 = mid_index + 1u64;
@@ -813,9 +817,9 @@ machine binary_search_entry_loop(
 }
 
 machine append_unique_entry_buffered(
-    array: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     count: @mutable u64,
-    item: |si|::SynchronousEntryIdentity
+    item: |synchronous_invocations|::SynchronousEntryIdentity
 ) -> u8 {
     let total_count: u64 = $count;
     let outcome: u8 = match total_count > array.length {
@@ -823,7 +827,7 @@ machine append_unique_entry_buffered(
         false -> {
             match total_count < array.length {
                 true -> {
-                    match total_count > 0u64 && |si|::entry_eq(array[total_count - 1u64], item) {
+                    match total_count > 0u64 && |synchronous_invocations|::entry_eq(array[total_count - 1u64], item) {
                         true -> COMP_OK,
                         false -> {
                             array[total_count] = item;
@@ -928,13 +932,13 @@ machine collect_service_entries_loop(
     index: u64,
     services: @[ServiceDeclSpec],
     svc_start: u64,
-    svc_len: u64,
+    svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     sch_start: u64,
-    sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> u8
     requires start <= svc_ids.length && byte_length <= svc_ids.length - start && index <= byte_length
     terminates by byte_length - index
@@ -942,13 +946,13 @@ machine collect_service_entries_loop(
     let selected_outcome: u8 = match index < byte_length {
         true -> {
             let sid: u64 = svc_ids[start + index];
-            let outcome: ServiceEntryResult = resolve_service_entry_identity(services, svc_start, svc_len, schemas, sch_start, sch_len, receivers, sid);
+            let outcome: ServiceEntryResult = resolve_service_entry_identity(services, svc_start, svc_length, schemas, sch_start, sch_length, receivers, sid);
             match outcome.status != COMP_OK {
                 true -> outcome.status,
                 false -> {
-                    let st: u8 = append_unique_entry_buffered(out_entries, out_entry_count, outcome.entry);
-                    match st != COMP_OK {
-                        true -> st,
+                    let status: u8 = append_unique_entry_buffered(output_entries, output_entry_count, outcome.entry);
+                    match status != COMP_OK {
+                        true -> status,
                         false ->
                             collect_service_entries_loop(
                                 svc_ids,
@@ -957,13 +961,13 @@ machine collect_service_entries_loop(
                                 index + 1u64,
                                 services,
                                 svc_start,
-                                svc_len,
+                                svc_length,
                                 schemas,
                                 sch_start,
-                                sch_len,
+                                sch_length,
                                 receivers,
-                                out_entries,
-                                out_entry_count
+                                output_entries,
+                                output_entry_count
                             )
                     }
                 }
@@ -981,28 +985,28 @@ machine collect_machine_boundaries_loop(
     bi: u64,
     boundaries: @[BoundaryDeclSpec],
     bdecl_start: u64,
-    bdecl_len: u64,
+    bdecl_length: u64,
     sync_service_ids: @[u64],
     services: @[ServiceDeclSpec],
     svc_start: u64,
-    svc_len: u64,
+    svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     sch_start: u64,
-    sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
-    out_slots: @mutable [u64],
-    out_slot_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
+    output_slots: @mutable [u64],
+    output_slot_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> u8
     requires b_start <= boundary_ids.length && b_len <= boundary_ids.length - b_start && bi <= b_len
-    requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
+    requires bdecl_start <= boundaries.length && bdecl_length <= boundaries.length - bdecl_start
     terminates by b_len - bi
 {
     let outcome: u8 = match bi < b_len {
         true -> {
             let bid: u64 = boundary_ids[b_start + bi];
-            let index: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_len, bid, 0u64, 0u64, 0u64);
+            let index: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_length, bid, 0u64, 0u64, 0u64);
             match index >= boundaries.length {
                 true -> COMP_ERR_UNKNOWN_BOUNDARY,
                 false -> {
@@ -1010,32 +1014,32 @@ machine collect_machine_boundaries_loop(
                     match decl.identity_id == 0u64 {
                         true -> COMP_ERR_EMPTY_BOUNDARY_IDENTITY,
                         false -> {
-                            let s_st: u8 = append_unique_u64_buffered(out_slots, out_slot_count, decl.identity_id);
+                            let s_st: u8 = append_unique_u64_buffered(output_slots, output_slot_count, decl.identity_id);
                             match s_st != COMP_OK {
                                 true -> s_st,
                                 false -> {
                                     let se_start: u64 = decl.sync_entries_start;
-                                    let se_len: u64 = decl.sync_entries_len;
+                                    let se_length: u64 = decl.sync_entries_len;
                                     match se_start > sync_service_ids.length {
                                         true -> COMP_ERR_CAPACITY,
                                         false -> {
-                                            match se_len > sync_service_ids.length - se_start {
+                                            match se_length > sync_service_ids.length - se_start {
                                                 true -> COMP_ERR_CAPACITY,
                                                 false -> {
                                                     let e_st: u8 = collect_service_entries_loop(
                                                         sync_service_ids,
                                                         se_start,
-                                                        se_len,
+                                                        se_length,
                                                         0u64,
                                                         services,
                                                         svc_start,
-                                                        svc_len,
+                                                        svc_length,
                                                         schemas,
                                                         sch_start,
-                                                        sch_len,
+                                                        sch_length,
                                                         receivers,
-                                                        out_entries,
-                                                        out_entry_count
+                                                        output_entries,
+                                                        output_entry_count
                                                     );
                                                     match e_st != COMP_OK {
                                                         true -> e_st,
@@ -1047,19 +1051,19 @@ machine collect_machine_boundaries_loop(
                                                                 bi + 1u64,
                                                                 boundaries,
                                                                 bdecl_start,
-                                                                bdecl_len,
+                                                                bdecl_length,
                                                                 sync_service_ids,
                                                                 services,
                                                                 svc_start,
-                                                                svc_len,
+                                                                svc_length,
                                                                 schemas,
                                                                 sch_start,
-                                                                sch_len,
+                                                                sch_length,
                                                                 receivers,
-                                                                out_slots,
-                                                                out_slot_count,
-                                                                out_entries,
-                                                                out_entry_count
+                                                                output_slots,
+                                                                output_slot_count,
+                                                                output_entries,
+                                                                output_entry_count
                                                             )
                                                     }
                                                 }
@@ -1096,13 +1100,13 @@ machine push_callees_loop(
     let outcome: bool8 = match ci < c_len {
         true -> {
             let cid: u64 = callee_ids[c_start + ci];
-            let local_idx: u64 = find_machine_node_loop(machines, m_start, m_len, cid, 0u64);
-            match local_idx < m_len {
+            let local_index: u64 = find_machine_node_loop(machines, m_start, m_len, cid, 0u64);
+            match local_index < m_len {
                 true -> {
                     let top: u64 = $stack_top;
                     match top < stack.length {
                         true -> {
-                            stack[top] = local_idx;
+                            stack[top] = local_index;
                             $stack_top = top + 1u64;
                             push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
                         },
@@ -1143,41 +1147,41 @@ machine derive_inventory_dfs_loop(
     sync_service_ids: @[u64],
     boundaries: @[BoundaryDeclSpec],
     bdecl_start: u64,
-    bdecl_len: u64,
+    bdecl_length: u64,
     services: @[ServiceDeclSpec],
     svc_start: u64,
-    svc_len: u64,
+    svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     sch_start: u64,
-    sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     visited: @mutable [u8],
     stack: @mutable [u64],
     stack_stride: u64,
     stack_top: @mutable u64,
-    out_slots: @mutable [u64],
-    out_slot_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64,
+    output_slots: @mutable [u64],
+    output_slot_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64,
     rem_unvisited: u64,
-    cur_top: u64
+    current_top: u64
 ) -> u8
     requires m_start <= machines.length && m_len <= machines.length - m_start
-    requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
+    requires bdecl_start <= boundaries.length && bdecl_length <= boundaries.length - bdecl_start
     requires stack.length <= INVENTORY_DFS_MAX_STACK && stack_stride == stack.length + 1u64
-    requires rem_unvisited <= INVENTORY_DFS_MAX_NODES && cur_top <= stack.length
-    terminates by stack_stride * rem_unvisited + cur_top
+    requires rem_unvisited <= INVENTORY_DFS_MAX_NODES && current_top <= stack.length
+    terminates by stack_stride * rem_unvisited + current_top
 {
-    let outcome: u8 = match cur_top == 0u64 {
+    let outcome: u8 = match current_top == 0u64 {
         true -> COMP_OK,
         false -> {
-            let next_top: u64 = cur_top - 1u64;
-            let local_idx: u64 = stack[next_top];
+            let next_top: u64 = current_top - 1u64;
+            let local_index: u64 = stack[next_top];
             $stack_top = next_top;
-            match local_idx >= m_len || local_idx >= visited.length {
+            match local_index >= m_len || local_index >= visited.length {
                 true -> COMP_ERR_CAPACITY,
                 false -> {
-                    match visited[local_idx] != 0u8 {
+                    match visited[local_index] != 0u8 {
                         true ->
                             derive_inventory_dfs_loop(
                                 machines,
@@ -1188,28 +1192,28 @@ machine derive_inventory_dfs_loop(
                                 sync_service_ids,
                                 boundaries,
                                 bdecl_start,
-                                bdecl_len,
+                                bdecl_length,
                                 services,
                                 svc_start,
-                                svc_len,
+                                svc_length,
                                 schemas,
                                 sch_start,
-                                sch_len,
+                                sch_length,
                                 receivers,
                                 visited,
                                 stack,
                                 stack_stride,
                                 stack_top,
-                                out_slots,
-                                out_slot_count,
-                                out_entries,
-                                out_entry_count,
+                                output_slots,
+                                output_slot_count,
+                                output_entries,
+                                output_entry_count,
                                 rem_unvisited,
                                 next_top
                             ),
                         false -> {
-                            visited[local_idx] = 1u8;
-                            let machine_entry: MachineCallNode = machines[m_start + local_idx];
+                            visited[local_index] = 1u8;
+                            let machine_entry: MachineCallNode = machines[m_start + local_index];
                             let m_se_s: u64 = machine_entry.sync_entries_start;
                             let m_se_l: u64 = machine_entry.sync_entries_len;
                             let m_cb_s: u64 = machine_entry.callback_entries_start;
@@ -1232,13 +1236,13 @@ machine derive_inventory_dfs_loop(
                                                 0u64,
                                                 services,
                                                 svc_start,
-                                                svc_len,
+                                                svc_length,
                                                 schemas,
                                                 sch_start,
-                                                sch_len,
+                                                sch_length,
                                                 receivers,
-                                                out_entries,
-                                                out_entry_count
+                                                output_entries,
+                                                output_entry_count
                                             );
                                             match st1 != COMP_OK {
                                                 true -> st1,
@@ -1250,13 +1254,13 @@ machine derive_inventory_dfs_loop(
                                                         0u64,
                                                         services,
                                                         svc_start,
-                                                        svc_len,
+                                                        svc_length,
                                                         schemas,
                                                         sch_start,
-                                                        sch_len,
+                                                        sch_length,
                                                         receivers,
-                                                        out_entries,
-                                                        out_entry_count
+                                                        output_entries,
+                                                        output_entry_count
                                                     );
                                                     match st2 != COMP_OK {
                                                         true -> st2,
@@ -1268,19 +1272,19 @@ machine derive_inventory_dfs_loop(
                                                                 0u64,
                                                                 boundaries,
                                                                 bdecl_start,
-                                                                bdecl_len,
+                                                                bdecl_length,
                                                                 sync_service_ids,
                                                                 services,
                                                                 svc_start,
-                                                                svc_len,
+                                                                svc_length,
                                                                 schemas,
                                                                 sch_start,
-                                                                sch_len,
+                                                                sch_length,
                                                                 receivers,
-                                                                out_slots,
-                                                                out_slot_count,
-                                                                out_entries,
-                                                                out_entry_count
+                                                                output_slots,
+                                                                output_slot_count,
+                                                                output_entries,
+                                                                output_entry_count
                                                             );
                                                             match st3 != COMP_OK {
                                                                 true -> st3,
@@ -1300,7 +1304,7 @@ machine derive_inventory_dfs_loop(
                                                                     match !push_ok {
                                                                         true -> COMP_ERR_CAPACITY,
                                                                         false -> {
-                                                                            match rem_unvisited > 0u64 && pushed_top <= stack.length && (stack_stride * (rem_unvisited - 1u64) + pushed_top) < (stack_stride * rem_unvisited + cur_top) {
+                                                                            match rem_unvisited > 0u64 && pushed_top <= stack.length && (stack_stride * (rem_unvisited - 1u64) + pushed_top) < (stack_stride * rem_unvisited + current_top) {
                                                                                 true ->
                                                                                     derive_inventory_dfs_loop(
                                                                                         machines,
@@ -1311,22 +1315,22 @@ machine derive_inventory_dfs_loop(
                                                                                         sync_service_ids,
                                                                                         boundaries,
                                                                                         bdecl_start,
-                                                                                        bdecl_len,
+                                                                                        bdecl_length,
                                                                                         services,
                                                                                         svc_start,
-                                                                                        svc_len,
+                                                                                        svc_length,
                                                                                         schemas,
                                                                                         sch_start,
-                                                                                        sch_len,
+                                                                                        sch_length,
                                                                                         receivers,
                                                                                         visited,
                                                                                         stack,
                                                                                         stack_stride,
                                                                                         stack_top,
-                                                                                        out_slots,
-                                                                                        out_slot_count,
-                                                                                        out_entries,
-                                                                                        out_entry_count,
+                                                                                        output_slots,
+                                                                                        output_slot_count,
+                                                                                        output_entries,
+                                                                                        output_entry_count,
                                                                                         rem_unvisited - 1u64,
                                                                                         pushed_top
                                                                                     ),
@@ -1374,12 +1378,12 @@ public machine derive_provider_realization_inventory_slices(
     schemas: @[ServiceSchemaEntry],
     sch_start: u64,
     sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     visited_scratch: @mutable [u8],
     stack_scratch: @mutable [u64],
     out_slots: @mutable [u64],
     out_slot_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
+    out_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     out_entry_count: @mutable u64
 ) -> u8 {
     $out_slot_count = 0u64;
@@ -1454,7 +1458,7 @@ public data RequirementSlot [copy] {
 
 machine find_independent_by_digest_loop(
     independent: @[IndependentProviderModuleSpec],
-    digest: |si|::Digest32,
+    digest: |synchronous_invocations|::Digest32,
     index: u64
 ) -> u64
     requires index <= independent.length
@@ -1462,7 +1466,7 @@ machine find_independent_by_digest_loop(
 {
     let outcome: u64 = match index < independent.length {
         true -> {
-            match |si|::digest_eq(independent[index].plan_digest, digest) {
+            match |synchronous_invocations|::digest_eq(independent[index].plan_digest, digest) {
                 true -> index,
                 false -> find_independent_by_digest_loop(independent, digest, index + 1u64)
             }
@@ -1567,7 +1571,7 @@ machine resolve_slot_index_loop(
 }
 
 machine plan_rows_match_req_loop(
-    rows: @[|si|::PlanRowSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     start: u64,
     byte_length: u64,
     req_id: u64,
@@ -1578,7 +1582,7 @@ machine plan_rows_match_req_loop(
 {
     let outcome: bool8 = match ri < byte_length {
         true -> {
-            let row: |si|::PlanRowSpec = rows[start + ri];
+            let row: |synchronous_invocations|::PlanRowSpec = rows[start + ri];
             match row.requirement_identity == req_id || row.declared_requirement_identity == req_id {
                 true -> true,
                 false -> plan_rows_match_req_loop(rows, start, byte_length, req_id, ri + 1u64)
@@ -1590,8 +1594,8 @@ machine plan_rows_match_req_loop(
 }
 
 machine resolve_selected_row_plan_loop(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     req_id: u64,
     pi: u64,
     has_match: bool8,
@@ -1602,7 +1606,7 @@ machine resolve_selected_row_plan_loop(
 {
     let outcome: SlotResolution = match pi < plans.length {
         true -> {
-            let position: |si|::ProviderPlanSpec = plans[pi];
+            let position: |synchronous_invocations|::ProviderPlanSpec = plans[pi];
             match position.rows_start > rows.length || position.rows_len > rows.length - position.rows_start {
                 true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
                 false -> {
@@ -1629,26 +1633,26 @@ machine resolve_selected_row_plan_loop(
 machine resolve_requirement_slot(
     req_slots: @[RequirementSlot],
     slot_count: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     req_id: u64
 ) -> SlotResolution
     requires slot_count <= req_slots.length
 {
-    let from_idx: SlotResolution = resolve_slot_index_loop(req_slots, slot_count, plans.length, req_id, 0u64, false, 0u64);
-    let outcome: SlotResolution = match from_idx.status == SLOT_RES_INVALID || from_idx.status == SLOT_RES_CONFLICT {
-        true -> from_idx,
+    let from_index: SlotResolution = resolve_slot_index_loop(req_slots, slot_count, plans.length, req_id, 0u64, false, 0u64);
+    let outcome: SlotResolution = match from_index.status == SLOT_RES_INVALID || from_index.status == SLOT_RES_CONFLICT {
+        true -> from_index,
         false -> {
             let from_row: SlotResolution = resolve_selected_row_plan_loop(plans, rows, req_id, 0u64, false, 0u64);
             match from_row.status == SLOT_RES_INVALID || from_row.status == SLOT_RES_CONFLICT {
                 true -> from_row,
                 false -> {
-                    match from_idx.status == SLOT_RES_NONE {
+                    match from_index.status == SLOT_RES_NONE {
                         true -> from_row,
                         false -> {
-                            match from_row.status == SLOT_RES_UNIQUE && from_row.plan_index != from_idx.plan_index {
+                            match from_row.status == SLOT_RES_UNIQUE && from_row.plan_index != from_index.plan_index {
                                 true -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 },
-                                false -> from_idx
+                                false -> from_index
                             }
                         }
                     }
@@ -1662,16 +1666,16 @@ machine resolve_requirement_slot(
 machine check_slot_in_outgoing(
     check_outgoing: bool8,
     outgoing: @[u64],
-    out_start: u64,
-    out_len: u64,
+    output_start: u64,
+    output_length: u64,
     slot_req: u64
 ) -> bool8 {
     let outcome: bool8 = match !check_outgoing {
         true -> true,
         false -> {
-            match out_start > outgoing.length || out_len > outgoing.length - out_start {
+            match output_start > outgoing.length || output_length > outgoing.length - output_start {
                 true -> false,
-                false -> u64_in_slice_loop(outgoing, out_start, out_len, slot_req, 0u64)
+                false -> u64_in_slice_loop(outgoing, output_start, output_length, slot_req, 0u64)
             }
         }
     };
@@ -1684,14 +1688,14 @@ machine append_inventory_slots_as_targets_loop(
     index: u64,
     check_outgoing: bool8,
     outgoing: @[u64],
-    out_start: u64,
-    out_len: u64,
+    output_start: u64,
+    output_length: u64,
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64
 ) -> CompositionResult
     requires inv_slot_count <= inv_slots.length && index <= inv_slot_count
     requires req_slot_count <= req_slots.length
@@ -1700,29 +1704,29 @@ machine append_inventory_slots_as_targets_loop(
     let outcome: CompositionResult = match index < inv_slot_count {
         true -> {
             let slot_req: u64 = inv_slots[index];
-            let outgoing_ok: bool8 = check_slot_in_outgoing(check_outgoing, outgoing, out_start, out_len, slot_req);
+            let outgoing_ok: bool8 = check_slot_in_outgoing(check_outgoing, outgoing, output_start, output_length, slot_req);
             match !outgoing_ok {
-                true -> comp_err(COMP_ERR_ABSENT_OUTGOING_REQ, |si|::SYNC_OK, slot_req),
+                true -> comp_err(COMP_ERR_ABSENT_OUTGOING_REQ, |synchronous_invocations|::SYNC_OK, slot_req),
                 false -> {
                     let resolved: SlotResolution = resolve_requirement_slot(req_slots, req_slot_count, plans, rows, slot_req);
                     match resolved.status == SLOT_RES_CONFLICT {
-                        true -> comp_err(COMP_ERR_COMPETING_SELECTED_SLOTS, |si|::SYNC_OK, slot_req),
+                        true -> comp_err(COMP_ERR_COMPETING_SELECTED_SLOTS, |synchronous_invocations|::SYNC_OK, slot_req),
                         false -> {
                             match resolved.status == SLOT_RES_INVALID {
-                                true -> comp_err(COMP_ERR_INVALID_SPAN, |si|::SYNC_OK, slot_req),
+                                true -> comp_err(COMP_ERR_INVALID_SPAN, |synchronous_invocations|::SYNC_OK, slot_req),
                                 false -> {
                                     match resolved.status == SLOT_RES_UNIQUE && resolved.plan_index < plans.length {
                                         true -> {
-                                            let tc: u64 = $out_target_count;
-                                            match tc >= out_targets.length {
-                                                true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, slot_req),
+                                            let tc: u64 = $output_target_count;
+                                            match tc >= output_targets.length {
+                                                true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, slot_req),
                                                 false -> {
-                                                    let target_plan: |si|::ProviderPlanSpec = plans[resolved.plan_index];
-                                                    out_targets[tc] = |si|::SynchronousBoundaryTarget {
-                                                        kind: |si|::TARGET_SELECTED,
+                                                    let target_plan: |synchronous_invocations|::ProviderPlanSpec = plans[resolved.plan_index];
+                                                    output_targets[tc] = |synchronous_invocations|::SynchronousBoundaryTarget {
+                                                        kind: |synchronous_invocations|::TARGET_SELECTED,
                                                         declaration_id: 0u64,
                                                         has_package: false,
-                                                        package_key: |si|::digest_zero(),
+                                                        package_key: |synchronous_invocations|::digest_zero(),
                                                         has_application: false,
                                                         application_id: 0u64,
                                                         plan_digest: target_plan.plan_digest,
@@ -1730,21 +1734,21 @@ machine append_inventory_slots_as_targets_loop(
                                                         requirement_id: slot_req,
                                                         label_id: target_plan.name_id
                                                     };
-                                                    $out_target_count = tc + 1u64;
+                                                    $output_target_count = tc + 1u64;
                                                     append_inventory_slots_as_targets_loop(
                                                         inv_slots,
                                                         inv_slot_count,
                                                         index + 1u64,
                                                         check_outgoing,
                                                         outgoing,
-                                                        out_start,
-                                                        out_len,
+                                                        output_start,
+                                                        output_length,
                                                         req_slots,
                                                         req_slot_count,
                                                         plans,
                                                         rows,
-                                                        out_targets,
-                                                        out_target_count
+                                                        output_targets,
+                                                        output_target_count
                                                     )
                                                 }
                                             }
@@ -1756,14 +1760,14 @@ machine append_inventory_slots_as_targets_loop(
                                                 index + 1u64,
                                                 check_outgoing,
                                                 outgoing,
-                                                out_start,
-                                                out_len,
+                                                output_start,
+                                                output_length,
                                                 req_slots,
                                                 req_slot_count,
                                                 plans,
                                                 rows,
-                                                out_targets,
-                                                out_target_count
+                                                output_targets,
+                                                output_target_count
                                             )
                                     }
                                 }
@@ -1779,30 +1783,38 @@ machine append_inventory_slots_as_targets_loop(
 }
 
 machine append_inventory_entries_loop(
-    inv_entries: @[|si|::SynchronousEntryIdentity],
+    inv_entries: @[|synchronous_invocations|::SynchronousEntryIdentity],
     inv_entry_count: u64,
     index: u64,
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> u8
     requires inv_entry_count <= inv_entries.length && index <= inv_entry_count
     terminates by inv_entry_count - index
 {
     let outcome: u8 = match index < inv_entry_count {
         true -> {
-            let entry: |si|::SynchronousEntryIdentity = inv_entries[index];
-            let tc: u64 = $out_target_count;
-            let ec: u64 = $out_entry_count;
-            match tc >= out_targets.length || ec >= out_entries.length {
+            let entry: |synchronous_invocations|::SynchronousEntryIdentity = inv_entries[index];
+            let tc: u64 = $output_target_count;
+            let ec: u64 = $output_entry_count;
+            match tc >= output_targets.length || ec >= output_entries.length {
                 true -> COMP_ERR_CAPACITY,
                 false -> {
-                    out_targets[tc] = |si|::entry_as_boundary_target(entry);
-                    $out_target_count = tc + 1u64;
-                    out_entries[ec] = entry;
-                    $out_entry_count = ec + 1u64;
-                    append_inventory_entries_loop(inv_entries, inv_entry_count, index + 1u64, out_targets, out_target_count, out_entries, out_entry_count)
+                    output_targets[tc] = |synchronous_invocations|::entry_as_boundary_target(entry);
+                    $output_target_count = tc + 1u64;
+                    output_entries[ec] = entry;
+                    $output_entry_count = ec + 1u64;
+                    append_inventory_entries_loop(
+                        inv_entries,
+                        inv_entry_count,
+                        index + 1u64,
+                        output_targets,
+                        output_target_count,
+                        output_entries,
+                        output_entry_count
+                    )
                 }
             }
         },
@@ -1813,28 +1825,28 @@ machine append_inventory_entries_loop(
 
 machine index_fused_positions_loop(
     plan_index: u64,
-    candidates: @[|sel|::ProviderCandidateConformance],
+    candidates: @[|selections|::ProviderCandidateConformance],
     proj_positions: @[u64],
-    pos_start: u64,
-    pos_len: u64,
+    position_start: u64,
+    position_length: u64,
     index: u64,
     fused_positions: @mutable [u64],
-    fused_pos_count: @mutable u64,
+    fused_position_count: @mutable u64,
     req_slots: @mutable [RequirementSlot],
     req_slot_count: @mutable u64
 ) -> u8
-    requires pos_start <= proj_positions.length && pos_len <= proj_positions.length - pos_start && index <= pos_len
-    terminates by pos_len - index
+    requires position_start <= proj_positions.length && position_length <= proj_positions.length - position_start && index <= position_length
+    terminates by position_length - index
 {
-    let outcome: u8 = match index < pos_len {
+    let outcome: u8 = match index < position_length {
         true -> {
-            let c_idx: u64 = proj_positions[pos_start + index];
-            let fp: u64 = $fused_pos_count;
+            let c_idx: u64 = proj_positions[position_start + index];
+            let fp: u64 = $fused_position_count;
             match c_idx >= candidates.length || fp >= fused_positions.length {
                 true -> COMP_ERR_CAPACITY,
                 false -> {
                     fused_positions[fp] = c_idx;
-                    $fused_pos_count = fp + 1u64;
+                    $fused_position_count = fp + 1u64;
                     let req_id: u64 = candidates[c_idx].requirement_identity;
                     let s_st: u8 = match req_id != 0u64 {
                         true -> add_req_slot(req_slots, req_slot_count, req_id, plan_index),
@@ -1847,11 +1859,11 @@ machine index_fused_positions_loop(
                                 plan_index,
                                 candidates,
                                 proj_positions,
-                                pos_start,
-                                pos_len,
+                                position_start,
+                                position_length,
                                 index + 1u64,
                                 fused_positions,
-                                fused_pos_count,
+                                fused_position_count,
                                 req_slots,
                                 req_slot_count
                             )
@@ -1866,16 +1878,16 @@ machine index_fused_positions_loop(
 
 machine index_fused_proj_rows_loop(
     plan_index: u64,
-    candidates: @[|sel|::ProviderCandidateConformance],
-    proj_rows: @[|sel|::ProjectedRowSlice],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    proj_rows: @[|selections|::ProjectedRowSlice],
     proj_row_count: u64,
     ri: u64,
     proj_positions: @[u64],
-    fused_row_pos_starts: @mutable [u64],
-    fused_row_pos_lens: @mutable [u64],
+    fused_row_position_starts: @mutable [u64],
+    fused_row_position_lengths: @mutable [u64],
     fused_row_has_proj: @mutable [u8],
     fused_positions: @mutable [u64],
-    fused_pos_count: @mutable u64,
+    fused_position_count: @mutable u64,
     req_slots: @mutable [RequirementSlot],
     req_slot_count: @mutable u64
 ) -> u8
@@ -1884,12 +1896,12 @@ machine index_fused_proj_rows_loop(
 {
     let outcome: u8 = match ri < proj_row_count {
         true -> {
-            let pr: |sel|::ProjectedRowSlice = proj_rows[ri];
-            match pr.row_index >= fused_row_pos_starts.length || pr.row_index >= fused_row_pos_lens.length || pr.row_index >= fused_row_has_proj.length
+            let pr: |selections|::ProjectedRowSlice = proj_rows[ri];
+            match pr.row_index >= fused_row_position_starts.length || pr.row_index >= fused_row_position_lengths.length || pr.row_index >= fused_row_has_proj.length
                     || pr.positions_start > proj_positions.length || pr.positions_len > proj_positions.length - pr.positions_start {
                 true -> COMP_ERR_CAPACITY,
                 false -> {
-                    let f_start: u64 = $fused_pos_count;
+                    let f_start: u64 = $fused_position_count;
                     let st: u8 = index_fused_positions_loop(
                         plan_index,
                         candidates,
@@ -1898,19 +1910,19 @@ machine index_fused_proj_rows_loop(
                         pr.positions_len,
                         0u64,
                         fused_positions,
-                        fused_pos_count,
+                        fused_position_count,
                         req_slots,
                         req_slot_count
                     );
                     match st != COMP_OK {
                         true -> st,
                         false -> {
-                            let f_end: u64 = $fused_pos_count;
+                            let f_end: u64 = $fused_position_count;
                             match f_end < f_start {
                                 true -> COMP_ERR_CAPACITY,
                                 false -> {
-                                    fused_row_pos_starts[pr.row_index] = f_start;
-                                    fused_row_pos_lens[pr.row_index] = f_end - f_start;
+                                    fused_row_position_starts[pr.row_index] = f_start;
+                                    fused_row_position_lengths[pr.row_index] = f_end - f_start;
                                     fused_row_has_proj[pr.row_index] = 1u8;
                                     index_fused_proj_rows_loop(
                                         plan_index,
@@ -1919,11 +1931,11 @@ machine index_fused_proj_rows_loop(
                                         proj_row_count,
                                         ri + 1u64,
                                         proj_positions,
-                                        fused_row_pos_starts,
-                                        fused_row_pos_lens,
+                                        fused_row_position_starts,
+                                        fused_row_position_lengths,
                                         fused_row_has_proj,
                                         fused_positions,
-                                        fused_pos_count,
+                                        fused_position_count,
                                         req_slots,
                                         req_slot_count
                                     )
@@ -1941,22 +1953,22 @@ machine index_fused_proj_rows_loop(
 
 machine index_independent_candidates_loop(
     plan_index: u64,
-    ind_cands: @[IndependentCandidatePair],
+    ind_candidates: @[IndependentCandidatePair],
     start: u64,
     byte_length: u64,
     index: u64,
     req_slots: @mutable [RequirementSlot],
     req_slot_count: @mutable u64
 ) -> u8
-    requires start <= ind_cands.length && byte_length <= ind_cands.length - start && index <= byte_length
+    requires start <= ind_candidates.length && byte_length <= ind_candidates.length - start && index <= byte_length
     terminates by byte_length - index
 {
     let outcome: u8 = match index < byte_length {
         true -> {
-            let st: u8 = add_req_slot(req_slots, req_slot_count, ind_cands[start + index].requirement_id, plan_index);
-            match st != COMP_OK {
-                true -> st,
-                false -> index_independent_candidates_loop(plan_index, ind_cands, start, byte_length, index + 1u64, req_slots, req_slot_count)
+            let status: u8 = add_req_slot(req_slots, req_slot_count, ind_candidates[start + index].requirement_id, plan_index);
+            match status != COMP_OK {
+                true -> status,
+                false -> index_independent_candidates_loop(plan_index, ind_candidates, start, byte_length, index + 1u64, req_slots, req_slot_count)
             }
         },
         false -> COMP_OK
@@ -1965,8 +1977,8 @@ machine index_independent_candidates_loop(
 }
 
 machine plan_has_checked_row(
-    plan: |si|::ProviderPlanSpec,
-    rows: @[|si|::PlanRowSpec]
+    plan: |synchronous_invocations|::ProviderPlanSpec,
+    rows: @[|synchronous_invocations|::PlanRowSpec]
 ) -> bool8 {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
@@ -1975,23 +1987,23 @@ machine plan_has_checked_row(
 }
 
 machine index_all_plans_slots_loop(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     independent: @[IndependentProviderModuleSpec],
-    ind_cands: @[IndependentCandidatePair],
+    ind_candidates: @[IndependentCandidatePair],
     pi: u64,
-    sel_proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    sel_proj_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     sel_proj_positions_scratch: @mutable [u64],
-    fused_row_pos_starts: @mutable [u64],
-    fused_row_pos_lens: @mutable [u64],
+    fused_row_position_starts: @mutable [u64],
+    fused_row_position_lengths: @mutable [u64],
     fused_row_has_proj: @mutable [u8],
     fused_positions: @mutable [u64],
-    fused_pos_count: @mutable u64,
+    fused_position_count: @mutable u64,
     req_slots: @mutable [RequirementSlot],
     req_slot_count: @mutable u64
 ) -> u8
@@ -2000,20 +2012,20 @@ machine index_all_plans_slots_loop(
 {
     let outcome: u8 = match pi < plans.length {
         true -> {
-            let plan: |si|::ProviderPlanSpec = plans[pi];
-            let ind_idx: u64 = find_independent_by_digest_loop(independent, plan.plan_digest, 0u64);
-            match ind_idx < independent.length {
+            let plan: |synchronous_invocations|::ProviderPlanSpec = plans[pi];
+            let ind_index: u64 = find_independent_by_digest_loop(independent, plan.plan_digest, 0u64);
+            match ind_index < independent.length {
                 true -> {
-                    let ind: IndependentProviderModuleSpec = independent[ind_idx];
+                    let ind: IndependentProviderModuleSpec = independent[ind_index];
                     let ic_s: u64 = ind.candidates_start;
                     let ic_l: u64 = ind.candidates_len;
-                    match ic_s > ind_cands.length {
+                    match ic_s > ind_candidates.length {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
-                            match ic_l > ind_cands.length - ic_s {
+                            match ic_l > ind_candidates.length - ic_s {
                                 true -> COMP_ERR_CAPACITY,
                                 false -> {
-                                    let st: u8 = index_independent_candidates_loop(pi, ind_cands, ic_s, ic_l, 0u64, req_slots, req_slot_count);
+                                    let st: u8 = index_independent_candidates_loop(pi, ind_candidates, ic_s, ic_l, 0u64, req_slots, req_slot_count);
                                     match st != COMP_OK {
                                         true -> st,
                                         false ->
@@ -2026,15 +2038,15 @@ machine index_all_plans_slots_loop(
                                                 req_groups,
                                                 req_instances,
                                                 independent,
-                                                ind_cands,
+                                                ind_candidates,
                                                 pi + 1u64,
                                                 sel_proj_rows_scratch,
                                                 sel_proj_positions_scratch,
-                                                fused_row_pos_starts,
-                                                fused_row_pos_lens,
+                                                fused_row_position_starts,
+                                                fused_row_position_lengths,
                                                 fused_row_has_proj,
                                                 fused_positions,
-                                                fused_pos_count,
+                                                fused_position_count,
                                                 req_slots,
                                                 req_slot_count
                                             )
@@ -2057,22 +2069,22 @@ machine index_all_plans_slots_loop(
                                 req_groups,
                                 req_instances,
                                 independent,
-                                ind_cands,
+                                ind_candidates,
                                 pi + 1u64,
                                 sel_proj_rows_scratch,
                                 sel_proj_positions_scratch,
-                                fused_row_pos_starts,
-                                fused_row_pos_lens,
+                                fused_row_position_starts,
+                                fused_row_position_lengths,
                                 fused_row_has_proj,
                                 fused_positions,
-                                fused_pos_count,
+                                fused_position_count,
                                 req_slots,
                                 req_slot_count
                             ),
                         false -> {
                             mutable proj_row_count: u64 = 0u64;
-                            mutable proj_pos_count: u64 = 0u64;
-                            let p_st: u8 = |sel|::selected_provider_candidate_rows(
+                            mutable proj_position_count: u64 = 0u64;
+                            let p_st: u8 = |selections|::selected_provider_candidate_rows(
                                 plan,
                                 rows,
                                 receivers,
@@ -2083,9 +2095,9 @@ machine index_all_plans_slots_loop(
                                 sel_proj_rows_scratch,
                                 @mutable proj_row_count,
                                 sel_proj_positions_scratch,
-                                @mutable proj_pos_count
+                                @mutable proj_position_count
                             );
-                            match p_st != |sel|::SEL_OK {
+                            match p_st != |selections|::SEL_OK {
                                 true -> COMP_ERR_SELECTION_FAILED,
                                 false -> {
                                     match proj_row_count > sel_proj_rows_scratch.length {
@@ -2098,11 +2110,11 @@ machine index_all_plans_slots_loop(
                                                 proj_row_count,
                                                 0u64,
                                                 @sel_proj_positions_scratch[..],
-                                                fused_row_pos_starts,
-                                                fused_row_pos_lens,
+                                                fused_row_position_starts,
+                                                fused_row_position_lengths,
                                                 fused_row_has_proj,
                                                 fused_positions,
-                                                fused_pos_count,
+                                                fused_position_count,
                                                 req_slots,
                                                 req_slot_count
                                             );
@@ -2118,15 +2130,15 @@ machine index_all_plans_slots_loop(
                                                         req_groups,
                                                         req_instances,
                                                         independent,
-                                                        ind_cands,
+                                                        ind_candidates,
                                                         pi + 1u64,
                                                         sel_proj_rows_scratch,
                                                         sel_proj_positions_scratch,
-                                                        fused_row_pos_starts,
-                                                        fused_row_pos_lens,
+                                                        fused_row_position_starts,
+                                                        fused_row_position_lengths,
                                                         fused_row_has_proj,
                                                         fused_positions,
-                                                        fused_pos_count,
+                                                        fused_position_count,
                                                         req_slots,
                                                         req_slot_count
                                                     )
@@ -2146,7 +2158,7 @@ machine index_all_plans_slots_loop(
 }
 
 machine row_slice_has_checked_loop(
-    rows: @[|si|::PlanRowSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     start: u64,
     byte_length: u64,
     index: u64
@@ -2156,7 +2168,7 @@ machine row_slice_has_checked_loop(
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match rows[start + index].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
+            match rows[start + index].binding_kind == |synchronous_invocations|::BINDING_CHECKED_ADAPTER {
                 true -> true,
                 false -> row_slice_has_checked_loop(rows, start, byte_length, index + 1u64)
             }
@@ -2167,16 +2179,16 @@ machine row_slice_has_checked_loop(
 }
 
 machine build_independent_row_facts_loop(
-    row: |si|::PlanRowSpec,
+    row: |synchronous_invocations|::PlanRowSpec,
     ind: IndependentProviderModuleSpec,
-    ind_cands: @[IndependentCandidatePair],
+    ind_candidates: @[IndependentCandidatePair],
     ic_start: u64,
-    ic_len: u64,
+    ic_length: u64,
     ind_outgoing: @[u64],
     ci: u64,
     matched_any: bool8,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     machines: @[MachineCallNode],
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
@@ -2184,34 +2196,34 @@ machine build_independent_row_facts_loop(
     boundaries: @[BoundaryDeclSpec],
     services: @[ServiceDeclSpec],
     schemas: @[ServiceSchemaEntry],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> CompositionResult
-    requires ic_start <= ind_cands.length && ic_len <= ind_cands.length - ic_start && ci <= ic_len
+    requires ic_start <= ind_candidates.length && ic_length <= ind_candidates.length - ic_start && ci <= ic_length
     requires req_slot_count <= req_slots.length
-    terminates by ic_len - ci
+    terminates by ic_length - ci
 {
-    let outcome: CompositionResult = match ci < ic_len {
+    let outcome: CompositionResult = match ci < ic_length {
         true -> {
-            let pair: IndependentCandidatePair = ind_cands[ic_start + ci];
+            let pair: IndependentCandidatePair = ind_candidates[ic_start + ci];
             let matched: bool8 = pair.requirement_id == row.requirement_identity || pair.requirement_id == row.declared_requirement_identity;
             match !matched {
                 true ->
                     build_independent_row_facts_loop(
                         row,
                         ind,
-                        ind_cands,
+                        ind_candidates,
                         ic_start,
-                        ic_len,
+                        ic_length,
                         ind_outgoing,
                         ci + 1u64,
                         matched_any,
@@ -2231,10 +2243,10 @@ machine build_independent_row_facts_loop(
                         inv_stack_scratch,
                         inv_slots_scratch,
                         inv_entries_scratch,
-                        out_targets,
-                        out_target_count,
-                        out_entries,
-                        out_entry_count
+                        output_targets,
+                        output_target_count,
+                        output_entries,
+                        output_entry_count
                     ),
                 false -> {
                     mutable slot_count: u64 = 0u64;
@@ -2265,10 +2277,10 @@ machine build_independent_row_facts_loop(
                         @mutable entry_count
                     );
                     match d_st != COMP_OK {
-                        true -> comp_err(d_st, |si|::SYNC_OK, pair.machine_id),
+                        true -> comp_err(d_st, |synchronous_invocations|::SYNC_OK, pair.machine_id),
                         false -> {
                             match slot_count > inv_slots_scratch.length || entry_count > inv_entries_scratch.length {
-                                true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, pair.machine_id),
+                                true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, pair.machine_id),
                                 false -> {
                                     let s_res: CompositionResult = append_inventory_slots_as_targets_loop(
                                         @inv_slots_scratch[..],
@@ -2282,8 +2294,8 @@ machine build_independent_row_facts_loop(
                                         req_slot_count,
                                         plans,
                                         rows,
-                                        out_targets,
-                                        out_target_count
+                                        output_targets,
+                                        output_target_count
                                     );
                                     match s_res.status != COMP_OK {
                                         true -> s_res,
@@ -2292,20 +2304,20 @@ machine build_independent_row_facts_loop(
                                                 @inv_entries_scratch[..],
                                                 entry_count,
                                                 0u64,
-                                                out_targets,
-                                                out_target_count,
-                                                out_entries,
-                                                out_entry_count
+                                                output_targets,
+                                                output_target_count,
+                                                output_entries,
+                                                output_entry_count
                                             );
                                             match e_st != COMP_OK {
-                                                true -> comp_err(e_st, |si|::SYNC_OK, pair.machine_id),
+                                                true -> comp_err(e_st, |synchronous_invocations|::SYNC_OK, pair.machine_id),
                                                 false ->
                                                     build_independent_row_facts_loop(
                                                         row,
                                                         ind,
-                                                        ind_cands,
+                                                        ind_candidates,
                                                         ic_start,
-                                                        ic_len,
+                                                        ic_length,
                                                         ind_outgoing,
                                                         ci + 1u64,
                                                         true,
@@ -2325,10 +2337,10 @@ machine build_independent_row_facts_loop(
                                                         inv_stack_scratch,
                                                         inv_slots_scratch,
                                                         inv_entries_scratch,
-                                                        out_targets,
-                                                        out_target_count,
-                                                        out_entries,
-                                                        out_entry_count
+                                                        output_targets,
+                                                        output_target_count,
+                                                        output_entries,
+                                                        output_entry_count
                                                     )
                                             }
                                         }
@@ -2343,20 +2355,20 @@ machine build_independent_row_facts_loop(
         false ->
             match matched_any {
                 true -> comp_ok(),
-                false -> comp_err(COMP_ERR_INDEPENDENT_CANDIDATE_LOST, |si|::SYNC_OK, row.requirement_identity)
+                false -> comp_err(COMP_ERR_INDEPENDENT_CANDIDATE_LOST, |synchronous_invocations|::SYNC_OK, row.requirement_identity)
             }
     };
     outcome
 }
 
 machine build_fused_row_facts_loop(
-    candidates: @[|sel|::ProviderCandidateConformance],
+    candidates: @[|selections|::ProviderCandidateConformance],
     fused_positions: @[u64],
-    pos_start: u64,
-    pos_len: u64,
+    position_start: u64,
+    position_length: u64,
     pi: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     machines: @[MachineCallNode],
     m_start: u64,
     m_len: u64,
@@ -2368,37 +2380,37 @@ machine build_fused_row_facts_loop(
     b_len: u64,
     services: @[ServiceDeclSpec],
     svc_start: u64,
-    svc_len: u64,
+    svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     sch_start: u64,
-    sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> CompositionResult
-    requires pos_start <= fused_positions.length && pos_len <= fused_positions.length - pos_start && pi <= pos_len
+    requires position_start <= fused_positions.length && position_length <= fused_positions.length - position_start && pi <= position_length
     requires req_slot_count <= req_slots.length
-    terminates by pos_len - pi
+    terminates by position_length - pi
 {
-    let outcome: CompositionResult = match pi < pos_len {
+    let outcome: CompositionResult = match pi < position_length {
         true -> {
-            let c_idx: u64 = fused_positions[pos_start + pi];
+            let c_idx: u64 = fused_positions[position_start + pi];
             match c_idx >= candidates.length {
-                true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, c_idx),
+                true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, c_idx),
                 false -> {
-                    let cand: |sel|::ProviderCandidateConformance = candidates[c_idx];
+                    let candidate: |selections|::ProviderCandidateConformance = candidates[c_idx];
                     mutable slot_count: u64 = 0u64;
                     mutable entry_count: u64 = 0u64;
                     let d_st: u8 = derive_provider_realization_inventory_slices(
-                        cand.candidate_machine_id,
+                        candidate.candidate_machine_id,
                         machines,
                         m_start,
                         m_len,
@@ -2410,10 +2422,10 @@ machine build_fused_row_facts_loop(
                         b_len,
                         services,
                         svc_start,
-                        svc_len,
+                        svc_length,
                         schemas,
                         sch_start,
-                        sch_len,
+                        sch_length,
                         receivers,
                         inv_visited_scratch,
                         inv_stack_scratch,
@@ -2423,10 +2435,10 @@ machine build_fused_row_facts_loop(
                         @mutable entry_count
                     );
                     match d_st != COMP_OK {
-                        true -> comp_err(d_st, |si|::SYNC_OK, cand.candidate_machine_id),
+                        true -> comp_err(d_st, |synchronous_invocations|::SYNC_OK, candidate.candidate_machine_id),
                         false -> {
                             match slot_count > inv_slots_scratch.length || entry_count > inv_entries_scratch.length {
-                                true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, cand.candidate_machine_id),
+                                true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, candidate.candidate_machine_id),
                                 false -> {
                                     let s_res: CompositionResult = append_inventory_slots_as_targets_loop(
                                         @inv_slots_scratch[..],
@@ -2440,8 +2452,8 @@ machine build_fused_row_facts_loop(
                                         req_slot_count,
                                         plans,
                                         rows,
-                                        out_targets,
-                                        out_target_count
+                                        output_targets,
+                                        output_target_count
                                     );
                                     match s_res.status != COMP_OK {
                                         true -> s_res,
@@ -2450,19 +2462,19 @@ machine build_fused_row_facts_loop(
                                                 @inv_entries_scratch[..],
                                                 entry_count,
                                                 0u64,
-                                                out_targets,
-                                                out_target_count,
-                                                out_entries,
-                                                out_entry_count
+                                                output_targets,
+                                                output_target_count,
+                                                output_entries,
+                                                output_entry_count
                                             );
                                             match e_st != COMP_OK {
-                                                true -> comp_err(e_st, |si|::SYNC_OK, cand.candidate_machine_id),
+                                                true -> comp_err(e_st, |synchronous_invocations|::SYNC_OK, candidate.candidate_machine_id),
                                                 false ->
                                                     build_fused_row_facts_loop(
                                                         candidates,
                                                         fused_positions,
-                                                        pos_start,
-                                                        pos_len,
+                                                        position_start,
+                                                        position_length,
                                                         pi + 1u64,
                                                         plans,
                                                         rows,
@@ -2477,10 +2489,10 @@ machine build_fused_row_facts_loop(
                                                         b_len,
                                                         services,
                                                         svc_start,
-                                                        svc_len,
+                                                        svc_length,
                                                         schemas,
                                                         sch_start,
-                                                        sch_len,
+                                                        sch_length,
                                                         receivers,
                                                         req_slots,
                                                         req_slot_count,
@@ -2488,10 +2500,10 @@ machine build_fused_row_facts_loop(
                                                         inv_stack_scratch,
                                                         inv_slots_scratch,
                                                         inv_entries_scratch,
-                                                        out_targets,
-                                                        out_target_count,
-                                                        out_entries,
-                                                        out_entry_count
+                                                        output_targets,
+                                                        output_target_count,
+                                                        output_entries,
+                                                        output_entry_count
                                                     )
                                             }
                                         }
@@ -2509,62 +2521,62 @@ machine build_fused_row_facts_loop(
 }
 
 machine build_single_checked_row_facts(
-    plan: |si|::ProviderPlanSpec,
+    plan: |synchronous_invocations|::ProviderPlanSpec,
     global_row: u64,
-    row: |si|::PlanRowSpec,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    candidates: @[|sel|::ProviderCandidateConformance],
+    row: |synchronous_invocations|::PlanRowSpec,
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    candidates: @[|selections|::ProviderCandidateConformance],
     independent: @[IndependentProviderModuleSpec],
-    ind_cands: @[IndependentCandidatePair],
+    ind_candidates: @[IndependentCandidatePair],
     ind_outgoing: @[u64],
     machines: @[MachineCallNode],
     root_m_start: u64,
-    root_m_len: u64,
+    root_m_length: u64,
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
     boundaries: @[BoundaryDeclSpec],
     root_b_start: u64,
-    root_b_len: u64,
+    root_b_length: u64,
     services: @[ServiceDeclSpec],
     root_svc_start: u64,
-    root_svc_len: u64,
+    root_svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     root_sch_start: u64,
-    root_sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    root_sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
-    fused_row_pos_starts: @[u64],
-    fused_row_pos_lens: @[u64],
+    fused_row_position_starts: @[u64],
+    fused_row_position_lengths: @[u64],
     fused_row_has_proj: @[u8],
     fused_positions: @[u64],
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> CompositionResult
     requires req_slot_count <= req_slots.length
 {
-    let ind_idx: u64 = find_independent_by_digest_loop(independent, plan.plan_digest, 0u64);
-    let outcome: CompositionResult = match ind_idx < independent.length {
+    let ind_index: u64 = find_independent_by_digest_loop(independent, plan.plan_digest, 0u64);
+    let outcome: CompositionResult = match ind_index < independent.length {
         true -> {
-            let ind: IndependentProviderModuleSpec = independent[ind_idx];
+            let ind: IndependentProviderModuleSpec = independent[ind_index];
             let ic_s: u64 = ind.candidates_start;
             let ic_l: u64 = ind.candidates_len;
-            match ic_s <= ind_cands.length {
+            match ic_s <= ind_candidates.length {
                 true -> {
-                    match ic_l <= ind_cands.length - ic_s {
+                    match ic_l <= ind_candidates.length - ic_s {
                         true ->
                             build_independent_row_facts_loop(
                                 row,
                                 ind,
-                                ind_cands,
+                                ind_candidates,
                                 ic_s,
                                 ic_l,
                                 ind_outgoing,
@@ -2586,23 +2598,23 @@ machine build_single_checked_row_facts(
                                 inv_stack_scratch,
                                 inv_slots_scratch,
                                 inv_entries_scratch,
-                                out_targets,
-                                out_target_count,
-                                out_entries,
-                                out_entry_count
+                                output_targets,
+                                output_target_count,
+                                output_entries,
+                                output_entry_count
                             ),
-                        false -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
+                        false -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, global_row)
                     }
                 },
-                false -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
+                false -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, global_row)
             }
         },
         false -> {
-            match global_row < fused_row_has_proj.length && global_row < fused_row_pos_starts.length && global_row < fused_row_pos_lens.length
+            match global_row < fused_row_has_proj.length && global_row < fused_row_position_starts.length && global_row < fused_row_position_lengths.length
                     && fused_row_has_proj[global_row] != 0u8 {
                 true -> {
-                    let fp_start: u64 = fused_row_pos_starts[global_row];
-                    let fp_len: u64 = fused_row_pos_lens[global_row];
+                    let fp_start: u64 = fused_row_position_starts[global_row];
+                    let fp_len: u64 = fused_row_position_lengths[global_row];
                     match fp_start <= fused_positions.length && fp_len <= fused_positions.length - fp_start {
                         true ->
                             build_fused_row_facts_loop(
@@ -2615,19 +2627,19 @@ machine build_single_checked_row_facts(
                                 rows,
                                 machines,
                                 root_m_start,
-                                root_m_len,
+                                root_m_length,
                                 callee_ids,
                                 boundary_call_ids,
                                 sync_service_ids,
                                 boundaries,
                                 root_b_start,
-                                root_b_len,
+                                root_b_length,
                                 services,
                                 root_svc_start,
-                                root_svc_len,
+                                root_svc_length,
                                 schemas,
                                 root_sch_start,
-                                root_sch_len,
+                                root_sch_length,
                                 receivers,
                                 req_slots,
                                 req_slot_count,
@@ -2635,15 +2647,15 @@ machine build_single_checked_row_facts(
                                 inv_stack_scratch,
                                 inv_slots_scratch,
                                 inv_entries_scratch,
-                                out_targets,
-                                out_target_count,
-                                out_entries,
-                                out_entry_count
+                                output_targets,
+                                output_target_count,
+                                output_entries,
+                                output_entry_count
                             ),
-                        false -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
+                        false -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, global_row)
                     }
                 },
-                false -> comp_err(COMP_ERR_CHECKED_ROW_LOST, |si|::SYNC_OK, row.requirement_identity)
+                false -> comp_err(COMP_ERR_CHECKED_ROW_LOST, |synchronous_invocations|::SYNC_OK, row.requirement_identity)
             }
         }
     };
@@ -2651,47 +2663,47 @@ machine build_single_checked_row_facts(
 }
 
 machine build_checked_facts_plan_rows_loop(
-    plan: |si|::ProviderPlanSpec,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
+    plan: |synchronous_invocations|::ProviderPlanSpec,
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     r_start: u64,
     r_len: u64,
     ri: u64,
-    candidates: @[|sel|::ProviderCandidateConformance],
+    candidates: @[|selections|::ProviderCandidateConformance],
     independent: @[IndependentProviderModuleSpec],
-    ind_cands: @[IndependentCandidatePair],
+    ind_candidates: @[IndependentCandidatePair],
     ind_outgoing: @[u64],
     machines: @[MachineCallNode],
     root_m_start: u64,
-    root_m_len: u64,
+    root_m_length: u64,
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
     boundaries: @[BoundaryDeclSpec],
     root_b_start: u64,
-    root_b_len: u64,
+    root_b_length: u64,
     services: @[ServiceDeclSpec],
     root_svc_start: u64,
-    root_svc_len: u64,
+    root_svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     root_sch_start: u64,
-    root_sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    root_sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
-    fused_row_pos_starts: @[u64],
-    fused_row_pos_lens: @[u64],
+    fused_row_position_starts: @[u64],
+    fused_row_position_lengths: @[u64],
     fused_row_has_proj: @[u8],
     fused_positions: @[u64],
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    row_facts: @mutable [|si|::RowFactsSlice],
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    row_facts: @mutable [|synchronous_invocations|::RowFactsSlice],
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> CompositionResult
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
     requires req_slot_count <= req_slots.length
@@ -2700,8 +2712,8 @@ machine build_checked_facts_plan_rows_loop(
     let selected_outcome: CompositionResult = match ri < r_len {
         true -> {
             let global_row: u64 = r_start + ri;
-            let row: |si|::PlanRowSpec = rows[global_row];
-            match row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
+            let row: |synchronous_invocations|::PlanRowSpec = rows[global_row];
+            match row.binding_kind != |synchronous_invocations|::BINDING_CHECKED_ADAPTER {
                 true ->
                     build_checked_facts_plan_rows_loop(
                         plan,
@@ -2712,28 +2724,28 @@ machine build_checked_facts_plan_rows_loop(
                         ri + 1u64,
                         candidates,
                         independent,
-                        ind_cands,
+                        ind_candidates,
                         ind_outgoing,
                         machines,
                         root_m_start,
-                        root_m_len,
+                        root_m_length,
                         callee_ids,
                         boundary_call_ids,
                         sync_service_ids,
                         boundaries,
                         root_b_start,
-                        root_b_len,
+                        root_b_length,
                         services,
                         root_svc_start,
-                        root_svc_len,
+                        root_svc_length,
                         schemas,
                         root_sch_start,
-                        root_sch_len,
+                        root_sch_length,
                         receivers,
                         req_slots,
                         req_slot_count,
-                        fused_row_pos_starts,
-                        fused_row_pos_lens,
+                        fused_row_position_starts,
+                        fused_row_position_lengths,
                         fused_row_has_proj,
                         fused_positions,
                         inv_visited_scratch,
@@ -2741,17 +2753,17 @@ machine build_checked_facts_plan_rows_loop(
                         inv_slots_scratch,
                         inv_entries_scratch,
                         row_facts,
-                        out_targets,
-                        out_target_count,
-                        out_entries,
-                        out_entry_count
+                        output_targets,
+                        output_target_count,
+                        output_entries,
+                        output_entry_count
                     ),
                 false -> {
                     match global_row >= row_facts.length {
-                        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row),
+                        true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, global_row),
                         false -> {
-                            let t_start: u64 = $out_target_count;
-                            let e_start: u64 = $out_entry_count;
+                            let t_start: u64 = $output_target_count;
+                            let e_start: u64 = $output_entry_count;
                             let outcome: CompositionResult = build_single_checked_row_facts(
                                 plan,
                                 global_row,
@@ -2760,48 +2772,48 @@ machine build_checked_facts_plan_rows_loop(
                                 rows,
                                 candidates,
                                 independent,
-                                ind_cands,
+                                ind_candidates,
                                 ind_outgoing,
                                 machines,
                                 root_m_start,
-                                root_m_len,
+                                root_m_length,
                                 callee_ids,
                                 boundary_call_ids,
                                 sync_service_ids,
                                 boundaries,
                                 root_b_start,
-                                root_b_len,
+                                root_b_length,
                                 services,
                                 root_svc_start,
-                                root_svc_len,
+                                root_svc_length,
                                 schemas,
                                 root_sch_start,
-                                root_sch_len,
+                                root_sch_length,
                                 receivers,
                                 req_slots,
                                 req_slot_count,
-                                fused_row_pos_starts,
-                                fused_row_pos_lens,
+                                fused_row_position_starts,
+                                fused_row_position_lengths,
                                 fused_row_has_proj,
                                 fused_positions,
                                 inv_visited_scratch,
                                 inv_stack_scratch,
                                 inv_slots_scratch,
                                 inv_entries_scratch,
-                                out_targets,
-                                out_target_count,
-                                out_entries,
-                                out_entry_count
+                                output_targets,
+                                output_target_count,
+                                output_entries,
+                                output_entry_count
                             );
                             match outcome.status != COMP_OK {
                                 true -> outcome,
                                 false -> {
-                                    let t_end: u64 = $out_target_count;
-                                    let e_end: u64 = $out_entry_count;
+                                    let t_end: u64 = $output_target_count;
+                                    let e_end: u64 = $output_entry_count;
                                     match t_end < t_start || e_end < e_start {
-                                        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row),
+                                        true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, global_row),
                                         false -> {
-                                            row_facts[global_row] = |si|::RowFactsSlice {
+                                            row_facts[global_row] = |synchronous_invocations|::RowFactsSlice {
                                                 targets_start: t_start,
                                                 targets_len: t_end - t_start,
                                                 entries_start: e_start,
@@ -2816,28 +2828,28 @@ machine build_checked_facts_plan_rows_loop(
                                                 ri + 1u64,
                                                 candidates,
                                                 independent,
-                                                ind_cands,
+                                                ind_candidates,
                                                 ind_outgoing,
                                                 machines,
                                                 root_m_start,
-                                                root_m_len,
+                                                root_m_length,
                                                 callee_ids,
                                                 boundary_call_ids,
                                                 sync_service_ids,
                                                 boundaries,
                                                 root_b_start,
-                                                root_b_len,
+                                                root_b_length,
                                                 services,
                                                 root_svc_start,
-                                                root_svc_len,
+                                                root_svc_length,
                                                 schemas,
                                                 root_sch_start,
-                                                root_sch_len,
+                                                root_sch_length,
                                                 receivers,
                                                 req_slots,
                                                 req_slot_count,
-                                                fused_row_pos_starts,
-                                                fused_row_pos_lens,
+                                                fused_row_position_starts,
+                                                fused_row_position_lengths,
                                                 fused_row_has_proj,
                                                 fused_positions,
                                                 inv_visited_scratch,
@@ -2845,10 +2857,10 @@ machine build_checked_facts_plan_rows_loop(
                                                 inv_slots_scratch,
                                                 inv_entries_scratch,
                                                 row_facts,
-                                                out_targets,
-                                                out_target_count,
-                                                out_entries,
-                                                out_entry_count
+                                                output_targets,
+                                                output_target_count,
+                                                output_entries,
+                                                output_entry_count
                                             )
                                         }
                                     }
@@ -2865,53 +2877,53 @@ machine build_checked_facts_plan_rows_loop(
 }
 
 machine build_checked_facts_all_plans_loop(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    candidates: @[|sel|::ProviderCandidateConformance],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    candidates: @[|selections|::ProviderCandidateConformance],
     independent: @[IndependentProviderModuleSpec],
-    ind_cands: @[IndependentCandidatePair],
+    ind_candidates: @[IndependentCandidatePair],
     ind_outgoing: @[u64],
     machines: @[MachineCallNode],
     root_m_start: u64,
-    root_m_len: u64,
+    root_m_length: u64,
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
     boundaries: @[BoundaryDeclSpec],
     root_b_start: u64,
-    root_b_len: u64,
+    root_b_length: u64,
     services: @[ServiceDeclSpec],
     root_svc_start: u64,
-    root_svc_len: u64,
+    root_svc_length: u64,
     schemas: @[ServiceSchemaEntry],
     root_sch_start: u64,
-    root_sch_len: u64,
-    receivers: @[|si|::ReceiverApplicationSpec],
+    root_sch_length: u64,
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     req_slots: @[RequirementSlot],
     req_slot_count: u64,
-    fused_row_pos_starts: @[u64],
-    fused_row_pos_lens: @[u64],
+    fused_row_position_starts: @[u64],
+    fused_row_position_lengths: @[u64],
     fused_row_has_proj: @[u8],
     fused_positions: @[u64],
     pi: u64,
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    row_facts: @mutable [|si|::RowFactsSlice],
-    out_targets: @mutable [|si|::SynchronousBoundaryTarget],
-    out_target_count: @mutable u64,
-    out_entries: @mutable [|si|::SynchronousEntryIdentity],
-    out_entry_count: @mutable u64
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    row_facts: @mutable [|synchronous_invocations|::RowFactsSlice],
+    output_targets: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    output_target_count: @mutable u64,
+    output_entries: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    output_entry_count: @mutable u64
 ) -> CompositionResult
     requires pi <= plans.length && req_slot_count <= req_slots.length
     terminates by plans.length - pi
 {
     let selected_outcome: CompositionResult = match pi < plans.length {
         true -> {
-            let plan: |si|::ProviderPlanSpec = plans[pi];
+            let plan: |synchronous_invocations|::ProviderPlanSpec = plans[pi];
             match plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
-                true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, pi),
+                true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, pi),
                 false -> {
                     let outcome: CompositionResult = build_checked_facts_plan_rows_loop(
                         plan,
@@ -2922,28 +2934,28 @@ machine build_checked_facts_all_plans_loop(
                         0u64,
                         candidates,
                         independent,
-                        ind_cands,
+                        ind_candidates,
                         ind_outgoing,
                         machines,
                         root_m_start,
-                        root_m_len,
+                        root_m_length,
                         callee_ids,
                         boundary_call_ids,
                         sync_service_ids,
                         boundaries,
                         root_b_start,
-                        root_b_len,
+                        root_b_length,
                         services,
                         root_svc_start,
-                        root_svc_len,
+                        root_svc_length,
                         schemas,
                         root_sch_start,
-                        root_sch_len,
+                        root_sch_length,
                         receivers,
                         req_slots,
                         req_slot_count,
-                        fused_row_pos_starts,
-                        fused_row_pos_lens,
+                        fused_row_position_starts,
+                        fused_row_position_lengths,
                         fused_row_has_proj,
                         fused_positions,
                         inv_visited_scratch,
@@ -2951,10 +2963,10 @@ machine build_checked_facts_all_plans_loop(
                         inv_slots_scratch,
                         inv_entries_scratch,
                         row_facts,
-                        out_targets,
-                        out_target_count,
-                        out_entries,
-                        out_entry_count
+                        output_targets,
+                        output_target_count,
+                        output_entries,
+                        output_entry_count
                     );
                     match outcome.status != COMP_OK {
                         true -> outcome,
@@ -2964,28 +2976,28 @@ machine build_checked_facts_all_plans_loop(
                                 rows,
                                 candidates,
                                 independent,
-                                ind_cands,
+                                ind_candidates,
                                 ind_outgoing,
                                 machines,
                                 root_m_start,
-                                root_m_len,
+                                root_m_length,
                                 callee_ids,
                                 boundary_call_ids,
                                 sync_service_ids,
                                 boundaries,
                                 root_b_start,
-                                root_b_len,
+                                root_b_length,
                                 services,
                                 root_svc_start,
-                                root_svc_len,
+                                root_svc_length,
                                 schemas,
                                 root_sch_start,
-                                root_sch_len,
+                                root_sch_length,
                                 receivers,
                                 req_slots,
                                 req_slot_count,
-                                fused_row_pos_starts,
-                                fused_row_pos_lens,
+                                fused_row_position_starts,
+                                fused_row_position_lengths,
                                 fused_row_has_proj,
                                 fused_positions,
                                 pi + 1u64,
@@ -2994,10 +3006,10 @@ machine build_checked_facts_all_plans_loop(
                                 inv_slots_scratch,
                                 inv_entries_scratch,
                                 row_facts,
-                                out_targets,
-                                out_target_count,
-                                out_entries,
-                                out_entry_count
+                                output_targets,
+                                output_target_count,
+                                output_entries,
+                                output_entry_count
                             )
                     }
                 }
@@ -3009,8 +3021,8 @@ machine build_checked_facts_all_plans_loop(
 }
 
 machine validate_plan_row_spans_loop(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     pi: u64
 ) -> bool8
     requires pi <= plans.length
@@ -3018,7 +3030,7 @@ machine validate_plan_row_spans_loop(
 {
     let outcome: bool8 = match pi < plans.length {
         true -> {
-            let position: |si|::ProviderPlanSpec = plans[pi];
+            let position: |synchronous_invocations|::ProviderPlanSpec = plans[pi];
             match position.rows_start > rows.length || position.rows_len > rows.length - position.rows_start {
                 true -> false,
                 false -> validate_plan_row_spans_loop(plans, rows, pi + 1u64)
@@ -3031,15 +3043,15 @@ machine validate_plan_row_spans_loop(
 
 // Unbounded caller-slice provider composition validation without `CompositionScratch` fixed limits.
 public machine validate_provider_composition_slices(
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    receivers: @[|si|::ReceiverApplicationSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    receivers: @[|synchronous_invocations|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
-    methods: @[|si|::ServiceMethodSpec],
-    invocations: @[|si|::ServiceSynchronousInvocation],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    req_groups: @[|sel|::ProviderInstanceRequirementGroup],
-    req_instances: @[|sel|::RequiredProviderInstance],
+    methods: @[|synchronous_invocations|::ServiceMethodSpec],
+    invocations: @[|synchronous_invocations|::ServiceSynchronousInvocation],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    req_groups: @[|selections|::ProviderInstanceRequirementGroup],
+    req_instances: @[|selections|::RequiredProviderInstance],
     machines: @[MachineCallNode],
     root_m_start: u64,
     root_m_len: u64,
@@ -3058,16 +3070,16 @@ public machine validate_provider_composition_slices(
     independent: @[IndependentProviderModuleSpec],
     ind_cands: @[IndependentCandidatePair],
     ind_outgoing: @[u64],
-    sel_proj_rows_scratch: @mutable [|sel|::ProjectedRowSlice],
+    sel_proj_rows_scratch: @mutable [|selections|::ProjectedRowSlice],
     sel_proj_positions_scratch: @mutable [u64],
     inv_visited_scratch: @mutable [u8],
     inv_stack_scratch: @mutable [u64],
     inv_slots_scratch: @mutable [u64],
-    inv_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    inv_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     req_slots_scratch: @mutable [RequirementSlot],
-    row_facts_scratch: @mutable [|si|::RowFactsSlice],
-    checked_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    checked_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
+    row_facts_scratch: @mutable [|synchronous_invocations|::RowFactsSlice],
+    checked_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    checked_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
     fused_row_pos_starts_scratch: @mutable [u64],
     fused_row_pos_lens_scratch: @mutable [u64],
     fused_row_has_proj_scratch: @mutable [u8],
@@ -3077,10 +3089,10 @@ public machine validate_provider_composition_slices(
     sync_plan_edges_scratch: @mutable [u64],
     sync_plan_row_node_starts_scratch: @mutable [u64],
     sync_plan_row_node_lens_scratch: @mutable [u64],
-    sync_row_edges_scratch: @mutable [|si|::RowEdge],
-    sync_authored_targets_scratch: @mutable [|si|::SynchronousBoundaryTarget],
-    sync_authored_entries_scratch: @mutable [|si|::SynchronousEntryIdentity],
-    sync_row_nodes_scratch: @mutable [|si|::RowCompositionNode],
+    sync_row_edges_scratch: @mutable [|synchronous_invocations|::RowEdge],
+    sync_authored_targets_scratch: @mutable [|synchronous_invocations|::SynchronousBoundaryTarget],
+    sync_authored_entries_scratch: @mutable [|synchronous_invocations|::SynchronousEntryIdentity],
+    sync_row_nodes_scratch: @mutable [|synchronous_invocations|::RowCompositionNode],
     sync_color_scratch: @mutable [u8],
     sync_dfs_nodes_scratch: @mutable [u64],
     sync_dfs_edge_pos_scratch: @mutable [u64],
@@ -3088,12 +3100,12 @@ public machine validate_provider_composition_slices(
     sync_stack_scratch: @mutable [u64]
 ) -> CompositionResult {
     let outcome: CompositionResult = match rows.length > fused_row_has_proj_scratch.length {
-        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, rows.length),
+        true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, rows.length),
         false -> {
             init_zero_u8_loop(fused_row_has_proj_scratch, rows.length, 0u64);
-            mutable fused_pos_count: u64 = 0u64;
+            mutable fused_position_count: u64 = 0u64;
             mutable req_slot_count: u64 = 0u64;
-            let idx_st: u8 = match validate_plan_row_spans_loop(plans, rows, 0u64) {
+            let index_st: u8 = match validate_plan_row_spans_loop(plans, rows, 0u64) {
                 false -> COMP_ERR_INVALID_SPAN,
                 true ->
                     index_all_plans_slots_loop(
@@ -3113,20 +3125,20 @@ public machine validate_provider_composition_slices(
                         fused_row_pos_lens_scratch,
                         fused_row_has_proj_scratch,
                         fused_positions_scratch,
-                        @mutable fused_pos_count,
+                        @mutable fused_position_count,
                         req_slots_scratch,
                         @mutable req_slot_count
                     )
             };
-            match idx_st != COMP_OK {
-                true -> comp_err(idx_st, |si|::SYNC_OK, 0u64),
+            match index_st != COMP_OK {
+                true -> comp_err(index_st, |synchronous_invocations|::SYNC_OK, 0u64),
                 false -> {
                     match req_slot_count > req_slots_scratch.length {
-                        true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, req_slot_count),
+                        true -> comp_err(COMP_ERR_CAPACITY, |synchronous_invocations|::SYNC_OK, req_slot_count),
                         false -> {
                             mutable target_count: u64 = 0u64;
                             mutable entry_count: u64 = 0u64;
-                            let facts_res: CompositionResult = build_checked_facts_all_plans_loop(
+                            let facts_result: CompositionResult = build_checked_facts_all_plans_loop(
                                 plans,
                                 rows,
                                 candidates,
@@ -3166,10 +3178,10 @@ public machine validate_provider_composition_slices(
                                 checked_entries_scratch,
                                 @mutable entry_count
                             );
-                            match facts_res.status != COMP_OK {
-                                true -> facts_res,
+                            match facts_result.status != COMP_OK {
+                                true -> facts_result,
                                 false -> {
-                                    let sync_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition_slices(
+                                    let sync_result: |synchronous_invocations|::SyncValidationResult = |synchronous_invocations|::validate_selected_synchronous_composition_slices(
                                         plans,
                                         receivers,
                                         methods,
@@ -3193,8 +3205,8 @@ public machine validate_provider_composition_slices(
                                         sync_visited_scratch,
                                         sync_stack_scratch
                                     );
-                                    match sync_res.status != |si|::SYNC_OK {
-                                        true -> comp_err(COMP_ERR_SYNC_COMPOSITION, sync_res.status, sync_res.detail_id),
+                                    match sync_result.status != |synchronous_invocations|::SYNC_OK {
+                                        true -> comp_err(COMP_ERR_SYNC_COMPOSITION, sync_result.status, sync_result.detail_id),
                                         false -> comp_ok()
                                     }
                                 }
@@ -3210,7 +3222,7 @@ public machine validate_provider_composition_slices(
 
 // Folded-constant dependency matching.
 machine digests_nondecreasing_loop(
-    array: @[|si|::Digest32],
+    array: @[|synchronous_invocations|::Digest32],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -3219,7 +3231,7 @@ machine digests_nondecreasing_loop(
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match |si|::digest_lt(array[index], array[index - 1u64]) {
+            match |synchronous_invocations|::digest_lt(array[index], array[index - 1u64]) {
                 true -> false,
                 false -> digests_nondecreasing_loop(array, byte_length, index + 1u64)
             }
@@ -3230,7 +3242,7 @@ machine digests_nondecreasing_loop(
 }
 
 machine digests_strictly_sorted_loop(
-    array: @[|si|::Digest32],
+    array: @[|synchronous_invocations|::Digest32],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -3239,7 +3251,7 @@ machine digests_strictly_sorted_loop(
 {
     let outcome: bool8 = match index < byte_length {
         true -> {
-            match !|si|::digest_lt(array[index - 1u64], array[index]) {
+            match !|synchronous_invocations|::digest_lt(array[index - 1u64], array[index]) {
                 true -> false,
                 false -> digests_strictly_sorted_loop(array, byte_length, index + 1u64)
             }
@@ -3250,7 +3262,7 @@ machine digests_strictly_sorted_loop(
 }
 
 machine sift_down_digests(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     root_index: u64,
     heap_size: u64
 )
@@ -3265,16 +3277,16 @@ machine sift_down_digests(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match |si|::digest_lt(array[left_child], array[right_child]) {
+                    match |synchronous_invocations|::digest_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match heap_size - largest_child < heap_size - root_index && |si|::digest_lt(array[root_index], array[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && |synchronous_invocations|::digest_lt(array[root_index], array[largest_child]) {
                 true -> {
-                    let saved_root: |si|::Digest32 = array[root_index];
+                    let saved_root: |synchronous_invocations|::Digest32 = array[root_index];
                     array[root_index] = array[largest_child];
                     array[largest_child] = saved_root;
                     sift_down_digests(array, largest_child, heap_size)
@@ -3287,7 +3299,7 @@ machine sift_down_digests(
 }
 
 machine build_heap_digests(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     heap_size: u64,
     remaining_roots: u64
 )
@@ -3305,7 +3317,7 @@ machine build_heap_digests(
 }
 
 machine drain_heap_digests(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     heap_size: u64
 )
     requires heap_size <= array.length
@@ -3314,7 +3326,7 @@ machine drain_heap_digests(
     match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: |si|::Digest32 = array[0u64];
+            let saved_root: |synchronous_invocations|::Digest32 = array[0u64];
             array[0u64] = array[last_index];
             array[last_index] = saved_root;
             sift_down_digests(array, 0u64, last_index);
@@ -3325,7 +3337,7 @@ machine drain_heap_digests(
 }
 
 machine heapsort_digests(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     byte_length: u64
 )
     requires byte_length <= array.length
@@ -3345,7 +3357,7 @@ machine heapsort_digests(
 }
 
 machine dedup_sorted_digests_loop(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     byte_length: u64,
     read: u64,
     write: u64
@@ -3355,8 +3367,8 @@ machine dedup_sorted_digests_loop(
 {
     let outcome: u64 = match read < byte_length {
         true -> {
-            let current: |si|::Digest32 = array[read];
-            match |si|::digest_eq(current, array[write - 1u64]) {
+            let current: |synchronous_invocations|::Digest32 = array[read];
+            match |synchronous_invocations|::digest_eq(current, array[write - 1u64]) {
                 true -> dedup_sorted_digests_loop(array, byte_length, read + 1u64, write),
                 false -> {
                     array[write] = current;
@@ -3370,7 +3382,7 @@ machine dedup_sorted_digests_loop(
 }
 
 machine sort_and_dedup_digests(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     count: @mutable u64
 ) {
     let total_count: u64 = $count;
@@ -3389,10 +3401,10 @@ machine sort_and_dedup_digests(
 }
 
 machine binary_search_digest_loop(
-    array: @[|si|::Digest32],
+    array: @[|synchronous_invocations|::Digest32],
     low_index: u64,
     high_index: u64,
-    target: |si|::Digest32
+    target: |synchronous_invocations|::Digest32
 ) -> bool8
     requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index
@@ -3402,11 +3414,11 @@ machine binary_search_digest_loop(
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             match mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let current_digest: |si|::Digest32 = array[mid_index];
-                    match |si|::digest_eq(current_digest, target) {
+                    let current_digest: |synchronous_invocations|::Digest32 = array[mid_index];
+                    match |synchronous_invocations|::digest_eq(current_digest, target) {
                         true -> true,
                         false -> {
-                            match |si|::digest_lt(target, current_digest) {
+                            match |synchronous_invocations|::digest_lt(target, current_digest) {
                                 true -> binary_search_digest_loop(array, low_index, mid_index, target),
                                 false -> {
                                     let next_low: u64 = mid_index + 1u64;
@@ -3428,9 +3440,9 @@ machine binary_search_digest_loop(
 }
 
 machine append_unique_digest_buffered(
-    array: @mutable [|si|::Digest32],
+    array: @mutable [|synchronous_invocations|::Digest32],
     count: @mutable u64,
-    item: |si|::Digest32
+    item: |synchronous_invocations|::Digest32
 ) -> u8 {
     let total_count: u64 = $count;
     let outcome: u8 = match total_count > array.length {
@@ -3438,7 +3450,7 @@ machine append_unique_digest_buffered(
         false -> {
             match total_count < array.length {
                 true -> {
-                    match total_count > 0u64 && |si|::digest_eq(array[total_count - 1u64], item) {
+                    match total_count > 0u64 && |synchronous_invocations|::digest_eq(array[total_count - 1u64], item) {
                         true -> COMP_OK,
                         false -> {
                             array[total_count] = item;
@@ -3477,9 +3489,9 @@ machine append_unique_digest_buffered(
 
 machine folded_candidate_corresponds_loop(
     dep: FoldedConstantDependencySpec,
-    plan: |si|::ProviderPlanSpec,
-    row: |si|::PlanRowSpec,
-    candidates: @[|sel|::ProviderCandidateConformance],
+    plan: |synchronous_invocations|::ProviderPlanSpec,
+    row: |synchronous_invocations|::PlanRowSpec,
+    candidates: @[|selections|::ProviderCandidateConformance],
     ci: u64
 ) -> bool8
     requires ci <= candidates.length
@@ -3487,10 +3499,15 @@ machine folded_candidate_corresponds_loop(
 {
     let outcome: bool8 = match ci < candidates.length {
         true -> {
-            let count: |sel|::ProviderCandidateConformance = candidates[ci];
+            let count: |selections|::ProviderCandidateConformance = candidates[ci];
             let ok: bool8 = count.boundary_id == dep.boundary_id && count.candidate_machine_id == dep.machine_id && count.provider_declaration_id == dep.provider_declaration_id
                 && count.source_requirement_identity == dep.requirement_id && count.provider_identity == plan.provider_type_id && count.source_candidate_identity == row.machine_identity
-                && |sel|::opt_pkg_eq(count.has_source_candidate_package, count.source_candidate_package_key, row.has_machine_package, row.machine_package_key);
+                && |selections|::opt_pkg_eq(
+                count.has_source_candidate_package,
+                count.source_candidate_package_key,
+                row.has_machine_package,
+                row.machine_package_key
+            );
             match ok {
                 true -> true,
                 false -> folded_candidate_corresponds_loop(dep, plan, row, candidates, ci + 1u64)
@@ -3503,22 +3520,22 @@ machine folded_candidate_corresponds_loop(
 
 machine folded_row_matches(
     dep: FoldedConstantDependencySpec,
-    plan: |si|::ProviderPlanSpec,
-    row: |si|::PlanRowSpec,
-    candidates: @[|sel|::ProviderCandidateConformance]
+    plan: |synchronous_invocations|::ProviderPlanSpec,
+    row: |synchronous_invocations|::PlanRowSpec,
+    candidates: @[|selections|::ProviderCandidateConformance]
 ) -> bool8 {
     let outcome: bool8 = match row.requirement_identity != dep.requirement_id {
         true -> false,
         false -> {
             match dep.has_candidate {
                 true -> {
-                    match row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
+                    match row.binding_kind != |synchronous_invocations|::BINDING_CHECKED_ADAPTER {
                         true -> false,
                         false -> folded_candidate_corresponds_loop(dep, plan, row, candidates, 0u64)
                     }
                 },
                 false -> {
-                    row.binding_kind == |si|::BINDING_COMPILER_INTRINSIC
+                    row.binding_kind == |synchronous_invocations|::BINDING_COMPILER_INTRINSIC
                 }
             }
         }
@@ -3528,12 +3545,12 @@ machine folded_row_matches(
 
 machine count_folded_row_matches_loop(
     dep: FoldedConstantDependencySpec,
-    plan: |si|::ProviderPlanSpec,
-    rows: @[|si|::PlanRowSpec],
+    plan: |synchronous_invocations|::ProviderPlanSpec,
+    rows: @[|synchronous_invocations|::PlanRowSpec],
     r_start: u64,
     r_len: u64,
     ri: u64,
-    candidates: @[|sel|::ProviderCandidateConformance],
+    candidates: @[|selections|::ProviderCandidateConformance],
     accumulator: u64
 ) -> u64
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
@@ -3541,7 +3558,7 @@ machine count_folded_row_matches_loop(
 {
     let outcome: u64 = match ri < r_len {
         true -> {
-            let row: |si|::PlanRowSpec = rows[r_start + ri];
+            let row: |synchronous_invocations|::PlanRowSpec = rows[r_start + ri];
             let matched: bool8 = folded_row_matches(dep, plan, row, candidates);
             let next_acc: u64 = match matched {
                 true ->
@@ -3561,25 +3578,25 @@ machine count_folded_row_matches_loop(
 machine match_folded_dep_plans_loop(
     dep: FoldedConstantDependencySpec,
     target_id: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    candidates: @[|sel|::ProviderCandidateConformance],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    candidates: @[|selections|::ProviderCandidateConformance],
     pi: u64,
     total_matches: u64,
-    matched_preimage: |si|::Digest32,
-    out_preimages: @mutable [|si|::Digest32],
-    out_count: @mutable u64
+    matched_preimage: |synchronous_invocations|::Digest32,
+    output_preimages: @mutable [|synchronous_invocations|::Digest32],
+    output_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
     terminates by plans.length - pi
 {
     let outcome: u8 = match pi < plans.length {
         true -> {
-            let plan: |si|::ProviderPlanSpec = plans[pi];
+            let plan: |synchronous_invocations|::ProviderPlanSpec = plans[pi];
             match plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> COMP_ERR_INVALID_SPAN,
                 false -> {
-                    match plan.target_id == target_id && |si|::digest_eq(plan.plan_digest, dep.plan_digest) {
+                    match plan.target_id == target_id && |synchronous_invocations|::digest_eq(plan.plan_digest, dep.plan_digest) {
                         true -> {
                             let row_hits: u64 = count_folded_row_matches_loop(dep, plan, rows, plan.rows_start, plan.rows_len, 0u64, candidates, 0u64);
                             let next_total: u64 = match total_matches >= 2u64 || row_hits >= 2u64 {
@@ -3597,8 +3614,8 @@ machine match_folded_dep_plans_loop(
                                         pi + 1u64,
                                         next_total,
                                         plan.plan_identity_preimage,
-                                        out_preimages,
-                                        out_count
+                                        output_preimages,
+                                        output_count
                                     ),
                                 false ->
                                     match_folded_dep_plans_loop(
@@ -3610,8 +3627,8 @@ machine match_folded_dep_plans_loop(
                                         pi + 1u64,
                                         next_total,
                                         matched_preimage,
-                                        out_preimages,
-                                        out_count
+                                        output_preimages,
+                                        output_count
                                     )
                             }
                         },
@@ -3625,8 +3642,8 @@ machine match_folded_dep_plans_loop(
                                 pi + 1u64,
                                 total_matches,
                                 matched_preimage,
-                                out_preimages,
-                                out_count
+                                output_preimages,
+                                output_count
                             )
                     }
                 }
@@ -3635,7 +3652,7 @@ machine match_folded_dep_plans_loop(
         false -> {
             match total_matches != 1u64 {
                 true -> COMP_ERR_FOLDED_REALIZATION_DIFFERS,
-                false -> append_unique_digest_buffered(out_preimages, out_count, matched_preimage)
+                false -> append_unique_digest_buffered(output_preimages, output_count, matched_preimage)
             }
         }
     };
@@ -3646,11 +3663,11 @@ machine matching_folded_deps_loop(
     target_id: u64,
     deps: @[FoldedConstantDependencySpec],
     di: u64,
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    out_preimages: @mutable [|si|::Digest32],
-    out_count: @mutable u64
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    output_preimages: @mutable [|synchronous_invocations|::Digest32],
+    output_count: @mutable u64
 ) -> u8
     requires di <= deps.length
     terminates by deps.length - di
@@ -3659,12 +3676,12 @@ machine matching_folded_deps_loop(
         true -> {
             let dep: FoldedConstantDependencySpec = deps[di];
             match dep.target_id != target_id {
-                true -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, out_preimages, out_count),
+                true -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, output_preimages, output_count),
                 false -> {
                     match dep.requirement_id == 0u64 {
                         true -> COMP_ERR_FOLDED_REQ_ABSENT,
                         false -> {
-                            let st: u8 = match_folded_dep_plans_loop(
+                            let status: u8 = match_folded_dep_plans_loop(
                                 dep,
                                 target_id,
                                 plans,
@@ -3672,13 +3689,13 @@ machine matching_folded_deps_loop(
                                 candidates,
                                 0u64,
                                 0u64,
-                                |si|::digest_zero(),
-                                out_preimages,
-                                out_count
+                                |synchronous_invocations|::digest_zero(),
+                                output_preimages,
+                                output_count
                             );
-                            match st != COMP_OK {
-                                true -> st,
-                                false -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, out_preimages, out_count)
+                            match status != COMP_OK {
+                                true -> status,
+                                false -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, output_preimages, output_count)
                             }
                         }
                     }
@@ -3695,10 +3712,10 @@ public machine matching_folded_constant_dependencies(
     closure_has_target: bool8,
     closure_target_id: u64,
     deps: @[FoldedConstantDependencySpec],
-    plans: @[|si|::ProviderPlanSpec],
-    rows: @[|si|::PlanRowSpec],
-    candidates: @[|sel|::ProviderCandidateConformance],
-    out_preimages: @mutable [|si|::Digest32],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
+    rows: @[|synchronous_invocations|::PlanRowSpec],
+    candidates: @[|selections|::ProviderCandidateConformance],
+    out_preimages: @mutable [|synchronous_invocations|::Digest32],
     out_count: @mutable u64
 ) -> u8 {
     $out_count = 0u64;
@@ -3715,15 +3732,15 @@ public machine matching_folded_constant_dependencies(
                     match deps.length == 0u64 {
                         true -> COMP_OK,
                         false -> {
-                            let st: u8 = matching_folded_deps_loop(target_id, deps, 0u64, plans, rows, candidates, out_preimages, out_count);
-                            match st != COMP_OK {
+                            let status: u8 = matching_folded_deps_loop(target_id, deps, 0u64, plans, rows, candidates, out_preimages, out_count);
+                            match status != COMP_OK {
                                 true -> {
                                     $out_count = 0u64;
-                                    st
+                                    status
                                 },
                                 false -> {
                                     sort_and_dedup_digests(out_preimages, out_count);
-                                    st
+                                    status
                                 }
                             }
                         }
@@ -3738,7 +3755,7 @@ public machine matching_folded_constant_dependencies(
 // Selected service schema validation.
 machine find_schema_by_coords_loop(
     schemas: @[ServiceSchemaEntry],
-    decl_id: u64,
+    declaration_id: u64,
     app_id: u64,
     index: u64
 ) -> u64
@@ -3748,9 +3765,9 @@ machine find_schema_by_coords_loop(
     let outcome: u64 = match index < schemas.length {
         true -> {
             let state: ServiceSchemaEntry = schemas[index];
-            match state.schema_declaration_id == decl_id && state.schema_application_id == app_id {
+            match state.schema_declaration_id == declaration_id && state.schema_application_id == app_id {
                 true -> index,
-                false -> find_schema_by_coords_loop(schemas, decl_id, app_id, index + 1u64)
+                false -> find_schema_by_coords_loop(schemas, declaration_id, app_id, index + 1u64)
             }
         },
         false -> schemas.length
@@ -3759,26 +3776,26 @@ machine find_schema_by_coords_loop(
 }
 
 machine match_plan_service_schema_loop(
-    plan: |si|::ProviderPlanSpec,
+    plan: |synchronous_invocations|::ProviderPlanSpec,
     provider_selections: @[ModuleProviderSelectionSpec],
     schemas: @[ServiceSchemaEntry],
-    si_idx: u64,
+    si_index: u64,
     match_count: u64
 ) -> u8
-    requires si_idx <= provider_selections.length
-    terminates by provider_selections.length - si_idx
+    requires si_index <= provider_selections.length
+    terminates by provider_selections.length - si_index
 {
-    let outcome: u8 = match si_idx < provider_selections.length {
+    let outcome: u8 = match si_index < provider_selections.length {
         true -> {
-            let choice: ModuleProviderSelectionSpec = provider_selections[si_idx];
-            let key_ok: bool8 = choice.target_id == plan.target_id && |sel|::opt_pkg_eq(
+            let choice: ModuleProviderSelectionSpec = provider_selections[si_index];
+            let key_ok: bool8 = choice.target_id == plan.target_id && |selections|::opt_pkg_eq(
                 choice.has_provider_package,
                 choice.provider_package_key,
                 plan.has_provider_type_package,
                 plan.provider_type_package_key
             ) && plan.has_provider_declaration && choice.provider_declaration_id == plan.provider_declaration_id && choice.provider_identity == plan.provider_type_id;
             match !key_ok {
-                true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),
+                true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_index + 1u64, match_count),
                 false -> {
                     match choice.provider_application_unresolved {
                         true -> COMP_ERR_UNRESOLVED_PROVIDER_APP,
@@ -3786,18 +3803,18 @@ machine match_plan_service_schema_loop(
                             let app_ok: bool8 = choice.has_provider_application == plan.has_application_identity && (!choice.has_provider_application
                                 || choice.provider_application_id == plan.application_identity);
                             match !app_ok {
-                                true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),
+                                true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_index + 1u64, match_count),
                                 false -> {
-                                    let sch_idx: u64 = find_schema_by_coords_loop(schemas, choice.schema_declaration_id, choice.schema_application_id, 0u64);
-                                    match sch_idx >= schemas.length {
+                                    let sch_index: u64 = find_schema_by_coords_loop(schemas, choice.schema_declaration_id, choice.schema_application_id, 0u64);
+                                    match sch_index >= schemas.length {
                                         true -> COMP_ERR_SCHEMA_MISMATCH,
                                         false -> {
-                                            match !|si|::digest_eq(schemas[sch_idx].surface_digest, plan.schema_surface_digest) {
-                                                true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),
+                                            match !|synchronous_invocations|::digest_eq(schemas[sch_index].surface_digest, plan.schema_surface_digest) {
+                                                true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_index + 1u64, match_count),
                                                 false -> {
                                                     match match_count >= 1u64 {
                                                         true -> COMP_ERR_COMPETING_SCHEMA,
-                                                        false -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, 1u64)
+                                                        false -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_index + 1u64, 1u64)
                                                     }
                                                 }
                                             }
@@ -3820,7 +3837,7 @@ machine match_plan_service_schema_loop(
 }
 
 machine validate_schemas_plans_loop(
-    plans: @[|si|::ProviderPlanSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
     provider_selections: @[ModuleProviderSelectionSpec],
     schemas: @[ServiceSchemaEntry],
     pi: u64
@@ -3830,9 +3847,9 @@ machine validate_schemas_plans_loop(
 {
     let outcome: u8 = match pi < plans.length {
         true -> {
-            let st: u8 = match_plan_service_schema_loop(plans[pi], provider_selections, schemas, 0u64, 0u64);
-            match st != COMP_OK {
-                true -> st,
+            let status: u8 = match_plan_service_schema_loop(plans[pi], provider_selections, schemas, 0u64, 0u64);
+            match status != COMP_OK {
+                true -> status,
                 false -> validate_schemas_plans_loop(plans, provider_selections, schemas, pi + 1u64)
             }
         },
@@ -3842,7 +3859,7 @@ machine validate_schemas_plans_loop(
 }
 
 public machine validate_selected_service_schemas(
-    plans: @[|si|::ProviderPlanSpec],
+    plans: @[|synchronous_invocations|::ProviderPlanSpec],
     provider_selections: @[ModuleProviderSelectionSpec],
     schemas: @[ServiceSchemaEntry]
 ) -> u8 {

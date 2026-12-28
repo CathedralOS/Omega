@@ -787,7 +787,7 @@ fn guarded_types() -> [terminal_psi::StructuralTypeDeclaration; 2] {
 
 fn guarded_argument_program(
     types: &[terminal_psi::StructuralTypeDeclaration],
-    param: &StructuralParameterDeclaration,
+    parameter: &StructuralParameterDeclaration,
     ordinary: EntryClaim,
 ) -> std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram<'static>> {
     let mut program = crate::engine::calls::frames::tests::empty_program();
@@ -802,9 +802,9 @@ fn guarded_argument_program(
     module.types.structural_types = types.to_vec();
     let machine = &mut module.machines[0];
     machine.parameter_order = vec![terminal_psi::BoundaryParameterKind::Structural];
-    machine.structural_parameters = vec![param.clone()];
+    machine.structural_parameters = vec![parameter.clone()];
     machine.structural_places = vec![terminal_psi::StructuralPlaceDeclaration {
-        id: param.place,
+        id: parameter.place,
         kind: semantic_vocabulary::StructuralPlaceKind::Parameter { position: 0 },
     }]
     .into();

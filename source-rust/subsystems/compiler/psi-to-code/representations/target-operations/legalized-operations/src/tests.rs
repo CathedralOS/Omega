@@ -626,9 +626,9 @@ fn installed_call_origin_retains_projected_operands_and_structural_receipt_ordin
     assert!(wrong_receipt.validate_source(&ownership).is_err());
 
     let mut interleaved = call.clone();
-    let mut interleaved_args = interleaved.arguments.to_vec();
-    interleaved_args.swap(0, 1);
-    interleaved.arguments = interleaved_args.into();
+    let mut interleaved_arguments = interleaved.arguments.to_vec();
+    interleaved_arguments.swap(0, 1);
+    interleaved.arguments = interleaved_arguments.into();
     assert_eq!(
         interleaved.validate_source(&ownership),
         Err(LegalizedCallSourceError::ArgumentSignatureMismatch)

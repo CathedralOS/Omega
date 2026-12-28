@@ -1,6 +1,6 @@
 use process_list/process_list.omg as listing;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega}/language/core/collections/slice.omg as slice_ops;
+use {omega}/language/core/collections/slice.omg as slice_operations;
 data Prefix [copy] {
     case More(count: u64, used: u64);
     case Stop(result: |listing|::ProcessListResult);
@@ -41,7 +41,7 @@ machine append(
     let outcome: Prefix = match count < entries.length && used <= names.length && name.length <= names.length - used {
         true -> {
             let end: u64 = used + name.length;
-            _ = |slice_ops|::copy_bytes_range(name, @mutable names[used..end], 0u64, 0u64, name.length);
+            _ = |slice_operations|::copy_bytes_range(name, @mutable names[used..end], 0u64, 0u64, name.length);
             entries[count] = |listing|::ProcessEntry {
                 process_id: id,
                 name_start: used,

@@ -1,7 +1,7 @@
 // Value rows and justifications from `tables/values.rs`.
 // Formal value columns live in `contracts_and_math/contracts_and_math.omg`.
 
-use proofs/obligations.omg as obl;
+use proofs/obligations.omg;
 
 public const KNOWLEDGE_MAX_PREMISES: u64 = 8u64;
 
@@ -57,7 +57,7 @@ public data Justification [copy] {
 
 public data KnowledgeRow [copy] {
     proposition: u64;
-    available_from: |obl|::ProgramPoint;
+    available_from: |obligations|::ProgramPoint;
     justification: Justification;
     premise_len: u64;
     premises: [u64; 8];
@@ -85,7 +85,7 @@ public machine value_row_make_rigid(
 public machine knowledge_row_init(
     row: @mutable KnowledgeRow,
     proposition: u64,
-    available_from: |obl|::ProgramPoint,
+    available_from: |obligations|::ProgramPoint,
     justification: Justification
 ) {
     row.proposition = proposition;

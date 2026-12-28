@@ -52,16 +52,16 @@ pub(super) fn index_selected_provider_methods(
 impl SideTableContext<'_> {
     pub(in crate::side_table_lowering) fn provider_arguments_match(
         &self,
-        mapped_type_args: &[u32],
+        mapped_type_arguments: &[u32],
         mapped_const_overrides: &[(usize, u64)],
-        spec_args: &[u32],
+        spec_arguments: &[u32],
     ) -> bool {
-        if mapped_type_args.len() != spec_args.len() {
+        if mapped_type_arguments.len() != spec_arguments.len() {
             return false;
         }
-        mapped_type_args
+        mapped_type_arguments
             .iter()
-            .zip(spec_args.iter())
+            .zip(spec_arguments.iter())
             .enumerate()
             .all(|(position, (&mapped, &actual))| {
                 // Preparation encodes literal arguments as constant IDs.
@@ -143,11 +143,11 @@ pub(super) fn plan_specialized_provider_conformance_members(
         let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item) else {
             continue;
         };
-        let conformance_type_params = context
+        let conformance_type_parameters = context
             .syntax
             .items
             .type_parameters(conformance_def.type_parameters);
-        let conformance_trait_args = context
+        let conformance_trait_arguments = context
             .syntax
             .type_references
             .type_reference_handles(conformance_def.trait_arguments);
@@ -191,7 +191,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         };
                         resolved_req == Some(boundary_spec.requirement)
                             && (!decl.type_parameters.is_empty()
-                                || !conformance_type_params.is_empty())
+                                || !conformance_type_parameters.is_empty())
                     })
                 })
                 .or_else(|| {
@@ -213,7 +213,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                                 .machine_decl(candidate)
                                 .is_some_and(|decl| {
                                     !decl.type_parameters.is_empty()
-                                        || !conformance_type_params.is_empty()
+                                        || !conformance_type_parameters.is_empty()
                                 })
                                 .then_some((sym.raw(), candidate))
                         })
@@ -258,7 +258,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 continue;
             }
             let (mapped_type_args, mapped_type_arg_refs, mapped_const_overrides) =
-                if conformance_type_params.is_empty() && trait_param_count == 0 {
+                if conformance_type_parameters.is_empty() && trait_param_count == 0 {
                     (
                         boundary_spec.type_args.to_vec(),
                         boundary_spec.type_arg_refs.to_vec(),
@@ -269,19 +269,19 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     // while conformance members index by `[conformance_params..., method_params...]`.
                     // Match trait arguments to conformance parameters by name, fill any extra
                     // conformance parameters from the Build-selected provider application, then shift method args.
-                    let conf_param_count = conformance_type_params.len();
+                    let conf_param_count = conformance_type_parameters.len();
                     let mut mapped_types = vec![0u32; conf_param_count + method_param_count];
                     let mut mapped_refs = vec![
                         syntax_trees::types::TypeReferenceHandle::invalid();
                         conf_param_count + method_param_count
                     ];
                     let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
-                    for (trait_idx, &arg_ref) in conformance_trait_args.iter().enumerate() {
+                    for (trait_idx, &arg_ref) in conformance_trait_arguments.iter().enumerate() {
                         if let syntax_trees::types::TypeReferenceNode::Named(ident) =
                             context.syntax.type_references.type_reference(arg_ref)
                         {
                             let arg_name = ident.as_str(context.syntax);
-                            if let Some(conf_idx) = conformance_type_params
+                            if let Some(conf_idx) = conformance_type_parameters
                                 .iter()
                                 .position(|param| param.name.as_str(context.syntax) == arg_name)
                             {
@@ -326,16 +326,16 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             }
                         }
                     }
-                    for method_idx in 0..method_param_count {
-                        let src_idx = trait_param_count + method_idx;
-                        let dst_idx = conf_param_count + method_idx;
+                    for method_index in 0..method_param_count {
+                        let src_idx = trait_param_count + method_index;
+                        let destination_index = conf_param_count + method_index;
                         if let Some(&raw_ty) = boundary_spec.type_args.get(src_idx) {
-                            mapped_types[dst_idx] = raw_ty;
+                            mapped_types[destination_index] = raw_ty;
                         }
                         if let Some(&arg_ref_handle) = boundary_spec.type_arg_refs.get(src_idx)
                             && arg_ref_handle.is_valid()
                         {
-                            mapped_refs[dst_idx] = arg_ref_handle;
+                            mapped_refs[destination_index] = arg_ref_handle;
                         }
                         if let Some(&(_, value)) = boundary_spec
                             .const_overrides
@@ -343,9 +343,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             .find(|&&(param_index, _)| param_index == src_idx)
                             && !mapped_consts
                                 .iter()
-                                .any(|&(param_index, _)| param_index == dst_idx)
+                                .any(|&(param_index, _)| param_index == destination_index)
                         {
-                            mapped_consts.push((dst_idx, value));
+                            mapped_consts.push((destination_index, value));
                         }
                     }
                     (mapped_types, mapped_refs, mapped_consts)
@@ -366,19 +366,19 @@ pub(super) fn plan_specialized_provider_conformance_members(
                 if already_claimed {
                     return None;
                 }
-                let spec_args = context.prepared.specialization_type_args(spec_id);
+                let spec_arguments = context.prepared.specialization_type_args(spec_id);
                 let compatible = context.provider_arguments_match(
                     &mapped_type_args,
                     &mapped_const_overrides,
-                    spec_args,
+                    spec_arguments,
                 );
                 compatible.then_some(spec_id)
             });
             let has_valid_arg_refs = mapped_type_arg_refs.iter().any(|handle| handle.is_valid());
-            let synth_idx = context.synthetic_conformance_specs.len();
+            let synth_index = context.synthetic_conformance_specs.len();
             let mut symbolic_const_ordinals: Vec<usize> = Vec::new();
             let symbolic_const_params: Vec<(String, semantic_vocabulary::IntegerType)> =
-                conformance_type_params
+                conformance_type_parameters
                     .iter()
                     .enumerate()
                     .filter_map(|(conf_idx, param)| {
@@ -390,7 +390,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         let pinned_in_override = mapped_const_overrides
                             .iter()
                             .any(|&(param_index, _)| param_index == conf_idx);
-                        let pinned_in_type_arg = mapped_type_args
+                        let pinned_in_type_argument = mapped_type_args
                             .get(conf_idx)
                             .copied()
                             .and_then(typed_trees::side_table::TypeId::new)
@@ -398,10 +398,10 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             .is_some_and(|row| {
                                 row.kind == typed_trees::side_table::TypeKind::ConstInteger
                             });
-                        if !pinned_in_override && !pinned_in_type_arg {
+                        if !pinned_in_override && !pinned_in_type_argument {
                             return None;
                         }
-                        let int_ty = match context
+                        let integer_type = match context
                             .syntax
                             .type_references
                             .type_reference(type_reference)
@@ -454,12 +454,12 @@ pub(super) fn plan_specialized_provider_conformance_members(
                             _ => return None,
                         };
                         symbolic_const_ordinals.push(conf_idx);
-                        Some((param.name.as_str(context.syntax).to_owned(), int_ty))
+                        Some((param.name.as_str(context.syntax).to_owned(), integer_type))
                     })
                     .collect();
-            let mut symbolic_type_args = mapped_type_args.clone();
+            let mut symbolic_type_arguments = mapped_type_args.clone();
             for ord in symbolic_const_ordinals {
-                if let Some(slot) = symbolic_type_args.get_mut(ord) {
+                if let Some(slot) = symbolic_type_arguments.get_mut(ord) {
                     *slot = 0;
                 }
             }
@@ -467,7 +467,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
             let symbolic_method_consts: Vec<(usize, u64)> = mapped_const_overrides
                 .iter()
                 .copied()
-                .filter(|&(param_index, _)| param_index >= conformance_type_params.len())
+                .filter(|&(param_index, _)| param_index >= conformance_type_parameters.len())
                 .collect();
             context.synthetic_conformance_specs.push(
                 super::super::context::SyntheticConformanceSpec {
@@ -493,7 +493,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     })
                 })
             {
-                existing_plan.synthetic_spec = Some(synth_idx);
+                existing_plan.synthetic_spec = Some(synth_index);
             } else {
                 // Temporarily install this specialization's const overrides so state planning
                 // evaluates dependent extents without leaking overrides into sibling plans.
@@ -504,7 +504,7 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     signatures,
                     member_source,
                     matching_spec_id,
-                    Some(synth_idx),
+                    Some(synth_index),
                     member_symbol,
                     false,
                 );
@@ -520,10 +520,10 @@ pub(super) fn plan_specialized_provider_conformance_members(
                     })
                 });
                 if !already_symbolic {
-                    let sym_idx = context.synthetic_conformance_specs.len();
+                    let symbol_index = context.synthetic_conformance_specs.len();
                     context.synthetic_conformance_specs.push(
                         super::super::context::SyntheticConformanceSpec {
-                            type_args: std::sync::Arc::from(symbolic_type_args),
+                            type_args: std::sync::Arc::from(symbolic_type_arguments),
                             type_arg_refs: std::sync::Arc::from(symbolic_type_arg_refs),
                             const_overrides: std::sync::Arc::from(
                                 symbolic_method_consts.as_slice(),
@@ -540,17 +540,17 @@ pub(super) fn plan_specialized_provider_conformance_members(
                         &mut context.active_const_overrides,
                         symbolic_method_consts,
                     );
-                    let sym_result = plan_machine_states(
+                    let symbol_result = plan_machine_states(
                         context,
                         signatures,
                         member_source,
                         None,
-                        Some(sym_idx),
+                        Some(symbol_index),
                         member_symbol,
                         false,
                     );
                     context.active_const_overrides = prev_overrides;
-                    sym_result?;
+                    symbol_result?;
                 }
             }
         }
@@ -560,9 +560,9 @@ pub(super) fn plan_specialized_provider_conformance_members(
 
 pub(super) fn evaluate_calling_policy_const_argument(
     context: &SideTableContext<'_>,
-    arg_ref: syntax_trees::types::TypeReferenceHandle,
+    argument_ref: syntax_trees::types::TypeReferenceHandle,
 ) -> Option<u64> {
-    match context.syntax.type_references.type_reference(arg_ref) {
+    match context.syntax.type_references.type_reference(argument_ref) {
         syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
             context.evaluate_const_u64_expression(*expr_handle, false, 0)
         }
@@ -571,7 +571,7 @@ pub(super) fn evaluate_calling_policy_const_argument(
             // type argument; fall back to matching a root `Item::Const` in the same source file.
             let symbol = context
                 .resolved
-                .type_symbol(context.dense_index, arg_ref)
+                .type_symbol(context.dense_index, argument_ref)
                 .map(|id| id.raw())
                 .or_else(|| {
                     let name = ident.as_str(context.syntax);
@@ -623,11 +623,11 @@ pub(super) fn plan_specialized_calling_policy_members(
         let Item::Conformance(conformance_def) = context.syntax.items.item(conformance_item) else {
             continue;
         };
-        let conformance_type_params = context
+        let conformance_type_parameters = context
             .syntax
             .items
             .type_parameters(conformance_def.type_parameters);
-        if conformance_type_params.is_empty() {
+        if conformance_type_parameters.is_empty() {
             continue;
         }
         let Some((_, member_source)) = machine_sources
@@ -656,21 +656,21 @@ pub(super) fn plan_specialized_calling_policy_members(
             )
             .at_machine(bootstrap_machine));
         };
-        let policy_args = context
+        let policy_arguments = context
             .syntax
             .type_references
             .type_reference_handles(*arguments);
-        if policy_args.len() != conformance_type_params.len() {
+        if policy_arguments.len() != conformance_type_parameters.len() {
             return Err(
                 Unserved::Machine("generic CallingPolicy argument count mismatch")
                     .at_machine(bootstrap_machine),
             );
         }
-        let mut mapped_types = vec![0u32; conformance_type_params.len()];
+        let mut mapped_types = vec![0u32; conformance_type_parameters.len()];
         let mut mapped_consts: Vec<(usize, u64)> = Vec::new();
-        for (param_idx, (param, &arg_ref)) in conformance_type_params
+        for (param_idx, (param, &arg_ref)) in conformance_type_parameters
             .iter()
-            .zip(policy_args.iter())
+            .zip(policy_arguments.iter())
             .enumerate()
         {
             match param.kind {
@@ -700,7 +700,7 @@ pub(super) fn plan_specialized_calling_policy_members(
                 }
             }
         }
-        let synth_idx = context.synthetic_conformance_specs.len();
+        let synth_index = context.synthetic_conformance_specs.len();
         context
             .synthetic_conformance_specs
             .push(super::super::context::SyntheticConformanceSpec {
@@ -717,7 +717,7 @@ pub(super) fn plan_specialized_calling_policy_members(
             signatures,
             member_source,
             None,
-            Some(synth_idx),
+            Some(synth_index),
             spec.policy_member_symbol.raw(),
             false,
         );

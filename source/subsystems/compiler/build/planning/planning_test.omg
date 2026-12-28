@@ -1,10 +1,10 @@
-use {backend_target}/target_profile.omg as tp;
-use {build_package_review}/policy_and_preparations.omg as pr;
-use {build_planning_product}/checked_product.omg as cp;
-use observations.omg as obs;
-use package_job_queue.omg as pjq;
+use {backend_target}/target_profile.omg;
+use {build_package_review}/policy_and_preparations.omg;
+use {build_planning_product}/checked_product.omg;
+use observations.omg;
+use package_job_queue.omg;
 use planning.omg as entrypoints;
-use registered_tests.omg as rt;
+use registered_tests.omg;
 
 public trait BuildPlanningTests {
     machine run()
@@ -14,7 +14,8 @@ public trait BuildPlanningTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -24,126 +25,140 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_native_capture_reserves_cleanup_without_extending_the_deadline()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Ten ticks per second, starting at tick 100.
-    require_true(|obs|::capture_window(100, 649, 10) in |obs|::CaptureWindow::Executing);
-    require_true(|obs|::capture_window(100, 650, 10) in |obs|::CaptureWindow::Cleanup);
-    require_true(|obs|::capture_window(100, 699, 10) in |obs|::CaptureWindow::Cleanup);
-    require_true(|obs|::capture_window(100, 700, 10) in |obs|::CaptureWindow::Expired);
-    require_true(|obs|::capture_window(100, 701, 10) in |obs|::CaptureWindow::Expired);
-    require_true(|obs|::capture_window(100, 99, 10) in |obs|::CaptureWindow::Expired);
-    require_true(|obs|::capture_window(100, 100, 0) in |obs|::CaptureWindow::Expired);
+    require_true(|observations|::capture_window(100, 649, 10) in |observations|::CaptureWindow::Executing);
+    require_true(|observations|::capture_window(100, 650, 10) in |observations|::CaptureWindow::Cleanup);
+    require_true(|observations|::capture_window(100, 699, 10) in |observations|::CaptureWindow::Cleanup);
+    require_true(|observations|::capture_window(100, 700, 10) in |observations|::CaptureWindow::Expired);
+    require_true(|observations|::capture_window(100, 701, 10) in |observations|::CaptureWindow::Expired);
+    require_true(|observations|::capture_window(100, 99, 10) in |observations|::CaptureWindow::Expired);
+    require_true(|observations|::capture_window(100, 100, 0) in |observations|::CaptureWindow::Expired);
 }
 
 public machine test_process_exit_and_trap_observations()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Trap presentation per architecture and target profile.
-    let linux_x64_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_LINUX_X64);
-    require_true(linux_x64_trap.some && linux_x64_trap.obs.kind == |obs|::EXIT_OBS_SIGNALED && linux_x64_trap.obs.value == |obs|::UNIX_SIGILL);
-    let mac_arm_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_MACOS_ARM64);
-    require_true(mac_arm_trap.some && mac_arm_trap.obs.kind == |obs|::EXIT_OBS_SIGNALED && mac_arm_trap.obs.value == |obs|::UNIX_SIGTRAP);
-    let win_x64_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_WINDOWS_X64);
-    require_true(win_x64_trap.some && win_x64_trap.obs.kind == |obs|::EXIT_OBS_EXITED && win_x64_trap.obs.value == |obs|::WIN_STATUS_ILLEGAL_INSTRUCTION);
-    let wasm_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_WASM32_WASI);
-    require_true(wasm_trap.some && wasm_trap.obs.kind == |obs|::EXIT_OBS_WASM_TRAP);
-    require_true(!|obs|::trap_presentation(|tp|::PROFILE_UEFI_X64).some);
+    let linux_x64_trap: |observations|::OptExitObservation = |observations|::trap_presentation(|target_profile|::PROFILE_LINUX_X64);
+    require_true(linux_x64_trap.some && linux_x64_trap.obs.kind == |observations|::EXIT_OBS_SIGNALED && linux_x64_trap.obs.value == |observations|::UNIX_SIGILL);
+    let mac_arm_trap: |observations|::OptExitObservation = |observations|::trap_presentation(|target_profile|::PROFILE_MACOS_ARM64);
+    require_true(mac_arm_trap.some && mac_arm_trap.obs.kind == |observations|::EXIT_OBS_SIGNALED && mac_arm_trap.obs.value == |observations|::UNIX_SIGTRAP);
+    let win_x64_trap: |observations|::OptExitObservation = |observations|::trap_presentation(|target_profile|::PROFILE_WINDOWS_X64);
+    require_true(win_x64_trap.some && win_x64_trap.obs.kind == |observations|::EXIT_OBS_EXITED && win_x64_trap.obs.value == |observations|::WIN_STATUS_ILLEGAL_INSTRUCTION);
+    let wasm_trap: |observations|::OptExitObservation = |observations|::trap_presentation(|target_profile|::PROFILE_WASM32_WASI);
+    require_true(wasm_trap.some && wasm_trap.obs.kind == |observations|::EXIT_OBS_WASM_TRAP);
+    require_true(!|observations|::trap_presentation(|target_profile|::PROFILE_UEFI_X64).some);
 
     // Numeric completion never accepts a signal or unclassified termination.
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_signaled(5i32), 5i32, true) == |obs|::MATCH_FALSE);
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_terminated(), -1i32, true) == |obs|::MATCH_FALSE);
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(70i32), 70i32, true) == |obs|::MATCH_TRUE);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_signaled(5i32), 5i32, true) == |observations|::MATCH_FALSE);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_terminated(), -1i32, true) == |observations|::MATCH_FALSE);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_exited(70i32), 70i32, true) == |observations|::MATCH_TRUE);
 
     // Truncated Unix low-byte exit status is unverified, never agreement.
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(212i32), -44i32, true) == |obs|::MATCH_UNVERIFIED);
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(0i32), 256i32, true) == |obs|::MATCH_UNVERIFIED);
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(1i32), 256i32, true) == |obs|::MATCH_FALSE);
-    require_true(|obs|::matches_host_presentation(|obs|::exit_obs_exited(-44i32), -44i32, false) == |obs|::MATCH_TRUE);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_exited(212i32), -44i32, true) == |observations|::MATCH_UNVERIFIED);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_exited(0i32), 256i32, true) == |observations|::MATCH_UNVERIFIED);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_exited(1i32), 256i32, true) == |observations|::MATCH_FALSE);
+    require_true(|observations|::matches_host_presentation(|observations|::exit_obs_exited(-44i32), -44i32, false) == |observations|::MATCH_TRUE);
 
     // Typed trap rejects unrelated signals (e.g. SIGSEGV=11) and Abort is unverified.
-    require_true(|obs|::matches_crash_presentation_for_target(
-        |obs|::exit_obs_signaled(4i32),
-        |tp|::PROFILE_LINUX_X64,
-        |tp|::PROFILE_LINUX_X64,
-        |obs|::CRASH_TRAP
-    ) == |obs|::MATCH_TRUE);
-    require_true(|obs|::matches_crash_presentation_for_target(
-        |obs|::exit_obs_signaled(11i32),
-        |tp|::PROFILE_LINUX_X64,
-        |tp|::PROFILE_LINUX_X64,
-        |obs|::CRASH_TRAP
-    ) == |obs|::MATCH_FALSE);
-    require_true(|obs|::matches_crash_presentation_for_target(
-        |obs|::exit_obs_signaled(4i32),
-        |tp|::PROFILE_LINUX_X64,
-        |tp|::PROFILE_LINUX_X64,
-        |obs|::CRASH_ABORT
-    ) == |obs|::MATCH_UNVERIFIED);
-    require_true(|obs|::matches_crash_presentation_for_target(
-        |obs|::exit_obs_wasm_trap(),
-        |tp|::PROFILE_WASM32_WASI,
-        |tp|::PROFILE_LINUX_X64,
-        |obs|::CRASH_TRAP
-    ) == |obs|::MATCH_TRUE);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        |observations|::exit_obs_signaled(4i32),
+        |target_profile|::PROFILE_LINUX_X64,
+        |target_profile|::PROFILE_LINUX_X64,
+        |observations|::CRASH_TRAP
+    ) == |observations|::MATCH_TRUE);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        |observations|::exit_obs_signaled(11i32),
+        |target_profile|::PROFILE_LINUX_X64,
+        |target_profile|::PROFILE_LINUX_X64,
+        |observations|::CRASH_TRAP
+    ) == |observations|::MATCH_FALSE);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        |observations|::exit_obs_signaled(4i32),
+        |target_profile|::PROFILE_LINUX_X64,
+        |target_profile|::PROFILE_LINUX_X64,
+        |observations|::CRASH_ABORT
+    ) == |observations|::MATCH_UNVERIFIED);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        |observations|::exit_obs_wasm_trap(),
+        |target_profile|::PROFILE_WASM32_WASI,
+        |target_profile|::PROFILE_LINUX_X64,
+        |observations|::CRASH_TRAP
+    ) == |observations|::MATCH_TRUE);
 }
 
 public machine test_registered_test_streams_and_comparison()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let out_full: [u8; 2] = [255u8, 66u8];
     let out_short: [u8; 1] = [255u8];
     let err_full: [u8; 2] = "!\n";
     let err_short: [u8; 1] = "!";
 
     // Identical streams have no diff; shorter prefix reports its length as diff offset.
-    require_true(!|rt|::streams_first_difference(@out_full[..], @err_full[..], @out_full[..], @err_full[..]).differs);
-    let d1: |rt|::StreamDiff = |rt|::streams_first_difference(@out_full[..], @err_full[..], @out_short[..], @err_short[0..0]);
-    require_true(d1.differs && d1.stream == |rt|::STREAM_STDOUT && d1.offset == 1u64);
-    let d2: |rt|::StreamDiff = |rt|::streams_first_difference(@out_full[..], @err_full[..], @out_full[..], @err_short[..]);
-    require_true(d2.differs && d2.stream == |rt|::STREAM_STDERR && d2.offset == 1u64);
+    require_true(!|registered_tests|::streams_first_difference(@out_full[..], @err_full[..], @out_full[..], @err_full[..]).differs);
+    let stream_diff: |registered_tests|::StreamDiff = |registered_tests|::streams_first_difference(
+        @out_full[..],
+        @err_full[..],
+        @out_short[..],
+        @err_short[0..0]
+    );
+    require_true(stream_diff.differs && stream_diff.stream == |registered_tests|::STREAM_STDOUT && stream_diff.offset == 1u64);
+    let stream_diff_2: |registered_tests|::StreamDiff = |registered_tests|::streams_first_difference(
+        @out_full[..],
+        @err_full[..],
+        @out_full[..],
+        @err_short[..]
+    );
+    require_true(stream_diff_2.differs && stream_diff_2.stream == |registered_tests|::STREAM_STDERR && stream_diff_2.offset == 1u64);
 
     // File observation comparison distinguishes absent/present and byte offsets.
-    require_true(|rt|::compare_file_observations(false, @out_short[0..0], false, @out_short[0..0]).verdict == |rt|::FILE_CMP_EQUAL);
-    require_true(|rt|::compare_file_observations(false, @out_short[0..0], true, @out_short[..]).verdict == |rt|::FILE_CMP_PRESENCE_DIFF);
-    let fd: |rt|::FileDiffResult = |rt|::compare_file_observations(true, @out_full[..], true, @out_short[..]);
-    require_true(fd.verdict == |rt|::FILE_CMP_BYTE_DIFF && fd.offset == 1u64);
+    require_true(|registered_tests|::compare_file_observations(false, @out_short[0..0], false, @out_short[0..0]).verdict == |registered_tests|::FILE_CMP_EQUAL);
+    require_true(|registered_tests|::compare_file_observations(false, @out_short[0..0], true, @out_short[..]).verdict == |registered_tests|::FILE_CMP_PRESENCE_DIFF);
+    let fd: |registered_tests|::FileDiffResult = |registered_tests|::compare_file_observations(true, @out_full[..], true, @out_short[..]);
+    require_true(fd.verdict == |registered_tests|::FILE_CMP_BYTE_DIFF && fd.offset == 1u64);
 
     // Native/Psi termination matching and ambiguity rules.
-    let psi_ret: |rt|::PsiTermination = |rt|::PsiTermination {
-        kind: |rt|::PSI_TERM_RETURNED,
+    let psi_ret: |registered_tests|::PsiTermination = |registered_tests|::PsiTermination {
+        kind: |registered_tests|::PSI_TERM_RETURNED,
         crash_cause: 0u8,
         exit_code: 0i32
     };
-    let nat_ret: |rt|::NativeTermination = |rt|::NativeTermination {
-        target_profile: |tp|::PROFILE_LINUX_X64,
-        host_profile: |tp|::PROFILE_LINUX_X64,
+    let nat_ret: |registered_tests|::NativeTermination = |registered_tests|::NativeTermination {
+        target_profile: |target_profile|::PROFILE_LINUX_X64,
+        host_profile: |target_profile|::PROFILE_LINUX_X64,
         is_unix_host: true,
-        status: |obs|::exit_obs_exited(0i32),
+        status: |observations|::exit_obs_exited(0i32),
         can_exit: false
     };
-    require_true(|rt|::psi_termination_expect_return(psi_ret) == |rt|::EXPECT_OK);
-    require_true(|rt|::native_termination_expect_return(nat_ret) == |rt|::EXPECT_OK);
-    require_true(|rt|::compare_streams_and_termination(psi_ret, nat_ret, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_AGREES);
+    require_true(|registered_tests|::psi_termination_expect_return(psi_ret) == |registered_tests|::EXPECT_OK);
+    require_true(|registered_tests|::native_termination_expect_return(nat_ret) == |registered_tests|::EXPECT_OK);
+    require_true(|registered_tests|::compare_streams_and_termination(psi_ret, nat_ret, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |registered_tests|::COMPARE_AGREES);
 
     // When can_exit = true, exit 0 cannot distinguish return from explicit exit -> incomplete / unverified.
-    let nat_can_exit: |rt|::NativeTermination = |rt|::NativeTermination {
-        target_profile: |tp|::PROFILE_LINUX_X64,
-        host_profile: |tp|::PROFILE_LINUX_X64,
+    let nat_can_exit: |registered_tests|::NativeTermination = |registered_tests|::NativeTermination {
+        target_profile: |target_profile|::PROFILE_LINUX_X64,
+        host_profile: |target_profile|::PROFILE_LINUX_X64,
         is_unix_host: true,
-        status: |obs|::exit_obs_exited(0i32),
+        status: |observations|::exit_obs_exited(0i32),
         can_exit: true
     };
-    require_true(|rt|::native_termination_expect_return(nat_can_exit) == |rt|::EXPECT_INCOMPLETE);
-    require_true(|rt|::compare_streams_and_termination(psi_ret, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_UNAVAILABLE_TERMINATION);
+    require_true(|registered_tests|::native_termination_expect_return(nat_can_exit) == |registered_tests|::EXPECT_INCOMPLETE);
+    require_true(|registered_tests|::compare_streams_and_termination(psi_ret, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |registered_tests|::COMPARE_UNAVAILABLE_TERMINATION);
     // Stream mismatch still wins before unavailable termination!
-    let cv_stream: |rt|::CompareVerdict = |rt|::compare_streams_and_termination(
+    let cv_stream: |registered_tests|::CompareVerdict = |registered_tests|::compare_streams_and_termination(
         psi_ret,
         nat_can_exit,
         @out_full[..],
@@ -151,124 +166,157 @@ public machine test_registered_test_streams_and_comparison()
         @out_short[..],
         @err_full[..]
     );
-    require_true(cv_stream.code == |rt|::COMPARE_DIFF_STDOUT && cv_stream.offset == 1u64);
+    require_true(cv_stream.code == |registered_tests|::COMPARE_DIFF_STDOUT && cv_stream.offset == 1u64);
 
     // Unknown PsiTermination kind must fail closed rather than falling through to PSI_TERM_EXITED.
-    let psi_unknown: |rt|::PsiTermination = |rt|::PsiTermination { kind: 99u8, crash_cause: 0u8, exit_code: 0i32 };
-    require_true(|rt|::native_termination_matches(nat_can_exit, psi_unknown) == |obs|::MATCH_FALSE);
-    require_true(|rt|::compare_streams_and_termination(psi_unknown, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_DIFF_TERMINATION);
+    let psi_unknown: |registered_tests|::PsiTermination = |registered_tests|::PsiTermination { kind: 99u8, crash_cause: 0u8, exit_code: 0i32 };
+    require_true(|registered_tests|::native_termination_matches(nat_can_exit, psi_unknown) == |observations|::MATCH_FALSE);
+    require_true(|registered_tests|::compare_streams_and_termination(psi_unknown, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |registered_tests|::COMPARE_DIFF_TERMINATION);
 }
 
 public machine test_package_job_queue_inline_and_spill_waves()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Inline fast path (<= 64 packages): diamond DAG
     //    0 -> 2, 1 -> 2, 2 -> 3, 2 -> 4, 3 -> 5, 4 -> 5
-    mutable iq: |pjq|::InlinePackageJobQueue;
-    require_true(|pjq|::inline_queue_init(@mutable iq, 6u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 2u64, 0u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 2u64, 1u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 3u64, 2u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 4u64, 2u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 5u64, 3u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 5u64, 4u64));
+    mutable iq: |package_job_queue|::InlinePackageJobQueue;
+    require_true(|package_job_queue|::inline_queue_init(@mutable iq, 6u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 2u64, 0u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 2u64, 1u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 3u64, 2u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 4u64, 2u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 5u64, 3u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 5u64, 4u64));
 
     mutable wave: [u64; 8];
     // Wave 0: [0, 1]
-    let w0: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
-    require_true(w0.status == |pjq|::WAVE_STATUS_OK && w0.count == 2u64 && wave[0] == 0u64 && wave[1] == 1u64);
-    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 2u64);
+    let wave_result: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(wave_result.status == |package_job_queue|::WAVE_STATUS_OK && wave_result.count == 2u64 && wave[0] == 0u64 && wave[1] == 1u64);
+    |package_job_queue|::inline_queue_complete_wave(@mutable iq, @wave[..], 2u64);
 
     // Wave 1: [2]
-    let w1: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
-    require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 1u64 && wave[0] == 2u64);
-    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 1u64);
+    let wave_result_2: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(wave_result_2.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_2.count == 1u64 && wave[0] == 2u64);
+    |package_job_queue|::inline_queue_complete_wave(@mutable iq, @wave[..], 1u64);
 
     // Wave 2: [3, 4]
-    let w2: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
-    require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 2u64 && wave[0] == 3u64 && wave[1] == 4u64);
-    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 2u64);
+    let wave_result_3: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(wave_result_3.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_3.count == 2u64 && wave[0] == 3u64 && wave[1] == 4u64);
+    |package_job_queue|::inline_queue_complete_wave(@mutable iq, @wave[..], 2u64);
 
     // Wave 3: [5]
-    let w3: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
-    require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0] == 5u64);
-    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 1u64);
+    let wave_result_4: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(wave_result_4.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_4.count == 1u64 && wave[0] == 5u64);
+    |package_job_queue|::inline_queue_complete_wave(@mutable iq, @wave[..], 1u64);
 
     // Done.
-    let w4: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
-    require_true(w4.status == |pjq|::WAVE_STATUS_DONE && w4.count == 0u64);
+    let wave_result_5: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(wave_result_5.status == |package_job_queue|::WAVE_STATUS_DONE && wave_result_5.count == 0u64);
 
     // Negative twin: inline cycle detection (0 <-> 1).
-    require_true(|pjq|::inline_queue_init(@mutable iq, 2u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 0u64, 1u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 1u64, 0u64));
-    let w_cyc: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
-    require_true(w_cyc.status == |pjq|::WAVE_STATUS_CYCLE && w_cyc.count == 0u64);
+    require_true(|package_job_queue|::inline_queue_init(@mutable iq, 2u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 0u64, 1u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable iq, 1u64, 0u64));
+    let w_cyc: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w_cyc.status == |package_job_queue|::WAVE_STATUS_CYCLE && w_cyc.count == 0u64);
 
     // 2. Zero-cap spill path (> 64 packages: 70 packages, 2 u64 words per package).
     //    Package 68 depends on package 2 and package 65; package 69 depends on package 68.
     mutable dep_words: [u64; 140];
     mutable completed_words: [u64; 2];
-    mutable sq: |pjq|::SpillPackageJobQueue = |pjq|::spill_queue_init(70u64, @mutable dep_words[..], @mutable completed_words[..]);
+    mutable sq: |package_job_queue|::SpillPackageJobQueue = |package_job_queue|::spill_queue_init(70u64, @mutable dep_words[..], @mutable completed_words[..]);
     require_true(sq.package_count == 70u64 && sq.words_per_pkg == 2u64);
-    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 2u64));
-    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 65u64));
-    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 69u64, 68u64));
+    require_true(|package_job_queue|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 2u64));
+    require_true(|package_job_queue|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 65u64));
+    require_true(|package_job_queue|::spill_queue_add_dep(@sq, @mutable dep_words[..], 69u64, 68u64));
 
     mutable big_wave: [u64; 70];
     // Wave 0: all 68 packages except 68 and 69.
-    let sw0: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
-    require_true(sw0.status == |pjq|::WAVE_STATUS_OK && sw0.count == 68u64 && big_wave[0] == 0u64 && big_wave[67] == 67u64);
-    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 68u64);
+    let wave_result_6: |package_job_queue|::WaveResult = |package_job_queue|::spill_queue_next_wave(
+        @sq,
+        @dep_words[..],
+        @completed_words[..],
+        @mutable big_wave[..]
+    );
+    require_true(wave_result_6.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_6.count == 68u64 && big_wave[0] == 0u64 && big_wave[67] == 67u64);
+    |package_job_queue|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 68u64);
 
     // Wave 1: [68]
-    let sw1: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
-    require_true(sw1.status == |pjq|::WAVE_STATUS_OK && sw1.count == 1u64 && big_wave[0] == 68u64);
-    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 1u64);
+    let wave_result_7: |package_job_queue|::WaveResult = |package_job_queue|::spill_queue_next_wave(
+        @sq,
+        @dep_words[..],
+        @completed_words[..],
+        @mutable big_wave[..]
+    );
+    require_true(wave_result_7.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_7.count == 1u64 && big_wave[0] == 68u64);
+    |package_job_queue|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 1u64);
 
     // Wave 2: [69]
-    let sw2: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
-    require_true(sw2.status == |pjq|::WAVE_STATUS_OK && sw2.count == 1u64 && big_wave[0] == 69u64);
-    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 1u64);
+    let wave_result_8: |package_job_queue|::WaveResult = |package_job_queue|::spill_queue_next_wave(
+        @sq,
+        @dep_words[..],
+        @completed_words[..],
+        @mutable big_wave[..]
+    );
+    require_true(wave_result_8.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_8.count == 1u64 && big_wave[0] == 69u64);
+    |package_job_queue|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 1u64);
 
     // Done.
-    let sw3: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
-    require_true(sw3.status == |pjq|::WAVE_STATUS_DONE && sw3.count == 0u64);
+    let wave_result_9: |package_job_queue|::WaveResult = |package_job_queue|::spill_queue_next_wave(
+        @sq,
+        @dep_words[..],
+        @completed_words[..],
+        @mutable big_wave[..]
+    );
+    require_true(wave_result_9.status == |package_job_queue|::WAVE_STATUS_DONE && wave_result_9.count == 0u64);
 
     // Negative twin: cross-word spill cycle (pkg 1 <-> pkg 68).
-    sq = |pjq|::spill_queue_init(70u64, @mutable dep_words[..], @mutable completed_words[..]);
-    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 1u64, 68u64));
-    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 1u64));
-    let sc0: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
-    require_true(sc0.status == |pjq|::WAVE_STATUS_OK && sc0.count == 68u64);
-    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 68u64);
-    let sc1: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
-    require_true(sc1.status == |pjq|::WAVE_STATUS_CYCLE && sc1.count == 0u64);
+    sq = |package_job_queue|::spill_queue_init(70u64, @mutable dep_words[..], @mutable completed_words[..]);
+    require_true(|package_job_queue|::spill_queue_add_dep(@sq, @mutable dep_words[..], 1u64, 68u64));
+    require_true(|package_job_queue|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 1u64));
+    let wave_result_10: |package_job_queue|::WaveResult = |package_job_queue|::spill_queue_next_wave(
+        @sq,
+        @dep_words[..],
+        @completed_words[..],
+        @mutable big_wave[..]
+    );
+    require_true(wave_result_10.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_10.count == 68u64);
+    |package_job_queue|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 68u64);
+    let wave_result_11: |package_job_queue|::WaveResult = |package_job_queue|::spill_queue_next_wave(
+        @sq,
+        @dep_words[..],
+        @completed_words[..],
+        @mutable big_wave[..]
+    );
+    require_true(wave_result_11.status == |package_job_queue|::WAVE_STATUS_CYCLE && wave_result_11.count == 0u64);
 }
 
 public machine test_package_review_and_product_checks()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Wired `build_package_review`: module authority & build-config inventory checks.
-    require_true(|pjq|::review_package_module_authority(false, false, false, false, false, false, false) == |pr|::MODULE_INVENTORY_OK);
-    require_true(|pjq|::review_package_module_authority(true, false, false, false, false, false, false) == |pr|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
-    require_true(|pjq|::review_package_module_authority(false, false, false, false, false, false, true) == |pr|::MODULE_INVENTORY_REFUSED_REGISTER_ACCESS);
-    require_true(|pjq|::review_build_config_inventory(false, false, false, false));
-    require_true(!|pjq|::review_build_config_inventory(false, false, true, false));
+    require_true(|package_job_queue|::review_package_module_authority(false, false, false, false, false, false, false) == |policy_and_preparations|::MODULE_INVENTORY_OK);
+    require_true(|package_job_queue|::review_package_module_authority(true, false, false, false, false, false, false) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+    require_true(|package_job_queue|::review_package_module_authority(false, false, false, false, false, false, true) == |policy_and_preparations|::MODULE_INVENTORY_REFUSED_REGISTER_ACCESS);
+    require_true(|package_job_queue|::review_build_config_inventory(false, false, false, false));
+    require_true(!|package_job_queue|::review_build_config_inventory(false, false, true, false));
 
     // 2. Wired `build_planning_product`: checked target planning across 64-bit profiles + invalid subset refusal.
-    let linux_x64: u16 = |cp|::target_profile_bit(|tp|::PROFILE_LINUX_X64);
-    let mac_arm64: u16 = |cp|::target_profile_bit(|tp|::PROFILE_MACOS_ARM64);
+    let linux_x64: u16 = |checked_product|::target_profile_bit(|target_profile|::PROFILE_LINUX_X64);
+    let mac_arm64: u16 = |checked_product|::target_profile_bit(|target_profile|::PROFILE_MACOS_ARM64);
     let stage_mask: u16 = linux_x64 | mac_arm64;
-    let plan_ok: |cp|::TargetCheckPlan = |pjq|::plan_product_checked_targets(stage_mask, linux_x64, linux_x64, true);
-    require_true(plan_ok.status == |cp|::CHECKED_OK && plan_ok.realization_targets_mask == linux_x64 && plan_ok.publishes_shared_psi);
-    let plan_bad: |cp|::TargetCheckPlan = |pjq|::plan_product_checked_targets(linux_x64, mac_arm64, 0u16, true);
-    require_true(plan_bad.status == |cp|::CHECKED_ERR_INVALID_REQUESTED_SUBSET);
+    let plan_ok: |checked_product|::TargetCheckPlan = |package_job_queue|::plan_product_checked_targets(stage_mask, linux_x64, linux_x64, true);
+    require_true(plan_ok.status == |checked_product|::CHECKED_OK && plan_ok.realization_targets_mask == linux_x64 && plan_ok.publishes_shared_psi);
+    let plan_bad: |checked_product|::TargetCheckPlan = |package_job_queue|::plan_product_checked_targets(linux_x64, mac_arm64, 0u16, true);
+    require_true(plan_bad.status == |checked_product|::CHECKED_ERR_INVALID_REQUESTED_SUBSET);
 }
 
 public machine test_intrusive_spill_package_job_queue()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 130 packages (> 128 -> 3 u64 words per package):
     //   0 -> 65 -> 128 -> 129, 2 -> 128, 66 -> 129
     //   Wave 0: 127 packages (all except 65, 128, 129)
@@ -279,10 +327,10 @@ public machine test_intrusive_spill_package_job_queue()
     mutable completed_words: [u64; 3];
     mutable remaining_indegree: [u32; 130];
     mutable dependent_head: [u32; 130];
-    mutable dependent_nodes: [|pjq|::DependentEdgeNode; 16];
+    mutable dependent_nodes: [|package_job_queue|::DependentEdgeNode; 16];
     mutable wave: [u64; 130];
 
-    mutable quotient: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::intrusive_spill_queue_init(
+    mutable quotient: |package_job_queue|::IntrusiveSpillPackageJobQueue = |package_job_queue|::intrusive_spill_queue_init(
         130u64,
         @mutable dep_words[..],
         @mutable completed_words[..],
@@ -291,7 +339,7 @@ public machine test_intrusive_spill_package_job_queue()
     );
     require_true(quotient.package_count == 130u64 && quotient.words_per_pkg == 3u64 && quotient.node_count == 0u64);
 
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -302,7 +350,7 @@ public machine test_intrusive_spill_package_job_queue()
         0u64
     ));
     // Duplicate edge is idempotent: node_count stays 1, indegree stays 1.
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -314,7 +362,7 @@ public machine test_intrusive_spill_package_job_queue()
     ));
     require_true(quotient.node_count == 1u64 && remaining_indegree[65u64] == 1u32);
 
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -324,7 +372,7 @@ public machine test_intrusive_spill_package_job_queue()
         128u64,
         65u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -334,7 +382,7 @@ public machine test_intrusive_spill_package_job_queue()
         128u64,
         2u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -344,7 +392,7 @@ public machine test_intrusive_spill_package_job_queue()
         129u64,
         128u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -357,7 +405,7 @@ public machine test_intrusive_spill_package_job_queue()
     require_true(quotient.node_count == 5u64 && remaining_indegree[128u64] == 2u32 && remaining_indegree[129u64] == 2u32);
 
     // Self-dependency and OOB ids fail closed.
-    require_true(!|pjq|::intrusive_spill_queue_add_dep(
+    require_true(!|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -367,7 +415,7 @@ public machine test_intrusive_spill_package_job_queue()
         5u64,
         5u64
     ));
-    require_true(!|pjq|::intrusive_spill_queue_add_dep(
+    require_true(!|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -379,9 +427,15 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 0: 127 packages (0..64, 66..127).
-    let w0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w0.status == |pjq|::WAVE_STATUS_OK && w0.count == 127u64 && wave[0u64] == 0u64 && wave[65u64] == 66u64 && wave[126u64] == 127u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result.status == |package_job_queue|::WAVE_STATUS_OK && wave_result.count == 127u64 && wave[0u64] == 0u64 && wave[65u64] == 66u64
+        && wave[126u64] == 127u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -392,9 +446,14 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 1: [65]
-    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 1u64 && wave[0u64] == 65u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_2: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_2.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_2.count == 1u64 && wave[0u64] == 65u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -405,9 +464,14 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 2: [128]
-    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 1u64 && wave[0u64] == 128u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_3: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_3.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_3.count == 1u64 && wave[0u64] == 128u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -418,9 +482,14 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Wave 3: [129]
-    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0u64] == 129u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_4: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_4.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_4.count == 1u64 && wave[0u64] == 129u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -431,18 +500,23 @@ public machine test_intrusive_spill_package_job_queue()
     ));
 
     // Done.
-    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w4.status == |pjq|::WAVE_STATUS_DONE && w4.count == 0u64);
+    let wave_result_5: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_5.status == |package_job_queue|::WAVE_STATUS_DONE && wave_result_5.count == 0u64);
 
     // Negative twin 1: cross-word cycle (pkg 1 <-> pkg 128).
-    quotient = |pjq|::intrusive_spill_queue_init(
+    quotient = |package_job_queue|::intrusive_spill_queue_init(
         130u64,
         @mutable dep_words[..],
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
         @mutable dependent_head[..]
     );
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -452,7 +526,7 @@ public machine test_intrusive_spill_package_job_queue()
         1u64,
         128u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -462,9 +536,14 @@ public machine test_intrusive_spill_package_job_queue()
         128u64,
         1u64
     ));
-    let c0: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(c0.status == |pjq|::WAVE_STATUS_OK && c0.count == 128u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_6: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_6.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_6.count == 128u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -473,11 +552,16 @@ public machine test_intrusive_spill_package_job_queue()
         @wave[..],
         128u64
     ));
-    let c1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(c1.status == |pjq|::WAVE_STATUS_CYCLE && c1.count == 0u64);
+    let wave_result_7: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_7.status == |package_job_queue|::WAVE_STATUS_CYCLE && wave_result_7.count == 0u64);
 
     // Negative twin 2: exhausted dependent_nodes arena fails closed without mutating state.
-    require_true(!|pjq|::intrusive_spill_queue_add_dep(
+    require_true(!|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -490,9 +574,9 @@ public machine test_intrusive_spill_package_job_queue()
     require_true(quotient.node_count == 2u64);
 
     // Negative twin 3: corrupted self-loop in dependent_nodes fails closed in complete_wave.
-    dependent_nodes[0u64] = |pjq|::DependentEdgeNode { dependent_id: 1u32, next_node: 0u32 };
+    dependent_nodes[0u64] = |package_job_queue|::DependentEdgeNode { dependent_id: 1u32, next_node: 0u32 };
     wave[0u64] = 128u64;
-    require_true(!|pjq|::intrusive_spill_queue_complete_wave(
+    require_true(!|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -505,16 +589,17 @@ public machine test_intrusive_spill_package_job_queue()
 
 public machine test_wired_planning_entrypoints()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
-    let exited: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(7i32);
-    let exited_zero: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(0i32);
+    crashes? Trap
+{
+    let exited: |observations|::ProcessExitObservation = |entrypoints|::exit_obs_exited(7i32);
+    let exited_zero: |observations|::ProcessExitObservation = |entrypoints|::exit_obs_exited(0i32);
 
-    mutable quotient: |pjq|::InlinePackageJobQueue;
+    mutable quotient: |package_job_queue|::InlinePackageJobQueue;
     let init_ok: bool8 = |entrypoints|::inline_queue_init(@mutable quotient, 2u64);
     let init_bad: bool8 = |entrypoints|::inline_queue_init(@mutable quotient, 1000u64);
 
-    let eq_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "abc");
-    let ne_diff: |rt|::ByteDiff = |entrypoints|::first_byte_difference("abc", "axc");
+    let eq_diff: |registered_tests|::ByteDiff = |entrypoints|::first_byte_difference("abc", "abc");
+    let ne_diff: |registered_tests|::ByteDiff = |entrypoints|::first_byte_difference("abc", "axc");
     let ok: bool8 = exited.value == 7i32 && exited_zero.value == 0i32 && init_ok && !init_bad && !eq_diff.differs && ne_diff.differs && ne_diff.offset == 1u64;
     match ok {
         true -> {},
@@ -526,29 +611,30 @@ public machine test_wired_planning_entrypoints()
 
 public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     satisfies BuildPlanningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Build a 4-package inline diamond (0 -> {1, 2} -> 3) and complete pkg 0 before migration.
-    mutable inl: |pjq|::InlinePackageJobQueue;
-    require_true(|pjq|::inline_queue_init(@mutable inl, 4u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable inl, 1u64, 0u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable inl, 2u64, 0u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable inl, 3u64, 1u64));
-    require_true(|pjq|::inline_queue_add_dep(@mutable inl, 3u64, 2u64));
+    mutable inl: |package_job_queue|::InlinePackageJobQueue;
+    require_true(|package_job_queue|::inline_queue_init(@mutable inl, 4u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable inl, 1u64, 0u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable inl, 2u64, 0u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable inl, 3u64, 1u64));
+    require_true(|package_job_queue|::inline_queue_add_dep(@mutable inl, 3u64, 2u64));
 
     mutable inl_wave: [u64; 4];
-    let w_inl: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@inl, @mutable inl_wave[..]);
-    require_true(w_inl.status == |pjq|::WAVE_STATUS_OK && w_inl.count == 1u64 && inl_wave[0u64] == 0u64);
-    |pjq|::inline_queue_complete_wave(@mutable inl, @inl_wave[..], 1u64);
+    let w_inl: |package_job_queue|::WaveResult = |package_job_queue|::inline_queue_next_wave(@inl, @mutable inl_wave[..]);
+    require_true(w_inl.status == |package_job_queue|::WAVE_STATUS_OK && w_inl.count == 1u64 && inl_wave[0u64] == 0u64);
+    |package_job_queue|::inline_queue_complete_wave(@mutable inl, @inl_wave[..], 1u64);
 
     // 2. Migrate into a 130-package intrusive spill queue (words_per_pkg == 3, crossing 64 and 128).
     mutable dep_words: [u64; 390];
     mutable completed_words: [u64; 3];
     mutable remaining_indegree: [u32; 130];
     mutable dependent_head: [u32; 130];
-    mutable dependent_nodes: [|pjq|::DependentEdgeNode; 16];
+    mutable dependent_nodes: [|package_job_queue|::DependentEdgeNode; 16];
     mutable wave: [u64; 130];
 
-    mutable quotient: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::migrate_inline_to_intrusive_spill(
+    mutable quotient: |package_job_queue|::IntrusiveSpillPackageJobQueue = |package_job_queue|::migrate_inline_to_intrusive_spill(
         @inl,
         130u64,
         @mutable dep_words[..],
@@ -559,12 +645,12 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     );
     require_true(quotient.package_count == 130u64 && quotient.words_per_pkg == 3u64 && quotient.completed_count == 1u64 && quotient.node_count == 4u64);
     require_true(remaining_indegree[1u64] == 0u32 && remaining_indegree[2u64] == 0u32 && remaining_indegree[3u64] == 2u32);
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 1u64, 0u64));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 3u64, 2u64));
-    require_true(!|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 0u64, 3u64));
+    require_true(|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 1u64, 0u64));
+    require_true(|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 3u64, 2u64));
+    require_true(!|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 0u64, 3u64));
 
     // 3. Add cross-word dependencies: 65 -> 3, 129 -> 65, 129 -> 0 (already completed).
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -574,7 +660,7 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         65u64,
         3u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -584,7 +670,7 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         129u64,
         65u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_add_dep(
+    require_true(|package_job_queue|::intrusive_spill_queue_add_dep(
         @mutable quotient,
         @mutable dep_words[..],
         @completed_words[..],
@@ -594,16 +680,21 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         129u64,
         0u64
     ));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 65u64, 3u64));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 129u64, 65u64));
-    require_true(|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 129u64, 0u64));
+    require_true(|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 65u64, 3u64));
+    require_true(|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 129u64, 65u64));
+    require_true(|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 129u64, 0u64));
     // Package 0 is already completed so 129 only awaits 65.
     require_true(remaining_indegree[129u64] == 1u32);
 
     // Wave 1: 126 ready packages (all 130 minus completed 0 and blocked {3, 65, 129}).
-    let w1: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 126u64 && wave[0u64] == 1u64 && wave[1u64] == 2u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result.status == |package_job_queue|::WAVE_STATUS_OK && wave_result.count == 126u64 && wave[0u64] == 1u64 && wave[1u64] == 2u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -614,9 +705,14 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     ));
 
     // Wave 2: [3], Wave 3: [65], Wave 4: [129], Wave 5: DONE.
-    let w2: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 1u64 && wave[0u64] == 3u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_2: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_2.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_2.count == 1u64 && wave[0u64] == 3u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -625,9 +721,14 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @wave[..],
         1u64
     ));
-    let w3: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0u64] == 65u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_3: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_3.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_3.count == 1u64 && wave[0u64] == 65u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -636,9 +737,14 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @wave[..],
         1u64
     ));
-    let w4: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w4.status == |pjq|::WAVE_STATUS_OK && w4.count == 1u64 && wave[0u64] == 129u64);
-    require_true(|pjq|::intrusive_spill_queue_complete_wave(
+    let wave_result_4: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_4.status == |package_job_queue|::WAVE_STATUS_OK && wave_result_4.count == 1u64 && wave[0u64] == 129u64);
+    require_true(|package_job_queue|::intrusive_spill_queue_complete_wave(
         @mutable quotient,
         @mutable completed_words[..],
         @mutable remaining_indegree[..],
@@ -647,18 +753,34 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @wave[..],
         1u64
     ));
-    let w5: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(w5.status == |pjq|::WAVE_STATUS_DONE && quotient.completed_count == 130u64);
+    let wave_result_5: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(wave_result_5.status == |package_job_queue|::WAVE_STATUS_DONE && quotient.completed_count == 130u64);
 
     // 4. Reset progress in place and verify full indegrees are restored from flat dep_words.
-    require_true(|pjq|::intrusive_spill_queue_reset_progress(@mutable quotient, @dep_words[..], @mutable completed_words[..], @mutable remaining_indegree[..]));
+    require_true(|package_job_queue|::intrusive_spill_queue_reset_progress(
+        @mutable quotient,
+        @dep_words[..],
+        @mutable completed_words[..],
+        @mutable remaining_indegree[..]
+    ));
     require_true(quotient.completed_count == 0u64 && remaining_indegree[0u64] == 0u32 && remaining_indegree[1u64] == 1u32);
     require_true(remaining_indegree[3u64] == 2u32 && remaining_indegree[65u64] == 1u32 && remaining_indegree[129u64] == 2u32);
-    let first_value: |pjq|::WaveResult = |pjq|::intrusive_spill_queue_next_wave(@quotient, @completed_words[..], @remaining_indegree[..], @mutable wave[..]);
-    require_true(first_value.status == |pjq|::WAVE_STATUS_OK && first_value.count == 125u64 && wave[0u64] == 0u64);
+    let intrusive_spill_queue_next_wave_result: |package_job_queue|::WaveResult = |package_job_queue|::intrusive_spill_queue_next_wave(
+        @quotient,
+        @completed_words[..],
+        @remaining_indegree[..],
+        @mutable wave[..]
+    );
+    require_true(intrusive_spill_queue_next_wave_result.status == |package_job_queue|::WAVE_STATUS_OK && intrusive_spill_queue_next_wave_result.count == 125u64
+        && wave[0u64] == 0u64);
 
     // 5. Negative twins: shrinking migration, undersized nodes, out-of-range has_dep, undersized reset fail closed.
-    let bad_shrink: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::migrate_inline_to_intrusive_spill(
+    let bad_shrink: |package_job_queue|::IntrusiveSpillPackageJobQueue = |package_job_queue|::migrate_inline_to_intrusive_spill(
         @inl,
         2u64,
         @mutable dep_words[..],
@@ -669,7 +791,7 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     );
     require_true(bad_shrink.package_count == 0u64);
 
-    let bad_nodes: |pjq|::IntrusiveSpillPackageJobQueue = |pjq|::migrate_inline_to_intrusive_spill(
+    let bad_nodes: |package_job_queue|::IntrusiveSpillPackageJobQueue = |package_job_queue|::migrate_inline_to_intrusive_spill(
         @inl,
         130u64,
         @mutable dep_words[..],
@@ -679,8 +801,8 @@ public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
         @mutable dependent_nodes[0u64..2u64]
     );
     require_true(bad_nodes.package_count == 0u64);
-    require_true(!|pjq|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 200u64, 0u64));
-    require_true(!|pjq|::intrusive_spill_queue_reset_progress(
+    require_true(!|package_job_queue|::intrusive_spill_queue_has_dep(@quotient, @dep_words[..], 200u64, 0u64));
+    require_true(!|package_job_queue|::intrusive_spill_queue_reset_progress(
         @mutable quotient,
         @dep_words[..],
         @mutable completed_words[0u64..1u64],

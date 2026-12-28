@@ -862,27 +862,31 @@ impl MonotoneInputBounds {
         if self.entries.is_empty() || join.parameters.is_empty() {
             return Vec::new();
         }
-        let mut out = Vec::new();
-        for param in &join.parameters {
-            let Some(slot) = usize::try_from(param.id.get().saturating_sub(1)).ok() else {
+        let mut output_propositions = Vec::new();
+        for parameter in &join.parameters {
+            let Some(slot) = usize::try_from(parameter.id.get().saturating_sub(1)).ok() else {
                 continue;
             };
             for (input_val, scalar_type, lower, upper) in &self.entries {
-                if param.scalar_type != *scalar_type || param.id == *input_val {
+                if parameter.scalar_type != *scalar_type || parameter.id == *input_val {
                     continue;
                 }
                 let has_lower = lower.contains(slot);
                 let has_upper = upper.contains(slot);
-                let param_term = ScalarTerm::value(param.id, *scalar_type);
+                let parameter_term = ScalarTerm::value(parameter.id, *scalar_type);
                 let input_term = ScalarTerm::value(*input_val, *scalar_type);
                 match (has_lower, has_upper) {
-                    (true, true) => out.push(Proposition::Equal(param_term, input_term)),
-                    (true, false) => out.push(Proposition::LessOrEqual(input_term, param_term)),
-                    (false, true) => out.push(Proposition::LessOrEqual(param_term, input_term)),
+                    (true, true) => {
+                        output_propositions.push(Proposition::Equal(parameter_term, input_term))
+                    }
+                    (true, false) => output_propositions
+                        .push(Proposition::LessOrEqual(input_term, parameter_term)),
+                    (false, true) => output_propositions
+                        .push(Proposition::LessOrEqual(parameter_term, input_term)),
                     (false, false) => {}
                 }
             }
         }
-        out
+        output_propositions
     }
 }

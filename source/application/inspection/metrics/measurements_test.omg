@@ -1,4 +1,4 @@
-use metrics/measurements.omg as meas;
+use metrics/measurements.omg;
 use summary.omg as sum;
 
 public trait ComplexityMeasurementsTests {
@@ -7,11 +7,11 @@ public trait ComplexityMeasurementsTests {
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -72,83 +72,83 @@ machine contains(
 }
 
 machine err_is(
-    actual: |meas|::MeasurementErrorKind,
-    expected: |meas|::MeasurementErrorKind
+    actual: |measurements|::MeasurementErrorKind,
+    expected: |measurements|::MeasurementErrorKind
 ) -> bool8 {
     let outcome: bool8 = match actual {
-        |meas|::MeasurementErrorKind::LegacyPairHeader ->
+        |measurements|::MeasurementErrorKind::LegacyPairHeader ->
             match expected {
-                |meas|::MeasurementErrorKind::LegacyPairHeader -> true,
+                |measurements|::MeasurementErrorKind::LegacyPairHeader -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::TargetMismatch ->
+        |measurements|::MeasurementErrorKind::TargetMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::TargetMismatch -> true,
+                |measurements|::MeasurementErrorKind::TargetMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::CompilerMismatch ->
+        |measurements|::MeasurementErrorKind::CompilerMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::CompilerMismatch -> true,
+                |measurements|::MeasurementErrorKind::CompilerMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::SelectionMismatch ->
+        |measurements|::MeasurementErrorKind::SelectionMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::SelectionMismatch -> true,
+                |measurements|::MeasurementErrorKind::SelectionMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::PsiMismatch ->
+        |measurements|::MeasurementErrorKind::PsiMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::PsiMismatch -> true,
+                |measurements|::MeasurementErrorKind::PsiMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::OptimizationsMismatch ->
+        |measurements|::MeasurementErrorKind::OptimizationsMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::OptimizationsMismatch -> true,
+                |measurements|::MeasurementErrorKind::OptimizationsMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::ZeroBaselineDigest ->
+        |measurements|::MeasurementErrorKind::ZeroBaselineDigest ->
             match expected {
-                |meas|::MeasurementErrorKind::ZeroBaselineDigest -> true,
+                |measurements|::MeasurementErrorKind::ZeroBaselineDigest -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::InvalidBaselineDigestHex ->
+        |measurements|::MeasurementErrorKind::InvalidBaselineDigestHex ->
             match expected {
-                |meas|::MeasurementErrorKind::InvalidBaselineDigestHex -> true,
+                |measurements|::MeasurementErrorKind::InvalidBaselineDigestHex -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::InvalidDeclaredHardware ->
+        |measurements|::MeasurementErrorKind::InvalidDeclaredHardware ->
             match expected {
-                |meas|::MeasurementErrorKind::InvalidDeclaredHardware -> true,
+                |measurements|::MeasurementErrorKind::InvalidDeclaredHardware -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::InvalidDeclaredEnvironment ->
+        |measurements|::MeasurementErrorKind::InvalidDeclaredEnvironment ->
             match expected {
-                |meas|::MeasurementErrorKind::InvalidDeclaredEnvironment -> true,
+                |measurements|::MeasurementErrorKind::InvalidDeclaredEnvironment -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::BaselineBinaryDigestMismatch ->
+        |measurements|::MeasurementErrorKind::BaselineBinaryDigestMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::BaselineBinaryDigestMismatch -> true,
+                |measurements|::MeasurementErrorKind::BaselineBinaryDigestMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::CandidateBinaryDigestMismatch ->
+        |measurements|::MeasurementErrorKind::CandidateBinaryDigestMismatch ->
             match expected {
-                |meas|::MeasurementErrorKind::CandidateBinaryDigestMismatch -> true,
+                |measurements|::MeasurementErrorKind::CandidateBinaryDigestMismatch -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::InvalidMeasurementRow ->
+        |measurements|::MeasurementErrorKind::InvalidMeasurementRow ->
             match expected {
-                |meas|::MeasurementErrorKind::InvalidMeasurementRow -> true,
+                |measurements|::MeasurementErrorKind::InvalidMeasurementRow -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::DuplicateOrEmptyCases ->
+        |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases ->
             match expected {
-                |meas|::MeasurementErrorKind::DuplicateOrEmptyCases -> true,
+                |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases -> true,
                 _ -> false
             },
-        |meas|::MeasurementErrorKind::BufferOverflow ->
+        |measurements|::MeasurementErrorKind::BufferOverflow ->
             match expected {
-                |meas|::MeasurementErrorKind::BufferOverflow -> true,
+                |measurements|::MeasurementErrorKind::BufferOverflow -> true,
                 _ -> false
             },
         _ -> false
@@ -157,7 +157,7 @@ machine err_is(
 }
 
 machine sample_identity(
-) -> |meas|::MeasurementIdentity {
+) -> |measurements|::MeasurementIdentity {
     // Pool layout (total 400 bytes):
     // 0..12:   "linux_x86_64"
     // 12..76:  64x '1'
@@ -172,7 +172,7 @@ machine sample_identity(
     // 369..380:"linux_arm64"
     // 380..386:"helper"
     // 386..400:"app::other[m2]"
-    |meas|::MeasurementIdentity {
+    |measurements|::MeasurementIdentity {
         target_name: |sum|::TextSpan { offset: 0u64, length: 12u64 },
         compiler_digest_hex: |sum|::TextSpan { offset: 12u64, length: 64u64 },
         compiler_version: |sum|::TextSpan { offset: 76u64, length: 9u64 },
@@ -192,26 +192,26 @@ public machine test_sibling_and_control_remain_visible()
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
-    let identity: |meas|::MeasurementIdentity = sample_identity();
+    let identity: |measurements|::MeasurementIdentity = sample_identity();
 
     let doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tx86_64 8-core 32GiB\ndeclared_environment\tlinux 6.8 performance governor\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t17000\t18000\t20000\t90\t70\t50\t50\t20000\t20100\nnoise\t32\t20000\t24000\t22000\t20000\t70\t90\t50\t50\t20000\t20100";
 
-    mutable out: [u8; 2048];
+    mutable output: [u8; 2048];
     mutable seen: [|sum|::TextSpan; 16];
-    let outcome: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let outcome: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
     assert_true(outcome.ok);
     assert_true(outcome.review);
     assert_true(outcome.case_count == 2u64);
-    let report: @[u8] = @out[0u64..outcome.written];
+    let report: @[u8] = @output[0u64..outcome.written];
     assert_true(contains (report, "ramp n=32 wall=-12.50% cycles=-22.22% relative=-12.50% same_binary=+0.50% improvement"));
     assert_true(contains (report, "noise n=32 wall=+15.00% cycles=+28.57% relative=+15.00% same_binary=+0.50% regression"));
     assert_true(contains (report, "Native binaries: producer-declared (unverified"));
@@ -221,20 +221,20 @@ public machine test_sibling_and_control_remain_visible()
 
     // Noisy control + zero measurement + below floor produce inconclusive note and review=false.
     let noisy_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nctrl\t32\t20000\t24000\t22000\t20000\t70\t90\t50\t50\t20000\t23000\nzero\t4\t20000\t20000\t20000\t20000\t0\t90\t50\t50\t20000\t20000\ntiny\t4\t5000\t6000\t6000\t5000\t90\t90\t50\t50\t20000\t20000";
-    let noisy_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let noisy_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         noisy_doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
     assert_true(noisy_res.ok);
     assert_true(!noisy_res.review);
     assert_true(noisy_res.inconclusive);
-    let noisy_report: @[u8] = @out[0u64..noisy_res.written];
+    let noisy_report: @[u8] = @output[0u64..noisy_res.written];
     assert_true(contains (noisy_report, "noisy control"));
     assert_true(contains (noisy_report, "unresolved (zero measurement)"));
     assert_true(contains (noisy_report, "below floor"));
@@ -242,34 +242,34 @@ public machine test_sibling_and_control_remain_visible()
 
     // Negative twin: NaN value rejected on line 11.
     let nan_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\tNaN\t18000\t20000\t90\t70\t50\t50\t20000\t20100";
-    let nan_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let nan_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         nan_doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
     assert_true(!nan_res.ok);
-    assert_true(err_is(nan_res.error, |meas|::MeasurementErrorKind::InvalidMeasurementRow));
+    assert_true(err_is(nan_res.error, |measurements|::MeasurementErrorKind::InvalidMeasurementRow));
     assert_true(nan_res.error_line == 11u64);
 
     // Negative twin: duplicate case names rejected.
     let dup_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nnoise\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000\nnoise\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
-    let dup_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let dup_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         dup_doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
     assert_true(!dup_res.ok);
-    assert_true(err_is(dup_res.error, |meas|::MeasurementErrorKind::DuplicateOrEmptyCases));
+    assert_true(err_is(dup_res.error, |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases));
 }
 
 public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binaries()
@@ -277,29 +277,29 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
-    let identity: |meas|::MeasurementIdentity = sample_identity();
+    let identity: |measurements|::MeasurementIdentity = sample_identity();
 
-    mutable out: [u8; 1024];
+    mutable output: [u8; 1024];
     mutable seen: [|sum|::TextSpan; 8];
 
     // Legacy `pair\t` header rejected.
     let legacy: @[u8] = "pair\tlinux_x86_64\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\n";
-    let r_legacy: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let r_legacy: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         legacy,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
-    assert_true(!r_legacy.ok && err_is(r_legacy.error, |meas|::MeasurementErrorKind::LegacyPairHeader));
+    assert_true(!r_legacy.ok && err_is(r_legacy.error, |measurements|::MeasurementErrorKind::LegacyPairHeader));
 
     let valid_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
 
     // Every enforceable identity mismatch is rejected with the exact error kind.
-    let wrong_target: |meas|::MeasurementIdentity = |meas|::MeasurementIdentity {
+    let wrong_target: |measurements|::MeasurementIdentity = |measurements|::MeasurementIdentity {
         target_name: |sum|::TextSpan { offset: 369u64, length: 11u64 },
         compiler_digest_hex: identity.compiler_digest_hex,
         compiler_version: identity.compiler_version,
@@ -313,11 +313,11 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
         candidate_optimizations_hex: identity.candidate_optimizations_hex
     };
     assert_true(err_is(
-        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_target, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::TargetMismatch
+        |measurements|::compare_measurements(valid_doc, @id_pool[..], wrong_target, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::TargetMismatch
     ));
 
-    let wrong_compiler: |meas|::MeasurementIdentity = |meas|::MeasurementIdentity {
+    let wrong_compiler: |measurements|::MeasurementIdentity = |measurements|::MeasurementIdentity {
         target_name: identity.target_name,
         compiler_digest_hex: identity.baseline_psi_fingerprint,
         compiler_version: identity.compiler_version,
@@ -331,11 +331,11 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
         candidate_optimizations_hex: identity.candidate_optimizations_hex
     };
     assert_true(err_is(
-        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_compiler, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::CompilerMismatch
+        |measurements|::compare_measurements(valid_doc, @id_pool[..], wrong_compiler, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::CompilerMismatch
     ));
 
-    let wrong_sel: |meas|::MeasurementIdentity = |meas|::MeasurementIdentity {
+    let wrong_selection: |measurements|::MeasurementIdentity = |measurements|::MeasurementIdentity {
         target_name: identity.target_name,
         compiler_digest_hex: identity.compiler_digest_hex,
         compiler_version: identity.compiler_version,
@@ -349,11 +349,11 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
         candidate_optimizations_hex: identity.candidate_optimizations_hex
     };
     assert_true(err_is(
-        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_sel, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::SelectionMismatch
+        |measurements|::compare_measurements(valid_doc, @id_pool[..], wrong_selection, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::SelectionMismatch
     ));
 
-    let wrong_psi: |meas|::MeasurementIdentity = |meas|::MeasurementIdentity {
+    let wrong_psi: |measurements|::MeasurementIdentity = |measurements|::MeasurementIdentity {
         target_name: identity.target_name,
         compiler_digest_hex: identity.compiler_digest_hex,
         compiler_version: identity.compiler_version,
@@ -367,87 +367,87 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
         candidate_optimizations_hex: identity.candidate_optimizations_hex
     };
     assert_true(err_is(
-        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_psi, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::PsiMismatch
+        |measurements|::compare_measurements(valid_doc, @id_pool[..], wrong_psi, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::PsiMismatch
     ));
 
-    mutable wrong_opts: |meas|::MeasurementIdentity = identity;
+    mutable wrong_opts: |measurements|::MeasurementIdentity = identity;
     wrong_opts.candidate_optimizations_hex = identity.baseline_optimizations_hex;
     assert_true(err_is(
-        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_opts, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::OptimizationsMismatch
+        |measurements|::compare_measurements(valid_doc, @id_pool[..], wrong_opts, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::OptimizationsMismatch
     ));
 
     wrong_opts = identity;
     wrong_opts.baseline_optimizations_hex = identity.candidate_optimizations_hex;
     assert_true(err_is(
-        |meas|::compare_measurements(valid_doc, @id_pool[..], wrong_opts, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::OptimizationsMismatch
+        |measurements|::compare_measurements(valid_doc, @id_pool[..], wrong_opts, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::OptimizationsMismatch
     ));
 
     // Binary digest verification: positive match + baseline/candidate mismatch + zero/uppercase digest rejection.
     let digest_a: @[u8] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let digest_b: @[u8] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     let digest_c: @[u8] = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
-    let verified: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let verified: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         valid_doc,
         @id_pool[..],
         identity,
         true,
         digest_a,
         digest_b,
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
     assert_true(verified.ok && !verified.review);
-    assert_true(contains (@out[0u64..verified.written], "Native binaries: verified (BLAKE3 matched supplied files)"));
+    assert_true(contains (@output[0u64..verified.written], "Native binaries: verified (BLAKE3 matched supplied files)"));
 
-    let bad_base: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let bad_base: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         valid_doc,
         @id_pool[..],
         identity,
         true,
         digest_c,
         digest_b,
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
-    assert_true(!bad_base.ok && err_is(bad_base.error, |meas|::MeasurementErrorKind::BaselineBinaryDigestMismatch));
+    assert_true(!bad_base.ok && err_is(bad_base.error, |measurements|::MeasurementErrorKind::BaselineBinaryDigestMismatch));
 
-    let bad_cand: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let bad_cand: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         valid_doc,
         @id_pool[..],
         identity,
         true,
         digest_a,
         digest_c,
-        @mutable out[..],
+        @mutable output[..],
         @mutable seen[..]
     );
-    assert_true(!bad_cand.ok && err_is(bad_cand.error, |meas|::MeasurementErrorKind::CandidateBinaryDigestMismatch));
+    assert_true(!bad_cand.ok && err_is(bad_cand.error, |measurements|::MeasurementErrorKind::CandidateBinaryDigestMismatch));
 
     // Direct non-zero hex digest checks (zero, short, uppercase rejected).
     assert_true(err_is(
-        |meas|::validate_non_zero_hex_digest("0000000000000000000000000000000000000000000000000000000000000000", true),
-        |meas|::MeasurementErrorKind::ZeroBaselineDigest
+        |measurements|::validate_non_zero_hex_digest("0000000000000000000000000000000000000000000000000000000000000000", true),
+        |measurements|::MeasurementErrorKind::ZeroBaselineDigest
     ));
-    assert_true(err_is(|meas|::validate_non_zero_hex_digest("short", true), |meas|::MeasurementErrorKind::InvalidBaselineDigestHex));
+    assert_true(err_is(|measurements|::validate_non_zero_hex_digest("short", true), |measurements|::MeasurementErrorKind::InvalidBaselineDigestHex));
     assert_true(err_is(
-        |meas|::validate_non_zero_hex_digest("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", true),
-        |meas|::MeasurementErrorKind::InvalidBaselineDigestHex
+        |measurements|::validate_non_zero_hex_digest("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", true),
+        |measurements|::MeasurementErrorKind::InvalidBaselineDigestHex
     ));
 
     // Whitespace-only hardware metadata and control-byte environment metadata rejected.
     let bad_hw_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\t   \ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
     assert_true(err_is(
-        |meas|::compare_measurements(bad_hw_doc, @id_pool[..], identity, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::InvalidDeclaredHardware
+        |measurements|::compare_measurements(bad_hw_doc, @id_pool[..], identity, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::InvalidDeclaredHardware
     ));
 
     let bad_env_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\textra\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
     assert_true(err_is(
-        |meas|::compare_measurements(bad_env_doc, @id_pool[..], identity, false, "", "", @mutable out[..], @mutable seen[..]).error,
-        |meas|::MeasurementErrorKind::InvalidDeclaredEnvironment
+        |measurements|::compare_measurements(bad_env_doc, @id_pool[..], identity, false, "", "", @mutable output[..], @mutable seen[..]).error,
+        |measurements|::MeasurementErrorKind::InvalidDeclaredEnvironment
     ));
 }
 
@@ -530,129 +530,129 @@ public machine test_transactional_output_c1_control_rejection_and_percent_overfl
     crashes? Trap
 {
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
-    let identity: |meas|::MeasurementIdentity = sample_identity();
+    let identity: |measurements|::MeasurementIdentity = sample_identity();
     mutable seen: [|sum|::TextSpan; 8];
 
     // 1. Late failure (duplicate case on row 2) leaves sentinel output buffer completely untouched.
     let dup_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nnoise\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000\nnoise\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
-    mutable sentinel_out: [u8; 1024];
-    fill_byte_loop(@mutable sentinel_out[..], 204u8, 0u64);
-    let dup_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    mutable sentinel_output: [u8; 1024];
+    fill_byte_loop(@mutable sentinel_output[..], 204u8, 0u64);
+    let dup_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         dup_doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable sentinel_out[..],
+        @mutable sentinel_output[..],
         @mutable seen[..]
     );
-    assert_true(!dup_res.ok && dup_res.written == 0u64 && err_is(dup_res.error, |meas|::MeasurementErrorKind::DuplicateOrEmptyCases));
-    assert_true(all_byte_loop(@sentinel_out[..], 204u8, 0u64));
+    assert_true(!dup_res.ok && dup_res.written == 0u64 && err_is(dup_res.error, |measurements|::MeasurementErrorKind::DuplicateOrEmptyCases));
+    assert_true(all_byte_loop(@sentinel_output[..], 204u8, 0u64));
 
     // 2. Exact-fit vs 1-byte-short buffer overflow leaves sentinel buffer untouched.
     let valid_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
-    let ok_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    let success_result: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         valid_doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable sentinel_out[..],
+        @mutable sentinel_output[..],
         @mutable seen[..]
     );
-    assert_true(ok_res.ok && ok_res.written > 0u64 && ok_res.written <= 1024u64);
-    let exact_len: u64 = ok_res.written;
-    match exact_len > 0u64 && exact_len <= 1024u64 {
+    assert_true(success_result.ok && success_result.written > 0u64 && success_result.written <= 1024u64);
+    let exact_length: u64 = success_result.written;
+    match exact_length > 0u64 && exact_length <= 1024u64 {
         false -> {
             crash Trap;
         },
         true -> {
-            fill_byte_loop(@mutable sentinel_out[..], 187u8, 0u64);
-            let short_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+            fill_byte_loop(@mutable sentinel_output[..], 187u8, 0u64);
+            let short_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
                 valid_doc,
                 @id_pool[..],
                 identity,
                 false,
                 "",
                 "",
-                @mutable sentinel_out[0u64..exact_len - 1u64],
+                @mutable sentinel_output[0u64..exact_length - 1u64],
                 @mutable seen[..]
             );
-            assert_true(!short_res.ok && short_res.written == 0u64 && err_is(short_res.error, |meas|::MeasurementErrorKind::BufferOverflow));
-            assert_true(all_byte_loop(@sentinel_out[..], 187u8, 0u64));
+            assert_true(!short_res.ok && short_res.written == 0u64 && err_is(short_res.error, |measurements|::MeasurementErrorKind::BufferOverflow));
+            assert_true(all_byte_loop(@sentinel_output[..], 187u8, 0u64));
 
-            let exact_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+            let exact_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
                 valid_doc,
                 @id_pool[..],
                 identity,
                 false,
                 "",
                 "",
-                @mutable sentinel_out[0u64..exact_len],
+                @mutable sentinel_output[0u64..exact_length],
                 @mutable seen[..]
             );
-            assert_true(exact_res.ok && exact_res.written == exact_len);
+            assert_true(exact_res.ok && exact_res.written == exact_length);
         }
     };
 
     // 3. Unicode C1 control (U+009B = 0xC2 0x9B, 8-bit CSI) and invalid UTF-8 (0xFF) in
     //    hardware metadata are rejected, while valid non-control UTF-8 ("café" = 0xC3 0xA9) is accepted.
     let hw_template: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpuXX\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
-    mutable hw_doc_buf: [u8; 1024];
-    copy_slice_loop(@mutable hw_doc_buf[0u64..hw_template.length], hw_template, 0u64);
-    let x_pos: u64 = find_first_byte_loop(@hw_doc_buf[0u64..hw_template.length], 88u8, 0u64);
-    match x_pos <= hw_template.length - 2u64 {
+    mutable hardware_document_buffer: [u8; 1024];
+    copy_slice_loop(@mutable hardware_document_buffer[0u64..hw_template.length], hw_template, 0u64);
+    let placeholder_position: u64 = find_first_byte_loop(@hardware_document_buffer[0u64..hw_template.length], 88u8, 0u64);
+    match placeholder_position <= hw_template.length - 2u64 {
         false -> {
             crash Trap;
         },
         true -> {
             // Patch "XX" -> 0xC2 0x9B (U+009B C1 CSI control): must fail closed.
-            hw_doc_buf[x_pos] = 194u8;
-            hw_doc_buf[x_pos + 1u64] = 155u8;
+            hardware_document_buffer[placeholder_position] = 194u8;
+            hardware_document_buffer[placeholder_position + 1u64] = 155u8;
             assert_true(err_is(
-                |meas|::compare_measurements(
-                    @hw_doc_buf[0u64..hw_template.length],
+                |measurements|::compare_measurements(
+                    @hardware_document_buffer[0u64..hw_template.length],
                     @id_pool[..],
                     identity,
                     false,
                     "",
                     "",
-                    @mutable sentinel_out[..],
+                    @mutable sentinel_output[..],
                     @mutable seen[..]
                 ).error,
-                |meas|::MeasurementErrorKind::InvalidDeclaredHardware
+                |measurements|::MeasurementErrorKind::InvalidDeclaredHardware
             ));
 
             // Patch "XX" -> 0xFF 0x61 (invalid UTF-8): must fail closed.
-            hw_doc_buf[x_pos] = 255u8;
-            hw_doc_buf[x_pos + 1u64] = 97u8;
+            hardware_document_buffer[placeholder_position] = 255u8;
+            hardware_document_buffer[placeholder_position + 1u64] = 97u8;
             assert_true(err_is(
-                |meas|::compare_measurements(
-                    @hw_doc_buf[0u64..hw_template.length],
+                |measurements|::compare_measurements(
+                    @hardware_document_buffer[0u64..hw_template.length],
                     @id_pool[..],
                     identity,
                     false,
                     "",
                     "",
-                    @mutable sentinel_out[..],
+                    @mutable sentinel_output[..],
                     @mutable seen[..]
                 ).error,
-                |meas|::MeasurementErrorKind::InvalidDeclaredHardware
+                |measurements|::MeasurementErrorKind::InvalidDeclaredHardware
             ));
 
             // Patch "XX" -> 0xC3 0xA9 (U+00E9 'é', valid non-control UTF-8): must succeed.
-            hw_doc_buf[x_pos] = 195u8;
-            hw_doc_buf[x_pos + 1u64] = 169u8;
-            assert_true(|meas|::compare_measurements(
-                @hw_doc_buf[0u64..hw_template.length],
+            hardware_document_buffer[placeholder_position] = 195u8;
+            hardware_document_buffer[placeholder_position + 1u64] = 169u8;
+            assert_true(|measurements|::compare_measurements(
+                @hardware_document_buffer[0u64..hw_template.length],
                 @id_pool[..],
                 identity,
                 false,
                 "",
                 "",
-                @mutable sentinel_out[..],
+                @mutable sentinel_output[..],
                 @mutable seen[..]
             ).ok);
         }
@@ -662,17 +662,17 @@ public machine test_transactional_output_c1_control_rejection_and_percent_overfl
     //    instead of silently clamping to +184467440737095516.15%.
     // b_sum = 2e15, a_ref = 1e15 -> rel_num = 2e30; a_sum = 2, b_ref = 1 -> rel_den = 2 -> ratio = 1e30 -> hundredths = 1e34 > u64::MAX.
     let overflow_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\novf\t2\t0.001\t1000000000000\t1000000000000\t0.001\t1\t1\t1000000000000\t0.001\t20000\t20000";
-    fill_byte_loop(@mutable sentinel_out[..], 221u8, 0u64);
-    let ovf_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+    fill_byte_loop(@mutable sentinel_output[..], 221u8, 0u64);
+    let ovf_res: |measurements|::MeasurementCompareResult = |measurements|::compare_measurements(
         overflow_doc,
         @id_pool[..],
         identity,
         false,
         "",
         "",
-        @mutable sentinel_out[..],
+        @mutable sentinel_output[..],
         @mutable seen[..]
     );
-    assert_true(!ovf_res.ok && ovf_res.written == 0u64 && err_is(ovf_res.error, |meas|::MeasurementErrorKind::InvalidMeasurementRow));
-    assert_true(all_byte_loop(@sentinel_out[..], 221u8, 0u64));
+    assert_true(!ovf_res.ok && ovf_res.written == 0u64 && err_is(ovf_res.error, |measurements|::MeasurementErrorKind::InvalidMeasurementRow));
+    assert_true(all_byte_loop(@sentinel_output[..], 221u8, 0u64));
 }

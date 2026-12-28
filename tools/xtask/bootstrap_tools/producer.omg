@@ -4,16 +4,16 @@
 
 use foundation/bytes.omg;
 use foundation/execution.omg;
-use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/filesystem_helpers.omg;
 use foundation/json.omg;
 use foundation/platform.omg as host_platform;
 use foundation/repository.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/process/program_launch.omg;
 use {system}/filesystem/filesystem.omg;
-use {system}/filesystem/filesystem_host.omg as fs_paths;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {wire}/hashes/sha256.omg;
@@ -30,13 +30,15 @@ public data RetainOutcome {
 
 public machine hosted_profile(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     host_target()
 }
 
 public machine host_target(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let outcome: @[u8] = match |host_platform|::HostPlatform::target_id() {
         1u64 -> "linux_x86_64",
         2u64 -> "linux_arm64",
@@ -57,7 +59,8 @@ public machine git_head_commit(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     blocks? run_git_trimmed(repository_root, ["rev-parse", "HEAD"], move out_buffer)
 }
 
@@ -70,7 +73,8 @@ machine run_git_trimmed(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     blocks? run_git_slice_trimmed(repository_root, @git_args[..], move out_buffer)
 }
 
@@ -83,7 +87,8 @@ machine run_git_slice_trimmed(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
@@ -113,9 +118,9 @@ machine run_git_slice_trimmed(
                             |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer }
                         },
                         true -> {
-                            let span_src_1: @[u8] = |bytes|::buffer_slice(@captured_out);
-                            let span_slice_1: @[u8] = |bytes|::trim_ascii_whitespace(span_src_1);
-                            let trimmed: @[u8] = span_slice_1;
+                            let command_output_source: @[u8] = |bytes|::buffer_slice(@captured_out);
+                            let command_output_view: @[u8] = |bytes|::trim_ascii_whitespace(command_output_source);
+                            let trimmed: @[u8] = command_output_view;
                             let append_res: |bytes|::BufferAppendOutcome = |bytes|::buffer_append_bytes(move out_buffer, trimmed);
                             |bytes|::buffer_release(move captured_out);
                             append_res
@@ -135,7 +140,8 @@ public machine dirty_inputs_digest(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     blocks? dirty_inputs_digest_root(repository_root, move out_buffer)
 
     machine dirty_inputs_digest_root(
@@ -146,7 +152,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
@@ -214,7 +221,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
@@ -285,7 +293,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match offset >= entries.length {
             true -> true,
             false -> {
@@ -328,7 +337,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match offset >= entries.length {
             true -> true,
             false -> {
@@ -370,7 +380,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let field_count: u64 = match entry[0] {
             49 -> 9u64,
             117 -> 11u64,
@@ -420,11 +431,12 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(full_path) {
             false -> false,
             true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(full_path as + |fs_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::symlink_metadata(full_path as + |filesystem_paths|::Path) {
                     |filesystem|::MetadataResult::Error { kind } ->
                         match kind {
                             |filesystem|::ErrorKind::NotFound -> {
@@ -455,7 +467,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let field_count: u64 = match entry[0] {
             49 -> 9u64,
             117 -> 11u64,
@@ -503,7 +516,8 @@ public machine dirty_inputs_digest(
         spaces_left: u64
     ) -> u64
         reaches none
-        terminates by spaces_left {
+        terminates by spaces_left
+    {
         let outcome: u64 = match spaces_left == 0u64 {
             true -> position,
             false ->
@@ -532,11 +546,12 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(full_path) {
             false -> false,
             true ->
-                match blocks? |filesystem|::Filesystem::symlink_metadata(full_path as + |fs_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::symlink_metadata(full_path as + |filesystem_paths|::Path) {
                     |filesystem|::MetadataResult::Error { kind } ->
                         match kind {
                             |filesystem|::ErrorKind::NotFound -> {
@@ -567,8 +582,9 @@ public machine dirty_inputs_digest(
     ) -> bool8
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(full_path) {
             false -> false,
             true -> {
                 let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -579,7 +595,7 @@ public machine dirty_inputs_digest(
                     create: false,
                     create_new: false
                 };
-                match blocks? |filesystem|::Filesystem::open_with(full_path as + |fs_paths|::Path, options) {
+                match blocks? |filesystem|::Filesystem::open_with(full_path as + |filesystem_paths|::Path, options) {
                     |filesystem|::OpenResult::Error { kind as _ } -> false,
                     |filesystem|::OpenResult::Ok { file } -> {
                         mutable file_hasher: |sha256|::Sha256;
@@ -610,7 +626,8 @@ public machine dirty_inputs_digest(
             blocks?
             requires chunk.length == 4096u64
             terminates?
-            reaches |fs_auth|::FilesystemContentRead {
+            reaches |filesystem_authority|::FilesystemContentRead
+        {
             let outcome: bool8 = match blocks? |filesystem|::Filesystem::read(file, chunk, 4096) {
                 |filesystem|::IoResult::Error { kind } ->
                     match kind {
@@ -639,19 +656,20 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(full_path) {
             false -> false,
             true ->
                 match |bytes|::buffer_allocate(4096) {
                     |bytes|::BufferCreateOutcome::Failed -> false,
                     |bytes|::BufferCreateOutcome::Ok { buffer as target_buffer } ->
-                        match blocks? |fs_helpers|::read_link_to_buffer(full_path, move target_buffer) {
-                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
+                        match blocks? |filesystem_helpers|::read_link_to_buffer(full_path, move target_buffer) {
+                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
                                 |bytes|::buffer_release(move failed);
                                 false
                             },
-                            |fs_helpers|::CanonicalPathOutcome::Ok { buffer as resolved } -> {
+                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as resolved } -> {
                                 let target_slice: @[u8] = |bytes|::buffer_slice(@resolved);
                                 mutable link_hasher: |sha256|::Sha256;
                                 let target_digest: [u8; 32] = |sha256|::sha256_digest(@mutable link_hasher, target_slice);
@@ -674,7 +692,8 @@ public machine dirty_inputs_digest(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as prefix_buffer } ->
@@ -741,7 +760,8 @@ public machine source_identity(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as status_buffer } -> {
@@ -812,7 +832,8 @@ public machine source_identity(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         transition changes_buffer.length > 0u64 {
             false -> format_identity_clean(move out_buffer, rev_buffer, tree_buffer, changes_buffer),
             true -> blocks? format_identity_dirty(repository_root, move out_buffer, rev_buffer, tree_buffer, changes_buffer)
@@ -827,7 +848,8 @@ public machine source_identity(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let rev_slice: @[u8] = |bytes|::buffer_slice(rev_buffer);
         let tree_slice: @[u8] = |bytes|::buffer_slice(tree_buffer);
         let chg_slice: @[u8] = |bytes|::buffer_slice(changes_buffer);
@@ -849,7 +871,8 @@ public machine source_identity(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(128) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as dirty_buffer } ->
@@ -882,7 +905,8 @@ public machine source_identity(
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
             crashes? Abort
-            reaches |virtual_memory|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             let d_slice: @[u8] = |bytes|::buffer_slice(dirty_buffer);
             let rev_slice: @[u8] = |bytes|::buffer_slice(rev_buffer);
             let tree_slice: @[u8] = |bytes|::buffer_slice(tree_buffer);
@@ -907,7 +931,8 @@ public machine source_identity(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_string_field(move buffer, 1, "revision", rev_slice, true) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_revision } ->
@@ -927,7 +952,8 @@ public machine source_identity(
 public machine is_optimized_level(
     level: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |bytes|::slice_equal(level, "1") || |bytes|::slice_equal(level, "2") || |bytes|::slice_equal(level, "3") || |bytes|::slice_equal(level, "s")
         || |bytes|::slice_equal(level, "z")
 }
@@ -936,7 +962,8 @@ public machine optimized(
     opt_level: @[u8],
     rustflags: @[@[u8]]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match is_optimized_level(opt_level) {
         false -> false,
         true -> check_flags(rustflags, 0u64)
@@ -949,7 +976,8 @@ public machine optimized(
     ) -> bool8
         requires index <= rustflags.length
         reaches none
-        terminates by rustflags.length - index {
+        terminates by rustflags.length - index
+    {
         let outcome: bool8 = match index >= rustflags.length {
             true -> true,
             false -> {
@@ -971,7 +999,8 @@ public machine optimized(
     machine is_allowed_option(
         option: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |bytes|::starts_with(option, "opt-level=") && option.length >= 10u64 {
             true -> is_optimized_level(@option[10..option.length]),
             false -> true
@@ -985,7 +1014,8 @@ public machine optimized(
         flag: @[u8]
     ) -> bool8
         requires index < rustflags.length
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match |bytes|::slice_equal(flag, "-C") || |bytes|::slice_equal(flag, "--codegen") {
             true ->
                 match index + 1u64 < rustflags.length {
@@ -1010,7 +1040,8 @@ public machine optimized_fingerprint_json(
     opt_level: @[u8],
     fingerprint_json: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: bool8 = match is_optimized_level(opt_level) {
         false -> false,
         true -> {
@@ -1031,7 +1062,8 @@ public machine optimized_fingerprint_json(
     ) -> bool8
         requires position <= array_end && array_end <= text.length
         reaches none
-        terminates by array_end - position {
+        terminates by array_end - position
+    {
         let outcome: bool8 = match position >= array_end {
             true -> false,
             false -> {
@@ -1061,7 +1093,8 @@ public machine optimized_fingerprint_json(
     ) -> bool8
         requires quote_start < array_end && array_end <= text.length && text[quote_start] == 34u8
         reaches none
-        terminates by array_end - quote_start {
+        terminates by array_end - quote_start
+    {
         let close_pos: u64 = |json|::scan_json_string_end(text, quote_start);
         let outcome: bool8 = match close_pos >= array_end || close_pos <= quote_start {
             true -> false,
@@ -1105,7 +1138,8 @@ public machine optimized_fingerprint_json(
         requires position <= end_pos && end_pos <= raw_quoted.length && written <= dest.length && dest.length == 32u64
         ensures result <= 32u64
         reaches none
-        terminates by end_pos - position {
+        terminates by end_pos - position
+    {
         let outcome: u64 = match position >= end_pos || written >= 32u64 {
             true -> written,
             false -> {
@@ -1155,7 +1189,8 @@ public machine optimized_fingerprint_json(
         prefix: @[u8],
         expect_opt_value: bool8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let outcome: bool8 = match expect_opt_value {
             true ->
                 match |bytes|::starts_with(prefix, "opt-level=") && prefix.length >= 10u64 {
@@ -1194,22 +1229,23 @@ public machine unit_fingerprints(
     target_name: @[u8],
     out_path_buffer: |bytes|::DynamicBytes,
     out_count: @mutable u64
-) -> |fs_helpers|::CanonicalPathOutcome
+) -> |filesystem_helpers|::CanonicalPathOutcome
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     $out_count = 0u64;
-    let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(directory) {
-        false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
+    let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |byte_observation|::no_nul(directory) {
+        false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
         true ->
-            match blocks? |filesystem|::Filesystem::open_dir(directory as + |fs_paths|::Path) {
-                |filesystem|::OpenDirResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
+            match blocks? |filesystem|::Filesystem::open_dir(directory as + |filesystem_paths|::Path) {
+                |filesystem|::OpenDirResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
                 |filesystem|::OpenDirResult::Ok { directory as dir_handle } -> {
                     mutable mut_dir: |filesystem|::ReadDir = move dir_handle;
                     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-                    let entry_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? scan_entries(
+                    let entry_outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? scan_entries(
                         @mutable mut_dir,
                         directory,
                         target_name,
@@ -1231,15 +1267,16 @@ public machine unit_fingerprints(
         is_win: bool8,
         out_path_buffer: |bytes|::DynamicBytes,
         out_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
-            |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
-            |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_path_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+            |filesystem|::DirEntryResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
+            |filesystem|::DirEntryResult::End -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_path_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
                 let name_len: u64 = |bytes|::min_u64(entry.name_len, 765u64);
                 let name_slice: @[u8] = @entry.name[0..name_len];
@@ -1255,7 +1292,7 @@ public machine unit_fingerprints(
                                 |bytes|::buffer_clear(@mutable mutable_buffer);
                                 match |bytes|::path_join_to_buffer(move mutable_buffer, directory, name_slice, is_win) {
                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
-                                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } ->
                                         blocks? scan_entries(dir_handle, directory, target_name, is_win, move ready, out_count)
                                 }
@@ -1272,7 +1309,8 @@ public machine unit_fingerprints(
         name: @[u8],
         target_name: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let suffix_tail_len: u64 = 5u64; // ".json"
         let outcome: bool8 = match name.length < 6u64 {
             true -> false,
@@ -1300,44 +1338,45 @@ public machine artifact_fingerprints(
     digest_hex: @[u8],
     is_binary: bool8,
     out_fingerprint_path: |bytes|::DynamicBytes
-) -> |fs_helpers|::CanonicalPathOutcome
+) -> |filesystem_helpers|::CanonicalPathOutcome
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let span_src_2: @[u8] = file_path;
-    let span_bounds_2: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_2);
-    let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
-    let directory: @[u8] = span_slice_2;
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let file_directory_source: @[u8] = file_path;
+    let file_directory_bounds: |bytes|::ByteSpan = |bytes|::path_parent_span(file_directory_source);
+    let file_directory_view: @[u8] = @file_directory_source[file_directory_bounds.start..file_directory_bounds.end];
+    let directory: @[u8] = file_directory_view;
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    let outcome: |fs_helpers|::CanonicalPathOutcome = match directory.length == 0u64 {
-        true -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
+    let outcome: |filesystem_helpers|::CanonicalPathOutcome = match directory.length == 0u64 {
+        true -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
         false -> {
-            let span_src_3: @[u8] = directory;
-            let span_bounds_3: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_3);
-            let span_slice_3: @[u8] = @span_src_3[span_bounds_3.start..span_bounds_3.end];
-            match |bytes|::slice_equal(span_slice_3, "out") {
+            let output_directory_name_source: @[u8] = directory;
+            let output_directory_name_bounds: |bytes|::ByteSpan = |bytes|::path_file_name_span(output_directory_name_source);
+            let output_directory_name_view: @[u8] = @output_directory_name_source[output_directory_name_bounds.start..output_directory_name_bounds.end];
+            match |bytes|::slice_equal(output_directory_name_view, "out") {
                 true -> {
-                    let span_src_4: @[u8] = directory;
-                    let span_bounds_4: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_4);
-                    let span_slice_4: @[u8] = @span_src_4[span_bounds_4.start..span_bounds_4.end];
-                    let unit_dir: @[u8] = span_slice_4;
+                    let build_unit_directory_source: @[u8] = directory;
+                    let build_unit_directory_bounds: |bytes|::ByteSpan = |bytes|::path_parent_span(build_unit_directory_source);
+                    let build_unit_directory_view: @[u8] = @build_unit_directory_source[build_unit_directory_bounds.start..build_unit_directory_bounds.end];
+                    let unit_dir: @[u8] = build_unit_directory_view;
                     match unit_dir.length == 0u64 {
-                        true -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
+                        true -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
                         false ->
                             match |bytes|::buffer_allocate(4096) {
-                                |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
+                                |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
                                 |bytes|::BufferCreateOutcome::Ok { buffer as fp_dir_buffer } ->
                                     match |bytes|::path_join_to_buffer(move fp_dir_buffer, unit_dir, "fingerprint", is_win) {
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                             |bytes|::buffer_release(move failed);
-                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path }
+                                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path }
                                         },
                                         |bytes|::BufferAppendOutcome::Ok { buffer as fp_dir } -> {
                                             let fp_slice: @[u8] = |bytes|::buffer_slice(@fp_dir);
                                             mutable found_count: u64 = 0u64;
-                                            let fp_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? unit_fingerprints(
+                                            let fp_outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? unit_fingerprints(
                                                 fp_slice,
                                                 target_name,
                                                 move out_fingerprint_path,
@@ -1345,12 +1384,12 @@ public machine artifact_fingerprints(
                                             );
                                             |bytes|::buffer_release(move fp_dir);
                                             match fp_outcome {
-                                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
-                                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                                |fs_helpers|::CanonicalPathOutcome::Ok { buffer as matched_fp } ->
+                                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
+                                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as matched_fp } ->
                                                     match found_count == 1u64 {
-                                                        true -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move matched_fp },
-                                                        false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move matched_fp }
+                                                        true -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move matched_fp },
+                                                        false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move matched_fp }
                                                     }
                                             }
                                         }
@@ -1372,34 +1411,45 @@ public machine artifact_fingerprints(
         is_binary: bool8,
         is_win: bool8,
         out_fingerprint_path: |bytes|::DynamicBytes
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let span_src_5: @[u8] = directory;
-        let span_bounds_5: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_5);
-        let span_slice_5: @[u8] = @span_src_5[span_bounds_5.start..span_bounds_5.end];
-        let dir_name: @[u8] = span_slice_5;
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let parent_name_source: @[u8] = directory;
+        let parent_name_bounds: |bytes|::ByteSpan = |bytes|::path_file_name_span(parent_name_source);
+        let parent_name_view: @[u8] = @parent_name_source[parent_name_bounds.start..parent_name_bounds.end];
+        let dir_name: @[u8] = parent_name_view;
         let is_examples: bool8 = |bytes|::slice_equal(dir_name, "examples");
         let is_deps: bool8 = |bytes|::slice_equal(dir_name, "deps");
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match is_examples {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match is_examples {
             true -> {
-                let span_src_6: @[u8] = directory;
-                let span_bounds_6: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_6);
-                let span_slice_6: @[u8] = @span_src_6[span_bounds_6.start..span_bounds_6.end];
-                blocks? search_with_profile(file_path, span_slice_6, "examples", false, target_name, digest_hex, is_binary, is_win, move out_fingerprint_path)
+                let examples_profile_source: @[u8] = directory;
+                let examples_profile_bounds: |bytes|::ByteSpan = |bytes|::path_parent_span(examples_profile_source);
+                let examples_profile_view: @[u8] = @examples_profile_source[examples_profile_bounds.start..examples_profile_bounds.end];
+                blocks? search_with_profile(
+                    file_path,
+                    examples_profile_view,
+                    "examples",
+                    false,
+                    target_name,
+                    digest_hex,
+                    is_binary,
+                    is_win,
+                    move out_fingerprint_path
+                )
             },
             false ->
                 match is_deps {
                     true -> {
-                        let span_src_7: @[u8] = directory;
-                        let span_bounds_7: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_7);
-                        let span_slice_7: @[u8] = @span_src_7[span_bounds_7.start..span_bounds_7.end];
+                        let dependencies_profile_source: @[u8] = directory;
+                        let dependencies_profile_bounds: |bytes|::ByteSpan = |bytes|::path_parent_span(dependencies_profile_source);
+                        let dependencies_profile_view: @[u8] = @dependencies_profile_source[dependencies_profile_bounds.start..dependencies_profile_bounds.end];
                         blocks? search_with_profile(
                             file_path,
-                            span_slice_7,
+                            dependencies_profile_view,
                             "deps",
                             true,
                             target_name,
@@ -1425,14 +1475,15 @@ public machine artifact_fingerprints(
             is_binary: bool8,
             is_win: bool8,
             out_fingerprint_path: |bytes|::DynamicBytes
-        ) -> |fs_helpers|::CanonicalPathOutcome
+        ) -> |filesystem_helpers|::CanonicalPathOutcome
             blocks?
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
             mutable match_count: u64 = 0u64;
-            let after_cargo: |fs_helpers|::CanonicalPathOutcome = blocks? scan_cargo_fingerprints(
+            let after_cargo: |filesystem_helpers|::CanonicalPathOutcome = blocks? scan_cargo_fingerprints(
                 profile_dir,
                 sub_folder,
                 target_name,
@@ -1441,22 +1492,23 @@ public machine artifact_fingerprints(
                 move out_fingerprint_path,
                 @mutable match_count
             );
-            let outcome: |fs_helpers|::CanonicalPathOutcome = match after_cargo {
-                |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                |fs_helpers|::CanonicalPathOutcome::Ok { buffer as matched_after_cargo } ->
+            let outcome: |filesystem_helpers|::CanonicalPathOutcome = match after_cargo {
+                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
+                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as matched_after_cargo } ->
                     match is_binary && !is_deps {
                         false ->
                             match match_count == 1u64 {
-                                true -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move matched_after_cargo },
-                                false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move matched_after_cargo }
+                                true -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move matched_after_cargo },
+                                false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move matched_after_cargo }
                             },
                         true -> {
-                            let span_src_8: @[u8] = file_path;
-                            let span_bounds_8: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_8);
-                            let span_slice_8: @[u8] = @span_src_8[span_bounds_8.start..span_bounds_8.end];
-                            let after_mbx: |fs_helpers|::CanonicalPathOutcome = blocks? scan_mbx_builds(
+                            let target_file_name_source: @[u8] = file_path;
+                            let target_file_name_bounds: |bytes|::ByteSpan = |bytes|::path_file_name_span(target_file_name_source);
+                            let target_file_name_view: @[u8] = @target_file_name_source[target_file_name_bounds.start..target_file_name_bounds.end];
+                            let after_mbx: |filesystem_helpers|::CanonicalPathOutcome = blocks? scan_mbx_builds(
                                 profile_dir,
-                                span_slice_8,
+                                target_file_name_view,
                                 target_name,
                                 digest_hex,
                                 is_win,
@@ -1464,12 +1516,12 @@ public machine artifact_fingerprints(
                                 @mutable match_count
                             );
                             match after_mbx {
-                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
-                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                |fs_helpers|::CanonicalPathOutcome::Ok { buffer as final_buffer } ->
+                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
+                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as final_buffer } ->
                                     match match_count == 1u64 {
-                                        true -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move final_buffer },
-                                        false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move final_buffer }
+                                        true -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move final_buffer },
+                                        false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move final_buffer }
                                     }
                             }
                         }
@@ -1487,23 +1539,24 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as fp_root_buffer } ->
                 match |bytes|::path_join_to_buffer(move fp_root_buffer, profile_dir, ".fingerprint", is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as fp_root } -> {
                         let fp_root_slice: @[u8] = |bytes|::buffer_slice(@fp_root);
-                        let walk_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? open_and_walk_cargo(
+                        let walk_outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? open_and_walk_cargo(
                             fp_root_slice,
                             profile_dir,
                             sub_folder,
@@ -1530,20 +1583,21 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(fp_root_slice) {
-            false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |byte_observation|::no_nul(fp_root_slice) {
+            false -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             true ->
-                match blocks? |filesystem|::Filesystem::open_dir(fp_root_slice as + |fs_paths|::Path) {
-                    |filesystem|::OpenDirResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+                match blocks? |filesystem|::Filesystem::open_dir(fp_root_slice as + |filesystem_paths|::Path) {
+                    |filesystem|::OpenDirResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
                     |filesystem|::OpenDirResult::Ok { directory as dir_handle } -> {
                         mutable mut_dir: |filesystem|::ReadDir = move dir_handle;
-                        let walk_res: |fs_helpers|::CanonicalPathOutcome = blocks? walk_cargo_units(
+                        let walk_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? walk_cargo_units(
                             @mutable mut_dir,
                             fp_root_slice,
                             profile_dir,
@@ -1572,15 +1626,16 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
-            |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
-            |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+            |filesystem|::DirEntryResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+            |filesystem|::DirEntryResult::End -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
                 let name_len: u64 = |bytes|::min_u64(entry.name_len, 765u64);
                 let unit_name: @[u8] = @entry.name[0..name_len];
@@ -1642,16 +1697,17 @@ public machine artifact_fingerprints(
                                         ),
                                     true ->
                                         match |bytes|::buffer_allocate(4096) {
-                                            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+                                            |bytes|::BufferCreateOutcome::Failed ->
+                                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
                                             |bytes|::BufferCreateOutcome::Ok { buffer as unit_path_buffer } ->
                                                 match |bytes|::path_join_to_buffer(move unit_path_buffer, fp_root_slice, unit_name, is_win) {
                                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                                         |bytes|::buffer_release(move failed);
-                                                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                                                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                                                     },
                                                     |bytes|::BufferAppendOutcome::Ok { buffer as unit_dir_buffer } -> {
                                                         let unit_dir: @[u8] = |bytes|::buffer_slice(@unit_dir_buffer);
-                                                        let next_buffer: |fs_helpers|::CanonicalPathOutcome = blocks? record_matching_unit_fp(
+                                                        let next_buffer: |filesystem_helpers|::CanonicalPathOutcome = blocks? record_matching_unit_fp(
                                                             unit_dir,
                                                             target_name,
                                                             move out_fp_buffer,
@@ -1659,9 +1715,9 @@ public machine artifact_fingerprints(
                                                         );
                                                         |bytes|::buffer_release(move unit_dir_buffer);
                                                         match next_buffer {
-                                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
-                                                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                                            |fs_helpers|::CanonicalPathOutcome::Ok { buffer as updated_buffer } ->
+                                                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
+                                                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as updated_buffer } ->
                                                                 blocks? walk_cargo_units(
                                                                     dir_handle,
                                                                     fp_root_slice,
@@ -1691,28 +1747,29 @@ public machine artifact_fingerprints(
         target_name: @[u8],
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable fp_count: u64 = 0u64;
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as candidate_fp } ->
                 match blocks? unit_fingerprints(unit_fp_dir, target_name, move candidate_fp, @mutable fp_count) {
-                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
+                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                     },
-                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ready_fp } -> {
+                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as ready_fp } -> {
                         let old_count: u64 = $match_count;
                         $match_count = $match_count +| fp_count;
                         match fp_count == 1u64 && old_count == 0u64 {
                             false -> {
                                 |bytes|::buffer_release(move ready_fp);
-                                |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer }
+                                |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer }
                             },
                             true -> update_out_fp(move out_fp_buffer, move ready_fp)
                         }
@@ -1725,27 +1782,29 @@ public machine artifact_fingerprints(
     machine update_out_fp(
         out_fp_buffer: |bytes|::DynamicBytes,
         ready_fp: |bytes|::DynamicBytes
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let fp_slice: @[u8] = |bytes|::buffer_slice(@ready_fp);
-        let copy_outcome: |fs_helpers|::CanonicalPathOutcome = copy_fp_slice(move out_fp_buffer, fp_slice);
+        let copy_outcome: |filesystem_helpers|::CanonicalPathOutcome = copy_fp_slice(move out_fp_buffer, fp_slice);
         |bytes|::buffer_release(move ready_fp);
         copy_outcome
 
         machine copy_fp_slice(
             out_fp_buffer: |bytes|::DynamicBytes,
             fp_slice: @[u8]
-        ) -> |fs_helpers|::CanonicalPathOutcome
+        ) -> |filesystem_helpers|::CanonicalPathOutcome
             crashes? Trap
             crashes? Abort
-            reaches |virtual_memory|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             mutable mut_out: |bytes|::DynamicBytes = move out_fp_buffer;
             |bytes|::buffer_clear(@mutable mut_out);
-            let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_append_bytes(move mut_out, fp_slice) {
-                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                |bytes|::BufferAppendOutcome::Ok { buffer as stored } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move stored }
+            let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_append_bytes(move mut_out, fp_slice) {
+                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                |bytes|::BufferAppendOutcome::Ok { buffer as stored } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move stored }
             };
             outcome
         }
@@ -1765,7 +1824,8 @@ public machine artifact_fingerprints(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as sub_buffer } ->
@@ -1808,7 +1868,8 @@ public machine artifact_fingerprints(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_byte(move buffer, sep) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_sep } ->
@@ -1841,11 +1902,12 @@ public machine artifact_fingerprints(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: bool8 = match |byte_obs|::no_nul(path) {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(path) {
             false -> false,
             true ->
-                match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
+                match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_paths|::Path) {
                     |filesystem|::MetadataResult::Error { kind as _ } -> false,
                     |filesystem|::MetadataResult::Ok { meta } ->
                         match meta.kind {
@@ -1871,23 +1933,24 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as builds_buffer } ->
                 match |bytes|::path_join_to_buffer(move builds_buffer, profile_dir, "build", is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as builds_dir } -> {
                         let builds_slice: @[u8] = |bytes|::buffer_slice(@builds_dir);
-                        let builds_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? open_and_walk_builds(
+                        let builds_outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? open_and_walk_builds(
                             builds_slice,
                             file_name,
                             target_name,
@@ -1912,20 +1975,21 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(builds_slice) {
-            false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |byte_observation|::no_nul(builds_slice) {
+            false -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             true ->
-                match blocks? |filesystem|::Filesystem::open_dir(builds_slice as + |fs_paths|::Path) {
-                    |filesystem|::OpenDirResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+                match blocks? |filesystem|::Filesystem::open_dir(builds_slice as + |filesystem_paths|::Path) {
+                    |filesystem|::OpenDirResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
                     |filesystem|::OpenDirResult::Ok { directory as pkg_dir } -> {
                         mutable mut_pkg: |filesystem|::ReadDir = move pkg_dir;
-                        let pkg_res: |fs_helpers|::CanonicalPathOutcome = blocks? walk_build_packages(
+                        let pkg_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? walk_build_packages(
                             @mutable mut_pkg,
                             builds_slice,
                             file_name,
@@ -1952,15 +2016,16 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(pkg_dir) {
-            |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
-            |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(pkg_dir) {
+            |filesystem|::DirEntryResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+            |filesystem|::DirEntryResult::End -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
                 let name_len: u64 = |bytes|::min_u64(entry.name_len, 765u64);
                 let pkg_name: @[u8] = @entry.name[0..name_len];
@@ -1968,16 +2033,16 @@ public machine artifact_fingerprints(
                     false -> blocks? walk_build_packages(pkg_dir, builds_slice, file_name, target_name, digest_hex, is_win, move out_fp_buffer, match_count),
                     true ->
                         match |bytes|::buffer_allocate(4096) {
-                            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+                            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
                             |bytes|::BufferCreateOutcome::Ok { buffer as pkg_buffer } ->
                                 match |bytes|::path_join_to_buffer(move pkg_buffer, builds_slice, pkg_name, is_win) {
                                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                         |bytes|::buffer_release(move failed);
-                                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as pkg_path_buffer } -> {
                                         let pkg_path: @[u8] = |bytes|::buffer_slice(@pkg_path_buffer);
-                                        let next_out: |fs_helpers|::CanonicalPathOutcome = blocks? open_and_walk_units(
+                                        let next_out: |filesystem_helpers|::CanonicalPathOutcome = blocks? open_and_walk_units(
                                             pkg_path,
                                             file_name,
                                             target_name,
@@ -1988,9 +2053,9 @@ public machine artifact_fingerprints(
                                         );
                                         |bytes|::buffer_release(move pkg_path_buffer);
                                         match next_out {
-                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
-                                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                            |fs_helpers|::CanonicalPathOutcome::Ok { buffer as updated_buffer } ->
+                                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
+                                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as updated_buffer } ->
                                                 blocks? walk_build_packages(
                                                     pkg_dir,
                                                     builds_slice,
@@ -2019,20 +2084,21 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(pkg_path) {
-            false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |byte_observation|::no_nul(pkg_path) {
+            false -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             true ->
-                match blocks? |filesystem|::Filesystem::open_dir(pkg_path as + |fs_paths|::Path) {
-                    |filesystem|::OpenDirResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+                match blocks? |filesystem|::Filesystem::open_dir(pkg_path as + |filesystem_paths|::Path) {
+                    |filesystem|::OpenDirResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
                     |filesystem|::OpenDirResult::Ok { directory as unit_dir } -> {
                         mutable mut_unit: |filesystem|::ReadDir = move unit_dir;
-                        let u_res: |fs_helpers|::CanonicalPathOutcome = blocks? walk_build_units(
+                        let u_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? walk_build_units(
                             @mutable mut_unit,
                             pkg_path,
                             file_name,
@@ -2059,29 +2125,30 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(unit_dir) {
-            |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
-            |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(unit_dir) {
+            |filesystem|::DirEntryResult::Error { kind as _ } -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+            |filesystem|::DirEntryResult::End -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
                 let name_len: u64 = |bytes|::min_u64(entry.name_len, 765u64);
                 let unit_name: @[u8] = @entry.name[0..name_len];
                 match |bytes|::buffer_allocate(4096) {
-                    |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+                    |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
                     |bytes|::BufferCreateOutcome::Ok { buffer as unit_buffer } ->
                         match |bytes|::path_join_to_buffer(move unit_buffer, pkg_path, unit_name, is_win) {
                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                 |bytes|::buffer_release(move failed);
-                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                             },
                             |bytes|::BufferAppendOutcome::Ok { buffer as unit_path_buffer } -> {
                                 let unit_path: @[u8] = |bytes|::buffer_slice(@unit_path_buffer);
-                                let next_out: |fs_helpers|::CanonicalPathOutcome = blocks? check_one_build_unit(
+                                let next_out: |filesystem_helpers|::CanonicalPathOutcome = blocks? check_one_build_unit(
                                     unit_path,
                                     file_name,
                                     target_name,
@@ -2092,9 +2159,9 @@ public machine artifact_fingerprints(
                                 );
                                 |bytes|::buffer_release(move unit_path_buffer);
                                 match next_out {
-                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
-                                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
-                                    |fs_helpers|::CanonicalPathOutcome::Ok { buffer as updated_buffer } ->
+                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
+                                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
+                                    |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as updated_buffer } ->
                                         blocks? walk_build_units(
                                             unit_dir,
                                             pkg_path,
@@ -2122,19 +2189,20 @@ public machine artifact_fingerprints(
         is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as out_dir_buffer } ->
                 match |bytes|::path_join_to_buffer(move out_dir_buffer, unit_path, "out", is_win) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                         |bytes|::buffer_release(move failed);
-                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as out_dir } -> {
                         let od_slice: @[u8] = |bytes|::buffer_slice(@out_dir);
@@ -2156,19 +2224,19 @@ public machine artifact_fingerprints(
                         };
                         |bytes|::buffer_release(move out_dir);
                         match matched {
-                            false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
+                            false -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
                             true ->
                                 match |bytes|::buffer_allocate(4096) {
-                                    |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
+                                    |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
                                     |bytes|::BufferCreateOutcome::Ok { buffer as fp_dir_buffer } ->
                                         match |bytes|::path_join_to_buffer(move fp_dir_buffer, unit_path, "fingerprint", is_win) {
                                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                                 |bytes|::buffer_release(move failed);
-                                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
+                                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer }
                                             },
                                             |bytes|::BufferAppendOutcome::Ok { buffer as fp_dir } -> {
                                                 let fd_slice: @[u8] = |bytes|::buffer_slice(@fp_dir);
-                                                let unit_fp_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? record_matching_unit_fp(
+                                                let unit_fp_outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? record_matching_unit_fp(
                                                     fd_slice,
                                                     target_name,
                                                     move out_fp_buffer,
@@ -2194,8 +2262,9 @@ public machine digest_file_hex(
     requires output_hex.length >= 64
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let outcome: bool8 = match |byte_obs|::no_nul(path) {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> {
             let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -2206,7 +2275,7 @@ public machine digest_file_hex(
                 create: false,
                 create_new: false
             };
-            match blocks? |filesystem|::Filesystem::open_with(path as + |fs_paths|::Path, options) {
+            match blocks? |filesystem|::Filesystem::open_with(path as + |filesystem_paths|::Path, options) {
                 |filesystem|::OpenResult::Error { kind as _ } -> false,
                 |filesystem|::OpenResult::Ok { file } -> {
                     mutable file_hasher: |sha256|::Sha256;
@@ -2236,7 +2305,8 @@ public machine digest_file_hex(
         blocks?
         requires chunk.length == 4096u64
         terminates?
-        reaches |fs_auth|::FilesystemContentRead {
+        reaches |filesystem_authority|::FilesystemContentRead
+    {
         let outcome: bool8 = match blocks? |filesystem|::Filesystem::read(file, chunk, 4096) {
             |filesystem|::IoResult::Error { kind } ->
                 match kind {
@@ -2263,7 +2333,8 @@ machine append_normalized_crate_name(
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     step(move buffer, name, 0u64)
 
     machine step(
@@ -2275,7 +2346,8 @@ machine append_normalized_crate_name(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by name.length - index {
+        terminates by name.length - index
+    {
         let outcome: |bytes|::BufferAppendOutcome = match index >= name.length {
             true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
             false -> {
@@ -2308,7 +2380,8 @@ public machine artifact_receipt(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
     let outcome: |bytes|::BufferAppendOutcome = match blocks? digest_file_hex(file_path, out_sha256_hex) {
         false -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json },
         true ->
@@ -2329,7 +2402,7 @@ public machine artifact_receipt(
                                 },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as norm_buffer } -> {
                                     let norm_name: @[u8] = |bytes|::buffer_slice(@norm_buffer);
-                                    let fp_res: |fs_helpers|::CanonicalPathOutcome = blocks? artifact_fingerprints(
+                                    let fp_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? artifact_fingerprints(
                                         file_path,
                                         norm_name,
                                         @out_sha256_hex[0..64],
@@ -2338,11 +2411,11 @@ public machine artifact_receipt(
                                     );
                                     |bytes|::buffer_release(move norm_buffer);
                                     match fp_res {
-                                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
+                                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
                                             |bytes|::buffer_release(move failed);
                                             |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                                         },
-                                        |fs_helpers|::CanonicalPathOutcome::Ok { buffer as fp_path_buffer } -> {
+                                        |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as fp_path_buffer } -> {
                                             let fp_path: @[u8] = |bytes|::buffer_slice(@fp_path_buffer);
                                             let formatted_receipt: |bytes|::BufferAppendOutcome = blocks? read_and_format_receipt(
                                                 file_path,
@@ -2375,24 +2448,25 @@ public machine artifact_receipt(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json },
             |bytes|::BufferCreateOutcome::Ok { buffer as fp_bytes_buffer } ->
-                match blocks? |fs_helpers|::read_entire_file_exact(fp_path, move fp_bytes_buffer) {
-                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
+                match blocks? |filesystem_helpers|::read_entire_file_exact(fp_path, move fp_bytes_buffer) {
+                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                     },
-                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                     },
-                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                     },
-                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_fp } ->
+                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_fp } ->
                         match is_loaded_fp_optimized(opt_level, @loaded_fp) {
                             false -> {
                                 |bytes|::buffer_release(move loaded_fp);
@@ -2408,7 +2482,8 @@ public machine artifact_receipt(
             opt_level: @[u8],
             loaded_fp: @|bytes|::DynamicBytes
         ) -> bool8
-            reaches none {
+            reaches none
+        {
             let fp_contents: @[u8] = |bytes|::buffer_slice(loaded_fp);
             optimized_fingerprint_json(opt_level, fp_contents)
         }
@@ -2423,7 +2498,8 @@ public machine artifact_receipt(
         ) -> |bytes|::BufferAppendOutcome
             crashes? Trap
             crashes? Abort
-            reaches |virtual_memory|::OsPageMemory {
+            reaches |virtual_memory|::OsPageMemory
+        {
             let fp_contents: @[u8] = |bytes|::buffer_slice(@loaded_fp);
             mutable fp_sha_hex: [u8; 64];
             |execution|::digest_bytes(fp_contents, @mutable fp_sha_hex[..]);
@@ -2459,7 +2535,8 @@ public machine artifact_receipt(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_receipt_json, "{\n") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->
@@ -2519,7 +2596,8 @@ public machine artifact_receipt(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         append_raw_json_field_at(move buffer, 1, key, raw_value, trailing_comma)
     }
 
@@ -2532,7 +2610,8 @@ public machine artifact_receipt(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_key_prefix(move buffer, depth, key) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
@@ -2559,11 +2638,12 @@ public machine retain_artifact(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let span_src_9: @[u8] = source_path;
-    let span_bounds_9: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_9);
-    let span_slice_9: @[u8] = @span_src_9[span_bounds_9.start..span_bounds_9.end];
-    let file_name: @[u8] = span_slice_9;
+    reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+{
+    let source_basename_source: @[u8] = source_path;
+    let source_basename_bounds: |bytes|::ByteSpan = |bytes|::path_file_name_span(source_basename_source);
+    let source_basename_view: @[u8] = @source_basename_source[source_basename_bounds.start..source_basename_bounds.end];
+    let file_name: @[u8] = source_basename_view;
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     let outcome: RetainOutcome = match file_name.length == 0u64 {
         true -> RetainOutcome::Failed {
@@ -2609,7 +2689,8 @@ public machine retain_artifact(
     ) -> bool8
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let ret_slice: @[u8] = |bytes|::buffer_slice(retained_buffer);
         mutable expected_sha: [u8; 64];
         blocks? validate_and_copy(source_path, ret_slice, @mutable expected_sha[..])
@@ -2623,7 +2704,8 @@ public machine retain_artifact(
         requires expected_sha.length >= 64
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match blocks? digest_file_hex(source_path, expected_sha) {
             false -> false,
             true -> blocks? copy_and_verify_file(source_path, dest_path, expected_sha)
@@ -2644,7 +2726,8 @@ public machine retain_artifact(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         mutable expected_sha: [u8; 64];
         let ret_slice: @[u8] = |bytes|::buffer_slice(@retained_buffer);
         let outcome: RetainOutcome = match blocks? digest_file_hex(ret_slice, @mutable expected_sha[..]) {
@@ -2679,7 +2762,7 @@ public machine retain_artifact(
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as norm_buffer } -> {
                                         let norm_name: @[u8] = |bytes|::buffer_slice(@norm_buffer);
-                                        let fp_res: |fs_helpers|::CanonicalPathOutcome = blocks? artifact_fingerprints(
+                                        let fp_res: |filesystem_helpers|::CanonicalPathOutcome = blocks? artifact_fingerprints(
                                             source_path,
                                             norm_name,
                                             @expected_sha[..],
@@ -2688,14 +2771,14 @@ public machine retain_artifact(
                                         );
                                         |bytes|::buffer_release(move norm_buffer);
                                         match fp_res {
-                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
+                                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
                                                 |bytes|::buffer_release(move failed);
                                                 RetainOutcome::Failed {
                                                     retained_path: move retained_buffer,
                                                     receipt_json: move out_receipt_json
                                                 }
                                             },
-                                            |fs_helpers|::CanonicalPathOutcome::Ok { buffer as fp_path_buffer } -> {
+                                            |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer as fp_path_buffer } -> {
                                                 let fp_path: @[u8] = |bytes|::buffer_slice(@fp_path_buffer);
                                                 let built: |bytes|::BufferAppendOutcome = blocks? read_and_format_retained_receipt(
                                                     ret_slice,
@@ -2740,24 +2823,25 @@ public machine retain_artifact(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json },
             |bytes|::BufferCreateOutcome::Ok { buffer as fp_bytes_buffer } ->
-                match blocks? |fs_helpers|::read_entire_file_exact(fp_path, move fp_bytes_buffer) {
-                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
+                match blocks? |filesystem_helpers|::read_entire_file_exact(fp_path, move fp_bytes_buffer) {
+                    |filesystem_helpers|::BytesReadOutcome::TooLarge { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                     },
-                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::InvalidPath { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                     },
-                    |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } -> {
                         |bytes|::buffer_release(move bytes_buffer);
                         |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json }
                     },
-                    |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_fp } -> {
+                    |filesystem_helpers|::BytesReadOutcome::Ok { buffer as loaded_fp } -> {
                         let fp_contents: @[u8] = |bytes|::buffer_slice(@loaded_fp);
                         let is_opt: bool8 = optimized_fingerprint_json(opt_level, fp_contents);
                         match is_opt {
@@ -2817,7 +2901,8 @@ public machine retain_artifact(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_receipt_json, "{\n") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->
@@ -2878,7 +2963,8 @@ public machine retain_artifact(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_key_prefix(move buffer, depth, key) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
@@ -2898,14 +2984,15 @@ public machine retain_artifact(
         requires expected_sha.length >= 64
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let outcome: bool8 = match |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(dest_path) {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+    {
+        let outcome: bool8 = match |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(dest_path) {
             false -> false,
             true -> {
                 mutable copy_chunk: [u8; 4096];
                 match blocks? |filesystem|::Filesystem::copy(
-                        source_path as + |fs_paths|::Path,
-                        dest_path as + |fs_paths|::Path,
+                        source_path as + |filesystem_paths|::Path,
+                        dest_path as + |filesystem_paths|::Path,
                         @mutable copy_chunk[..],
                         4096u64
                     ) {
@@ -2930,7 +3017,8 @@ public machine verify_producer(
 ) -> bool8
     blocks?
     terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+{
     transition retained_paths.length == expected_sha256s.length {
         false -> false,
         true -> blocks? verify_step(retained_paths, expected_sha256s, 0u64)
@@ -2944,7 +3032,8 @@ public machine verify_producer(
         requires index <= retained_paths.length && retained_paths.length == expected_sha256s.length
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let outcome: bool8 = match index >= retained_paths.length {
             true -> true,
             false -> {
@@ -2972,7 +3061,8 @@ machine find_cargo_artifact(
 ) -> CargoArtifactMatch
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     scan_line(stdout_slice, 0u64, desired_target_name, require_executable, move out_path_storage, move out_opt_buffer)
 
     machine scan_line(
@@ -2987,7 +3077,8 @@ machine find_cargo_artifact(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
-        terminates by text.length - offset {
+        terminates by text.length - offset
+    {
         let outcome: CargoArtifactMatch = match offset >= text.length {
             true -> CargoArtifactMatch::NotFound { path_buffer: move path_storage, opt_buffer: move opt_storage },
             false -> {
@@ -3069,7 +3160,8 @@ machine find_cargo_artifact(
         line: @[u8],
         desired_target_name: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let reason_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "reason");
         let outcome: bool8 = match reason_span.found && reason_span.start <= reason_span.end && reason_span.end <= line.length {
             false -> false,
@@ -3101,7 +3193,8 @@ machine find_cargo_artifact(
     ) -> |bytes|::DynamicBytes
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         mutable mut_opt: |bytes|::DynamicBytes = move opt_storage;
         |bytes|::buffer_clear(@mutable mut_opt);
         let prof_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "profile");
@@ -3136,12 +3229,13 @@ public machine fixture_host(
     repository_root: @[u8],
     directory: @[u8],
     out_host_path: |bytes|::DynamicBytes
-) -> |fs_helpers|::CanonicalPathOutcome
+) -> |filesystem_helpers|::CanonicalPathOutcome
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     let mbx_args: [@[u8]; 8] = [
         "build",
         "--release",
@@ -3160,25 +3254,26 @@ public machine fixture_host(
         name: @[u8],
         mbx_args: @[@[u8]],
         out_host_path: |bytes|::DynamicBytes
-    ) -> |fs_helpers|::CanonicalPathOutcome
+    ) -> |filesystem_helpers|::CanonicalPathOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
-            |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path },
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
+        let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
+            |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path },
             |bytes|::BufferCreateOutcome::Ok { buffer as prog_buffer } ->
                 match |bytes|::buffer_allocate(4096) {
                     |bytes|::BufferCreateOutcome::Failed -> {
                         |bytes|::buffer_release(move prog_buffer);
-                        |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                        |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                     },
                     |bytes|::BufferCreateOutcome::Ok { buffer as env_buffer } ->
                         match blocks? |execution|::resolve_program_in_path("mbx", move prog_buffer, move env_buffer) {
                             |execution|::PathResolveOutcome::NotFound { path_buffer as missed } -> {
                                 |bytes|::buffer_release(move missed);
-                                |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                                |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                             },
                             |execution|::PathResolveOutcome::Found { path_buffer as mbx_exe } ->
                                 blocks? run_mbx_recorded(move mbx_exe, mbx_args, repository_root, directory, name, move out_host_path)
@@ -3194,23 +3289,24 @@ public machine fixture_host(
             directory: @[u8],
             name: @[u8],
             out_host_path: |bytes|::DynamicBytes
-        ) -> |fs_helpers|::CanonicalPathOutcome
+        ) -> |filesystem_helpers|::CanonicalPathOutcome
             blocks?
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(262144) {
+            reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+        {
+            let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(262144) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     |bytes|::buffer_release(move mbx_exe);
-                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as out_storage } ->
                     match |bytes|::buffer_allocate(65536) {
                         |bytes|::BufferCreateOutcome::Failed -> {
                             |bytes|::buffer_release(move out_storage);
                             |bytes|::buffer_release(move mbx_exe);
-                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                         },
                         |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {
                             let mbx_path: @[u8] = |bytes|::buffer_slice(@mbx_exe);
@@ -3246,10 +3342,10 @@ public machine fixture_host(
                             match ok {
                                 false -> {
                                     |bytes|::buffer_release(move captured_out);
-                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                                 },
                                 true -> {
-                                    let host_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? retain_fixture_host(
+                                    let host_outcome: |filesystem_helpers|::CanonicalPathOutcome = blocks? retain_fixture_host(
                                         directory,
                                         @captured_out,
                                         move out_host_path
@@ -3268,34 +3364,35 @@ public machine fixture_host(
             directory: @[u8],
             captured_out: @|bytes|::DynamicBytes,
             out_host_path: |bytes|::DynamicBytes
-        ) -> |fs_helpers|::CanonicalPathOutcome
+        ) -> |filesystem_helpers|::CanonicalPathOutcome
             blocks?
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        {
             let stdout_slice: @[u8] = |bytes|::buffer_slice(captured_out);
-            let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
-                |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path },
+            let outcome: |filesystem_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
+                |bytes|::BufferCreateOutcome::Failed -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path },
                 |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                     match |bytes|::buffer_allocate(64) {
                         |bytes|::BufferCreateOutcome::Failed -> {
                             |bytes|::buffer_release(move path_storage);
-                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                         },
                         |bytes|::BufferCreateOutcome::Ok { buffer as opt_storage } ->
                             match find_cargo_artifact(stdout_slice, "sample_fixture_host", true, move path_storage, move opt_storage) {
                                 CargoArtifactMatch::NotFound { path_buffer as missed_p, opt_buffer as missed_o } -> {
                                     |bytes|::buffer_release(move missed_p);
                                     |bytes|::buffer_release(move missed_o);
-                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                                 },
                                 CargoArtifactMatch::Found { line_start, line_end, path_buffer as exe_buffer, opt_buffer as ready_opt } ->
                                     match |bytes|::buffer_allocate(4096) {
                                         |bytes|::BufferCreateOutcome::Failed -> {
                                             |bytes|::buffer_release(move exe_buffer);
                                             |bytes|::buffer_release(move ready_opt);
-                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                                         },
                                         |bytes|::BufferCreateOutcome::Ok { buffer as receipt_buffer } ->
                                             match line_start <= line_end && line_end <= stdout_slice.length {
@@ -3303,7 +3400,7 @@ public machine fixture_host(
                                                     |bytes|::buffer_release(move receipt_buffer);
                                                     |bytes|::buffer_release(move exe_buffer);
                                                     |bytes|::buffer_release(move ready_opt);
-                                                    |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
+                                                    |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
                                                 },
                                                 true -> {
                                                     let exe_slice: @[u8] = |bytes|::buffer_slice(@exe_buffer);
@@ -3323,15 +3420,15 @@ public machine fixture_host(
                                                     match ret_out {
                                                         RetainOutcome::Failed { retained_path as fp, receipt_json as fj } -> {
                                                             |bytes|::buffer_release(move fj);
-                                                            |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move fp }
+                                                            |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move fp }
                                                         },
                                                         RetainOutcome::Ok { retained_path as rp, receipt_json as rj } -> {
                                                             let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                                                             let wrote_fh: bool8 = blocks? write_named_bytes_file(directory, "fixture-host.json", @rj, is_win);
                                                             |bytes|::buffer_release(move rj);
                                                             match wrote_fh {
-                                                                true -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move rp },
-                                                                false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move rp }
+                                                                true -> |filesystem_helpers|::CanonicalPathOutcome::Ok { buffer: move rp },
+                                                                false -> |filesystem_helpers|::CanonicalPathOutcome::Failed { buffer: move rp }
                                                             }
                                                         }
                                                     }
@@ -3356,7 +3453,8 @@ machine write_named_bytes_file(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+    reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+{
     let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> false,
         |bytes|::BufferCreateOutcome::Ok { buffer as p_buffer } ->
@@ -3387,7 +3485,8 @@ public machine prepare(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+{
     let outcome: PrepareOutcome = match blocks? |execution|::reserve_directory(directory) {
         false -> PrepareOutcome::Failed {
                 cli_path: move out_cli_path,
@@ -3450,7 +3549,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as prog_buffer } ->
@@ -3512,7 +3612,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+    {
         let keys: [@[u8]; 8] = [
             "CARGO_BUILD_JOBS",
             "CARGO_ENCODED_RUSTFLAGS",
@@ -3596,7 +3697,8 @@ public machine prepare(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
+            reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
+        {
             let outcome: |bytes|::BufferAppendOutcome = match index >= keys.length {
                 true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                 false -> {
@@ -3605,8 +3707,8 @@ public machine prepare(
                     match |bytes|::buffer_allocate(1024) {
                         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move buffer },
                         |bytes|::BufferCreateOutcome::Ok { buffer as val_buffer } ->
-                            match |fs_helpers|::read_env_to_buffer(key, move val_buffer) {
-                                |fs_helpers|::EnvReadOutcome::Missing { buffer as dropped } -> {
+                            match |filesystem_helpers|::read_env_to_buffer(key, move val_buffer) {
+                                |filesystem_helpers|::EnvReadOutcome::Missing { buffer as dropped } -> {
                                     |bytes|::buffer_release(move dropped);
                                     match |json|::append_json_null_field(move buffer, 2, key, comma) {
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } ->
@@ -3614,11 +3716,11 @@ public machine prepare(
                                         |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> append_env_entries(move next_buffer, keys, index + 1u64)
                                     }
                                 },
-                                |fs_helpers|::EnvReadOutcome::Failed { buffer as dropped } -> {
+                                |filesystem_helpers|::EnvReadOutcome::Failed { buffer as dropped } -> {
                                     |bytes|::buffer_release(move dropped);
                                     |bytes|::BufferAppendOutcome::Failed { buffer: move buffer }
                                 },
-                                |fs_helpers|::EnvReadOutcome::Ok { buffer as ready_val } -> {
+                                |filesystem_helpers|::EnvReadOutcome::Ok { buffer as ready_val } -> {
                                     let val_slice: @[u8] = |bytes|::buffer_slice(@ready_val);
                                     let next_res: |bytes|::BufferAppendOutcome = |json|::append_json_string_field(move buffer, 2, key, val_slice, comma);
                                     |bytes|::buffer_release(move ready_val);
@@ -3648,7 +3750,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let rustc_args: [@[u8]; 1] = ["-vV"];
         let empty_env: [@[u8]; 0] = [];
         let rustc_ok: bool8 = blocks? run_recorded_tool(
@@ -3705,7 +3808,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> PrepareOutcome::Failed {
                     cli_path: move out_cli_path,
@@ -3833,7 +3937,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let stdout_slice: @[u8] = |bytes|::buffer_slice(captured_out);
         let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> PrepareOutcome::Failed {
@@ -3937,7 +4042,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move exe_receipt);
@@ -4064,7 +4170,8 @@ public machine prepare(
     ) -> bool8
         blocks?
         terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
+    {
         let cli_slice: @[u8] = |bytes|::buffer_slice(cli_retained);
         let lib_slice: @[u8] = |bytes|::buffer_slice(lib_retained);
 
@@ -4111,7 +4218,8 @@ public machine prepare(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory
+    {
         let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> PrepareOutcome::Failed {
                     cli_path: move out_cli_path,
@@ -4256,7 +4364,8 @@ public machine prepare(
         first_slice: @[u8],
         second_buffer: @|bytes|::DynamicBytes
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let second_slice: @[u8] = |bytes|::buffer_slice(second_buffer);
         |bytes|::slice_equal(first_slice, second_slice)
     }
@@ -4266,7 +4375,8 @@ public machine prepare(
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
-        reaches |virtual_memory|::OsPageMemory {
+        reaches |virtual_memory|::OsPageMemory
+    {
         let outcome: |bytes|::BufferAppendOutcome = match |host_platform|::HostPlatform::target_id() {
             1u64 -> |bytes|::buffer_append_bytes(move buffer, "linux_x86_64"),
             2u64 -> |bytes|::buffer_append_bytes(move buffer, "linux_arm64"),
@@ -4291,7 +4401,8 @@ public machine append_producer_receipt_json(
 ) -> |bytes|::BufferAppendOutcome
     crashes? Trap
     crashes? Abort
-    reaches |virtual_memory|::OsPageMemory {
+    reaches |virtual_memory|::OsPageMemory
+{
     let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "{\n") {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->

@@ -58,7 +58,7 @@ fn float_builtins_keep_their_wire_rows_and_reject_noncanonical_bytes() {
     );
     for builtin in FloatBuiltin::ALL {
         assert_eq!(
-            FloatBuiltin::from_name(builtin.name).map(|b| b.name),
+            FloatBuiltin::from_name(builtin.name).map(|resolved_builtin| resolved_builtin.name),
             Some(builtin.name)
         );
         for format in [FloatFormat::F32, FloatFormat::F64] {

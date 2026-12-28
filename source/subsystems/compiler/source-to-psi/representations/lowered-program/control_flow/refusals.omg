@@ -86,9 +86,9 @@ public machine refusal_unproved_obligation(
 machine hash_crash_summary_machine(
     machine_id: u64
 ) -> u64 {
-    let lo: u64 = machine_id & 4294967295u64;
-    let hi: u64 = (machine_id >> 32u64) & 4294967295u64;
-    let combined: u64 = (lo * 2654435761u64) ^ (hi * 2246822519u64);
+    let lower_bound: u64 = machine_id & 4294967295u64;
+    let upper_bound: u64 = (machine_id >> 32u64) & 4294967295u64;
+    let combined: u64 = (lower_bound * 2654435761u64) ^ (upper_bound * 2246822519u64);
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 
@@ -247,13 +247,14 @@ public machine crash_summary_upsert_slices(
     let outcome: CrashSummaryUpsertResult = match byte_length > rows.length || (state.promoted && slots.length == 0u64) {
         true -> CrashSummaryUpsertResult { ok: false, state: state },
         false -> {
-            let existing: u64 = match state.promoted {
-                false -> crash_summary_find_inline_slice(@rows[..], byte_length, machine_id, 0u64),
-                true -> {
+            let existing: u64 = match
+            state.promoted {
+                false -> crash_summary_find_inline_slice(@rows[..], byte_length, machine_id, 0u64), true -> {
                     let start_slot: u64 = hash_crash_summary_machine(machine_id) % slots.length;
                     crash_summary_find_open_slice(@rows[..], @slots[..], byte_length, machine_id, start_slot, slots.length)
                 }
-            };
+            }
+            ;
             match existing < byte_length {
                 true -> {
                     rows[existing].route_mask = route_mask;
@@ -263,9 +264,9 @@ public machine crash_summary_upsert_slices(
                     match byte_length < rows.length {
                         false -> CrashSummaryUpsertResult { ok: false, state: state },
                         true -> {
-                            let next_len: u64 = byte_length + 1u64;
-                            let needs_open: bool8 = state.promoted || next_len > CRASH_SUMMARY_INLINE_LIMIT;
-                            match needs_open && slots.length < next_len {
+                            let next_length: u64 = byte_length + 1u64;
+                            let needs_open: bool8 = state.promoted || next_length > CRASH_SUMMARY_INLINE_LIMIT;
+                            match needs_open && slots.length < next_length {
                                 true -> CrashSummaryUpsertResult { ok: false, state: state },
                                 false -> {
                                     rows[byte_length] = CrashSummaryRow { machine_id: machine_id, route_mask: route_mask };
@@ -273,29 +274,31 @@ public machine crash_summary_upsert_slices(
                                         true -> {
                                             let start_slot: u64 = hash_crash_summary_machine(machine_id) % slots.length;
                                             match crash_summary_place_slot_slice(slots, byte_length, start_slot, slots.length) {
-                                                true -> CrashSummaryUpsertResult {
+                                                true ->
+                                                    CrashSummaryUpsertResult {
                                                         ok: true,
-                                                        state: CrashSummarySliceState { len: next_len, promoted: true }
+                                                        state: CrashSummarySliceState { len: next_length, promoted: true }
                                                     },
                                                 false -> CrashSummaryUpsertResult { ok: false, state: state }
                                             }
                                         },
                                         false ->
-                                            match next_len > CRASH_SUMMARY_INLINE_LIMIT {
+                                            match next_length > CRASH_SUMMARY_INLINE_LIMIT {
                                                 true -> {
                                                     crash_summary_clear_slots_slice(slots, 0u64);
-                                                    match crash_summary_promote_slices_loop(@rows[..], slots, 0u64, next_len) {
+                                                    match crash_summary_promote_slices_loop(@rows[..], slots, 0u64, next_length) {
                                                         true ->
                                                             CrashSummaryUpsertResult {
                                                                 ok: true,
-                                                                state: CrashSummarySliceState { len: next_len, promoted: true }
+                                                                state: CrashSummarySliceState { len: next_length, promoted: true }
                                                             },
                                                         false -> CrashSummaryUpsertResult { ok: false, state: state }
                                                     }
                                                 },
-                                                false -> CrashSummaryUpsertResult {
+                                                false ->
+                                                    CrashSummaryUpsertResult {
                                                         ok: true,
-                                                        state: CrashSummarySliceState { len: next_len, promoted: false }
+                                                        state: CrashSummarySliceState { len: next_length, promoted: false }
                                                     }
                                             }
                                     }
@@ -320,13 +323,14 @@ public machine crash_summary_routes_slices(
     let outcome: u64 = match byte_length > rows.length || (state.promoted && slots.length == 0u64) {
         true -> published_mask,
         false -> {
-            let found_index: u64 = match state.promoted {
-                false -> crash_summary_find_inline_slice(rows, byte_length, machine_id, 0u64),
-                true -> {
+            let found_index: u64 = match
+            state.promoted {
+                false -> crash_summary_find_inline_slice(rows, byte_length, machine_id, 0u64), true -> {
                     let start_slot: u64 = hash_crash_summary_machine(machine_id) % slots.length;
                     crash_summary_find_open_slice(rows, slots, byte_length, machine_id, start_slot, slots.length)
                 }
-            };
+            }
+            ;
             match found_index < byte_length {
                 true -> rows[found_index].route_mask,
                 false -> published_mask

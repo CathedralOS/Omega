@@ -107,17 +107,17 @@ public machine claim_projection_cmp(
 ) -> i8
     reaches none
 {
-    let c1: i8 = cmp_u64(left.claim, right.claim);
-    let outcome: i8 = match c1 != 0i8 {
-        true -> c1,
+    let comparison_u64_result: i8 = cmp_u64(left.claim, right.claim);
+    let outcome: i8 = match comparison_u64_result != 0i8 {
+        true -> comparison_u64_result,
         false -> {
-            let c2: i8 = cmp_u64(left.projection, right.projection);
-            match c2 != 0i8 {
-                true -> c2,
+            let comparison_u64_result_2: i8 = cmp_u64(left.projection, right.projection);
+            match comparison_u64_result_2 != 0i8 {
+                true -> comparison_u64_result_2,
                 false -> {
-                    let c3: i8 = cmp_u64(left.place_root, right.place_root);
-                    match c3 != 0i8 {
-                        true -> c3,
+                    let comparison_u64_result_3: i8 = cmp_u64(left.place_root, right.place_root);
+                    match comparison_u64_result_3 != 0i8 {
+                        true -> comparison_u64_result_3,
                         false -> cmp_u64(left.path_hash, right.path_hash)
                     }
                 }
@@ -133,17 +133,17 @@ public machine address_transport_cmp(
 ) -> i8
     reaches none
 {
-    let c1: i8 = cmp_u64(left.in_claim, right.in_claim);
-    let outcome: i8 = match c1 != 0i8 {
-        true -> c1,
+    let comparison_u64_result: i8 = cmp_u64(left.in_claim, right.in_claim);
+    let outcome: i8 = match comparison_u64_result != 0i8 {
+        true -> comparison_u64_result,
         false -> {
-            let c2: i8 = cmp_u64(left.in_place_root, right.in_place_root);
-            match c2 != 0i8 {
-                true -> c2,
+            let comparison_u64_result_2: i8 = cmp_u64(left.in_place_root, right.in_place_root);
+            match comparison_u64_result_2 != 0i8 {
+                true -> comparison_u64_result_2,
                 false -> {
-                    let c3: i8 = cmp_u64(left.out_claim, right.out_claim);
-                    match c3 != 0i8 {
-                        true -> c3,
+                    let comparison_u64_result_3: i8 = cmp_u64(left.out_claim, right.out_claim);
+                    match comparison_u64_result_3 != 0i8 {
+                        true -> comparison_u64_result_3,
                         false -> cmp_u64(left.out_place_root, right.out_place_root)
                     }
                 }
@@ -214,20 +214,20 @@ machine map_projections_loop(
 machine sift_down_projs(
     projs: @mutable [ContentClaimProjection],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= projs.length && root < heap_len
+    requires heap_length <= projs.length && root < heap_length
     reaches none
-    terminates by heap_len - root
+    terminates by heap_length - root
 {
-    let tail_count: u64 = heap_len - root;
+    let tail_count: u64 = heap_length - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
-            let largest: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_length - remaining_after_left;
+            let largest: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let right: u64 = heap_length - (remaining_after_left - 1u64);
                     match claim_projection_cmp(projs[left], projs[right]) < 0i8 {
                         true -> right,
                         false -> left
@@ -235,12 +235,12 @@ machine sift_down_projs(
                 },
                 false -> left
             };
-            match largest > root && heap_len - largest < heap_len - root && claim_projection_cmp(projs[root], projs[largest]) < 0i8 {
+            match largest > root && heap_length - largest < heap_length - root && claim_projection_cmp(projs[root], projs[largest]) < 0i8 {
                 true -> {
                     let temporary: ContentClaimProjection = projs[root];
                     projs[root] = projs[largest];
                     projs[largest] = temporary;
-                    sift_down_projs(projs, largest, heap_len)
+                    sift_down_projs(projs, largest, heap_length)
                 },
                 false -> {}
             }
@@ -270,16 +270,16 @@ machine heapify_projs(
 
 machine drain_heap_projs(
     projs: @mutable [ContentClaimProjection],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= projs.length
+    requires heap_length <= projs.length
     reaches none
-    terminates by heap_len
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let temporary: ContentClaimProjection = projs[0u64];
             projs[0u64] = projs[last];
             projs[last] = temporary;
@@ -328,20 +328,20 @@ machine map_addrs_loop(
 machine sift_down_addrs(
     addrs: @mutable [ContentBackingAddressTransport],
     root: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= addrs.length && root < heap_len
+    requires heap_length <= addrs.length && root < heap_length
     reaches none
-    terminates by heap_len - root
+    terminates by heap_length - root
 {
-    let tail_count: u64 = heap_len - root;
+    let tail_count: u64 = heap_length - root;
     match tail_count > root + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root + 1u64);
-            let left: u64 = heap_len - rem_after_left;
-            let largest: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root + 1u64);
+            let left: u64 = heap_length - remaining_after_left;
+            let largest: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_len - (rem_after_left - 1u64);
+                    let right: u64 = heap_length - (remaining_after_left - 1u64);
                     match address_transport_cmp(addrs[left], addrs[right]) < 0i8 {
                         true -> right,
                         false -> left
@@ -349,12 +349,12 @@ machine sift_down_addrs(
                 },
                 false -> left
             };
-            match largest > root && heap_len - largest < heap_len - root && address_transport_cmp(addrs[root], addrs[largest]) < 0i8 {
+            match largest > root && heap_length - largest < heap_length - root && address_transport_cmp(addrs[root], addrs[largest]) < 0i8 {
                 true -> {
                     let temporary: ContentBackingAddressTransport = addrs[root];
                     addrs[root] = addrs[largest];
                     addrs[largest] = temporary;
-                    sift_down_addrs(addrs, largest, heap_len)
+                    sift_down_addrs(addrs, largest, heap_length)
                 },
                 false -> {}
             }
@@ -384,16 +384,16 @@ machine heapify_addrs(
 
 machine drain_heap_addrs(
     addrs: @mutable [ContentBackingAddressTransport],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= addrs.length
+    requires heap_length <= addrs.length
     reaches none
-    terminates by heap_len
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let temporary: ContentBackingAddressTransport = addrs[0u64];
             addrs[0u64] = addrs[last];
             addrs[last] = temporary;
@@ -535,17 +535,17 @@ public machine recursive_call_site_cmp(
 ) -> i8
     reaches none
 {
-    let c1: i8 = cmp_u8(left.kind, right.kind);
-    let outcome: i8 = match c1 != 0i8 {
-        true -> c1,
+    let comparison_u8_result: i8 = cmp_u8(left.kind, right.kind);
+    let outcome: i8 = match comparison_u8_result != 0i8 {
+        true -> comparison_u8_result,
         false -> {
-            let c2: i8 = cmp_u64(left.state_identity as u64, right.state_identity as u64);
-            match c2 != 0i8 {
-                true -> c2,
+            let comparison_u64_result: i8 = cmp_u64(left.state_identity as u64, right.state_identity as u64);
+            match comparison_u64_result != 0i8 {
+                true -> comparison_u64_result,
                 false -> {
-                    let c3: i8 = cmp_u64(left.statement_index, right.statement_index);
-                    match c3 != 0i8 {
-                        true -> c3,
+                    let comparison_u64_result_2: i8 = cmp_u64(left.statement_index, right.statement_index);
+                    match comparison_u64_result_2 != 0i8 {
+                        true -> comparison_u64_result_2,
                         false ->
                             match left.kind {
                                 1u8 -> cmp_u64(left.expression_ordinal, right.expression_ordinal),

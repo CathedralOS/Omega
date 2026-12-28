@@ -2,8 +2,8 @@
 // No parser pages or symbol lookup indices survive the handoff.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const MAX_SYMBOLS: u64 = 1310720u64;
 public const MAX_NAMES: u64 = 262144u64;
@@ -177,9 +177,9 @@ public machine owner(
 }
 
 public data NamePool [linear] {
-    bytes: |dyn|::DynamicBuffer<u8>;
-    starts: |dyn|::DynamicBuffer<u32>;
-    lengths: |dyn|::DynamicBuffer<u16>;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    starts: |dynamic_buffer|::DynamicBuffer<u32>;
+    lengths: |dynamic_buffer|::DynamicBuffer<u16>;
     count: u32;
     byte_len: u32;
 }
@@ -191,24 +191,24 @@ public data NamePoolCreateOutcome {
 
 public machine name_pool_create(
 ) -> NamePoolCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: NamePoolCreateOutcome = match |dyn|::allocate::<u8>(0u64) {
-        |dyn|::CreateOutcome::Failed -> NamePoolCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as bytes } -> {
-            match |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u8>(move bytes);
+    let outcome: NamePoolCreateOutcome = match |dynamic_buffer|::allocate::<u8>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> NamePoolCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as bytes } -> {
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u8>(move bytes);
                     NamePoolCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as starts } -> {
-                    match |dyn|::allocate::<u16>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move starts);
-                            |dyn|::release::<u8>(move bytes);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as starts } -> {
+                    match |dynamic_buffer|::allocate::<u16>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move starts);
+                            |dynamic_buffer|::release::<u8>(move bytes);
                             NamePoolCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as lengths } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as lengths } ->
                             NamePoolCreateOutcome::Ok {
                                 pool: NamePool {
                                     bytes: move bytes,
@@ -229,12 +229,12 @@ public machine name_pool_create(
 public machine name_pool_release(
     pool: NamePool
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { bytes, starts, lengths, count as _, byte_len as _ } = move pool;
-    |dyn|::release::<u16>(move lengths);
-    |dyn|::release::<u32>(move starts);
-    |dyn|::release::<u8>(move bytes);
+    |dynamic_buffer|::release::<u16>(move lengths);
+    |dynamic_buffer|::release::<u32>(move starts);
+    |dynamic_buffer|::release::<u8>(move bytes);
 }
 
 public machine name_pool_clear(
@@ -242,9 +242,9 @@ public machine name_pool_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u8>(@mutable pool.bytes);
-    |dyn|::clear::<u32>(@mutable pool.starts);
-    |dyn|::clear::<u16>(@mutable pool.lengths);
+    |dynamic_buffer|::clear::<u8>(@mutable pool.bytes);
+    |dynamic_buffer|::clear::<u32>(@mutable pool.starts);
+    |dynamic_buffer|::clear::<u16>(@mutable pool.lengths);
     pool.count = 0u32;
     pool.byte_len = 0u32;
 }
@@ -255,7 +255,7 @@ public machine name_bytes_slice(
     reaches none
     ensures result.length == pool.bytes.length
 {
-    |dyn|::as_slice::<u8>(@pool.bytes)
+    |dynamic_buffer|::as_slice::<u8>(@pool.bytes)
 }
 
 public machine name_starts_slice(
@@ -264,7 +264,7 @@ public machine name_starts_slice(
     reaches none
     ensures result.length == pool.starts.length
 {
-    |dyn|::as_slice::<u32>(@pool.starts)
+    |dynamic_buffer|::as_slice::<u32>(@pool.starts)
 }
 
 public machine name_lengths_slice(
@@ -273,7 +273,7 @@ public machine name_lengths_slice(
     reaches none
     ensures result.length == pool.lengths.length
 {
-    |dyn|::as_slice::<u16>(@pool.lengths)
+    |dynamic_buffer|::as_slice::<u16>(@pool.lengths)
 }
 
 // The caller supplies selection names and entry bytes from distinct pools.
@@ -283,14 +283,14 @@ public machine lookup_name_id(
 ) -> u32
     reaches none
 {
-    let starts: @[u32] = |dyn|::as_slice::<u32>(@pool.starts);
-    let lengths: @[u16] = |dyn|::as_slice::<u16>(@pool.lengths);
-    let bytes: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
+    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.starts);
+    let lengths: @[u16] = |dynamic_buffer|::as_slice::<u16>(@pool.lengths);
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.bytes);
     let count: u64 = pool.count as u64;
-    let byte_len: u64 = pool.byte_len as u64;
-    transition count > starts.length || count > lengths.length || byte_len > bytes.length {
+    let byte_length: u64 = pool.byte_len as u64;
+    transition count > starts.length || count > lengths.length || byte_length > bytes.length {
         true -> 0u32,
-        false -> scan(bytes, starts, lengths, byte_len, text, count)
+        false -> scan(bytes, starts, lengths, byte_length, text, count)
     }
 
     machine scan(
@@ -342,7 +342,7 @@ public machine intern_name(
     destination: @mutable NamePool,
     text: @[u8]
 ) -> u32
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let existing: u32 = lookup_name_id(@($destination), text);
     let index: u64 = destination.count as u64;
@@ -351,25 +351,25 @@ public machine intern_name(
         existing != 0u32 -> existing,
         index >= 4294967294u64 || text.length > 65535u64 || start > 4294967295u64 || text.length > 4294967295u64 - start -> 0u32,
         _ -> {
-            let next_byte_len: u64 = start + text.length;
+            let next_byte_length: u64 = start + text.length;
             let next_count: u64 = index + 1u64;
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, next_byte_len) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, next_byte_length) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
                     @mutable destination.starts,
                     next_count
-                ) && |dyn|::ensure_len_zeroed_in_place::<u16>(@mutable destination.lengths, next_count) {
+                ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u16>(@mutable destination.lengths, next_count) {
                 false -> 0u32,
                 true -> {
-                    let bytes_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable destination.bytes);
-                    let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable destination.starts);
-                    let lengths_mut: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable destination.lengths);
-                    let copied: bool8 = |dyn|::copy_bytes_range(text, bytes_mut, 0u64, start, text.length);
-                    match copied && index < starts_mut.length && index < lengths_mut.length {
+                    let mutable_bytes: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable destination.bytes);
+                    let mutable_starts: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable destination.starts);
+                    let mutable_lengths: @mutable [u16] = |dynamic_buffer|::as_mut_slice::<u16>(@mutable destination.lengths);
+                    let copied: bool8 = |dynamic_buffer|::copy_bytes_range(text, mutable_bytes, 0u64, start, text.length);
+                    match copied && index < mutable_starts.length && index < mutable_lengths.length {
                         false -> 0u32,
                         true -> {
-                            starts_mut[index] = destination.byte_len;
-                            lengths_mut[index] = text.length as u16;
+                            mutable_starts[index] = destination.byte_len;
+                            mutable_lengths[index] = text.length as u16;
                             destination.count = next_count as u32;
-                            destination.byte_len = next_byte_len as u32;
+                            destination.byte_len = next_byte_length as u32;
                             destination.count
                         }
                     }
@@ -447,8 +447,8 @@ data PubSparseScalarEntry [copy] {
 }
 
 data PubSparseScalarTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<PubSparseScalarEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<PubSparseScalarEntry>;
     overflowed: bool8;
 }
 
@@ -459,17 +459,17 @@ data PubSparseScalarCreateOutcome {
 
 machine pub_sparse_scalar_create(
 ) -> PubSparseScalarCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubSparseScalarCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PubSparseScalarCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<PubSparseScalarEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: PubSparseScalarCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PubSparseScalarCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<PubSparseScalarEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     PubSparseScalarCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     PubSparseScalarCreateOutcome::Ok {
                         table: PubSparseScalarTable {
                             buckets: move buckets,
@@ -486,11 +486,11 @@ machine pub_sparse_scalar_create(
 machine pub_sparse_scalar_release(
     table: PubSparseScalarTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<PubSparseScalarEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<PubSparseScalarEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine pub_sparse_scalar_clear(
@@ -498,8 +498,8 @@ machine pub_sparse_scalar_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<PubSparseScalarEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<PubSparseScalarEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -510,8 +510,8 @@ machine pub_sparse_scalar_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[PubSparseScalarEntry] = |dyn|::as_slice::<PubSparseScalarEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparseScalarEntry] = |dynamic_buffer|::as_slice::<PubSparseScalarEntry>(@table.entries);
     let outcome: u64 = match slot > PUB_MAX_SPARSE_SLOT || kind >= 16u64 || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -557,14 +557,14 @@ machine pub_sparse_scalar_rehash(
     table: @mutable PubSparseScalarTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[PubSparseScalarEntry] = |dyn|::as_slice::<PubSparseScalarEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparseScalarEntry] = |dynamic_buffer|::as_slice::<PubSparseScalarEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -627,7 +627,7 @@ machine pub_sparse_scalar_set(
     kind: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > PUB_MAX_SPARSE_SLOT || kind >= 16u64 {
         true -> {
@@ -638,7 +638,7 @@ machine pub_sparse_scalar_set(
             let existing: u64 = pub_sparse_scalar_find(@($table), slot, kind);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [PubSparseScalarEntry] = |dyn|::as_mut_slice::<PubSparseScalarEntry>(@mutable table.entries);
+                    let entries: @mutable [PubSparseScalarEntry] = |dynamic_buffer|::as_mut_slice::<PubSparseScalarEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -663,7 +663,7 @@ machine pub_sparse_scalar_set(
         key: u64,
         value: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -688,21 +688,24 @@ machine pub_sparse_scalar_set(
                     true -> pub_sparse_scalar_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<PubSparseScalarEntry>(@mutable table.entries, PubSparseScalarEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<PubSparseScalarEntry>(
+                        @mutable table.entries,
+                        PubSparseScalarEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = pub_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -754,7 +757,7 @@ machine pub_sparse_scalar_get(
     reaches none
 {
     let raw: u64 = pub_sparse_scalar_find(table, slot, kind);
-    let entries: @[PubSparseScalarEntry] = |dyn|::as_slice::<PubSparseScalarEntry>(@table.entries);
+    let entries: @[PubSparseScalarEntry] = |dynamic_buffer|::as_slice::<PubSparseScalarEntry>(@table.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> 0u32
@@ -767,8 +770,8 @@ data PubSparseOriginEntry [copy] {
 }
 
 data PubSparseOriginTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<PubSparseOriginEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<PubSparseOriginEntry>;
     overflowed: bool8;
 }
 
@@ -779,17 +782,17 @@ data PubSparseOriginCreateOutcome {
 
 machine pub_sparse_origin_create(
 ) -> PubSparseOriginCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubSparseOriginCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PubSparseOriginCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<PubSparseOriginEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: PubSparseOriginCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PubSparseOriginCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<PubSparseOriginEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     PubSparseOriginCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     PubSparseOriginCreateOutcome::Ok {
                         table: PubSparseOriginTable {
                             buckets: move buckets,
@@ -806,11 +809,11 @@ machine pub_sparse_origin_create(
 machine pub_sparse_origin_release(
     table: PubSparseOriginTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<PubSparseOriginEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<PubSparseOriginEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine pub_sparse_origin_clear(
@@ -818,8 +821,8 @@ machine pub_sparse_origin_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<PubSparseOriginEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<PubSparseOriginEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -829,8 +832,8 @@ machine pub_sparse_origin_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[PubSparseOriginEntry] = |dyn|::as_slice::<PubSparseOriginEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparseOriginEntry] = |dynamic_buffer|::as_slice::<PubSparseOriginEntry>(@table.entries);
     let outcome: u64 = match slot > PUB_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -876,14 +879,14 @@ machine pub_sparse_origin_rehash(
     table: @mutable PubSparseOriginTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[PubSparseOriginEntry] = |dyn|::as_slice::<PubSparseOriginEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparseOriginEntry] = |dynamic_buffer|::as_slice::<PubSparseOriginEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -945,7 +948,7 @@ machine pub_sparse_origin_set(
     slot: u64,
     value: Origin
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > PUB_MAX_SPARSE_SLOT {
         true -> {
@@ -956,7 +959,7 @@ machine pub_sparse_origin_set(
             let existing: u64 = pub_sparse_origin_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [PubSparseOriginEntry] = |dyn|::as_mut_slice::<PubSparseOriginEntry>(@mutable table.entries);
+                    let entries: @mutable [PubSparseOriginEntry] = |dynamic_buffer|::as_mut_slice::<PubSparseOriginEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -981,7 +984,7 @@ machine pub_sparse_origin_set(
         key: u64,
         value: Origin
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -1006,21 +1009,24 @@ machine pub_sparse_origin_set(
                     true -> pub_sparse_origin_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<PubSparseOriginEntry>(@mutable table.entries, PubSparseOriginEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<PubSparseOriginEntry>(
+                        @mutable table.entries,
+                        PubSparseOriginEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = pub_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -1070,8 +1076,8 @@ data PubSparsePrefixEntry [copy] {
 }
 
 data PubSparsePrefixTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<PubSparsePrefixEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<PubSparsePrefixEntry>;
     overflowed: bool8;
 }
 
@@ -1082,17 +1088,17 @@ data PubSparsePrefixCreateOutcome {
 
 machine pub_sparse_prefix_create(
 ) -> PubSparsePrefixCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubSparsePrefixCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PubSparsePrefixCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<PubSparsePrefixEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: PubSparsePrefixCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PubSparsePrefixCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<PubSparsePrefixEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     PubSparsePrefixCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     PubSparsePrefixCreateOutcome::Ok {
                         table: PubSparsePrefixTable {
                             buckets: move buckets,
@@ -1109,11 +1115,11 @@ machine pub_sparse_prefix_create(
 machine pub_sparse_prefix_release(
     table: PubSparsePrefixTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<PubSparsePrefixEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<PubSparsePrefixEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine pub_sparse_prefix_clear(
@@ -1121,8 +1127,8 @@ machine pub_sparse_prefix_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<PubSparsePrefixEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<PubSparsePrefixEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -1132,8 +1138,8 @@ machine pub_sparse_prefix_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[PubSparsePrefixEntry] = |dyn|::as_slice::<PubSparsePrefixEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparsePrefixEntry] = |dynamic_buffer|::as_slice::<PubSparsePrefixEntry>(@table.entries);
     let outcome: u64 = match slot > PUB_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1179,14 +1185,14 @@ machine pub_sparse_prefix_rehash(
     table: @mutable PubSparsePrefixTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[PubSparsePrefixEntry] = |dyn|::as_slice::<PubSparsePrefixEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparsePrefixEntry] = |dynamic_buffer|::as_slice::<PubSparsePrefixEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -1248,7 +1254,7 @@ machine pub_sparse_prefix_set(
     slot: u64,
     value: Prefix
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > PUB_MAX_SPARSE_SLOT {
         true -> {
@@ -1259,7 +1265,7 @@ machine pub_sparse_prefix_set(
             let existing: u64 = pub_sparse_prefix_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [PubSparsePrefixEntry] = |dyn|::as_mut_slice::<PubSparsePrefixEntry>(@mutable table.entries);
+                    let entries: @mutable [PubSparsePrefixEntry] = |dynamic_buffer|::as_mut_slice::<PubSparsePrefixEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -1284,7 +1290,7 @@ machine pub_sparse_prefix_set(
         key: u64,
         value: Prefix
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -1309,21 +1315,24 @@ machine pub_sparse_prefix_set(
                     true -> pub_sparse_prefix_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<PubSparsePrefixEntry>(@mutable table.entries, PubSparsePrefixEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<PubSparsePrefixEntry>(
+                        @mutable table.entries,
+                        PubSparsePrefixEntry { key: key, value: value }
+                    ) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = pub_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -1373,8 +1382,8 @@ data PubSparseVocabEntry [copy] {
 }
 
 data PubSparseVocabTable [linear] {
-    buckets: |dyn|::DynamicBuffer<u32>;
-    entries: |dyn|::DynamicBuffer<PubSparseVocabEntry>;
+    buckets: |dynamic_buffer|::DynamicBuffer<u32>;
+    entries: |dynamic_buffer|::DynamicBuffer<PubSparseVocabEntry>;
     overflowed: bool8;
 }
 
@@ -1385,17 +1394,17 @@ data PubSparseVocabCreateOutcome {
 
 machine pub_sparse_vocab_create(
 ) -> PubSparseVocabCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubSparseVocabCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PubSparseVocabCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            match |dyn|::allocate::<PubSparseVocabEntry>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move buckets);
+    let outcome: PubSparseVocabCreateOutcome = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PubSparseVocabCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as buckets } -> {
+            match |dynamic_buffer|::allocate::<PubSparseVocabEntry>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move buckets);
                     PubSparseVocabCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as entries } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } ->
                     PubSparseVocabCreateOutcome::Ok {
                         table: PubSparseVocabTable {
                             buckets: move buckets,
@@ -1412,11 +1421,11 @@ machine pub_sparse_vocab_create(
 machine pub_sparse_vocab_release(
     table: PubSparseVocabTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { buckets, entries, overflowed as _ } = move table;
-    |dyn|::release::<PubSparseVocabEntry>(move entries);
-    |dyn|::release::<u32>(move buckets);
+    |dynamic_buffer|::release::<PubSparseVocabEntry>(move entries);
+    |dynamic_buffer|::release::<u32>(move buckets);
 }
 
 machine pub_sparse_vocab_clear(
@@ -1424,8 +1433,8 @@ machine pub_sparse_vocab_clear(
 )
     reaches none
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    |dyn|::clear::<PubSparseVocabEntry>(@mutable table.entries);
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    |dynamic_buffer|::clear::<PubSparseVocabEntry>(@mutable table.entries);
     table.overflowed = false;
 }
 
@@ -1435,8 +1444,8 @@ machine pub_sparse_vocab_find(
 ) -> u64
     reaches none
 {
-    let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
-    let entries: @[PubSparseVocabEntry] = |dyn|::as_slice::<PubSparseVocabEntry>(@table.entries);
+    let buckets: @[u32] = |dynamic_buffer|::as_slice::<u32>(@table.buckets);
+    let entries: @[PubSparseVocabEntry] = |dynamic_buffer|::as_slice::<PubSparseVocabEntry>(@table.entries);
     let outcome: u64 = match slot > PUB_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1482,14 +1491,14 @@ machine pub_sparse_vocab_rehash(
     table: @mutable PubSparseVocabTable,
     new_bucket_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::clear::<u32>(@mutable table.buckets);
-    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    |dynamic_buffer|::clear::<u32>(@mutable table.buckets);
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
-            let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-            let entries: @[PubSparseVocabEntry] = |dyn|::as_slice::<PubSparseVocabEntry>(@table.entries);
+            let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+            let entries: @[PubSparseVocabEntry] = |dynamic_buffer|::as_slice::<PubSparseVocabEntry>(@table.entries);
             match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
@@ -1551,7 +1560,7 @@ machine pub_sparse_vocab_set(
     slot: u64,
     value: |vocabulary|::CoreVocabularyResult
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot > PUB_MAX_SPARSE_SLOT {
         true -> {
@@ -1562,7 +1571,7 @@ machine pub_sparse_vocab_set(
             let existing: u64 = pub_sparse_vocab_find(@($table), slot);
             match existing > 0u64 {
                 true -> {
-                    let entries: @mutable [PubSparseVocabEntry] = |dyn|::as_mut_slice::<PubSparseVocabEntry>(@mutable table.entries);
+                    let entries: @mutable [PubSparseVocabEntry] = |dynamic_buffer|::as_mut_slice::<PubSparseVocabEntry>(@mutable table.entries);
                     match existing <= entries.length {
                         true -> {
                             entries[existing - 1u64].value = value;
@@ -1587,7 +1596,7 @@ machine pub_sparse_vocab_set(
         key: u64,
         value: |vocabulary|::CoreVocabularyResult
     ) -> bool8
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
     {
         let count: u64 = table.entries.length;
         let outcome: bool8 = match count >= 4294967294u64 {
@@ -1612,21 +1621,21 @@ machine pub_sparse_vocab_set(
                     true -> pub_sparse_vocab_rehash(table, needed_buckets),
                     false -> true
                 };
-                match !grown || !|dyn|::push_in_place::<PubSparseVocabEntry>(@mutable table.entries, PubSparseVocabEntry { key: key, value: value }) {
+                match !grown || !|dynamic_buffer|::push_in_place::<PubSparseVocabEntry>(@mutable table.entries, PubSparseVocabEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
                     },
                     false -> {
-                        let next_len: u64 = table.entries.length;
-                        let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        let next_length: u64 = table.entries.length;
+                        let buckets: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable table.buckets);
+                        match buckets.length == 0u64 || next_length == 0u64 || next_length > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
                             },
                             false -> {
-                                let new_one_based: u32 = next_len as u32;
+                                let new_one_based: u32 = next_length as u32;
                                 let start: u64 = pub_hash_u64(key, buckets.length);
                                 match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
@@ -1681,19 +1690,19 @@ public data Publication [linear] {
     selection_target: u32;
     primitives: Primitives;
     product_package: |provenance|::PackageKeyIdentity;
-    imported_files: |dyn|::DynamicBuffer<ModuleFile>;
+    imported_files: |dynamic_buffer|::DynamicBuffer<ModuleFile>;
     imported_file_count: u64;
-    first_member: |dyn|::DynamicBuffer<u32>;
-    next_member: |dyn|::DynamicBuffer<u32>;
-    parameter_count: |dyn|::DynamicBuffer<u32>;
+    first_member: |dynamic_buffer|::DynamicBuffer<u32>;
+    next_member: |dynamic_buffer|::DynamicBuffer<u32>;
+    parameter_count: |dynamic_buffer|::DynamicBuffer<u32>;
     // Packed per-symbol boolean flags (`PUB_FLAG_*`).
-    symbol_flags: |dyn|::DynamicBuffer<u8>;
-    symbol_kind: |dyn|::DynamicBuffer<u8>;
-    symbol_name: |dyn|::DynamicBuffer<u32>;
-    symbol_parent: |dyn|::DynamicBuffer<u32>;
-    symbol_decl_index: |dyn|::DynamicBuffer<u32>;
-    module_filename: |dyn|::DynamicBuffer<u32>;
-    multiplicity: |dyn|::DynamicBuffer<u8>;
+    symbol_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+    symbol_kind: |dynamic_buffer|::DynamicBuffer<u8>;
+    symbol_name: |dynamic_buffer|::DynamicBuffer<u32>;
+    symbol_parent: |dynamic_buffer|::DynamicBuffer<u32>;
+    symbol_decl_index: |dynamic_buffer|::DynamicBuffer<u32>;
+    module_filename: |dynamic_buffer|::DynamicBuffer<u32>;
+    multiplicity: |dynamic_buffer|::DynamicBuffer<u8>;
     sparse_scalars: PubSparseScalarTable;
     prefix: PubSparsePrefixTable;
     machine_origin: PubSparseOriginTable;
@@ -1706,12 +1715,12 @@ public data PublicationCreateOutcome {
 }
 
 data PubDensePartA [linear] {
-    imported_files: |dyn|::DynamicBuffer<ModuleFile>;
-    first_member: |dyn|::DynamicBuffer<u32>;
-    next_member: |dyn|::DynamicBuffer<u32>;
-    parameter_count: |dyn|::DynamicBuffer<u32>;
-    symbol_flags: |dyn|::DynamicBuffer<u8>;
-    symbol_kind: |dyn|::DynamicBuffer<u8>;
+    imported_files: |dynamic_buffer|::DynamicBuffer<ModuleFile>;
+    first_member: |dynamic_buffer|::DynamicBuffer<u32>;
+    next_member: |dynamic_buffer|::DynamicBuffer<u32>;
+    parameter_count: |dynamic_buffer|::DynamicBuffer<u32>;
+    symbol_flags: |dynamic_buffer|::DynamicBuffer<u8>;
+    symbol_kind: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data PubDensePartACreate {
@@ -1720,39 +1729,39 @@ data PubDensePartACreate {
 }
 
 machine pub_dense_a_step2(
-    imported_files: |dyn|::DynamicBuffer<ModuleFile>,
-    first_member: |dyn|::DynamicBuffer<u32>,
-    next_member: |dyn|::DynamicBuffer<u32>
+    imported_files: |dynamic_buffer|::DynamicBuffer<ModuleFile>,
+    first_member: |dynamic_buffer|::DynamicBuffer<u32>,
+    next_member: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> PubDensePartACreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubDensePartACreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u32>(move next_member);
-            |dyn|::release::<u32>(move first_member);
-            |dyn|::release::<ModuleFile>(move imported_files);
+    let outcome: PubDensePartACreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u32>(move next_member);
+            |dynamic_buffer|::release::<u32>(move first_member);
+            |dynamic_buffer|::release::<ModuleFile>(move imported_files);
             PubDensePartACreate::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as parameter_count } ->
-            match |dyn|::allocate::<u8>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move parameter_count);
-                    |dyn|::release::<u32>(move next_member);
-                    |dyn|::release::<u32>(move first_member);
-                    |dyn|::release::<ModuleFile>(move imported_files);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as parameter_count } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move parameter_count);
+                    |dynamic_buffer|::release::<u32>(move next_member);
+                    |dynamic_buffer|::release::<u32>(move first_member);
+                    |dynamic_buffer|::release::<ModuleFile>(move imported_files);
                     PubDensePartACreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as symbol_flags } ->
-                    match |dyn|::allocate::<u8>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u8>(move symbol_flags);
-                            |dyn|::release::<u32>(move parameter_count);
-                            |dyn|::release::<u32>(move next_member);
-                            |dyn|::release::<u32>(move first_member);
-                            |dyn|::release::<ModuleFile>(move imported_files);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as symbol_flags } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u8>(move symbol_flags);
+                            |dynamic_buffer|::release::<u32>(move parameter_count);
+                            |dynamic_buffer|::release::<u32>(move next_member);
+                            |dynamic_buffer|::release::<u32>(move first_member);
+                            |dynamic_buffer|::release::<ModuleFile>(move imported_files);
                             PubDensePartACreate::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as symbol_kind } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbol_kind } ->
                             PubDensePartACreate::Ok {
                                 part: PubDensePartA {
                                     imported_files: move imported_files,
@@ -1771,24 +1780,25 @@ machine pub_dense_a_step2(
 
 machine pub_dense_a_create(
 ) -> PubDensePartACreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubDensePartACreate = match |dyn|::allocate::<ModuleFile>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PubDensePartACreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as imported_files } ->
-            match |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<ModuleFile>(move imported_files);
+    let outcome: PubDensePartACreate = match |dynamic_buffer|::allocate::<ModuleFile>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PubDensePartACreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as imported_files } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<ModuleFile>(move imported_files);
                     PubDensePartACreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as first_member } ->
-                    match |dyn|::allocate::<u32>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move first_member);
-                            |dyn|::release::<ModuleFile>(move imported_files);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as first_member } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move first_member);
+                            |dynamic_buffer|::release::<ModuleFile>(move imported_files);
                             PubDensePartACreate::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as next_member } -> pub_dense_a_step2(move imported_files, move first_member, move next_member)
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as next_member } ->
+                            pub_dense_a_step2(move imported_files, move first_member, move next_member)
                     }
             }
     };
@@ -1798,7 +1808,7 @@ machine pub_dense_a_create(
 machine pub_dense_a_release(
     part: PubDensePartA
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         imported_files,
@@ -1808,20 +1818,20 @@ machine pub_dense_a_release(
         symbol_flags,
         symbol_kind
     } = move part;
-    |dyn|::release::<u8>(move symbol_kind);
-    |dyn|::release::<u8>(move symbol_flags);
-    |dyn|::release::<u32>(move parameter_count);
-    |dyn|::release::<u32>(move next_member);
-    |dyn|::release::<u32>(move first_member);
-    |dyn|::release::<ModuleFile>(move imported_files);
+    |dynamic_buffer|::release::<u8>(move symbol_kind);
+    |dynamic_buffer|::release::<u8>(move symbol_flags);
+    |dynamic_buffer|::release::<u32>(move parameter_count);
+    |dynamic_buffer|::release::<u32>(move next_member);
+    |dynamic_buffer|::release::<u32>(move first_member);
+    |dynamic_buffer|::release::<ModuleFile>(move imported_files);
 }
 
 data PubDensePartB [linear] {
-    symbol_name: |dyn|::DynamicBuffer<u32>;
-    symbol_parent: |dyn|::DynamicBuffer<u32>;
-    symbol_decl_index: |dyn|::DynamicBuffer<u32>;
-    module_filename: |dyn|::DynamicBuffer<u32>;
-    multiplicity: |dyn|::DynamicBuffer<u8>;
+    symbol_name: |dynamic_buffer|::DynamicBuffer<u32>;
+    symbol_parent: |dynamic_buffer|::DynamicBuffer<u32>;
+    symbol_decl_index: |dynamic_buffer|::DynamicBuffer<u32>;
+    module_filename: |dynamic_buffer|::DynamicBuffer<u32>;
+    multiplicity: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 data PubDensePartBCreate {
@@ -1830,29 +1840,29 @@ data PubDensePartBCreate {
 }
 
 machine pub_dense_b_step2(
-    symbol_name: |dyn|::DynamicBuffer<u32>,
-    symbol_parent: |dyn|::DynamicBuffer<u32>,
-    symbol_decl_index: |dyn|::DynamicBuffer<u32>
+    symbol_name: |dynamic_buffer|::DynamicBuffer<u32>,
+    symbol_parent: |dynamic_buffer|::DynamicBuffer<u32>,
+    symbol_decl_index: |dynamic_buffer|::DynamicBuffer<u32>
 ) -> PubDensePartBCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubDensePartBCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u32>(move symbol_decl_index);
-            |dyn|::release::<u32>(move symbol_parent);
-            |dyn|::release::<u32>(move symbol_name);
+    let outcome: PubDensePartBCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            |dynamic_buffer|::release::<u32>(move symbol_decl_index);
+            |dynamic_buffer|::release::<u32>(move symbol_parent);
+            |dynamic_buffer|::release::<u32>(move symbol_name);
             PubDensePartBCreate::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as module_filename } ->
-            match |dyn|::allocate::<u8>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move module_filename);
-                    |dyn|::release::<u32>(move symbol_decl_index);
-                    |dyn|::release::<u32>(move symbol_parent);
-                    |dyn|::release::<u32>(move symbol_name);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as module_filename } ->
+            match |dynamic_buffer|::allocate::<u8>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move module_filename);
+                    |dynamic_buffer|::release::<u32>(move symbol_decl_index);
+                    |dynamic_buffer|::release::<u32>(move symbol_parent);
+                    |dynamic_buffer|::release::<u32>(move symbol_name);
                     PubDensePartBCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as multiplicity } ->
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as multiplicity } ->
                     PubDensePartBCreate::Ok {
                         part: PubDensePartB {
                             symbol_name: move symbol_name,
@@ -1869,24 +1879,24 @@ machine pub_dense_b_step2(
 
 machine pub_dense_b_create(
 ) -> PubDensePartBCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: PubDensePartBCreate = match |dyn|::allocate::<u32>(0u64) {
-        |dyn|::CreateOutcome::Failed -> PubDensePartBCreate::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as symbol_name } ->
-            match |dyn|::allocate::<u32>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u32>(move symbol_name);
+    let outcome: PubDensePartBCreate = match |dynamic_buffer|::allocate::<u32>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PubDensePartBCreate::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbol_name } ->
+            match |dynamic_buffer|::allocate::<u32>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u32>(move symbol_name);
                     PubDensePartBCreate::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as symbol_parent } ->
-                    match |dyn|::allocate::<u32>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u32>(move symbol_parent);
-                            |dyn|::release::<u32>(move symbol_name);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as symbol_parent } ->
+                    match |dynamic_buffer|::allocate::<u32>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u32>(move symbol_parent);
+                            |dynamic_buffer|::release::<u32>(move symbol_name);
                             PubDensePartBCreate::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as symbol_decl_index } ->
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as symbol_decl_index } ->
                             pub_dense_b_step2(move symbol_name, move symbol_parent, move symbol_decl_index)
                     }
             }
@@ -1897,7 +1907,7 @@ machine pub_dense_b_create(
 machine pub_dense_b_release(
     part: PubDensePartB
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         symbol_name,
@@ -1906,11 +1916,11 @@ machine pub_dense_b_release(
         module_filename,
         multiplicity
     } = move part;
-    |dyn|::release::<u8>(move multiplicity);
-    |dyn|::release::<u32>(move module_filename);
-    |dyn|::release::<u32>(move symbol_decl_index);
-    |dyn|::release::<u32>(move symbol_parent);
-    |dyn|::release::<u32>(move symbol_name);
+    |dynamic_buffer|::release::<u8>(move multiplicity);
+    |dynamic_buffer|::release::<u32>(move module_filename);
+    |dynamic_buffer|::release::<u32>(move symbol_decl_index);
+    |dynamic_buffer|::release::<u32>(move symbol_parent);
+    |dynamic_buffer|::release::<u32>(move symbol_name);
 }
 
 data PubSparseBundle [linear] {
@@ -1927,7 +1937,7 @@ data PubSparseBundleCreate {
 
 machine pub_sparse_bundle_create(
 ) -> PubSparseBundleCreate
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: PubSparseBundleCreate = match pub_sparse_scalar_create() {
         PubSparseScalarCreateOutcome::Failed -> PubSparseBundleCreate::Failed,
@@ -1973,7 +1983,7 @@ machine pub_sparse_bundle_create(
 
 public machine publication_create(
 ) -> PublicationCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: PublicationCreateOutcome = match name_pool_create() {
         NamePoolCreateOutcome::Failed -> PublicationCreateOutcome::Failed,
@@ -2059,7 +2069,7 @@ public machine publication_create(
 public machine publication_release(
     facts: Publication
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         names,
@@ -2093,17 +2103,17 @@ public machine publication_release(
     pub_sparse_origin_release(move machine_origin);
     pub_sparse_prefix_release(move prefix);
     pub_sparse_scalar_release(move sparse_scalars);
-    |dyn|::release::<u8>(move multiplicity);
-    |dyn|::release::<u32>(move module_filename);
-    |dyn|::release::<u32>(move symbol_decl_index);
-    |dyn|::release::<u32>(move symbol_parent);
-    |dyn|::release::<u32>(move symbol_name);
-    |dyn|::release::<u8>(move symbol_kind);
-    |dyn|::release::<u8>(move symbol_flags);
-    |dyn|::release::<u32>(move parameter_count);
-    |dyn|::release::<u32>(move next_member);
-    |dyn|::release::<u32>(move first_member);
-    |dyn|::release::<ModuleFile>(move imported_files);
+    |dynamic_buffer|::release::<u8>(move multiplicity);
+    |dynamic_buffer|::release::<u32>(move module_filename);
+    |dynamic_buffer|::release::<u32>(move symbol_decl_index);
+    |dynamic_buffer|::release::<u32>(move symbol_parent);
+    |dynamic_buffer|::release::<u32>(move symbol_name);
+    |dynamic_buffer|::release::<u8>(move symbol_kind);
+    |dynamic_buffer|::release::<u8>(move symbol_flags);
+    |dynamic_buffer|::release::<u32>(move parameter_count);
+    |dynamic_buffer|::release::<u32>(move next_member);
+    |dynamic_buffer|::release::<u32>(move first_member);
+    |dynamic_buffer|::release::<ModuleFile>(move imported_files);
     name_pool_release(move names);
 }
 
@@ -2133,18 +2143,18 @@ public machine publication_clear(
     facts.selection_target = 0u32;
     facts.primitives = Primitives { .. };
     facts.product_package = |provenance|::PackageKeyIdentity { .. };
-    |dyn|::clear::<ModuleFile>(@mutable facts.imported_files);
+    |dynamic_buffer|::clear::<ModuleFile>(@mutable facts.imported_files);
     facts.imported_file_count = 0u64;
-    |dyn|::clear::<u32>(@mutable facts.first_member);
-    |dyn|::clear::<u32>(@mutable facts.next_member);
-    |dyn|::clear::<u32>(@mutable facts.parameter_count);
-    |dyn|::clear::<u8>(@mutable facts.symbol_flags);
-    |dyn|::clear::<u8>(@mutable facts.symbol_kind);
-    |dyn|::clear::<u32>(@mutable facts.symbol_name);
-    |dyn|::clear::<u32>(@mutable facts.symbol_parent);
-    |dyn|::clear::<u32>(@mutable facts.symbol_decl_index);
-    |dyn|::clear::<u32>(@mutable facts.module_filename);
-    |dyn|::clear::<u8>(@mutable facts.multiplicity);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.first_member);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.next_member);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.parameter_count);
+    |dynamic_buffer|::clear::<u8>(@mutable facts.symbol_flags);
+    |dynamic_buffer|::clear::<u8>(@mutable facts.symbol_kind);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.symbol_name);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.symbol_parent);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.symbol_decl_index);
+    |dynamic_buffer|::clear::<u32>(@mutable facts.module_filename);
+    |dynamic_buffer|::clear::<u8>(@mutable facts.multiplicity);
     clear_publication_sparse_tables(facts);
 }
 
@@ -2152,21 +2162,21 @@ public machine ensure_publication_symbol_capacity(
     facts: @mutable Publication,
     symbol_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.first_member, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.first_member, symbol_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable facts.next_member,
         symbol_count
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.parameter_count, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.parameter_count, symbol_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
         @mutable facts.symbol_flags,
         symbol_count
-    ) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable facts.symbol_kind, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable facts.symbol_kind, symbol_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable facts.symbol_name,
         symbol_count
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.symbol_parent, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.symbol_parent, symbol_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(
         @mutable facts.symbol_decl_index,
         symbol_count
-    ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.module_filename, symbol_count) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+    ) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.module_filename, symbol_count) && |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(
         @mutable facts.multiplicity,
         symbol_count
     )
@@ -2178,7 +2188,7 @@ public machine imported_files_slice(
     reaches none
     ensures result.length == facts.imported_files.length
 {
-    |dyn|::as_slice::<ModuleFile>(@facts.imported_files)
+    |dynamic_buffer|::as_slice::<ModuleFile>(@facts.imported_files)
 }
 
 public machine imported_files_mut_slice(
@@ -2187,23 +2197,23 @@ public machine imported_files_mut_slice(
     reaches none
     ensures result.length == facts.imported_files.length
 {
-    |dyn|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files)
+    |dynamic_buffer|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files)
 }
 
 public machine push_imported_file(
     facts: @mutable Publication,
     file: ModuleFile
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let slot: u64 = facts.imported_file_count;
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<ModuleFile>(@mutable facts.imported_files, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<ModuleFile>(@mutable facts.imported_files, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [ModuleFile] = |dyn|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files);
+                    let slice: @mutable [ModuleFile] = |dynamic_buffer|::as_mut_slice::<ModuleFile>(@mutable facts.imported_files);
                     slice[slot] = file;
                     facts.imported_file_count = slot + 1u64;
                     true
@@ -2220,7 +2230,7 @@ public machine parameter_count_slice(
     reaches none
     ensures result.length == facts.parameter_count.length
 {
-    |dyn|::as_slice::<u32>(@facts.parameter_count)
+    |dynamic_buffer|::as_slice::<u32>(@facts.parameter_count)
 }
 
 public machine parameter_count_mut_slice(
@@ -2229,7 +2239,7 @@ public machine parameter_count_mut_slice(
     reaches none
     ensures result.length == facts.parameter_count.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable facts.parameter_count)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.parameter_count)
 }
 
 public machine symbol_flags_slice(
@@ -2238,7 +2248,7 @@ public machine symbol_flags_slice(
     reaches none
     ensures result.length == facts.symbol_flags.length
 {
-    |dyn|::as_slice::<u8>(@facts.symbol_flags)
+    |dynamic_buffer|::as_slice::<u8>(@facts.symbol_flags)
 }
 
 public machine symbol_kind_slice(
@@ -2247,7 +2257,7 @@ public machine symbol_kind_slice(
     reaches none
     ensures result.length == facts.symbol_kind.length
 {
-    |dyn|::as_slice::<u8>(@facts.symbol_kind)
+    |dynamic_buffer|::as_slice::<u8>(@facts.symbol_kind)
 }
 
 public machine symbol_kind_mut_slice(
@@ -2256,7 +2266,7 @@ public machine symbol_kind_mut_slice(
     reaches none
     ensures result.length == facts.symbol_kind.length
 {
-    |dyn|::as_mut_slice::<u8>(@mutable facts.symbol_kind)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable facts.symbol_kind)
 }
 
 public machine symbol_name_slice(
@@ -2265,7 +2275,7 @@ public machine symbol_name_slice(
     reaches none
     ensures result.length == facts.symbol_name.length
 {
-    |dyn|::as_slice::<u32>(@facts.symbol_name)
+    |dynamic_buffer|::as_slice::<u32>(@facts.symbol_name)
 }
 
 public machine symbol_name_mut_slice(
@@ -2274,7 +2284,7 @@ public machine symbol_name_mut_slice(
     reaches none
     ensures result.length == facts.symbol_name.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable facts.symbol_name)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.symbol_name)
 }
 
 public machine symbol_parent_slice(
@@ -2283,7 +2293,7 @@ public machine symbol_parent_slice(
     reaches none
     ensures result.length == facts.symbol_parent.length
 {
-    |dyn|::as_slice::<u32>(@facts.symbol_parent)
+    |dynamic_buffer|::as_slice::<u32>(@facts.symbol_parent)
 }
 
 public machine symbol_parent_mut_slice(
@@ -2292,7 +2302,7 @@ public machine symbol_parent_mut_slice(
     reaches none
     ensures result.length == facts.symbol_parent.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable facts.symbol_parent)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.symbol_parent)
 }
 
 public machine symbol_decl_index_slice(
@@ -2301,7 +2311,7 @@ public machine symbol_decl_index_slice(
     reaches none
     ensures result.length == facts.symbol_decl_index.length
 {
-    |dyn|::as_slice::<u32>(@facts.symbol_decl_index)
+    |dynamic_buffer|::as_slice::<u32>(@facts.symbol_decl_index)
 }
 
 public machine symbol_decl_index_mut_slice(
@@ -2310,7 +2320,7 @@ public machine symbol_decl_index_mut_slice(
     reaches none
     ensures result.length == facts.symbol_decl_index.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable facts.symbol_decl_index)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.symbol_decl_index)
 }
 
 public machine module_filename_slice(
@@ -2319,7 +2329,7 @@ public machine module_filename_slice(
     reaches none
     ensures result.length == facts.module_filename.length
 {
-    |dyn|::as_slice::<u32>(@facts.module_filename)
+    |dynamic_buffer|::as_slice::<u32>(@facts.module_filename)
 }
 
 public machine module_filename_mut_slice(
@@ -2328,7 +2338,7 @@ public machine module_filename_mut_slice(
     reaches none
     ensures result.length == facts.module_filename.length
 {
-    |dyn|::as_mut_slice::<u32>(@mutable facts.module_filename)
+    |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.module_filename)
 }
 
 public machine multiplicity_slice(
@@ -2337,7 +2347,7 @@ public machine multiplicity_slice(
     reaches none
     ensures result.length == facts.multiplicity.length
 {
-    |dyn|::as_slice::<u8>(@facts.multiplicity)
+    |dynamic_buffer|::as_slice::<u8>(@facts.multiplicity)
 }
 
 public machine multiplicity_mut_slice(
@@ -2346,7 +2356,7 @@ public machine multiplicity_mut_slice(
     reaches none
     ensures result.length == facts.multiplicity.length
 {
-    |dyn|::as_mut_slice::<u8>(@mutable facts.multiplicity)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable facts.multiplicity)
 }
 
 public machine publication_sparse_overflowed(
@@ -2363,9 +2373,9 @@ public machine first_child_symbol(
 ) -> u32
     reaches none
 {
-    let id: u64 = parent as u64;
-    transition id > 0u64 && parent <= facts.symbol_count {
-        true -> first_member_at(facts, id - 1u64),
+    let parent_id: u64 = parent as u64;
+    transition parent_id > 0u64 && parent <= facts.symbol_count {
+        true -> first_member_at(facts, parent_id - 1u64),
         false -> 0u32
     }
 }
@@ -2376,9 +2386,9 @@ public machine next_sibling_symbol(
 ) -> u32
     reaches none
 {
-    let id: u64 = child as u64;
-    transition id > 0u64 && child <= facts.symbol_count {
-        true -> next_member_at(facts, id - 1u64),
+    let child_id: u64 = child as u64;
+    transition child_id > 0u64 && child <= facts.symbol_count {
+        true -> next_member_at(facts, child_id - 1u64),
         false -> 0u32
     }
 }
@@ -2403,12 +2413,12 @@ public machine find_child_by_decl_and_kind(
         reaches none
         terminates by remaining
     {
-        let id: u64 = child as u64;
-        let kinds: @[u8] = |dyn|::as_slice::<u8>(@facts.symbol_kind);
-        let decl_indices: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_decl_index);
+        let child_id: u64 = child as u64;
+        let kinds: @[u8] = |dynamic_buffer|::as_slice::<u8>(@facts.symbol_kind);
+        let declaration_indices: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.symbol_decl_index);
         let outcome: u32 = match {
-            remaining == 0u32 || child > facts.symbol_count || id == 0u64 || id > kinds.length || id > decl_indices.length -> 0u32,
-            kinds[id - 1u64] == kind && decl_indices[id - 1u64] == index -> child,
+            remaining == 0u32 || child > facts.symbol_count || child_id == 0u64 || child_id > kinds.length || child_id > declaration_indices.length -> 0u32,
+            kinds[child_id - 1u64] == kind && declaration_indices[child_id - 1u64] == index -> child,
             _ -> search(facts, next_sibling_symbol(facts, child), index, kind, remaining - 1u32)
         };
         outcome
@@ -2430,7 +2440,7 @@ public machine symbol_flag_at(
 ) -> bool8
     reaches none
 {
-    let flags: @[u8] = |dyn|::as_slice::<u8>(@facts.symbol_flags);
+    let flags: @[u8] = |dynamic_buffer|::as_slice::<u8>(@facts.symbol_flags);
     transition slot < flags.length {
         true -> (flags[slot] & flag) != 0u8,
         false -> false
@@ -2443,15 +2453,15 @@ public machine set_symbol_flag(
     flag: u8,
     value: bool8
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match slot == 18446744073709551615u64 {
         true -> {},
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable facts.symbol_flags, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable facts.symbol_flags, slot + 1u64) {
                 false -> {},
                 true -> {
-                    let flags: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable facts.symbol_flags);
+                    let flags: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable facts.symbol_flags);
                     flags[slot] = match value {
                         true -> flags[slot] | flag,
                         false -> flags[slot] & (flag ^ 255u8)
@@ -2468,8 +2478,8 @@ public machine contract_module(
 ) -> bool8
     reaches none
 {
-    let id: u64 = scope as u64;
-    id > 0u64 && scope <= facts.symbol_count && symbol_flag_at(facts, id - 1u64, PUB_FLAG_CONTRACT)
+    let scope_id: u64 = scope as u64;
+    scope_id > 0u64 && scope <= facts.symbol_count && symbol_flag_at(facts, scope_id - 1u64, PUB_FLAG_CONTRACT)
 }
 
 public machine symbol_vocabulary(
@@ -2478,12 +2488,12 @@ public machine symbol_vocabulary(
 ) -> |vocabulary|::CoreVocabularyResult
     reaches none
 {
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     let outcome: |vocabulary|::CoreVocabularyResult = match {
-        id == 0u64 || id >(resolved.symbol_count as u64) -> |vocabulary|::CoreVocabularyResult { found: false, .. },
+        symbol_id == 0u64 || symbol_id >(resolved.symbol_count as u64) -> |vocabulary|::CoreVocabularyResult { found: false, .. },
         _ -> {
-            let raw: u64 = pub_sparse_vocab_find(@resolved.core_vocabulary, id - 1u64);
-            let entries: @[PubSparseVocabEntry] = |dyn|::as_slice::<PubSparseVocabEntry>(@resolved.core_vocabulary.entries);
+            let raw: u64 = pub_sparse_vocab_find(@resolved.core_vocabulary, symbol_id - 1u64);
+            let entries: @[PubSparseVocabEntry] = |dynamic_buffer|::as_slice::<PubSparseVocabEntry>(@resolved.core_vocabulary.entries);
             match raw > 0u64 && raw <= entries.length {
                 true -> entries[raw - 1u64].value,
                 false -> |vocabulary|::CoreVocabularyResult { found: false, .. }
@@ -2501,8 +2511,8 @@ public machine declaration_file(
 {
     let slot: u64 = (scope as u64) -| 1u64;
     let count: u64 = resolved.imported_file_count;
-    let filenames: @[u32] = |dyn|::as_slice::<u32>(@resolved.module_filename);
-    let files: @[ModuleFile] = |dyn|::as_slice::<ModuleFile>(@resolved.imported_files);
+    let filenames: @[u32] = |dynamic_buffer|::as_slice::<u32>(@resolved.module_filename);
+    let files: @[ModuleFile] = |dynamic_buffer|::as_slice::<ModuleFile>(@resolved.imported_files);
     transition {
         scope == 0u32 || scope > resolved.symbol_count || slot >= filenames.length -> ModuleFile { .. },
         filenames[slot] != 0u32 -> ModuleFile {
@@ -2537,12 +2547,12 @@ public machine module_prefix(
 ) -> Prefix
     reaches none
 {
-    let id: u64 = scope as u64;
+    let scope_id: u64 = scope as u64;
     let outcome: Prefix = match {
-        id == 0u64 || scope > facts.symbol_count -> Prefix { .. },
+        scope_id == 0u64 || scope > facts.symbol_count -> Prefix { .. },
         _ -> {
-            let raw: u64 = pub_sparse_prefix_find(@facts.prefix, id - 1u64);
-            let entries: @[PubSparsePrefixEntry] = |dyn|::as_slice::<PubSparsePrefixEntry>(@facts.prefix.entries);
+            let raw: u64 = pub_sparse_prefix_find(@facts.prefix, scope_id - 1u64);
+            let entries: @[PubSparsePrefixEntry] = |dynamic_buffer|::as_slice::<PubSparsePrefixEntry>(@facts.prefix.entries);
             match raw > 0u64 && raw <= entries.length && entries[raw - 1u64].value.used <= 16u64 {
                 true -> entries[raw - 1u64].value,
                 false -> Prefix { .. }
@@ -2595,9 +2605,9 @@ public machine matches_text(
         true -> false,
         false -> {
             let slot: u64 = (name_id - 1u32) as u64;
-            let starts: @[u32] = |dyn|::as_slice::<u32>(@pool.starts);
-            let lengths: @[u16] = |dyn|::as_slice::<u16>(@pool.lengths);
-            let bytes: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
+            let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.starts);
+            let lengths: @[u16] = |dynamic_buffer|::as_slice::<u16>(@pool.lengths);
+            let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.bytes);
             match slot < (pool.count as u64) && slot < starts.length && slot < lengths.length {
                 true -> {
                     let start: u64 = starts[slot] as u64;
@@ -2621,9 +2631,9 @@ public machine path(
     reaches none
 {
     let index: u64 = (id as u64) -| 1u64;
-    let starts: @[u32] = |dyn|::as_slice::<u32>(@names.starts);
-    let lengths: @[u16] = |dyn|::as_slice::<u16>(@names.lengths);
-    let bytes: @[u8] = |dyn|::as_slice::<u8>(@names.bytes);
+    let starts: @[u32] = |dynamic_buffer|::as_slice::<u32>(@names.starts);
+    let lengths: @[u16] = |dynamic_buffer|::as_slice::<u16>(@names.lengths);
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@names.bytes);
     let outcome: @[u8] = match {
         id == 0u32 || id > names.count || index >= starts.length || index >= lengths.length -> @bytes[..0],
         _ -> {
@@ -2652,7 +2662,7 @@ public machine first_member_at(
 ) -> u32
     reaches none
 {
-    let slice: @[u32] = |dyn|::as_slice::<u32>(@facts.first_member);
+    let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.first_member);
     transition slot < slice.length {
         true -> slice[slot],
         false -> 0u32
@@ -2664,15 +2674,15 @@ public machine set_first_member(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.first_member, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.first_member, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.first_member);
+                    let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.first_member);
                     slice[slot] = value;
                     true
                 }
@@ -2688,7 +2698,7 @@ public machine next_member_at(
 ) -> u32
     reaches none
 {
-    let slice: @[u32] = |dyn|::as_slice::<u32>(@facts.next_member);
+    let slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.next_member);
     transition slot < slice.length {
         true -> slice[slot],
         false -> 0u32
@@ -2700,15 +2710,15 @@ public machine set_next_member(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.next_member, slot + 1u64) {
+            match |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable facts.next_member, slot + 1u64) {
                 false -> false,
                 true -> {
-                    let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.next_member);
+                    let slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable facts.next_member);
                     slice[slot] = value;
                     true
                 }
@@ -2732,7 +2742,7 @@ public machine set_parameter_start(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_PARAMETER_START, value)
 }
@@ -2751,7 +2761,7 @@ public machine set_lifetime_count(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_LIFETIME_COUNT, value)
 }
@@ -2770,7 +2780,7 @@ public machine set_stored_view_owner(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_STORED_VIEW_OWNER, value)
 }
@@ -2782,7 +2792,7 @@ public machine machine_origin_at(
     reaches none
 {
     let raw: u64 = pub_sparse_origin_find(@facts.machine_origin, slot);
-    let entries: @[PubSparseOriginEntry] = |dyn|::as_slice::<PubSparseOriginEntry>(@facts.machine_origin.entries);
+    let entries: @[PubSparseOriginEntry] = |dynamic_buffer|::as_slice::<PubSparseOriginEntry>(@facts.machine_origin.entries);
     transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> Origin { .. }
@@ -2794,7 +2804,7 @@ public machine set_machine_origin(
     slot: u64,
     value: Origin
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_origin_set(@mutable facts.machine_origin, slot, value)
 }
@@ -2804,7 +2814,7 @@ public machine set_module_prefix(
     slot: u64,
     value: Prefix
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_prefix_set(@mutable facts.prefix, slot, value)
 }
@@ -2814,7 +2824,7 @@ public machine set_core_vocabulary(
     slot: u64,
     value: |vocabulary|::CoreVocabularyResult
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_vocab_set(@mutable facts.core_vocabulary, slot, value)
 }
@@ -2833,7 +2843,7 @@ public machine set_data_lifetime_count(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_DATA_LIFETIME_COUNT, value)
 }
@@ -2852,7 +2862,7 @@ public machine set_machine_attached_data(
     slot: u64,
     value: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_MACHINE_ATTACHED_DATA, value)
 }
@@ -2871,7 +2881,7 @@ public machine set_has_body(
     slot: u64,
     value: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
@@ -2897,7 +2907,7 @@ public machine set_build_role(
     slot: u64,
     value: u8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_BUILD_ROLE, value as u32)
 }
@@ -2916,7 +2926,7 @@ public machine set_protocol_id(
     slot: u64,
     value: u8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     pub_sparse_scalar_set(@mutable facts.sparse_scalars, slot, PUB_SCALAR_PROTOCOL_ID, value as u32)
 }
@@ -2935,7 +2945,7 @@ public machine set_installed_core(
     slot: u64,
     value: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let encoded: u32 = match value {
         true -> 1u32,
@@ -2958,7 +2968,7 @@ public machine set_build_prelude_data(
     slot: u64,
     value: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let encoded: u32 = match value {
         true -> 1u32,
@@ -2973,7 +2983,7 @@ public machine parameter_count_at(
 ) -> u32
     reaches none
 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.parameter_count);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.parameter_count);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -2986,7 +2996,7 @@ public machine symbol_kind_at(
 ) -> u8
     reaches none
 {
-    let s: @[u8] = |dyn|::as_slice::<u8>(@facts.symbol_kind);
+    let s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@facts.symbol_kind);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u8
@@ -2999,7 +3009,7 @@ public machine symbol_name_at(
 ) -> u32
     reaches none
 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_name);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.symbol_name);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -3012,7 +3022,7 @@ public machine symbol_parent_at(
 ) -> u32
     reaches none
 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_parent);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.symbol_parent);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -3025,9 +3035,9 @@ public machine symbol_decl_index_at(
 ) -> u32
     reaches none
 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.symbol_decl_index);
-    transition slot < s.length {
-        true -> s[slot],
+    let symbol_declaration_index_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.symbol_decl_index);
+    transition slot < symbol_declaration_index_slice.length {
+        true -> symbol_declaration_index_slice[slot],
         false -> 0u32
     }
 }
@@ -3038,7 +3048,7 @@ public machine module_filename_at(
 ) -> u32
     reaches none
 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@facts.module_filename);
+    let s: @[u32] = |dynamic_buffer|::as_slice::<u32>(@facts.module_filename);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u32
@@ -3051,7 +3061,7 @@ public machine multiplicity_at(
 ) -> u8
     reaches none
 {
-    let s: @[u8] = |dyn|::as_slice::<u8>(@facts.multiplicity);
+    let s: @[u8] = |dynamic_buffer|::as_slice::<u8>(@facts.multiplicity);
     transition slot < s.length {
         true -> s[slot],
         false -> 0u8
@@ -3064,9 +3074,9 @@ public machine name_start_at(
 ) -> u32
     reaches none
 {
-    let s: @[u32] = |dyn|::as_slice::<u32>(@pool.starts);
-    transition slot < s.length {
-        true -> s[slot],
+    let starts_slice: @[u32] = |dynamic_buffer|::as_slice::<u32>(@pool.starts);
+    transition slot < starts_slice.length {
+        true -> starts_slice[slot],
         false -> 0u32
     }
 }
@@ -3077,9 +3087,9 @@ public machine name_length_at(
 ) -> u16
     reaches none
 {
-    let s: @[u16] = |dyn|::as_slice::<u16>(@pool.lengths);
-    transition slot < s.length {
-        true -> s[slot],
+    let lengths_slice: @[u16] = |dynamic_buffer|::as_slice::<u16>(@pool.lengths);
+    transition slot < lengths_slice.length {
+        true -> lengths_slice[slot],
         false -> 0u16
     }
 }
@@ -3090,9 +3100,9 @@ public machine name_byte_at(
 ) -> u8
     reaches none
 {
-    let s: @[u8] = |dyn|::as_slice::<u8>(@pool.bytes);
-    transition slot < s.length {
-        true -> s[slot],
+    let bytes_slice: @[u8] = |dynamic_buffer|::as_slice::<u8>(@pool.bytes);
+    transition slot < bytes_slice.length {
+        true -> bytes_slice[slot],
         false -> 0u8
     }
 }

@@ -1,7 +1,7 @@
 // 1:1 Omega port of
 // `source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/runtime/{descriptors,mapped,readers,staging}.rs`.
 
-use obligations_and_custody.omg as obl;
+use obligations_and_custody.omg;
 
 public const DESC_CLOSED: u8 = 0u8;
 public const DESC_READER: u8 = 1u8;
@@ -46,7 +46,7 @@ public const OPEN_FLAGS_UNSUPPORTED: u8 = 2u8;
 public data DescriptorRow [copy] {
     kind: u8;
     root: u64;
-    name: |obl|::TextSpan;
+    name: |obligations_and_custody|::TextSpan;
 }
 
 public data ReaderSlotOutcome [copy] {
@@ -260,7 +260,7 @@ machine has_active_output_writer(
     descriptors: @[DescriptorRow],
     desc_count: u64,
     index: u64,
-    target: |obl|::TextSpan
+    target: |obligations_and_custody|::TextSpan
 ) -> bool8
     requires desc_count <= descriptors.length
     requires index <= desc_count
@@ -270,7 +270,7 @@ machine has_active_output_writer(
         true -> false,
         false -> {
             let row: DescriptorRow = descriptors[index];
-            match row.kind == DESC_OUTPUT && |obl|::spans_equal(pool, row.name, target) {
+            match row.kind == DESC_OUTPUT && |obligations_and_custody|::spans_equal(pool, row.name, target) {
                 true -> true,
                 false -> has_active_output_writer(pool, descriptors, desc_count, index + 1u64, target)
             }
@@ -281,10 +281,10 @@ machine has_active_output_writer(
 
 machine is_sealed_path(
     pool: @[u8],
-    sealed: @[|obl|::SealedOutputRow],
+    sealed: @[|obligations_and_custody|::SealedOutputRow],
     sealed_count: u64,
     index: u64,
-    target: |obl|::TextSpan
+    target: |obligations_and_custody|::TextSpan
 ) -> bool8
     requires sealed_count <= sealed.length
     requires index <= sealed_count
@@ -293,7 +293,7 @@ machine is_sealed_path(
     let outcome: bool8 = match index == sealed_count {
         true -> false,
         false -> {
-            match |obl|::spans_equal(pool, sealed[index].name, target) {
+            match |obligations_and_custody|::spans_equal(pool, sealed[index].name, target) {
                 true -> true,
                 false -> is_sealed_path(pool, sealed, sealed_count, index + 1u64, target)
             }
@@ -309,11 +309,11 @@ public machine route_open_file_read(
     starts_with_slash: bool8,
     is_canonical_relative: bool8,
     absent_from_source_snapshot: bool8,
-    sealed: @[|obl|::SealedOutputRow],
+    sealed: @[|obligations_and_custody|::SealedOutputRow],
     sealed_count: u64,
     descriptors: @[DescriptorRow],
     desc_count: u64,
-    target: |obl|::TextSpan
+    target: |obligations_and_custody|::TextSpan
 ) -> u8
     requires sealed_count <= sealed.length
     requires desc_count <= descriptors.length

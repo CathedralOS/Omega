@@ -1,7 +1,7 @@
 // Requirement-based tests for `source/subsystems/compiler/psi-to-code/representations/function-identity/`.
 // 1:1 port of `source-rust/subsystems/compiler/psi-to-code/representations/function-identity/src/tests.rs`.
 
-use function_identity.omg as fi;
+use function_identity.omg;
 
 public trait FunctionIdentityTests {
     machine run()
@@ -17,12 +17,12 @@ public machine run_function_identity_test<const Test: FunctionIdentityTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -32,13 +32,13 @@ machine require_true(
 
 machine make_caller(
     fill_byte: u8
-) -> |fi|::TerminalPsiIdentity
+) -> |function_identity|::TerminalPsiIdentity
     reaches none
 {
     mutable fp: [u8; 32];
     fill(@mutable fp[..], fill_byte, 0u64);
-    |fi|::TerminalPsiIdentity {
-        vocabulary_marker: |fi|::VOCABULARY_MARKER_CURRENT,
+    |function_identity|::TerminalPsiIdentity {
+        vocabulary_marker: |function_identity|::VOCABULARY_MARKER_CURRENT,
         program_fingerprint: fp
     }
 
@@ -66,22 +66,27 @@ public machine test_callback_identity_scoped_to_program_and_placement()
     satisfies FunctionIdentityTests::run
     crashes? Trap
 {
-    let first_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(1u8), 7u64);
-    let other_prog_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(2u8), 7u64);
-    let other_place_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(1u8), 8u64);
+    let first_result: |function_identity|::MachineFunctionIdentityResult = |function_identity|::callback_thunk(make_caller(1u8), 7u64);
+    let other_prog_result: |function_identity|::MachineFunctionIdentityResult = |function_identity|::callback_thunk(make_caller(2u8), 7u64);
+    let other_place_result: |function_identity|::MachineFunctionIdentityResult = |function_identity|::callback_thunk(make_caller(1u8), 8u64);
 
-    let b_first: [u8; 42] = |fi|::identity_to_bytes(first_res.identity);
-    let b_prog: [u8; 42] = |fi|::identity_to_bytes(other_prog_res.identity);
-    let b_place: [u8; 42] = |fi|::identity_to_bytes(other_place_res.identity);
+    let b_first: [u8; 42] = |function_identity|::identity_to_bytes(first_result.identity);
+    let b_prog: [u8; 42] = |function_identity|::identity_to_bytes(other_prog_result.identity);
+    let b_place: [u8; 42] = |function_identity|::identity_to_bytes(other_place_result.identity);
 
-    let roundtrip: |fi|::MachineFunctionIdentityResult = |fi|::identity_from_bytes(@b_first[..]);
+    let roundtrip: |function_identity|::MachineFunctionIdentityResult = |function_identity|::identity_from_bytes(@b_first[..]);
 
-    require_true(first_res.valid && other_prog_res.valid && other_place_res.valid && !|fi|::identity_equals(first_res.identity, other_prog_res.identity)
-        && !|fi|::identity_equals(first_res.identity, other_place_res.identity) && !|fi|::bytes_equal(@b_first[..], @b_prog[..]) && !|fi|::bytes_equal(
+    require_true(first_result.valid && other_prog_result.valid && other_place_result.valid && !|function_identity|::identity_equals(
+        first_result.identity,
+        other_prog_result.identity
+    ) && !|function_identity|::identity_equals(first_result.identity, other_place_result.identity) && !|function_identity|::bytes_equal(
         @b_first[..],
-        @b_place[..]
-    ) && b_first[0] == 1u8 && b_first[1] == 0u8 && b_first[2] == 1u8 && b_first[33] == 1u8 && b_first[34] == 7u8 && b_first[35] == 0u8 && b_first[41] == 0u8
-        && roundtrip.valid && |fi|::identity_equals(roundtrip.identity, first_res.identity));
+        @b_prog[..]
+    ) && !|function_identity|::bytes_equal(@b_first[..], @b_place[..]) && b_first[0] == 1u8 && b_first[1] == 0u8 && b_first[2] == 1u8 && b_first[33] == 1u8
+        && b_first[34] == 7u8 && b_first[35] == 0u8 && b_first[41] == 0u8 && roundtrip.valid && |function_identity|::identity_equals(
+        roundtrip.identity,
+        first_result.identity
+    ));
 }
 
 // 1:1 port of `absent_and_unknown_vocabulary_identities_reject`.
@@ -89,20 +94,20 @@ public machine test_absent_and_unknown_vocabulary_identities_reject()
     satisfies FunctionIdentityTests::run
     crashes? Trap
 {
-    let zero_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(0u8), 0u64);
-    let absent: |fi|::MachineFunctionIdentity = |fi|::identity_absent();
-    let absent_bytes: [u8; 42] = |fi|::identity_to_bytes(absent);
-    let absent_dec: |fi|::MachineFunctionIdentityResult = |fi|::identity_from_bytes(@absent_bytes[..]);
+    let zero_result: |function_identity|::MachineFunctionIdentityResult = |function_identity|::callback_thunk(make_caller(0u8), 0u64);
+    let absent: |function_identity|::MachineFunctionIdentity = |function_identity|::identity_absent();
+    let absent_bytes: [u8; 42] = |function_identity|::identity_to_bytes(absent);
+    let absent_dec: |function_identity|::MachineFunctionIdentityResult = |function_identity|::identity_from_bytes(@absent_bytes[..]);
 
-    let valid_res: |fi|::MachineFunctionIdentityResult = |fi|::callback_thunk(make_caller(1u8), 0u64);
+    let valid_result: |function_identity|::MachineFunctionIdentityResult = |function_identity|::callback_thunk(make_caller(1u8), 0u64);
     mutable bad_vocab: [u8; 42];
-    let good_bytes: [u8; 42] = |fi|::identity_to_bytes(valid_res.identity);
+    let good_bytes: [u8; 42] = |function_identity|::identity_to_bytes(valid_result.identity);
     copy_42(@good_bytes[..], @mutable bad_vocab[..], 0u64);
     bad_vocab[0] = 0u8;
     bad_vocab[1] = 0u8;
-    let bad_vocab_dec: |fi|::MachineFunctionIdentityResult = |fi|::identity_from_bytes(@bad_vocab[..]);
+    let bad_vocab_dec: |function_identity|::MachineFunctionIdentityResult = |function_identity|::identity_from_bytes(@bad_vocab[..]);
 
-    require_true(!zero_res.valid && !|fi|::identity_is_valid(absent) && !absent_dec.valid && valid_res.valid && !bad_vocab_dec.valid);
+    require_true(!zero_result.valid && !|function_identity|::identity_is_valid(absent) && !absent_dec.valid && valid_result.valid && !bad_vocab_dec.valid);
 
     machine copy_42(
         source: @[u8],

@@ -45,7 +45,7 @@ fn directory_namespace_from_relative<'a>(
             .to_str()
             .filter(|name| {
                 name.chars()
-                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+                    .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-'))
             })
             .ok_or_else(|| {
                 format!(

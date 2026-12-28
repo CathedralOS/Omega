@@ -1,7 +1,7 @@
 // Streaming FNV-1a report fingerprints for content conservation algebras and projections.
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/storage/content/content.rs` 1:1.
 
-use {wire}/hashes/fnv1a.omg as fnv;
+use {wire}/hashes/fnv1a.omg;
 
 // ContentAlgebraKind canonical wire tags.
 public const CONTENT_ALG_COUNTED_QUANTITY: u8 = 2u8;
@@ -41,16 +41,16 @@ public data ContentProjectionReport [copy] {
 }
 
 public machine content_hash_algebra(
-    handle: @mutable |fnv|::Fnv1a,
+    handle: @mutable |fnv1a|::Fnv1a,
     algebra_kind: u8,
     parameter: @[u8]
 ) {
-    |fnv|::fnv1a_byte(handle, algebra_kind);
-    |fnv|::fnv1a_bytes_framed(handle, parameter);
+    |fnv1a|::fnv1a_byte(handle, algebra_kind);
+    |fnv1a|::fnv1a_bytes_framed(handle, parameter);
 }
 
 public machine content_hash_projection_term(
-    handle: @mutable |fnv|::Fnv1a,
+    handle: @mutable |fnv1a|::Fnv1a,
     proj: ContentProjectionReport,
     segments: @[ContentPlaceSegmentView],
     names: @[u8]
@@ -58,37 +58,37 @@ public machine content_hash_projection_term(
     let outcome: bool8 = match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
         false -> false,
         true -> {
-            |fnv|::fnv1a_byte(handle, 1u8); // ContentTerm::Projection tag
-            |fnv|::fnv1a_u32(handle, proj.domain_id);
-            |fnv|::fnv1a_u64(handle, proj.projection_fingerprint);
-            |fnv|::fnv1a_byte(handle, proj.version);
+            |fnv1a|::fnv1a_byte(handle, 1u8); // ContentTerm::Projection tag
+            |fnv1a|::fnv1a_u32(handle, proj.domain_id);
+            |fnv1a|::fnv1a_u64(handle, proj.projection_fingerprint);
+            |fnv1a|::fnv1a_byte(handle, proj.version);
             hash_place_kind(handle, proj);
-            |fnv|::fnv1a_u64(handle, segments.length);
+            |fnv1a|::fnv1a_u64(handle, segments.length);
             hash_segments(handle, segments, names, 0u64)
         }
     };
     outcome
 
     machine hash_place_kind(
-        handle: @mutable |fnv|::Fnv1a,
+        handle: @mutable |fnv1a|::Fnv1a,
         proj: ContentProjectionReport
     ) {
         match proj.place_kind {
             1u8 -> {
-                |fnv|::fnv1a_byte(handle, 1u8);
-                |fnv|::fnv1a_u32(handle, proj.param_position);
+                |fnv1a|::fnv1a_byte(handle, 1u8);
+                |fnv1a|::fnv1a_u32(handle, proj.param_position);
             },
-            3u8 -> |fnv|::fnv1a_byte(handle, 3u8),
+            3u8 -> |fnv1a|::fnv1a_byte(handle, 3u8),
             _ -> {
-                |fnv|::fnv1a_byte(handle, 4u8);
-                |fnv|::fnv1a_u64(handle, proj.producer_id);
-                |fnv|::fnv1a_u64(handle, proj.structural_type_id);
+                |fnv1a|::fnv1a_byte(handle, 4u8);
+                |fnv1a|::fnv1a_u64(handle, proj.producer_id);
+                |fnv1a|::fnv1a_u64(handle, proj.structural_type_id);
             }
         };
     }
 
     machine hash_segments(
-        handle: @mutable |fnv|::Fnv1a,
+        handle: @mutable |fnv1a|::Fnv1a,
         segments: @[ContentPlaceSegmentView],
         names: @[u8],
         segment_index: u64
@@ -98,28 +98,34 @@ public machine content_hash_projection_term(
     {
         let outcome: bool8 = match segment_index < segments.length {
             true -> {
-                let seg: ContentPlaceSegmentView = segments[segment_index];
-                match seg.kind {
+                let content_place_segment_view: ContentPlaceSegmentView = segments[segment_index];
+                match content_place_segment_view.kind {
                     1u8 ->
-                        match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
+                        match content_place_segment_view.name_start <= names.length && content_place_segment_view.name_len <= names.length - content_place_segment_view.name_start {
                             false -> false,
                             true -> {
-                                |fnv|::fnv1a_byte(handle, 1u8);
-                                |fnv|::fnv1a_bytes_framed(handle, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                                |fnv1a|::fnv1a_byte(handle, 1u8);
+                                |fnv1a|::fnv1a_bytes_framed(
+                                    handle,
+                                    @names[content_place_segment_view.name_start..(content_place_segment_view.name_start + content_place_segment_view.name_len)]
+                                );
                                 hash_segments(handle, segments, names, segment_index + 1u64)
                             }
                         },
                     2u8 -> {
-                        |fnv|::fnv1a_byte(handle, 2u8);
-                        |fnv|::fnv1a_u64(handle, seg.fixed_index);
+                        |fnv1a|::fnv1a_byte(handle, 2u8);
+                        |fnv1a|::fnv1a_u64(handle, content_place_segment_view.fixed_index);
                         hash_segments(handle, segments, names, segment_index + 1u64)
                     },
                     3u8 ->
-                        match seg.name_start <= names.length && seg.name_len <= names.length - seg.name_start {
+                        match content_place_segment_view.name_start <= names.length && content_place_segment_view.name_len <= names.length - content_place_segment_view.name_start {
                             false -> false,
                             true -> {
-                                |fnv|::fnv1a_byte(handle, 3u8);
-                                |fnv|::fnv1a_bytes_framed(handle, @names[seg.name_start..(seg.name_start + seg.name_len)]);
+                                |fnv1a|::fnv1a_byte(handle, 3u8);
+                                |fnv1a|::fnv1a_bytes_framed(
+                                    handle,
+                                    @names[content_place_segment_view.name_start..(content_place_segment_view.name_start + content_place_segment_view.name_len)]
+                                );
                                 hash_segments(handle, segments, names, segment_index + 1u64)
                             }
                         },
@@ -147,8 +153,8 @@ public machine content_conservation_fingerprint_pair(
     right_segs: @[ContentPlaceSegmentView],
     names: @[u8]
 ) -> OptFingerprint {
-    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable handle, @DOMAIN_CONTENT_CONSERVATION[..]);
+    mutable handle: |fnv1a|::Fnv1a = |fnv1a|::fnv1a_new();
+    |fnv1a|::fnv1a_bytes(@mutable handle, @DOMAIN_CONTENT_CONSERVATION[..]);
     content_hash_algebra(@mutable handle, algebra_kind, algebra_parameter);
     let ok_l: bool8 = content_hash_projection_term(@mutable handle, left, left_segs, names);
     let ok_r: bool8 = match ok_l {
@@ -156,7 +162,7 @@ public machine content_conservation_fingerprint_pair(
         false -> false
     };
     let outcome: OptFingerprint = match ok_r {
-        true -> OptFingerprint { some: true, fingerprint: |fnv|::fnv1a_finish(handle) },
+        true -> OptFingerprint { some: true, fingerprint: |fnv1a|::fnv1a_finish(handle) },
         false -> OptFingerprint { some: false, fingerprint: 0u64 }
     };
     outcome
@@ -309,11 +315,11 @@ public machine content_validate_projection_leaf(
                     false -> CONTENT_VALID_OK
                 },
             true -> {
-                let seg: ContentPlaceSegmentView = segments[segment_index];
-                match seg.kind == CONTENT_SEG_CASE && seg.name_len == 0u64 {
+                let content_place_segment_view: ContentPlaceSegmentView = segments[segment_index];
+                match content_place_segment_view.kind == CONTENT_SEG_CASE && content_place_segment_view.name_len == 0u64 {
                     true -> CONTENT_ERR_EMPTY_CASE_NAME,
                     false -> {
-                        let next_empty_field: bool8 = saw_empty_field || (seg.kind == CONTENT_SEG_FIELD && seg.name_len == 0u64);
+                        let next_empty_field: bool8 = saw_empty_field || (content_place_segment_view.kind == CONTENT_SEG_FIELD && content_place_segment_view.name_len == 0u64);
                         scan_segments(segments, segment_index + 1u64, next_empty_field)
                     }
                 }

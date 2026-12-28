@@ -67,11 +67,11 @@ mod tests {
 
     #[test]
     fn package_catalog_preserves_witness_order_subject_and_operation_identity() {
-        let ty = |n| StructuralTypeId::new(n).unwrap();
+        let ty = |type_id| StructuralTypeId::new(type_id).unwrap();
         let machine = MachineId::new(2).unwrap();
-        let site = |n, event| TerminalPackageSite {
+        let site = |operation_id, event| TerminalPackageSite {
             machine,
-            operation: OperationId::new(n).unwrap(),
+            operation: OperationId::new(operation_id).unwrap(),
             event,
         };
         let mut subject =

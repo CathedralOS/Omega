@@ -306,15 +306,15 @@ fn nt_create_relative(
     create_disposition: u32,
     create_options: u32,
 ) -> io::Result<OwnedHandle> {
-    let byte_len = u16::try_from(wide_name.len().saturating_mul(2)).map_err(|_| {
+    let byte_length = u16::try_from(wide_name.len().saturating_mul(2)).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "path component exceeds UNICODE_STRING",
         )
     })?;
     let mut unicode = UnicodeString {
-        length: byte_len,
-        maximum_length: byte_len,
+        length: byte_length,
+        maximum_length: byte_length,
         buffer: if wide_name.is_empty() {
             std::ptr::null_mut()
         } else {
@@ -329,7 +329,7 @@ fn nt_create_relative(
         security_descriptor: std::ptr::null_mut(),
         security_quality_of_service: std::ptr::null_mut(),
     };
-    let mut iosb = IoStatusBlock {
+    let mut io_status_block = IoStatusBlock {
         status_or_pointer: 0,
         information: 0,
     };
@@ -340,7 +340,7 @@ fn nt_create_relative(
             &raw mut handle,
             desired_access,
             &raw mut attrs,
-            &raw mut iosb,
+            &raw mut io_status_block,
             std::ptr::null_mut(),
             file_attributes,
             FILE_SHARE_ALL,
@@ -378,25 +378,25 @@ fn info_by_handle(handle: RawHandle) -> io::Result<ByHandleFileInformation> {
 }
 
 fn dup_handle(handle: RawHandle) -> io::Result<OwnedHandle> {
-    let mut dup: RawHandle = std::ptr::null_mut();
+    let mut duplicate_handle: RawHandle = std::ptr::null_mut();
     // SAFETY: Duplicates `handle` within the current process.
     let proc = unsafe { GetCurrentProcess() };
-    let ok = unsafe {
+    let duplicate_succeeded = unsafe {
         DuplicateHandle(
             proc,
             handle,
             proc,
-            &raw mut dup,
+            &raw mut duplicate_handle,
             0,
             0,
             DUPLICATE_SAME_ACCESS,
         )
     };
-    if ok == 0 {
+    if duplicate_succeeded == 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `dup` is a freshly duplicated handle owned by this call.
-    Ok(unsafe { OwnedHandle::from_raw_handle(dup) })
+    // SAFETY: `duplicate_handle` is a freshly duplicated handle owned by this call.
+    Ok(unsafe { OwnedHandle::from_raw_handle(duplicate_handle) })
 }
 
 fn filetime_to_system_time(ft: [u32; 2]) -> io::Result<SystemTime> {
@@ -457,17 +457,17 @@ fn set_readonly_on_handle(handle: RawHandle, readonly: bool) -> io::Result<()> {
 // disappear immediately even while handles remain open; fall back to legacy
 // `FILE_DISPOSITION_INFO` on filesystems that do not support the Ex class.
 fn delete_handle(handle: RawHandle) -> io::Result<()> {
-    let ex = FileDispositionInfoEx {
+    let disposition = FileDispositionInfoEx {
         flags: FILE_DISPOSITION_DELETE
             | FILE_DISPOSITION_POSIX_SEMANTICS
             | FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE,
     };
-    // SAFETY: `handle` is live and `ex` is initialized `FileDispositionInfoEx`.
+    // SAFETY: `handle` is live and `disposition` is initialized `FileDispositionInfoEx`.
     if unsafe {
         SetFileInformationByHandle(
             handle,
             FILE_DISPOSITION_INFO_EX,
-            (&raw const ex).cast::<c_void>(),
+            (&raw const disposition).cast::<c_void>(),
             std::mem::size_of::<FileDispositionInfoEx>() as u32,
         )
     } != 0
@@ -494,11 +494,11 @@ fn rename_or_link_handle(
     handle: RawHandle,
     class: i32,
     flags_or_replace: u32,
-    dst_parent: RawHandle,
-    dst_leaf: &[u16],
+    destination_parent: RawHandle,
+    destination_leaf: &[u16],
 ) -> io::Result<()> {
     let name_offset = std::mem::offset_of!(FileRenameOrLinkInfo, file_name);
-    let name_bytes = dst_leaf
+    let name_bytes = destination_leaf
         .len()
         .checked_mul(2)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path name length overflow"))?;
@@ -516,15 +516,15 @@ fn rename_or_link_handle(
     unsafe {
         let info = &mut *information_bytes.cast::<FileRenameOrLinkInfo>();
         info.flags_or_replace = flags_or_replace;
-        info.root_directory = dst_parent;
+        info.root_directory = destination_parent;
         info.file_name_length = name_bytes_u32;
         std::ptr::copy_nonoverlapping(
-            dst_leaf.as_ptr().cast::<u8>(),
+            destination_leaf.as_ptr().cast::<u8>(),
             information_bytes.add(name_offset),
             name_bytes,
         );
     }
-    let mut iosb = IoStatusBlock {
+    let mut io_status_block = IoStatusBlock {
         status_or_pointer: 0,
         information: 0,
     };
@@ -532,7 +532,7 @@ fn rename_or_link_handle(
     let status = unsafe {
         NtSetInformationFile(
             handle,
-            &raw mut iosb,
+            &raw mut io_status_block,
             information_bytes.cast::<c_void>(),
             total_size_u32,
             class,
@@ -681,10 +681,10 @@ fn resolve_confined_from<T>(
         }
     };
 
-    let mut dir_stack: Vec<OwnedHandle> = Vec::new();
+    let mut directory_stack: Vec<OwnedHandle> = Vec::new();
     let mut symlinks_followed = 0usize;
     loop {
-        let current_handle = dir_stack
+        let current_handle = directory_stack
             .last()
             .map_or(root_handle, |handle| handle.as_raw_handle());
         let Some(part) = queue.pop_front() else {
@@ -694,7 +694,7 @@ fn resolve_confined_from<T>(
             continue;
         }
         if part == ".." {
-            if dir_stack.pop().is_none() {
+            if directory_stack.pop().is_none() {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "symbolic link escapes capability directory",
@@ -731,7 +731,7 @@ fn resolve_confined_from<T>(
                     "path component is not a directory",
                 ));
             }
-            dir_stack.push(child);
+            directory_stack.push(child);
         } else {
             match on_leaf(current_handle, &wide)? {
                 LeafOutcome::Done(value) => return Ok(value),
@@ -750,7 +750,7 @@ fn resolve_confined_from<T>(
     }
 }
 
-fn open_dir_confined(root_handle: RawHandle, path: &Path) -> io::Result<OwnedHandle> {
+fn open_confined_directory(root_handle: RawHandle, path: &Path) -> io::Result<OwnedHandle> {
     resolve_confined_from(root_handle, path, dup_handle, |parent, wide| {
         let handle = nt_create_relative(
             parent,
@@ -775,7 +775,7 @@ fn open_dir_confined(root_handle: RawHandle, path: &Path) -> io::Result<OwnedHan
     })
 }
 
-fn build_open_params(options: &OpenOptions) -> io::Result<(u32, u32, u32, bool)> {
+fn build_open_parameters(options: &OpenOptions) -> io::Result<(u32, u32, u32, bool)> {
     let mut access = SYNCHRONIZE | FILE_READ_ATTRIBUTES;
     if options.read {
         access |= FILE_GENERIC_READ;
@@ -803,12 +803,12 @@ fn build_open_params(options: &OpenOptions) -> io::Result<(u32, u32, u32, bool)>
         FILE_OPEN
     };
 
-    let mut create_opts =
+    let mut create_options =
         FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT;
     if options.sync {
-        create_opts |= FILE_WRITE_THROUGH;
+        create_options |= FILE_WRITE_THROUGH;
     }
-    Ok((access, disposition, create_opts, defer_truncate))
+    Ok((access, disposition, create_options, defer_truncate))
 }
 
 fn open_with_confined(
@@ -816,11 +816,11 @@ fn open_with_confined(
     path: &Path,
     options: &OpenOptions,
 ) -> io::Result<std::fs::File> {
-    let (access, disposition, create_opts, defer_truncate) = build_open_params(options)?;
+    let (access, disposition, create_options, defer_truncate) = build_open_parameters(options)?;
     resolve_confined_from(
         root_handle,
         path,
-        |_dir_handle| {
+        |_directory_handle| {
             Err(io::Error::new(
                 io::ErrorKind::IsADirectory,
                 "cannot open directory as a file",
@@ -833,7 +833,7 @@ fn open_with_confined(
                 access,
                 FILE_ATTRIBUTE_NORMAL,
                 disposition,
-                create_opts,
+                create_options,
             )?;
             let info = info_by_handle(handle.as_raw_handle())?;
             if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -860,8 +860,11 @@ impl FileTypeInner {
         // Treat every reparse point as a symlink (not a directory) even when
         // `FILE_ATTRIBUTE_DIRECTORY` is also set (directory symlinks / junctions).
         let is_symlink = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-        let is_dir = !is_symlink && (attrs & FILE_ATTRIBUTE_DIRECTORY != 0);
-        Self { is_dir, is_symlink }
+        let is_directory = !is_symlink && (attrs & FILE_ATTRIBUTE_DIRECTORY != 0);
+        Self {
+            is_dir: is_directory,
+            is_symlink,
+        }
     }
 
     pub(super) fn is_dir(&self) -> bool {
@@ -905,11 +908,11 @@ pub(super) struct MetadataInner {
 
 impl MetadataInner {
     fn from_handle_info(info: ByHandleFileInformation) -> Self {
-        let len = (u64::from(info.file_size_high) << 32) | u64::from(info.file_size_low);
+        let file_length = (u64::from(info.file_size_high) << 32) | u64::from(info.file_size_low);
         let file_index = (u64::from(info.file_index_high) << 32) | u64::from(info.file_index_low);
         Self {
             file_type: FileTypeInner::from_attributes(info.file_attributes),
-            len,
+            len: file_length,
             attributes: info.file_attributes,
             modified: filetime_to_system_time(info.last_write_time).ok(),
             volume_serial_number: Some(info.volume_serial_number),
@@ -925,11 +928,11 @@ impl MetadataInner {
     }
 
     pub(super) fn from_just_metadata(metadata: std::fs::Metadata) -> Self {
-        let ft = metadata.file_type();
+        let file_type = metadata.file_type();
         Self {
             file_type: FileTypeInner {
-                is_dir: ft.is_dir(),
-                is_symlink: ft.is_symlink(),
+                is_dir: file_type.is_dir(),
+                is_symlink: file_type.is_symlink(),
             },
             len: metadata.len(),
             attributes: std::os::windows::fs::MetadataExt::file_attributes(&metadata),
@@ -976,8 +979,11 @@ impl MetadataInner {
     }
 }
 
-pub(super) fn set_file_permissions(file: &std::fs::File, perm: PermissionsInner) -> io::Result<()> {
-    set_readonly_on_handle(file.as_raw_handle(), perm.readonly())
+pub(super) fn set_file_permissions(
+    file: &std::fs::File,
+    permissions: PermissionsInner,
+) -> io::Result<()> {
+    set_readonly_on_handle(file.as_raw_handle(), permissions.readonly())
 }
 
 pub(super) struct DirEntryInner {
@@ -1025,7 +1031,7 @@ impl DirEntryInner {
     }
 
     pub(super) fn open_dir(&self) -> io::Result<DirInner> {
-        let handle = open_dir_confined(self.parent.as_raw_handle(), Path::new(&self.name))?;
+        let handle = open_confined_directory(self.parent.as_raw_handle(), Path::new(&self.name))?;
         Ok(DirInner { handle })
     }
 }
@@ -1113,16 +1119,20 @@ impl DirInner {
         Ok(())
     }
 
-    fn open_child_dir_nofollow(parent: RawHandle, name: &OsStr) -> io::Result<OwnedHandle> {
+    fn open_child_directory_without_following_links(
+        parent: RawHandle,
+        name: &OsStr,
+    ) -> io::Result<OwnedHandle> {
         let wide = encode_wide_component(name)?;
-        let opts = FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
+        let open_options =
+            FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
         let handle = nt_create_relative(
             parent,
             &wide,
             FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             0,
             FILE_OPEN,
-            opts,
+            open_options,
         )?;
         let info = info_by_handle(handle.as_raw_handle())?;
         if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -1140,7 +1150,7 @@ impl DirInner {
     fn walk_parents(&self, parents: &[&OsStr]) -> io::Result<DirectoryHandle<'_>> {
         let mut current = DirectoryHandle::Borrowed(self.handle.as_handle());
         for part in parents {
-            current = DirectoryHandle::Owned(Self::open_child_dir_nofollow(
+            current = DirectoryHandle::Owned(Self::open_child_directory_without_following_links(
                 current.as_raw_handle(),
                 part,
             )?);
@@ -1150,7 +1160,7 @@ impl DirInner {
 
     pub(super) fn open_dir(&self, path: &Path, follow: FollowSymlinks) -> io::Result<Self> {
         if follow == FollowSymlinks::Yes {
-            let handle = open_dir_confined(self.handle.as_raw_handle(), path)?;
+            let handle = open_confined_directory(self.handle.as_raw_handle(), path)?;
             return Ok(Self { handle });
         }
         match validate_relative_path(path)? {
@@ -1161,7 +1171,10 @@ impl DirInner {
                 trailing_directory: _,
             } => {
                 let parent = self.walk_parents(&parents)?;
-                let handle = Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
+                let handle = Self::open_child_directory_without_following_links(
+                    parent.as_raw_handle(),
+                    leaf,
+                )?;
                 Ok(Self { handle })
             }
         }
@@ -1189,21 +1202,22 @@ impl DirInner {
             } => (self.walk_parents(&parents)?, leaf, trailing_directory),
         };
         if trailing_directory {
-            let _directory_handle = Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
+            let _directory_handle =
+                Self::open_child_directory_without_following_links(parent.as_raw_handle(), leaf)?;
             return Err(io::Error::new(
                 io::ErrorKind::IsADirectory,
                 "cannot open directory as a file",
             ));
         }
         let wide = encode_wide_component(leaf)?;
-        let (access, disposition, create_opts, defer_truncate) = build_open_params(options)?;
+        let (access, disposition, create_options, defer_truncate) = build_open_parameters(options)?;
         let handle = nt_create_relative(
             parent.as_raw_handle(),
             &wide,
             access,
             FILE_ATTRIBUTE_NORMAL,
             disposition,
-            create_opts,
+            create_options,
         )?;
         let info = info_by_handle(handle.as_raw_handle())?;
         if info.file_attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
@@ -1260,10 +1274,12 @@ impl DirInner {
                     ) {
                         Ok(created) => current = DirectoryHandle::Owned(created),
                         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                            current = DirectoryHandle::Owned(Self::open_child_dir_nofollow(
-                                current.as_raw_handle(),
-                                part,
-                            )?);
+                            current = DirectoryHandle::Owned(
+                                Self::open_child_directory_without_following_links(
+                                    current.as_raw_handle(),
+                                    part,
+                                )?,
+                            );
                         }
                         Err(error) => return Err(error),
                     }
@@ -1295,7 +1311,7 @@ impl DirInner {
         let mut directory_entry_buffer = vec![0u64; 2048]; // 16 KiB aligned buffer
         let mut restart = 1u8;
         loop {
-            let mut iosb = IoStatusBlock {
+            let mut io_status_block = IoStatusBlock {
                 status_or_pointer: 0,
                 information: 0,
             };
@@ -1306,7 +1322,7 @@ impl DirInner {
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    &raw mut iosb,
+                    &raw mut io_status_block,
                     directory_entry_buffer.as_mut_ptr().cast::<c_void>(),
                     (directory_entry_buffer.len() * 8) as u32,
                     FILE_ID_FULL_DIRECTORY_INFORMATION_CLASS,
@@ -1322,7 +1338,9 @@ impl DirInner {
             if status < 0 {
                 return Err(ntstatus_to_io_error(status));
             }
-            let valid_bytes = iosb.information.min(directory_entry_buffer.len() * 8);
+            let valid_bytes = io_status_block
+                .information
+                .min(directory_entry_buffer.len() * 8);
             if valid_bytes == 0 {
                 break;
             }
@@ -1347,11 +1365,11 @@ impl DirInner {
                         .add(entry_byte_offset)
                         .cast::<FileIdFullDirectoryInformation>()
                 };
-                let name_byte_len = entry.file_name_length as usize;
-                if !name_byte_len.is_multiple_of(2)
+                let name_byte_length = entry.file_name_length as usize;
+                if !name_byte_length.is_multiple_of(2)
                     || entry_byte_offset
                         .checked_add(name_field_offset)
-                        .and_then(|start| start.checked_add(name_byte_len))
+                        .and_then(|start| start.checked_add(name_byte_length))
                         .is_none_or(|end| end > valid_bytes)
                 {
                     return Err(io::Error::new(
@@ -1359,10 +1377,11 @@ impl DirInner {
                         "directory entry file name exceeds buffer bounds",
                     ));
                 }
-                let name_u16_len = name_byte_len / 2;
+                let name_code_units = name_byte_length / 2;
                 // SAFETY: `file_name` lies inside `directory_entry_buffer[..valid_bytes]` and is 2-byte aligned.
-                let name_slice =
-                    unsafe { std::slice::from_raw_parts(entry.file_name.as_ptr(), name_u16_len) };
+                let name_slice = unsafe {
+                    std::slice::from_raw_parts(entry.file_name.as_ptr(), name_code_units)
+                };
                 let is_dot =
                     name_slice == [b'.' as u16] || name_slice == [b'.' as u16, b'.' as u16];
                 if !is_dot {
@@ -1595,8 +1614,10 @@ impl DirInner {
             } => {
                 let parent = self.walk_parents(&parents)?;
                 if trailing_directory {
-                    let directory_handle =
-                        Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?;
+                    let directory_handle = Self::open_child_directory_without_following_links(
+                        parent.as_raw_handle(),
+                        leaf,
+                    )?;
                     return Ok(MetadataInner::from_handle_info(info_by_handle(
                         directory_handle.as_raw_handle(),
                     )?));
@@ -1621,7 +1642,11 @@ impl DirInner {
         resolve_confined_from(
             self.handle.as_raw_handle(),
             path,
-            |dir_handle| Ok(MetadataInner::from_handle_info(info_by_handle(dir_handle)?)),
+            |directory_handle| {
+                Ok(MetadataInner::from_handle_info(info_by_handle(
+                    directory_handle,
+                )?))
+            },
             |parent, wide| {
                 let handle = nt_create_relative(
                     parent,
@@ -1641,14 +1666,18 @@ impl DirInner {
         )
     }
 
-    pub(super) fn set_permissions(&self, path: &Path, perm: PermissionsInner) -> io::Result<()> {
-        let readonly = perm.readonly();
+    pub(super) fn set_permissions(
+        &self,
+        path: &Path,
+        permissions: PermissionsInner,
+    ) -> io::Result<()> {
+        let readonly = permissions.readonly();
         resolve_confined_from(
             self.handle.as_raw_handle(),
             path,
-            |dir_handle| {
+            |directory_handle| {
                 let handle = nt_create_relative(
-                    dir_handle,
+                    directory_handle,
                     &[],
                     FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
                     0,
@@ -1783,7 +1812,10 @@ impl DirInner {
             && (info.file_attributes & FILE_ATTRIBUTE_DIRECTORY != 0)
         {
             let sub = DirInner {
-                handle: Self::open_child_dir_nofollow(parent.as_raw_handle(), leaf)?,
+                handle: Self::open_child_directory_without_following_links(
+                    parent.as_raw_handle(),
+                    leaf,
+                )?,
             };
             sub.remove_open_dir_all()
         } else if trailing_directory {
@@ -1792,7 +1824,7 @@ impl DirInner {
                 "path component is not a directory",
             ))
         } else {
-            let del = nt_create_relative(
+            let deletion_handle = nt_create_relative(
                 parent.as_raw_handle(),
                 &wide,
                 DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
@@ -1800,8 +1832,8 @@ impl DirInner {
                 FILE_OPEN,
                 FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             )?;
-            let _ = set_readonly_on_handle(del.as_raw_handle(), false);
-            delete_handle(del.as_raw_handle())
+            let _ = set_readonly_on_handle(deletion_handle.as_raw_handle(), false);
+            delete_handle(deletion_handle.as_raw_handle())
         }
     }
 
@@ -1820,21 +1852,21 @@ impl DirInner {
         Ok(subdirs)
     }
 
-    fn delete_open_dir_handle(dir: Self) -> io::Result<()> {
+    fn delete_open_directory(directory: Self) -> io::Result<()> {
         // Reopen this directory handle with an empty relative name and `DELETE`
         // access so we can unlink the directory itself without scanning its parent.
-        let del = nt_create_relative(
-            dir.handle.as_raw_handle(),
+        let deletion_handle = nt_create_relative(
+            directory.handle.as_raw_handle(),
             &[],
             DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
             0,
             FILE_OPEN,
             FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
-        let _ = set_readonly_on_handle(del.as_raw_handle(), false);
-        delete_handle(del.as_raw_handle())?;
-        drop(del);
-        drop(dir.handle);
+        let _ = set_readonly_on_handle(deletion_handle.as_raw_handle(), false);
+        delete_handle(deletion_handle.as_raw_handle())?;
+        drop(deletion_handle);
+        drop(directory.handle);
         Ok(())
     }
 
@@ -1851,26 +1883,26 @@ impl DirInner {
         }];
         while let Some(top) = stack.last_mut() {
             if let Some(child_name) = top.subdirs.pop() {
-                let child_dir = DirInner {
-                    handle: Self::open_child_dir_nofollow(
+                let child_directory = DirInner {
+                    handle: Self::open_child_directory_without_following_links(
                         top.dir.handle.as_raw_handle(),
                         &child_name,
                     )?,
                 };
-                let child_subdirs = child_dir.drain_non_dirs_and_collect_subdirs()?;
+                let child_subdirs = child_directory.drain_non_dirs_and_collect_subdirs()?;
                 stack.push(PendingDir {
-                    dir: child_dir,
+                    dir: child_directory,
                     subdirs: child_subdirs,
                 });
             } else {
                 let finished = stack.pop().expect("non-empty removal stack");
-                Self::delete_open_dir_handle(finished.dir)?;
+                Self::delete_open_directory(finished.dir)?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn rename(&self, from: &Path, to_dir: &Self, to: &Path) -> io::Result<()> {
+    pub(super) fn rename(&self, from: &Path, to_directory: &Self, to: &Path) -> io::Result<()> {
         let (from_parent, from_leaf, from_trailing_directory) = match validate_relative_path(from)?
         {
             ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
@@ -1886,7 +1918,11 @@ impl DirInner {
                 parents,
                 leaf,
                 trailing_directory,
-            } => (to_dir.walk_parents(&parents)?, leaf, trailing_directory),
+            } => (
+                to_directory.walk_parents(&parents)?,
+                leaf,
+                trailing_directory,
+            ),
         };
         let from_wide = encode_wide_component(from_leaf)?;
         let to_wide = encode_wide_component(to_leaf)?;
@@ -1936,12 +1972,12 @@ impl DirInner {
 
     pub(super) fn hard_link(
         &self,
-        src_path: &Path,
-        dst_dir: &Self,
-        dst_path: &Path,
+        source_path: &Path,
+        destination_directory: &Self,
+        destination_path: &Path,
     ) -> io::Result<()> {
-        let (src_parent, src_leaf, source_trailing_directory) =
-            match validate_relative_path(src_path)? {
+        let (source_parent, source_leaf, source_trailing_directory) =
+            match validate_relative_path(source_path)? {
                 ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
                 ValidatedPath::Relative {
                     parents,
@@ -1949,14 +1985,18 @@ impl DirInner {
                     trailing_directory,
                 } => (self.walk_parents(&parents)?, leaf, trailing_directory),
             };
-        let (dst_parent, dst_leaf, destination_trailing_directory) =
-            match validate_relative_path(dst_path)? {
+        let (destination_parent, destination_leaf, destination_trailing_directory) =
+            match validate_relative_path(destination_path)? {
                 ValidatedPath::Dot => return Err(io::Error::from(io::ErrorKind::InvalidInput)),
                 ValidatedPath::Relative {
                     parents,
                     leaf,
                     trailing_directory,
-                } => (dst_dir.walk_parents(&parents)?, leaf, trailing_directory),
+                } => (
+                    destination_directory.walk_parents(&parents)?,
+                    leaf,
+                    trailing_directory,
+                ),
             };
         if source_trailing_directory || destination_trailing_directory {
             return Err(io::Error::new(
@@ -1964,11 +2004,11 @@ impl DirInner {
                 "cannot hard-link path with trailing directory separator",
             ));
         }
-        let src_wide = encode_wide_component(src_leaf)?;
-        let dst_wide = encode_wide_component(dst_leaf)?;
+        let source_wide = encode_wide_component(source_leaf)?;
+        let destination_wide = encode_wide_component(destination_leaf)?;
         let source_handle = nt_create_relative(
-            src_parent.as_raw_handle(),
-            &src_wide,
+            source_parent.as_raw_handle(),
+            &source_wide,
             FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
             0,
             FILE_OPEN,
@@ -1978,8 +2018,8 @@ impl DirInner {
             source_handle.as_raw_handle(),
             NT_FILE_LINK_INFORMATION,
             0,
-            dst_parent.as_raw_handle(),
-            &dst_wide,
+            destination_parent.as_raw_handle(),
+            &destination_wide,
         )
     }
 

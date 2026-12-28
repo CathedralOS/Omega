@@ -16,27 +16,27 @@ and streaming `verbose` canonical-policy indentation with proved termination mea
 (zero `terminates?`).
 */
 
-use policy/policy_authority_render.omg as par;
-use policy/policy_rendering.omg as pol;
-use policy/policy_sections_render.omg as psr;
+use policy/policy_authority_render.omg;
+use policy/policy_rendering.omg;
+use policy/policy_sections_render.omg;
 use reports/package_report.omg as prep;
-use reports/rendering.omg as ren;
+use reports/rendering.omg;
 
 public const REPORT_ERR_POLICY_RENDER_FAILED: u8 = 7u8;
 public const REPORT_ERR_NATIVE_BINDING_INVALID: u8 = 8u8;
 
 public data PublicTypeAliasRow [copy] {
-    identity: |par|::NominalIdentityRef;
-    expansion_canonical: |ren|::TextSpan;
+    identity: |policy_authority_render|::NominalIdentityRef;
+    expansion_canonical: |rendering|::TextSpan;
 }
 
 public data MathematicalDefinitionRow [copy] {
-    identity: |par|::NominalIdentityRef;
-    result_type_canonical: |ren|::TextSpan;
+    identity: |policy_authority_render|::NominalIdentityRef;
+    result_type_canonical: |rendering|::TextSpan;
 }
 
 public data TraitRequirementRow [copy] {
-    identity: |par|::NominalIdentityRef;
+    identity: |policy_authority_render|::NominalIdentityRef;
     has_default_realization: bool8;
     has_declared_reach: bool8;
     declared_reach_offset: u64;
@@ -51,38 +51,38 @@ public data TraitRequirementRow [copy] {
 }
 
 public data PublicTraitRow [copy] {
-    identity: |par|::NominalIdentityRef;
+    identity: |policy_authority_render|::NominalIdentityRef;
     is_boundary: bool8;
     requirement_offset: u64;
     requirement_count: u64;
 }
 
 public data PublicOperatorRow [copy] {
-    identity: |par|::NominalIdentityRef;
+    identity: |policy_authority_render|::NominalIdentityRef;
     is_boundary: bool8;
     contract_offset: u64;
     contract_count: u64;
 }
 
 public data ExternalSupplyRow [copy] {
-    callable: |par|::NominalIdentityRef;
-    binding_debug: |ren|::TextSpan;
+    callable: |policy_authority_render|::NominalIdentityRef;
+    binding_debug: |rendering|::TextSpan;
 }
 
 public data PolicyNativeBindingRow [copy] {
-    binding: |pol|::NativeBindingRenderInput;
+    binding: |policy_rendering|::NativeBindingRenderInput;
     angle_item_offset: u64;
     angle_item_count: u64;
     method_index: u64;
 }
 
 public data TerminalPermissionEntryRow [copy] {
-    requirement: |par|::NominalIdentityRef;
-    permitted_debug: |ren|::TextSpan;
+    requirement: |policy_authority_render|::NominalIdentityRef;
+    permitted_debug: |rendering|::TextSpan;
 }
 
 public data TerminalPermissionServiceRow [copy] {
-    service: |par|::ServiceIdentityRef;
+    service: |policy_authority_render|::ServiceIdentityRef;
     permission_offset: u64;
     permission_count: u64;
     method_offset: u64;
@@ -90,19 +90,19 @@ public data TerminalPermissionServiceRow [copy] {
 }
 
 public data CarriedTypeDependencyRow [copy] {
-    dependency: |par|::NominalIdentityRef;
-    exposure_debug: |ren|::TextSpan;
+    dependency: |policy_authority_render|::NominalIdentityRef;
+    exposure_debug: |rendering|::TextSpan;
 }
 
 public data BoundaryDemandRow [copy] {
-    operator_identity: |par|::NominalIdentityRef;
-    producer_callable: |par|::NominalIdentityRef;
+    operator_identity: |policy_authority_render|::NominalIdentityRef;
+    producer_callable: |policy_authority_render|::NominalIdentityRef;
 }
 
 public data BoundaryRealizationRow [copy] {
-    operator_identity: |par|::NominalIdentityRef;
+    operator_identity: |policy_authority_render|::NominalIdentityRef;
     selected_plan_index: u64;
-    realization_debug: |ren|::TextSpan;
+    realization_debug: |rendering|::TextSpan;
 }
 
 public data DomainRestrictedDigestRef [copy] {
@@ -111,46 +111,46 @@ public data DomainRestrictedDigestRef [copy] {
 }
 
 public data PolicyBaselineHeader [copy] {
-    label: |ren|::TextSpan;
+    label: |rendering|::TextSpan;
     public_data_count: u64;
     public_conformance_count: u64;
     public_proposition_count: u64;
     semantic_dependency_count: u64;
     verbose: bool8;
     has_canonical_policy_text: bool8;
-    canonical_policy_text: |ren|::TextSpan;
+    canonical_policy_text: |rendering|::TextSpan;
 }
 
 machine fail_baseline(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     code: u8
 )
     reaches none
 {
-    match !out.failed {
+    match !output.failed {
         true -> {
-            out.failed = true;
-            out.error_code = code;
+            output.failed = true;
+            output.error_code = code;
         },
         false -> {}
     };
 }
 
 machine push_span(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
     pool: @[u8],
-    span: |ren|::TextSpan
+    span: |rendering|::TextSpan
 )
     reaches none
 {
-    match !out.failed {
+    match !output.failed {
         true -> {
             match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
-                    _ = |prep|::bounded_push(out, buffer, @pool[span.start..span.start + span.len]);
+                    _ = |prep|::bounded_push(output, buffer, @pool[span.start..span.start + span.len]);
                 },
-                false -> fail_baseline(out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                false -> fail_baseline(output, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
         },
         false -> {}
@@ -158,7 +158,7 @@ machine push_span(
 }
 
 machine push_bool(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
     value: bool8
 )
@@ -166,29 +166,29 @@ machine push_bool(
 {
     match value {
         true -> {
-            _ = |prep|::bounded_push(out, buffer, "true");
+            _ = |prep|::bounded_push(output, buffer, "true");
         },
         false -> {
-            _ = |prep|::bounded_push(out, buffer, "false");
+            _ = |prep|::bounded_push(output, buffer, "false");
         }
     };
 }
 
 machine push_nominal_id(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    ident: @|par|::NominalIdentityRef,
+    ident: @|policy_authority_render|::NominalIdentityRef,
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
     reaches none
 {
-    match !out.failed {
+    match !output.failed {
         true -> {
             match ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
                 true -> {
                     _ = |prep|::render_nominal_owner_name_indexed(
-                        out,
+                        output,
                         buffer,
                         ident.owner_kind,
                         @ident.owner_digest,
@@ -197,7 +197,7 @@ machine push_nominal_id(
                         pool
                     );
                 },
-                false -> fail_baseline(out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                false -> fail_baseline(output, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
         },
         false -> {}
@@ -205,20 +205,20 @@ machine push_nominal_id(
 }
 
 machine push_service_id(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
-    service: @|par|::ServiceIdentityRef,
+    service: @|policy_authority_render|::ServiceIdentityRef,
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
     reaches none
 {
-    push_nominal_id(out, buffer, @service.declaration, display_entries, pool);
+    push_nominal_id(output, buffer, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
-            _ = |prep|::bounded_push(out, buffer, " (");
-            push_span(out, buffer, pool, service.application);
-            _ = |prep|::bounded_push(out, buffer, ")");
+            _ = |prep|::bounded_push(output, buffer, " (");
+            push_span(output, buffer, pool, service.application);
+            _ = |prep|::bounded_push(output, buffer, ")");
         },
         false -> {}
     };
@@ -355,7 +355,7 @@ machine find_newline(
 
 // Emits `text.lines()` prefixed with `"  "` (handling CRLF like Rust `str::lines()`).
 machine emit_indented_lines(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
     text: @[u8],
     position: u64,
@@ -365,21 +365,21 @@ machine emit_indented_lines(
     reaches none
     terminates by remaining_lines
 {
-    match position < text.length && remaining_lines > 0u64 && !out.failed {
+    match position < text.length && remaining_lines > 0u64 && !output.failed {
         true -> {
             let nl: u64 = find_newline(text, position);
             let line_end: u64 = match nl < text.length && nl > position && text[nl - 1u64] == 13u8 {
                 true -> nl - 1u64,
                 false -> nl
             };
-            _ = |prep|::bounded_push(out, buffer, "  ");
-            _ = |prep|::bounded_push(out, buffer, @text[position..line_end]);
-            _ = |prep|::bounded_push(out, buffer, "\n");
-            let next_pos: u64 = match nl < text.length {
+            _ = |prep|::bounded_push(output, buffer, "  ");
+            _ = |prep|::bounded_push(output, buffer, @text[position..line_end]);
+            _ = |prep|::bounded_push(output, buffer, "\n");
+            let next_position: u64 = match nl < text.length {
                 true -> nl + 1u64,
                 false -> text.length
             };
-            emit_indented_lines(out, buffer, text, next_pos, remaining_lines - 1u64)
+            emit_indented_lines(output, buffer, text, next_position, remaining_lines - 1u64)
         },
         false -> {}
     };
@@ -387,49 +387,49 @@ machine emit_indented_lines(
 
 // Mirrors `policy.rs::render` 1:1.
 public machine render_policy_baseline(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
     header: @PolicyBaselineHeader,
     type_aliases: @[PublicTypeAliasRow],
     math_defs: @[MathematicalDefinitionRow],
-    domains: @[|psr|::DomainShapeRow],
+    domains: @[|policy_sections_render|::DomainShapeRow],
     domain_digests: @[DomainRestrictedDigestRef],
     accepted_restricted_domains: @[[u8; 32]],
-    domain_routes: @[|psr|::DomainEstablishmentRouteRow],
-    domain_plans: @[|psr|::DomainAccessPlanRow],
-    domain_rules: @[|psr|::DomainAccessCallerRuleRow],
-    domain_callers: @[|psr|::DomainAccessCallerEntry],
-    domain_observations: @[|psr|::DomainObservationRow],
-    domain_atoms: @[|psr|::DomainRequirementAtomRow],
-    domain_atom_args: @[|ren|::TextSpan],
-    domain_uses: @[|psr|::DomainUseSiteIdentityRow],
-    constants: @[|par|::NominalIdentityRef],
-    callables: @[|psr|::PolicyCallableRow],
+    domain_routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+    domain_plans: @[|policy_sections_render|::DomainAccessPlanRow],
+    domain_rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+    domain_callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+    domain_observations: @[|policy_sections_render|::DomainObservationRow],
+    domain_atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+    domain_atom_arguments: @[|rendering|::TextSpan],
+    domain_uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
+    constants: @[|policy_authority_render|::NominalIdentityRef],
+    callables: @[|policy_sections_render|::PolicyCallableRow],
     traits: @[PublicTraitRow],
     trait_requirements: @[TraitRequirementRow],
     operators: @[PublicOperatorRow],
-    dangers: @[|par|::DangerousCapabilityEntry],
-    exposed_by_owners: @[|par|::NominalIdentityRef],
-    slacks: @[|par|::SlackUseEntry],
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
     external_supplies: @[ExternalSupplyRow],
     native_bindings: @[PolicyNativeBindingRow],
-    native_angle_items: @[|ren|::TextSpan],
-    provider_plans: @[|psr|::ProviderPlanRow],
-    provider_bindings: @[|psr|::ProviderPlanBindingRow],
-    provider_families: @[|psr|::ProviderFamilyRow],
-    provider_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
+    native_angle_items: @[|rendering|::TextSpan],
+    provider_plans: @[|policy_sections_render|::ProviderPlanRow],
+    provider_bindings: @[|policy_sections_render|::ProviderPlanBindingRow],
+    provider_families: @[|policy_sections_render|::ProviderFamilyRow],
+    provider_coordinates: @[|policy_sections_render|::ProviderFamilyCoordinateRow],
     terminal_services: @[TerminalPermissionServiceRow],
     terminal_permissions: @[TerminalPermissionEntryRow],
-    all_methods: @[|psr|::ServiceMethodRow],
-    all_services: @[|par|::ServiceIdentityRef],
-    all_invocations: @[|psr|::SynchronousInvocationRef],
-    all_flows: @[|psr|::CapabilityFlowRow],
-    all_installations: @[|psr|::UnresolvedInstallationRow],
-    all_contracts: @[|ren|::TextSpan],
-    opaque_declarations: @[|par|::NominalIdentityRef],
-    opaque_candidates: @[|psr|::OpaqueCandidateRow],
-    opaque_selections: @[|psr|::OpaqueSelectionRow],
-    opaque_demands: @[|psr|::OpaqueDemandRow],
+    all_methods: @[|policy_sections_render|::ServiceMethodRow],
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    all_flows: @[|policy_sections_render|::CapabilityFlowRow],
+    all_installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+    all_contracts: @[|rendering|::TextSpan],
+    opaque_declarations: @[|policy_authority_render|::NominalIdentityRef],
+    opaque_candidates: @[|policy_sections_render|::OpaqueCandidateRow],
+    opaque_selections: @[|policy_sections_render|::OpaqueSelectionRow],
+    opaque_demands: @[|policy_sections_render|::OpaqueDemandRow],
     carried_types: @[CarriedTypeDependencyRow],
     boundary_demands: @[BoundaryDemandRow],
     boundary_realizations: @[BoundaryRealizationRow],
@@ -438,14 +438,14 @@ public machine render_policy_baseline(
 )
     reaches none
 {
-    match !out.failed {
+    match !output.failed {
         true ->
             match header.verbose && !header.has_canonical_policy_text {
-                true -> fail_baseline(out, REPORT_ERR_POLICY_RENDER_FAILED),
+                true -> fail_baseline(output, REPORT_ERR_POLICY_RENDER_FAILED),
                 false ->
-                    match !out.measure_only {
+                    match !output.measure_only {
                         true -> {
-                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
+                            mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(output);
                             render_policy_baseline_inner(
                                 @mutable probe,
                                 buffer,
@@ -461,7 +461,7 @@ public machine render_policy_baseline(
                                 domain_callers,
                                 domain_observations,
                                 domain_atoms,
-                                domain_atom_args,
+                                domain_atom_arguments,
                                 domain_uses,
                                 constants,
                                 callables,
@@ -497,10 +497,10 @@ public machine render_policy_baseline(
                                 pool
                             );
                             match probe.failed {
-                                true -> fail_baseline(out, probe.error_code),
+                                true -> fail_baseline(output, probe.error_code),
                                 false ->
                                     render_policy_baseline_inner(
-                                        out,
+                                        output,
                                         buffer,
                                         header,
                                         type_aliases,
@@ -514,7 +514,7 @@ public machine render_policy_baseline(
                                         domain_callers,
                                         domain_observations,
                                         domain_atoms,
-                                        domain_atom_args,
+                                        domain_atom_arguments,
                                         domain_uses,
                                         constants,
                                         callables,
@@ -553,7 +553,7 @@ public machine render_policy_baseline(
                         },
                         false ->
                             render_policy_baseline_inner(
-                                out,
+                                output,
                                 buffer,
                                 header,
                                 type_aliases,
@@ -567,7 +567,7 @@ public machine render_policy_baseline(
                                 domain_callers,
                                 domain_observations,
                                 domain_atoms,
-                                domain_atom_args,
+                                domain_atom_arguments,
                                 domain_uses,
                                 constants,
                                 callables,
@@ -609,49 +609,49 @@ public machine render_policy_baseline(
 }
 
 machine render_policy_baseline_inner(
-    out: @mutable |prep|::BoundedOutput,
+    output: @mutable |prep|::BoundedOutput,
     buffer: @mutable [u8],
     header: @PolicyBaselineHeader,
     type_aliases: @[PublicTypeAliasRow],
     math_defs: @[MathematicalDefinitionRow],
-    domains: @[|psr|::DomainShapeRow],
+    domains: @[|policy_sections_render|::DomainShapeRow],
     domain_digests: @[DomainRestrictedDigestRef],
     accepted_restricted_domains: @[[u8; 32]],
-    domain_routes: @[|psr|::DomainEstablishmentRouteRow],
-    domain_plans: @[|psr|::DomainAccessPlanRow],
-    domain_rules: @[|psr|::DomainAccessCallerRuleRow],
-    domain_callers: @[|psr|::DomainAccessCallerEntry],
-    domain_observations: @[|psr|::DomainObservationRow],
-    domain_atoms: @[|psr|::DomainRequirementAtomRow],
-    domain_atom_args: @[|ren|::TextSpan],
-    domain_uses: @[|psr|::DomainUseSiteIdentityRow],
-    constants: @[|par|::NominalIdentityRef],
-    callables: @[|psr|::PolicyCallableRow],
+    domain_routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+    domain_plans: @[|policy_sections_render|::DomainAccessPlanRow],
+    domain_rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+    domain_callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+    domain_observations: @[|policy_sections_render|::DomainObservationRow],
+    domain_atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+    domain_atom_arguments: @[|rendering|::TextSpan],
+    domain_uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
+    constants: @[|policy_authority_render|::NominalIdentityRef],
+    callables: @[|policy_sections_render|::PolicyCallableRow],
     traits: @[PublicTraitRow],
     trait_requirements: @[TraitRequirementRow],
     operators: @[PublicOperatorRow],
-    dangers: @[|par|::DangerousCapabilityEntry],
-    exposed_by_owners: @[|par|::NominalIdentityRef],
-    slacks: @[|par|::SlackUseEntry],
+    dangers: @[|policy_authority_render|::DangerousCapabilityEntry],
+    exposed_by_owners: @[|policy_authority_render|::NominalIdentityRef],
+    slacks: @[|policy_authority_render|::SlackUseEntry],
     external_supplies: @[ExternalSupplyRow],
     native_bindings: @[PolicyNativeBindingRow],
-    native_angle_items: @[|ren|::TextSpan],
-    provider_plans: @[|psr|::ProviderPlanRow],
-    provider_bindings: @[|psr|::ProviderPlanBindingRow],
-    provider_families: @[|psr|::ProviderFamilyRow],
-    provider_coordinates: @[|psr|::ProviderFamilyCoordinateRow],
+    native_angle_items: @[|rendering|::TextSpan],
+    provider_plans: @[|policy_sections_render|::ProviderPlanRow],
+    provider_bindings: @[|policy_sections_render|::ProviderPlanBindingRow],
+    provider_families: @[|policy_sections_render|::ProviderFamilyRow],
+    provider_coordinates: @[|policy_sections_render|::ProviderFamilyCoordinateRow],
     terminal_services: @[TerminalPermissionServiceRow],
     terminal_permissions: @[TerminalPermissionEntryRow],
-    all_methods: @[|psr|::ServiceMethodRow],
-    all_services: @[|par|::ServiceIdentityRef],
-    all_invocations: @[|psr|::SynchronousInvocationRef],
-    all_flows: @[|psr|::CapabilityFlowRow],
-    all_installations: @[|psr|::UnresolvedInstallationRow],
-    all_contracts: @[|ren|::TextSpan],
-    opaque_declarations: @[|par|::NominalIdentityRef],
-    opaque_candidates: @[|psr|::OpaqueCandidateRow],
-    opaque_selections: @[|psr|::OpaqueSelectionRow],
-    opaque_demands: @[|psr|::OpaqueDemandRow],
+    all_methods: @[|policy_sections_render|::ServiceMethodRow],
+    all_services: @[|policy_authority_render|::ServiceIdentityRef],
+    all_invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+    all_flows: @[|policy_sections_render|::CapabilityFlowRow],
+    all_installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+    all_contracts: @[|rendering|::TextSpan],
+    opaque_declarations: @[|policy_authority_render|::NominalIdentityRef],
+    opaque_candidates: @[|policy_sections_render|::OpaqueCandidateRow],
+    opaque_selections: @[|policy_sections_render|::OpaqueSelectionRow],
+    opaque_demands: @[|policy_sections_render|::OpaqueDemandRow],
     carried_types: @[CarriedTypeDependencyRow],
     boundary_demands: @[BoundaryDemandRow],
     boundary_realizations: @[BoundaryRealizationRow],
@@ -660,36 +660,36 @@ machine render_policy_baseline_inner(
 )
     reaches none
 {
-    match !out.failed {
+    match !output.failed {
         true -> {
             // 1. Header + declaration counts.
-            push_span(out, buffer, pool, header.label);
-            _ = |prep|::bounded_push(out, buffer, "\n  public declarations: data ");
-            _ = |prep|::bounded_push_u64(out, buffer, header.public_data_count);
-            _ = |prep|::bounded_push(out, buffer, " traits ");
-            _ = |prep|::bounded_push_u64(out, buffer, traits.length);
-            _ = |prep|::bounded_push(out, buffer, " conformances ");
-            _ = |prep|::bounded_push_u64(out, buffer, header.public_conformance_count);
-            _ = |prep|::bounded_push(out, buffer, " domains ");
-            _ = |prep|::bounded_push_u64(out, buffer, domains.length);
-            _ = |prep|::bounded_push(out, buffer, " propositions ");
-            _ = |prep|::bounded_push_u64(out, buffer, header.public_proposition_count);
-            _ = |prep|::bounded_push(out, buffer, " constants ");
-            _ = |prep|::bounded_push_u64(out, buffer, constants.length);
-            _ = |prep|::bounded_push(out, buffer, " operators ");
-            _ = |prep|::bounded_push_u64(out, buffer, operators.length);
-            _ = |prep|::bounded_push(out, buffer, "; full shapes: --details\n");
+            push_span(output, buffer, pool, header.label);
+            _ = |prep|::bounded_push(output, buffer, "\n  public declarations: data ");
+            _ = |prep|::bounded_push_u64(output, buffer, header.public_data_count);
+            _ = |prep|::bounded_push(output, buffer, " traits ");
+            _ = |prep|::bounded_push_u64(output, buffer, traits.length);
+            _ = |prep|::bounded_push(output, buffer, " conformances ");
+            _ = |prep|::bounded_push_u64(output, buffer, header.public_conformance_count);
+            _ = |prep|::bounded_push(output, buffer, " domains ");
+            _ = |prep|::bounded_push_u64(output, buffer, domains.length);
+            _ = |prep|::bounded_push(output, buffer, " propositions ");
+            _ = |prep|::bounded_push_u64(output, buffer, header.public_proposition_count);
+            _ = |prep|::bounded_push(output, buffer, " constants ");
+            _ = |prep|::bounded_push_u64(output, buffer, constants.length);
+            _ = |prep|::bounded_push(output, buffer, " operators ");
+            _ = |prep|::bounded_push_u64(output, buffer, operators.length);
+            _ = |prep|::bounded_push(output, buffer, "; full shapes: --details\n");
 
             // 2. Public type aliases & mathematical definitions.
-            _ = |prep|::bounded_push(out, buffer, "  public type aliases ");
-            _ = |prep|::bounded_push_u64(out, buffer, type_aliases.length);
-            _ = |prep|::bounded_push(out, buffer, "\n");
-            emit_type_aliases(out, buffer, type_aliases, display_entries, pool, 0u64);
-            emit_math_defs(out, buffer, math_defs, display_entries, pool, 0u64);
+            _ = |prep|::bounded_push(output, buffer, "  public type aliases ");
+            _ = |prep|::bounded_push_u64(output, buffer, type_aliases.length);
+            _ = |prep|::bounded_push(output, buffer, "\n");
+            emit_type_aliases(output, buffer, type_aliases, display_entries, pool, 0u64);
+            emit_math_defs(output, buffer, math_defs, display_entries, pool, 0u64);
 
             // 3. Public domains.
             emit_domains(
-                out,
+                output,
                 buffer,
                 domains,
                 domain_digests,
@@ -700,7 +700,7 @@ machine render_policy_baseline_inner(
                 domain_callers,
                 domain_observations,
                 domain_atoms,
-                domain_atom_args,
+                domain_atom_arguments,
                 domain_uses,
                 display_entries,
                 pool,
@@ -708,35 +708,35 @@ machine render_policy_baseline_inner(
             );
 
             // 4. Constants.
-            emit_constants(out, buffer, constants, display_entries, pool, 0u64);
+            emit_constants(output, buffer, constants, display_entries, pool, 0u64);
 
             // 5. Callables.
-            _ = |prep|::bounded_push(out, buffer, "  callables ");
-            _ = |prep|::bounded_push_u64(out, buffer, callables.length);
-            _ = |prep|::bounded_push(out, buffer, " (roles and supplies are compiler classifications)\n");
-            emit_callables(out, buffer, callables, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool, 0u64);
+            _ = |prep|::bounded_push(output, buffer, "  callables ");
+            _ = |prep|::bounded_push_u64(output, buffer, callables.length);
+            _ = |prep|::bounded_push(output, buffer, " (roles and supplies are compiler classifications)\n");
+            emit_callables(output, buffer, callables, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool, 0u64);
 
             // 6. Public traits & operators.
-            emit_traits(out, buffer, traits, trait_requirements, all_services, all_invocations, all_contracts, display_entries, pool, 0u64);
-            emit_operators(out, buffer, operators, all_contracts, display_entries, pool, 0u64);
+            emit_traits(output, buffer, traits, trait_requirements, all_services, all_invocations, all_contracts, display_entries, pool, 0u64);
+            emit_operators(output, buffer, operators, all_contracts, display_entries, pool, 0u64);
 
             // 7. Critical authority.
-            |par|::render_critical_authority(out, buffer, dangers, exposed_by_owners, slacks, display_entries, pool);
+            |policy_authority_render|::render_critical_authority(output, buffer, dangers, exposed_by_owners, slacks, display_entries, pool);
 
             // 8. External supplies & native bindings.
             let total_external: u64 = match external_supplies.length <= 18446744073709551615u64 - native_bindings.length {
                 true -> external_supplies.length + native_bindings.length,
                 false -> external_supplies.length
             };
-            _ = |prep|::bounded_push(out, buffer, "  external-supplies ");
-            _ = |prep|::bounded_push_u64(out, buffer, total_external);
-            _ = |prep|::bounded_push(out, buffer, " (opaque executable assumptions)\n");
-            emit_external_supplies(out, buffer, external_supplies, display_entries, pool, 0u64);
-            emit_native_bindings(out, buffer, native_bindings, native_angle_items, all_methods, all_services, all_invocations, display_entries, pool, 0u64);
+            _ = |prep|::bounded_push(output, buffer, "  external-supplies ");
+            _ = |prep|::bounded_push_u64(output, buffer, total_external);
+            _ = |prep|::bounded_push(output, buffer, " (opaque executable assumptions)\n");
+            emit_external_supplies(output, buffer, external_supplies, display_entries, pool, 0u64);
+            emit_native_bindings(output, buffer, native_bindings, native_angle_items, all_methods, all_services, all_invocations, display_entries, pool, 0u64);
 
             // 9. Selected providers.
-            |psr|::render_selected_providers(
-                out,
+            |policy_sections_render|::render_selected_providers(
+                output,
                 buffer,
                 provider_plans,
                 provider_bindings,
@@ -750,11 +750,11 @@ machine render_policy_baseline_inner(
             );
 
             // 10. Terminal permission services.
-            _ = |prep|::bounded_push(out, buffer, "  terminal-permission-services ");
-            _ = |prep|::bounded_push_u64(out, buffer, terminal_services.length);
-            _ = |prep|::bounded_push(out, buffer, "\n");
+            _ = |prep|::bounded_push(output, buffer, "  terminal-permission-services ");
+            _ = |prep|::bounded_push_u64(output, buffer, terminal_services.length);
+            _ = |prep|::bounded_push(output, buffer, "\n");
             emit_terminal_services(
-                out,
+                output,
                 buffer,
                 terminal_services,
                 terminal_permissions,
@@ -767,32 +767,41 @@ machine render_policy_baseline_inner(
             );
 
             // 11. Opaque representation.
-            |psr|::render_representation(out, buffer, opaque_declarations, opaque_candidates, opaque_selections, opaque_demands, display_entries, pool);
+            |policy_sections_render|::render_representation(
+                output,
+                buffer,
+                opaque_declarations,
+                opaque_candidates,
+                opaque_selections,
+                opaque_demands,
+                display_entries,
+                pool
+            );
 
             // 12. Semantic dependencies (carried types).
-            _ = |prep|::bounded_push(out, buffer, "  semantic-dependencies ");
-            _ = |prep|::bounded_push_u64(out, buffer, header.semantic_dependency_count);
-            _ = |prep|::bounded_push(out, buffer, "; complete owner/type relationships: --details\n");
-            emit_carried_types(out, buffer, carried_types, display_entries, pool, 0u64);
+            _ = |prep|::bounded_push(output, buffer, "  semantic-dependencies ");
+            _ = |prep|::bounded_push_u64(output, buffer, header.semantic_dependency_count);
+            _ = |prep|::bounded_push(output, buffer, "; complete owner/type relationships: --details\n");
+            emit_carried_types(output, buffer, carried_types, display_entries, pool, 0u64);
 
             // 13. Boundary demands & realizations.
-            emit_boundary_demands(out, buffer, boundary_demands, display_entries, pool, 0u64);
-            emit_boundary_realizations(out, buffer, boundary_realizations, display_entries, pool, 0u64);
+            emit_boundary_demands(output, buffer, boundary_demands, display_entries, pool, 0u64);
+            emit_boundary_realizations(output, buffer, boundary_realizations, display_entries, pool, 0u64);
 
             // 14. Optional verbose complete canonical policy.
-            match header.verbose && !out.failed {
+            match header.verbose && !output.failed {
                 true -> {
-                    _ = |prep|::bounded_push(out, buffer, "  complete canonical policy:\n");
+                    _ = |prep|::bounded_push(output, buffer, "  complete canonical policy:\n");
                     match !header.has_canonical_policy_text {
-                        true -> fail_baseline(out, REPORT_ERR_POLICY_RENDER_FAILED),
+                        true -> fail_baseline(output, REPORT_ERR_POLICY_RENDER_FAILED),
                         false -> {
-                            let cspan: |ren|::TextSpan = header.canonical_policy_text;
+                            let cspan: |rendering|::TextSpan = header.canonical_policy_text;
                             match cspan.start <= pool.length && cspan.len <= pool.length - cspan.start {
                                 true -> {
                                     let text_slice: @[u8] = @pool[cspan.start..cspan.start + cspan.len];
-                                    emit_indented_lines(out, buffer, text_slice, 0u64, text_slice.length);
+                                    emit_indented_lines(output, buffer, text_slice, 0u64, text_slice.length);
                                 },
-                                false -> fail_baseline(out, |prep|::REPORT_ERR_BYTE_LIMIT)
+                                false -> fail_baseline(output, |prep|::REPORT_ERR_BYTE_LIMIT)
                             }
                         }
                     }
@@ -858,17 +867,17 @@ machine render_policy_baseline_inner(
     machine emit_domains(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
-        all_domains: @[|psr|::DomainShapeRow],
+        all_domains: @[|policy_sections_render|::DomainShapeRow],
         digests: @[DomainRestrictedDigestRef],
         accepted_restricted: @[[u8; 32]],
-        routes: @[|psr|::DomainEstablishmentRouteRow],
-        plans: @[|psr|::DomainAccessPlanRow],
-        rules: @[|psr|::DomainAccessCallerRuleRow],
-        callers: @[|psr|::DomainAccessCallerEntry],
-        observations: @[|psr|::DomainObservationRow],
-        atoms: @[|psr|::DomainRequirementAtomRow],
-        atom_args: @[|ren|::TextSpan],
-        uses: @[|psr|::DomainUseSiteIdentityRow],
+        routes: @[|policy_sections_render|::DomainEstablishmentRouteRow],
+        plans: @[|policy_sections_render|::DomainAccessPlanRow],
+        rules: @[|policy_sections_render|::DomainAccessCallerRuleRow],
+        callers: @[|policy_sections_render|::DomainAccessCallerEntry],
+        observations: @[|policy_sections_render|::DomainObservationRow],
+        atoms: @[|policy_sections_render|::DomainRequirementAtomRow],
+        atom_args: @[|rendering|::TextSpan],
+        uses: @[|policy_sections_render|::DomainUseSiteIdentityRow],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -879,7 +888,7 @@ machine render_policy_baseline_inner(
     {
         match index < all_domains.length && !inner_out.failed {
             true -> {
-                mutable dom: |psr|::DomainShapeRow = all_domains[index];
+                mutable dom: |policy_sections_render|::DomainShapeRow = all_domains[index];
                 match accepted_restricted.length > 0u64 && index < digests.length {
                     true -> {
                         let dref: DomainRestrictedDigestRef = digests[index];
@@ -892,7 +901,21 @@ machine render_policy_baseline_inner(
                     },
                     false -> {}
                 };
-                |psr|::render_domain(inner_out, inner_buf, @dom, routes, plans, rules, callers, observations, atoms, atom_args, uses, entries, inner_pool);
+                |policy_sections_render|::render_domain(
+                    inner_out,
+                    inner_buf,
+                    @dom,
+                    routes,
+                    plans,
+                    rules,
+                    callers,
+                    observations,
+                    atoms,
+                    atom_args,
+                    uses,
+                    entries,
+                    inner_pool
+                );
                 emit_domains(
                     inner_out,
                     inner_buf,
@@ -919,7 +942,7 @@ machine render_policy_baseline_inner(
     machine emit_constants(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
-        items: @[|par|::NominalIdentityRef],
+        items: @[|policy_authority_render|::NominalIdentityRef],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -942,12 +965,12 @@ machine render_policy_baseline_inner(
     machine emit_callables(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
-        items: @[|psr|::PolicyCallableRow],
-        services: @[|par|::ServiceIdentityRef],
-        invocations: @[|psr|::SynchronousInvocationRef],
-        flows: @[|psr|::CapabilityFlowRow],
-        installations: @[|psr|::UnresolvedInstallationRow],
-        contracts: @[|ren|::TextSpan],
+        items: @[|policy_sections_render|::PolicyCallableRow],
+        services: @[|policy_authority_render|::ServiceIdentityRef],
+        invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+        flows: @[|policy_sections_render|::CapabilityFlowRow],
+        installations: @[|policy_sections_render|::UnresolvedInstallationRow],
+        contracts: @[|rendering|::TextSpan],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -958,7 +981,18 @@ machine render_policy_baseline_inner(
     {
         match index < items.length && !inner_out.failed {
             true -> {
-                |psr|::render_callable(inner_out, inner_buf, @items[index], services, invocations, flows, installations, contracts, entries, inner_pool);
+                |policy_sections_render|::render_callable(
+                    inner_out,
+                    inner_buf,
+                    @items[index],
+                    services,
+                    invocations,
+                    flows,
+                    installations,
+                    contracts,
+                    entries,
+                    inner_pool
+                );
                 emit_callables(inner_out, inner_buf, items, services, invocations, flows, installations, contracts, entries, inner_pool, index + 1u64)
             },
             false -> {}
@@ -969,9 +1003,9 @@ machine render_policy_baseline_inner(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
         reqs: @[TraitRequirementRow],
-        services: @[|par|::ServiceIdentityRef],
-        invocations: @[|psr|::SynchronousInvocationRef],
-        contracts: @[|ren|::TextSpan],
+        services: @[|policy_authority_render|::ServiceIdentityRef],
+        invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+        contracts: @[|rendering|::TextSpan],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -982,22 +1016,22 @@ machine render_policy_baseline_inner(
     {
         match index < reqs.length && !inner_out.failed {
             true -> {
-                let req: TraitRequirementRow = reqs[index];
+                let trait_requirement_row: TraitRequirementRow = reqs[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    requirement ");
-                push_nominal_id(inner_out, inner_buf, @req.identity, entries, inner_pool);
+                push_nominal_id(inner_out, inner_buf, @trait_requirement_row.identity, entries, inner_pool);
                 _ = |prep|::bounded_push(inner_out, inner_buf, " checked-reach unknown (requirement); default-realization ");
-                push_bool(inner_out, inner_buf, req.has_default_realization);
+                push_bool(inner_out, inner_buf, trait_requirement_row.has_default_realization);
                 _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
-                match req.has_declared_reach {
+                match trait_requirement_row.has_declared_reach {
                     true ->
-                        match req.declared_reach_offset <= services.length && req.declared_reach_count <= services.length - req.declared_reach_offset {
+                        match trait_requirement_row.declared_reach_offset <= services.length && trait_requirement_row.declared_reach_count <= services.length - trait_requirement_row.declared_reach_offset {
                             true ->
-                                |psr|::render_service_reach_line(
+                                |policy_sections_render|::render_service_reach_line(
                                     inner_out,
                                     inner_buf,
                                     "declared-reach",
                                     true,
-                                    @services[req.declared_reach_offset..req.declared_reach_offset + req.declared_reach_count],
+                                    @services[trait_requirement_row.declared_reach_offset..trait_requirement_row.declared_reach_offset + trait_requirement_row.declared_reach_count],
                                     "not declared",
                                     entries,
                                     inner_pool
@@ -1005,7 +1039,7 @@ machine render_policy_baseline_inner(
                             false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
                         },
                     false ->
-                        |psr|::render_service_reach_line(
+                        |policy_sections_render|::render_service_reach_line(
                             inner_out,
                             inner_buf,
                             "declared-reach",
@@ -1016,14 +1050,14 @@ machine render_policy_baseline_inner(
                             inner_pool
                         )
                 };
-                match req.declared_invocations_offset <= invocations.length && req.declared_invocations_count <= invocations.length - req.declared_invocations_offset {
+                match trait_requirement_row.declared_invocations_offset <= invocations.length && trait_requirement_row.declared_invocations_count <= invocations.length - trait_requirement_row.declared_invocations_offset {
                     true ->
-                        |psr|::render_service_invocations_line(
+                        |policy_sections_render|::render_service_invocations_line(
                             inner_out,
                             inner_buf,
                             "declared-invocations",
                             true,
-                            @invocations[req.declared_invocations_offset..req.declared_invocations_offset + req.declared_invocations_count],
+                            @invocations[trait_requirement_row.declared_invocations_offset..trait_requirement_row.declared_invocations_offset + trait_requirement_row.declared_invocations_count],
                             "not declared",
                             entries,
                             inner_pool
@@ -1031,14 +1065,20 @@ machine render_policy_baseline_inner(
                     false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
                 };
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    installation-bound ");
-                push_bool(inner_out, inner_buf, req.installation_bound);
+                push_bool(inner_out, inner_buf, trait_requirement_row.installation_bound);
                 _ = |prep|::bounded_push(inner_out, inner_buf, " suspend ");
-                push_bool(inner_out, inner_buf, req.suspends);
+                push_bool(inner_out, inner_buf, trait_requirement_row.suspends);
                 _ = |prep|::bounded_push(inner_out, inner_buf, " block ");
-                push_bool(inner_out, inner_buf, req.blocks);
+                push_bool(inner_out, inner_buf, trait_requirement_row.blocks);
                 _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
-                match req.contract_offset <= contracts.length && req.contract_count <= contracts.length - req.contract_offset {
-                    true -> |psr|::render_contracts(inner_out, inner_buf, @contracts[req.contract_offset..req.contract_offset + req.contract_count], inner_pool),
+                match trait_requirement_row.contract_offset <= contracts.length && trait_requirement_row.contract_count <= contracts.length - trait_requirement_row.contract_offset {
+                    true ->
+                        |policy_sections_render|::render_contracts(
+                            inner_out,
+                            inner_buf,
+                            @contracts[trait_requirement_row.contract_offset..trait_requirement_row.contract_offset + trait_requirement_row.contract_count],
+                            inner_pool
+                        ),
                     false -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT)
                 };
                 emit_trait_requirements(inner_out, inner_buf, reqs, services, invocations, contracts, entries, inner_pool, index + 1u64)
@@ -1052,9 +1092,9 @@ machine render_policy_baseline_inner(
         inner_buf: @mutable [u8],
         all_traits: @[PublicTraitRow],
         reqs: @[TraitRequirementRow],
-        services: @[|par|::ServiceIdentityRef],
-        invocations: @[|psr|::SynchronousInvocationRef],
-        contracts: @[|ren|::TextSpan],
+        services: @[|policy_authority_render|::ServiceIdentityRef],
+        invocations: @[|policy_sections_render|::SynchronousInvocationRef],
+        contracts: @[|rendering|::TextSpan],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -1096,7 +1136,7 @@ machine render_policy_baseline_inner(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
         ops: @[PublicOperatorRow],
-        contracts: @[|ren|::TextSpan],
+        contracts: @[|rendering|::TextSpan],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -1115,7 +1155,7 @@ machine render_policy_baseline_inner(
                 _ = |prep|::bounded_push(inner_out, inner_buf, "; calling and authority application details: --details\n");
                 match operation.contract_offset <= contracts.length && operation.contract_count <= contracts.length - operation.contract_offset {
                     true ->
-                        |psr|::render_contracts(
+                        |policy_sections_render|::render_contracts(
                             inner_out,
                             inner_buf,
                             @contracts[operation.contract_offset..operation.contract_offset + operation.contract_count],
@@ -1159,10 +1199,10 @@ machine render_policy_baseline_inner(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
         bindings: @[PolicyNativeBindingRow],
-        angle_items: @[|ren|::TextSpan],
-        methods: @[|psr|::ServiceMethodRow],
-        services: @[|par|::ServiceIdentityRef],
-        invocations: @[|psr|::SynchronousInvocationRef],
+        angle_items: @[|rendering|::TextSpan],
+        methods: @[|policy_sections_render|::ServiceMethodRow],
+        services: @[|policy_authority_render|::ServiceIdentityRef],
+        invocations: @[|policy_sections_render|::SynchronousInvocationRef],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -1176,23 +1216,23 @@ machine render_policy_baseline_inner(
                 let row: PolicyNativeBindingRow = bindings[index];
                 match row.angle_item_offset <= angle_items.length && row.angle_item_count <= angle_items.length - row.angle_item_offset {
                     true -> {
-                        let st: u8 = |pol|::render_native_binding_summary(
+                        let render_native_binding_summary_status: u8 = |policy_rendering|::render_native_binding_summary(
                             inner_out,
                             inner_buf,
                             @row.binding,
                             @angle_items[row.angle_item_offset..row.angle_item_offset + row.angle_item_count],
                             inner_pool
                         );
-                        match st != |pol|::POLICY_RENDER_OK {
+                        match render_native_binding_summary_status != |policy_rendering|::POLICY_RENDER_OK {
                             true ->
-                                match st == |pol|::POLICY_RENDER_ERR_BYTE_LIMIT {
+                                match render_native_binding_summary_status == |policy_rendering|::POLICY_RENDER_ERR_BYTE_LIMIT {
                                     true -> fail_baseline(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT),
                                     false -> fail_baseline(inner_out, REPORT_ERR_NATIVE_BINDING_INVALID)
                                 },
                             false ->
                                 match row.method_index < methods.length {
                                     true ->
-                                        |psr|::render_service_method(
+                                        |policy_sections_render|::render_service_method(
                                             inner_out,
                                             inner_buf,
                                             @methods[row.method_index],
@@ -1242,9 +1282,9 @@ machine render_policy_baseline_inner(
     machine emit_terminal_methods(
         inner_out: @mutable |prep|::BoundedOutput,
         inner_buf: @mutable [u8],
-        methods: @[|psr|::ServiceMethodRow],
-        services: @[|par|::ServiceIdentityRef],
-        invocations: @[|psr|::SynchronousInvocationRef],
+        methods: @[|policy_sections_render|::ServiceMethodRow],
+        services: @[|policy_authority_render|::ServiceIdentityRef],
+        invocations: @[|policy_sections_render|::SynchronousInvocationRef],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64
@@ -1255,7 +1295,7 @@ machine render_policy_baseline_inner(
     {
         match index < methods.length && !inner_out.failed {
             true -> {
-                |psr|::render_service_method(inner_out, inner_buf, @methods[index], services, invocations, entries, inner_pool);
+                |policy_sections_render|::render_service_method(inner_out, inner_buf, @methods[index], services, invocations, entries, inner_pool);
                 emit_terminal_methods(inner_out, inner_buf, methods, services, invocations, entries, inner_pool, index + 1u64)
             },
             false -> {}
@@ -1267,9 +1307,9 @@ machine render_policy_baseline_inner(
         inner_buf: @mutable [u8],
         t_services: @[TerminalPermissionServiceRow],
         perms: @[TerminalPermissionEntryRow],
-        methods: @[|psr|::ServiceMethodRow],
-        services: @[|par|::ServiceIdentityRef],
-        invocations: @[|psr|::SynchronousInvocationRef],
+        methods: @[|policy_sections_render|::ServiceMethodRow],
+        services: @[|policy_authority_render|::ServiceIdentityRef],
+        invocations: @[|policy_sections_render|::SynchronousInvocationRef],
         entries: @[|prep|::PackageDisplayEntry],
         inner_pool: @[u8],
         index: u64

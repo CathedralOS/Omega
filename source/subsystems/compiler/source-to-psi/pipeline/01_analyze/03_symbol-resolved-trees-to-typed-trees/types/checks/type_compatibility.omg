@@ -2,32 +2,33 @@ use expressions/walk/expression_queries.omg as queries;
 use expressions/walk/member_resolution.omg as members;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/resolved_syntax_side_table.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {syntax_trees_text}/storage/relocation.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 
 // The parser consumes the reference access before parsing the target.
 // For a shared scalar view, every bit pattern is valid on both sides.
 // Leave layout-dependent and domain-qualified storage to their own checks.
 machine view_recast_admitted(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     cast: |exprs|::TableCastExpression,
     source: u32,
     target: u32
 ) -> bool8 {
-    let is_ref: bool8 = |tside|::type_kind(pool, source) == |tside|::TY_KIND_REFERENCE;
-    let src_access: u32 = |tside|::type_data_b(pool, source);
-    let target_kind: u8 = |tside|::type_kind(pool, target);
+    let is_reference: bool8 = |typed_syntax_side_table|::type_kind(pool, source) == |typed_syntax_side_table|::TY_KIND_REFERENCE;
+    let source_access: u32 = |typed_syntax_side_table|::type_data_b(pool, source);
+    let target_kind: u8 = |typed_syntax_side_table|::type_kind(pool, target);
     let access_ok: bool8 = match {
-        cast.form.recast_access == |semantics|::REF_MUTABLE -> src_access == |tside|::REF_ACCESS_MUTABLE,
-        cast.form.recast_access == |semantics|::REF_SHARED -> src_access == |tside|::REF_ACCESS_SHARED || src_access == |tside|::REF_ACCESS_MUTABLE,
+        cast.form.recast_access == |semantics|::REF_MUTABLE -> source_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        cast.form.recast_access == |semantics|::REF_SHARED ->
+            source_access == |typed_syntax_side_table|::REF_ACCESS_SHARED || source_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
         _ -> false
     };
-    let structural_view: bool8 = target_kind == |tside|::TY_KIND_DATA || target_kind == |tside|::TY_KIND_GENERIC_INSTANCE || target_kind == |tside|::TY_KIND_ARRAY
-        || target_kind == |tside|::TY_KIND_SLICE;
-    shared_scalar_view(pool, cast, source, target) || (is_ref && access_ok && structural_view)
+    let structural_view: bool8 = target_kind == |typed_syntax_side_table|::TY_KIND_DATA || target_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE
+        || target_kind == |typed_syntax_side_table|::TY_KIND_ARRAY || target_kind == |typed_syntax_side_table|::TY_KIND_SLICE;
+    shared_scalar_view(pool, cast, source, target) || (is_reference && access_ok && structural_view)
 }
 
 data ArgumentPair [copy] {
@@ -48,24 +49,25 @@ data ApplicationMatch [copy] {
 }
 
 machine value_parameter_carrier(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     type_id: u32
 ) -> u32 {
-    let kind: u8 = |tside|::type_kind(pool, type_id);
+    let kind: u8 = |typed_syntax_side_table|::type_kind(pool, type_id);
     transition {
-        kind == |tside|::TY_KIND_INPUT_INDEX -> |tside|::type_data_c(pool, type_id),
-        kind == |tside|::TY_KIND_CONST_INTEGER -> |tside|::type_data_a(pool, type_id),
-        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_UNTYPED_INT -> type_id,
-        _ -> |tside|::TYPE_NONE
+        kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX -> |typed_syntax_side_table|::type_data_c(pool, type_id),
+        kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER -> |typed_syntax_side_table|::type_data_a(pool, type_id),
+        kind == |typed_syntax_side_table|::TY_KIND_INT || kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT -> type_id,
+        _ -> |typed_syntax_side_table|::TYPE_NONE
     }
 }
 
 machine is_value_parameter_arg(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     type_id: u32
 ) -> bool8 {
-    let kind: u8 = |tside|::type_kind(pool, type_id);
-    kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_UNTYPED_INT
+    let kind: u8 = |typed_syntax_side_table|::type_kind(pool, type_id);
+    kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER || kind == |typed_syntax_side_table|::TY_KIND_INT
+        || kind == |typed_syntax_side_table|::TY_KIND_UNTYPED_INT
 }
 
 // Distinct runtime value-parameter expressions inside dependent types (e.g.
@@ -74,23 +76,23 @@ machine is_value_parameter_arg(
 // deferring exact value equality to Stage 06 proof discharge. Two distinct
 // concrete const integers still fail closed.
 machine compatible_value_parameter_arg(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     left: u32,
     right: u32
 ) -> bool8 {
-    let left_kind: u8 = |tside|::type_kind(pool, left);
-    let right_kind: u8 = |tside|::type_kind(pool, right);
-    let has_input_index: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_INPUT_INDEX;
+    let left_kind: u8 = |typed_syntax_side_table|::type_kind(pool, left);
+    let right_kind: u8 = |typed_syntax_side_table|::type_kind(pool, right);
+    let has_input_index: bool8 = left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX;
     let outcome: bool8 = match !has_input_index || !is_value_parameter_arg(pool, left) || !is_value_parameter_arg(pool, right) {
         true -> false,
         false -> {
             let left_carrier: u32 = value_parameter_carrier(pool, left);
             let right_carrier: u32 = value_parameter_carrier(pool, right);
-            match left_carrier != |tside|::TYPE_NONE && right_carrier != |tside|::TYPE_NONE {
-                true -> |tside|::types_compatible(pool, left_carrier, right_carrier),
+            match left_carrier != |typed_syntax_side_table|::TYPE_NONE && right_carrier != |typed_syntax_side_table|::TYPE_NONE {
+                true -> |typed_syntax_side_table|::types_compatible(pool, left_carrier, right_carrier),
                 false ->
-                    (left_kind == |tside|::TY_KIND_INPUT_INDEX || left_kind == |tside|::TY_KIND_CONST_INTEGER) && (right_kind == |tside|::TY_KIND_INPUT_INDEX
-                        || right_kind == |tside|::TY_KIND_CONST_INTEGER)
+                    (left_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || left_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER)
+                        && (right_kind == |typed_syntax_side_table|::TY_KIND_INPUT_INDEX || right_kind == |typed_syntax_side_table|::TY_KIND_CONST_INTEGER)
             }
         }
     };
@@ -101,19 +103,20 @@ machine compatible_value_parameter_arg(
 // both sides name an application, compare each argument. A binder in one
 // position cannot erase a concrete mismatch in another.
 machine compatible_application(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     infer: bool8,
     expected: u32,
     actual: u32
 ) -> bool8 {
-    let owner: u32 = |tside|::type_data_a(pool, expected);
+    let owner: u32 = |typed_syntax_side_table|::type_data_a(pool, expected);
     let outcome: bool8 = match {
-        owner == 0 || owner != |tside|::type_data_a(pool, actual) -> false,
-        |tside|::type_kind(pool, expected) == |tside|::TY_KIND_DATA || |tside|::type_kind(pool, actual) == |tside|::TY_KIND_DATA -> true,
+        owner == 0 || owner != |typed_syntax_side_table|::type_data_a(pool, actual) -> false,
+        |typed_syntax_side_table|::type_kind(pool, expected) == |typed_syntax_side_table|::TY_KIND_DATA || |typed_syntax_side_table|::type_kind(pool, actual) == |typed_syntax_side_table|::TY_KIND_DATA ->
+            true,
         _ -> {
             mutable pending: [ArgumentPair; APPLICATION_PAIRS];
             pending[0] = ArgumentPair { left: expected, right: actual };
-            match walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) {
+            match walk(pool, infer, @mutable pending[..], 1, |typed_syntax_side_table|::MAX_TYPES + |typed_syntax_side_table|::MAX_TYPE_ARGS) {
                 ApplicationMatch::Equal -> true,
                 ApplicationMatch::Different -> false,
                 ApplicationMatch::TableFull -> compare_widening(pool, infer, expected, actual, 0)
@@ -125,7 +128,7 @@ machine compatible_application(
     // Keep the small comparisons local. Size the last worklist to the
     // argument pool shared by both applications.
     machine compare_widening(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         infer: bool8,
         expected: u32,
         actual: u32,
@@ -138,21 +141,27 @@ machine compatible_application(
             true -> {
                 mutable pending: [ArgumentPair; WIDE_APPLICATION_PAIRS];
                 pending[0] = ArgumentPair { left: expected, right: actual };
-                match walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) {
+                match walk(pool, infer, @mutable pending[..], 1, |typed_syntax_side_table|::MAX_TYPES + |typed_syntax_side_table|::MAX_TYPE_ARGS) {
                     ApplicationMatch::Equal -> true,
                     ApplicationMatch::Different -> false,
                     ApplicationMatch::TableFull -> compare_widening(pool, infer, expected, actual, 1)
                 }
             },
             false -> {
-                match |dyn|::allocate_zeroed::<ArgumentPair>(pool.args_count as u64) {
-                    |dyn|::CreateOutcome::Failed -> false,
-                    |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
-                        mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
-                        let view: @mutable [ArgumentPair] = |dyn|::as_mut_slice::<ArgumentPair>(@mutable pending);
-                        let res: bool8 = view.length > 0 && view.length <= |tside|::MAX_TYPE_ARGS && walk_seeded(pool, infer, view, expected, actual);
-                        |dyn|::release::<ArgumentPair>(move pending);
-                        res
+                match |dynamic_buffer|::allocate_zeroed::<ArgumentPair>(pool.args_count as u64) {
+                    |dynamic_buffer|::CreateOutcome::Failed -> false,
+                    |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_init } -> {
+                        mutable pending: |dynamic_buffer|::DynamicBuffer<ArgumentPair> = move pending_init;
+                        let view: @mutable [ArgumentPair] = |dynamic_buffer|::as_mut_slice::<ArgumentPair>(@mutable pending);
+                        let check_result: bool8 = view.length > 0 && view.length <= |typed_syntax_side_table|::MAX_TYPE_ARGS && walk_seeded(
+                            pool,
+                            infer,
+                            view,
+                            expected,
+                            actual
+                        );
+                        |dynamic_buffer|::release::<ArgumentPair>(move pending);
+                        check_result
                     }
                 }
             }
@@ -161,26 +170,26 @@ machine compatible_application(
     }
 
     machine walk_seeded(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         infer: bool8,
         pending: @mutable [ArgumentPair],
         expected: u32,
         actual: u32
     ) -> bool8
-        requires pending.length > 0 && pending.length <= |tside|::MAX_TYPE_ARGS
+        requires pending.length > 0 && pending.length <= |typed_syntax_side_table|::MAX_TYPE_ARGS
     {
         pending[0] = ArgumentPair { left: expected, right: actual };
-        walk(pool, infer, pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
+        walk(pool, infer, pending, 1, |typed_syntax_side_table|::MAX_TYPES + |typed_syntax_side_table|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
     }
 
     machine walk(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         infer: bool8,
         pending: @mutable [ArgumentPair],
         count: u64,
         fuel: u64
     ) -> ApplicationMatch
-        requires pending.length <= |tside|::MAX_TYPE_ARGS
+        requires pending.length <= |typed_syntax_side_table|::MAX_TYPE_ARGS
         terminates by fuel
     {
         let outcome: ApplicationMatch = match {
@@ -189,26 +198,26 @@ machine compatible_application(
             _ -> {
                 let top: u64 = count - 1;
                 let pair: ArgumentPair = pending[top];
-                let first_byte: u8 = |tside|::type_kind(pool, pair.left);
-                let byte: u8 = |tside|::type_kind(pool, pair.right);
-                let first_value: u32 = |tside|::type_data_a(pool, pair.left);
-                let second_value: u32 = |tside|::type_data_a(pool, pair.right);
+                let first_byte: u8 = |typed_syntax_side_table|::type_kind(pool, pair.left);
+                let byte: u8 = |typed_syntax_side_table|::type_kind(pool, pair.right);
+                let first_value: u32 = |typed_syntax_side_table|::type_data_a(pool, pair.left);
+                let second_value: u32 = |typed_syntax_side_table|::type_data_a(pool, pair.right);
                 match {
                     first_byte == 0 || byte == 0 -> ApplicationMatch::Different,
-                    pair.left == pair.right || (infer && (first_byte == |tside|::TY_KIND_GENERIC_PARAM || byte == |tside|::TY_KIND_GENERIC_PARAM)) || compatible_value_parameter_arg(pool, pair.left, pair.right) ->
+                    pair.left == pair.right || (infer && (first_byte == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || byte == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM)) || compatible_value_parameter_arg(pool, pair.left, pair.right) ->
                         walk(pool, infer, pending, top, fuel - 1),
                     first_byte != byte -> ApplicationMatch::Different,
-                    first_byte == |tside|::TY_KIND_GENERIC_INSTANCE && first_value == second_value -> {
-                        let total_count: u64 = |tside|::type_data_c(pool, pair.left) as u64;
+                    first_byte == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE && first_value == second_value -> {
+                        let total_count: u64 = |typed_syntax_side_table|::type_data_c(pool, pair.left) as u64;
                         match {
-                            total_count == 0 || total_count != |tside|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
+                            total_count == 0 || total_count != |typed_syntax_side_table|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
                             total_count > pending.length - top -> ApplicationMatch::TableFull,
                             append(pool, pair, pending, top, 0, total_count) -> walk(pool, infer, pending, top + total_count, fuel - 1),
                             _ -> ApplicationMatch::Different
                         }
                     },
                     // Access and fixed length are invariant inside an application.
-                    (first_byte == |tside|::TY_KIND_REFERENCE || first_byte == |tside|::TY_KIND_ARRAY || first_byte == |tside|::TY_KIND_SLICE) && |tside|::type_data_b(pool, pair.left) == |tside|::type_data_b(pool, pair.right) -> {
+                    (first_byte == |typed_syntax_side_table|::TY_KIND_REFERENCE || first_byte == |typed_syntax_side_table|::TY_KIND_ARRAY || first_byte == |typed_syntax_side_table|::TY_KIND_SLICE) && |typed_syntax_side_table|::type_data_b(pool, pair.left) == |typed_syntax_side_table|::type_data_b(pool, pair.right) -> {
                         pending[top] = ArgumentPair { left: first_value, right: second_value };
                         walk(pool, infer, pending, count, fuel - 1)
                     },
@@ -220,25 +229,25 @@ machine compatible_application(
     }
 
     machine append(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         pair: ArgumentPair,
         pending: @mutable [ArgumentPair],
         start: u64,
         offset: u64,
         size: u64
     ) -> bool8
-        requires offset <= size && size <= |tside|::MAX_TYPE_ARGS && start <= pending.length && size <= pending.length - start
+        requires offset <= size && size <= |typed_syntax_side_table|::MAX_TYPE_ARGS && start <= pending.length && size <= pending.length - start
         terminates by size - offset
     {
-        let first: u64 = (|tside|::type_data_b(pool, pair.left) as u64) + offset;
-        let second: u64 = (|tside|::type_data_b(pool, pair.right) as u64) + offset;
+        let first: u64 = (|typed_syntax_side_table|::type_data_b(pool, pair.left) as u64) + offset;
+        let second: u64 = (|typed_syntax_side_table|::type_data_b(pool, pair.right) as u64) + offset;
         let outcome: bool8 = match {
             offset == size -> true,
             first >= pool.args.length || second >= pool.args.length || first >= pool.args_count as u64 || second >= pool.args_count as u64 -> false,
             _ -> {
                 pending[start + offset] = ArgumentPair {
-                    left: |tside|::pool_args_get(pool, first),
-                    right: |tside|::pool_args_get(pool, second)
+                    left: |typed_syntax_side_table|::pool_args_get(pool, first),
+                    right: |typed_syntax_side_table|::pool_args_get(pool, second)
                 };
                 append(pool, pair, pending, start, offset + 1, size)
             }
@@ -248,7 +257,7 @@ machine compatible_application(
 }
 
 machine types_compatible_with_generic_core(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     expected: u32,
     actual: u32
 ) -> bool8 {
@@ -256,7 +265,7 @@ machine types_compatible_with_generic_core(
 }
 
 machine types_compatible_with_generic_core_at(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     expected: u32,
     actual: u32,
     depth: u8
@@ -264,38 +273,44 @@ machine types_compatible_with_generic_core_at(
     requires depth <= 12u8
     terminates by 12u8 - depth
 {
-    let ek: u8 = |tside|::type_kind(pool, expected);
-    let ak: u8 = |tside|::type_kind(pool, actual);
+    let ek: u8 = |typed_syntax_side_table|::type_kind(pool, expected);
+    let ak: u8 = |typed_syntax_side_table|::type_kind(pool, actual);
     let outcome: bool8 = match {
-        |tside|::types_compatible(pool, expected, actual) -> true,
-        expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
-        ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
-        ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
-            let e_inner: u32 = |tside|::type_data_a(pool, expected);
-            let a_inner: u32 = |tside|::type_data_a(pool, actual);
-            let e_kind: u8 = |tside|::type_kind(pool, e_inner);
-            let a_kind: u8 = |tside|::type_kind(pool, a_inner);
-            let e_access: u32 = |tside|::type_data_b(pool, expected);
-            let a_access: u32 = |tside|::type_data_b(pool, actual);
-            let reborrow_ok: bool8 = e_access == a_access || (e_access == |tside|::REF_ACCESS_SHARED && a_access == |tside|::REF_ACCESS_MUTABLE);
+        |typed_syntax_side_table|::types_compatible(pool, expected, actual) -> true,
+        expected == |typed_syntax_side_table|::TYPE_NONE || actual == |typed_syntax_side_table|::TYPE_NONE -> false,
+        ek == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || ak == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> true,
+        ek == |typed_syntax_side_table|::TY_KIND_REFERENCE && ak == |typed_syntax_side_table|::TY_KIND_REFERENCE -> {
+            let e_inner: u32 = |typed_syntax_side_table|::type_data_a(pool, expected);
+            let a_inner: u32 = |typed_syntax_side_table|::type_data_a(pool, actual);
+            let e_kind: u8 = |typed_syntax_side_table|::type_kind(pool, e_inner);
+            let a_kind: u8 = |typed_syntax_side_table|::type_kind(pool, a_inner);
+            let e_access: u32 = |typed_syntax_side_table|::type_data_b(pool, expected);
+            let a_access: u32 = |typed_syntax_side_table|::type_data_b(pool, actual);
+            let reborrow_ok: bool8 = e_access == a_access || (e_access == |typed_syntax_side_table|::REF_ACCESS_SHARED && a_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE);
             match {
-                |members|::compatible_reference_access(pool, expected, actual) && (e_kind == |tside|::TY_KIND_GENERIC_PARAM || a_kind == |tside|::TY_KIND_GENERIC_PARAM) ->
+                |members|::compatible_reference_access(pool, expected, actual) && (e_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || a_kind == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM) ->
                     true,
                 reborrow_ok && depth < 12u8 -> types_compatible_with_generic_core_at(pool, e_inner, a_inner, depth + 1u8),
                 _ -> false
             }
         },
-        ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE -> machine_types_compatible(pool, expected, actual, depth),
-        ek == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE -> {
-            let exp_elem: u32 = |tside|::type_data_a(pool, expected);
-            let act_elem: u32 = |tside|::type_data_a(pool, actual);
-            let eek: u8 = |tside|::type_kind(pool, exp_elem);
-            let aek: u8 = |tside|::type_kind(pool, act_elem);
-            |tside|::types_compatible(pool, exp_elem, act_elem) || eek == |tside|::TY_KIND_GENERIC_PARAM || aek == |tside|::TY_KIND_GENERIC_PARAM
-                || ((eek == |tside|::TY_KIND_GENERIC_INSTANCE || eek == |tside|::TY_KIND_DATA) && (aek == |tside|::TY_KIND_GENERIC_INSTANCE || aek == |tside|::TY_KIND_DATA)
-                && compatible_application(pool, true, exp_elem, act_elem))
+        ek == |typed_syntax_side_table|::TY_KIND_MACHINE && ak == |typed_syntax_side_table|::TY_KIND_MACHINE ->
+            machine_types_compatible(pool, expected, actual, depth),
+        ek == |typed_syntax_side_table|::TY_KIND_SLICE && ak == |typed_syntax_side_table|::TY_KIND_SLICE -> {
+            let expected_element: u32 = |typed_syntax_side_table|::type_data_a(pool, expected);
+            let act_element: u32 = |typed_syntax_side_table|::type_data_a(pool, actual);
+            let eek: u8 = |typed_syntax_side_table|::type_kind(pool, expected_element);
+            let aek: u8 = |typed_syntax_side_table|::type_kind(pool, act_element);
+            |typed_syntax_side_table|::types_compatible(pool, expected_element, act_element) || eek == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM
+                || aek == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || ((eek == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || eek == |typed_syntax_side_table|::TY_KIND_DATA)
+                && (aek == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || aek == |typed_syntax_side_table|::TY_KIND_DATA) && compatible_application(
+                pool,
+                true,
+                expected_element,
+                act_element
+            ))
         },
-        (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+        (ek == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || ek == |typed_syntax_side_table|::TY_KIND_DATA) && (ak == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || ak == |typed_syntax_side_table|::TY_KIND_DATA) ->
             compatible_application(pool, true, expected, actual),
         _ -> false
     };
@@ -303,31 +318,31 @@ machine types_compatible_with_generic_core_at(
 }
 
 machine machine_types_compatible(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     expected: u32,
     actual: u32,
     depth: u8
 ) -> bool8
     requires depth <= 12u8
 {
-    let exp_start: u64 = |tside|::type_data_a(pool, expected) as u64;
-    let act_start: u64 = |tside|::type_data_a(pool, actual) as u64;
-    let exp_arity: u64 = |tside|::type_data_b(pool, expected) as u64;
-    let act_arity: u64 = |tside|::type_data_b(pool, actual) as u64;
-    let exp_ret: u32 = |tside|::type_data_c(pool, expected);
-    let act_ret: u32 = |tside|::type_data_c(pool, actual);
+    let exp_start: u64 = |typed_syntax_side_table|::type_data_a(pool, expected) as u64;
+    let act_start: u64 = |typed_syntax_side_table|::type_data_a(pool, actual) as u64;
+    let exp_arity: u64 = |typed_syntax_side_table|::type_data_b(pool, expected) as u64;
+    let act_arity: u64 = |typed_syntax_side_table|::type_data_b(pool, actual) as u64;
+    let expected_return_type: u32 = |typed_syntax_side_table|::type_data_c(pool, expected);
+    let act_return: u32 = |typed_syntax_side_table|::type_data_c(pool, actual);
     let outcome: bool8 = match {
         exp_arity != act_arity || depth >= 12u8 -> false,
         exp_start > pool.args.length || act_start > pool.args.length -> false,
         exp_arity > pool.args.length - exp_start || exp_arity > pool.args.length - act_start -> false,
         exp_start + exp_arity >(pool.args_count as u64) || act_start + exp_arity >(pool.args_count as u64) -> false,
-        !machine_leaf_compatible(pool, exp_ret, act_ret, 0u8) -> false,
+        !machine_leaf_compatible(pool, expected_return_type, act_return, 0u8) -> false,
         _ -> check_machine_params(pool, exp_start, act_start, 0u64, exp_arity)
     };
     outcome
 
     machine machine_leaf_compatible(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         expected: u32,
         actual: u32,
         inner_depth: u8
@@ -335,25 +350,36 @@ machine machine_types_compatible(
         requires inner_depth <= 8u8
         terminates by 8u8 - inner_depth
     {
-        let ek: u8 = |tside|::type_kind(pool, expected);
-        let ak: u8 = |tside|::type_kind(pool, actual);
+        let ek: u8 = |typed_syntax_side_table|::type_kind(pool, expected);
+        let ak: u8 = |typed_syntax_side_table|::type_kind(pool, actual);
         let outcome: bool8 = match {
-            |tside|::types_compatible(pool, expected, actual) -> true,
-            expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
-            ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+            |typed_syntax_side_table|::types_compatible(pool, expected, actual) -> true,
+            expected == |typed_syntax_side_table|::TYPE_NONE || actual == |typed_syntax_side_table|::TYPE_NONE -> false,
+            ek == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM || ak == |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM -> true,
             inner_depth >= 8u8 -> false,
-            ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
-                let e_access: u32 = |tside|::type_data_b(pool, expected);
-                let a_access: u32 = |tside|::type_data_b(pool, actual);
-                let reborrow_ok: bool8 = e_access == a_access || (e_access == |tside|::REF_ACCESS_SHARED && a_access == |tside|::REF_ACCESS_MUTABLE);
+            ek == |typed_syntax_side_table|::TY_KIND_REFERENCE && ak == |typed_syntax_side_table|::TY_KIND_REFERENCE -> {
+                let e_access: u32 = |typed_syntax_side_table|::type_data_b(pool, expected);
+                let a_access: u32 = |typed_syntax_side_table|::type_data_b(pool, actual);
+                let reborrow_ok: bool8 = e_access == a_access || (e_access == |typed_syntax_side_table|::REF_ACCESS_SHARED && a_access == |typed_syntax_side_table|::REF_ACCESS_MUTABLE);
                 match reborrow_ok {
                     false -> false,
-                    true -> machine_leaf_compatible(pool, |tside|::type_data_a(pool, expected), |tside|::type_data_a(pool, actual), inner_depth + 1u8)
+                    true ->
+                        machine_leaf_compatible(
+                            pool,
+                            |typed_syntax_side_table|::type_data_a(pool, expected),
+                            |typed_syntax_side_table|::type_data_a(pool, actual),
+                            inner_depth + 1u8
+                        )
                 }
             },
-            ek == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
-                machine_leaf_compatible(pool, |tside|::type_data_a(pool, expected), |tside|::type_data_a(pool, actual), inner_depth + 1u8),
-            (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
+            ek == |typed_syntax_side_table|::TY_KIND_SLICE && ak == |typed_syntax_side_table|::TY_KIND_SLICE ->
+                machine_leaf_compatible(
+                    pool,
+                    |typed_syntax_side_table|::type_data_a(pool, expected),
+                    |typed_syntax_side_table|::type_data_a(pool, actual),
+                    inner_depth + 1u8
+                ),
+            (ek == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || ek == |typed_syntax_side_table|::TY_KIND_DATA) && (ak == |typed_syntax_side_table|::TY_KIND_GENERIC_INSTANCE || ak == |typed_syntax_side_table|::TY_KIND_DATA) ->
                 compatible_application(pool, true, expected, actual),
             _ -> false
         };
@@ -361,7 +387,7 @@ machine machine_types_compatible(
     }
 
     machine check_machine_params(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         exp_start: u64,
         act_start: u64,
         offset: u64,
@@ -377,7 +403,12 @@ machine machine_types_compatible(
         let outcome: bool8 = match offset >= count {
             true -> true,
             false -> {
-                match machine_leaf_compatible(pool, |tside|::pool_args_get(pool, exp_start + offset), |tside|::pool_args_get(pool, act_start + offset), 0u8) {
+                match machine_leaf_compatible(
+                        pool,
+                        |typed_syntax_side_table|::pool_args_get(pool, exp_start + offset),
+                        |typed_syntax_side_table|::pool_args_get(pool, act_start + offset),
+                        0u8
+                    ) {
                     false -> false,
                     true -> check_machine_params(pool, exp_start, act_start, offset + 1u64, count)
                 }
@@ -389,7 +420,7 @@ machine machine_types_compatible(
 
 machine is_fresh_literal_expr(
     expressions: @|exprs|::ExpressionTable,
-    handle: |rel|::PageHandle
+    handle: |relocation|::PageHandle
 ) -> bool8 {
     let index: u64 = handle.arena_index as u64;
     let outcome: bool8 = match index > 0u64 && index <= expressions.count && index <= expressions.nodes.length {
@@ -410,8 +441,8 @@ machine is_fresh_literal_expr(
 }
 
 machine types_compatible_with_generic(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     expected: u32,
     actual: u32
 ) -> bool8 {
@@ -426,8 +457,8 @@ machine types_compatible_with_generic(
 }
 
 machine types_compatible_with_layout_landing(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    pool: @|tside|::TypePool,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    pool: @|typed_syntax_side_table|::TypePool,
     expected: u32,
     actual: u32,
     is_fresh_literal: bool8
@@ -437,32 +468,32 @@ machine types_compatible_with_layout_landing(
         !is_fresh_literal -> false,
         _ -> {
             let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, expected);
-            layout_carrier != |tside|::TYPE_NONE && types_compatible_with_generic_core(pool, layout_carrier, actual)
+            layout_carrier != |typed_syntax_side_table|::TYPE_NONE && types_compatible_with_generic_core(pool, layout_carrier, actual)
         }
     };
     outcome
 }
 
 machine shared_scalar_view(
-    pool: @|tside|::TypePool,
+    pool: @|typed_syntax_side_table|::TypePool,
     cast: |exprs|::TableCastExpression,
     source: u32,
     target: u32
 ) -> bool8 {
-    let original: u32 = |tside|::type_data_a(pool, source);
+    let original: u32 = |typed_syntax_side_table|::type_data_a(pool, source);
     let bits: u32 = width(pool, original);
-    |tside|::type_kind(pool, source) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(pool, source) == |tside|::REF_ACCESS_SHARED && cast.form.recast_access == |semantics|::REF_SHARED
-        && cast.domain == |numeric|::ARITH_EXACT && cast.semantic_domain.name.path.count == 0 && cast.semantic_domain.arguments.count == 0 && bits != 0
-        && bits == width(pool, target)
+    |typed_syntax_side_table|::type_kind(pool, source) == |typed_syntax_side_table|::TY_KIND_REFERENCE && |typed_syntax_side_table|::type_data_b(pool, source) == |typed_syntax_side_table|::REF_ACCESS_SHARED
+        && cast.form.recast_access == |semantics|::REF_SHARED && cast.domain == |numeric|::ARITH_EXACT && cast.semantic_domain.name.path.count == 0
+        && cast.semantic_domain.arguments.count == 0 && bits != 0 && bits == width(pool, target)
 
     machine width(
-        pool: @|tside|::TypePool,
+        pool: @|typed_syntax_side_table|::TypePool,
         scalar: u32
     ) -> u32 {
-        let kind: u8 = |tside|::type_kind(pool, scalar);
+        let kind: u8 = |typed_syntax_side_table|::type_kind(pool, scalar);
         transition {
-            kind == |tside|::TY_KIND_INT -> |tside|::type_data_b(pool, scalar),
-            kind == |tside|::TY_KIND_FLOAT -> |tside|::type_data_a(pool, scalar),
+            kind == |typed_syntax_side_table|::TY_KIND_INT -> |typed_syntax_side_table|::type_data_b(pool, scalar),
+            kind == |typed_syntax_side_table|::TY_KIND_FLOAT -> |typed_syntax_side_table|::type_data_a(pool, scalar),
             _ -> 0
         }
     }

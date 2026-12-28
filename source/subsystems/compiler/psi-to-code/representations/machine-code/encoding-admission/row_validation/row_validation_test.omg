@@ -1,6 +1,6 @@
 use {post_allocation_machine}/addressing.omg as memory;
-use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
-use row_validation.omg as rv;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg;
+use row_validation.omg;
 
 public trait RowValidationTests {
     machine run()
@@ -16,11 +16,11 @@ public machine run_row_validation_test<const Test: RowValidationTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -32,28 +32,28 @@ public machine test_decoded_parts_admission_and_address_matching()
     satisfies RowValidationTests::run
     crashes? Trap
 {
-    let slots: [|rv|::MachineOperandSlot; 2] = [
-        |rv|::MachineOperandSlot { operand_id: 0u64, view_id: 10u64 },
-        |rv|::MachineOperandSlot { operand_id: 1u64, view_id: 20u64 }
+    let slots: [|row_validation|::MachineOperandSlot; 2] = [
+        |row_validation|::MachineOperandSlot { operand_id: 0u64, view_id: 10u64 },
+        |row_validation|::MachineOperandSlot { operand_id: 1u64, view_id: 20u64 }
     ];
     let eff_reads: [u64; 1] = [0u64];
     let eff_writes: [u64; 1] = [1u64];
     let dec_reads: [u64; 1] = [10u64];
     let dec_writes: [u64; 1] = [20u64];
     let bad_reads: [u64; 1] = [99u64];
-    let summary: |rv|::DecodedFootprintSummary = |rv|::DecodedFootprintSummary {
+    let summary: |row_validation|::DecodedFootprintSummary = |row_validation|::DecodedFootprintSummary {
         implicit_defs_hash: 11u64,
         implicit_clobbers_hash: 22u64,
         encoded_effects_hash: 33u64
     };
-    let size_spec: |rv|::SizeKnowledge = |rv|::SizeKnowledge {
-        kind: |rv|::SIZE_ENCODER_RESOLVED,
+    let size_spec: |row_validation|::SizeKnowledge = |row_validation|::SizeKnowledge {
+        kind: |row_validation|::SIZE_ENCODER_RESOLVED,
         exact_or_min_bytes: 4u64,
         has_max_bytes: true,
         max_bytes: 12u64
     };
 
-    assert_true(|rv|::admit_decoded_parts(
+    assert_true(|row_validation|::admit_decoded_parts(
         @slots[..],
         @eff_reads[..],
         @eff_writes[..],
@@ -66,10 +66,10 @@ public machine test_decoded_parts_admission_and_address_matching()
         8u64,
         summary,
         summary
-    ) == |rv|::STATUS_OK);
+    ) == |row_validation|::STATUS_OK);
 
     // Operand mismatch precedes implicit/size/artifact errors
-    assert_true(|rv|::admit_decoded_parts(
+    assert_true(|row_validation|::admit_decoded_parts(
         @slots[..],
         @eff_reads[..],
         @eff_writes[..],
@@ -82,10 +82,10 @@ public machine test_decoded_parts_admission_and_address_matching()
         99u64,
         summary,
         summary
-    ) == |rv|::ERR_OPERAND_FOOTPRINT_MISMATCH);
+    ) == |row_validation|::ERR_OPERAND_FOOTPRINT_MISMATCH);
 
     // Out-of-range size fails with SIZE_DECLARATION_MISMATCH
-    assert_true(|rv|::admit_decoded_parts(
+    assert_true(|row_validation|::admit_decoded_parts(
         @slots[..],
         @eff_reads[..],
         @eff_writes[..],
@@ -98,105 +98,108 @@ public machine test_decoded_parts_admission_and_address_matching()
         16u64,
         summary,
         summary
-    ) == |rv|::ERR_SIZE_DECLARATION_MISMATCH);
+    ) == |row_validation|::ERR_SIZE_DECLARATION_MISMATCH);
 
-    mutable inst: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
-        tag: |ii|::SIK_LOAD_INDEXED,
+    mutable instruction: |instruction_introspection|::SelectedInstructionKindDesc = |instruction_introspection|::SelectedInstructionKindDesc {
+        tag: |instruction_introspection|::SIK_LOAD_INDEXED,
         displacement: 16,
         byte_size: 8,
         scale: 8,
         ..
     };
-    mutable addr: |memory|::PhysicalAddressOperation = resolved(inst);
-    assert_true(|rv|::admits_address_operation(inst, addr));
-    addr.base_operand = 1;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.base_operand = 0;
-    addr.index_operand = 0;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.index_operand = 1;
-    addr.kind = |memory|::AddressKind::StoreIndexed;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.kind = |memory|::AddressKind::LoadIndexed;
-    inst.scale = 2;
-    addr.scale = 2;
-    assert_true(|rv|::admits_address_operation(inst, addr));
-    inst.scale = 3;
-    addr.scale = 3;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    inst.tag = |ii|::SIK_LOAD64_INDEXED;
-    addr.scale = 8;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.byte_offset = 0;
-    assert_true(|rv|::admits_address_operation(inst, addr));
-    addr.scale = 4;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    inst.tag = |ii|::SIK_LOAD8_INDEXED;
-    addr.scale = 1;
-    addr.byte_size = 1;
-    assert_true(|rv|::admits_address_operation(inst, addr));
+    mutable address: |memory|::PhysicalAddressOperation = resolved(instruction);
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
+    address.base_operand = 1;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.base_operand = 0;
+    address.index_operand = 0;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.index_operand = 1;
+    address.kind = |memory|::AddressKind::StoreIndexed;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.kind = |memory|::AddressKind::LoadIndexed;
+    instruction.scale = 2;
+    address.scale = 2;
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
+    instruction.scale = 3;
+    address.scale = 3;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    instruction.tag = |instruction_introspection|::SIK_LOAD64_INDEXED;
+    address.scale = 8;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.byte_offset = 0;
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
+    address.scale = 4;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    instruction.tag = |instruction_introspection|::SIK_LOAD8_INDEXED;
+    address.scale = 1;
+    address.byte_size = 1;
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
 }
 
 public machine test_frame_and_accessor_identity()
     satisfies RowValidationTests::run
     crashes? Trap
 {
-    mutable inst: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
-        tag: |ii|::SIK_LOAD64_FRAME,
-        slot: |ii|::FrameStorageSlotId {
-            kind: |ii|::FRAME_SLOT_LOCAL,
-            local_kind: |ii|::LOCAL_SLOT_SPILL,
+    mutable instruction: |instruction_introspection|::SelectedInstructionKindDesc = |instruction_introspection|::SelectedInstructionKindDesc {
+        tag: |instruction_introspection|::SIK_LOAD64_FRAME,
+        slot: |instruction_introspection|::FrameStorageSlotId {
+            kind: |instruction_introspection|::FRAME_SLOT_LOCAL,
+            local_kind: |instruction_introspection|::LOCAL_SLOT_SPILL,
             slot_index: 3,
             abi_stack_byte_offset: 0
         },
         byte_offset: 12,
         ..
     };
-    mutable addr: |memory|::PhysicalAddressOperation = resolved(inst);
-    assert_true(|rv|::admits_address_operation(inst, addr));
-    addr.slot.slot_index = 4;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.slot.slot_index = 3;
-    addr.byte_offset = 16;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    inst.slot = |ii|::FrameStorageSlotId {
-        kind: |ii|::FRAME_SLOT_INCOMING,
+    mutable address: |memory|::PhysicalAddressOperation = resolved(instruction);
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
+    address.slot.slot_index = 4;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.slot.slot_index = 3;
+    address.byte_offset = 16;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    instruction.slot = |instruction_introspection|::FrameStorageSlotId {
+        kind: |instruction_introspection|::FRAME_SLOT_INCOMING,
         slot_index: 7,
         abi_stack_byte_offset: 32,
         ..
     };
-    addr = resolved(inst);
-    assert_true(|rv|::admits_address_operation(inst, addr));
-    addr.slot.abi_stack_byte_offset = 40;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.slot.abi_stack_byte_offset = 32;
-    addr.slot.slot_index = 6;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    inst = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_ACCESSOR_SCALAR_ACCESS, .. };
-    inst.form.bytes = 4;
-    inst.contract[31] = 17;
-    addr = resolved(inst);
-    assert_true(|rv|::admits_address_operation(inst, addr));
-    addr.contract[31] = 0;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    addr.contract[31] = 17;
-    addr.form.write = true;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    inst.form.bytes = 3;
-    addr.form = inst.form;
-    assert_true(!|rv|::admits_address_operation(inst, addr));
-    inst = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_JUMP, .. };
-    addr = resolved(inst);
-    assert_true(addr.kind == |memory|::AddressKind::Absent);
-    assert_true(!|rv|::admits_address_operation(inst, addr));
+    address = resolved(instruction);
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
+    address.slot.abi_stack_byte_offset = 40;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.slot.abi_stack_byte_offset = 32;
+    address.slot.slot_index = 6;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    instruction = |instruction_introspection|::SelectedInstructionKindDesc {
+        tag: |instruction_introspection|::SIK_ACCESSOR_SCALAR_ACCESS,
+        ..
+    };
+    instruction.form.bytes = 4;
+    instruction.contract[31] = 17;
+    address = resolved(instruction);
+    assert_true(|row_validation|::admits_address_operation(instruction, address));
+    address.contract[31] = 0;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    address.contract[31] = 17;
+    address.form.write = true;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    instruction.form.bytes = 3;
+    address.form = instruction.form;
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
+    instruction = |instruction_introspection|::SelectedInstructionKindDesc { tag: |instruction_introspection|::SIK_JUMP, .. };
+    address = resolved(instruction);
+    assert_true(address.kind == |memory|::AddressKind::Absent);
+    assert_true(!|row_validation|::admits_address_operation(instruction, address));
 }
 
 machine resolved(
-    inst: |ii|::SelectedInstructionKindDesc
+    instruction: |instruction_introspection|::SelectedInstructionKindDesc
 ) -> |memory|::PhysicalAddressOperation
     crashes? Trap
 {
-    let outcome: |memory|::PhysicalAddressOperation = match |memory|::resolve(inst) {
+    let outcome: |memory|::PhysicalAddressOperation = match |memory|::resolve(instruction) {
         |memory|::Resolution::Valid { address } -> address,
         |memory|::Resolution::Invalid -> {
             crash Trap;
@@ -210,23 +213,23 @@ public machine test_row_state_counts_and_integrity_roots()
     crashes? Trap
 {
     let states: [u64; 6] = [
-        |rv|::STATE_ENCODED,
-        |rv|::STATE_ENCODED,
-        |rv|::STATE_DEFERRED_CONTROL,
-        |rv|::STATE_UNRESOLVED_INTERNAL_CALL,
-        |rv|::STATE_UNRESOLVED_FOREIGN_CALL,
-        |rv|::STATE_UNRESOLVED_IMAGE_ADDRESS
+        |row_validation|::STATE_ENCODED,
+        |row_validation|::STATE_ENCODED,
+        |row_validation|::STATE_DEFERRED_CONTROL,
+        |row_validation|::STATE_UNRESOLVED_INTERNAL_CALL,
+        |row_validation|::STATE_UNRESOLVED_FOREIGN_CALL,
+        |row_validation|::STATE_UNRESOLVED_IMAGE_ADDRESS
     ];
-    let counts: |rv|::RowStateCounts = |rv|::counts_of(@states[..]);
-    assert_true(counts.status == |rv|::STATUS_OK && counts.ordinary_encoded == 2u64 && counts.ordinary_deferred_control == 1u64 && counts.ordinary_encoded_call_templates == 2u64
+    let counts: |row_validation|::RowStateCounts = |row_validation|::counts_of(@states[..]);
+    assert_true(counts.status == |row_validation|::STATUS_OK && counts.ordinary_encoded == 2u64 && counts.ordinary_deferred_control == 1u64 && counts.ordinary_encoded_call_templates == 2u64
         && counts.ordinary_deferred_internal_control == 1u64 && counts.ordinary_internal_fixups == 1u64 && counts.ordinary_normalized_foreign_import_fixups == 1u64
         && counts.ordinary_image_address_fixups == 1u64);
 
     // Negative twin: unrecognized row state fails closed with ERR_UNKNOWN_STATE instead of counting as image address.
-    let bad_states: [u64; 2] = [|rv|::STATE_ENCODED, 99u64];
-    assert_true(|rv|::counts_of(@bad_states[..]).status == |rv|::ERR_UNKNOWN_STATE);
+    let bad_states: [u64; 2] = [|row_validation|::STATE_ENCODED, 99u64];
+    assert_true(|row_validation|::counts_of(@bad_states[..]).status == |row_validation|::ERR_UNKNOWN_STATE);
 
-    let roots_ok: |rv|::EncodedIntegrityRoots = |rv|::EncodedIntegrityRoots {
+    let roots_ok: |row_validation|::EncodedIntegrityRoots = |row_validation|::EncodedIntegrityRoots {
         checked_encoding_matches: true,
         encoding_machine: 10u64,
         context_plan: 10u64,
@@ -239,5 +242,5 @@ public machine test_row_state_counts_and_integrity_roots()
         frame_target: 40u64,
         context_target: 40u64
     };
-    assert_true(|rv|::validate_encoded_integrity(roots_ok) == |rv|::STATUS_OK);
+    assert_true(|row_validation|::validate_encoded_integrity(roots_ok) == |row_validation|::STATUS_OK);
 }

@@ -1130,7 +1130,7 @@ fn execute_grant(
     stderr_cap: usize,
     mapped_directories: Option<&DirectoryMappings>,
 ) -> Result<LaunchObservation, String> {
-    let mut arg_strings = Vec::with_capacity(arguments.len());
+    let mut argument_strings = Vec::with_capacity(arguments.len());
     for argument in arguments {
         let Ok(text) = std::str::from_utf8(argument) else {
             return Ok(start_failed());
@@ -1138,7 +1138,7 @@ fn execute_grant(
         if text.contains('\0') {
             return Ok(start_failed());
         }
-        arg_strings.push(text);
+        argument_strings.push(text);
     }
     let Some(env_pairs) = parse_env_overrides(environment.env_overrides)? else {
         return Ok(start_failed());
@@ -1272,7 +1272,9 @@ fn execute_grant(
     }
 
     let mut command = Command::new(&*grant.canonical_path);
-    command.args(&arg_strings).current_dir(&child_working_dir);
+    command
+        .args(&argument_strings)
+        .current_dir(&child_working_dir);
     if environment.clear_ambient_env {
         command.env_clear();
     } else {
@@ -1832,15 +1834,15 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                     )
                 })?;
                 let (mut stdout_slot, mut stderr_slot) = (None, None);
-                for (idx, buffer) in byte_buffers.iter().enumerate() {
+                for (byte_buffer_index, buffer) in byte_buffers.iter().enumerate() {
                     match buffer.argument_index() {
                         4 => {
-                            if stdout_slot.replace(idx).is_some() {
+                            if stdout_slot.replace(byte_buffer_index).is_some() {
                                 return Err(invalid());
                             }
                         }
                         5 => {
-                            if stderr_slot.replace(idx).is_some() {
+                            if stderr_slot.replace(byte_buffer_index).is_some() {
                                 return Err(invalid());
                             }
                         }

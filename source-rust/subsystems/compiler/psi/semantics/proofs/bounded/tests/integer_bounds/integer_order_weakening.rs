@@ -116,7 +116,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let x = value(1, ScalarType::Integer(i8_ty));
     let y = value(2, ScalarType::Integer(u64_ty));
-    let ctx = PropositionContext::from_value_types([
+    let context = PropositionContext::from_value_types([
         (ValueId::new(1).unwrap(), ScalarType::Integer(i8_ty)),
         (ValueId::new(2).unwrap(), ScalarType::Integer(u64_ty)),
     ])
@@ -149,7 +149,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
         },
     };
     let denoted = denote_bounded_proof_evidence(
-        &ctx,
+        &context,
         &valid_goal,
         &[],
         std::slice::from_ref(&def),
@@ -185,7 +185,7 @@ fn cast_bound_with_exact_cast_uses_checked_theorem() {
     };
     assert!(
         denote_bounded_proof_evidence(
-            &ctx,
+            &context,
             &invalid_goal,
             &[],
             std::slice::from_ref(&def),

@@ -295,8 +295,8 @@ pub(crate) fn establish_view_window(
     let address = match parent {
         Some((backing, byte_offset)) => {
             let address = transport_register(builder, result.place, 0)?;
-            let addr_prov = provenance_for(builder, row);
-            builder.emit_byte_view_address(backing, byte_offset, address, addr_prov)?;
+            let address_prov = provenance_for(builder, row);
+            builder.emit_byte_view_address(backing, byte_offset, address, address_prov)?;
             address
         }
         None => super::super::descriptor_operands::backing(source, builder, row, view, indices)?,

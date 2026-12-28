@@ -2,8 +2,8 @@
 // and Windows auxiliary export step sequences.
 // Mirrors `frame_protocol.rs`, `imports.rs`, `hosted_program.rs`, and `windows_internet.rs` 1:1.
 
-use {backend_target}/target_profile.omg as tp;
-use {post_allocation_machine}/adapters.omg as pam_ad;
+use {backend_target}/target_profile.omg;
+use {post_allocation_machine}/adapters.omg;
 
 // ImportRecipe variants.
 public const IMPORT_RECIPE_EMPTY: u8 = 0u8;
@@ -96,7 +96,7 @@ public data ImportBodyResources [copy] {
 }
 
 public data PhysicalImportProgram [copy] {
-    target: |tp|::NativeTarget;
+    target: |target_profile|::NativeTarget;
     recipe: u8;
     import_count: u64;
     entry_resources: ImportBodyResources;
@@ -114,32 +114,32 @@ public data WindowsInternetStep [copy] {
     kind: u8;
     condition: u8;
     label_or_target: u64;
-    instruction: |pam_ad|::AdapterOperation;
+    instruction: |adapters|::AdapterOperation;
 }
 
 // Single-pass effect summary across a Windows auxiliary export step list.
 public machine windows_steps_effects(
     steps: @[WindowsInternetStep],
     arch: u8
-) -> |pam_ad|::AdapterEffects {
-    windows_steps_loop(steps, arch, |pam_ad|::effects_empty(), 0u64)
+) -> |adapters|::AdapterEffects {
+    windows_steps_loop(steps, arch, |adapters|::effects_empty(), 0u64)
 }
 
 machine windows_steps_loop(
     steps: @[WindowsInternetStep],
     arch: u8,
-    accumulator: |pam_ad|::AdapterEffects,
+    accumulator: |adapters|::AdapterEffects,
     index: u64
-) -> |pam_ad|::AdapterEffects
+) -> |adapters|::AdapterEffects
     requires index <= steps.length
     terminates by steps.length - index
 {
-    let outcome: |pam_ad|::AdapterEffects = match index < steps.length {
+    let outcome: |adapters|::AdapterEffects = match index < steps.length {
         false -> accumulator,
         _ -> {
-            mutable next: |pam_ad|::AdapterEffects = accumulator;
+            mutable next: |adapters|::AdapterEffects = accumulator;
             match steps[index].kind == WIN_STEP_INSTRUCTION {
-                true -> |pam_ad|::adapter_operation_record_effects(steps[index].instruction, arch, @mutable next),
+                true -> |adapters|::adapter_operation_record_effects(steps[index].instruction, arch, @mutable next),
                 false -> {}
             };
             windows_steps_loop(steps, arch, next, index + 1u64)

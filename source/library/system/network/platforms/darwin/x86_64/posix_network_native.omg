@@ -7,125 +7,139 @@ use {omega}/language/core/authority/network_authority.omg as authority;
 public MacosX8664PosixNetworkIo satisfies |darwin_net|::DarwinPosixNetworkIo {
     machine socket(
         domain: i32,
-        sock_type: i32,
+        socket_type: i32,
         protocol: i32
     ) -> i32
-        reaches |authority|::Network {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::socket(domain, sock_type, protocol)
+        reaches |authority|::Network
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::socket(domain, socket_type, protocol)
     }
 
     machine connect(
-        fd: i32,
+        file_descriptor: i32,
         sockaddr: @[u8]
     ) -> i32
-        reaches |authority|::NetworkInitiateContact {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::connect(fd, sockaddr)
+        reaches |authority|::NetworkInitiateContact
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::connect(file_descriptor, sockaddr)
     }
 
     machine bind(
-        fd: i32,
+        file_descriptor: i32,
         sockaddr: @[u8]
     ) -> i32
-        reaches |authority|::Network {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::bind(fd, sockaddr)
+        reaches |authority|::Network
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::bind(file_descriptor, sockaddr)
     }
 
     machine listen(
-        fd: i32,
+        file_descriptor: i32,
         backlog: i32
     ) -> i32
-        reaches |authority|::NetworkServe {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::listen(fd, backlog)
+        reaches |authority|::NetworkServe
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::listen(file_descriptor, backlog)
     }
 
     machine accept(
-        fd: i32,
-        addr: @mutable [u8; 28],
+        file_descriptor: i32,
+        address: @mutable [u8; 28],
         addrlen: @mutable u32
     ) -> i32
-        reaches |authority|::NetworkServe {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::accept(fd, addr, addrlen)
+        reaches |authority|::NetworkServe
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::accept(file_descriptor, address, addrlen)
     }
 
     machine getsockname(
-        fd: i32,
-        addr: @mutable [u8; 28],
+        file_descriptor: i32,
+        address: @mutable [u8; 28],
         addrlen: @mutable u32
     ) -> i32
-        reaches none {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::getsockname(fd, addr, addrlen)
+        reaches none
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::getsockname(file_descriptor, address, addrlen)
     }
 
     machine setsockopt(
-        fd: i32,
+        file_descriptor: i32,
         level: i32,
         optname: i32,
         optval: @[u8]
     ) -> i32
-        reaches none {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::setsockopt(fd, level, optname, optval)
+        reaches none
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::setsockopt(file_descriptor, level, optname, optval)
     }
 
     machine send(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8],
         flags: i32
     ) -> i64
-        reaches |authority|::NetworkSend {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::send(fd, bytes, flags)
+        reaches |authority|::NetworkSend
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::send(file_descriptor, bytes, flags)
     }
 
     machine recv(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8],
         flags: i32
     ) -> i64
-        reaches |authority|::NetworkReceive {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::recv(fd, buffer, flags)
+        reaches |authority|::NetworkReceive
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::recv(file_descriptor, buffer, flags)
     }
 
     machine sendto(
-        fd: i32,
+        file_descriptor: i32,
         bytes: @[u8],
         flags: i32,
-        dest: @[u8]
+        destination: @[u8]
     ) -> i64
-        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::sendto(fd, bytes, flags, dest)
+        reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::sendto(file_descriptor, bytes, flags, destination)
     }
 
     machine recvfrom(
-        fd: i32,
+        file_descriptor: i32,
         buffer: @mutable [u8],
         flags: i32,
         source: @mutable [u8; 28],
         addrlen: @mutable u32
     ) -> i64
-        reaches |authority|::NetworkReceive {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::recvfrom(fd, buffer, flags, source, addrlen)
+        reaches |authority|::NetworkReceive
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::recvfrom(file_descriptor, buffer, flags, source, addrlen)
     }
 
     machine shutdown(
-        fd: i32,
+        file_descriptor: i32,
         how: i32
     ) -> i32
-        reaches none {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::shutdown(fd, how)
+        reaches none
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::shutdown(file_descriptor, how)
     }
 
     machine close(
-        fd: i32
+        file_descriptor: i32
     ) -> i32
-        reaches none {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::close(fd)
+        reaches none
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::close(file_descriptor)
     }
 
     machine fcntl(
-        fd: i32,
+        file_descriptor: i32,
         cmd: i32,
-        arg: i64
+        argument: i64
     ) -> i32
-        reaches none {
-        |darwin_x86_net_io|::PosixNetworkDarwinX86::fcntl(fd, cmd, arg)
+        reaches none
+    {
+        |darwin_x86_net_io|::PosixNetworkDarwinX86::fcntl(file_descriptor, cmd, argument)
     }
 }

@@ -73,9 +73,9 @@ machine service_list(
         let outcome: bool8 = match left == 0 {
             true -> true,
             false -> {
-                let first_value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
-                let second_value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, expected);
-                match first_value.ok && second_value.ok && first_value.value != 0 && first_value.value == second_value.value {
+                let cursor_u64_result: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+                let cursor_u64_result_2: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, expected);
+                match cursor_u64_result.ok && cursor_u64_result_2.ok && cursor_u64_result.value != 0 && cursor_u64_result.value == cursor_u64_result_2.value {
                     false -> false,
                     true -> ids(bytes, cursor_position, expected, left - 1)
                 }
@@ -714,14 +714,14 @@ machine structural_returns(
     locals: @|local_records|::Locals,
     table: @mutable |scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
     block_transfers: @[|inputs|::BlockInputs],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     body: @mutable |scalar|::ScalarBodyResult,
     start: u64,
     slot: u64,
@@ -741,12 +741,12 @@ machine structural_returns(
                         table,
                         block_rows,
                         body,
-                        ops,
+                        operations,
                         row.id,
                         body.block_count,
                         |scalar|::BooleanGuard { .. }
                     );
-                    let fact: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(ops, body.operation_count, branch);
+                    let fact: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(operations, body.operation_count, branch);
                     let parameter: u64 = match |scalar|::is_boolean(|value_checks|::parameter_type(params, body.parameter_count, fact.value)) {
                         true -> fact.value,
                         false -> 0u64
@@ -754,17 +754,17 @@ machine structural_returns(
                     cursor_position.offset = start;
                     let stop: u64 = row.first_op +| row.op_count;
                     let proved: bool8 = match {
-                        source == 0 || source > locals.slots.length || stop > ops.length -> false,
+                        source == 0 || source > locals.slots.length || stop > operations.length -> false,
                         locals.slots[source - 1].case_count != 0 && locals.slots[source - 1].selected_case != 0 -> {
                             let bound_place: u64 = proved_sum_payload_len_place(
                                 locals,
                                 table,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 record_rows,
                                 block_transfers,
                                 body,
-                                ops,
+                                operations,
                                 stop,
                                 arguments,
                                 row.id,
@@ -786,8 +786,8 @@ machine structural_returns(
                                 true -> locals.wire_base +| bound_place,
                                 false -> 0u64
                             };
-                            let param_consistent: bool8 = bound_wire == 0 || body.result_bound.clause_param_wire_id == 0 || body.result_bound.clause_param_wire_id == bound_wire;
-                            match param_consistent && |guarantees|::proves(bytes, cursor_position, locals, edge, body.result_bound.count) {
+                            let parameter_consistent: bool8 = bound_wire == 0 || body.result_bound.clause_param_wire_id == 0 || body.result_bound.clause_param_wire_id == bound_wire;
+                            match parameter_consistent && |guarantees|::proves(bytes, cursor_position, locals, edge, body.result_bound.count) {
                                 true -> {
                                     body.result_bound.clause_start = start;
                                     body.result_bound.clause_end = cursor_position.offset;
@@ -805,12 +805,12 @@ machine structural_returns(
                             }
                         },
                         locals.slots[source - 1].case_count != 0 -> {
-                            let call_slot: u64 = find_sum_producer_call(table, rr_rows, @ops[..stop], source, stop);
-                            match call_slot >= stop || call_slot >= ops.length {
+                            let call_slot: u64 = find_sum_producer_call(table, rr_rows, @operations[..stop], source, stop);
+                            match call_slot >= stop || call_slot >= operations.length {
                                 true -> false,
                                 false -> {
-                                    let call_op: |scalar|::ScalarOperation = ops[call_slot];
-                                    let fwd_param: u64 = forwarded_byte_view_param(
+                                    let call_op: |scalar|::ScalarOperation = operations[call_slot];
+                                    let fwd_parameter: u64 = forwarded_byte_view_param(
                                         locals,
                                         @table.records,
                                         record_rows,
@@ -818,9 +818,9 @@ machine structural_returns(
                                         body.layout.parameters.span.count as u64
                                     );
                                     let same_callee: bool8 = body.result_bound.forwarded_callee == 0 || body.result_bound.forwarded_callee == call_op.callee;
-                                    let same_param: bool8 = (body.result_bound.forwarded_callee == 0 && body.result_bound.clause_param_wire_id == 0)
-                                        || body.result_bound.clause_param_wire_id == fwd_param;
-                                    match call_op.callee != 0 && (call_op.external in |scalar|::ExternalCall::None) && same_callee && same_param
+                                    let same_parameter: bool8 = (body.result_bound.forwarded_callee == 0 && body.result_bound.clause_param_wire_id == 0)
+                                        || body.result_bound.clause_param_wire_id == fwd_parameter;
+                                    match call_op.callee != 0 && (call_op.external in |scalar|::ExternalCall::None) && same_callee && same_parameter
                                             && skip_framed_normal_clauses(bytes, cursor_position, body.result_bound.count, body.result_bound.count) {
                                         false -> false,
                                         true -> {
@@ -828,7 +828,7 @@ machine structural_returns(
                                             body.result_bound.clause_start = start;
                                             body.result_bound.clause_end = cursor_position.offset;
                                             body.result_bound.clause_result_wire_id = locals.wire_base +| locals.result_place;
-                                            body.result_bound.clause_param_wire_id = fwd_param;
+                                            body.result_bound.clause_param_wire_id = fwd_parameter;
                                             true
                                         }
                                     }
@@ -842,12 +842,12 @@ machine structural_returns(
                                 locals,
                                 table,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 record_rows,
                                 rt_rows,
                                 rr_rows,
                                 params,
-                                @ops[..stop],
+                                @operations[..stop],
                                 arguments,
                                 body,
                                 body.first_block + slot,
@@ -866,14 +866,14 @@ machine structural_returns(
                                 locals,
                                 table,
                                 block_rows,
-                                block_params,
+                                block_parameters,
                                 record_rows,
                                 rt_rows,
                                 rr_rows,
                                 block_transfers,
                                 arguments,
                                 params,
-                                ops,
+                                operations,
                                 body,
                                 start,
                                 slot + 1,
@@ -888,14 +888,14 @@ machine structural_returns(
                         locals,
                         table,
                         block_rows,
-                        block_params,
+                        block_parameters,
                         record_rows,
                         rt_rows,
                         rr_rows,
                         block_transfers,
                         arguments,
                         params,
-                        ops,
+                        operations,
                         body,
                         start,
                         slot + 1,
@@ -910,22 +910,22 @@ machine structural_returns(
 machine find_sum_producer_call(
     table: @|scalar|::ScalarBlocks,
     rr_rows: @[|inputs|::RecordResult],
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     source: u64,
     remaining: u64
 ) -> u64
-    requires remaining <= ops.length
+    requires remaining <= operations.length
     terminates by remaining
 {
     let outcome: u64 = match remaining == 0 {
-        true -> ops.length,
+        true -> operations.length,
         false -> {
-            let idx: u64 = remaining - 1;
-            let op: |scalar|::ScalarOperation = ops[idx];
-            let rec: |inputs|::RecordResult = |scalar|::get_record_result(@table.record_results, rr_rows, op.record_result_slot);
-            match op.kind == |scalar|::SCALAR_CALL && op.record_result_slot != 0 && rec.place == source {
-                true -> idx,
-                false -> find_sum_producer_call(table, rr_rows, ops, source, idx)
+            let index: u64 = remaining - 1;
+            let scalar_operation: |scalar|::ScalarOperation = operations[index];
+            let rec: |inputs|::RecordResult = |scalar|::get_record_result(@table.record_results, rr_rows, scalar_operation.record_result_slot);
+            match scalar_operation.kind == |scalar|::SCALAR_CALL && scalar_operation.record_result_slot != 0 && rec.place == source {
+                true -> index,
+                false -> find_sum_producer_call(table, rr_rows, operations, source, index)
             }
         }
     };
@@ -1549,7 +1549,7 @@ machine proved_sum_payload_len_place(
                                 }
                             },
                         |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
-                            let p2: u64 = merge_conditional_branch(
+                            let merge_conditional_branch_result: u64 = merge_conditional_branch(
                                 locals,
                                 table,
                                 block_rows,
@@ -1569,7 +1569,7 @@ machine proved_sum_payload_len_place(
                                 proved_place
                             );
                             let hits_header: bool8 = when_true.target == header_id || when_false.target == header_id;
-                            match hits_header && p2 == 0 {
+                            match hits_header && merge_conditional_branch_result == 0 {
                                 true -> 0u64,
                                 false ->
                                     check_incoming_edges(
@@ -1586,7 +1586,7 @@ machine proved_sum_payload_len_place(
                                         param_ordinal,
                                         init_val,
                                         slot + 1,
-                                        p2,
+                                        merge_conditional_branch_result,
                                         saw_edge || hits_header
                                     )
                             }
@@ -1817,8 +1817,8 @@ machine proved_sum_payload_len_place(
             true -> ops.length,
             false -> {
                 let idx: u64 = remaining - 1;
-                let op: |scalar|::ScalarOperation = ops[idx];
-                match |scalar|::case_constructor(op.kind) && op.left == source && op.right == selected_case {
+                let scalar_operation: |scalar|::ScalarOperation = ops[idx];
+                match |scalar|::case_constructor(scalar_operation.kind) && scalar_operation.left == source && scalar_operation.right == selected_case {
                     true -> idx,
                     false -> find_case_ctor(ops, source, selected_case, idx)
                 }
@@ -1872,22 +1872,23 @@ machine proved_sum_payload_len_place(
         val_id: u64,
         strict_only: bool8
     ) -> u64 {
-        let cmp_idx: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
-        let outcome: u64 = match fact.value == 0 || !fact.expected || cmp_idx >= ops.length {
+        let comparison_index: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
+        let outcome: u64 = match fact.value == 0 || !fact.expected || comparison_index >= ops.length {
             true -> 0u64,
             false -> {
-                let cmp: |scalar|::ScalarOperation = ops[cmp_idx];
-                let rel_ok: bool8 = cmp.kind == |scalar|::INTEGER_LESS_THAN || (!strict_only && (cmp.kind == |scalar|::INTEGER_LESS_OR_EQUAL || cmp.kind == |scalar|::INTEGER_EQUAL));
-                match rel_ok && cmp.left == val_id {
+                let scalar_operation_2: |scalar|::ScalarOperation = ops[comparison_index];
+                let rel_ok: bool8 = scalar_operation_2.kind == |scalar|::INTEGER_LESS_THAN || (!strict_only && (scalar_operation_2.kind == |scalar|::INTEGER_LESS_OR_EQUAL
+                    || scalar_operation_2.kind == |scalar|::INTEGER_EQUAL));
+                match rel_ok && scalar_operation_2.left == val_id {
                     false -> 0u64,
                     true -> {
-                        let len_idx: u64 = |crash_guards|::producer(ops, cmp_idx, cmp.right);
-                        let is_len_op: bool8 = len_idx < cmp_idx && len_idx < ops.length && (ops[len_idx].kind == |structural|::OP_BYTE_SEQUENCE_LENGTH
-                            || ops[len_idx].kind == |structural|::OP_ELEMENT_VIEW_LENGTH || (ops[len_idx].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
-                            && ops[len_idx].constant == 1u64));
-                        match is_len_op {
+                        let length_index: u64 = |crash_guards|::producer(ops, comparison_index, scalar_operation_2.right);
+                        let is_length_operation: bool8 = length_index < comparison_index && length_index < ops.length && (ops[length_index].kind == |structural|::OP_BYTE_SEQUENCE_LENGTH
+                            || ops[length_index].kind == |structural|::OP_ELEMENT_VIEW_LENGTH || (ops[length_index].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                            && ops[length_index].constant == 1u64));
+                        match is_length_operation {
                             false -> 0u64,
-                            true -> canonical_byte_view_formal(locals, block_rows, record_rows, block_transfers, body, ops[len_idx].left)
+                            true -> canonical_byte_view_formal(locals, block_rows, record_rows, block_transfers, body, ops[length_index].left)
                         }
                     }
                 }
@@ -2115,26 +2116,26 @@ machine proved_sum_payload_len_place(
 }
 
 machine result_operand(
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     end: u64,
     value: u64
 ) -> |conditions|::Operand {
-    let slot: u64 = |crash_guards|::producer(ops, end, value);
+    let slot: u64 = |crash_guards|::producer(operations, end, value);
     let identity: |conditions|::Operand = |conditions|::Operand::Value { id: value };
     let outcome: |conditions|::Operand = match {
-        slot >= ops.length -> identity,
-        ops[slot].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Operand::Constant { bits: ops[slot].constant },
+        slot >= operations.length -> identity,
+        operations[slot].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Operand::Constant { bits: operations[slot].constant },
         _ -> {
-            let operation: |scalar|::ScalarOperation = ops[slot];
+            let operation: |scalar|::ScalarOperation = operations[slot];
             let cast: bool8 = operation.kind == |scalar|::INTEGER_WIDEN || |leaf_checks|::normal_return_kind(@operation) == |structural|::OP_INTEGER_EXACT_CAST;
             let source: u64 = match cast {
-                true -> |crash_guards|::producer(ops, slot, operation.left),
+                true -> |crash_guards|::producer(operations, slot, operation.left),
                 false -> slot
             };
             match {
-                source >= ops.length || ops[source].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> identity,
+                source >= operations.length || operations[source].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> identity,
                 _ -> {
-                    let field: |scalar|::ScalarOperation = ops[source];
+                    let field: |scalar|::ScalarOperation = operations[source];
                     let input: |scalar|::ScalarType = field.result.scalar_type;
                     let output: |scalar|::ScalarType = operation.result.scalar_type;
                     match |scalar|::fixed_integer(input) && |scalar|::fixed_integer(output) && input.signed == output.signed && input.width <= output.width {
@@ -2158,7 +2159,7 @@ machine returns_affine(
 ) -> bool8
     terminates by slot
 {
-    let ty: |scalar|::ScalarType = |scalar|::unsigned_type(width);
+    let scalar_type_2: |scalar|::ScalarType = |scalar|::unsigned_type(width);
     let outcome: bool8 = match {
         slot >= ops.length -> false,
         _ -> {
@@ -2167,7 +2168,7 @@ machine returns_affine(
             let other: u64 = |crash_guards|::producer(ops, slot, operation.right);
             match {
                 operation.kind == |structural|::OP_INTEGER_EXACT_CAST && source < slot -> returns_affine(ops, source, id, width, scale, offset),
-                !|scalar|::same_type(operation.result.scalar_type, ty) -> false,
+                !|scalar|::same_type(operation.result.scalar_type, scalar_type_2) -> false,
                 operation.kind == |structural|::OP_EXACT_INTEGER_ADD && source < slot && literal(ops, slot, operation.right, offset) ->
                     returns_affine(ops, source, id, width, scale, 0),
                 operation.kind == |structural|::OP_EXACT_INTEGER_ADD && other < slot && literal(ops, slot, operation.left, offset) ->
@@ -2195,19 +2196,19 @@ machine returns_affine(
 // the callee equation with those same caller identities substituted.
 public machine matches_result(
     table: @|scalar|::ScalarBlocks,
-    expr_rows: @[|conditions|::Term],
+    expression_rows: @[|conditions|::Term],
     bound: @|scalar|::ResultBound,
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     value: u64,
     interval: |ranges|::ScalarInterval
 ) -> bool8 {
     let outcome: bool8 = match {
-        !matches_expression(@table.expressions, expr_rows, bound.expression, ops, value) -> false,
+        !matches_expression(@table.expressions, expression_rows, bound.expression, operations, value) -> false,
         bound.choices.count == 0 && !bound.choices.excludes -> true,
         _ -> {
-            let index: u64 = |crash_guards|::producer(ops, ops.length, value);
-            let supplied: |choices|::Span = match index < ops.length && |scalar|::direct_call(ops[index].kind) {
-                true -> ops[index].choices,
+            let index: u64 = |crash_guards|::producer(operations, operations.length, value);
+            let supplied: |choices|::Span = match index < operations.length && |scalar|::direct_call(operations[index].kind) {
+                true -> operations[index].choices,
                 false -> |choices|::Span { .. }
             };
             |choices|::covers(@table.choices, bound.choices, supplied, interval)
@@ -2218,35 +2219,35 @@ public machine matches_result(
 
 machine matches_expression(
     expressions: @|conditions|::ExpressionPool,
-    expr_rows: @[|conditions|::Term],
+    expression_rows: @[|conditions|::Term],
     expected: |conditions|::Term,
-    ops: @[|scalar|::ScalarOperation],
+    operations: @[|scalar|::ScalarOperation],
     value: u64
 ) -> bool8 {
     let outcome: bool8 = match {
         expected in |conditions|::Term::Invalid -> true,
         |conditions|::value_id(expected) == value -> true,
         _ -> {
-            let slot: u64 = |crash_guards|::producer(ops, ops.length, value);
-            let normal: u8 = match slot < ops.length {
-                true -> |leaf_checks|::normal_return_kind(@ops[slot]),
+            let slot: u64 = |crash_guards|::producer(operations, operations.length, value);
+            let normal: u8 = match slot < operations.length {
+                true -> |leaf_checks|::normal_return_kind(@operations[slot]),
                 false -> |checked|::TAG_NONE
             };
             match {
-                slot >= ops.length -> false,
-                |scalar|::direct_call(ops[slot].kind) ->
-                    |conditions|::same(expected, |conditions|::get_expression(expressions, expr_rows, ops[slot].expression_slot)),
+                slot >= operations.length -> false,
+                |scalar|::direct_call(operations[slot].kind) ->
+                    |conditions|::same(expected, |conditions|::get_expression(expressions, expression_rows, operations[slot].expression_slot)),
                 expected in |conditions|::Term::Affine ->
                     match expected {
-                        |conditions|::Term::Affine { id, width, scale, offset } -> returns_affine(ops, slot, id, width, scale, offset),
+                        |conditions|::Term::Affine { id, width, scale, offset } -> returns_affine(operations, slot, id, width, scale, offset),
                         _ -> false
                     },
                 normal == |structural|::OP_EXACT_INTEGER_ADD || normal == |structural|::OP_EXACT_INTEGER_SUBTRACT ->
                     |conditions|::same(
                         expected,
                         |conditions|::Term::Additive {
-                            left: result_operand(ops, slot, ops[slot].left),
-                            right: result_operand(ops, slot, ops[slot].right),
+                            left: result_operand(operations, slot, operations[slot].left),
+                            right: result_operand(operations, slot, operations[slot].right),
                             subtract: normal == |structural|::OP_EXACT_INTEGER_SUBTRACT
                         }
                     ),
@@ -2263,15 +2264,15 @@ public machine proves_normal_bound(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
     block_rows: @[|scalar|::ScalarBlock],
-    block_params: @[|scalar|::ScalarValue],
+    block_parameters: @[|scalar|::ScalarValue],
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
-    params: @[|scalar|::ScalarValue],
-    ops: @[|scalar|::ScalarOperation],
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
-    let no_exprs: [|conditions|::Term; 0] = [];
+    let no_expressions: [|conditions|::Term; 0] = [];
     let none: [|conditions|::Comparison; 0] = [];
     proves_normal_bound_with_facts(
         @none[..],
@@ -2279,13 +2280,13 @@ public machine proves_normal_bound(
         body,
         table,
         block_rows,
-        block_params,
+        block_parameters,
         record_rows,
         rt_rows,
         rr_rows,
-        @no_exprs[..],
-        params,
-        ops,
+        @no_expressions[..],
+        parameters,
+        operations,
         arguments
     )
 }
@@ -2755,12 +2756,12 @@ machine requirements(
     span: |inputs|::RequirementSpan,
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult
 ) -> bool8 {
     let outcome: bool8 = match {
         span.start == 0 -> |row_fields|::count_is(bytes, cursor_position, 0),
-        cursor_position.offset != span.start || !check(params, body.parameter_count, @body.requirements.rows[..], body.requirements.count, 0) -> false,
+        cursor_position.offset != span.start || !check(parameters, body.parameter_count, @body.requirements.rows[..], body.requirements.count, 0) -> false,
         _ -> {
             cursor_position.offset = span.end;
             true
@@ -2770,7 +2771,7 @@ machine requirements(
 }
 
 public machine additional_entries_typed(
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
     retained: @[|conditions|::Comparison]
 ) -> bool8 {
@@ -2781,12 +2782,12 @@ public machine additional_entries_typed(
         count == 0 && suffix == 0 -> true,
         prefix > retained.length || count > retained.length - prefix -> false,
         suffix > retained.length - prefix - count -> false,
-        _ -> check(params, body.parameter_count, retained, prefix +| count +| suffix, prefix)
+        _ -> check(parameters, body.parameter_count, retained, prefix +| count +| suffix, prefix)
     }
 }
 
 machine check(
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     total_count: u64,
     clauses: @[|conditions|::Comparison],
     count: u64,
@@ -2799,9 +2800,9 @@ machine check(
         count == 0 || count > clauses.length -> false,
         _ -> {
             let third: |conditions|::Comparison = clauses[count - 1];
-            match typed(params, total_count, third.left, third.ty) && typed(params, total_count, third.right, third.ty) {
+            match typed(parameters, total_count, third.left, third.ty) && typed(parameters, total_count, third.right, third.ty) {
                 false -> false,
-                true -> check(params, total_count, clauses, count - 1, first)
+                true -> check(parameters, total_count, clauses, count - 1, first)
             }
         }
     };
@@ -2813,7 +2814,7 @@ machine valid_route(
     params: @[|scalar|::ScalarValue],
     test: |crash_routes|::RoutePredicate
 ) -> bool8 {
-    let ty: |scalar|::ScalarType = |crash_routes|::carrier(test);
+    let scalar_type: |scalar|::ScalarType = |crash_routes|::carrier(test);
     let valid: bool8 = match test.subject {
         |conditions|::Term::Indexed { place,.. } -> place != 0 && place <= (body.layout.parameters.span.count as u64),
         |conditions|::Term::Value { .. } -> true,
@@ -2821,7 +2822,7 @@ machine valid_route(
     };
     test.subject in |conditions|::Term::Invalid || (valid && !body.declared_must_crash && !body.has_trapping_integer && |scalar|::same_type(
         |value_checks|::parameter_type(params, body.parameter_count, |conditions|::formal_id(test.subject)),
-        |conditions|::input_type(test.subject, ty)
+        |conditions|::input_type(test.subject, scalar_type)
     ))
 }
 
@@ -2835,7 +2836,7 @@ public machine contract_tail(
     contract: |scalar|::ContractSpans,
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
-    params: @[|scalar|::ScalarValue],
+    parameters: @[|scalar|::ScalarValue],
     locals: @|local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
@@ -2886,11 +2887,11 @@ public machine contract_tail(
                     published_mask != 255u8 && published_mask == declared_mask && |crash_routes|::same(declared.trap, body.routes.trap) && |crash_routes|::same(
                         declared.abort,
                         body.routes.abort
-                    ) && valid_route(body, params, declared.trap) && valid_route(body, params, declared.abort) && |row_fields|::empty_lists(
+                    ) && valid_route(body, parameters, declared.trap) && valid_route(body, parameters, declared.abort) && |row_fields|::empty_lists(
                         bytes,
                         cursor_position,
                         5
-                    ) && requirements(contract.requirements, bytes, cursor_position, params, body) && |row_fields|::count_is(bytes, cursor_position, 0)
+                    ) && requirements(contract.requirements, bytes, cursor_position, parameters, body) && |row_fields|::count_is(bytes, cursor_position, 0)
                 }
             }
         }

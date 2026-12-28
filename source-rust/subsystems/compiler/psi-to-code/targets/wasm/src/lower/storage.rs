@@ -72,24 +72,24 @@ impl FrameAllocator {
     }
 }
 
-pub fn emit_addr_const(value: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub fn emit_addr_const(value: u64, is_memory64: bool, output_instructions: &mut Vec<Instruction>) {
     if is_memory64 {
-        out.push(Instruction::I64Const(value as i64));
+        output_instructions.push(Instruction::I64Const(value as i64));
     } else {
-        out.push(Instruction::I32Const(value as i32));
+        output_instructions.push(Instruction::I32Const(value as i32));
     }
 }
 
-pub fn emit_addr_add(is_memory64: bool, out: &mut Vec<Instruction>) {
-    out.push(if is_memory64 {
+pub fn emit_addr_add(is_memory64: bool, output_instructions: &mut Vec<Instruction>) {
+    output_instructions.push(if is_memory64 {
         Instruction::I64Add
     } else {
         Instruction::I32Add
     });
 }
 
-pub fn emit_addr_sub(is_memory64: bool, out: &mut Vec<Instruction>) {
-    out.push(if is_memory64 {
+pub fn emit_addr_sub(is_memory64: bool, output_instructions: &mut Vec<Instruction>) {
+    output_instructions.push(if is_memory64 {
         Instruction::I64Sub
     } else {
         Instruction::I32Sub
@@ -101,7 +101,7 @@ pub fn emit_shadow_stack_prologue(
     stack_limit: u64,
     is_memory64: bool,
     frame_ptr_local: u32,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     if frame_size == 0 {
         return;
@@ -113,34 +113,38 @@ pub fn emit_shadow_stack_prologue(
         .checked_add(frame_size)
         .filter(|&limit| is_memory64 || u32::try_from(limit).is_ok());
     let Some(min_sp) = min_sp else {
-        out.push(Instruction::Unreachable);
+        output_instructions.push(Instruction::Unreachable);
         return;
     };
-    out.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
-    emit_addr_const(min_sp, is_memory64, out);
-    out.push(if is_memory64 {
+    output_instructions.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
+    emit_addr_const(min_sp, is_memory64, output_instructions);
+    output_instructions.push(if is_memory64 {
         Instruction::I64LtU
     } else {
         Instruction::I32LtU
     });
-    out.push(Instruction::If(BlockType::Empty));
-    out.push(Instruction::Unreachable);
-    out.push(Instruction::End);
-    out.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
-    emit_addr_const(frame_size, is_memory64, out);
-    emit_addr_sub(is_memory64, out);
-    out.push(Instruction::LocalTee(frame_ptr_local));
-    out.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
+    output_instructions.push(Instruction::If(BlockType::Empty));
+    output_instructions.push(Instruction::Unreachable);
+    output_instructions.push(Instruction::End);
+    output_instructions.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
+    emit_addr_const(frame_size, is_memory64, output_instructions);
+    emit_addr_sub(is_memory64, output_instructions);
+    output_instructions.push(Instruction::LocalTee(frame_ptr_local));
+    output_instructions.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
 }
 
-pub fn emit_shadow_stack_epilogue(frame_size: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub fn emit_shadow_stack_epilogue(
+    frame_size: u64,
+    is_memory64: bool,
+    output_instructions: &mut Vec<Instruction>,
+) {
     if frame_size == 0 {
         return;
     }
-    out.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
-    emit_addr_const(frame_size, is_memory64, out);
-    emit_addr_add(is_memory64, out);
-    out.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
+    output_instructions.push(Instruction::GlobalGet(GLOBAL_STACK_POINTER));
+    emit_addr_const(frame_size, is_memory64, output_instructions);
+    emit_addr_add(is_memory64, output_instructions);
+    output_instructions.push(Instruction::GlobalSet(GLOBAL_STACK_POINTER));
 }
 
 /// Loads a scalar value of type `scalar` from `(addr_on_stack + byte_offset)`.
@@ -148,7 +152,7 @@ pub fn emit_scalar_load(
     scalar: ScalarType,
     offset: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     // :MemArgAlignZero: We use alignment hint 0 (1-byte) because structural
     // fields and arbitrary byte offsets are not guaranteed to satisfy natural
@@ -157,64 +161,64 @@ pub fn emit_scalar_load(
     match scalar {
         ScalarType::BooleanBits(width) => {
             match width.bytes().next_power_of_two() {
-                1 => out.push(Instruction::I32Load8U(mem0)),
-                2 => out.push(Instruction::I32Load16U(mem0)),
-                4 => out.push(Instruction::I32Load(mem0)),
+                1 => output_instructions.push(Instruction::I32Load8U(mem0)),
+                2 => output_instructions.push(Instruction::I32Load16U(mem0)),
+                4 => output_instructions.push(Instruction::I32Load(mem0)),
                 8 => {
-                    out.push(Instruction::I64Load(mem0));
+                    output_instructions.push(Instruction::I64Load(mem0));
                     if width.bits() < 64 {
-                        out.push(Instruction::I64Const(
+                        output_instructions.push(Instruction::I64Const(
                             (u64::MAX >> (64 - width.bits())) as i64,
                         ));
-                        out.push(Instruction::I64And);
+                        output_instructions.push(Instruction::I64And);
                     }
-                    out.push(Instruction::I64Eqz);
-                    out.push(Instruction::I32Eqz);
+                    output_instructions.push(Instruction::I64Eqz);
+                    output_instructions.push(Instruction::I32Eqz);
                     return;
                 }
                 _ => {
-                    out.push(Instruction::Unreachable);
+                    output_instructions.push(Instruction::Unreachable);
                     return;
                 }
             }
             if width.bits() < 32 {
-                out.push(Instruction::I32Const(
+                output_instructions.push(Instruction::I32Const(
                     (u32::MAX >> (32 - width.bits())) as i32,
                 ));
-                out.push(Instruction::I32And);
+                output_instructions.push(Instruction::I32And);
             }
-            out.push(Instruction::I32Eqz);
-            out.push(Instruction::I32Eqz);
+            output_instructions.push(Instruction::I32Eqz);
+            output_instructions.push(Instruction::I32Eqz);
         }
         ScalarType::Integer(int) => {
             if int.is_address() {
-                out.push(if is_memory64 {
+                output_instructions.push(if is_memory64 {
                     Instruction::I64Load(mem0)
                 } else {
                     Instruction::I32Load(mem0)
                 });
             } else {
                 match int.bits().unwrap_or(64) {
-                    8 => out.push(if int.sign() == IntegerSign::Signed {
+                    8 => output_instructions.push(if int.sign() == IntegerSign::Signed {
                         Instruction::I32Load8S(mem0)
                     } else {
                         Instruction::I32Load8U(mem0)
                     }),
-                    16 => out.push(if int.sign() == IntegerSign::Signed {
+                    16 => output_instructions.push(if int.sign() == IntegerSign::Signed {
                         Instruction::I32Load16S(mem0)
                     } else {
                         Instruction::I32Load16U(mem0)
                     }),
-                    bits if bits <= 32 => out.push(Instruction::I32Load(mem0)),
-                    _ => out.push(Instruction::I64Load(mem0)),
+                    bits if bits <= 32 => output_instructions.push(Instruction::I32Load(mem0)),
+                    _ => output_instructions.push(Instruction::I64Load(mem0)),
                 }
             }
         }
         ScalarType::IeeeFloat(fmt) => match fmt {
-            IeeeFloatFormat::Binary32 => out.push(Instruction::F32Load(mem0)),
-            IeeeFloatFormat::Binary64 => out.push(Instruction::F64Load(mem0)),
+            IeeeFloatFormat::Binary32 => output_instructions.push(Instruction::F32Load(mem0)),
+            IeeeFloatFormat::Binary64 => output_instructions.push(Instruction::F64Load(mem0)),
         },
-        ScalarType::Callable(_) => out.push(Instruction::I32Load(mem0)),
+        ScalarType::Callable(_) => output_instructions.push(Instruction::I32Load(mem0)),
     }
 }
 
@@ -223,83 +227,91 @@ pub fn emit_scalar_store(
     scalar: ScalarType,
     offset: u64,
     is_memory64: bool,
-    out: &mut Vec<Instruction>,
+    output_instructions: &mut Vec<Instruction>,
 ) {
     // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
     match scalar {
         ScalarType::BooleanBits(width) => match width.bytes().next_power_of_two() {
-            1 => out.push(Instruction::I32Store8(mem0)),
-            2 => out.push(Instruction::I32Store16(mem0)),
-            4 => out.push(Instruction::I32Store(mem0)),
+            1 => output_instructions.push(Instruction::I32Store8(mem0)),
+            2 => output_instructions.push(Instruction::I32Store16(mem0)),
+            4 => output_instructions.push(Instruction::I32Store(mem0)),
             8 => {
-                out.push(Instruction::I64ExtendI32U);
-                out.push(Instruction::I64Store(mem0));
+                output_instructions.push(Instruction::I64ExtendI32U);
+                output_instructions.push(Instruction::I64Store(mem0));
             }
-            _ => out.push(Instruction::Unreachable),
+            _ => output_instructions.push(Instruction::Unreachable),
         },
         ScalarType::Integer(int) => {
             if int.is_address() {
-                out.push(if is_memory64 {
+                output_instructions.push(if is_memory64 {
                     Instruction::I64Store(mem0)
                 } else {
                     Instruction::I32Store(mem0)
                 });
             } else {
                 match int.bits().unwrap_or(64) {
-                    8 => out.push(Instruction::I32Store8(mem0)),
-                    16 => out.push(Instruction::I32Store16(mem0)),
-                    bits if bits <= 32 => out.push(Instruction::I32Store(mem0)),
-                    _ => out.push(Instruction::I64Store(mem0)),
+                    8 => output_instructions.push(Instruction::I32Store8(mem0)),
+                    16 => output_instructions.push(Instruction::I32Store16(mem0)),
+                    bits if bits <= 32 => output_instructions.push(Instruction::I32Store(mem0)),
+                    _ => output_instructions.push(Instruction::I64Store(mem0)),
                 }
             }
         }
         ScalarType::IeeeFloat(fmt) => match fmt {
-            IeeeFloatFormat::Binary32 => out.push(Instruction::F32Store(mem0)),
-            IeeeFloatFormat::Binary64 => out.push(Instruction::F64Store(mem0)),
+            IeeeFloatFormat::Binary32 => output_instructions.push(Instruction::F32Store(mem0)),
+            IeeeFloatFormat::Binary64 => output_instructions.push(Instruction::F64Store(mem0)),
         },
-        ScalarType::Callable(_) => out.push(Instruction::I32Store(mem0)),
+        ScalarType::Callable(_) => output_instructions.push(Instruction::I32Store(mem0)),
     }
 }
 
-pub fn emit_memory_copy_const_len(byte_len: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub fn emit_memory_copy_const_len(
+    byte_len: u64,
+    is_memory64: bool,
+    output_instructions: &mut Vec<Instruction>,
+) {
     if byte_len == 0 {
         // Drop src, dst
-        out.push(Instruction::Drop);
-        out.push(Instruction::Drop);
+        output_instructions.push(Instruction::Drop);
+        output_instructions.push(Instruction::Drop);
         return;
     }
-    emit_addr_const(byte_len, is_memory64, out);
-    out.push(Instruction::MemoryCopy {
+    emit_addr_const(byte_len, is_memory64, output_instructions);
+    output_instructions.push(Instruction::MemoryCopy {
         dst_mem: 0,
         src_mem: 0,
     });
 }
 
-pub fn emit_memory_zero_const_len(byte_len: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub fn emit_memory_zero_const_len(
+    byte_len: u64,
+    is_memory64: bool,
+    output_instructions: &mut Vec<Instruction>,
+) {
     if byte_len == 0 {
-        out.push(Instruction::Drop);
+        output_instructions.push(Instruction::Drop);
         return;
     }
-    out.push(Instruction::I32Const(0));
-    emit_addr_const(byte_len, is_memory64, out);
-    out.push(Instruction::MemoryFill(0));
+    output_instructions.push(Instruction::I32Const(0));
+    emit_addr_const(byte_len, is_memory64, output_instructions);
+    output_instructions.push(Instruction::MemoryFill(0));
 }
 
-pub fn emit_addr_load(offset: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub fn emit_addr_load(offset: u64, is_memory64: bool, output_instructions: &mut Vec<Instruction>) {
     // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
-    out.push(if is_memory64 {
+    output_instructions.push(if is_memory64 {
         Instruction::I64Load(mem0)
     } else {
         Instruction::I32Load(mem0)
     });
 }
 
-pub fn emit_addr_store(offset: u64, is_memory64: bool, out: &mut Vec<Instruction>) {
+pub fn emit_addr_store(offset: u64, is_memory64: bool, output_instructions: &mut Vec<Instruction>) {
     // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
-    out.push(if is_memory64 {
+    output_instructions.push(if is_memory64 {
         Instruction::I64Store(mem0)
     } else {
         Instruction::I32Store(mem0)
@@ -354,8 +366,8 @@ pub fn resolve_field_in_layout(
 pub fn emit_read_sum_tag_i32<'a>(
     layouts: &'a WasmLayouts,
     struct_id: StructuralTypeId,
-    addr_local: u32,
-    out: &mut Vec<Instruction>,
+    address_local: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) -> Option<&'a [WasmSumCaseLayout]> {
     let layout = layouts.get(struct_id)?;
     let WasmTypeLayoutKind::Sum {
@@ -368,21 +380,21 @@ pub fn emit_read_sum_tag_i32<'a>(
     else {
         return None;
     };
-    out.push(Instruction::LocalGet(addr_local));
+    output_instructions.push(Instruction::LocalGet(address_local));
     let mem0 = MemArg {
         align: 0,
         offset: *tag_offset,
     };
     match (*tag_size, *tag_signed) {
-        (1, true) => out.push(Instruction::I32Load8S(mem0)),
-        (1, false) => out.push(Instruction::I32Load8U(mem0)),
-        (2, true) => out.push(Instruction::I32Load16S(mem0)),
-        (2, false) => out.push(Instruction::I32Load16U(mem0)),
+        (1, true) => output_instructions.push(Instruction::I32Load8S(mem0)),
+        (1, false) => output_instructions.push(Instruction::I32Load8U(mem0)),
+        (2, true) => output_instructions.push(Instruction::I32Load16S(mem0)),
+        (2, false) => output_instructions.push(Instruction::I32Load16U(mem0)),
         (8, _) => {
-            out.push(Instruction::I64Load(mem0));
-            out.push(Instruction::I32WrapI64);
+            output_instructions.push(Instruction::I64Load(mem0));
+            output_instructions.push(Instruction::I32WrapI64);
         }
-        _ => out.push(Instruction::I32Load(mem0)),
+        _ => output_instructions.push(Instruction::I32Load(mem0)),
     }
     Some(cases.as_slice())
 }
@@ -391,8 +403,8 @@ pub fn emit_write_sum_tag(
     layouts: &WasmLayouts,
     struct_id: StructuralTypeId,
     case_id: StructuralCaseId,
-    addr_local: u32,
-    out: &mut Vec<Instruction>,
+    address_local: u32,
+    output_instructions: &mut Vec<Instruction>,
 ) -> bool {
     let Some(layout) = layouts.get(struct_id) else {
         return false;
@@ -413,27 +425,27 @@ pub fn emit_write_sum_tag(
     else {
         return false;
     };
-    out.push(Instruction::LocalGet(addr_local));
+    output_instructions.push(Instruction::LocalGet(address_local));
     let mem0 = MemArg {
         align: 0,
         offset: *tag_offset,
     };
     match *tag_size {
         1 => {
-            out.push(Instruction::I32Const(tag_val as i32));
-            out.push(Instruction::I32Store8(mem0));
+            output_instructions.push(Instruction::I32Const(tag_val as i32));
+            output_instructions.push(Instruction::I32Store8(mem0));
         }
         2 => {
-            out.push(Instruction::I32Const(tag_val as i32));
-            out.push(Instruction::I32Store16(mem0));
+            output_instructions.push(Instruction::I32Const(tag_val as i32));
+            output_instructions.push(Instruction::I32Store16(mem0));
         }
         8 => {
-            out.push(Instruction::I64Const(tag_val));
-            out.push(Instruction::I64Store(mem0));
+            output_instructions.push(Instruction::I64Const(tag_val));
+            output_instructions.push(Instruction::I64Store(mem0));
         }
         _ => {
-            out.push(Instruction::I32Const(tag_val as i32));
-            out.push(Instruction::I32Store(mem0));
+            output_instructions.push(Instruction::I32Const(tag_val as i32));
+            output_instructions.push(Instruction::I32Store(mem0));
         }
     }
     true
@@ -448,16 +460,16 @@ mod tests {
         let mut frame = FrameAllocator::default();
         assert_eq!(frame.total_frame_size(), 0);
 
-        let p1 = PlaceId::new(1).unwrap();
-        let p2 = PlaceId::new(2).unwrap();
+        let place_1 = PlaceId::new(1).unwrap();
+        let place_2 = PlaceId::new(2).unwrap();
 
-        let s1 = frame.alloc_place(p1, 1, 1, None, Some(ScalarType::Boolean));
+        let s1 = frame.alloc_place(place_1, 1, 1, None, Some(ScalarType::Boolean));
         assert_eq!((s1.offset, s1.size, s1.align), (0, 1, 1));
         // Duplicate allocation returns the existing slot without advancing cursor.
-        let s1_again = frame.alloc_place(p1, 8, 8, None, None);
+        let s1_again = frame.alloc_place(place_1, 8, 8, None, None);
         assert_eq!(s1_again, s1);
 
-        let s2 = frame.alloc_place(p2, 8, 8, None, None);
+        let s2 = frame.alloc_place(place_2, 8, 8, None, None);
         assert_eq!((s2.offset, s2.size, s2.align), (8, 8, 8));
         assert_eq!(frame.total_frame_size(), 16);
 

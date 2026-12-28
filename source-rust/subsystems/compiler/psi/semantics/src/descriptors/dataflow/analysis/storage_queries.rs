@@ -195,12 +195,12 @@ impl<'a> DescriptorAnalysis<'a> {
             .map(|origin| {
                 let (source, path) = match origin {
                     Origin::Storage(location) if &location != slot => {
-                        let ty = *machine.place_types.get(&location.root)?;
+                        let value_type = *machine.place_types.get(&location.root)?;
                         (
                             location.root,
                             self.dataflow
                                 .type_index
-                                .descriptor_path(ty, &location.path)?,
+                                .descriptor_path(value_type, &location.path)?,
                         )
                     }
                     Origin::Backing(DescriptorCallOrigin::Argument { source, projection }) => {

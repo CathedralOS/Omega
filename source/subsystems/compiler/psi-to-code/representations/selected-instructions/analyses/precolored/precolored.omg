@@ -7,16 +7,16 @@
 // - `fixed_precolored_split_requirements.omg`: split-requirement lookup and slice queries.
 // - `precolored_test.omg`: Psi + native verification suite.
 
-use fixed_precolored_intervals.omg as fpi;
+use fixed_precolored_intervals.omg;
 use fixed_precolored_segment_homes.omg as fpsh;
 use fixed_precolored_split_requirements.omg as fpsr;
 
 public machine precolored_resolve_point(
-    count: |fpi|::FixedConstraintRow,
-    frags: @[|fpi|::LiveFragmentRow],
+    count: |fixed_precolored_intervals|::FixedConstraintRow,
+    frags: @[|fixed_precolored_intervals|::LiveFragmentRow],
     frag_len: u64
-) -> |fpi|::ResolvedPoint {
-    |fpi|::resolve_point(count, frags, frag_len)
+) -> |fixed_precolored_intervals|::ResolvedPoint {
+    |fixed_precolored_intervals|::resolve_point(count, frags, frag_len)
 }
 
 public machine precolored_segment_placement_lowest_view(

@@ -334,12 +334,12 @@ machine scalar_leaf_in_scope(
     entry_reads: @[u64],
     node: PropNode
 ) -> bool8 {
-    let v0_ok: bool8 = value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val0);
-    let v1_ok: bool8 = match v0_ok {
+    let v0_valid: bool8 = value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val0);
+    let v1_valid: bool8 = match v0_valid {
         false -> false,
         true -> value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val1)
     };
-    let outcome: bool8 = match v1_ok {
+    let outcome: bool8 = match v1_valid {
         false -> false,
         true ->
             match node.has_place {
@@ -638,11 +638,11 @@ machine dedup_u64_sorted(
         false -> write_at,
         true -> {
             let value: u64 = array[read_at];
-            let dup: bool8 = match write_at > 0u64 {
+            let duplicate: bool8 = match write_at > 0u64 {
                 true -> array[write_at - 1u64] == value,
                 false -> false
             };
-            match dup {
+            match duplicate {
                 true -> dedup_u64_sorted(array, read_at + 1u64, write_at, count),
                 false -> {
                     array[write_at] = value;

@@ -182,8 +182,8 @@ public machine verify_exact_git_revision_slice(
     requested_rev: @[u8],
     selected_commit: @[u8]
 ) -> u64 {
-    let req_alg: u64 = classify_oid_slice(requested_rev);
-    let outcome: u64 = match (req_alg == ALG_INVALID) {
+    let request_alg: u64 = classify_oid_slice(requested_rev);
+    let outcome: u64 = match (request_alg == ALG_INVALID) {
         // Non-OID refs (branches, tags) are not exact OID requests.
         true -> AUTH_OK,
         false -> {
@@ -223,9 +223,9 @@ machine find_newline_slice_loop(
 
 machine has_tree_prefix_slice(
     payload: @[u8],
-    line_len: u64
+    line_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match (line_len >= 5u64 && line_len <= payload.length) {
+    let outcome: bool8 = match (line_length >= 5u64 && line_length <= payload.length) {
         true -> {
             payload[0u64] == 116u8 // 't'
                 && payload[1u64] == 114u8 // 'r'
@@ -324,8 +324,8 @@ public machine validate_commit_payload_header_slice(
                         tree_oid_len: 0u64
                     },
                 false -> {
-                    let first_line_len: u64 = find_newline_slice_loop(payload, 0u64);
-                    match (first_line_len >= 5u64 && has_tree_prefix_slice(payload, first_line_len)) {
+                    let first_line_length: u64 = find_newline_slice_loop(payload, 0u64);
+                    match (first_line_length >= 5u64 && has_tree_prefix_slice(payload, first_line_length)) {
                         false -> CommitHeaderResult {
                                 err: COMMIT_ERR_MISSING_TREE_PREFIX,
                                 algorithm: alg,
@@ -334,8 +334,8 @@ public machine validate_commit_payload_header_slice(
                             },
                         true -> {
                             let oid_start: u64 = 5u64;
-                            let oid_len: u64 = first_line_len - 5u64;
-                            let tree_slice: @[u8] = @payload[oid_start..first_line_len];
+                            let oid_length: u64 = first_line_length - 5u64;
+                            let tree_slice: @[u8] = @payload[oid_start..first_line_length];
                             let tree_alg: u64 = classify_oid_slice(tree_slice);
                             match (tree_alg == ALG_INVALID) {
                                 true -> CommitHeaderResult {
@@ -360,7 +360,7 @@ public machine validate_commit_payload_header_slice(
                                                         err: AUTH_OK,
                                                         algorithm: alg,
                                                         tree_oid_start: oid_start,
-                                                        tree_oid_len: oid_len
+                                                        tree_oid_len: oid_length
                                                     },
                                                 false ->
                                                     CommitHeaderResult {
@@ -410,14 +410,14 @@ machine digest_byte_len(
 // Returns 0 on empty/oversized entry names or unknown hash algorithms.
 public machine git_tree_entry_wire_bytes(
     kind: TreeEntryKind,
-    raw_name_len: u64,
+    raw_name_length: u64,
     algorithm: u64
 ) -> u64 {
-    let mode_len: u64 = git_tree_mode_length(kind);
-    let digest_len: u64 = digest_byte_len(algorithm);
-    let outcome: u64 = match (raw_name_len > 0u64 && raw_name_len <= 1048576u64 && mode_len <= 16u64 && digest_len > 0u64 && digest_len <= 64u64) {
+    let mode_length: u64 = git_tree_mode_length(kind);
+    let digest_length: u64 = digest_byte_len(algorithm);
+    let outcome: u64 = match (raw_name_length > 0u64 && raw_name_length <= 1048576u64 && mode_length <= 16u64 && digest_length > 0u64 && digest_length <= 64u64) {
         true -> {
-            mode_len + 1u64 + raw_name_len + 1u64 + digest_len
+            mode_length + 1u64 + raw_name_length + 1u64 + digest_length
         },
         false -> 0u64
     };
@@ -486,9 +486,9 @@ machine shift_right_slice_loop(
 {
     match (current > position) {
         true -> {
-            let prev: u64 = current - 1u64;
-            slots[current] = slots[prev];
-            shift_right_slice_loop(slots, position, prev)
+            let previous_index: u64 = current - 1u64;
+            slots[current] = slots[previous_index];
+            shift_right_slice_loop(slots, position, previous_index)
         },
         false -> {}
     };
@@ -546,8 +546,8 @@ machine slice_can_fast_append(
             match (byte_length == 0u64) {
                 true -> true,
                 false -> {
-                    let last_idx: u64 = byte_length - 1u64;
-                    slots[last_idx].key < key
+                    let last_index: u64 = byte_length - 1u64;
+                    slots[last_index].key < key
                 }
             }
         }
@@ -574,8 +574,8 @@ machine slice_last_matches(
 ) -> bool8 {
     let outcome: bool8 = match (byte_length > 0u64 && byte_length <= slots.length) {
         true -> {
-            let last_idx: u64 = byte_length - 1u64;
-            slots[last_idx].key == key
+            let last_index: u64 = byte_length - 1u64;
+            slots[last_index].key == key
         },
         false -> false
     };
@@ -698,11 +698,11 @@ public machine build_directory_entries_sorted_in_slice(
 ) -> SliceInsertOutcome
     requires count <= slots.length
 {
-    let empty_hdr: DirectoryTableHeader = empty_directory_header();
+    let empty_header: DirectoryTableHeader = empty_directory_header();
     let outcome: SliceInsertOutcome = match has_empty_key(@slots[..], count, 0u64) {
         true -> SliceInsertOutcome {
                 err: INSERT_ERR_EMPTY_ENTRY,
-                header: empty_hdr,
+                header: empty_header,
                 found_index: 0u64
             },
         false ->
@@ -721,12 +721,12 @@ public machine build_directory_entries_sorted_in_slice(
                 false -> {
                     heapify_slots(slots, count / 2u64, count);
                     drain_slots(slots, count);
-                    let dup_idx: u64 = find_first_duplicate_slot(@slots[..], count, 1u64);
-                    match dup_idx < count {
+                    let duplicate_index: u64 = find_first_duplicate_slot(@slots[..], count, 1u64);
+                    match duplicate_index < count {
                         true -> SliceInsertOutcome {
                                 err: INSERT_ERR_DUPLICATE_ENTRY,
-                                header: empty_hdr,
-                                found_index: dup_idx
+                                header: empty_header,
+                                found_index: duplicate_index
                             },
                         false ->
                             SliceInsertOutcome {
@@ -905,19 +905,19 @@ public machine resolve_parent_directory_in_slice_trusted(
                     let hit_last: bool8 = slice_last_matches(slots, header.len, parent_key);
                     match hit_last && header.len > 0u64 {
                         true -> {
-                            let last_idx: u64 = header.len - 1u64;
+                            let last_index: u64 = header.len - 1u64;
                             let updated: DirectoryTableHeader = DirectoryTableHeader {
                                 len: header.len,
                                 fast_append_hits: header.fast_append_hits,
                                 fast_parent_hits: inc_counter(header.fast_parent_hits),
                                 binary_search_hits: header.binary_search_hits
                             };
-                            match slots[last_idx].is_tree {
-                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_idx },
+                            match slots[last_index].is_tree {
+                                true -> SliceInsertOutcome { err: AUTH_OK, header: updated, found_index: last_index },
                                 false -> SliceInsertOutcome {
                                         err: INSERT_ERR_TRAVERSES_BLOB,
                                         header: updated,
-                                        found_index: last_idx
+                                        found_index: last_index
                                     }
                             }
                         },

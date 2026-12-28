@@ -1,6 +1,6 @@
 use {psi_interfaces_provider_contracts}/providers.omg as contracts;
 use {psi_semantics_logical_providers}/conservation.omg as cons;
-use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as fw;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg;
 
 // A component binds one receiving boundary to one admitted installation.
 // Membership maps and region arguments live in caller-owned storage.
@@ -109,7 +109,7 @@ public machine admit_component_provider(
     provider_id: |prov|::TerminalExecutionIdentity,
     tokens: @[|token|::LiveToken],
     sites: @[|linear|::TokenSiteMeta],
-    out: @mutable AdmittedComponentProvider,
+    output: @mutable AdmittedComponentProvider,
     receiver_ident_bytes: @[u8],
     receiver_ident_spans: @[|prov|::TextSpan],
     receiver_ident_count: u64,
@@ -125,22 +125,22 @@ public machine admit_component_provider(
     provider_machine_count: u64,
     provider_candidates: @[|contracts|::ProviderCandidateConformance],
     provider_candidate_count: u64,
-    provider_region_args: @[u32],
-    provider_region_arg_count: u64,
+    provider_region_arguments: @[u32],
+    provider_region_argument_count: u64,
     parameters: @[|cons|::ParamSlot],
     positions: @[|contracts|::ProviderParameterRefinement],
-    laws: @[|fw|::ContentLaw],
-    claims: @[|fw|::EntryClaimRow],
-    operations: @[|fw|::ForwardingOp],
-    returns: @[|fw|::ForwardingBlockTerm],
+    laws: @[|content_forwarding|::ContentLaw],
+    claims: @[|content_forwarding|::EntryClaimRow],
+    operations: @[|content_forwarding|::ForwardingOp],
+    returns: @[|content_forwarding|::ForwardingBlockTerm],
     mappings: @mutable [|cons|::FormalMapping],
     selected: |prov|::ProviderInstallationSelection,
     out_providers: @mutable [|prov|::AdmittedProviderSelection],
-    out_region_args: @mutable [u32]
+    output_region_arguments: @mutable [u32]
 ) -> u8 {
-    $out = zero_value::<AdmittedComponentProvider>();
+    $output = zero_value::<AdmittedComponentProvider>();
     let outcome: u8 = match {
-        receiver_ident_count > receiver_ident_spans.length || receiver_boundary_count > receiver_boundaries.length || provider_ident_count > provider_ident_spans.length || provider_boundary_count > provider_boundaries.length || provider_machine_count > provider_machines.length || provider_candidate_count > provider_candidates.length || provider_region_arg_count > provider_region_args.length || tokens.length != sites.length ->
+        receiver_ident_count > receiver_ident_spans.length || receiver_boundary_count > receiver_boundaries.length || provider_ident_count > provider_ident_spans.length || provider_boundary_count > provider_boundaries.length || provider_machine_count > provider_machines.length || provider_candidate_count > provider_candidates.length || provider_region_argument_count > provider_region_arguments.length || tokens.length != sites.length ->
             COMP_ERR_PROVIDER_ADMISSION,
         _ -> {
             let r_idx: u64 = |prov|::find_boundary_in_slice(receiver_boundaries, receiver_boundary_count, receiving_boundary);
@@ -151,7 +151,7 @@ public machine admit_component_provider(
                 _ -> {
                     let receiving: |prov|::BoundaryMachineDecl = receiver_boundaries[r_idx];
                     let supplying: |prov|::BoundaryMachineDecl = provider_boundaries[s_idx];
-                    let same_req: bool8 = |prov|::identity_tables_same_nonempty_slice(
+                    let same_boundary_identity: bool8 = |prov|::identity_tables_same_nonempty_slice(
                         receiver_ident_bytes,
                         receiver_ident_spans,
                         receiver_ident_count,
@@ -172,7 +172,7 @@ public machine admit_component_provider(
                         supplying.owner
                     );
                     match {
-                        !same_req || !same_owner -> COMP_ERR_IDENTITY_MISMATCH,
+                        !same_boundary_identity || !same_owner -> COMP_ERR_IDENTITY_MISMATCH,
                         !receiving.has_declaration || !supplying.has_declaration -> COMP_ERR_MISSING_CONTRACT,
                         receiving.completion != supplying.completion || receiving.unconditional_termination != supplying.unconditional_termination || receiving.contract_hash != supplying.contract_hash ->
                             COMP_ERR_CONTRACT_MISMATCH,
@@ -192,8 +192,8 @@ public machine admit_component_provider(
                                 provider_machine_count,
                                 provider_candidates,
                                 provider_candidate_count,
-                                provider_region_args,
-                                provider_region_arg_count,
+                                provider_region_arguments,
+                                provider_region_argument_count,
                                 parameters,
                                 positions,
                                 laws,
@@ -203,13 +203,13 @@ public machine admit_component_provider(
                                 mappings,
                                 @one[..],
                                 out_providers,
-                                out_region_args,
+                                output_region_arguments,
                                 @mutable installation
                             );
                             match admitted.error == |prov|::PROV_OK {
                                 false -> COMP_ERR_PROVIDER_ADMISSION,
                                 true -> {
-                                    $out = AdmittedComponentProvider {
+                                    $output = AdmittedComponentProvider {
                                         receiver: receiver_id,
                                         receiving_boundary: receiving_boundary,
                                         installation: installation,

@@ -154,13 +154,13 @@ machine find_block_by_id_linear(
 machine find_block_by_id_binary(
     blocks: @[BlockTrampolineRow],
     target_id: u32,
-    lo: u64,
+    lower_bound: u64,
     byte_length: u64
 ) -> FindBlockResult
-    requires lo <=
+    requires lower_bound <=
     blocks.length
     requires byte_length <=
-    blocks.length - lo
+    blocks.length - lower_bound
     ensures !result.found || result.idx <
     blocks.length
     terminates by byte_length
@@ -169,17 +169,17 @@ machine find_block_by_id_binary(
         true -> FindBlockResult { found: false, idx: 0u64 },
         false -> {
             let half: u64 = byte_length / 2u64;
-            match half < byte_length && half < blocks.length - lo {
+            match half < byte_length && half < blocks.length - lower_bound {
                 false -> FindBlockResult { found: false, idx: 0u64 },
                 true -> {
-                    let mid: u64 = lo + half;
-                    let cur_id: u32 = blocks[mid].block_id;
-                    match cur_id == target_id {
-                        true -> FindBlockResult { found: true, idx: mid },
+                    let midpoint: u64 = lower_bound + half;
+                    let current_id: u32 = blocks[midpoint].block_id;
+                    match current_id == target_id {
+                        true -> FindBlockResult { found: true, idx: midpoint },
                         false ->
-                            match cur_id < target_id {
-                                true -> find_block_by_id_binary(blocks, target_id, mid + 1u64, byte_length - half - 1u64),
-                                false -> find_block_by_id_binary(blocks, target_id, lo, half)
+                            match current_id < target_id {
+                                true -> find_block_by_id_binary(blocks, target_id, midpoint + 1u64, byte_length - half - 1u64),
+                                false -> find_block_by_id_binary(blocks, target_id, lower_bound, half)
                             }
                     }
                 }
@@ -281,10 +281,10 @@ machine walk_chain(
     exit_block: @[u32],
     exit_offset: @[u64],
     trail: @mutable [u64],
-    trail_len: u64,
+    trail_length: u64,
     budget: u64
 ) -> WalkOutcome
-    requires trail_len <= trail.length
+    requires trail_length <= trail.length
     terminates by budget
 {
     let outcome: WalkOutcome = match budget == 0u64 {
@@ -292,7 +292,7 @@ machine walk_chain(
                 kind: STATE_CYCLE,
                 block_id: 0u32,
                 offset: 0u64,
-                trail_len: trail_len
+                trail_len: trail_length
             },
         false ->
             match current < state_kind.length {
@@ -300,18 +300,18 @@ machine walk_chain(
                         kind: STATE_CYCLE,
                         block_id: 0u32,
                         offset: 0u64,
-                        trail_len: trail_len
+                        trail_len: trail_length
                     },
                 true -> {
                     let st: u8 = state_kind[current];
                     match st == STATE_FORWARD {
                         true ->
-                            match trail_len < trail.length {
+                            match trail_length < trail.length {
                                 false -> WalkOutcome {
                                         kind: STATE_CYCLE,
                                         block_id: 0u32,
                                         offset: 0u64,
-                                        trail_len: trail_len
+                                        trail_len: trail_length
                                     },
                                 true ->
                                     match current < state_next.length {
@@ -319,10 +319,10 @@ machine walk_chain(
                                                 kind: STATE_CYCLE,
                                                 block_id: 0u32,
                                                 offset: 0u64,
-                                                trail_len: trail_len
+                                                trail_len: trail_length
                                             },
                                         true -> {
-                                            trail[trail_len] = current;
+                                            trail[trail_length] = current;
                                             state_kind[current] = STATE_VISITING;
                                             walk_chain(
                                                 state_next[current],
@@ -331,7 +331,7 @@ machine walk_chain(
                                                 exit_block,
                                                 exit_offset,
                                                 trail,
-                                                trail_len + 1u64,
+                                                trail_length + 1u64,
                                                 budget - 1u64
                                             )
                                         }
@@ -343,7 +343,7 @@ machine walk_chain(
                                         kind: STATE_CYCLE,
                                         block_id: 0u32,
                                         offset: 0u64,
-                                        trail_len: trail_len
+                                        trail_len: trail_length
                                     },
                                 false ->
                                     match current < exit_block.length {
@@ -351,7 +351,7 @@ machine walk_chain(
                                                 kind: STATE_CYCLE,
                                                 block_id: 0u32,
                                                 offset: 0u64,
-                                                trail_len: trail_len
+                                                trail_len: trail_length
                                             },
                                         true ->
                                             match current < exit_offset.length {
@@ -359,14 +359,14 @@ machine walk_chain(
                                                         kind: STATE_CYCLE,
                                                         block_id: 0u32,
                                                         offset: 0u64,
-                                                        trail_len: trail_len
+                                                        trail_len: trail_length
                                                     },
                                                 true ->
                                                     WalkOutcome {
                                                         kind: STATE_END,
                                                         block_id: exit_block[current],
                                                         offset: exit_offset[current],
-                                                        trail_len: trail_len
+                                                        trail_len: trail_length
                                                     }
                                             }
                                     }
@@ -440,12 +440,12 @@ machine compress_all(
             match state_kind[index] == STATE_FORWARD {
                 false -> {},
                 true -> {
-                    let out: WalkOutcome = walk_chain(index, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count + 1u64);
-                    let tlen: u64 = out.trail_len;
+                    let output: WalkOutcome = walk_chain(index, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count + 1u64);
+                    let tlen: u64 = output.trail_len;
                     match tlen <= trail.length {
                         false -> {},
                         true -> {
-                            write_back_trail(@trail[..], tlen, 0u64, out.kind, out.block_id, out.offset, state_kind, exit_block, exit_offset);
+                            write_back_trail(@trail[..], tlen, 0u64, output.kind, output.block_id, output.offset, state_kind, exit_block, exit_offset);
                         }
                     };
                 }
@@ -461,19 +461,19 @@ machine finalize_exits(
     state_kind: @[u8],
     exit_block: @[u32],
     exit_offset: @[u64],
-    out_exits: @mutable [TrampolineExit]
+    output_exits: @mutable [TrampolineExit]
 )
     requires index <= count
     requires count <= state_kind.length
     requires count <= exit_block.length
     requires count <= exit_offset.length
-    requires count <= out_exits.length
+    requires count <= output_exits.length
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            out_exits[index] = match state_kind[index] == STATE_END {
+            output_exits[index] = match state_kind[index] == STATE_END {
                 true -> TrampolineExit {
                         has_exit: true,
                         block_id: exit_block[index],
@@ -481,7 +481,7 @@ machine finalize_exits(
                     },
                 false -> empty_exit()
             };
-            finalize_exits(count, index + 1u64, state_kind, exit_block, exit_offset, out_exits)
+            finalize_exits(count, index + 1u64, state_kind, exit_block, exit_offset, output_exits)
         }
     };
 }
@@ -522,24 +522,24 @@ public machine resolve_trampoline_exits(
 machine fill_identity_exits(
     blocks: @[BlockTrampolineRow],
     index: u64,
-    out_exits: @mutable [TrampolineExit]
+    output_exits: @mutable [TrampolineExit]
 )
     requires index <=
     blocks.length
     requires
-    blocks.length <= out_exits.length
+    blocks.length <= output_exits.length
     terminates by
     blocks.length - index
 {
     match index < blocks.length {
         false -> {},
         true -> {
-            out_exits[index] = TrampolineExit {
+            output_exits[index] = TrampolineExit {
                 has_exit: true,
                 block_id: blocks[index].block_id,
                 offset: blocks[index].offset
             };
-            fill_identity_exits(blocks, index + 1u64, out_exits)
+            fill_identity_exits(blocks, index + 1u64, output_exits)
         }
     };
 }
@@ -577,15 +577,15 @@ public machine check_redirected_row(
             match source.offset > 0xffffffffffffffffu64 - source.reference_offset {
                 true -> ERR_OFFSET_OVERFLOW,
                 false -> {
-                    let ref_addr: u64 = source.offset + source.reference_offset;
-                    match dest_offset >= ref_addr {
+                    let reference_address: u64 = source.offset + source.reference_offset;
+                    match dest_offset >= reference_address {
                         true -> {
-                            let mag: u64 = dest_offset - ref_addr;
+                            let mag: u64 = dest_offset - reference_address;
                             match mag > 0x7fffffffffffffffu64 {
                                 true -> ERR_OFFSET_OVERFLOW,
                                 false -> {
-                                    let disp: i64 = mag as i64;
-                                    match row.target_block == dest_block && row.target_offset == dest_offset && row.byte_displacement == disp
+                                    let displacement: i64 = mag as i64;
+                                    match row.target_block == dest_block && row.target_offset == dest_offset && row.byte_displacement == displacement
                                             && row.decoded_target_offset == dest_offset {
                                         true -> OK,
                                         false -> ERR_ARTIFACT_MISMATCH
@@ -594,12 +594,12 @@ public machine check_redirected_row(
                             }
                         },
                         false -> {
-                            let mag: u64 = ref_addr - dest_offset;
+                            let mag: u64 = reference_address - dest_offset;
                             match mag > 0x7fffffffffffffffu64 {
                                 true -> ERR_OFFSET_OVERFLOW,
                                 false -> {
-                                    let disp: i64 = 0i64 - (mag as i64);
-                                    match row.target_block == dest_block && row.target_offset == dest_offset && row.byte_displacement == disp
+                                    let displacement: i64 = 0i64 - (mag as i64);
+                                    match row.target_block == dest_block && row.target_offset == dest_offset && row.byte_displacement == displacement
                                             && row.decoded_target_offset == dest_offset {
                                         true -> OK,
                                         false -> ERR_ARTIFACT_MISMATCH

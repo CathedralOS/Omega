@@ -29,10 +29,10 @@ public machine validate_external_provider(
     let numeric_schema_ok: bool8 = !position.has_numeric_intrinsic || position.has_requirement_schema;
     let schema_ok: bool8 = !position.has_requirement_schema || position.schema_ids_present;
     let target_and_num_ok: bool8 = !position.target_empty && (!position.has_numeric_intrinsic || position.numeric_signature_valid);
-    let decl_ok: bool8 = position.declaration_ids_present && !position.contract_is_zero;
+    let declaration_ok: bool8 = position.declaration_ids_present && !position.contract_is_zero;
     let spec_ok: bool8 = !position.has_specialization || position.specialization_valid;
     let prov_ok: bool8 = !position.has_provider || position.provider_ids_present;
-    binding_ok && sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok
+    binding_ok && sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && declaration_ok && spec_ok && prov_ok
 }
 
 public const NUM_RES_PRIMITIVE: u8 = 0u8;
@@ -65,7 +65,7 @@ public machine validate_numeric_intrinsic(
         false -> {
             let sig_ok: bool8 = count.signature_supported && count.is_callable_role && count.is_normal_return && !count.has_attachment && count.structural_param_count == 0u64
                 && count.scalar_param_count == count.expected_operand_count && count.all_scalar_params_match;
-            let res_ok: bool8 = match count.expected_result_kind == NUM_RES_PRIMITIVE {
+            let result_ok: bool8 = match count.expected_result_kind == NUM_RES_PRIMITIVE {
                 true -> count.result_is_scalar && count.result_scalar_matches_primitive,
                 false ->
                     match count.expected_result_kind == NUM_RES_BOOLEAN {
@@ -77,7 +77,7 @@ public machine validate_numeric_intrinsic(
                             }
                     }
             };
-            sig_ok && res_ok
+            sig_ok && result_ok
         }
     };
     outcome

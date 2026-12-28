@@ -1,15 +1,15 @@
 // Unit & parity tests for `token_input.omg`.
 
-use {psi_tokens}/compact.omg as cm;
+use {psi_tokens}/compact.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/storage/owner.omg;
 use pull_cursor.omg as pull;
-use literals.omg as lit;
-use token_input.omg as ti;
+use literals.omg;
+use token_input.omg;
 
 public data TokenInputTestBufs {
-    stream: |cm|::CompactTokenStream;
+    stream: |compact|::CompactTokenStream;
 }
 
 public trait TokenInputTests {
@@ -24,14 +24,14 @@ public data TokenInputTestFn = machine(bufs: @mutable TokenInputTestBufs) crashe
 public machine with_token_input_bufs<const Test: TokenInputTestFn>()
     crashes? Trap
 {
-    match |cm|::compact_token_stream_create() {
-        |cm|::CompactTokenStreamCreateOutcome::Failed -> {
+    match |compact|::compact_token_stream_create() {
+        |compact|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
-        |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
-            mutable bufs: TokenInputTestBufs = TokenInputTestBufs { stream: move stream_init };
-            Test(@mutable bufs);
-            |cm|::compact_token_stream_release(move bufs.stream);
+        |compact|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
+            mutable buffers: TokenInputTestBufs = TokenInputTestBufs { stream: move stream_init };
+            Test(@mutable buffers);
+            |compact|::compact_token_stream_release(move buffers.stream);
         }
     };
 }
@@ -63,30 +63,30 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     crashes? Trap
 {
     // " item " has a semantic token at 1..5 and ends after trailing trivia.
-    |cm|::stream_init(@mutable bufs.stream, 6u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 5u32));
-    |cm|::stream_finish(@mutable bufs.stream);
+    |compact|::stream_init(@mutable bufs.stream, 6u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 5u32));
+    |compact|::stream_finish(@mutable bufs.stream);
 
-    mutable input: |ti|::ParserCursor = |ti|::ParserCursor {
+    mutable input: |token_input|::ParserCursor = |token_input|::ParserCursor {
         source_id: 7u32,
         pos: 1u32,
-        end: match bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        end: match bufs.stream.token_len <= |compact|::COMPACT_MAX_TOKENS {
             true -> bufs.stream.token_len as u32,
-            false -> |cm|::COMPACT_MAX_TOKENS as u32
+            false -> |compact|::COMPACT_MAX_TOKENS as u32
         },
-        depth: |ti|::PARSER_MAX_NESTING_DEPTH - 1u16,
+        depth: |token_input|::PARSER_MAX_NESTING_DEPTH - 1u16,
         constant_position: true
     };
-    match |ti|::cursor_deepen(@bufs.stream, input) {
-        |ti|::DeepenResult::Deepened { cursor } -> {
+    match |token_input|::cursor_deepen(@bufs.stream, input) {
+        |token_input|::DeepenResult::Deepened { cursor } -> {
             require_true(cursor.depth == 1024u16 && cursor.constant_position);
-            let next: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cursor);
-            let before: |ti|::ParserCursor = |ti|::cursor_slice_before(cursor, next);
+            let next: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, cursor);
+            let before: |token_input|::ParserCursor = |token_input|::cursor_slice_before(cursor, next);
             require_true(cursor.source_id == input.source_id && cursor.pos == input.pos);
             check_limit(@bufs.stream, cursor, false);
-            check_limit(@bufs.stream, |ti|::cursor_advance(@bufs.stream, cursor), true);
+            check_limit(@bufs.stream, |token_input|::cursor_advance(@bufs.stream, cursor), true);
             input.depth = 65535u16;
             check_limit(@bufs.stream, input, false);
         },
@@ -94,23 +94,23 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     };
 
     machine check_limit(
-        stream: @|cm|::CompactTokenStream,
-        cursor: |ti|::ParserCursor,
+        stream: @|compact|::CompactTokenStream,
+        cursor: |token_input|::ParserCursor,
         at_end: bool8
     )
         crashes? Trap
     {
-        match |ti|::cursor_deepen(stream, cursor) {
-            |ti|::DeepenResult::NestingLimit { refusal } -> {
+        match |token_input|::cursor_deepen(stream, cursor) {
+            |token_input|::DeepenResult::NestingLimit { refusal } -> {
                 require_true(refusal.source_span.source_id == 7u32 && refusal.expected_count == 0u8);
                 require_true(refusal.found_eof == at_end);
                 match at_end {
                     true -> {
-                        require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_END && refusal.found_kind == |cm|::TAG_INVALID);
+                        require_true(refusal.kind == |token_input|::REFUSAL_UNEXPECTED_END && refusal.found_kind == |compact|::TAG_INVALID);
                         require_true(refusal.source_span.start == 6u32 && refusal.source_span.end == 6u32);
                     },
                     false -> {
-                        require_true(refusal.kind == |ti|::REFUSAL_INVALID_SYNTAX && refusal.found_kind == |cm|::KIND_IDENTIFIER);
+                        require_true(refusal.kind == |token_input|::REFUSAL_INVALID_SYNTAX && refusal.found_kind == |compact|::KIND_IDENTIFIER);
                         require_true(refusal.source_span.start == 1u32 && refusal.source_span.end == 5u32);
                     }
                 }
@@ -127,31 +127,31 @@ public machine test_qualified_head_span_trims_only_the_outer_trivia(
     crashes? Trap
 {
     // " |m|:: /*x*/ item /*y*/ "
-    let pipe: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE);
-    let separator: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON);
-    |cm|::stream_init(@mutable bufs.stream, 24u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, pipe, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, pipe, 3u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, separator, 4u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 6u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 7u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 12u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 13u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 17u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_COMMENT_BLOCK, 18u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 23u32));
-    |cm|::stream_finish(@mutable bufs.stream);
+    let pipe: u8 = |compact|::compact_encode_punctuation(|punctuation|::PUNCT_PIPE);
+    let separator: u8 = |compact|::compact_encode_punctuation(|punctuation|::PUNCT_COLON_COLON);
+    |compact|::stream_init(@mutable bufs.stream, 24u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, pipe, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, pipe, 3u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, separator, 4u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 6u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_COMMENT_BLOCK, 7u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 12u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 13u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 17u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_COMMENT_BLOCK, 18u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 23u32));
+    |compact|::stream_finish(@mutable bufs.stream);
 
-    mutable input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    mutable input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
     input.pos = 0u32;
-    mutable declaration: |ti|::ParserCursor = input;
+    mutable declaration: |token_input|::ParserCursor = input;
     declaration.pos = 8u32;
-    let rest: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, declaration);
-    let head_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, input, rest);
+    let rest: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, declaration);
+    let head_span: |token_input|::SourceSpan = |token_input|::cursor_source_span_until(@bufs.stream, input, rest);
     require_true(head_span.source_id == 7u32 && head_span.start == 1u32 && head_span.end == 17u32);
-    let declaration_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, declaration, rest);
+    let declaration_span: |token_input|::SourceSpan = |token_input|::cursor_source_span_until(@bufs.stream, declaration, rest);
     require_true(declaration_span.start == 13u32 && declaration_span.end == 17u32);
 }
 
@@ -162,17 +162,17 @@ public machine test_unmatched_closers_leave_other_delimiter_depths_unchanged(
     crashes? Trap
 {
     // " ]{);};"
-    |cm|::stream_init(@mutable bufs.stream, 7u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 4u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 5u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 6u32));
-    |cm|::stream_finish(@mutable bufs.stream);
-    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
-    let semicolon: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_SEMICOLON);
+    |compact|::stream_init(@mutable bufs.stream, 7u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACKET, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACE, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_PAREN, 3u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_SEMICOLON, 4u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACE, 5u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_SEMICOLON, 6u32));
+    |compact|::stream_finish(@mutable bufs.stream);
+    let input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
+    let semicolon: |token_input|::OptionalTokenOffset = |token_input|::find_top_level_punctuation(@bufs.stream, input, |token_input|::PUNCT_SEMICOLON);
     require_true(semicolon.found && semicolon.offset == 5u64);
 }
 
@@ -183,30 +183,30 @@ public machine test_static_argument_end_respects_groups_and_cursor_bounds(
     crashes? Trap
 {
     // Delimiter-only fixture: <<[;](>){<}>> (
-    let less: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_LESS);
-    let greater: u8 = |cm|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER);
-    |cm|::stream_init(@mutable bufs.stream, 15u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 3u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 4u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 5u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 6u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 7u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 8u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 9u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 10u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 11u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 12u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 13u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 14u32));
-    |cm|::stream_finish(@mutable bufs.stream);
-    mutable input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    let less: u8 = |compact|::compact_encode_punctuation(|punctuation|::PUNCT_LESS);
+    let greater: u8 = |compact|::compact_encode_punctuation(|punctuation|::PUNCT_GREATER);
+    |compact|::stream_init(@mutable bufs.stream, 15u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, less, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, less, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACKET, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_SEMICOLON, 3u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACKET, 4u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_PAREN, 5u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, greater, 6u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_PAREN, 7u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACE, 8u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, less, 9u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACE, 10u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, greater, 11u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, greater, 12u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 13u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_PAREN, 14u32));
+    |compact|::stream_finish(@mutable bufs.stream);
+    mutable input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
     input.depth = 3u16;
     input.constant_position = true;
-    match |ti|::after_static_argument_list(@bufs.stream, input) {
-        |ti|::StaticArgumentEnd::Closed { closing, rest } -> {
+    match |token_input|::after_static_argument_list(@bufs.stream, input) {
+        |token_input|::StaticArgumentEnd::Closed { closing, rest } -> {
             require_true(closing == 12);
             require_true(rest.pos == 14 && rest.end == input.end && rest.source_id == 7u32);
             require_true(rest.depth == input.depth && rest.constant_position);
@@ -216,18 +216,18 @@ public machine test_static_argument_end_respects_groups_and_cursor_bounds(
         }
     };
     input.end = 12;
-    require_true(|ti|::after_static_argument_list(@bufs.stream, input) in |ti|::StaticArgumentEnd::Unclosed);
+    require_true(|token_input|::after_static_argument_list(@bufs.stream, input) in |token_input|::StaticArgumentEnd::Unclosed);
     // Body-boundary mode must stop at '{' rather than treating '{' as an operand group.
     // Fixture: "< { } >" — OperandGroup closes on ">"; BodyBoundary stops at "{".
-    |cm|::stream_init(@mutable bufs.stream, 7u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 3u32));
-    |cm|::stream_finish(@mutable bufs.stream);
-    let brace_input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
-    require_true(|ti|::after_static_argument_list_with_brace_mode(@bufs.stream, brace_input, true) in |ti|::StaticArgumentEnd::Closed);
-    require_true(|ti|::after_static_argument_list_with_brace_mode(@bufs.stream, brace_input, false) in |ti|::StaticArgumentEnd::Unclosed);
+    |compact|::stream_init(@mutable bufs.stream, 7u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, less, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACE, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACE, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, greater, 3u32));
+    |compact|::stream_finish(@mutable bufs.stream);
+    let brace_input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
+    require_true(|token_input|::after_static_argument_list_with_brace_mode(@bufs.stream, brace_input, true) in |token_input|::StaticArgumentEnd::Closed);
+    require_true(|token_input|::after_static_argument_list_with_brace_mode(@bufs.stream, brace_input, false) in |token_input|::StaticArgumentEnd::Unclosed);
 }
 
 public machine test_leading_group_ignores_nested_and_following_commas(
@@ -237,28 +237,28 @@ public machine test_leading_group_ignores_nested_and_following_commas(
     crashes? Trap
 {
     // Delimiter-only fixture: ((,)[,]{,}),(,)
-    |cm|::stream_init(@mutable bufs.stream, 15u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 3u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 4u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 5u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 6u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 7u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 8u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 9u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 10u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 11u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 12u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 13u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 14u32));
-    |cm|::stream_finish(@mutable bufs.stream);
-    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
-    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, input));
-    let inner: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
-    require_true(|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, inner));
-    let outside: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_COMMA);
+    |compact|::stream_init(@mutable bufs.stream, 15u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_PAREN, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_PAREN, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_COMMA, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_PAREN, 3u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACKET, 4u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_COMMA, 5u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACKET, 6u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACE, 7u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_COMMA, 8u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACE, 9u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_PAREN, 10u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_COMMA, 11u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_PAREN, 12u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_COMMA, 13u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_PAREN, 14u32));
+    |compact|::stream_finish(@mutable bufs.stream);
+    let input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
+    require_true(!|token_input|::leading_paren_group_has_top_level_comma(@bufs.stream, input));
+    let inner: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, input);
+    require_true(|token_input|::leading_paren_group_has_top_level_comma(@bufs.stream, inner));
+    let outside: |token_input|::OptionalTokenOffset = |token_input|::find_top_level_punctuation(@bufs.stream, input, |token_input|::PUNCT_COMMA);
     require_true(outside.found && outside.offset == 11u64);
 }
 
@@ -283,73 +283,73 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     // 11: ']' (11..12)
     // 12: ')' (12..13)
     // 13: ';' (13..14) <- top-level ';'
-    |cm|::stream_init(@mutable bufs.stream, 14u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_PAREN, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_COMMA, 4u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 5u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACKET, 6u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 7u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 8u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 9u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 10u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACKET, 11u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_PAREN, 12u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_SEMICOLON, 13u32));
-    |cm|::stream_finish(@mutable bufs.stream);
+    |compact|::stream_init(@mutable bufs.stream, 14u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 0u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 1u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_PAREN, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 3u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_COMMA, 4u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 5u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_LEFT_BRACKET, 6u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 7u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_SEMICOLON, 8u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 9u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 10u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_BRACKET, 11u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_RIGHT_PAREN, 12u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |token_input|::PUNCT_SEMICOLON, 13u32));
+    |compact|::stream_finish(@mutable bufs.stream);
 
     // cursor_new skips leading whitespace to token 1 ('f').
-    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    let input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
     require_true(input.pos == 1u64);
-    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, input));
-    let group: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
-    require_true(|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, group));
-    mutable bounded: |ti|::ParserCursor = group;
+    require_true(!|token_input|::leading_paren_group_has_top_level_comma(@bufs.stream, input));
+    let group: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, input);
+    require_true(|token_input|::leading_paren_group_has_top_level_comma(@bufs.stream, group));
+    mutable bounded: |token_input|::ParserCursor = group;
     bounded.end = 4u32;
-    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
+    require_true(!|token_input|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
     bounded.end = group.pos;
-    require_true(!|ti|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
+    require_true(!|token_input|::leading_paren_group_has_top_level_comma(@bufs.stream, bounded));
 
     // The semicolon at token 13 is 12 raw tokens from the first identifier.
-    let semicolon: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_SEMICOLON);
+    let semicolon: |token_input|::OptionalTokenOffset = |token_input|::find_top_level_punctuation(@bufs.stream, input, |token_input|::PUNCT_SEMICOLON);
     require_true(semicolon.found && semicolon.offset == 12u64);
-    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, input, |ti|::PUNCT_COMMA).found);
-    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, input, |cm|::KIND_IDENTIFIER).found);
-    let inside: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, |ti|::cursor_advance(@bufs.stream, input));
+    require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, input, |token_input|::PUNCT_COMMA).found);
+    require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, input, |compact|::KIND_IDENTIFIER).found);
+    let inside: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, |token_input|::cursor_advance(@bufs.stream, input));
     require_true(inside.pos == 3u64);
-    let close_paren: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, inside, |ti|::PUNCT_RIGHT_PAREN);
+    let close_paren: |token_input|::OptionalTokenOffset = |token_input|::find_top_level_punctuation(@bufs.stream, inside, |token_input|::PUNCT_RIGHT_PAREN);
     require_true(close_paren.found && close_paren.offset == 9u64);
 
-    mutable rest: |ti|::ParserCursor = input;
+    mutable rest: |token_input|::ParserCursor = input;
     rest.pos = 13u32;
-    let before: |ti|::ParserCursor = |ti|::cursor_slice_before(input, rest);
-    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, before, |ti|::PUNCT_SEMICOLON).found);
-    let at_start: |ti|::OptionalTokenOffset = |ti|::find_top_level_punctuation(@bufs.stream, rest, |ti|::PUNCT_SEMICOLON);
+    let before: |token_input|::ParserCursor = |token_input|::cursor_slice_before(input, rest);
+    require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, before, |token_input|::PUNCT_SEMICOLON).found);
+    let at_start: |token_input|::OptionalTokenOffset = |token_input|::find_top_level_punctuation(@bufs.stream, rest, |token_input|::PUNCT_SEMICOLON);
     require_true(at_start.found && at_start.offset == 0u64);
-    let empty: |ti|::ParserCursor = |ti|::cursor_slice_before(rest, rest);
-    require_true(!|ti|::find_top_level_punctuation(@bufs.stream, empty, |ti|::PUNCT_SEMICOLON).found);
-    require_true(|ti|::cursor_advance(@bufs.stream, empty).pos == rest.pos);
-    require_true(|ti|::expected_one_of_here(@bufs.stream, empty, 1u8).found_eof);
+    let empty: |token_input|::ParserCursor = |token_input|::cursor_slice_before(rest, rest);
+    require_true(!|token_input|::find_top_level_punctuation(@bufs.stream, empty, |token_input|::PUNCT_SEMICOLON).found);
+    require_true(|token_input|::cursor_advance(@bufs.stream, empty).pos == rest.pos);
+    require_true(|token_input|::expected_one_of_here(@bufs.stream, empty, 1u8).found_eof);
 
     // Single-token span fast path and multi-token trailing-trivia trimming.
-    let after_name: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, input);
-    let name_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, input, after_name);
+    let after_name: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, input);
+    let name_span: |token_input|::SourceSpan = |token_input|::cursor_source_span_until(@bufs.stream, input, after_name);
     require_true(name_span.source_id == 7u32 && name_span.start == 1u32 && name_span.end == 2u32);
-    let after_comma: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, |ti|::cursor_advance(@bufs.stream, inside));
+    let after_comma: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, |token_input|::cursor_advance(@bufs.stream, inside));
     require_true(after_comma.pos == 6u64);
-    let pair_span: |ti|::SourceSpan = |ti|::cursor_source_span_until(@bufs.stream, inside, after_comma);
+    let pair_span: |token_input|::SourceSpan = |token_input|::cursor_source_span_until(@bufs.stream, inside, after_comma);
     require_true(pair_span.start == 3u32 && pair_span.end == 5u32);
 
     // Expected-token refusal at token vs EOF.
-    let token_error: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, input, 2u8);
+    let token_error: |token_input|::ParseRefusal = |token_input|::expected_one_of_here(@bufs.stream, input, 2u8);
     require_true(token_error.expected_count == 2u8);
-    require_true(token_error.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && !token_error.found_eof && token_error.found_kind == |cm|::KIND_IDENTIFIER);
-    let eof_cursor: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, rest);
-    let end_error: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, eof_cursor, 1u8);
+    require_true(token_error.kind == |token_input|::REFUSAL_UNEXPECTED_TOKEN && !token_error.found_eof && token_error.found_kind == |compact|::KIND_IDENTIFIER);
+    let eof_cursor: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, rest);
+    let end_error: |token_input|::ParseRefusal = |token_input|::expected_one_of_here(@bufs.stream, eof_cursor, 1u8);
     require_true(end_error.expected_count == 1u8);
-    require_true(end_error.kind == |ti|::REFUSAL_UNEXPECTED_END && end_error.found_eof && end_error.source_span.start == 14u32);
+    require_true(end_error.kind == |token_input|::REFUSAL_UNEXPECTED_END && end_error.found_eof && end_error.source_span.start == 14u32);
 }
 
 public machine test_reference_access_stops_at_the_cursor_end(
@@ -359,22 +359,22 @@ public machine test_reference_access_stops_at_the_cursor_end(
     crashes? Trap
 {
     let source: @[u8] = "mutable write";
-    |cm|::stream_init(@mutable buffers.stream, 13);
-    require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_IDENTIFIER, 0));
-    require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_WHITESPACE, 7));
-    require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_IDENTIFIER, 8));
-    |cm|::stream_finish(@mutable buffers.stream);
+    |compact|::stream_init(@mutable buffers.stream, 13);
+    require_true(|compact|::stream_push_raw(@mutable buffers.stream, |compact|::KIND_IDENTIFIER, 0));
+    require_true(|compact|::stream_push_raw(@mutable buffers.stream, |compact|::KIND_WHITESPACE, 7));
+    require_true(|compact|::stream_push_raw(@mutable buffers.stream, |compact|::KIND_IDENTIFIER, 8));
+    |compact|::stream_finish(@mutable buffers.stream);
 
-    let start: |ti|::ParserCursor = |ti|::cursor_new(@buffers.stream, 7);
-    let second: |ti|::ParserCursor = |ti|::cursor_advance(@buffers.stream, start);
-    let prefix: |ti|::ParserCursor = |ti|::cursor_slice_before(start, second);
-    let first_access: |ti|::ReferenceAccess = |ti|::take_reference_access(source, @buffers.stream, prefix);
+    let start: |token_input|::ParserCursor = |token_input|::cursor_new(@buffers.stream, 7);
+    let second: |token_input|::ParserCursor = |token_input|::cursor_advance(@buffers.stream, start);
+    let prefix: |token_input|::ParserCursor = |token_input|::cursor_slice_before(start, second);
+    let first_access: |token_input|::ReferenceAccess = |token_input|::take_reference_access(source, @buffers.stream, prefix);
     require_true(first_access.mode == |semantics|::REF_MUTABLE && first_access.rest.pos == second.pos);
-    require_true(!|ti|::at_contextual(source, @buffers.stream, first_access.rest, "write"));
-    require_true(|ti|::at_contextual(source, @buffers.stream, second, "write"));
-    let at_end: |ti|::ReferenceAccess = |ti|::take_reference_access(source, @buffers.stream, first_access.rest);
+    require_true(!|token_input|::at_contextual(source, @buffers.stream, first_access.rest, "write"));
+    require_true(|token_input|::at_contextual(source, @buffers.stream, second, "write"));
+    let at_end: |token_input|::ReferenceAccess = |token_input|::take_reference_access(source, @buffers.stream, first_access.rest);
     require_true(at_end.mode == |semantics|::REF_SHARED && at_end.rest.pos == prefix.end && at_end.rest.end == prefix.end);
-    let next_access: |ti|::ReferenceAccess = |ti|::take_reference_access(source, @buffers.stream, second);
+    let next_access: |token_input|::ReferenceAccess = |token_input|::take_reference_access(source, @buffers.stream, second);
     require_true(next_access.mode == |semantics|::REF_WRITE_ONLY && next_access.rest.pos == second.end);
 }
 
@@ -384,27 +384,27 @@ public machine test_string_cursor_respects_slice_end_and_token_kind(
     satisfies TokenInputTests::run
     crashes? Trap
 {
-    |cm|::stream_init(@mutable bufs.stream, 7u32);
-    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 0u32, 0u64));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 2u32));
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 3u32));
-    |cm|::stream_finish(@mutable bufs.stream);
+    |compact|::stream_init(@mutable bufs.stream, 7u32);
+    require_true(|compact|::stream_finish_string_literal(@mutable bufs.stream, 0u32, 0u64));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 2u32));
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 3u32));
+    |compact|::stream_finish(@mutable bufs.stream);
 
-    let input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
-    let bounded: |ti|::ParserCursor = |ti|::cursor_slice_before(input, input);
-    match |ti|::take_string_bytes(@bufs.stream, bounded) {
-        |ti|::StringResult::Refused { refusal } -> {
-            require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_END && refusal.found_eof);
+    let input: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 7u32);
+    let bounded: |token_input|::ParserCursor = |token_input|::cursor_slice_before(input, input);
+    match |token_input|::take_string_bytes(@bufs.stream, bounded) {
+        |token_input|::StringResult::Refused { refusal } -> {
+            require_true(refusal.kind == |token_input|::REFUSAL_UNEXPECTED_END && refusal.found_eof);
             require_true(refusal.source_span.start == 7u32 && refusal.source_span.end == 7u32);
         },
         _ -> require_true(false)
     };
-    match |ti|::take_string(@bufs.stream, input) {
-        |ti|::StringResult::Taken { byte_start, byte_end, rest } -> {
+    match |token_input|::take_string(@bufs.stream, input) {
+        |token_input|::StringResult::Taken { byte_start, byte_end, rest } -> {
             require_true(byte_start == 0u32 && byte_end == 0u32 && rest.pos == 2u64);
-            match |ti|::take_string(@bufs.stream, rest) {
-                |ti|::StringResult::Refused { refusal } -> {
-                    require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && refusal.found_kind == |cm|::KIND_IDENTIFIER);
+            match |token_input|::take_string(@bufs.stream, rest) {
+                |token_input|::StringResult::Refused { refusal } -> {
+                    require_true(refusal.kind == |token_input|::REFUSAL_UNEXPECTED_TOKEN && refusal.found_kind == |compact|::KIND_IDENTIFIER);
                     require_true(refusal.source_span.start == 3u32 && refusal.source_span.end == 7u32);
                 },
                 _ -> require_true(false)
@@ -424,23 +424,23 @@ public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
     mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(9u32, 32u32);
     require_true(|pull|::pull_ring_is_eof(@ring));
 
-    require_true(|pull|::pull_ring_push(@mutable ring, |cm|::KIND_IDENTIFIER, 0u32, 7u32));
-    require_true(|pull|::pull_ring_push(@mutable ring, |ti|::PUNCT_LEFT_PAREN, 7u32, 1u32));
-    require_true(|pull|::pull_ring_push(@mutable ring, |ti|::PUNCT_RIGHT_PAREN, 8u32, 1u32));
+    require_true(|pull|::pull_ring_push(@mutable ring, |compact|::KIND_IDENTIFIER, 0u32, 7u32));
+    require_true(|pull|::pull_ring_push(@mutable ring, |token_input|::PUNCT_LEFT_PAREN, 7u32, 1u32));
+    require_true(|pull|::pull_ring_push(@mutable ring, |token_input|::PUNCT_RIGHT_PAREN, 8u32, 1u32));
     require_true(!|pull|::pull_ring_is_eof(@ring));
 
-    let peek0: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 0u64);
-    let peek1: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 1u64);
-    let peek2: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 2u64);
-    require_true(peek0.kind == |cm|::KIND_IDENTIFIER && peek0.span.start_byte == 0u32 && peek0.span.byte_length == 7u32);
-    require_true(peek1.kind == |ti|::PUNCT_LEFT_PAREN && peek1.span.start_byte == 7u32 && peek1.span.byte_length == 1u32);
-    require_true(peek2.kind == |ti|::PUNCT_RIGHT_PAREN && peek2.span.start_byte == 8u32 && peek2.span.byte_length == 1u32);
+    let first_pull_ring_slot: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 0u64);
+    let second_pull_ring_slot: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 1u64);
+    let third_pull_ring_slot: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 2u64);
+    require_true(first_pull_ring_slot.kind == |compact|::KIND_IDENTIFIER && first_pull_ring_slot.span.start_byte == 0u32 && first_pull_ring_slot.span.byte_length == 7u32);
+    require_true(second_pull_ring_slot.kind == |token_input|::PUNCT_LEFT_PAREN && second_pull_ring_slot.span.start_byte == 7u32 && second_pull_ring_slot.span.byte_length == 1u32);
+    require_true(third_pull_ring_slot.kind == |token_input|::PUNCT_RIGHT_PAREN && third_pull_ring_slot.span.start_byte == 8u32 && third_pull_ring_slot.span.byte_length == 1u32);
 
-    let span0: |ti|::SourceSpan = |pull|::pull_ring_source_span(@ring, peek0);
-    require_true(span0.source_id == 9u32 && span0.start == 0u32 && span0.end == 7u32);
+    let source_span: |token_input|::SourceSpan = |pull|::pull_ring_source_span(@ring, first_pull_ring_slot);
+    require_true(source_span.source_id == 9u32 && source_span.start == 0u32 && source_span.end == 7u32);
 
     let first: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
-    require_true(first.kind == |cm|::KIND_IDENTIFIER && ring.buffered_count == 2u64);
+    require_true(first.kind == |compact|::KIND_IDENTIFIER && ring.buffered_count == 2u64);
 
     require_true(|pull|::pull_ring_deepen(@mutable ring));
     require_true(ring.depth == 1u16);
@@ -460,48 +460,48 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
 {
     // The separator before the suffix belongs to the digit span.
     let source: @[u8] = " 0Xf_F_u13";
-    |cm|::stream_init(@mutable bufs.stream, 10u32);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_WHITESPACE, 0u32));
-    let hexadecimal: u8 = |cm|::compact_encode_int(|cm|::NUM_BASE_HEXADECIMAL, false, true);
-    require_true(|cm|::stream_push_raw(@mutable bufs.stream, hexadecimal, 1u32));
-    |cm|::stream_finish(@mutable bufs.stream);
-    let cursor: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 5u32);
-    let parsed: bool8 = match |lit|::take_integer_literal(source, @bufs.stream, cursor) {
-        |lit|::IntegerResult::Taken { value, digits, rest } ->
+    |compact|::stream_init(@mutable bufs.stream, 10u32);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_WHITESPACE, 0u32));
+    let hexadecimal: u8 = |compact|::compact_encode_int(|compact|::NUM_BASE_HEXADECIMAL, false, true);
+    require_true(|compact|::stream_push_raw(@mutable bufs.stream, hexadecimal, 1u32));
+    |compact|::stream_finish(@mutable bufs.stream);
+    let cursor: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 5u32);
+    let parsed: bool8 = match |literals|::take_integer_literal(source, @bufs.stream, cursor) {
+        |literals|::IntegerResult::Taken { value, digits, rest } ->
             value.magnitude == 255 && value.has_landing && value.landing.landed_type.carrier.width == 13 && digits.start == 3 && digits.end == 7
                 && rest.pos == 2,
         _ -> false
     };
     require_true(parsed);
-    let decimal_ok: bool8 = match parse_suffixed_integer("42u64", |cm|::NUM_BASE_DECIMAL, cursor) {
-        |lit|::IntegerResult::Taken { value, digits,.. } -> value.magnitude == 42 && digits.end == 2,
+    let decimal_ok: bool8 = match parse_suffixed_integer("42u64", |compact|::NUM_BASE_DECIMAL, cursor) {
+        |literals|::IntegerResult::Taken { value, digits,.. } -> value.magnitude == 42 && digits.end == 2,
         _ -> false
     };
     require_true(decimal_ok);
-    require_true(unknown_suffix(parse_suffixed_integer("42u8u16", |cm|::NUM_BASE_DECIMAL, cursor)));
-    require_true(unknown_suffix(parse_suffixed_integer("42prefixi", |cm|::NUM_BASE_DECIMAL, cursor)));
-    require_true(unknown_suffix(parse_suffixed_integer("42address", |cm|::NUM_BASE_DECIMAL, cursor)));
-    require_true(unknown_suffix(parse_suffixed_integer("42q8u", |cm|::NUM_BASE_DECIMAL, cursor)));
-    require_true(unknown_suffix(parse_suffixed_integer("42z99", |cm|::NUM_BASE_DECIMAL, cursor)));
-    require_true(unknown_suffix(parse_suffixed_integer("0xDEADu8i16", |cm|::NUM_BASE_HEXADECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42u8u16", |compact|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42prefixi", |compact|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42address", |compact|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42q8u", |compact|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("42z99", |compact|::NUM_BASE_DECIMAL, cursor)));
+    require_true(unknown_suffix(parse_suffixed_integer("0xDEADu8i16", |compact|::NUM_BASE_HEXADECIMAL, cursor)));
 
-    require_true(invalid_integer(parse_suffixed_integer("42u64", |cm|::TAG_INVALID, cursor)));
-    require_true(invalid_integer(parse_suffixed_integer("0x11u8", |cm|::NUM_BASE_BINARY, cursor)));
+    require_true(invalid_integer(parse_suffixed_integer("42u64", |compact|::TAG_INVALID, cursor)));
+    require_true(invalid_integer(parse_suffixed_integer("0x11u8", |compact|::NUM_BASE_BINARY, cursor)));
 
     machine invalid_integer(
-        parsed: |lit|::IntegerResult
+        parsed: |literals|::IntegerResult
     ) -> bool8 {
         transition parsed {
-            |lit|::IntegerResult::Invalid -> true,
+            |literals|::IntegerResult::Invalid -> true,
             _ -> false
         }
     }
 
     machine unknown_suffix(
-        parsed: |lit|::IntegerResult
+        parsed: |literals|::IntegerResult
     ) -> bool8 {
         transition parsed {
-            |lit|::IntegerResult::UnknownSuffix -> true,
+            |literals|::IntegerResult::UnknownSuffix -> true,
             _ -> false
         }
     }
@@ -509,13 +509,13 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
     machine parse_suffixed_integer(
         spelling: @[u8],
         base: u8,
-        rest: |ti|::ParserCursor
-    ) -> |lit|::IntegerResult
+        rest: |token_input|::ParserCursor
+    ) -> |literals|::IntegerResult
         requires spelling.length <= 4294967295u64
     {
-        let kind: |cm|::IntegerLiteralKind = |cm|::IntegerLiteralKind { base: base, empty_digits: false, has_suffix: true };
-        let span: |cm|::TokenSpan = |cm|::TokenSpan { start: 0u32, end: spelling.length as u32 };
-        |lit|::parse_integer_literal(spelling, span, kind, rest)
+        let kind: |compact|::IntegerLiteralKind = |compact|::IntegerLiteralKind { base: base, empty_digits: false, has_suffix: true };
+        let span: |compact|::TokenSpan = |compact|::TokenSpan { start: 0u32, end: spelling.length as u32 };
+        |literals|::parse_integer_literal(spelling, span, kind, rest)
     }
 }
 
@@ -526,17 +526,17 @@ public machine test_wired_all_token_input_entrypoints(
     crashes? Trap
 {
     // token_input: cursor_new, cursor_code, cursor_advance
-    |cm|::stream_init(@mutable bufs.stream, 3u32);
-    let first_param: bool8 = |cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 0u32);
-    require_true(first_param);
-    |cm|::stream_finish(@mutable bufs.stream);
-    let cur0: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 5u32);
-    require_true(|ti|::cursor_code(@bufs.stream, cur0) == |cm|::KIND_IDENTIFIER);
-    let cur1: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cur0);
-    require_true(|ti|::cursor_code(@bufs.stream, cur1) == |cm|::TAG_INVALID);
+    |compact|::stream_init(@mutable bufs.stream, 3u32);
+    let first_push_succeeded: bool8 = |compact|::stream_push_raw(@mutable bufs.stream, |compact|::KIND_IDENTIFIER, 0u32);
+    require_true(first_push_succeeded);
+    |compact|::stream_finish(@mutable bufs.stream);
+    let first_parser_cursor: |token_input|::ParserCursor = |token_input|::cursor_new(@bufs.stream, 5u32);
+    require_true(|token_input|::cursor_code(@bufs.stream, first_parser_cursor) == |compact|::KIND_IDENTIFIER);
+    let second_parser_cursor: |token_input|::ParserCursor = |token_input|::cursor_advance(@bufs.stream, first_parser_cursor);
+    require_true(|token_input|::cursor_code(@bufs.stream, second_parser_cursor) == |compact|::TAG_INVALID);
 
-    let flt_bad: bool8 = match |lit|::take_float_text("foo", @bufs.stream, cur0, |owner|::RetainedSourceHandle { .. }) {
-        |lit|::FloatResult::Invalid -> true,
+    let flt_bad: bool8 = match |literals|::take_float_text("foo", @bufs.stream, first_parser_cursor, |owner|::RetainedSourceHandle { .. }) {
+        |literals|::FloatResult::Invalid -> true,
         _ -> false
     };
     require_true(flt_bad);
@@ -544,11 +544,11 @@ public machine test_wired_all_token_input_entrypoints(
     // pull_cursor: pull_ring_init, pull_ring_push, pull_ring_peek, pull_ring_advance, pull_ring_is_eof
     mutable ring: |pull|::ParserPullRing = |pull|::pull_ring_init(7u32, 10u32);
     require_true(|pull|::pull_ring_is_eof(@ring));
-    require_true(|pull|::pull_ring_push(@mutable ring, |cm|::KIND_IDENTIFIER, 0u32, 4u32));
+    require_true(|pull|::pull_ring_push(@mutable ring, |compact|::KIND_IDENTIFIER, 0u32, 4u32));
     require_true(!|pull|::pull_ring_is_eof(@ring));
-    let pk: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 0u64);
-    require_true(pk.kind == |cm|::KIND_IDENTIFIER && ring.buffered_count == 1u64);
+    let pull_ring_slot: |pull|::PullRingSlot = |pull|::pull_ring_peek(@ring, 0u64);
+    require_true(pull_ring_slot.kind == |compact|::KIND_IDENTIFIER && ring.buffered_count == 1u64);
     let adv: |pull|::PullRingSlot = |pull|::pull_ring_advance(@mutable ring);
-    require_true(adv.kind == |cm|::KIND_IDENTIFIER);
+    require_true(adv.kind == |compact|::KIND_IDENTIFIER);
     require_true(|pull|::pull_ring_is_eof(@ring));
 }

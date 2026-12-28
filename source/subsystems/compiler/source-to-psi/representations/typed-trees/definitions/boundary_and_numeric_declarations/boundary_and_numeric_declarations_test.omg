@@ -1,6 +1,6 @@
 // Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/boundary_and_numeric_declarations/`.
 
-use boundary_and_numeric_declarations.omg as bnd;
+use boundary_and_numeric_declarations.omg;
 
 public trait BoundaryAndNumericDeclarationsTests {
     machine run()
@@ -25,7 +25,7 @@ public machine test_boundary_completion_and_calling_vocab()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap
 {
-    let exit_ok: |bnd|::ProcessExitCandidate = |bnd|::ProcessExitCandidate {
+    let exit_ok: |boundary_and_numeric_declarations|::ProcessExitCandidate = |boundary_and_numeric_declarations|::ProcessExitCandidate {
         is_boundary: true,
         is_public: true,
         trait_lifetime_count: 0u32,
@@ -46,7 +46,7 @@ public machine test_boundary_completion_and_calling_vocab()
         return_is_nominal_never: true,
         sealed_process_exit_intrinsic: true
     };
-    let exit_mut: |bnd|::ProcessExitCandidate = |bnd|::ProcessExitCandidate {
+    let mutable_exit: |boundary_and_numeric_declarations|::ProcessExitCandidate = |boundary_and_numeric_declarations|::ProcessExitCandidate {
         is_boundary: true,
         is_public: true,
         trait_lifetime_count: 0u32,
@@ -67,11 +67,22 @@ public machine test_boundary_completion_and_calling_vocab()
         return_is_nominal_never: true,
         sealed_process_exit_intrinsic: true
     };
-    let sat_ext: [u8; 2] = [|bnd|::COMP_NORMAL_RETURN, |bnd|::COMP_EXTERNAL_PROCESS_EXIT];
-    let prop_bodyless: u8 = |bnd|::propagate_external_completion(false, @sat_ext[..], |bnd|::COMP_NORMAL_RETURN);
-    let prop_with_body: u8 = |bnd|::propagate_external_completion(true, @sat_ext[..], |bnd|::COMP_NORMAL_RETURN);
+    let sat_ext: [u8; 2] = [
+        |boundary_and_numeric_declarations|::COMP_NORMAL_RETURN,
+        |boundary_and_numeric_declarations|::COMP_EXTERNAL_PROCESS_EXIT
+    ];
+    let prop_bodyless: u8 = |boundary_and_numeric_declarations|::propagate_external_completion(
+        false,
+        @sat_ext[..],
+        |boundary_and_numeric_declarations|::COMP_NORMAL_RETURN
+    );
+    let prop_with_body: u8 = |boundary_and_numeric_declarations|::propagate_external_completion(
+        true,
+        @sat_ext[..],
+        |boundary_and_numeric_declarations|::COMP_NORMAL_RETURN
+    );
 
-    let vocab_ok: |bnd|::CallingVocabularyCandidate = |bnd|::CallingVocabularyCandidate {
+    let vocab_ok: |boundary_and_numeric_declarations|::CallingVocabularyCandidate = |boundary_and_numeric_declarations|::CallingVocabularyCandidate {
         same_source_file: true,
         calling_is_boundary: false,
         calling_has_refines: false,
@@ -90,7 +101,7 @@ public machine test_boundary_completion_and_calling_vocab()
         plan_param_is_boundary_sig: true,
         plan_return_is_boundary_plan_result: true
     };
-    let vocab_dup_plan: |bnd|::CallingVocabularyCandidate = |bnd|::CallingVocabularyCandidate {
+    let vocab_dup_plan: |boundary_and_numeric_declarations|::CallingVocabularyCandidate = |boundary_and_numeric_declarations|::CallingVocabularyCandidate {
         same_source_file: true,
         calling_is_boundary: false,
         calling_has_refines: false,
@@ -110,34 +121,63 @@ public machine test_boundary_completion_and_calling_vocab()
         plan_return_is_boundary_plan_result: true
     };
 
-    require_true(|bnd|::classify_process_exit_completion(exit_ok) == |bnd|::COMP_EXTERNAL_PROCESS_EXIT && |bnd|::classify_process_exit_completion(exit_mut) == |bnd|::COMP_NORMAL_RETURN
-        && prop_bodyless == |bnd|::COMP_EXTERNAL_PROCESS_EXIT && prop_with_body == |bnd|::COMP_NORMAL_RETURN && |bnd|::is_valid_calling_vocabulary_pair(vocab_ok)
-        && !|bnd|::is_valid_calling_vocabulary_pair(vocab_dup_plan));
+    require_true(|boundary_and_numeric_declarations|::classify_process_exit_completion(exit_ok) == |boundary_and_numeric_declarations|::COMP_EXTERNAL_PROCESS_EXIT
+        && |boundary_and_numeric_declarations|::classify_process_exit_completion(mutable_exit) == |boundary_and_numeric_declarations|::COMP_NORMAL_RETURN
+        && prop_bodyless == |boundary_and_numeric_declarations|::COMP_EXTERNAL_PROCESS_EXIT && prop_with_body == |boundary_and_numeric_declarations|::COMP_NORMAL_RETURN
+        && |boundary_and_numeric_declarations|::is_valid_calling_vocabulary_pair(vocab_ok) && !|boundary_and_numeric_declarations|::is_valid_calling_vocabulary_pair(vocab_dup_plan));
 }
 
 public machine test_numeric_conversions_and_owner_walk()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap
 {
-    let conv_i32_f64: bool8 = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
-    let conv_f32_f32: bool8 = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);
-    let conv_i32_i64: bool8 = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_INT_SIGNED, 64u16);
-    let conv_with_dom: bool8 = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, false, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
+    let conv_i32_f64: bool8 = |boundary_and_numeric_declarations|::cast_requires_numeric_conversion(
+        |boundary_and_numeric_declarations|::CAST_VALUE,
+        true,
+        |boundary_and_numeric_declarations|::PRIM_INT_SIGNED,
+        32u16,
+        |boundary_and_numeric_declarations|::PRIM_F64,
+        64u16
+    );
+    let conv_f32: bool8 = !|boundary_and_numeric_declarations|::cast_requires_numeric_conversion(
+        |boundary_and_numeric_declarations|::CAST_VALUE,
+        true,
+        |boundary_and_numeric_declarations|::PRIM_F32,
+        32u16,
+        |boundary_and_numeric_declarations|::PRIM_F32,
+        32u16
+    );
+    let conv_i32_i64: bool8 = !|boundary_and_numeric_declarations|::cast_requires_numeric_conversion(
+        |boundary_and_numeric_declarations|::CAST_VALUE,
+        true,
+        |boundary_and_numeric_declarations|::PRIM_INT_SIGNED,
+        32u16,
+        |boundary_and_numeric_declarations|::PRIM_INT_SIGNED,
+        64u16
+    );
+    let conv_with_dom: bool8 = !|boundary_and_numeric_declarations|::cast_requires_numeric_conversion(
+        |boundary_and_numeric_declarations|::CAST_VALUE,
+        false,
+        |boundary_and_numeric_declarations|::PRIM_INT_SIGNED,
+        32u16,
+        |boundary_and_numeric_declarations|::PRIM_F64,
+        64u16
+    );
 
     // Lifetime declaration owner walk: chain 30 -> 20 -> 10, ambiguous 40, cyclic 50 <-> 51.
-    let steps: [|bnd|::TemplateStep; 5] = [
-        |bnd|::TemplateStep { owner: 30u32, template: 20u32, ambiguous: false },
-        |bnd|::TemplateStep { owner: 20u32, template: 10u32, ambiguous: false },
-        |bnd|::TemplateStep { owner: 40u32, template: 10u32, ambiguous: true },
-        |bnd|::TemplateStep { owner: 50u32, template: 51u32, ambiguous: false },
-        |bnd|::TemplateStep { owner: 51u32, template: 50u32, ambiguous: false }
+    let steps: [|boundary_and_numeric_declarations|::TemplateStep; 5] = [
+        |boundary_and_numeric_declarations|::TemplateStep { owner: 30u32, template: 20u32, ambiguous: false },
+        |boundary_and_numeric_declarations|::TemplateStep { owner: 20u32, template: 10u32, ambiguous: false },
+        |boundary_and_numeric_declarations|::TemplateStep { owner: 40u32, template: 10u32, ambiguous: true },
+        |boundary_and_numeric_declarations|::TemplateStep { owner: 50u32, template: 51u32, ambiguous: false },
+        |boundary_and_numeric_declarations|::TemplateStep { owner: 51u32, template: 50u32, ambiguous: false }
     ];
     mutable vis: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let own_chain: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 30u32, @mutable vis[..]);
-    let own_root: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 10u32, @mutable vis[..]);
-    let own_ambig: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 40u32, @mutable vis[..]);
-    let own_cyc: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 50u32, @mutable vis[..]);
+    let own_chain: u32 = |boundary_and_numeric_declarations|::resolve_lifetime_declaration_owner(@steps[..], 30u32, @mutable vis[..]);
+    let own_root: u32 = |boundary_and_numeric_declarations|::resolve_lifetime_declaration_owner(@steps[..], 10u32, @mutable vis[..]);
+    let own_ambig: u32 = |boundary_and_numeric_declarations|::resolve_lifetime_declaration_owner(@steps[..], 40u32, @mutable vis[..]);
+    let own_cyc: u32 = |boundary_and_numeric_declarations|::resolve_lifetime_declaration_owner(@steps[..], 50u32, @mutable vis[..]);
 
-    require_true(conv_i32_f64 && conv_f32_f32 && conv_i32_i64 && conv_with_dom && own_chain == 10u32 && own_root == 10u32 && own_ambig == |bnd|::INVALID_SYMBOL
-        && own_cyc == |bnd|::INVALID_SYMBOL);
+    require_true(conv_i32_f64 && conv_f32 && conv_i32_i64 && conv_with_dom && own_chain == 10u32 && own_root == 10u32 && own_ambig == |boundary_and_numeric_declarations|::INVALID_SYMBOL
+        && own_cyc == |boundary_and_numeric_declarations|::INVALID_SYMBOL);
 }

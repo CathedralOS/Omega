@@ -705,26 +705,26 @@ pub(in crate::arithmetic) fn emit_binary_order_laws(
         (lam [acc1: cmp3_type, acc2: cmp3_type, acc3: cmp3_type] {
             let bsub = (shift b0_c, 0, 3);
             let csub = (shift csub, 0, 3);
-            let a1 = (var acc1);
-            let a2 = (var acc2);
-            let a3 = (var acc3);
+            let first_accumulator = (var acc1);
+            let second_accumulator = (var acc2);
+            let third_accumulator = (var acc3);
             let r1 = (expr match (bit_a, bit_b) {
                                                                 (false, true) => kernel_term!(builder, (decl cmp_lt)),
                                                                 (true, false) => kernel_term!(builder, (decl cmp_gt)),
-                                                                _ => a1,
+                                                                _ => first_accumulator,
                                                             });
             let r2 = (expr match (bit_b, bit_c) {
                                                                 (false, true) => kernel_term!(builder, (decl cmp_lt)),
                                                                 (true, false) => kernel_term!(builder, (decl cmp_gt)),
-                                                                _ => a2,
+                                                                _ => second_accumulator,
                                                             });
             let r3 = (expr match (bit_a, bit_c) {
                                                                 (false, true) => kernel_term!(builder, (decl cmp_lt)),
                                                                 (true, false) => kernel_term!(builder, (decl cmp_gt)),
-                                                                _ => a3,
+                                                                _ => third_accumulator,
                                                             });
             let h2_ty = (id cmp3_type, (call pos_cmp_acc, bsub, csub, r2), (decl cmp_lt));
-            let comb_ty = (arrow (id cmp3_type, a1, (decl cmp_lt)), (id cmp3_type, a2, (decl cmp_lt)), (id cmp3_type, a3, (decl cmp_lt)));
+            let comb_ty = (arrow (id cmp3_type, first_accumulator, (decl cmp_lt)), (id cmp3_type, second_accumulator, (decl cmp_lt)), (id cmp3_type, third_accumulator, (decl cmp_lt)));
             (lam [
                 h1: (id cmp3_type, (call pos_cmp_acc, (var "a'"), bsub, r1), (decl cmp_lt)),
                 h2: (shift h2_ty, 0, 1),
@@ -795,26 +795,26 @@ pub(in crate::arithmetic) fn emit_binary_order_laws(
         (lam [acc1: cmp3_type, acc2: cmp3_type, acc3: cmp3_type] {
             let bsub = (shift b1_c, 0, 3);
             let csub = (shift csub, 0, 3);
-            let a1 = (var acc1);
-            let a2 = (var acc2);
-            let a3 = (var acc3);
+            let first_accumulator = (var acc1);
+            let second_accumulator = (var acc2);
+            let third_accumulator = (var acc3);
             let r1 = (expr match (bit_a, bit_b) {
                                                                 (false, true) => kernel_term!(builder, (decl cmp_lt)),
                                                                 (true, false) => kernel_term!(builder, (decl cmp_gt)),
-                                                                _ => a1,
+                                                                _ => first_accumulator,
                                                             });
             let r2 = (expr match (bit_b, bit_c) {
                                                                 (false, true) => kernel_term!(builder, (decl cmp_lt)),
                                                                 (true, false) => kernel_term!(builder, (decl cmp_gt)),
-                                                                _ => a2,
+                                                                _ => second_accumulator,
                                                             });
             let r3 = (expr match (bit_a, bit_c) {
                                                                 (false, true) => kernel_term!(builder, (decl cmp_lt)),
                                                                 (true, false) => kernel_term!(builder, (decl cmp_gt)),
-                                                                _ => a3,
+                                                                _ => third_accumulator,
                                                             });
             let h2_ty = (id cmp3_type, (call pos_cmp_acc, bsub, csub, r2), (decl cmp_lt));
-            let comb_ty = (arrow (id cmp3_type, a1, (decl cmp_lt)), (id cmp3_type, a2, (decl cmp_lt)), (id cmp3_type, a3, (decl cmp_lt)));
+            let comb_ty = (arrow (id cmp3_type, first_accumulator, (decl cmp_lt)), (id cmp3_type, second_accumulator, (decl cmp_lt)), (id cmp3_type, third_accumulator, (decl cmp_lt)));
             (lam [
                 h1: (id cmp3_type, (call pos_cmp_acc, (var "a'"), bsub, r1), (decl cmp_lt)),
                 h2: (shift h2_ty, 0, 1),

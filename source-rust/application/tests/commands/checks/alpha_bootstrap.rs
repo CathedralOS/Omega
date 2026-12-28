@@ -20,11 +20,11 @@ machine main() crashes? Trap {
         )],
     );
     let root = root.path();
-    let run = |args: &[&str]| {
-        let result = omega(root, args);
+    let run = |arguments: &[&str]| {
+        let result = omega(root, arguments);
         assert!(
             result.status.success(),
-            "{args:?}: {}",
+            "{arguments:?}: {}",
             String::from_utf8_lossy(&result.stderr)
         );
         String::from_utf8(result.stdout).unwrap()

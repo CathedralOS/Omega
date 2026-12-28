@@ -99,7 +99,7 @@ fn storage_home(
     if let Some(previous) = at.1.checked_sub(1)
         && let Some(node) = function
             .block(at.0)
-            .and_then(|b| b.nodes.get(previous as usize))
+            .and_then(|block| block.nodes.get(previous as usize))
         && let O::EstablishReference {
             result,
             source,
@@ -801,7 +801,7 @@ mod lookup_tests {
 
         // Sparse keys fall back to binary search cleanly.
         let sparse: Vec<_> = (1u64..=80)
-            .map(|i| (ValueId::new(i * 5).unwrap(), i))
+            .map(|value_index| (ValueId::new(value_index * 5).unwrap(), value_index))
             .collect();
         assert_eq!(lookup(&sparse, ValueId::new(400).unwrap()), Some(&80));
         assert_eq!(lookup(&sparse, ValueId::new(399).unwrap()), None);

@@ -67,14 +67,19 @@ fn is_case(raw: u64, tested: StructuralCaseId) -> Proposition {
     }
 }
 
-fn read(raw: u64, of: StructuralCaseId, at: StructuralFieldId, ty: ScalarType) -> ScalarTerm {
+fn read(
+    raw: u64,
+    of: StructuralCaseId,
+    at: StructuralFieldId,
+    value_type: ScalarType,
+) -> ScalarTerm {
     ScalarTerm::StructuralRead {
         root: place(raw),
         path: vec![
             ScalarReadProjection::Static(CanonicalStructuralPathSegment::Case(of)),
             ScalarReadProjection::Static(CanonicalStructuralPathSegment::Field(at)),
         ],
-        scalar_type: ty,
+        scalar_type: value_type,
     }
 }
 
@@ -87,9 +92,9 @@ fn nonzero(term: ScalarTerm) -> Proposition {
     Proposition::LessThan(zero, term)
 }
 
-fn identity(left: u64, right: u64, ty: StructuralTypeId) -> Proposition {
+fn identity(left: u64, right: u64, type_id: StructuralTypeId) -> Proposition {
     let input = |raw| ClauseValue {
-        carrier: ClauseCarrier::Structural(ty),
+        carrier: ClauseCarrier::Structural(type_id),
         operand: ClauseOperand::Input(StructuralCaseSubject::new(place(raw), Vec::new())),
     };
     Proposition::DeclarationIdentity(ClauseIdentity {
@@ -139,9 +144,9 @@ fn refusal(result: Result<BoundedImplicationType, BoundedTheoremError>) -> Strin
 fn a_case_test_and_its_payload_read_form_one_implication_over_the_sum() {
     let premise = is_case(1, case(1));
     let conclusion = nonzero(read(1, case(1), field(1), u8_type()));
-    let ty = denote(&[subject(1, choice(u8_type()))], &[premise], &conclusion).unwrap();
+    let value_type = denote(&[subject(1, choice(u8_type()))], &[premise], &conclusion).unwrap();
     // The input, two bounds on each of `x` and `y`, and the premise.
-    assert_well_formed(ty, 6);
+    assert_well_formed(value_type, 6);
 }
 
 #[test]
@@ -162,8 +167,8 @@ fn a_boolean_payload_is_read_at_its_carrier() {
         read(1, case(2), field(2), ScalarType::Boolean),
         ScalarTerm::Boolean(true),
     );
-    let ty = denote(&[subject(1, choice(ScalarType::Boolean))], &[], &conclusion).unwrap();
-    assert_well_formed(ty, 1);
+    let value_type = denote(&[subject(1, choice(ScalarType::Boolean))], &[], &conclusion).unwrap();
+    assert_well_formed(value_type, 1);
 }
 
 #[test]
@@ -219,14 +224,14 @@ fn a_float_payload_is_read_at_its_carrier() {
         read(1, case(1), field(1), float),
         ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary32(0x3f80_0000)),
     );
-    let ty = denote(
+    let value_type = denote(
         &[subject(1, choice(float))],
         &[premise],
         &is_case(1, case(1)),
     )
     .unwrap();
     // The input and the premise: a float payload has no integer bounds.
-    assert_well_formed(ty, 2);
+    assert_well_formed(value_type, 2);
 }
 
 /// A read of a float payload at the other format is not its field.
@@ -254,18 +259,18 @@ fn a_float_payload_read_at_another_format_is_refused() {
 
 #[test]
 fn a_recursive_sum_is_one_value_of_its_inductive_declaration() {
-    let ty = denote(
+    let value_type = denote(
         &[subject(1, nat())],
         &[is_case(1, case(4))],
         &is_case(1, case(4)),
     )
     .unwrap();
-    assert_well_formed(ty, 2);
+    assert_well_formed(value_type, 2);
 }
 
 /// The constructor of case `index` in the type's signature.
-fn constructor(ty: &mut BoundedImplicationType, index: u32) -> TermHandle {
-    let declaration = ty
+fn constructor(value_type: &mut BoundedImplicationType, index: u32) -> TermHandle {
+    let declaration = value_type
         .signature
         .iter()
         .position(|declaration| {
@@ -273,7 +278,7 @@ fn constructor(ty: &mut BoundedImplicationType, index: u32) -> TermHandle {
                 if constructor_index == index)
         })
         .expect("the sum's constructor") as u32;
-    ty.arena.insert(Term::Constant {
+    value_type.arena.insert(Term::Constant {
         declaration,
         levels: Vec::new(),
     })
@@ -281,9 +286,13 @@ fn constructor(ty: &mut BoundedImplicationType, index: u32) -> TermHandle {
 
 /// Whether the premise's proposition, at the given value of the sum input,
 /// is the identity of `found` with `0` in `Two`.
-fn premise_at(ty: &mut BoundedImplicationType, value: TermHandle, found: TermHandle) -> bool {
-    let zero = ty.arena.insert(Term::TwoZero);
-    premise_is(ty, value, found, zero)
+fn premise_at(
+    value_type: &mut BoundedImplicationType,
+    value: TermHandle,
+    found: TermHandle,
+) -> bool {
+    let zero = value_type.arena.insert(Term::TwoZero);
+    premise_is(value_type, value, found, zero)
 }
 
 /// Whether the premise's proposition, at the given value of the sum input,
@@ -369,7 +378,7 @@ fn a_field_of_a_recursive_case_is_not_a_scalar_payload() {
 fn two_inputs_of_one_sum_share_its_declaration_and_compare_by_identity() {
     let shape = choice(u8_type());
     let ty_id = shape.structural_type;
-    let ty = denote(
+    let value_type = denote(
         &[subject(1, shape.clone()), subject(2, shape)],
         &[identity(1, 2, ty_id)],
         &identity(2, 1, ty_id),
@@ -377,7 +386,7 @@ fn two_inputs_of_one_sum_share_its_declaration_and_compare_by_identity() {
     .unwrap();
     // The two inputs, each with two bounds on each of `x` and `y`, and the
     // premise.
-    assert_well_formed(ty, 11);
+    assert_well_formed(value_type, 11);
 }
 
 #[test]

@@ -404,7 +404,7 @@ fn a_nested_declaration_retains_enclosing_static_parameters_even_when_unused() {
             .items
             .type_parameters(data(&syntax, name).type_parameters)
             .iter()
-            .map(|p| p.name.as_str(&syntax))
+            .map(|parameter| parameter.name.as_str(&syntax))
             .collect::<Vec<_>>()
     };
     assert_eq!(parameters("Envelope::Body"), ["T"]);

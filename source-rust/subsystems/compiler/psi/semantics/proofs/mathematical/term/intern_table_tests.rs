@@ -6,9 +6,9 @@ fn compact_intern_table_deduplicates_across_growth_and_frozen_prefix() {
     let base_var = arena.insert(Term::Variable(0));
     let mut prefix_chain = base_var;
     let mut prefix_handles = Vec::with_capacity(256);
-    for decl_index in 0..256u32 {
+    for declaration_index in 0..256u32 {
         let arg = arena.insert(Term::Constant {
-            declaration: decl_index,
+            declaration: declaration_index,
             levels: Vec::new(),
         });
         prefix_chain = arena.insert(Term::Apply {
@@ -49,9 +49,9 @@ fn compact_intern_table_deduplicates_across_growth_and_frozen_prefix() {
     });
     let mut local_chain = local_root;
     let mut local_handles = Vec::with_capacity(256);
-    for decl_index in 0..256u32 {
+    for declaration_index in 0..256u32 {
         let arg = delta.insert(Term::Constant {
-            declaration: 512 + decl_index,
+            declaration: 512 + declaration_index,
             levels: Vec::new(),
         });
         local_chain = delta.insert(Term::Apply {

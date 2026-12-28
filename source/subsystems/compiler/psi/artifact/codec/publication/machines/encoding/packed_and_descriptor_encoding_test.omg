@@ -18,7 +18,7 @@ use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.om
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use publication/canonical_publish.omg as canon;
-use publication/machines/encoding/extended_operation_encoding.omg as ext_enc;
+use publication/machines/encoding/extended_operation_encoding.omg;
 use publication/machines/encoding/packed_and_descriptor_encoding.omg as packed_desc;
 use publication/sections/contracts/contract_digest.omg;
 
@@ -85,9 +85,9 @@ machine reset_args_fixture(
 
 machine verify_decode_exact(
     bytes: @[u8],
-    encoded_len: u64
+    encoded_length: u64
 ) -> bool8 {
-    let outcome: bool8 = match encoded_len <= bytes.length {
+    let outcome: bool8 = match encoded_length <= bytes.length {
         false -> false,
         true -> {
             mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: 0u64 };
@@ -102,7 +102,7 @@ machine verify_decode_exact(
             let result: |mb_fields|::OperationResult = |mb_fields|::OperationResult { .. };
             let status: u8 = |op_decode|::decode_operation_kind(
                 @mutable reader,
-                @bytes[0u64..encoded_len],
+                @bytes[0u64..encoded_length],
                 @mutable selected,
                 @mutable edges[..],
                 |cat_root|::CallableScope::Detached,
@@ -115,7 +115,7 @@ machine verify_decode_exact(
                 @mutable goals[..],
                 result
             );
-            status == |decl_err|::CODEC_OK && reader.offset == encoded_len
+            status == |decl_err|::CODEC_OK && reader.offset == encoded_length
         }
     };
     outcome
@@ -125,21 +125,29 @@ machine round_trip_ok(
     input: @|canon|::CanonicalPublishInput,
     artifact: @mutable [u8],
     sop: |canon|::PublishedStructOp,
-    expected_len: u64
+    expected_length: u64
 ) -> bool8 {
     let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && expected_len >= 1u64 && expected_len <= artifact.length {
+            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && expected_length >= 1u64 && expected_length <= artifact.length {
         false -> false,
         true -> {
-            let valid: bool8 = |ext_enc|::is_extended_struct_op_tag(sop.op_tag) && |ext_enc|::validate_extended_struct_op(input, sop);
+            let valid: bool8 = |extended_operation_encoding|::is_extended_struct_op_tag(sop.op_tag) && |extended_operation_encoding|::validate_extended_struct_op(
+                input,
+                sop
+            );
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            let enc_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
             mutable short_writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let short_status: u8 = |ext_enc|::encode_struct_op_extended(input, @mutable artifact[0u64..expected_len - 1u64], @mutable short_writer, sop);
+            let short_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(
+                input,
+                @mutable artifact[0u64..expected_length - 1u64],
+                @mutable short_writer,
+                sop
+            );
             let truncated_ok: bool8 = short_status == |decl_err|::CODEC_ERR_UNEXPECTED_END && short_writer.offset == 0u64;
-            valid && enc_status == |decl_err|::CODEC_OK && writer.offset == expected_len && artifact[0] == sop.op_tag && truncated_ok && verify_decode_exact(
+            valid && enc_status == |decl_err|::CODEC_OK && writer.offset == expected_length && artifact[0] == sop.op_tag && truncated_ok && verify_decode_exact(
                 @artifact[..],
-                expected_len
+                expected_length
             )
         }
     };
@@ -158,8 +166,8 @@ machine rejects_without_writing(
             artifact[0] = 0xAAu8;
             artifact[1] = 0xBBu8;
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 0u64, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let valid: bool8 = |ext_enc|::validate_extended_struct_op(input, sop);
-            let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
+            let valid: bool8 = |extended_operation_encoding|::validate_extended_struct_op(input, sop);
+            let enc_status: u8 = |extended_operation_encoding|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
             !valid && enc_status != |decl_err|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8
         }
     };
@@ -957,7 +965,7 @@ public machine test_slice_a2_negative_twins_and_opaque_write_frames(
 
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |atomic_wire|::OP_ATOMIC_ACCESS, .. };
     require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
-    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |ext_enc|::OP_ATOMIC_FENCE, .. };
+    buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |extended_operation_encoding|::OP_ATOMIC_FENCE, .. };
     require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));
     buffers.input.struct_ops[0] = |canon|::PublishedStructOp { op_tag: |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED, .. };
     require_ok(!|contract_digest|::publish_empty_frame(@buffers.input, spec));

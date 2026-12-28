@@ -2,45 +2,45 @@
 // read/typing/types/literals.rs::evaluated_anonymous_integer.
 // Keep exact values only along the active path. Only the completed
 // integer belongs on the prepared page, even under an explicit cast.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use {omega_bignum}/bignum.omg as bn;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+use {omega_bignum}/bignum.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 
 data Frame [copy] {
-    site: |rel|::PageHandle;
+    site: |relocation|::PageHandle;
     operator: |exprs|::BinaryOperator;
-    right: |rel|::PageHandle;
-    left: |bn|::BigRational;
+    right: |relocation|::PageHandle;
+    left: |bignum|::BigRational;
 }
 
 public machine prepare(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
-    root: |rel|::PageHandle,
+    root: |relocation|::PageHandle,
     explicit_cast: bool8,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    match |dyn|::allocate::<Frame>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            let at: u64 = root.arena_index as u64;
-            let span: |rel|::SyntaxSpan = match at > 0 && at <= page.count && at <= page.spans.length {
-                true -> |exprs|::expr_spans_get(page, at - 1).span,
-                false -> |rel|::SyntaxSpan { .. }
+    match |dynamic_buffer|::allocate::<Frame>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
+            let root_index: u64 = root.arena_index as u64;
+            let span: |relocation|::SyntaxSpan = match root_index > 0 && root_index <= page.count && root_index <= page.spans.length {
+                true -> |exprs|::expr_spans_get(page, root_index - 1).span,
+                false -> |relocation|::SyntaxSpan { .. }
             };
             |prep|::record_refusal(prepared, |prep|::PREP_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0);
         },
-        |dyn|::CreateOutcome::Ok { buffer as frames_initial } -> {
-            mutable frames: |dyn|::DynamicBuffer<Frame> = move frames_initial;
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as frames_initial } -> {
+            mutable frames: |dynamic_buffer|::DynamicBuffer<Frame> = move frames_initial;
             mutable depth: u64 = 0u64;
-            mutable current: |rel|::PageHandle = root;
-            mutable value: |bn|::BigRational = |bn|::br_invalid();
+            mutable current: |relocation|::PageHandle = root;
+            mutable value: |bignum|::BigRational = |bignum|::br_invalid();
             let error: u8 = evaluate_dynamic(
                 page,
                 typed,
@@ -52,7 +52,7 @@ public machine prepare(
                 @mutable value,
                 |exprs|::EXPRESSION_SLOT_LIMIT * 2
             );
-            |dyn|::release::<Frame>(move frames);
+            |dynamic_buffer|::release::<Frame>(move frames);
             publish_result(page, root, error, current, value, prepared);
         }
     };
@@ -60,32 +60,32 @@ public machine prepare(
 
 machine publish_result(
     page: @|exprs|::ExpressionTable,
-    root: |rel|::PageHandle,
+    root: |relocation|::PageHandle,
     error: u8,
-    current: |rel|::PageHandle,
-    value: |bn|::BigRational,
+    current: |relocation|::PageHandle,
+    value: |bignum|::BigRational,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let index: u64 = root.arena_index as u64;
     let result: u8 = match {
         error != |prep|::PREP_REFUSAL_NONE -> error,
         index == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
-        !|dyn|::ensure_len_zeroed_in_place::<|prep|::ConstValue>(@mutable prepared.expr_const, index) -> |prep|::PREP_REFUSAL_CAPACITY,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|prep|::ConstValue>(@mutable prepared.expr_const, index) -> |prep|::PREP_REFUSAL_CAPACITY,
         _ -> {
-            let expr_consts: @mutable [|prep|::ConstValue] = |dyn|::as_mut_slice::<|prep|::ConstValue>(@mutable prepared.expr_const);
-            mutable integer: |bn|::BigInt;
+            let expression_consts: @mutable [|prep|::ConstValue] = |dynamic_buffer|::as_mut_slice::<|prep|::ConstValue>(@mutable prepared.expr_const);
+            mutable integer: |bignum|::BigInt;
             mutable positive: u64;
             mutable negative: i64;
             match {
-                !|bn|::br_to_integer_exact(value, @mutable integer) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
-                |bn|::bi_to_u64(integer, @mutable positive) -> {
-                    expr_consts[index - 1] = |prep|::const_uint(positive);
+                !|bignum|::br_to_integer_exact(value, @mutable integer) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                |bignum|::bi_to_u64(integer, @mutable positive) -> {
+                    expression_consts[index - 1] = |prep|::const_uint(positive);
                     |prep|::PREP_REFUSAL_NONE
                 },
-                |bn|::bi_to_i64(integer, @mutable negative) -> {
-                    expr_consts[index - 1] = |prep|::const_int(negative);
+                |bignum|::bi_to_i64(integer, @mutable negative) -> {
+                    expression_consts[index - 1] = |prep|::const_int(negative);
                     |prep|::PREP_REFUSAL_NONE
                 },
                 _ -> |prep|::PREP_REFUSAL_CONST_OVERFLOW
@@ -94,10 +94,10 @@ machine publish_result(
     };
     match result != |prep|::PREP_REFUSAL_NONE {
         true -> {
-            let at: u64 = current.arena_index as u64;
-            let span: |rel|::SyntaxSpan = match at > 0 && at <= page.count && at <= page.spans.length {
-                true -> |exprs|::expr_spans_get(page, at - 1).span,
-                false -> |rel|::SyntaxSpan { .. }
+            let current_index: u64 = current.arena_index as u64;
+            let span: |relocation|::SyntaxSpan = match current_index > 0 && current_index <= page.count && current_index <= page.spans.length {
+                true -> |exprs|::expr_spans_get(page, current_index - 1).span,
+                false -> |relocation|::SyntaxSpan { .. }
             };
             |prep|::record_refusal(prepared, result, span.start as u64, span.end as u64, 0);
         },
@@ -112,13 +112,13 @@ machine evaluate_dynamic(
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
     explicit_cast: bool8,
-    frames: @mutable |dyn|::DynamicBuffer<Frame>,
+    frames: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
     depth: @mutable u64,
-    current: @mutable |rel|::PageHandle,
-    value: @mutable |bn|::BigRational,
+    current: @mutable |relocation|::PageHandle,
+    value: @mutable |bignum|::BigRational,
     fuel: u64
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     terminates by fuel
 {
     let outcome: u8 = match {
@@ -127,7 +127,7 @@ machine evaluate_dynamic(
         _ -> {
             let error: u8 = match value.valid == 0 {
                 true -> enter_dynamic(page, typed, generation, frames, depth, current, value),
-                false -> resume_slice(explicit_cast, |dyn|::as_mut_slice::<Frame>(frames), depth, current, value)
+                false -> resume_slice(explicit_cast, |dynamic_buffer|::as_mut_slice::<Frame>(frames), depth, current, value)
             };
             match error == |prep|::PREP_REFUSAL_NONE {
                 true -> evaluate_dynamic(page, typed, generation, explicit_cast, frames, depth, current, value, fuel - 1),
@@ -142,14 +142,14 @@ machine enter_dynamic(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     generation: u32,
-    frames_buf: @mutable |dyn|::DynamicBuffer<Frame>,
+    frames_buf: @mutable |dynamic_buffer|::DynamicBuffer<Frame>,
     depth_ref: @mutable u64,
-    current_ref: @mutable |rel|::PageHandle,
-    value_ref: @mutable |bn|::BigRational
+    current_ref: @mutable |relocation|::PageHandle,
+    value_ref: @mutable |bignum|::BigRational
 ) -> u8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let current: |rel|::PageHandle = $current_ref;
+    let current: |relocation|::PageHandle = $current_ref;
     let index: u64 = current.arena_index as u64;
     let depth: u64 = $depth_ref;
     let outcome: u8 = match {
@@ -164,10 +164,10 @@ machine enter_dynamic(
                         entry.value.has_landing -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         entry.value.is_large -> |prep|::PREP_REFUSAL_CONST_OVERFLOW,
                         _ -> {
-                            let magnitude: |bn|::BigInt = |bn|::bi_from_u64(entry.value.magnitude);
-                            $value_ref = |bn|::br_from_bigint(
+                            let magnitude: |bignum|::BigInt = |bignum|::bi_from_u64(entry.value.magnitude);
+                            $value_ref = |bignum|::br_from_bigint(
                                 match entry.value.negative {
-                                    true -> |bn|::bi_negate(magnitude),
+                                    true -> |bignum|::bi_negate(magnitude),
                                     false -> magnitude
                                 }
                             );
@@ -181,9 +181,9 @@ machine enter_dynamic(
                         |types|::call_targets_get(typed, index - 1) != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
                         expression.policy != |numeric|::ARITH_EXACT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         depth == 18446744073709551615u64 -> |prep|::PREP_REFUSAL_CAPACITY,
-                        !|dyn|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) -> |prep|::PREP_REFUSAL_CAPACITY,
+                        !|dynamic_buffer|::ensure_len_zeroed_in_place::<Frame>(frames_buf, depth + 1u64) -> |prep|::PREP_REFUSAL_CAPACITY,
                         _ -> {
-                            let frames: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(frames_buf);
+                            let frames: @mutable [Frame] = |dynamic_buffer|::as_mut_slice::<Frame>(frames_buf);
                             frames[depth] = Frame {
                                 site: current,
                                 operator: expression.operator,
@@ -205,8 +205,8 @@ machine resume_slice(
     explicit_cast: bool8,
     frames: @mutable [Frame],
     depth_ref: @mutable u64,
-    current_ref: @mutable |rel|::PageHandle,
-    value_ref: @mutable |bn|::BigRational
+    current_ref: @mutable |relocation|::PageHandle,
+    value_ref: @mutable |bignum|::BigRational
 ) -> u8 {
     let depth: u64 = $depth_ref;
     let outcome: u8 = match depth > 0 && depth <= frames.length {
@@ -217,24 +217,24 @@ machine resume_slice(
                 true -> {
                     frames[depth - 1].left = $value_ref;
                     $current_ref = frame.right;
-                    $value_ref = |bn|::br_invalid();
+                    $value_ref = |bignum|::br_invalid();
                     |prep|::PREP_REFUSAL_NONE
                 },
                 false -> {
                     $depth_ref = depth - 1;
                     $current_ref = frame.site;
-                    let right: |bn|::BigRational = $value_ref;
-                    let value: |bn|::BigRational = match frame.operator {
-                        |exprs|::BinaryOperator::Add -> |bn|::br_add(frame.left, right),
-                        |exprs|::BinaryOperator::Subtract -> |bn|::br_sub(frame.left, right),
-                        |exprs|::BinaryOperator::Multiply -> |bn|::br_mul(frame.left, right),
-                        |exprs|::BinaryOperator::Divide -> |bn|::br_div(frame.left, right),
-                        _ -> |bn|::br_invalid()
+                    let right: |bignum|::BigRational = $value_ref;
+                    let value: |bignum|::BigRational = match frame.operator {
+                        |exprs|::BinaryOperator::Add -> |bignum|::br_add(frame.left, right),
+                        |exprs|::BinaryOperator::Subtract -> |bignum|::br_sub(frame.left, right),
+                        |exprs|::BinaryOperator::Multiply -> |bignum|::br_mul(frame.left, right),
+                        |exprs|::BinaryOperator::Divide -> |bignum|::br_div(frame.left, right),
+                        _ -> |bignum|::br_invalid()
                     };
                     match {
-                        frame.operator in |exprs|::BinaryOperator::Divide && |bn|::br_is_zero(right) -> |prep|::PREP_REFUSAL_DIV_BY_ZERO,
+                        frame.operator in |exprs|::BinaryOperator::Divide && |bignum|::br_is_zero(right) -> |prep|::PREP_REFUSAL_DIV_BY_ZERO,
                         value.valid == 0 -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
-                        !explicit_cast && !|bn|::br_is_integer(value) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
+                        !explicit_cast && !|bignum|::br_is_integer(value) -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         _ -> {
                             $value_ref = value;
                             |prep|::PREP_REFUSAL_NONE

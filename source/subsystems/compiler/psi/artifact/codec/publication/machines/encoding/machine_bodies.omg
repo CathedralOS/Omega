@@ -23,14 +23,14 @@ machine write_ranked_scc(
             match ok_bounds {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
-                    let hdr: |mwire|::WireCursor = |mwire|::encode_ranked_scc_header(
+                    let after_ranked_scc_header: |mwire|::WireCursor = |mwire|::encode_ranked_scc_header(
                         out,
                         offset,
                         |mwire|::RankedSccHeader { is_present: true, component_count: rcc as u32 }
                     );
-                    match hdr.code == |mwire|::OK {
+                    match after_ranked_scc_header.code == |mwire|::OK {
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
-                        true -> write_ranked_components_out(input, out, hdr.offset, frc, rcc, 0u64)
+                        true -> write_ranked_components_out(input, out, after_ranked_scc_header.offset, frc, rcc, 0u64)
                     }
                 }
             }
@@ -164,17 +164,17 @@ machine write_ranked_scc(
                         && bc <= |canon|::CANONICAL_MAX_RANKED_BLOCKS && ec <= |canon|::CANONICAL_MAX_RANKED_EDGES {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
-                        let c0: |mwire|::WireCursor = |mwire|::encode_ranked_component_header(out, offset, bc as u32);
-                        let w_blks: |codec_bytes|::WriteResult = match c0.code == |mwire|::OK {
-                            true -> write_ranked_blocks_out(input, out, c0.offset, bf, bc, 0u64),
+                        let after_ranked_component_header: |mwire|::WireCursor = |mwire|::encode_ranked_component_header(out, offset, bc as u32);
+                        let w_blks: |codec_bytes|::WriteResult = match after_ranked_component_header.code == |mwire|::OK {
+                            true -> write_ranked_blocks_out(input, out, after_ranked_component_header.offset, bf, bc, 0u64),
                             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
-                        let c1: |mwire|::WireCursor = match w_blks.ok {
+                        let after_ranked_edge_count: |mwire|::WireCursor = match w_blks.ok {
                             true -> |mwire|::encode_ranked_edge_count(out, w_blks.next_pos, ec as u32),
                             false -> |mwire|::WireCursor { code: |mwire|::ERR_BUFFER_TOO_SMALL, offset: offset }
                         };
-                        let w_edges: |codec_bytes|::WriteResult = match c1.code == |mwire|::OK {
-                            true -> write_ranked_edges_out(input, out, c1.offset, ef, ec, 0u64),
+                        let w_edges: |codec_bytes|::WriteResult = match after_ranked_edge_count.code == |mwire|::OK {
+                            true -> write_ranked_edges_out(input, out, after_ranked_edge_count.offset, ef, ec, 0u64),
                             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                         };
                         match w_edges.ok {
@@ -208,11 +208,11 @@ machine write_machine_bodies(
             match calls > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
-                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
+                    let spec_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(semantic_out, offset, spec.id);
                     // Field 2: assembly_target_requirement = 0 (Any)
-                    let w1_tgt: |codec_bytes|::WriteResult = match w0.ok {
-                        true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 0u8),
-                        _ -> w0
+                    let w1_tgt: |codec_bytes|::WriteResult = match spec_id_write_result.ok {
+                        true -> |codec_bytes|::write_byte(semantic_out, spec_id_write_result.next_pos, 0u8),
+                        _ -> spec_id_write_result
                     };
                     // Field 3: optional attachment (0 or 1 + u64 structural type ID)
                     let w1a: |codec_bytes|::WriteResult = match w1_tgt.ok {
@@ -245,36 +245,36 @@ machine write_machine_bodies(
                         _ -> w1p
                     };
                     // Field 7: call_formations
-                    let w2: |codec_bytes|::WriteResult = match w1c.ok {
+                    let write_result: |codec_bytes|::WriteResult = match w1c.ok {
                         true -> |codec_bytes|::write_u32(semantic_out, w1c.next_pos, (calls + ext_exits) as u32),
                         _ -> w1c
                     };
-                    let w3_ops: |codec_bytes|::WriteResult = match w2.ok {
-                        true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w2.next_pos, spec, false, 0u64),
+                    let w3_ops: |codec_bytes|::WriteResult = match write_result.ok {
+                        true -> |block_encoding|::write_call_formations_pass(input, semantic_out, write_result.next_pos, spec, false, 0u64),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     };
-                    let w3: |codec_bytes|::WriteResult = match w3_ops.ok {
+                    let call_formations_pass_write_result: |codec_bytes|::WriteResult = match w3_ops.ok {
                         true -> |block_encoding|::write_call_formations_pass(input, semantic_out, w3_ops.next_pos, spec, true, 0u64),
                         _ -> w3_ops
                     };
                     // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
-                    let w4: |codec_bytes|::WriteResult = match w3.ok {
-                        true -> |publication_lists|::write_zero_u32s(semantic_out, w3.next_pos, 3u64),
-                        _ -> w3
+                    let zero_u32s_write_result: |codec_bytes|::WriteResult = match call_formations_pass_write_result.ok {
+                        true -> |publication_lists|::write_zero_u32s(semantic_out, call_formations_pass_write_result.next_pos, 3u64),
+                        _ -> call_formations_pass_write_result
                     };
                     // Fields 11..12: entry + blocks
-                    let w5: |codec_bytes|::WriteResult = match w4.ok {
-                        true -> |block_encoding|::write_machine_blocks(input, @mutable scratch.calls, semantic_out, w4.next_pos, spec),
-                        _ -> w4
+                    let spec_write_result: |codec_bytes|::WriteResult = match zero_u32s_write_result.ok {
+                        true -> |block_encoding|::write_machine_blocks(input, @mutable scratch.calls, semantic_out, zero_u32s_write_result.next_pos, spec),
+                        _ -> zero_u32s_write_result
                     };
                     // Field 13: contract
-                    let w6: |codec_bytes|::WriteResult = match w5.ok {
-                        true -> |machine_signatures|::write_machine_signature(input, scratch, semantic_out, w5.next_pos, machine_index, spec),
-                        _ -> w5
+                    let spec_write_result_2: |codec_bytes|::WriteResult = match spec_write_result.ok {
+                        true -> |machine_signatures|::write_machine_signature(input, scratch, semantic_out, spec_write_result.next_pos, machine_index, spec),
+                        _ -> spec_write_result
                     };
-                    match w6.ok {
-                        true -> write_machine_bodies(input, scratch, semantic_out, w6.next_pos, machine_index + 1u64),
-                        _ -> w6
+                    match spec_write_result_2.ok {
+                        true -> write_machine_bodies(input, scratch, semantic_out, spec_write_result_2.next_pos, machine_index + 1u64),
+                        _ -> spec_write_result_2
                     }
                 }
             }

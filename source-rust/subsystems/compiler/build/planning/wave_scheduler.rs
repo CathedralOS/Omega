@@ -173,9 +173,9 @@ impl PackageJobQueue {
         if new_row_words > self.dep_row_words {
             let old_row_words = self.dep_row_words;
             let mut repacked = vec![0u64; self.package_count * new_row_words];
-            for pkg in 0..old_count {
-                let source_offset = pkg * old_row_words;
-                let destination_offset = pkg * new_row_words;
+            for package in 0..old_count {
+                let source_offset = package * old_row_words;
+                let destination_offset = package * new_row_words;
                 repacked[destination_offset..destination_offset + old_row_words]
                     .copy_from_slice(&self.dep_words[source_offset..source_offset + old_row_words]);
             }

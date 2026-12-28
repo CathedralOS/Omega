@@ -5,12 +5,12 @@ use {compiler_facade}/source/parse_diagnostics.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use read_file.omg as input;
 use filesystem_error.omg as errors;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega_source}/source.omg as src;
-use {system}/filesystem/filesystem.omg as fs;
-use {system}/console/stderr.omg as err;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {omega_source}/source.omg as source_tools;
+use {system}/filesystem/filesystem.omg;
+use {system}/console/stderr.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Query [copy] {
     case Syntax;
@@ -22,7 +22,7 @@ public machine inspect(
     query: Query,
     path: @[u8]
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -35,7 +35,7 @@ public machine inspect(
             (false)
         },
         |input|::Result::OutOfMemory -> {
-            |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+            |stderr|::ErrorConsole::write_line("omega: cannot allocate source storage");
             (false)
         },
         |input|::Result::Loaded { buffer, length } -> {
@@ -45,7 +45,7 @@ public machine inspect(
                     parse_bytes(query, path, @storage[0..length])
                 },
                 false -> {
-                    |err|::ErrorConsole::write_line("omega: invalid source length");
+                    |stderr|::ErrorConsole::write_line("omega: invalid source length");
                     (false)
                 }
             };
@@ -59,18 +59,18 @@ public machine inspect(
 machine read_error(
     query: Query,
     path: @[u8],
-    kind: |fs|::ErrorKind
+    kind: |filesystem|::ErrorKind
 )
     reaches |process|::StandardError
 {
     match query {
-        Query::BuildProfiles -> |err|::ErrorConsole::write("error: cannot read "),
-        Query::StandardInput -> |err|::ErrorConsole::write("failed to read stdin"),
+        Query::BuildProfiles -> |stderr|::ErrorConsole::write("error: cannot read "),
+        Query::StandardInput -> |stderr|::ErrorConsole::write("failed to read stdin"),
         Query::Syntax -> {}
     };
-    |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write(": ");
-    |err|::ErrorConsole::write_line(|errors|::message(kind, "could not read source file"));
+    |stderr|::ErrorConsole::write(path);
+    |stderr|::ErrorConsole::write(": ");
+    |stderr|::ErrorConsole::write_line(|errors|::message(kind, "could not read source file"));
 }
 
 // Callers retain the syntax page. Formatting reuses it for each input and
@@ -81,7 +81,7 @@ machine parse_in_workspace(
     bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable reason: [u8; 1024];
@@ -115,7 +115,7 @@ machine parse_in_workspace(
     ) -> bool8
         reaches |process|::StandardError
     {
-        |err|::ErrorConsole::write_line(message);
+        |stderr|::ErrorConsole::write_line(message);
         false
     }
 }
@@ -124,7 +124,7 @@ machine allocation_failed(
 ) -> bool8
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
+    |stderr|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
     false
 }
 
@@ -133,7 +133,7 @@ machine parse_valid_source(
     path: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -155,7 +155,7 @@ machine parse_valid_source_in(
     bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -173,7 +173,7 @@ machine parse_bytes(
     path: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
@@ -192,24 +192,24 @@ machine valid_encoding(
     reaches |process|::StandardError
 {
     mutable message: [u8; 1152];
-    let valid: bool8 = match |src|::validate_source_encoding(bytes) {
-        |src|::SourceEncoding::Invalid { diagnostic } -> {
+    let valid: bool8 = match |source_tools|::validate_source_encoding(bytes) {
+        |source_tools|::SourceEncoding::Invalid { diagnostic } -> {
             match query {
                 Query::BuildProfiles -> {
-                    |err|::ErrorConsole::write("error: cannot read ");
-                    |err|::ErrorConsole::write(path);
-                    |err|::ErrorConsole::write_line(": stream did not contain valid UTF-8");
+                    |stderr|::ErrorConsole::write("error: cannot read ");
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write_line(": stream did not contain valid UTF-8");
                 },
-                Query::StandardInput -> |err|::ErrorConsole::write_line("failed to read stdin: stream did not contain valid UTF-8"),
+                Query::StandardInput -> |stderr|::ErrorConsole::write_line("failed to read stdin: stream did not contain valid UTF-8"),
                 Query::Syntax -> {
-                    let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
-                    |err|::ErrorConsole::write(path);
-                    |err|::ErrorConsole::write_line(@message[0..length]);
+                    let length: u64 = |source_tools|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write_line(@message[0..length]);
                 }
             };
             (false)
         },
-        |src|::SourceEncoding::Valid -> true
+        |source_tools|::SourceEncoding::Valid -> true
     };
     valid
 }
@@ -227,21 +227,21 @@ machine report(
     mutable message: [u8; 1152];
     match query {
         Query::BuildProfiles -> {
-            let length: u64 = |src|::format_source_position(bytes, start, @mutable message[..]);
-            |err|::ErrorConsole::write("error: ");
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write(@message[..length]);
-            |err|::ErrorConsole::write(": ");
-            |err|::ErrorConsole::write_line(reason);
+            let length: u64 = |source_tools|::format_source_position(bytes, start, @mutable message[..]);
+            |stderr|::ErrorConsole::write("error: ");
+            |stderr|::ErrorConsole::write(path);
+            |stderr|::ErrorConsole::write(@message[..length]);
+            |stderr|::ErrorConsole::write(": ");
+            |stderr|::ErrorConsole::write_line(reason);
         },
         _ -> {
-            let length: u64 = |src|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
+            let length: u64 = |source_tools|::format_source_diagnostic("", bytes, start, end, reason, @mutable message[..]);
             match query in Query::StandardInput && length > 0 {
                 // The file diagnostic starts with the colon that follows the path.
-                true -> |err|::ErrorConsole::write_line(@message[1..length]),
+                true -> |stderr|::ErrorConsole::write_line(@message[1..length]),
                 false -> {
-                    |err|::ErrorConsole::write(path);
-                    |err|::ErrorConsole::write_line(@message[..length]);
+                    |stderr|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write_line(@message[..length]);
                 }
             }
         }

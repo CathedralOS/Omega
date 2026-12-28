@@ -557,7 +557,9 @@ mod tests {
     #[test]
     fn suspension_storage_access_survives_wire_and_changes_identity() {
         let table = terminal_psi::TerminalIdentityTable::from(
-            (0..64).map(|i| format!("identity-{i}")).collect::<Vec<_>>(),
+            (0..64)
+                .map(|identity_index| format!("identity-{identity_index}"))
+                .collect::<Vec<_>>(),
         );
         let mut encodings = Vec::new();
         let mut commitments = Vec::new();
@@ -663,7 +665,9 @@ mod tests {
     #[test]
     fn suspension_loan_graph_round_trips_capture_and_dependency_identity() {
         let table = terminal_psi::TerminalIdentityTable::from(
-            (0..64).map(|i| format!("identity-{i}")).collect::<Vec<_>>(),
+            (0..64)
+                .map(|identity_index| format!("identity-{identity_index}"))
+                .collect::<Vec<_>>(),
         );
         use arena::HandleSpan;
         use terminal_psi::{

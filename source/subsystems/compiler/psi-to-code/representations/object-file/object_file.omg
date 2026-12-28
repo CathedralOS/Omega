@@ -4,38 +4,38 @@
 // - Root: `object_file.omg` (entry facade), `names.omg`, `object_plan.omg`, `relocation_free_object.omg`, `target_matrix.omg`
 // - `published/`: published object representation subpackage
 
-use {wire}/codec_bytes.omg as cb;
-use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
-use {published_object}/publication.omg as pub_obj;
-use {published_object}/sections.omg as pub_sec;
-use names.omg as nm;
-use object_plan.omg as op;
-use relocation_free_object.omg as rfo;
-use target_matrix.omg as tm;
+use {wire}/codec_bytes.omg;
+use {backend_calling_conventions}/layout/frame_unwind.omg;
+use {published_object}/publication.omg;
+use {published_object}/sections.omg;
+use names.omg;
+use object_plan.omg;
+use relocation_free_object.omg;
+use target_matrix.omg;
 
 public machine can_declare_retained_entry_storage(
-    existing_names: @[|pub_sec|::NameSpan],
+    existing_names: @[|sections|::NameSpan],
     name_pool: @[u8]
 ) -> bool8 {
-    |pub_sec|::can_declare_image_residence_symbol(existing_names, name_pool)
+    |sections|::can_declare_image_residence_symbol(existing_names, name_pool)
 }
 
 public machine published_object_from_staged_container(
-    container: @|pub_obj|::StagedObjectContainerView
-) -> |pub_obj|::PublishedFunctionObjectView {
-    |pub_obj|::staged_container_published_object(container)
+    container: @|publication|::StagedObjectContainerView
+) -> |publication|::PublishedFunctionObjectView {
+    |publication|::staged_container_published_object(container)
 }
 
 public machine verify_staged_object_placement(
-    container: @|pub_obj|::StagedObjectContainerView,
-    placed: @|pub_obj|::PlacedFunctionTextView,
+    container: @|publication|::StagedObjectContainerView,
+    placed: @|publication|::PlacedFunctionTextView,
     bound_subject_ok: bool8,
     bound_subject_hash: u64,
     contracts_structurally_eq: bool8,
     text_structurally_eq: bool8,
     fixed_activations_structurally_eq: bool8
 ) -> u8 {
-    |pub_obj|::verify_placement(
+    |publication|::verify_placement(
         container,
         placed,
         bound_subject_ok,
@@ -50,8 +50,8 @@ public machine verify_staged_object_placement(
 public machine object_target_policy_for(
     arch: u8,
     format: u8
-) -> |tm|::ObjectTargetPolicy {
-    |tm|::object_target_policy(arch, format)
+) -> |target_matrix|::ObjectTargetPolicy {
+    |target_matrix|::object_target_policy(arch, format)
 }
 
 public machine text_section_name_matches_target_policy(
@@ -59,30 +59,30 @@ public machine text_section_name_matches_target_policy(
     format: u8,
     name: @[u8]
 ) -> bool8 {
-    |tm|::text_section_name_matches_policy(arch, format, name)
+    |target_matrix|::text_section_name_matches_policy(arch, format, name)
 }
 
 // Wires `names`.
 public machine write_canonical_private_machine_symbol(
     machine_id: u64,
     out: @mutable [u8]
-) -> |tm|::WriteNameResult {
-    |nm|::write_canonical_private_machine_symbol_name(machine_id, out)
+) -> |target_matrix|::WriteNameResult {
+    |names|::write_canonical_private_machine_symbol_name(machine_id, out)
 }
 
 public machine matches_canonical_private_machine_symbol(
     name: @[u8],
     machine_id: u64
 ) -> bool8 {
-    |nm|::matches_canonical_private_machine_symbol_name(name, machine_id)
+    |names|::matches_canonical_private_machine_symbol_name(name, machine_id)
 }
 
 public machine find_unique_object_import_symbol(
-    imports: @[|nm|::NormalizedImportRow],
-    symbols: @[|nm|::SymbolPlanView],
+    imports: @[|names|::NormalizedImportRow],
+    symbols: @[|names|::SymbolPlanView],
     locator_digest: [u8; 32]
-) -> |cb|::OptU64 {
-    |nm|::find_unique_import_symbol(imports, symbols, locator_digest)
+) -> |codec_bytes|::OptU64 {
+    |names|::find_unique_import_symbol(imports, symbols, locator_digest)
 }
 
 // Wires `object_plan`.
@@ -95,48 +95,67 @@ public machine check_object_plan_bindings(
     expected_private_refs: @[u64],
     scratch_refs: @mutable [u64]
 ) -> u8 {
-    |op|::check_bindings(encoded_import_digests, symbol_import_digests, scratch_enc, scratch_sym, function_ref_hashes, expected_private_refs, scratch_refs)
+    |object_plan|::check_bindings(
+        encoded_import_digests,
+        symbol_import_digests,
+        scratch_enc,
+        scratch_sym,
+        function_ref_hashes,
+        expected_private_refs,
+        scratch_refs
+    )
 }
 
 public machine emit_object_import_relocations(
-    calls: @[|op|::PlacedImportCallView],
-    callbacks: @[|op|::PlacedCallbackArg],
-    symbols: @[|nm|::SymbolPlanView],
-    function_symbols: @[|nm|::FunctionSymbolRow],
-    imports: @[|nm|::NormalizedImportRow],
-    out_records: @mutable [|op|::RelocationRecord]
-) -> |op|::ImportRelocationsResult {
-    |op|::emit_import_relocations(calls, callbacks, symbols, function_symbols, imports, out_records)
+    calls: @[|object_plan|::PlacedImportCallView],
+    callbacks: @[|object_plan|::PlacedCallbackArg],
+    symbols: @[|names|::SymbolPlanView],
+    function_symbols: @[|names|::FunctionSymbolRow],
+    imports: @[|names|::NormalizedImportRow],
+    out_records: @mutable [|object_plan|::RelocationRecord]
+) -> |object_plan|::ImportRelocationsResult {
+    |object_plan|::emit_import_relocations(calls, callbacks, symbols, function_symbols, imports, out_records)
 }
 
 public machine check_function_unwind_plan_ranges(
-    plan: |op|::FunctionUnwindPlan,
+    plan: |object_plan|::FunctionUnwindPlan,
     prologue_step_count: u64,
     epilogue_step_count: u64,
     epilogue_offset_count: u64
 ) -> bool8 {
-    |op|::function_unwind_plan_ranges_valid(plan, prologue_step_count, epilogue_step_count, epilogue_offset_count)
+    |object_plan|::function_unwind_plan_ranges_valid(plan, prologue_step_count, epilogue_step_count, epilogue_offset_count)
 }
 
 public machine check_function_unwind_plan_frameless(
-    plan: |op|::FunctionUnwindPlan,
-    prologue_steps: @[|fu|::FrameProtocolStep]
+    plan: |object_plan|::FunctionUnwindPlan,
+    prologue_steps: @[|frame_unwind|::FrameProtocolStep]
 ) -> bool8 {
-    |op|::function_unwind_plan_is_frameless(plan, prologue_steps)
+    |object_plan|::function_unwind_plan_is_frameless(plan, prologue_steps)
 }
 
 // Wires `relocation_free_object`.
 public machine validate_relocation_free_object_plan(
-    hdr: |rfo|::RelocationFreeObjectHeader,
+    hdr: |relocation_free_object|::RelocationFreeObjectHeader,
     text_section_name: @[u8],
-    symbols: @[|rfo|::RelocationFreeFunctionSymbolView],
-    imports: @[|rfo|::RelocationFreeImportView],
-    foreign_calls: @[|rfo|::RelocationFreeForeignCallView],
-    fixed_activations: @[|rfo|::RelocationFreeFixedActivationView],
-    image_addrs: @[|rfo|::RelocationFreeImageAddressView],
+    symbols: @[|relocation_free_object|::RelocationFreeFunctionSymbolView],
+    imports: @[|relocation_free_object|::RelocationFreeImportView],
+    foreign_calls: @[|relocation_free_object|::RelocationFreeForeignCallView],
+    fixed_activations: @[|relocation_free_object|::RelocationFreeFixedActivationView],
+    image_addrs: @[|relocation_free_object|::RelocationFreeImageAddressView],
     name_pool: @[u8],
     used_scratch: @mutable [bool8]
 ) -> u8
-    requires imports.length <= used_scratch.length {
-    |rfo|::validate_relocation_free_object(hdr, text_section_name, symbols, imports, foreign_calls, fixed_activations, image_addrs, name_pool, used_scratch)
+    requires imports.length <= used_scratch.length
+{
+    |relocation_free_object|::validate_relocation_free_object(
+        hdr,
+        text_section_name,
+        symbols,
+        imports,
+        foreign_calls,
+        fixed_activations,
+        image_addrs,
+        name_pool,
+        used_scratch
+    )
 }

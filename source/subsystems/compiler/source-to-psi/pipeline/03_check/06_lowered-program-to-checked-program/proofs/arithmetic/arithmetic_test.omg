@@ -1,10 +1,10 @@
 // Verification suite for Stage 06 parameter-width endpoints, offset isolation,
 // bitwise prefix range propagation, and quotient/remainder arithmetic rules.
 
-use widths.omg as wd;
-use ranges.omg as rg;
-use linear.omg as lin;
-use bounds_and_images.omg as bi;
+use widths.omg;
+use ranges.omg;
+use linear.omg;
+use bounds_and_images.omg;
 use arithmetic.omg as entry;
 
 public trait ArithmeticTests {
@@ -28,17 +28,17 @@ machine assert_true(
 
 machine mk_lit(
     value: i64
-) -> |wd|::WidthTermNode {
-    |wd|::WidthTermNode {
-        kind: |wd|::WT_LITERAL,
+) -> |widths|::WidthTermNode {
+    |widths|::WidthTermNode {
+        kind: |widths|::WT_LITERAL,
         value_id: 0u64,
         lit_val: value,
-        carrier_kind: |wd|::CARRIER_MATHEMATICAL,
+        carrier_kind: |widths|::CARRIER_MATHEMATICAL,
         is_param_width: false,
         is_width_binder: false,
         bit_width: 0u64,
-        left: |wd|::NO_NODE,
-        right: |wd|::NO_NODE
+        left: |widths|::NO_NODE,
+        right: |widths|::NO_NODE
     }
 }
 
@@ -47,17 +47,17 @@ machine mk_param_val(
     is_binder: bool8,
     is_param: bool8,
     bits: u64
-) -> |wd|::WidthTermNode {
-    |wd|::WidthTermNode {
-        kind: |wd|::WT_VALUE,
+) -> |widths|::WidthTermNode {
+    |widths|::WidthTermNode {
+        kind: |widths|::WT_VALUE,
         value_id: id,
         lit_val: 0i64,
-        carrier_kind: |wd|::CARRIER_FIXED,
+        carrier_kind: |widths|::CARRIER_FIXED,
         is_param_width: is_param,
         is_width_binder: is_binder,
         bit_width: bits,
-        left: |wd|::NO_NODE,
-        right: |wd|::NO_NODE
+        left: |widths|::NO_NODE,
+        right: |widths|::NO_NODE
     }
 }
 
@@ -65,12 +65,12 @@ machine mk_bin(
     key: u8,
     length: u64,
     range_value: u64
-) -> |wd|::WidthTermNode {
-    |wd|::WidthTermNode {
+) -> |widths|::WidthTermNode {
+    |widths|::WidthTermNode {
         kind: key,
         value_id: 0u64,
         lit_val: 0i64,
-        carrier_kind: |wd|::CARRIER_MATHEMATICAL,
+        carrier_kind: |widths|::CARRIER_MATHEMATICAL,
         is_param_width: false,
         is_width_binder: false,
         bit_width: 0u64,
@@ -84,118 +84,118 @@ public machine test_width_power_endpoints_and_monotonicity()
     crashes? Trap
 {
     // Unsigned u<N> upper = 2^N - 1; from N >= 1, 2 <= 2^N so 1 <= 2^N - 1 holds.
-    let u_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(false, 10u64, |wd|::DIR_UPPER);
-    let one: |wd|::WidthLinearBound = |wd|::literal_width_bound(1i64);
-    assert_true(|wd|::width_linear_le(one, u_max, 1u64));
-    assert_true(!|wd|::width_linear_le(|wd|::literal_width_bound(2i64), u_max, 1u64));
-    assert_true(|wd|::width_linear_le(|wd|::literal_width_bound(3i64), u_max, 2u64));
+    let u_max: |widths|::WidthLinearBound = |widths|::carrier_endpoint_bound(false, 10u64, |widths|::DIR_UPPER);
+    let one: |widths|::WidthLinearBound = |widths|::literal_width_bound(1i64);
+    assert_true(|widths|::width_linear_le(one, u_max, 1u64));
+    assert_true(!|widths|::width_linear_le(|widths|::literal_width_bound(2i64), u_max, 1u64));
+    assert_true(|widths|::width_linear_le(|widths|::literal_width_bound(3i64), u_max, 2u64));
 
     // Signed i<N> upper = 2^(N-1) - 1; from N >= 1, 2^(N-1) >= 1 so 1 need NOT inhabit i<N>,
     // whereas from N >= 2, 2^(N-1) >= 2 so 1 <= 2^(N-1) - 1 holds!
-    let i_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_UPPER);
-    let i_min: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_LOWER);
-    assert_true(!|wd|::width_linear_le(one, i_max, 1u64));
-    assert_true(|wd|::width_linear_le(one, i_max, 2u64));
-    assert_true(|wd|::width_linear_le(i_min, |wd|::literal_width_bound(-1i64), 1u64));
+    let i_max: |widths|::WidthLinearBound = |widths|::carrier_endpoint_bound(true, 10u64, |widths|::DIR_UPPER);
+    let i_min: |widths|::WidthLinearBound = |widths|::carrier_endpoint_bound(true, 10u64, |widths|::DIR_LOWER);
+    assert_true(!|widths|::width_linear_le(one, i_max, 1u64));
+    assert_true(|widths|::width_linear_le(one, i_max, 2u64));
+    assert_true(|widths|::width_linear_le(i_min, |widths|::literal_width_bound(-1i64), 1u64));
 
     // Sum composition: (u_max - 1) + 1 == u_max <= u_max holds for all N >= 1.
-    let minus_one: |wd|::WidthLinearBound = |wd|::literal_width_bound(-1i64);
-    let x_hi: |wd|::WidthLinearBound = |wd|::combine_add_bounds(u_max, minus_one);
-    let sum_hi: |wd|::WidthLinearBound = |wd|::combine_add_bounds(x_hi, one);
-    assert_true(|wd|::width_linear_le(sum_hi, u_max, 1u64));
+    let minus_one: |widths|::WidthLinearBound = |widths|::literal_width_bound(-1i64);
+    let x_hi: |widths|::WidthLinearBound = |widths|::combine_add_bounds(u_max, minus_one);
+    let sum_hi: |widths|::WidthLinearBound = |widths|::combine_add_bounds(x_hi, one);
+    assert_true(|widths|::width_linear_le(sum_hi, u_max, 1u64));
 
     // Symbolic goal coverage on `x + 1 <= (1 << N) - 1`.
-    mutable nodes: [|wd|::WidthTermNode; 16];
+    mutable nodes: [|widths|::WidthTermNode; 16];
     // 0: N (width binder), 1: lit(1), 2: 1 << N, 3: (1 << N) - 1, 4: x (u<N>), 5: x + 1
     nodes[0u64] = mk_param_val(10u64, true, false, 64u64);
     nodes[1u64] = mk_lit(1i64);
-    nodes[2u64] = mk_bin(|wd|::WT_SHIFT_LEFT, 1u64, 0u64);
-    nodes[3u64] = mk_bin(|wd|::WT_SUB, 2u64, 1u64);
+    nodes[2u64] = mk_bin(|widths|::WT_SHIFT_LEFT, 1u64, 0u64);
+    nodes[3u64] = mk_bin(|widths|::WT_SUB, 2u64, 1u64);
     nodes[4u64] = mk_param_val(20u64, false, true, 0u64);
-    nodes[5u64] = mk_bin(|wd|::WT_ADD, 4u64, 1u64);
+    nodes[5u64] = mk_bin(|widths|::WT_ADD, 4u64, 1u64);
     mutable width_stack: [u64; 16];
     mutable width_visited: [bool8; 16];
     let binders: [u64; 1] = [10u64];
-    assert_true(|wd|::width_exponent(@nodes[..], 6u64, 0u64) == 10u64);
-    assert_true(|wd|::mentions_parameter_width_with_scratch(@nodes[..], 6u64, 3u64, @binders[..], @mutable width_stack[..], @mutable width_visited[..]));
-    assert_true(|wd|::width_goal_covered_with_scratch(@nodes[..], 6u64, 5u64, 3u64, @binders[..], @mutable width_stack[..], @mutable width_visited[..]));
+    assert_true(|widths|::width_exponent(@nodes[..], 6u64, 0u64) == 10u64);
+    assert_true(|widths|::mentions_parameter_width_with_scratch(@nodes[..], 6u64, 3u64, @binders[..], @mutable width_stack[..], @mutable width_visited[..]));
+    assert_true(|widths|::width_goal_covered_with_scratch(@nodes[..], 6u64, 5u64, 3u64, @binders[..], @mutable width_stack[..], @mutable width_visited[..]));
 }
 
 public machine test_offset_isolation_from_sums_and_differences()
     satisfies ArithmeticTests::run
     crashes? Trap
 {
-    mutable nodes: [|wd|::WidthTermNode; 32];
-    mutable off_stack: [|wd|::FindOffsetFrame; 32];
-    mutable off_steps: [|wd|::OffsetStep; 32];
-    mutable off_visited: [bool8; 32];
+    mutable nodes: [|widths|::WidthTermNode; 32];
+    mutable offset_stack: [|widths|::FindOffsetFrame; 32];
+    mutable offset_steps: [|widths|::OffsetStep; 32];
+    mutable offset_visited: [bool8; 32];
     // 0: subject x, 1: k1 (lit 3), 2: k2 (lit 5)
     // 3: k1 + x, 4: (k1 + x) + k2, 5: k1 - x (invalid: x negated), 6: x - k1
     nodes[0u64] = mk_param_val(1u64, false, false, 64u64);
     nodes[1u64] = mk_lit(3i64);
     nodes[2u64] = mk_lit(5i64);
-    nodes[3u64] = mk_bin(|wd|::WT_ADD, 1u64, 0u64);
-    nodes[4u64] = mk_bin(|wd|::WT_ADD, 3u64, 2u64);
-    nodes[5u64] = mk_bin(|wd|::WT_SUB, 1u64, 0u64);
-    nodes[6u64] = mk_bin(|wd|::WT_SUB, 0u64, 1u64);
+    nodes[3u64] = mk_bin(|widths|::WT_ADD, 1u64, 0u64);
+    nodes[4u64] = mk_bin(|widths|::WT_ADD, 3u64, 2u64);
+    nodes[5u64] = mk_bin(|widths|::WT_SUB, 1u64, 0u64);
+    nodes[6u64] = mk_bin(|widths|::WT_SUB, 0u64, 1u64);
 
     // Identical term -> found with zero offset.
-    let r_self: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+    let r_self: |widths|::OffsetIsolationResult = |widths|::isolate_offset_from_with_scratch(
         @mutable nodes[..],
         7u64,
         0u64,
         0u64,
-        @mutable off_stack[..],
-        @mutable off_steps[..],
-        @mutable off_visited[..]
+        @mutable offset_stack[..],
+        @mutable offset_steps[..],
+        @mutable offset_visited[..]
     );
     assert_true(r_self.found && r_self.has_zero_offset);
 
     // (k1 + x) + k2 -> offset is k2 + k1 (an ADD node combining siblings 2 and 1).
-    let r_nested: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+    let r_nested: |widths|::OffsetIsolationResult = |widths|::isolate_offset_from_with_scratch(
         @mutable nodes[..],
         7u64,
         4u64,
         0u64,
-        @mutable off_stack[..],
-        @mutable off_steps[..],
-        @mutable off_visited[..]
+        @mutable offset_stack[..],
+        @mutable offset_steps[..],
+        @mutable offset_visited[..]
     );
     assert_true(r_nested.found && !r_nested.has_zero_offset);
     let r_off: u64 = r_nested.offset_root;
     let r_len: u64 = r_nested.next_len;
     match r_off < 32u64 && r_len <= 32u64 {
         true -> {
-            assert_true(nodes[r_off].kind == |wd|::WT_ADD);
+            assert_true(nodes[r_off].kind == |widths|::WT_ADD);
             assert_true(nodes[r_off].left == 2u64 && nodes[r_off].right == 1u64);
 
             // k1 - x does NOT isolate x with positive sign.
-            let r_neg: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+            let r_neg: |widths|::OffsetIsolationResult = |widths|::isolate_offset_from_with_scratch(
                 @mutable nodes[..],
                 r_len,
                 5u64,
                 0u64,
-                @mutable off_stack[..],
-                @mutable off_steps[..],
-                @mutable off_visited[..]
+                @mutable offset_stack[..],
+                @mutable offset_steps[..],
+                @mutable offset_visited[..]
             );
             assert_true(!r_neg.found);
 
             // x - k1 isolates offset `0 - k1`.
-            let r_sub: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+            let r_sub: |widths|::OffsetIsolationResult = |widths|::isolate_offset_from_with_scratch(
                 @mutable nodes[..],
                 r_len,
                 6u64,
                 0u64,
-                @mutable off_stack[..],
-                @mutable off_steps[..],
-                @mutable off_visited[..]
+                @mutable offset_stack[..],
+                @mutable offset_steps[..],
+                @mutable offset_visited[..]
             );
             assert_true(r_sub.found && !r_sub.has_zero_offset);
             let sub_root: u64 = r_sub.offset_root;
             match sub_root < 32u64 {
                 true -> {
-                    assert_true(nodes[sub_root].kind == |wd|::WT_SUB);
+                    assert_true(nodes[sub_root].kind == |widths|::WT_SUB);
                     assert_true(nodes[sub_root].right == 1u64);
                 },
                 false -> {
@@ -214,25 +214,25 @@ public machine test_bitwise_prefix_and_chain_operands()
     crashes? Trap
 {
     // Exact spec example from `ranges.rs`: 112 <= raw <= 127 gives 48 <= raw & 63 <= 63.
-    let and_r: |rg|::UnsignedRange = |rg|::bitwise_and_within_prefix(112u64, 127u64, 63u64);
+    let and_r: |ranges|::UnsignedRange = |ranges|::bitwise_and_within_prefix(112u64, 127u64, 63u64);
     assert_true(and_r.valid);
     assert_true(and_r.low == 48u64 && and_r.high == 63u64);
 
     // Or example: 112 <= raw <= 127 gives 120 <= raw | 8 <= 127.
-    let or_r: |rg|::UnsignedRange = |rg|::bitwise_or_within_prefix(112u64, 127u64, 8u64);
+    let or_r: |ranges|::UnsignedRange = |ranges|::bitwise_or_within_prefix(112u64, 127u64, 8u64);
     assert_true(or_r.valid);
     assert_true(or_r.low == 120u64 && or_r.high == 127u64);
 
     // Reversed interval is rejected.
-    let bad_r: |rg|::UnsignedRange = |rg|::bitwise_and_within_prefix(20u64, 10u64, 63u64);
+    let bad_r: |ranges|::UnsignedRange = |ranges|::bitwise_and_within_prefix(20u64, 10u64, 63u64);
     assert_true(!bad_r.valid);
 
     // Chain operand routing modes.
-    assert_true(|rg|::chain_operand_mode(|rg|::OP_WRAP_ADD) == |rg|::CHAIN_BOTH_SIDES);
-    assert_true(|rg|::chain_operand_mode(|rg|::OP_BIT_AND) == |rg|::CHAIN_BOTH_SIDES);
-    assert_true(|rg|::chain_operand_mode(|rg|::OP_EXACT_DIV) == |rg|::CHAIN_LEFT_ONLY);
-    assert_true(|rg|::chain_operand_mode(|rg|::OP_EXACT_SHL) == |rg|::CHAIN_LEFT_ONLY);
-    assert_true(|rg|::chain_operand_mode(|rg|::OP_OTHER) == |rg|::CHAIN_NONE);
+    assert_true(|ranges|::chain_operand_mode(|ranges|::OP_WRAP_ADD) == |ranges|::CHAIN_BOTH_SIDES);
+    assert_true(|ranges|::chain_operand_mode(|ranges|::OP_BIT_AND) == |ranges|::CHAIN_BOTH_SIDES);
+    assert_true(|ranges|::chain_operand_mode(|ranges|::OP_EXACT_DIV) == |ranges|::CHAIN_LEFT_ONLY);
+    assert_true(|ranges|::chain_operand_mode(|ranges|::OP_EXACT_SHL) == |ranges|::CHAIN_LEFT_ONLY);
+    assert_true(|ranges|::chain_operand_mode(|ranges|::OP_OTHER) == |ranges|::CHAIN_NONE);
 }
 
 public machine test_quotient_remainder_and_multiple_divisibility()
@@ -240,34 +240,34 @@ public machine test_quotient_remainder_and_multiple_divisibility()
     crashes? Trap
 {
     // Remainder within dividend: positive dividend [5, 20] with divisor >= 1 -> [0, 20].
-    let rem_pos: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(5i64, 20i64, 1i64, 10i64);
-    assert_true(rem_pos.valid && rem_pos.low == 0i64 && rem_pos.high == 20i64);
+    let positive_remainder_range: |ranges|::SignedRange = |ranges|::remainder_within_dividend_bounds(5i64, 20i64, 1i64, 10i64);
+    assert_true(positive_remainder_range.valid && positive_remainder_range.low == 0i64 && positive_remainder_range.high == 20i64);
 
     // Negative dividend [-15, -3] with divisor <= -2 -> [-15, 0].
-    let rem_neg: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(-15i64, -3i64, -8i64, -2i64);
+    let rem_neg: |ranges|::SignedRange = |ranges|::remainder_within_dividend_bounds(-15i64, -3i64, -8i64, -2i64);
     assert_true(rem_neg.valid && rem_neg.low == -15i64 && rem_neg.high == 0i64);
 
     // Divisor range containing 0 or -1 is refused.
-    let rem_bad: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(0i64, 10i64, -1i64, 4i64);
+    let rem_bad: |ranges|::SignedRange = |ranges|::remainder_within_dividend_bounds(0i64, 10i64, -1i64, 4i64);
     assert_true(!rem_bad.valid);
 
     // Unsigned remainder below divisor.
-    let urem: |rg|::UnsignedRange = |rg|::unsigned_remainder_below_divisor(1u64, 16u64);
+    let urem: |ranges|::UnsignedRange = |ranges|::unsigned_remainder_below_divisor(1u64, 16u64);
     assert_true(urem.valid && urem.low == 0u64 && urem.high == 15u64);
-    assert_true(!|rg|::unsigned_remainder_below_divisor(0u64, 16u64).valid);
+    assert_true(!|ranges|::unsigned_remainder_below_divisor(0u64, 16u64).valid);
 
     // Quotient order rules.
-    assert_true(|rg|::quotient_order_admitted(0i64, 1i64, false));
-    assert_true(!|rg|::quotient_order_admitted(0i64, 1i64, true));
-    assert_true(!|rg|::quotient_order_admitted(1i64, 1i64, true));
-    assert_true(|rg|::quotient_order_admitted(1i64, 2i64, true));
+    assert_true(|ranges|::quotient_order_admitted(0i64, 1i64, false));
+    assert_true(!|ranges|::quotient_order_admitted(0i64, 1i64, true));
+    assert_true(!|ranges|::quotient_order_admitted(1i64, 1i64, true));
+    assert_true(|ranges|::quotient_order_admitted(1i64, 2i64, true));
 
     // Multiple remainder divisibility: 8*x - 16*y + 24 is divisible by 8, not by 16; -1 and 0 refused.
     let coeffs: [i64; 2] = [8i64, -16i64];
-    assert_true(|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 8i64));
-    assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 16i64));
-    assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, -1i64));
-    assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 0i64));
+    assert_true(|ranges|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 8i64));
+    assert_true(!|ranges|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 16i64));
+    assert_true(!|ranges|::polynomial_remainder_is_zero(@coeffs[..], 24i64, -1i64));
+    assert_true(!|ranges|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 0i64));
 }
 
 public machine test_widths_fail_closed_on_unknown_tags()
@@ -275,30 +275,30 @@ public machine test_widths_fail_closed_on_unknown_tags()
     crashes? Trap
 {
     // Unknown direction tag (> DIR_LOWER) must return ok: false for both unsigned and signed carriers.
-    assert_true(!|wd|::carrier_endpoint_bound(false, 10u64, 99u8).ok);
-    assert_true(!|wd|::carrier_endpoint_bound(true, 10u64, 99u8).ok);
+    assert_true(!|widths|::carrier_endpoint_bound(false, 10u64, 99u8).ok);
+    assert_true(!|widths|::carrier_endpoint_bound(true, 10u64, 99u8).ok);
 
     // Unknown WidthTermNode kind (> WT_SHIFT_LEFT) must not traverse stale left/right child indices.
-    mutable nodes: [|wd|::WidthTermNode; 4];
+    mutable nodes: [|widths|::WidthTermNode; 4];
     nodes[0u64] = mk_param_val(20u64, false, true, 0u64);
     nodes[1u64] = mk_lit(1i64);
     nodes[2u64] = mk_bin(99u8, 0u64, 1u64);
     mutable stack: [u64; 8];
     mutable visited: [bool8; 8];
     let binders: [u64; 1] = [10u64];
-    assert_true(|wd|::mentions_parameter_width_with_scratch(@nodes[..], 3u64, 0u64, @binders[..], @mutable stack[..], @mutable visited[..]));
-    assert_true(!|wd|::mentions_parameter_width_with_scratch(@nodes[..], 3u64, 2u64, @binders[..], @mutable stack[..], @mutable visited[..]));
+    assert_true(|widths|::mentions_parameter_width_with_scratch(@nodes[..], 3u64, 0u64, @binders[..], @mutable stack[..], @mutable visited[..]));
+    assert_true(!|widths|::mentions_parameter_width_with_scratch(@nodes[..], 3u64, 2u64, @binders[..], @mutable stack[..], @mutable visited[..]));
 }
 
 public machine test_wired_all_arithmetic_entrypoints()
     satisfies ArithmeticTests::run
     crashes? Trap
 {
-    let zero: |bi|::ExactInteger = |entry|::arithmetic_exact_zero();
+    let zero: |bounds_and_images|::ExactInteger = |entry|::arithmetic_exact_zero();
     assert_true(|entry|::arithmetic_exact_is_zero(zero));
-    assert_true(|entry|::arithmetic_carrier_is_computational(|lin|::CARRIER_UNSIGNED_COMPUTATIONAL));
-    assert_true(|entry|::arithmetic_chain_operand_mode(|rg|::OP_BIT_AND) == |rg|::CHAIN_BOTH_SIDES);
-    assert_true(|entry|::arithmetic_flip_direction(|wd|::DIR_UPPER) == |wd|::DIR_LOWER);
+    assert_true(|entry|::arithmetic_carrier_is_computational(|linear|::CARRIER_UNSIGNED_COMPUTATIONAL));
+    assert_true(|entry|::arithmetic_chain_operand_mode(|ranges|::OP_BIT_AND) == |ranges|::CHAIN_BOTH_SIDES);
+    assert_true(|entry|::arithmetic_flip_direction(|widths|::DIR_UPPER) == |widths|::DIR_LOWER);
 }
 
 machine dirty_bool_loop(
@@ -318,7 +318,7 @@ machine dirty_bool_loop(
 }
 
 machine fill_add_chain_loop(
-    nodes: @mutable [|wd|::WidthTermNode],
+    nodes: @mutable [|widths|::WidthTermNode],
     index: u64,
     end_idx: u64,
     rhs_lit: u64
@@ -329,14 +329,14 @@ machine fill_add_chain_loop(
     match index < end_idx {
         false -> {},
         true -> {
-            nodes[index] = mk_bin(|wd|::WT_ADD, index - 1u64, rhs_lit);
+            nodes[index] = mk_bin(|widths|::WT_ADD, index - 1u64, rhs_lit);
             fill_add_chain_loop(nodes, index + 1u64, end_idx, rhs_lit)
         }
     };
 }
 
 machine fill_diamond_dag_loop(
-    nodes: @mutable [|wd|::WidthTermNode],
+    nodes: @mutable [|widths|::WidthTermNode],
     index: u64,
     end_idx: u64
 )
@@ -346,7 +346,7 @@ machine fill_diamond_dag_loop(
     match index < end_idx {
         false -> {},
         true -> {
-            nodes[index] = mk_bin(|wd|::WT_ADD, index - 1u64, index - 1u64);
+            nodes[index] = mk_bin(|widths|::WT_ADD, index - 1u64, index - 1u64);
             fill_diamond_dag_loop(nodes, index + 1u64, end_idx)
         }
     };
@@ -357,15 +357,15 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     crashes? Trap
 {
     // 1. Exact 2^exp lower bound for 16-bit widths (previously clamped to 32 for exp 9..30).
-    let u_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(false, 10u64, |wd|::DIR_UPPER);
-    let i_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_UPPER);
-    assert_true(|wd|::width_linear_le(|wd|::literal_width_bound(65535i64), u_max, 16u64));
-    assert_true(!|wd|::width_linear_le(|wd|::literal_width_bound(65536i64), u_max, 16u64));
-    assert_true(|wd|::width_linear_le(|wd|::literal_width_bound(32767i64), i_max, 16u64));
-    assert_true(!|wd|::width_linear_le(|wd|::literal_width_bound(32768i64), i_max, 16u64));
+    let u_max: |widths|::WidthLinearBound = |widths|::carrier_endpoint_bound(false, 10u64, |widths|::DIR_UPPER);
+    let i_max: |widths|::WidthLinearBound = |widths|::carrier_endpoint_bound(true, 10u64, |widths|::DIR_UPPER);
+    assert_true(|widths|::width_linear_le(|widths|::literal_width_bound(65535i64), u_max, 16u64));
+    assert_true(!|widths|::width_linear_le(|widths|::literal_width_bound(65536i64), u_max, 16u64));
+    assert_true(|widths|::width_linear_le(|widths|::literal_width_bound(32767i64), i_max, 16u64));
+    assert_true(!|widths|::width_linear_le(|widths|::literal_width_bound(32768i64), i_max, 16u64));
 
     // 2. 150-node Add chain (> old 64-stack and 128-visited caps) with dirty visited scratch.
-    mutable wide_nodes: [|wd|::WidthTermNode; 150];
+    mutable wide_nodes: [|widths|::WidthTermNode; 150];
     wide_nodes[0u64] = mk_lit(1i64);
     wide_nodes[1u64] = mk_param_val(20u64, false, true, 0u64);
     fill_add_chain_loop(@mutable wide_nodes[..], 2u64, 150u64, 0u64);
@@ -413,52 +413,52 @@ public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     ));
 
     // 3. 50-depth Add chain (> old 32-depth cap) isolated via isolate_offset_from_with_scratch.
-    mutable chain_nodes: [|wd|::WidthTermNode; 128];
+    mutable chain_nodes: [|widths|::WidthTermNode; 128];
     chain_nodes[0u64] = mk_lit(1i64);
     chain_nodes[1u64] = mk_param_val(1u64, false, false, 64u64);
     fill_add_chain_loop(@mutable chain_nodes[..], 2u64, 52u64, 0u64);
-    mutable off_stack: [|wd|::FindOffsetFrame; 64];
-    mutable off_steps: [|wd|::OffsetStep; 64];
-    mutable off_visited: [bool8; 128];
-    dirty_bool_loop(@mutable off_visited[..], 0u64);
+    mutable offset_stack: [|widths|::FindOffsetFrame; 64];
+    mutable offset_steps: [|widths|::OffsetStep; 64];
+    mutable offset_visited: [bool8; 128];
+    dirty_bool_loop(@mutable offset_visited[..], 0u64);
 
-    let iso_deep: |wd|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
+    let iso_deep: |widths|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
         @mutable chain_nodes[..],
         52u64,
         51u64,
         1u64,
-        @mutable off_stack[..],
-        @mutable off_steps[..],
-        @mutable off_visited[..]
+        @mutable offset_stack[..],
+        @mutable offset_steps[..],
+        @mutable offset_visited[..]
     );
     assert_true(iso_deep.found && !iso_deep.has_zero_offset);
     assert_true(iso_deep.next_len == 101u64 && iso_deep.offset_root == 100u64);
 
     // Negative twin: 32-slot stack/steps scratch cannot isolate depth 50.
-    let iso_short: |wd|::OffsetIsolationResult = |wd|::isolate_offset_from_with_scratch(
+    let iso_short: |widths|::OffsetIsolationResult = |widths|::isolate_offset_from_with_scratch(
         @mutable chain_nodes[..],
         52u64,
         51u64,
         1u64,
-        @mutable off_stack[0u64..32u64],
-        @mutable off_steps[0u64..32u64],
-        @mutable off_visited[..]
+        @mutable offset_stack[0u64..32u64],
+        @mutable offset_steps[0u64..32u64],
+        @mutable offset_visited[..]
     );
     assert_true(!iso_short.found);
 
     // 4. 40-level diamond Add-DAG (2^40 paths without memoization) finishes in O(V) and returns false.
-    mutable dag_nodes: [|wd|::WidthTermNode; 42];
+    mutable dag_nodes: [|widths|::WidthTermNode; 42];
     dag_nodes[0u64] = mk_lit(7i64);
     fill_diamond_dag_loop(@mutable dag_nodes[..], 1u64, 41u64);
     dag_nodes[41u64] = mk_param_val(99u64, false, false, 64u64);
-    let iso_dag: |wd|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
+    let iso_dag: |widths|::OffsetIsolationResult = |entry|::arithmetic_isolate_offset_from_with_scratch(
         @mutable dag_nodes[..],
         42u64,
         40u64,
         41u64,
-        @mutable off_stack[..],
-        @mutable off_steps[..],
-        @mutable off_visited[..]
+        @mutable offset_stack[..],
+        @mutable offset_steps[..],
+        @mutable offset_visited[..]
     );
     assert_true(!iso_dag.found);
 }
@@ -485,32 +485,32 @@ public machine test_wrapping_guard_chain_stays_direct_and_linear()
     crashes? Trap
 {
     // Positive (#22942): wrapping ops force GUARD_PROOF_MODE_DIRECT_ONLY (zero case-splitting).
-    assert_true(|rg|::affine_wrapping_guard_mode(|rg|::OP_WRAP_ADD) == |rg|::GUARD_PROOF_MODE_DIRECT_ONLY);
-    assert_true(|rg|::affine_wrapping_guard_mode(|rg|::OP_WRAP_SUB) == |rg|::GUARD_PROOF_MODE_DIRECT_ONLY);
-    assert_true(!|rg|::wrapping_guard_allows_case_split(|rg|::OP_WRAP_ADD));
-    assert_true(|rg|::wrapping_guard_allows_case_split(|rg|::OP_EXACT_DIV));
+    assert_true(|ranges|::affine_wrapping_guard_mode(|ranges|::OP_WRAP_ADD) == |ranges|::GUARD_PROOF_MODE_DIRECT_ONLY);
+    assert_true(|ranges|::affine_wrapping_guard_mode(|ranges|::OP_WRAP_SUB) == |ranges|::GUARD_PROOF_MODE_DIRECT_ONLY);
+    assert_true(!|ranges|::wrapping_guard_allows_case_split(|ranges|::OP_WRAP_ADD));
+    assert_true(|ranges|::wrapping_guard_allows_case_split(|ranges|::OP_EXACT_DIV));
 
     // 115-diamond sequential wrapping chain finishes in exactly 115 direct checks with 0 splits.
     mutable chain_ops: [u8; 115];
-    fill_u8_loop(@mutable chain_ops[..], 0u64, |rg|::OP_WRAP_ADD);
+    fill_u8_loop(@mutable chain_ops[..], 0u64, |ranges|::OP_WRAP_ADD);
     mutable all_direct_ok: [bool8; 115];
     dirty_bool_loop(@mutable all_direct_ok[..], 0u64);
-    let chain_ok: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @all_direct_ok[..], 115u64);
+    let chain_ok: |ranges|::WrappingChainStepResult = |ranges|::propagate_wrapping_chain_direct(@chain_ops[..], @all_direct_ok[..], 115u64);
     assert_true(chain_ok.proved_bounded && chain_ok.direct_checks == 115u64 && chain_ok.disjunction_splits == 0u64);
 
     // Negative twin: unprovable wrapping guard fails closed without case-splitting.
     mutable some_unprovable: [bool8; 115];
     dirty_bool_loop(@mutable some_unprovable[..], 0u64);
     some_unprovable[60u64] = false;
-    let chain_fail: |rg|::WrappingChainStepResult = |rg|::propagate_wrapping_chain_direct(@chain_ops[..], @some_unprovable[..], 115u64);
+    let chain_fail: |ranges|::WrappingChainStepResult = |ranges|::propagate_wrapping_chain_direct(@chain_ops[..], @some_unprovable[..], 115u64);
     assert_true(!chain_fail.proved_bounded && chain_fail.direct_checks == 115u64 && chain_fail.disjunction_splits == 0u64);
 }
 
 machine mrz_lit(
     literal_value: i64
-) -> |rg|::MrzMathTerm {
-    |rg|::MrzMathTerm {
-        kind: |rg|::MRZ_MATH_LITERAL,
+) -> |ranges|::MrzMathTerm {
+    |ranges|::MrzMathTerm {
+        kind: |ranges|::MRZ_MATH_LITERAL,
         carrier_id: 0u32,
         value_id: 0u32,
         literal_value: literal_value,
@@ -522,9 +522,9 @@ machine mrz_lit(
 machine mrz_var(
     carrier_id: u32,
     value_id: u32
-) -> |rg|::MrzMathTerm {
-    |rg|::MrzMathTerm {
-        kind: |rg|::MRZ_MATH_VALUE,
+) -> |ranges|::MrzMathTerm {
+    |ranges|::MrzMathTerm {
+        kind: |ranges|::MRZ_MATH_VALUE,
         carrier_id: carrier_id,
         value_id: value_id,
         literal_value: 0i64,
@@ -537,8 +537,8 @@ machine mrz_bin(
     kind: u8,
     left_index: u32,
     right_index: u32
-) -> |rg|::MrzMathTerm {
-    |rg|::MrzMathTerm {
+) -> |ranges|::MrzMathTerm {
+    |ranges|::MrzMathTerm {
         kind: kind,
         carrier_id: 0u32,
         value_id: 0u32,
@@ -576,7 +576,7 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
     // 20: other_op (MRZ_MATH_OTHER)
     // 21: other_op % 8
     // 22: base % 8 (with base % 6 premise only)
-    let math_terms: [|rg|::MrzMathTerm; 23] = [
+    let math_terms: [|ranges|::MrzMathTerm; 23] = [
         mrz_lit(0i64),
         mrz_lit(8i64),
         mrz_lit(4i64),
@@ -587,130 +587,141 @@ public machine test_math_remainder_zero_alignment_congruence_and_refusals()
         mrz_var(2u32, 11u32),
         mrz_var(1u32, 12u32),
         mrz_var(2u32, 13u32),
-        mrz_bin(|rg|::MRZ_MATH_MULTIPLY, 7u32, 3u32),
-        mrz_bin(|rg|::MRZ_MATH_ADD, 6u32, 10u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 6u32, 1u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 1u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 2u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 9u32),
-        mrz_bin(|rg|::MRZ_MATH_ADD, 6u32, 4u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 16u32, 1u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 6u32, 5u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 8u32, 0u32),
-        mrz_bin(|rg|::MRZ_MATH_OTHER, 6u32, 1u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 20u32, 1u32),
-        mrz_bin(|rg|::MRZ_MATH_REMAINDER, 6u32, 2u32)
+        mrz_bin(|ranges|::MRZ_MATH_MULTIPLY, 7u32, 3u32),
+        mrz_bin(|ranges|::MRZ_MATH_ADD, 6u32, 10u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 6u32, 1u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 8u32, 1u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 8u32, 2u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 8u32, 9u32),
+        mrz_bin(|ranges|::MRZ_MATH_ADD, 6u32, 4u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 16u32, 1u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 6u32, 5u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 8u32, 0u32),
+        mrz_bin(|ranges|::MRZ_MATH_OTHER, 6u32, 1u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 20u32, 1u32),
+        mrz_bin(|ranges|::MRZ_MATH_REMAINDER, 6u32, 2u32)
     ];
-    let scalar_terms: [|rg|::MrzScalarTerm; 1] = [|rg|::MrzScalarTerm { kind: |rg|::MRZ_SCALAR_OTHER, carrier_id: 0u32, source_carrier_id: 0u32, value_id: 0u32, literal_value: 0i64, left_index: 0u32, right_index: 0u32, is_integer_carrier: false, can_widen: false, can_exact_cast: false }];
+    let scalar_terms: [|ranges|::MrzScalarTerm; 1] = [|ranges|::MrzScalarTerm { kind: |ranges|::MRZ_SCALAR_OTHER, carrier_id: 0u32, source_carrier_id: 0u32, value_id: 0u32, literal_value: 0i64, left_index: 0u32, right_index: 0u32, is_integer_carrier: false, can_widen: false, can_exact_cast: false }];
     // Facts:
     //  0: ptr == base + index * 24
     //  1: base % 8 == 0
     //  2: align == 8
-    let facts: [|rg|::MrzProposition; 3] = [
-        |rg|::MrzProposition {
-            kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let facts: [|ranges|::MrzProposition; 3] = [
+        |ranges|::MrzProposition {
+            kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
             left_index: 8u32,
             right_index: 11u32
         },
-        |rg|::MrzProposition {
-            kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        |ranges|::MrzProposition {
+            kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
             left_index: 12u32,
             right_index: 0u32
         },
-        |rg|::MrzProposition {
-            kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+        |ranges|::MrzProposition {
+            kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
             left_index: 9u32,
             right_index: 1u32
         }
     ];
 
     // Positive 1: ptr % 8 == 0 proved from ptr == base + index * 24 and base % 8 == 0, emitting RULE_INT_MATH_REMAINDER_ZERO (35).
-    let goal_mod8: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let goal_mod8: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 13u32,
         right_index: 0u32
     };
-    let res_mod8: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(@math_terms[..], @scalar_terms[..], @facts[..], goal_mod8);
-    assert_true(res_mod8.proved && res_mod8.rule_kind == |rg|::RULE_INT_MATH_REMAINDER_ZERO && res_mod8.resolved_divisor == 8i64);
-    assert_true(res_mod8.premise_count == 2u64);
+    let result_mod8: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts[..],
+        goal_mod8
+    );
+    assert_true(result_mod8.proved && result_mod8.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && result_mod8.resolved_divisor == 8i64);
+    assert_true(result_mod8.premise_count == 2u64);
 
     // Positive 2: divisor refinement (0 == ptr % 4 from base % 8 == 0 since 8 % 4 == 0 and 24 % 4 == 0).
-    let goal_mod4_flipped: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let goal_mod4_flipped: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 0u32,
         right_index: 14u32
     };
-    let res_mod4: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+    let result_mod4: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
         goal_mod4_flipped
     );
-    assert_true(res_mod4.proved && res_mod4.rule_kind == |rg|::RULE_INT_MATH_REMAINDER_ZERO && res_mod4.resolved_divisor == 4i64);
+    assert_true(result_mod4.proved && result_mod4.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && result_mod4.resolved_divisor == 4i64);
 
     // Positive 3: symbolic divisor resolved via align == 8 fact.
-    let goal_sym: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let goal_symbol: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 15u32,
         right_index: 0u32
     };
-    let res_sym: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(@math_terms[..], @scalar_terms[..], @facts[..], goal_sym);
-    assert_true(res_sym.proved && res_sym.rule_kind == |rg|::RULE_INT_MATH_REMAINDER_ZERO && res_sym.resolved_divisor == 8i64 && res_sym.premise_count == 3u64);
+    let result_symbol: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+        @math_terms[..],
+        @scalar_terms[..],
+        @facts[..],
+        goal_symbol
+    );
+    assert_true(result_symbol.proved && result_symbol.rule_kind == |ranges|::RULE_INT_MATH_REMAINDER_ZERO && result_symbol.resolved_divisor == 8i64
+        && result_symbol.premise_count == 3u64);
 
     // Negative 1: non-congruent offset (base + 3) % 8 == 0 fails closed.
-    let goal_bad_offset: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let goal_bad_offset: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 17u32,
         right_index: 0u32
     };
-    let res_bad_offset: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+    let result_invalid_offset: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
         goal_bad_offset
     );
-    assert_true(!res_bad_offset.proved && res_bad_offset.refusal_code == |rg|::MRZ_DIVISIBILITY_MISMATCH);
+    assert_true(!result_invalid_offset.proved && result_invalid_offset.refusal_code == |ranges|::MRZ_DIVISIBILITY_MISMATCH);
 
     // Negative 2: invalid divisor refinement (base % 6 == 0 does NOT prove base % 4 == 0).
-    let facts_mod6: [|rg|::MrzProposition; 1] = [|rg|::MrzProposition { kind: |rg|::MRZ_PROP_INT_MATH_EQUAL, left_index: 18u32, right_index: 0u32 }];
-    let goal_bad_refine: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let facts_mod6: [|ranges|::MrzProposition; 1] = [|ranges|::MrzProposition { kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL, left_index: 18u32, right_index: 0u32 }];
+    let goal_bad_refine: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 22u32,
         right_index: 0u32
     };
-    let res_bad_refine: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+    let result_invalid_refine: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
         @math_terms[..],
         @scalar_terms[..],
         @facts_mod6[..],
         goal_bad_refine
     );
-    assert_true(!res_bad_refine.proved && res_bad_refine.refusal_code == |rg|::MRZ_DIVISIBILITY_MISMATCH);
+    assert_true(!result_invalid_refine.proved && result_invalid_refine.refusal_code == |ranges|::MRZ_DIVISIBILITY_MISMATCH);
 
     // Negative 3: zero divisor fails closed with MRZ_DIVISOR_MISMATCH.
-    let goal_zero_div: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let goal_zero_div: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 19u32,
         right_index: 0u32
     };
-    let res_zero_div: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+    let zero_divisor_result: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
         goal_zero_div
     );
-    assert_true(!res_zero_div.proved && res_zero_div.refusal_code == |rg|::MRZ_DIVISOR_MISMATCH);
+    assert_true(!zero_divisor_result.proved && zero_divisor_result.refusal_code == |ranges|::MRZ_DIVISOR_MISMATCH);
 
     // Negative 4: unsupported dividend operator fails closed with MRZ_POLYNOMIAL_MISMATCH.
-    let goal_bad_op: |rg|::MrzProposition = |rg|::MrzProposition {
-        kind: |rg|::MRZ_PROP_INT_MATH_EQUAL,
+    let goal_invalid_operation: |ranges|::MrzProposition = |ranges|::MrzProposition {
+        kind: |ranges|::MRZ_PROP_INT_MATH_EQUAL,
         left_index: 21u32,
         right_index: 0u32
     };
-    let res_bad_op: |rg|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
+    let result_invalid_operation: |ranges|::MathRemainderZeroProofResult = |entry|::arithmetic_prove_math_remainder_zero(
         @math_terms[..],
         @scalar_terms[..],
         @facts[..],
-        goal_bad_op
+        goal_invalid_operation
     );
-    assert_true(!res_bad_op.proved && res_bad_op.refusal_code == |rg|::MRZ_POLYNOMIAL_MISMATCH);
+    assert_true(!result_invalid_operation.proved && result_invalid_operation.refusal_code == |ranges|::MRZ_POLYNOMIAL_MISMATCH);
 }

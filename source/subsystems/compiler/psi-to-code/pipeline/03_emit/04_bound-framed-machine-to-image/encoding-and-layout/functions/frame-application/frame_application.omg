@@ -248,39 +248,39 @@ public machine lookup_block_offset(
 
 machine lookup_block_offset_bs(
     entries: @[BlockOffsetEntry],
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     block_id: u32
 ) -> u64
-    requires lo <= entries.length && span <= entries.length - lo
+    requires lower_bound <= entries.length && span <= entries.length - lower_bound
     terminates by span
 {
     let outcome: u64 = match span > 0u64 {
         false -> 18446744073709551615u64,
         true -> {
             let half: u64 = span >> 1u64;
-            match half < span && half < entries.length - lo {
+            match half < span && half < entries.length - lower_bound {
                 false -> 18446744073709551615u64,
                 true -> {
-                    let mid: u64 = lo + half;
+                    let midpoint: u64 = lower_bound + half;
                     let remaining: u64 = span - half;
-                    match mid < entries.length && remaining >= 1u64 {
+                    match midpoint < entries.length && remaining >= 1u64 {
                         false -> 18446744073709551615u64,
                         true -> {
-                            let current: u32 = entries[mid].block_id;
+                            let current: u32 = entries[midpoint].block_id;
                             match current == block_id {
-                                true -> entries[mid].offset,
+                                true -> entries[midpoint].offset,
                                 false ->
                                     match current < block_id {
                                         true -> {
-                                            let right_lo: u64 = mid + 1u64;
+                                            let right_lo: u64 = midpoint + 1u64;
                                             let right_span: u64 = remaining - 1u64;
                                             match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                 true -> lookup_block_offset_bs(entries, right_lo, right_span, block_id),
                                                 false -> 18446744073709551615u64
                                             }
                                         },
-                                        false -> lookup_block_offset_bs(entries, lo, half, block_id)
+                                        false -> lookup_block_offset_bs(entries, lower_bound, half, block_id)
                                     }
                             }
                         }
@@ -339,24 +339,25 @@ machine compute_layout_pass_blocks(
     block_count: u64,
     rows: @[InstructionRow],
     widths: @[u64],
-    epilogue_len: u64,
+    epilogue_length: u64,
     block_offsets: @mutable [BlockOffsetEntry],
     row_offsets: @mutable [u64],
-    block_idx: u64,
+    block_index: u64,
     cursor: u64
 ) -> u64
-    requires block_idx <= block_count
-    terminates by block_count - block_idx
+    requires block_index <= block_count
+    terminates by block_count - block_index
 {
-    let outcome: u64 = match (block_idx < block_count && block_idx < blocks.length && block_idx < block_offsets.length) {
+    let outcome: u64 = match (block_index < block_count && block_index < blocks.length && block_index < block_offsets.length) {
         false -> cursor,
         true -> {
-            let block: BlockRange = blocks[block_idx];
-            block_offsets[block_idx] = BlockOffsetEntry { block_id: block.block_id, offset: cursor };
-            let next_cursor: u64 = compute_layout_pass_rows(rows, widths, epilogue_len, row_offsets, block.start_row, block.row_count, 0u64, cursor);
+            let block: BlockRange = blocks[block_index];
+            block_offsets[block_index] = BlockOffsetEntry { block_id: block.block_id, offset: cursor };
+            let next_cursor: u64 = compute_layout_pass_rows(rows, widths, epilogue_length, row_offsets, block.start_row, block.row_count, 0u64, cursor);
             match next_cursor == 18446744073709551615u64 {
                 true -> 18446744073709551615u64,
-                false -> compute_layout_pass_blocks(blocks, block_count, rows, widths, epilogue_len, block_offsets, row_offsets, block_idx + 1u64, next_cursor)
+                false ->
+                    compute_layout_pass_blocks(blocks, block_count, rows, widths, epilogue_length, block_offsets, row_offsets, block_index + 1u64, next_cursor)
             }
         }
     };
@@ -366,7 +367,7 @@ machine compute_layout_pass_blocks(
 machine compute_layout_pass_rows(
     rows: @[InstructionRow],
     widths: @[u64],
-    epilogue_len: u64,
+    epilogue_length: u64,
     row_offsets: @mutable [u64],
     start_row: u64,
     row_count: u64,
@@ -390,8 +391,8 @@ machine compute_layout_pass_rows(
                             let needs_epilogue: bool8 = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
                             let after_epilogue: u64 = match needs_epilogue {
                                 true ->
-                                    match cursor <= 1000000000000u64 && epilogue_len <= 1000000000000u64 {
-                                        true -> cursor + epilogue_len,
+                                    match cursor <= 1000000000000u64 && epilogue_length <= 1000000000000u64 {
+                                        true -> cursor + epilogue_length,
                                         false -> 18446744073709551615u64
                                     },
                                 false -> cursor
@@ -403,7 +404,7 @@ machine compute_layout_pass_rows(
                                     let next_c: u64 = safe_add_u64(after_epilogue, widths[index]);
                                     match next_c == 18446744073709551615u64 {
                                         true -> 18446744073709551615u64,
-                                        false -> compute_layout_pass_rows(rows, widths, epilogue_len, row_offsets, start_row, row_count, rel + 1u64, next_c)
+                                        false -> compute_layout_pass_rows(rows, widths, epilogue_length, row_offsets, start_row, row_count, rel + 1u64, next_c)
                                     }
                                 }
                             }
@@ -439,18 +440,18 @@ machine check_widening_pass(
             match row.is_cond_branch {
                 false -> check_widening_pass(rows, row_count, widths, row_offsets, sorted_block_offsets, block_count, index + 1u64, changed),
                 true -> {
-                    let target_off: u64 = lookup_block_offset(sorted_block_offsets, block_count, row.target_block);
-                    match target_off == 18446744073709551615u64 {
+                    let target_offset: u64 = lookup_block_offset(sorted_block_offsets, block_count, row.target_block);
+                    match target_offset == 18446744073709551615u64 {
                         true -> 2u8,
                         false -> {
-                            let cur_w: u64 = widths[index];
-                            let cur_off: u64 = row_offsets[index];
-                            match cur_off <= 1000000000000u64 && cur_w <= 1000000000000u64 {
+                            let current_w: u64 = widths[index];
+                            let current_offset: u64 = row_offsets[index];
+                            match current_offset <= 1000000000000u64 && current_w <= 1000000000000u64 {
                                 false -> 3u8,
                                 true -> {
-                                    let next_pc: u64 = cur_off + cur_w;
-                                    let disp: u64 = abs_signed_diff(target_off, next_pc);
-                                    let widened_here: bool8 = disp > row.short_max_abs_disp && cur_w < row.wide_width;
+                                    let next_pc: u64 = current_offset + current_w;
+                                    let displacement: u64 = abs_signed_diff(target_offset, next_pc);
+                                    let widened_here: bool8 = displacement > row.short_max_abs_disp && current_w < row.wide_width;
                                     match widened_here {
                                         true -> {
                                             widths[index] = row.wide_width;
@@ -475,8 +476,8 @@ machine relax_widths_fixpoint(
     block_count: u64,
     rows: @[InstructionRow],
     row_count: u64,
-    prologue_len: u64,
-    epilogue_len: u64,
+    prologue_length: u64,
+    epilogue_length: u64,
     widths: @mutable [u64],
     block_offsets: @mutable [BlockOffsetEntry],
     row_offsets: @mutable [u64],
@@ -489,7 +490,17 @@ machine relax_widths_fixpoint(
     let outcome: u8 = match (round >= max_rounds) {
         true -> FRAME_ERR_ARTIFACT_MISMATCH,
         false -> {
-            let end_cursor: u64 = compute_layout_pass_blocks(blocks, block_count, rows, widths, epilogue_len, block_offsets, row_offsets, 0u64, prologue_len);
+            let end_cursor: u64 = compute_layout_pass_blocks(
+                blocks,
+                block_count,
+                rows,
+                widths,
+                epilogue_length,
+                block_offsets,
+                row_offsets,
+                0u64,
+                prologue_length
+            );
             match end_cursor == 18446744073709551615u64 {
                 true -> FRAME_ERR_OFFSET_OVERFLOW,
                 false -> {
@@ -511,8 +522,8 @@ machine relax_widths_fixpoint(
                                                         block_count,
                                                         rows,
                                                         row_count,
-                                                        prologue_len,
-                                                        epilogue_len,
+                                                        prologue_length,
+                                                        epilogue_length,
                                                         widths,
                                                         block_offsets,
                                                         row_offsets,
@@ -538,18 +549,18 @@ machine finalize_blocks_loop(
     rows: @[InstructionRow],
     widths: @[u64],
     row_offsets: @[u64],
-    epilogue_len: u64,
-    epilogues_out: @mutable [AppliedEpilogue],
-    block_idx: u64,
+    epilogue_length: u64,
+    epilogues_output: @mutable [AppliedEpilogue],
+    block_index: u64,
     epilogue_count: u64,
     widened_count: u64,
     last_fixup: u64,
     end_cursor: u64
 ) -> FrameLayoutSummary
-    requires block_idx <= block_count
-    terminates by block_count - block_idx
+    requires block_index <= block_count
+    terminates by block_count - block_index
 {
-    let outcome: FrameLayoutSummary = match (block_idx < block_count && block_idx < blocks.length) {
+    let outcome: FrameLayoutSummary = match (block_index < block_count && block_index < blocks.length) {
         false ->
             FrameLayoutSummary {
                 status: FRAME_OK,
@@ -559,7 +570,7 @@ machine finalize_blocks_loop(
                 last_shifted_fixup: last_fixup
             },
         true -> {
-            let block: BlockRange = blocks[block_idx];
+            let block: BlockRange = blocks[block_index];
             let sub: FrameLayoutSummary = finalize_rows_loop(
                 block.block_id,
                 block.start_row,
@@ -567,8 +578,8 @@ machine finalize_blocks_loop(
                 rows,
                 widths,
                 row_offsets,
-                epilogue_len,
-                epilogues_out,
+                epilogue_length,
+                epilogues_output,
                 0u64,
                 epilogue_count,
                 widened_count,
@@ -584,9 +595,9 @@ machine finalize_blocks_loop(
                         rows,
                         widths,
                         row_offsets,
-                        epilogue_len,
-                        epilogues_out,
-                        block_idx + 1u64,
+                        epilogue_length,
+                        epilogues_output,
+                        block_index + 1u64,
                         sub.epilogue_count,
                         sub.widened_count,
                         sub.last_shifted_fixup,
@@ -605,8 +616,8 @@ machine finalize_rows_loop(
     rows: @[InstructionRow],
     widths: @[u64],
     row_offsets: @[u64],
-    epilogue_len: u64,
-    epilogues_out: @mutable [AppliedEpilogue],
+    epilogue_length: u64,
+    epilogues_output: @mutable [AppliedEpilogue],
     rel: u64,
     epilogue_count: u64,
     widened_count: u64,
@@ -672,9 +683,9 @@ machine finalize_rows_loop(
                                                 last_shifted_fixup: 0u64
                                             },
                                         false -> {
-                                            let row_off: u64 = row_offsets[index];
+                                            let row_offset: u64 = row_offsets[index];
                                             let width: u64 = widths[index];
-                                            match is_ret && (row_off < epilogue_len || epilogue_count >= epilogues_out.length || epilogue_count >= 1000000000u64) {
+                                            match is_ret && (row_offset < epilogue_length || epilogue_count >= epilogues_output.length || epilogue_count >= 1000000000u64) {
                                                 true ->
                                                     FrameLayoutSummary {
                                                         status: FRAME_ERR_OFFSET_OVERFLOW,
@@ -686,11 +697,11 @@ machine finalize_rows_loop(
                                                 false -> {
                                                     let next_epi: u64 = match is_ret {
                                                         true -> {
-                                                            epilogues_out[epilogue_count] = AppliedEpilogue {
+                                                            epilogues_output[epilogue_count] = AppliedEpilogue {
                                                                 block_id: block_id,
                                                                 row_index: index,
-                                                                function_offset: row_off - epilogue_len,
-                                                                byte_count: epilogue_len
+                                                                function_offset: row_offset - epilogue_length,
+                                                                byte_count: epilogue_length
                                                             };
                                                             epilogue_count + 1u64
                                                         },
@@ -702,14 +713,14 @@ machine finalize_rows_loop(
                                                     };
                                                     let fixup_bad: bool8 = match row.has_fixup {
                                                         true ->
-                                                            match row_off < row.source_offset {
+                                                            match row_offset < row.source_offset {
                                                                 true -> true,
                                                                 false ->
-                                                                    safe_add_u64(row.fixup_patch_offset, row_off - row.source_offset) == 18446744073709551615u64
+                                                                    safe_add_u64(row.fixup_patch_offset, row_offset - row.source_offset) == 18446744073709551615u64
                                                             },
                                                         false -> false
                                                     };
-                                                    match fixup_bad || row_off > 1000000000000u64 || width > 1000000000000u64 {
+                                                    match fixup_bad || row_offset > 1000000000000u64 || width > 1000000000000u64 {
                                                         true ->
                                                             FrameLayoutSummary {
                                                                 status: FRAME_ERR_OFFSET_OVERFLOW,
@@ -719,11 +730,11 @@ machine finalize_rows_loop(
                                                                 last_shifted_fixup: 0u64
                                                             },
                                                         false -> {
-                                                            let next_fixup: u64 = match row.has_fixup && row_off >= row.source_offset {
-                                                                true -> safe_add_u64(row.fixup_patch_offset, row_off - row.source_offset),
+                                                            let next_fixup: u64 = match row.has_fixup && row_offset >= row.source_offset {
+                                                                true -> safe_add_u64(row.fixup_patch_offset, row_offset - row.source_offset),
                                                                 false -> last_fixup
                                                             };
-                                                            let next_end: u64 = row_off + width;
+                                                            let next_end: u64 = row_offset + width;
                                                             finalize_rows_loop(
                                                                 block_id,
                                                                 start_row,
@@ -731,8 +742,8 @@ machine finalize_rows_loop(
                                                                 rows,
                                                                 widths,
                                                                 row_offsets,
-                                                                epilogue_len,
-                                                                epilogues_out,
+                                                                epilogue_length,
+                                                                epilogues_output,
                                                                 rel + 1u64,
                                                                 next_epi,
                                                                 next_widened,
@@ -1068,37 +1079,37 @@ machine dedup_and_number_imports(
     keys: @mutable [ImportKey],
     raw_count: u64,
     function_symbol_count: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> DedupImportsResult
-    requires raw_count <= keys.length && read_idx <= raw_count && write_idx <= read_idx
+    requires raw_count <= keys.length && read_index <= raw_count && write_index <= read_index
     ensures result.count <= raw_count
-    terminates by raw_count - read_idx
+    terminates by raw_count - read_index
 {
-    let outcome: DedupImportsResult = match read_idx < raw_count {
-        false -> DedupImportsResult { ok: true, count: write_idx },
+    let outcome: DedupImportsResult = match read_index < raw_count {
+        false -> DedupImportsResult { ok: true, count: write_index },
         true -> {
-            let current: ImportKey = keys[read_idx];
-            let is_dup: bool8 = match write_idx > 0u64 {
+            let current: ImportKey = keys[read_index];
+            let is_dup: bool8 = match write_index > 0u64 {
                 false -> false,
                 true -> {
-                    let prev: ImportKey = keys[write_idx - 1u64];
-                    prev.boundary == current.boundary && prev.ordinal == current.ordinal
+                    let previous: ImportKey = keys[write_index - 1u64];
+                    previous.boundary == current.boundary && previous.ordinal == current.ordinal
                 }
             };
             match is_dup {
-                true -> dedup_and_number_imports(keys, raw_count, function_symbol_count, read_idx + 1u64, write_idx),
+                true -> dedup_and_number_imports(keys, raw_count, function_symbol_count, read_index + 1u64, write_index),
                 false ->
-                    match write_idx <= 18446744073709551615u64 - function_symbol_count {
+                    match write_index <= 18446744073709551615u64 - function_symbol_count {
                         false -> DedupImportsResult { ok: false, count: 0u64 },
                         true -> {
-                            let sym: u64 = function_symbol_count + write_idx;
-                            keys[write_idx] = ImportKey {
+                            let symbol: u64 = function_symbol_count + write_index;
+                            keys[write_index] = ImportKey {
                                 boundary: current.boundary,
                                 ordinal: current.ordinal,
-                                symbol_id: sym
+                                symbol_id: symbol
                             };
-                            dedup_and_number_imports(keys, raw_count, function_symbol_count, read_idx + 1u64, write_idx + 1u64)
+                            dedup_and_number_imports(keys, raw_count, function_symbol_count, read_index + 1u64, write_index + 1u64)
                         }
                     }
             }
@@ -1121,12 +1132,12 @@ public machine lookup_import_symbol(
 
 machine lookup_import_symbol_bs(
     keys: @[ImportKey],
-    lo: u64,
+    lower_bound: u64,
     span: u64,
     boundary: u32,
     ordinal: u32
 ) -> u64
-    requires lo <= keys.length && span <= keys.length - lo
+    requires lower_bound <= keys.length && span <= keys.length - lower_bound
     terminates by span
 {
     let outcome: u64 = match (span > 0u64) {
@@ -1134,17 +1145,17 @@ machine lookup_import_symbol_bs(
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < keys.length - lo {
+            match half <= span_m1 && half < keys.length - lower_bound {
                 false -> 18446744073709551615u64,
                 true -> {
-                    let mid: u64 = lo + half;
-                    let current: ImportKey = keys[mid];
+                    let midpoint: u64 = lower_bound + half;
+                    let current: ImportKey = keys[midpoint];
                     match current.boundary == boundary && current.ordinal == ordinal {
                         true -> current.symbol_id,
                         false ->
                             match current.boundary < boundary || (current.boundary == boundary && current.ordinal < ordinal) {
-                                true -> lookup_import_symbol_bs(keys, mid + 1u64, span_m1 - half, boundary, ordinal),
-                                false -> lookup_import_symbol_bs(keys, lo, half, boundary, ordinal)
+                                true -> lookup_import_symbol_bs(keys, midpoint + 1u64, span_m1 - half, boundary, ordinal),
+                                false -> lookup_import_symbol_bs(keys, lower_bound, half, boundary, ordinal)
                             }
                     }
                 }
@@ -1157,7 +1168,7 @@ machine lookup_import_symbol_bs(
 machine collect_import_calls_loop(
     sites: @[ForeignCallSite],
     site_count: u64,
-    keys_out: @mutable [ImportKey],
+    keys_output: @mutable [ImportKey],
     bound_capacity: u64,
     index: u64,
     import_calls: u64,
@@ -1177,7 +1188,7 @@ machine collect_import_calls_loop(
             let site: ForeignCallSite = sites[index];
             match site.state == FOREIGN_STATE_IMPORT {
                 true ->
-                    match import_calls < keys_out.length && import_calls < bound_capacity {
+                    match import_calls < keys_output.length && import_calls < bound_capacity {
                         false -> ImportTableSummary {
                                 ok: false,
                                 import_count: 0u64,
@@ -1185,17 +1196,17 @@ machine collect_import_calls_loop(
                                 unresolved_import_call_count: 0u64
                             },
                         true -> {
-                            keys_out[import_calls] = ImportKey {
+                            keys_output[import_calls] = ImportKey {
                                 boundary: site.boundary,
                                 ordinal: site.ordinal,
                                 symbol_id: 0u64
                             };
-                            collect_import_calls_loop(sites, site_count, keys_out, bound_capacity, index + 1u64, import_calls + 1u64, fixed_calls)
+                            collect_import_calls_loop(sites, site_count, keys_output, bound_capacity, index + 1u64, import_calls + 1u64, fixed_calls)
                         }
                     },
                 false ->
                     match site.state == FOREIGN_STATE_FIXED_ACTIVATION {
-                        true -> collect_import_calls_loop(sites, site_count, keys_out, bound_capacity, index + 1u64, import_calls, fixed_calls + 1u64),
+                        true -> collect_import_calls_loop(sites, site_count, keys_output, bound_capacity, index + 1u64, import_calls, fixed_calls + 1u64),
                         false -> ImportTableSummary {
                                 ok: false,
                                 import_count: 0u64,
@@ -1214,11 +1225,11 @@ machine bind_import_calls_loop(
     site_count: u64,
     keys: @[ImportKey],
     unique_count: u64,
-    bound_symbols_out: @mutable [u64],
+    bound_symbols_output: @mutable [u64],
     index: u64,
-    write_idx: u64
+    write_index: u64
 )
-    requires site_count <= sites.length && index <= site_count && write_idx <= index
+    requires site_count <= sites.length && index <= site_count && write_index <= index
     terminates by site_count - index
 {
     match index < site_count {
@@ -1227,16 +1238,16 @@ machine bind_import_calls_loop(
             let site: ForeignCallSite = sites[index];
             match site.state == FOREIGN_STATE_IMPORT {
                 true -> {
-                    let sym: u64 = lookup_import_symbol(keys, unique_count, site.boundary, site.ordinal);
-                    match write_idx < bound_symbols_out.length {
+                    let symbol: u64 = lookup_import_symbol(keys, unique_count, site.boundary, site.ordinal);
+                    match write_index < bound_symbols_output.length {
                         true -> {
-                            bound_symbols_out[write_idx] = sym;
+                            bound_symbols_output[write_index] = symbol;
                         },
                         false -> {}
                     };
-                    bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_out, index + 1u64, write_idx + 1u64)
+                    bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_output, index + 1u64, write_index + 1u64)
                 },
-                false -> bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_out, index + 1u64, write_idx)
+                false -> bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_output, index + 1u64, write_index)
             }
         }
     };
@@ -1378,53 +1389,53 @@ machine find_dedup_entry(
 }
 
 machine zero_fill_pool(
-    pool_out: @mutable [u8],
+    pool_output: @mutable [u8],
     from: u64,
     to: u64
 ) {
     match from < to {
         true -> {
-            zero_fill_pool_loop(pool_out, from, to);
+            zero_fill_pool_loop(pool_output, from, to);
         },
         false -> {}
     };
 }
 
 machine zero_fill_pool_loop(
-    pool_out: @mutable [u8],
+    pool_output: @mutable [u8],
     from: u64,
     to: u64
 )
     requires from <= to
     terminates by to - from
 {
-    match (from < to && from < pool_out.length) {
+    match (from < to && from < pool_output.length) {
         false -> {},
         true -> {
-            pool_out[from] = 0u8;
-            zero_fill_pool_loop(pool_out, from + 1u64, to)
+            pool_output[from] = 0u8;
+            zero_fill_pool_loop(pool_output, from + 1u64, to)
         }
     };
 }
 
 machine copy_literal_bytes(
     source_bytes: @[u8],
-    src_start: u64,
+    source_start: u64,
     byte_length: u64,
-    pool_out: @mutable [u8],
-    dst_start: u64,
+    pool_output: @mutable [u8],
+    destination_start: u64,
     index: u64
 )
-    requires src_start <= source_bytes.length && byte_length <= source_bytes.length - src_start
-    requires dst_start <= pool_out.length && byte_length <= pool_out.length - dst_start
+    requires source_start <= source_bytes.length && byte_length <= source_bytes.length - source_start
+    requires destination_start <= pool_output.length && byte_length <= pool_output.length - destination_start
     requires index <= byte_length
     terminates by byte_length - index
 {
     match index < byte_length {
         false -> {},
         true -> {
-            pool_out[dst_start + index] = source_bytes[src_start + index];
-            copy_literal_bytes(source_bytes, src_start, byte_length, pool_out, dst_start, index + 1u64)
+            pool_output[destination_start + index] = source_bytes[source_start + index];
+            copy_literal_bytes(source_bytes, source_start, byte_length, pool_output, destination_start, index + 1u64)
         }
     };
 }
@@ -1434,31 +1445,31 @@ machine pack_literals_loop(
     slices: @[LiteralSlice],
     slice_count: u64,
     text_offset: u64,
-    pool_out: @mutable [u8],
-    offsets_out: @mutable [u64],
+    pool_output: @mutable [u8],
+    offsets_output: @mutable [u64],
     dedup_scratch: @mutable [LiteralDedupEntry],
     index: u64,
-    pool_len: u64,
+    pool_length: u64,
     dedup_count: u64
 ) -> PoolPackSummary
-    requires slice_count <= slices.length && slice_count <= offsets_out.length && index <= slice_count
+    requires slice_count <= slices.length && slice_count <= offsets_output.length && index <= slice_count
     requires dedup_count <= dedup_scratch.length
     terminates by slice_count - index
 {
     let outcome: PoolPackSummary = match index < slice_count {
         false -> {
-            let non_empty_len: u64 = match pool_len == 0u64 {
+            let non_empty_length: u64 = match pool_length == 0u64 {
                 true -> 1u64,
-                false -> pool_len
+                false -> pool_length
             };
-            match text_offset > 1000000000000u64 || non_empty_len > 1000000000000u64 {
+            match text_offset > 1000000000000u64 || non_empty_length > 1000000000000u64 {
                 true -> PoolPackSummary {
                         status: POOL_ERR_OVERFLOW,
                         pool_len: 0u64,
                         unique_entries: 0u64
                     },
                 false -> {
-                    let aligned_end: u64 = next_multiple_of_pow2(text_offset + non_empty_len, BYTE_LITERAL_POOL_ALIGNMENT);
+                    let aligned_end: u64 = next_multiple_of_pow2(text_offset + non_empty_length, BYTE_LITERAL_POOL_ALIGNMENT);
                     match aligned_end == 18446744073709551615u64 || aligned_end < text_offset {
                         true -> PoolPackSummary {
                                 status: POOL_ERR_OVERFLOW,
@@ -1466,18 +1477,18 @@ machine pack_literals_loop(
                                 unique_entries: 0u64
                             },
                         false -> {
-                            let final_len: u64 = aligned_end - text_offset;
-                            match final_len > pool_out.length {
+                            let final_length: u64 = aligned_end - text_offset;
+                            match final_length > pool_output.length {
                                 true -> PoolPackSummary {
                                         status: POOL_ERR_CAPACITY,
                                         pool_len: 0u64,
                                         unique_entries: 0u64
                                     },
                                 false -> {
-                                    zero_fill_pool(pool_out, pool_len, final_len);
+                                    zero_fill_pool(pool_output, pool_length, final_length);
                                     PoolPackSummary {
                                         status: POOL_OK,
-                                        pool_len: final_len,
+                                        pool_len: final_length,
                                         unique_entries: dedup_count
                                     }
                                 }
@@ -1490,7 +1501,7 @@ machine pack_literals_loop(
         true -> {
             let lit: LiteralSlice = slices[index];
             let lit_align: u64 = lit.alignment;
-            let lit_len: u64 = lit.data_len;
+            let literal_length: u64 = lit.data_len;
             match lit_align == 0u64 || !is_valid_pool_alignment(lit_align) {
                 true -> PoolPackSummary {
                         status: POOL_ERR_BAD_ALIGNMENT,
@@ -1498,50 +1509,50 @@ machine pack_literals_loop(
                         unique_entries: 0u64
                     },
                 false ->
-                    match lit.data_start > source_bytes.length || lit_len > source_bytes.length - lit.data_start {
+                    match lit.data_start > source_bytes.length || literal_length > source_bytes.length - lit.data_start {
                         true -> PoolPackSummary {
                                 status: POOL_ERR_BAD_SLICE,
                                 pool_len: 0u64,
                                 unique_entries: 0u64
                             },
                         false -> {
-                            let found: u64 = find_dedup_entry(source_bytes, dedup_scratch, dedup_count, lit.data_start, lit_len, 0u64);
+                            let found: u64 = find_dedup_entry(source_bytes, dedup_scratch, dedup_count, lit.data_start, literal_length, 0u64);
                             let align_mask: u64 = lit_align - 1u64;
                             let can_reuse: bool8 = match found < dedup_count && found < dedup_scratch.length {
                                 false -> false,
                                 true -> {
-                                    let existing_off: u64 = dedup_scratch[found].pool_offset;
-                                    match text_offset <= 1000000000000u64 && existing_off <= 1000000000000u64 {
-                                        true -> ((text_offset + existing_off) & align_mask) == 0u64,
+                                    let existing_offset: u64 = dedup_scratch[found].pool_offset;
+                                    match text_offset <= 1000000000000u64 && existing_offset <= 1000000000000u64 {
+                                        true -> ((text_offset + existing_offset) & align_mask) == 0u64,
                                         false -> false
                                     }
                                 }
                             };
                             match can_reuse && found < dedup_scratch.length {
                                 true -> {
-                                    offsets_out[index] = dedup_scratch[found].pool_offset;
+                                    offsets_output[index] = dedup_scratch[found].pool_offset;
                                     pack_literals_loop(
                                         source_bytes,
                                         slices,
                                         slice_count,
                                         text_offset,
-                                        pool_out,
-                                        offsets_out,
+                                        pool_output,
+                                        offsets_output,
                                         dedup_scratch,
                                         index + 1u64,
-                                        pool_len,
+                                        pool_length,
                                         dedup_count
                                     )
                                 },
                                 false ->
-                                    match text_offset > 1000000000000u64 || pool_len > 1000000000000u64 || lit_len > 1000000000000u64 {
+                                    match text_offset > 1000000000000u64 || pool_length > 1000000000000u64 || literal_length > 1000000000000u64 {
                                         true -> PoolPackSummary {
                                                 status: POOL_ERR_OVERFLOW,
                                                 pool_len: 0u64,
                                                 unique_entries: 0u64
                                             },
                                         false -> {
-                                            let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_len, lit_align);
+                                            let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_length, lit_align);
                                             match aligned_abs == 18446744073709551615u64 || aligned_abs < text_offset {
                                                 true -> PoolPackSummary {
                                                         status: POOL_ERR_OVERFLOW,
@@ -1550,22 +1561,22 @@ machine pack_literals_loop(
                                                     },
                                                 false -> {
                                                     let offset: u64 = aligned_abs - text_offset;
-                                                    match offset <= pool_out.length && lit_len <= pool_out.length - offset && lit_len <= 18446744073709551615u64 - offset {
+                                                    match offset <= pool_output.length && literal_length <= pool_output.length - offset && literal_length <= 18446744073709551615u64 - offset {
                                                         false -> PoolPackSummary {
                                                                 status: POOL_ERR_CAPACITY,
                                                                 pool_len: 0u64,
                                                                 unique_entries: 0u64
                                                             },
                                                         true -> {
-                                                            let new_len: u64 = offset + lit_len;
+                                                            let new_length: u64 = offset + literal_length;
                                                             match found < dedup_count && found < dedup_scratch.length {
                                                                 true -> {
-                                                                    zero_fill_pool(pool_out, pool_len, offset);
-                                                                    copy_literal_bytes(source_bytes, lit.data_start, lit_len, pool_out, offset, 0u64);
-                                                                    offsets_out[index] = offset;
+                                                                    zero_fill_pool(pool_output, pool_length, offset);
+                                                                    copy_literal_bytes(source_bytes, lit.data_start, literal_length, pool_output, offset, 0u64);
+                                                                    offsets_output[index] = offset;
                                                                     dedup_scratch[found] = LiteralDedupEntry {
                                                                         data_start: lit.data_start,
-                                                                        data_len: lit_len,
+                                                                        data_len: literal_length,
                                                                         pool_offset: offset
                                                                     };
                                                                     pack_literals_loop(
@@ -1573,11 +1584,11 @@ machine pack_literals_loop(
                                                                         slices,
                                                                         slice_count,
                                                                         text_offset,
-                                                                        pool_out,
-                                                                        offsets_out,
+                                                                        pool_output,
+                                                                        offsets_output,
                                                                         dedup_scratch,
                                                                         index + 1u64,
-                                                                        new_len,
+                                                                        new_length,
                                                                         dedup_count
                                                                     )
                                                                 },
@@ -1590,12 +1601,19 @@ machine pack_literals_loop(
                                                                                 unique_entries: 0u64
                                                                             },
                                                                         true -> {
-                                                                            zero_fill_pool(pool_out, pool_len, offset);
-                                                                            copy_literal_bytes(source_bytes, lit.data_start, lit_len, pool_out, offset, 0u64);
-                                                                            offsets_out[index] = offset;
+                                                                            zero_fill_pool(pool_output, pool_length, offset);
+                                                                            copy_literal_bytes(
+                                                                                source_bytes,
+                                                                                lit.data_start,
+                                                                                literal_length,
+                                                                                pool_output,
+                                                                                offset,
+                                                                                0u64
+                                                                            );
+                                                                            offsets_output[index] = offset;
                                                                             dedup_scratch[dedup_count] = LiteralDedupEntry {
                                                                                 data_start: lit.data_start,
-                                                                                data_len: lit_len,
+                                                                                data_len: literal_length,
                                                                                 pool_offset: offset
                                                                             };
                                                                             pack_literals_loop(
@@ -1603,11 +1621,11 @@ machine pack_literals_loop(
                                                                                 slices,
                                                                                 slice_count,
                                                                                 text_offset,
-                                                                                pool_out,
-                                                                                offsets_out,
+                                                                                pool_output,
+                                                                                offsets_output,
                                                                                 dedup_scratch,
                                                                                 index + 1u64,
-                                                                                new_len,
+                                                                                new_length,
                                                                                 dedup_count + 1u64
                                                                             )
                                                                         }
@@ -1672,9 +1690,9 @@ public machine block_ids_strictly_sorted(
         let outcome: bool8 = match index < ids.length {
             false -> true,
             true -> {
-                let prev: u32 = ids[index - 1u64];
+                let previous: u32 = ids[index - 1u64];
                 let curr: u32 = ids[index];
-                match prev < curr {
+                match previous < curr {
                     false -> false,
                     true -> scan_strict(ids, index + 1u64)
                 }
@@ -1734,24 +1752,24 @@ public machine lookup_block_offset_soa(
     machine lower_bound_u32(
         ids: @[u32],
         target: u32,
-        lo: u64,
+        lower_bound: u64,
         byte_length: u64
     ) -> u64
-        requires lo <= ids.length && byte_length <= ids.length - lo
+        requires lower_bound <= ids.length && byte_length <= ids.length - lower_bound
         ensures result <= ids.length
         terminates by byte_length
     {
         let outcome: u64 = match byte_length == 0u64 {
-            true -> lo,
+            true -> lower_bound,
             false -> {
                 let half: u64 = byte_length / 2u64;
-                match half < byte_length && half < ids.length - lo {
-                    false -> lo,
+                match half < byte_length && half < ids.length - lower_bound {
+                    false -> lower_bound,
                     true -> {
-                        let mid: u64 = lo + half;
-                        match ids[mid] < target {
-                            true -> lower_bound_u32(ids, target, mid + 1u64, byte_length - half - 1u64),
-                            false -> lower_bound_u32(ids, target, lo, half)
+                        let midpoint: u64 = lower_bound + half;
+                        match ids[midpoint] < target {
+                            true -> lower_bound_u32(ids, target, midpoint + 1u64, byte_length - half - 1u64),
+                            false -> lower_bound_u32(ids, target, lower_bound, half)
                         }
                     }
                 }

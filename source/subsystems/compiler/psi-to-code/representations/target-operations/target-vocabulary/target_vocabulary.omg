@@ -12,17 +12,17 @@ use {native_machine_forms}/entry.omg as entry_contract;
 //   - `facts/`    : execution facts and instruction provenance
 //   - `identity/` : identity codecs, calling/foreign identity, and structural identity
 
-use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg;
 use {native_machine_forms}/arithmetic.omg as tv_arith;
-use calling/boundary.omg as tv_bnd;
+use calling/boundary.omg;
 use calling/calling.omg as tv_call;
-use identity/calling_and_foreign_identity.omg as tv_cfi;
-use facts/execution_facts.omg as tv_ef;
-use calling/fixed_activation.omg as tv_fa;
-use identity/identity_codec.omg as tv_idc;
+use identity/calling_and_foreign_identity.omg;
+use facts/execution_facts.omg;
+use calling/fixed_activation.omg;
+use identity/identity_codec.omg;
 use operations.omg as tv_ops;
 use facts/provenance.omg as tv_prov;
-use identity/structural_identity.omg as tv_sid;
+use identity/structural_identity.omg;
 use values.omg as tv_vals;
 
 public machine tv_is_fixed_integer_word(
@@ -34,7 +34,7 @@ public machine tv_is_fixed_integer_word(
 public machine tv_digest32_is_zero(
     depth: @[u8; 32]
 ) -> bool8 {
-    |tv_bnd|::digest32_is_zero(depth)
+    |boundary|::digest32_is_zero(depth)
 }
 
 public machine tv_is_pow2_u16(
@@ -44,30 +44,30 @@ public machine tv_is_pow2_u16(
 }
 
 public machine tv_encode_option_u32(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     some: bool8,
     value: u32
 ) {
-    |tv_cfi|::encode_option_u32(enc, some, value);
+    |calling_and_foreign_identity|::encode_option_u32(enc, some, value);
 }
 
 public machine tv_is_strictly_ordered_u64(
     rows: @[u64]
 ) -> bool8 {
-    |tv_ef|::is_strictly_ordered_u64(rows)
+    |execution_facts|::is_strictly_ordered_u64(rows)
 }
 
 public machine tv_action_prepares_split(
-    action: |tv_fa|::FixedActivationAction
+    action: |fixed_activation|::FixedActivationAction
 ) -> bool8 {
-    |tv_fa|::action_prepares_split(action)
+    |fixed_activation|::action_prepares_split(action)
 }
 
 public machine tv_encode_len(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     length: u64
 ) {
-    |tv_idc|::encode_len(enc, length);
+    |identity_codec|::encode_len(enc, length);
 }
 
 public machine tv_atomic_ordering_is_legal(
@@ -91,10 +91,10 @@ public machine tv_same_entry(
 }
 
 public machine tv_encode_multiplicity(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     mult: u8
 ) {
-    |tv_sid|::encode_multiplicity(enc, mult);
+    |structural_identity|::encode_multiplicity(enc, mult);
 }
 
 public machine tv_case_pointer_slot_index_count(

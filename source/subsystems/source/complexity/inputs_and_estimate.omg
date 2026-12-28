@@ -5,8 +5,8 @@
 // (`recognize_traversal`), backedge transfer verification (`check_traversal_transfer`),
 // and nested triangular scan estimation (`estimate_nested_triangular`).
 
-use work_algebra.omg as wa;
-use lengths_and_summaries.omg as ls;
+use work_algebra.omg;
+use lengths_and_summaries.omg;
 
 public const CLAUSE_OTHER: u8 = 0u8;
 public const CLAUSE_LE: u8 = 1u8;
@@ -37,11 +37,11 @@ public data MaximumOutcome [copy] {
     status: u8;
     has_maximum: bool8;
     maximum: u64;
-    fuel: |wa|::FuelState;
+    fuel: |work_algebra|::FuelState;
 }
 
 public data NumberFact [copy] {
-    bound: |wa|::WorkBound;
+    bound: |work_algebra|::WorkBound;
     literal: u64;
     transfer_origin: u64;
     successor_serial: u64;
@@ -54,7 +54,7 @@ public data NumberFact [copy] {
 
 public data FactSetOutcome [copy] {
     status: u8;
-    fuel: |wa|::FuelState;
+    fuel: |work_algebra|::FuelState;
 }
 
 public data HeaderParam [copy] {
@@ -80,7 +80,7 @@ public data BlockOp [copy] {
 public data TraversalSpec [copy] {
     serial: u64;
     counter: u64;
-    count: |wa|::WorkBound;
+    count: |work_algebra|::WorkBound;
     parent_serial: u64;
     found: bool8;
     step: i8;
@@ -93,14 +93,14 @@ public data NestedEstimateOutcome [copy] {
     found: bool8;
     limit: u64;
     pairs: u64;
-    fuel: |wa|::FuelState;
+    fuel: |work_algebra|::FuelState;
 }
 
 public machine fact_absent(
 ) -> NumberFact {
     NumberFact {
         present: false,
-        bound: |wa|::bound_units(0u64),
+        bound: |work_algebra|::bound_units(0u64),
         has_literal: false,
         literal: 0u64,
         has_transfer: false,
@@ -112,7 +112,7 @@ public machine fact_absent(
 }
 
 public machine number_new(
-    bound: |wa|::WorkBound
+    bound: |work_algebra|::WorkBound
 ) -> NumberFact {
     NumberFact {
         present: true,
@@ -151,7 +151,7 @@ public machine traversal_none(
         serial: 0u64,
         counter: 0u64,
         step: 0i8,
-        count: |wa|::bound_units(0u64),
+        count: |work_algebra|::bound_units(0u64),
         has_parent: false,
         parent_serial: 0u64,
         repeat_on_true: false
@@ -164,8 +164,8 @@ machine scan_maximum_clauses(
     count: u64,
     target_id: u64,
     has_max: bool8,
-    cur_max: u64,
-    fuel: |wa|::FuelState
+    current_maximum: u64,
+    fuel: |work_algebra|::FuelState
 ) -> MaximumOutcome
     requires count <= clauses.length
     requires index <= count
@@ -173,26 +173,26 @@ machine scan_maximum_clauses(
 {
     let outcome: MaximumOutcome = match index == count {
         true -> MaximumOutcome {
-                status: |wa|::STATUS_OK,
+                status: |work_algebra|::STATUS_OK,
                 has_maximum: has_max,
-                maximum: cur_max,
+                maximum: current_maximum,
                 fuel: fuel
             },
         false -> {
             let clause: RequiresClause = clauses[index];
             let has_limit: bool8 = clause.subject_id == target_id && clause.has_literal && (clause.kind == CLAUSE_LE || clause.kind == CLAUSE_EQ_LEFT
                 || clause.kind == CLAUSE_EQ_RIGHT || (clause.kind == CLAUSE_LT && clause.upper_literal > 0u64));
-            let limit_val: u64 = match clause.kind == CLAUSE_LT && clause.upper_literal > 0u64 {
+            let limit_value: u64 = match clause.kind == CLAUSE_LT && clause.upper_literal > 0u64 {
                 true -> clause.upper_literal - 1u64,
                 _ -> clause.upper_literal
             };
             let next_has: bool8 = has_max || has_limit;
             let next_max: u64 = match !has_limit {
-                true -> cur_max,
+                true -> current_maximum,
                 _ ->
-                    match !has_max || limit_val < cur_max {
-                        true -> limit_val,
-                        _ -> cur_max
+                    match !has_max || limit_value < current_maximum {
+                        true -> limit_value,
+                        _ -> current_maximum
                     }
             };
             scan_maximum_clauses(clauses, index + 1u64, count, target_id, next_has, next_max, fuel)
@@ -206,12 +206,12 @@ public machine maximum_from_clauses(
     clauses: @[RequiresClause],
     clause_count: u64,
     target_id: u64,
-    fuel: |wa|::FuelState
+    fuel: |work_algebra|::FuelState
 ) -> MaximumOutcome
     requires clause_count <= clauses.length
 {
-    let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, clause_count);
-    transition paid.status != |wa|::STATUS_OK {
+    let paid: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(fuel, clause_count);
+    transition paid.status != |work_algebra|::STATUS_OK {
         true -> MaximumOutcome {
                 status: paid.status,
                 has_maximum: false,
@@ -236,27 +236,27 @@ public machine facts_set(
     facts: @mutable [NumberFact],
     value_id: u64,
     fact: NumberFact,
-    fuel: |wa|::FuelState
+    fuel: |work_algebra|::FuelState
 ) -> FactSetOutcome {
     let outcome: FactSetOutcome = match value_id >= facts.length {
-        true -> FactSetOutcome { status: |wa|::STATUS_LIMIT, fuel: fuel },
+        true -> FactSetOutcome { status: |work_algebra|::STATUS_LIMIT, fuel: fuel },
         false -> {
             match !fact.present {
                 true -> {
                     facts[value_id] = fact;
-                    FactSetOutcome { status: |wa|::STATUS_OK, fuel: fuel }
+                    FactSetOutcome { status: |work_algebra|::STATUS_OK, fuel: fuel }
                 },
                 false -> {
-                    let st: |wa|::StepsOutcome = |wa|::bound_storage_steps(fact.bound);
-                    match st.status != |wa|::STATUS_OK {
-                        true -> FactSetOutcome { status: st.status, fuel: fuel },
+                    let steps_outcome: |work_algebra|::StepsOutcome = |work_algebra|::bound_storage_steps(fact.bound);
+                    match steps_outcome.status != |work_algebra|::STATUS_OK {
+                        true -> FactSetOutcome { status: steps_outcome.status, fuel: fuel },
                         false -> {
-                            let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, st.steps);
-                            match paid.status != |wa|::STATUS_OK {
+                            let paid: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(fuel, steps_outcome.steps);
+                            match paid.status != |work_algebra|::STATUS_OK {
                                 true -> FactSetOutcome { status: paid.status, fuel: fuel },
                                 false -> {
                                     facts[value_id] = fact;
-                                    FactSetOutcome { status: |wa|::STATUS_OK, fuel: paid.fuel }
+                                    FactSetOutcome { status: |work_algebra|::STATUS_OK, fuel: paid.fuel }
                                 }
                             }
                         }
@@ -281,7 +281,7 @@ public machine facts_is_literal(
 public machine facts_observe_op(
     facts: @[NumberFact],
     operation: BlockOp,
-    lengths: @[|ls|::SlotLengthEntry],
+    lengths: @[|lengths_and_summaries|::SlotLengthEntry],
     lengths_count: u64,
     active: TraversalSpec
 ) -> NumberFact
@@ -294,7 +294,7 @@ public machine facts_observe_op(
                 true ->
                     NumberFact {
                         present: true,
-                        bound: |wa|::bound_units(operation.const_value),
+                        bound: |work_algebra|::bound_units(operation.const_value),
                         has_literal: true,
                         literal: operation.const_value,
                         has_transfer: false,
@@ -306,7 +306,7 @@ public machine facts_observe_op(
                 false -> {
                     match operation.kind == OP_SEQ_LEN {
                         true -> {
-                            let exact: |ls|::LengthLookup = |ls|::lengths_argument(
+                            let exact: |lengths_and_summaries|::LengthLookup = |lengths_and_summaries|::lengths_argument(
                                 lengths,
                                 lengths_count,
                                 operation.seq_slot_id,
@@ -314,17 +314,17 @@ public machine facts_observe_op(
                                 operation.seq_access
                             );
                             match exact.found {
-                                true -> number_new(|wa|::bound_units(exact.length)),
+                                true -> number_new(|work_algebra|::bound_units(exact.length)),
                                 false -> {
                                     match operation.seq_path_empty && operation.seq_shape == SEQ_SHAPE_FIXED_ARRAY {
-                                        true -> number_new(|wa|::bound_units(operation.seq_capacity)),
+                                        true -> number_new(|work_algebra|::bound_units(operation.seq_capacity)),
                                         false -> {
                                             let has_cap: bool8 = operation.seq_path_empty && operation.seq_shape == SEQ_SHAPE_BOUNDED_CAPACITY;
                                             let capacity: u64 = match has_cap {
                                                 true -> operation.seq_capacity,
                                                 _ -> 0u64
                                             };
-                                            number_new(|wa|::bound_input(16u64, operation.op_id ^ 73856093u64, has_cap, capacity))
+                                            number_new(|work_algebra|::bound_input(16u64, operation.op_id ^ 73856093u64, has_cap, capacity))
                                         }
                                     }
                                 }
@@ -350,7 +350,7 @@ public machine facts_observe_op(
                                                 true ->
                                                     NumberFact {
                                                         present: true,
-                                                        bound: |wa|::bound_reduced(left_fact.bound),
+                                                        bound: |work_algebra|::bound_reduced(left_fact.bound),
                                                         has_literal: false,
                                                         literal: 0u64,
                                                         has_transfer: has_transfer,
@@ -363,8 +363,11 @@ public machine facts_observe_op(
                                                         }
                                                     },
                                                 false -> {
-                                                    let sum: |wa|::BoundOutcome = |wa|::bound_plus(left_fact.bound, |wa|::bound_units(1u64));
-                                                    match sum.status != |wa|::STATUS_OK {
+                                                    let sum: |work_algebra|::BoundOutcome = |work_algebra|::bound_plus(
+                                                        left_fact.bound,
+                                                        |work_algebra|::bound_units(1u64)
+                                                    );
+                                                    match sum.status != |work_algebra|::STATUS_OK {
                                                         true -> fact_absent(),
                                                         false ->
                                                             NumberFact {
@@ -395,21 +398,21 @@ public machine facts_observe_op(
 }
 
 machine is_unsigned_param(
-    params: @[HeaderParam],
+    parameters: @[HeaderParam],
     index: u64,
     count: u64,
     target_id: u64
 ) -> bool8
-    requires count <= params.length
+    requires count <= parameters.length
     requires index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index == count {
         true -> false,
         false -> {
-            match params[index].value_id == target_id && params[index].is_unsigned {
+            match parameters[index].value_id == target_id && parameters[index].is_unsigned {
                 true -> true,
-                false -> is_unsigned_param(params, index + 1u64, count, target_id)
+                false -> is_unsigned_param(parameters, index + 1u64, count, target_id)
             }
         }
     };
@@ -417,12 +420,12 @@ machine is_unsigned_param(
 }
 
 machine find_guard_op(
-    ops: @[BlockOp],
+    operations: @[BlockOp],
     index: u64,
     count: u64,
     cond_id: u64
 ) -> u64
-    requires count <= ops.length
+    requires count <= operations.length
     requires index <= count
     ensures result <= count
     terminates by count - index
@@ -430,9 +433,9 @@ machine find_guard_op(
     let outcome: u64 = match index == count {
         true -> count,
         false -> {
-            match ops[index].result_id == cond_id && (ops[index].kind == OP_INT_LT || ops[index].kind == OP_INT_EQ) {
+            match operations[index].result_id == cond_id && (operations[index].kind == OP_INT_LT || operations[index].kind == OP_INT_EQ) {
                 true -> index,
-                false -> find_guard_op(ops, index + 1u64, count, cond_id)
+                false -> find_guard_op(operations, index + 1u64, count, cond_id)
             }
         }
     };
@@ -441,41 +444,41 @@ machine find_guard_op(
 
 // Mirrors `inputs.rs::Traversal::recognize`.
 public machine recognize_traversal(
-    params: @[HeaderParam],
-    param_count: u64,
-    ops: @[BlockOp],
+    parameters: @[HeaderParam],
+    parameter_count: u64,
+    operations: @[BlockOp],
     op_count: u64,
     cond_id: u64,
     facts: @[NumberFact],
     serial: u64
 ) -> TraversalSpec
-    requires param_count <= params.length
-    requires op_count <= ops.length
+    requires parameter_count <= parameters.length
+    requires op_count <= operations.length
 {
-    let guard_idx: u64 = find_guard_op(ops, 0u64, op_count, cond_id);
-    let outcome: TraversalSpec = match guard_idx >= op_count {
+    let guard_index: u64 = find_guard_op(operations, 0u64, op_count, cond_id);
+    let outcome: TraversalSpec = match guard_index >= op_count {
         true -> traversal_none(),
         false -> {
-            let guard: BlockOp = ops[guard_idx];
+            let guard: BlockOp = operations[guard_index];
             let form1: bool8 = guard.kind == OP_INT_LT && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
-                params,
+                parameters,
                 0u64,
-                param_count,
+                parameter_count,
                 guard.right_id
             );
             let form2: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.right_id, 0u64) && is_unsigned_param(
-                params,
+                parameters,
                 0u64,
-                param_count,
+                parameter_count,
                 guard.left_id
             );
             let form3: bool8 = guard.kind == OP_INT_EQ && facts_is_literal(facts, guard.left_id, 0u64) && is_unsigned_param(
-                params,
+                parameters,
                 0u64,
-                param_count,
+                parameter_count,
                 guard.right_id
             );
-            let form4: bool8 = guard.kind == OP_INT_LT && !form1 && is_unsigned_param(params, 0u64, param_count, guard.left_id) && guard.left_id != guard.right_id;
+            let form4: bool8 = guard.kind == OP_INT_LT && !form1 && is_unsigned_param(parameters, 0u64, parameter_count, guard.left_id) && guard.left_id != guard.right_id;
             match !form1 && !form2 && !form3 && !form4 {
                 true -> traversal_none(),
                 false -> {
@@ -516,21 +519,21 @@ public machine recognize_traversal(
 
 machine check_transfer_step(
     traversal: TraversalSpec,
-    params: @[HeaderParam],
+    parameters: @[HeaderParam],
     index: u64,
-    param_count: u64,
+    parameter_count: u64,
     facts: @[NumberFact]
 ) -> u8
-    requires param_count <= params.length
-    requires index <= param_count
-    terminates by param_count - index
+    requires parameter_count <= parameters.length
+    requires index <= parameter_count
+    terminates by parameter_count - index
 {
-    let outcome: u8 = match index == param_count {
-        true -> |wa|::STATUS_OK,
+    let outcome: u8 = match index == parameter_count {
+        true -> |work_algebra|::STATUS_OK,
         false -> {
-            let parameter: HeaderParam = params[index];
+            let parameter: HeaderParam = parameters[index];
             match !parameter.is_unsigned {
-                true -> check_transfer_step(traversal, params, index + 1u64, param_count, facts),
+                true -> check_transfer_step(traversal, parameters, index + 1u64, parameter_count, facts),
                 false -> {
                     let expected_step: i8 = match parameter.value_id == traversal.counter {
                         true -> traversal.step,
@@ -538,8 +541,8 @@ machine check_transfer_step(
                     };
                     let field_value: NumberFact = facts_get(facts, parameter.value_id);
                     match !field_value.present || !field_value.has_transfer || field_value.transfer_origin != parameter.value_id || field_value.transfer_step != expected_step {
-                        true -> |wa|::STATUS_UNSUPPORTED,
-                        false -> check_transfer_step(traversal, params, index + 1u64, param_count, facts)
+                        true -> |work_algebra|::STATUS_UNSUPPORTED,
+                        false -> check_transfer_step(traversal, parameters, index + 1u64, parameter_count, facts)
                     }
                 }
             }
@@ -551,13 +554,13 @@ machine check_transfer_step(
 // Mirrors `inputs.rs::Traversal::check_transfer`.
 public machine check_traversal_transfer(
     traversal: TraversalSpec,
-    params: @[HeaderParam],
-    param_count: u64,
+    parameters: @[HeaderParam],
+    parameter_count: u64,
     facts: @[NumberFact]
 ) -> u8
-    requires param_count <= params.length
+    requires parameter_count <= parameters.length
 {
-    check_transfer_step(traversal, params, 0u64, param_count, facts)
+    check_transfer_step(traversal, parameters, 0u64, parameter_count, facts)
 }
 
 data ConstLookup [copy] {
@@ -566,22 +569,22 @@ data ConstLookup [copy] {
 }
 
 machine find_block_const(
-    ops: @[BlockOp],
+    operations: @[BlockOp],
     index: u64,
     count: u64,
     target_id: u64
 ) -> ConstLookup
-    requires count <= ops.length
+    requires count <= operations.length
     requires index <= count
     terminates by count - index
 {
     let outcome: ConstLookup = match index == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
-            let operation: BlockOp = ops[index];
+            let operation: BlockOp = operations[index];
             match operation.kind == OP_INT_CONST && operation.has_unsigned_result && operation.result_id == target_id {
                 true -> ConstLookup { found: true, value: operation.const_value },
-                false -> find_block_const(ops, index + 1u64, count, target_id)
+                false -> find_block_const(operations, index + 1u64, count, target_id)
             }
         }
     };
@@ -611,23 +614,23 @@ machine slice_contains_u64(
 }
 
 machine find_mapped_param(
-    jump_args: @[u64],
-    dest_params: @[u64],
+    jump_arguments: @[u64],
+    destination_parameters: @[u64],
     index: u64,
     count: u64,
-    target_arg: u64
+    target_argument: u64
 ) -> ConstLookup
-    requires count <= jump_args.length
-    requires count <= dest_params.length
+    requires count <= jump_arguments.length
+    requires count <= destination_parameters.length
     requires index <= count
     terminates by count - index
 {
     let outcome: ConstLookup = match index == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
-            match jump_args[index] == target_arg {
-                true -> ConstLookup { found: true, value: dest_params[index] },
-                false -> find_mapped_param(jump_args, dest_params, index + 1u64, count, target_arg)
+            match jump_arguments[index] == target_argument {
+                true -> ConstLookup { found: true, value: destination_parameters[index] },
+                false -> find_mapped_param(jump_arguments, destination_parameters, index + 1u64, count, target_argument)
             }
         }
     };
@@ -667,23 +670,23 @@ machine scan_jump_adds(
     jump_ops: @[BlockOp],
     index: u64,
     jump_op_count: u64,
-    jump_args: @[u64],
-    dest_params: @[u64],
-    param_count: u64,
+    jump_arguments: @[u64],
+    destination_parameters: @[u64],
+    parameter_count: u64,
     guard_ops: @[BlockOp],
     guard_op_count: u64,
-    fuel: |wa|::FuelState
+    fuel: |work_algebra|::FuelState
 ) -> NestedEstimateOutcome
     requires jump_op_count <= jump_ops.length
     requires index <= jump_op_count
-    requires param_count <= jump_args.length
-    requires param_count <= dest_params.length
+    requires parameter_count <= jump_arguments.length
+    requires parameter_count <= destination_parameters.length
     requires guard_op_count <= guard_ops.length
     terminates by jump_op_count - index
 {
     let outcome: NestedEstimateOutcome = match index == jump_op_count {
         true -> NestedEstimateOutcome {
-                status: |wa|::STATUS_OK,
+                status: |work_algebra|::STATUS_OK,
                 found: false,
                 limit: 0u64,
                 pairs: 0u64,
@@ -692,14 +695,25 @@ machine scan_jump_adds(
         false -> {
             let operation: BlockOp = jump_ops[index];
             match operation.kind != OP_EXACT_ADD || !operation.has_unsigned_result {
-                true -> scan_jump_adds(jump_ops, index + 1u64, jump_op_count, jump_args, dest_params, param_count, guard_ops, guard_op_count, fuel),
+                true ->
+                    scan_jump_adds(
+                        jump_ops,
+                        index + 1u64,
+                        jump_op_count,
+                        jump_arguments,
+                        destination_parameters,
+                        parameter_count,
+                        guard_ops,
+                        guard_op_count,
+                        fuel
+                    ),
                 false -> {
-                    let paid1: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, jump_op_count);
-                    let paid: |wa|::FuelOutcome = match paid1.status == |wa|::STATUS_OK {
-                        true -> |wa|::fuel_pay(paid1.fuel, param_count),
+                    let paid1: |work_algebra|::FuelOutcome = |work_algebra|::fuel_pay(fuel, jump_op_count);
+                    let paid: |work_algebra|::FuelOutcome = match paid1.status == |work_algebra|::STATUS_OK {
+                        true -> |work_algebra|::fuel_pay(paid1.fuel, parameter_count),
                         _ -> paid1
                     };
-                    match paid.status != |wa|::STATUS_OK {
+                    match paid.status != |work_algebra|::STATUS_OK {
                         true -> NestedEstimateOutcome {
                                 status: paid.status,
                                 found: false,
@@ -708,29 +722,29 @@ machine scan_jump_adds(
                                 fuel: fuel
                             },
                         false -> {
-                            let rhs_const: ConstLookup = find_block_const(jump_ops, 0u64, jump_op_count, operation.right_id);
-                            let left_passed: bool8 = slice_contains_u64(jump_args, 0u64, param_count, operation.left_id);
-                            let inner: ConstLookup = find_mapped_param(jump_args, dest_params, 0u64, param_count, operation.result_id);
-                            match !(rhs_const.found && rhs_const.value == 1u64 && left_passed && inner.found) {
+                            let right_hand_side_const: ConstLookup = find_block_const(jump_ops, 0u64, jump_op_count, operation.right_id);
+                            let left_passed: bool8 = slice_contains_u64(jump_arguments, 0u64, parameter_count, operation.left_id);
+                            let inner: ConstLookup = find_mapped_param(jump_arguments, destination_parameters, 0u64, parameter_count, operation.result_id);
+                            match !(right_hand_side_const.found && right_hand_side_const.value == 1u64 && left_passed && inner.found) {
                                 true ->
                                     scan_jump_adds(
                                         jump_ops,
                                         index + 1u64,
                                         jump_op_count,
-                                        jump_args,
-                                        dest_params,
-                                        param_count,
+                                        jump_arguments,
+                                        destination_parameters,
+                                        parameter_count,
                                         guard_ops,
                                         guard_op_count,
                                         paid.fuel
                                     ),
                                 false -> {
-                                    let lim_outer: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, operation.left_id);
-                                    let lim_inner: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, inner.value);
-                                    match lim_outer.found && lim_inner.found && lim_outer.value == lim_inner.value {
+                                    let limit_outer: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, operation.left_id);
+                                    let limit_inner: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, inner.value);
+                                    match limit_outer.found && limit_inner.found && limit_outer.value == limit_inner.value {
                                         true -> {
-                                            let pairs_out: |wa|::PairsOutcome = |wa|::choose_two_pairs(lim_outer.value);
-                                            match pairs_out.status != |wa|::STATUS_OK {
+                                            let pairs_out: |work_algebra|::PairsOutcome = |work_algebra|::choose_two_pairs(limit_outer.value);
+                                            match pairs_out.status != |work_algebra|::STATUS_OK {
                                                 true ->
                                                     NestedEstimateOutcome {
                                                         status: pairs_out.status,
@@ -741,9 +755,9 @@ machine scan_jump_adds(
                                                     },
                                                 false ->
                                                     NestedEstimateOutcome {
-                                                        status: |wa|::STATUS_OK,
+                                                        status: |work_algebra|::STATUS_OK,
                                                         found: true,
-                                                        limit: lim_outer.value,
+                                                        limit: limit_outer.value,
                                                         pairs: pairs_out.pairs,
                                                         fuel: paid.fuel
                                                     }
@@ -754,9 +768,9 @@ machine scan_jump_adds(
                                                 jump_ops,
                                                 index + 1u64,
                                                 jump_op_count,
-                                                jump_args,
-                                                dest_params,
-                                                param_count,
+                                                jump_arguments,
+                                                destination_parameters,
+                                                parameter_count,
                                                 guard_ops,
                                                 guard_op_count,
                                                 paid.fuel
@@ -777,17 +791,17 @@ machine scan_jump_adds(
 public machine estimate_nested_triangular(
     jump_ops: @[BlockOp],
     jump_op_count: u64,
-    jump_args: @[u64],
-    dest_params: @[u64],
-    param_count: u64,
+    jump_arguments: @[u64],
+    destination_parameters: @[u64],
+    parameter_count: u64,
     guard_ops: @[BlockOp],
     guard_op_count: u64,
-    fuel: |wa|::FuelState
+    fuel: |work_algebra|::FuelState
 ) -> NestedEstimateOutcome
     requires jump_op_count <= jump_ops.length
-    requires param_count <= jump_args.length
-    requires param_count <= dest_params.length
+    requires parameter_count <= jump_arguments.length
+    requires parameter_count <= destination_parameters.length
     requires guard_op_count <= guard_ops.length
 {
-    scan_jump_adds(jump_ops, 0u64, jump_op_count, jump_args, dest_params, param_count, guard_ops, guard_op_count, fuel)
+    scan_jump_adds(jump_ops, 0u64, jump_op_count, jump_arguments, destination_parameters, parameter_count, guard_ops, guard_op_count, fuel)
 }

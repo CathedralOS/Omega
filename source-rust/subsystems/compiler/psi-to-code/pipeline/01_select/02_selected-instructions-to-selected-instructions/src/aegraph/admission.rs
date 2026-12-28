@@ -85,33 +85,33 @@ pub(crate) fn might_be_pure_aegraph_kind(kind: SelectedInstructionKind) -> bool 
 /// Returns `true` iff `inst` is a pure, side-effect-free, non-trapping 64-bit
 /// scalar or 128-bit vector operation eligible for `AeGraph` construction.
 pub(super) fn is_pure_aegraph_inst(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     def_count: &[u32],
     is_gpr64: &[bool],
     is_vec128: &[bool],
-    is_edge_transfer_arg: &[bool],
+    is_edge_transfer_argument: &[bool],
     mem_inst_ids: &[SelectedInstructionId],
     protected_foreign_ops: &[semantic_vocabulary::OperationId],
     emit_rows: &EmitRows<'_>,
 ) -> bool {
-    let operand_count = inst.operands.len();
+    let operand_count = instruction.operands.len();
     if operand_count == 0 {
         return false;
     }
-    let is_select = matches!(inst.kind, SelectedInstructionKind::SelectI64 { .. });
+    let is_select = matches!(instruction.kind, SelectedInstructionKind::SelectI64 { .. });
     let select_uses_match = is_select
         && emit_rows
             .select_key
-            .is_some_and(|(_, row)| inst.implicit_uses == row.implicit_uses);
-    if (!is_select && !inst.implicit_uses.is_empty())
+            .is_some_and(|(_, row)| instruction.implicit_uses == row.implicit_uses);
+    if (!is_select && !instruction.implicit_uses.is_empty())
         || (is_select && !select_uses_match)
-        || !inst.implicit_defs.is_empty()
-        || !inst.provenance.edges.is_empty()
+        || !instruction.implicit_defs.is_empty()
+        || !instruction.provenance.edges.is_empty()
     {
         return false;
     }
 
-    let destination_index = inst.operands[operand_count - 1].virtual_register.0 as usize;
+    let destination_index = instruction.operands[operand_count - 1].virtual_register.0 as usize;
     // Stage 07 assigns each edge-transfer argument and its target block
     // parameter to one `SameHomeComponent` and refuses if they interfere
     // (`UnsupportedEdgeTransfer`). Treat definitions of edge-transfer arguments
@@ -119,27 +119,27 @@ pub(super) fn is_pure_aegraph_inst(
     // reorders them ahead of a parallel-copy read of the target parameter.
     if destination_index >= def_count.len()
         || def_count[destination_index] != 1
-        || is_edge_transfer_arg[destination_index]
+        || is_edge_transfer_argument[destination_index]
     {
         return false;
     }
 
     let expect_vec = is_vec128[destination_index];
-    if !admits_instruction_kind(inst, operand_count, expect_vec, emit_rows) {
+    if !admits_instruction_kind(instruction, operand_count, expect_vec, emit_rows) {
         return false;
     }
 
-    if (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&inst.id).is_ok())
+    if (!mem_inst_ids.is_empty() && mem_inst_ids.binary_search(&instruction.id).is_ok())
         || (!protected_foreign_ops.is_empty()
             && crate::selected_rewrites::vector_promotion::cleanup::has_protected_foreign_op(
-                inst,
+                instruction,
                 protected_foreign_ops,
             ))
     {
         return false;
     }
 
-    for (operand_index, operand) in inst.operands.iter().enumerate() {
+    for (operand_index, operand) in instruction.operands.iter().enumerate() {
         let register_index = operand.virtual_register.0 as usize;
         if register_index >= def_count.len() {
             return false;
@@ -168,7 +168,7 @@ pub(super) fn is_pure_aegraph_inst(
 }
 
 fn admits_instruction_kind(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     operand_count: usize,
     expect_vec: bool,
     emit_rows: &EmitRows<'_>,
@@ -176,7 +176,7 @@ fn admits_instruction_kind(
     if expect_vec {
         #[allow(clippy::wildcard_enum_match_arm)]
         // Conservative whitelist of pure, untied 128-bit vector register forms.
-        return match inst.kind {
+        return match instruction.kind {
             SelectedInstructionKind::PackedMaterializeZero => {
                 operand_count == 1 && emit_rows.vec.zero.is_some()
             }
@@ -292,7 +292,7 @@ fn admits_instruction_kind(
     #[allow(clippy::wildcard_enum_match_arm)]
     // Conservative whitelist of pure, side-effect-free, non-trapping 64-bit
     // scalar ALU forms; all other selected instructions act as barriers.
-    match inst.kind {
+    match instruction.kind {
         SelectedInstructionKind::MaterializeI64 { value } => {
             operand_count == 1 && integer_value_to_u64(value).is_some()
         }
@@ -332,7 +332,7 @@ fn admits_instruction_kind(
         | SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
         | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate } => {
             let row = if matches!(
-                inst.kind,
+                instruction.kind,
                 SelectedInstructionKind::ExactAddI64Immediate { .. }
             ) {
                 emit_rows.add_imm_key
@@ -375,7 +375,7 @@ fn admits_instruction_kind(
             operand_count == 4 && emit_rows.madd_key.is_some()
         }
         SelectedInstructionKind::SelectI64 { .. } => {
-            operand_count == 3 && emit_rows.select_key.is_some() && inst.clobbers.is_empty()
+            operand_count == 3 && emit_rows.select_key.is_some() && instruction.clobbers.is_empty()
         }
         _ => false,
     }
@@ -431,14 +431,14 @@ mod tests {
         let def_count = [1u32, 1, 1];
         let is_gpr64 = [true, true, true];
         let is_vec128 = [false, false, false];
-        let edge_arg = [false, false, false];
+        let edge_argument = [false, false, false];
 
         assert!(is_pure_aegraph_inst(
             &add,
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &emit_rows,
@@ -449,7 +449,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[SelectedInstructionId(7)],
             &[],
             &emit_rows,
@@ -473,7 +473,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[foreign_op],
             &emit_rows,
@@ -486,7 +486,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &emit_rows,
@@ -499,7 +499,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &emit_rows,
@@ -524,7 +524,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &emit_rows,
@@ -533,7 +533,7 @@ mod tests {
         // SelectI64 must match select_row.implicit_uses exactly.
         let select_key = keys.select_i64.unwrap();
         let select_row = environment.constraint(select_key).unwrap();
-        let mut select_inst = SelectedInstruction {
+        let mut select_instruction = SelectedInstruction {
             id: SelectedInstructionId(9),
             kind: SelectedInstructionKind::SelectI64 {
                 condition: selected_instructions::SelectI64Condition::Equal,
@@ -551,23 +551,23 @@ mod tests {
             provenance: SelectedInstructionProvenance::default(),
         };
         assert!(is_pure_aegraph_inst(
-            &select_inst,
+            &select_instruction,
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &emit_rows,
         ));
-        select_inst.implicit_uses.clear();
+        select_instruction.implicit_uses.clear();
         assert!(
             !is_pure_aegraph_inst(
-                &select_inst,
+                &select_instruction,
                 &def_count,
                 &is_gpr64,
                 &is_vec128,
-                &edge_arg,
+                &edge_argument,
                 &[],
                 &[],
                 &emit_rows,
@@ -641,7 +641,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &x64_rows
@@ -651,7 +651,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &x64_rows
@@ -661,7 +661,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &x64_rows
@@ -671,7 +671,7 @@ mod tests {
             &def_count,
             &is_gpr64,
             &is_vec128,
-            &edge_arg,
+            &edge_argument,
             &[],
             &[],
             &x64_rows

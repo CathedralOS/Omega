@@ -206,11 +206,11 @@ fn parses_universe_and_type_binder_telescope() {
 
     let parameters = parsed.items.mathematical_parameters(definition.parameters);
     assert_eq!(parameters.len(), 3);
-    let f = parsed.items.mathematical_parameter(parameters[0]);
-    assert_eq!(f.name.as_str(&parsed), "f");
-    assert_eq!(render_type(&parsed, f.ty), "B -> C");
-    let g = parsed.items.mathematical_parameter(parameters[1]);
-    assert_eq!(render_type(&parsed, g.ty), "A -> B");
+    let first_parameter = parsed.items.mathematical_parameter(parameters[0]);
+    assert_eq!(first_parameter.name.as_str(&parsed), "f");
+    assert_eq!(render_type(&parsed, first_parameter.ty), "B -> C");
+    let second_parameter = parsed.items.mathematical_parameter(parameters[1]);
+    assert_eq!(render_type(&parsed, second_parameter.ty), "A -> B");
     assert_eq!(render_type(&parsed, definition.result), "C");
 }
 

@@ -4,7 +4,7 @@
 // `wasm/src/validate/component_validator.rs`.
 
 use binary/module_codec.omg;
-use binary/leb128.omg as leb;
+use binary/leb128.omg;
 use lowering/atomics_and_memory64.omg as atomics;
 
 public const NULL_GUARD_END: u64 = 1024u64;
@@ -128,7 +128,7 @@ machine find_blob_loop(
     blobs: @[StaticBlobEntry],
     count: u64,
     content_hash: u64,
-    byte_len: u64,
+    byte_length: u64,
     index: u64
 ) -> u64
     requires count <= blobs.length && index <= count
@@ -138,9 +138,9 @@ machine find_blob_loop(
     let outcome: u64 = match index < count {
         false -> count,
         _ ->
-            match blobs[index].content_hash == content_hash && blobs[index].byte_len == byte_len {
+            match blobs[index].content_hash == content_hash && blobs[index].byte_len == byte_length {
                 true -> index,
-                false -> find_blob_loop(blobs, count, content_hash, byte_len, index + 1u64)
+                false -> find_blob_loop(blobs, count, content_hash, byte_length, index + 1u64)
             }
     };
     outcome
@@ -177,7 +177,7 @@ public machine intern_static_blob(
             let current: u64 = NULL_GUARD_END + static_len;
             let aligned: u64 = align_up_u64(current, align);
             let pad: u64 = aligned - current;
-            let next_len: u64 = static_len + pad + byte_len;
+            let next_length: u64 = static_len + pad + byte_len;
             match align <= 16u64 && found == blob_count {
                 true ->
                     match blob_count < blobs.length {
@@ -196,7 +196,7 @@ public machine intern_static_blob(
                             StaticInternResult {
                                 ok: true,
                                 addr: aligned,
-                                next_static_len: next_len,
+                                next_static_len: next_length,
                                 next_blob_count: blob_count + 1u64
                             }
                         }
@@ -204,7 +204,7 @@ public machine intern_static_blob(
                 false -> StaticInternResult {
                         ok: true,
                         addr: aligned,
-                        next_static_len: next_len,
+                        next_static_len: next_length,
                         next_blob_count: blob_count
                     }
             }
@@ -235,14 +235,14 @@ machine seen_hash_before(
 
 machine validate_export_row_bounds(
     row: WasmExportRow,
-    total_funcs: u32,
+    total_functions: u32,
     total_tables: u32,
     total_memories: u32,
     total_globals: u32
 ) -> u8 {
     let outcome: u8 = match row.kind == EXPORT_FUNC {
         true ->
-            match row.index < total_funcs {
+            match row.index < total_functions {
                 true -> EXP_OK,
                 false -> EXP_OUT_OF_BOUNDS
             },
@@ -277,7 +277,7 @@ machine validate_export_row_bounds(
 
 machine validate_exports_loop(
     exports: @[WasmExportRow],
-    total_funcs: u32,
+    total_functions: u32,
     total_tables: u32,
     total_memories: u32,
     total_globals: u32,
@@ -293,9 +293,9 @@ machine validate_exports_loop(
             match seen_hash_before(exports, row.name_hash, entry_index, 0u64) {
                 true -> EXP_DUPLICATE_NAME,
                 false -> {
-                    let row_status: u8 = validate_export_row_bounds(row, total_funcs, total_tables, total_memories, total_globals);
+                    let row_status: u8 = validate_export_row_bounds(row, total_functions, total_tables, total_memories, total_globals);
                     match row_status == EXP_OK {
-                        true -> validate_exports_loop(exports, total_funcs, total_tables, total_memories, total_globals, entry_index + 1u64),
+                        true -> validate_exports_loop(exports, total_functions, total_tables, total_memories, total_globals, entry_index + 1u64),
                         false -> row_status
                     }
                 }
@@ -399,18 +399,18 @@ machine encode_private_memory(
     bytes: @mutable [u8],
     cursor: u64,
     scratch: @mutable [u8]
-) -> |leb|::EncodeResult {
+) -> |leb128|::EncodeResult {
     let memory64: bool8 = layout.is_memory64;
-    let outcome: |leb|::EncodeResult = match {
+    let outcome: |leb128|::EncodeResult = match {
         layout.is_shared || (!memory64 && (layout.stack_base > 0xFFFFFFFFu64 || layout.heap_base > 0xFFFFFFFFu64)) ->
-            |leb|::EncodeResult {
+            |leb128|::EncodeResult {
                 status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
                 next_cursor: cursor
             },
         _ -> {
             let memories: [|module_codec|::WasmLimits; 1] = [|module_codec|::WasmLimits { min: layout.initial_pages, max: layout.max_pages, has_max: layout.has_max_pages, is_memory64: layout.is_memory64, is_shared: layout.is_shared }];
-            let memory: |leb|::EncodeResult = |module_codec|::encode_memory_section(bytes, cursor, scratch, @memories[..], 1);
-            match memory.status == |leb|::CODEC_OK {
+            let memory: |leb128|::EncodeResult = |module_codec|::encode_memory_section(bytes, cursor, scratch, @memories[..], 1);
+            match memory.status == |leb128|::CODEC_OK {
                 false -> memory,
                 true -> {
                     let globals: [|module_codec|::WasmGlobal; 2] = [

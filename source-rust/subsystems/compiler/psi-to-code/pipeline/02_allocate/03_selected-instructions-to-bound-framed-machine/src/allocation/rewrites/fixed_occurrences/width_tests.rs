@@ -345,10 +345,10 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
         let gpr_class = copy_rows.i64_row.operands[0].class;
 
         let view = |name: &str| environment.physical().model().view_named(name).unwrap().id;
-        let vec_reg = VirtualRegisterId(0);
-        let flt_reg = VirtualRegisterId(1);
-        let gpr_reg = VirtualRegisterId(2);
-        let scratch_reg = VirtualRegisterId(3);
+        let vec_register = VirtualRegisterId(0);
+        let flt_register = VirtualRegisterId(1);
+        let gpr_register = VirtualRegisterId(2);
+        let scratch_register = VirtualRegisterId(3);
 
         let load_frame_key = keys.packed_load_128_frame.unwrap();
         let load_frame_row = environment.constraint(load_frame_key).unwrap();
@@ -358,7 +358,11 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
             .enumerate()
             .map(|(idx, op)| SelectedOperand {
                 operand: op.operand,
-                virtual_register: if idx == 0 { vec_reg } else { scratch_reg },
+                virtual_register: if idx == 0 {
+                    vec_register
+                } else {
+                    scratch_register
+                },
                 access: op.access,
                 class: op.class,
                 fixed_view: if idx == 1 {
@@ -403,7 +407,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                 id: SelectedInstructionId(0),
                 kind: SelectedInstructionKind::PackedLoad128Frame {
                     slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
-                        register: vec_reg,
+                        register: vec_register,
                     }),
                     byte_offset: 0,
                 },
@@ -414,12 +418,12 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                 clobbers: (load_frame_row.clobbers.as_slice()).into(),
                 provenance: Default::default(),
             },
-            call_op(1, vec_reg, p128_class, vec_views[0]),
-            call_op(2, vec_reg, p128_class, vec_views[1]),
-            call_op(3, flt_reg, f64_class, flt_views[0]),
-            call_op(4, flt_reg, f64_class, flt_views[1]),
-            call_op(5, gpr_reg, gpr_class, gpr_views[0]),
-            call_op(6, gpr_reg, gpr_class, gpr_views[1]),
+            call_op(1, vec_register, p128_class, vec_views[0]),
+            call_op(2, vec_register, p128_class, vec_views[1]),
+            call_op(3, flt_register, f64_class, flt_views[0]),
+            call_op(4, flt_register, f64_class, flt_views[1]),
+            call_op(5, gpr_register, gpr_class, gpr_views[0]),
+            call_op(6, gpr_register, gpr_class, gpr_views[1]),
         ];
         let ret_row = environment.constraint(keys.return_unit).unwrap();
         let terminator = SelectedInstruction {
@@ -448,7 +452,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                 boundary_settlements: vec![],
                 virtual_registers: vec![
                     VirtualRegister {
-                        id: vec_reg,
+                        id: vec_register,
                         scalar_type: ScalarType::Integer(
                             IntegerType::new(IntegerSign::Unsigned, 128).unwrap(),
                         ),
@@ -462,7 +466,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                         entry_fixed_view: None,
                     },
                     VirtualRegister {
-                        id: flt_reg,
+                        id: flt_register,
                         scalar_type: ScalarType::IeeeFloat(IeeeFloatFormat::Binary64),
                         class: f64_class,
                         origin: VirtualRegisterOrigin::InstructionResult {
@@ -473,7 +477,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                         entry_fixed_view: None,
                     },
                     VirtualRegister {
-                        id: gpr_reg,
+                        id: gpr_register,
                         scalar_type: ScalarType::Integer(
                             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
                         ),
@@ -486,7 +490,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
                         entry_fixed_view: None,
                     },
                     VirtualRegister {
-                        id: scratch_reg,
+                        id: scratch_register,
                         scalar_type: ScalarType::Integer(
                             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
                         ),
@@ -551,7 +555,7 @@ fn shared_vector128_class_splits_128bit_abi_transport_with_packed_copy_not_float
         // InstructionScratch operand 1 on PackedLoad128Frame must remain unsplit.
         assert_eq!(
             updated.blocks[0].instructions[0].operands[1].virtual_register,
-            scratch_reg
+            scratch_register
         );
     }
 }
@@ -585,7 +589,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
     };
     let gpr_class = copy_rows.i64_row.operands[0].class;
     let view = |name: &str| environment.physical().model().view_named(name).unwrap().id;
-    let sparse_reg = VirtualRegisterId(10_000);
+    let sparse_register = VirtualRegisterId(10_000);
     let call_key = keys.call_unit[0];
     let make_call = |id: u32, fixed: &str| SelectedInstruction {
         id: SelectedInstructionId(id),
@@ -595,7 +599,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
         constraint: call_key,
         operands: (vec![SelectedOperand {
             operand: 0,
-            virtual_register: sparse_reg,
+            virtual_register: sparse_register,
             access: RegisterOperandAccess::Use,
             class: gpr_class,
             fixed_view: Some(view(fixed)),
@@ -649,7 +653,7 @@ fn sparse_registers_and_block_settlements_remap_accurately() {
             memory_accesses: vec![],
             boundary_settlements: settlements,
             virtual_registers: vec![VirtualRegister {
-                id: sparse_reg,
+                id: sparse_register,
                 scalar_type: ScalarType::Integer(
                     IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
                 ),
@@ -784,19 +788,19 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
     let write_op = OperationId::new(1).unwrap();
     let exit_edge = EdgeId::new(1).unwrap();
     let boundary = BoundaryMachineId::new(1).unwrap();
-    let reg = VirtualRegisterId(0);
+    let register = VirtualRegisterId(0);
     let block_id = SelectedBlockId(0);
     let write_slot = selected_instructions::LocalStorageSlotId::Boundary {
         operation: write_op,
     };
 
-    let write_inst = SelectedInstruction {
+    let write_instruction = SelectedInstruction {
         id: SelectedInstructionId(1),
         kind: SelectedInstructionKind::HostedWriteByteI32 { slot: write_slot },
         constraint: keys.hosted_write_byte_i32.unwrap(),
         operands: (vec![SelectedOperand {
             operand: 0,
-            virtual_register: reg,
+            virtual_register: register,
             access: RegisterOperandAccess::Use,
             class: gpr_class,
             fixed_view: Some(rsi_view),
@@ -815,13 +819,13 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
             },
         ),
     };
-    let exit_inst = SelectedInstruction {
+    let exit_instruction = SelectedInstruction {
         id: SelectedInstructionId(2),
         kind: SelectedInstructionKind::HostedExitProcessI32,
         constraint: keys.hosted_exit_process_i32.unwrap(),
         operands: (vec![SelectedOperand {
             operand: 0,
-            virtual_register: reg,
+            virtual_register: register,
             access: RegisterOperandAccess::Use,
             class: gpr_class,
             fixed_view: Some(rdi_view),
@@ -914,7 +918,7 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
                 },
             ],
             virtual_registers: vec![VirtualRegister {
-                id: reg,
+                id: register,
                 scalar_type: ScalarType::Integer(
                     IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
                 ),
@@ -931,9 +935,9 @@ fn hosted_body_and_terminator_settlements_survive_fixed_occurrence_before_copies
         blocks: vec![SelectedBlock {
             id: block_id,
             origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
-            instructions: vec![write_inst],
+            instructions: vec![write_instruction],
             terminator: SelectedTerminator::HostedExitProcess {
-                instruction: exit_inst,
+                instruction: exit_instruction,
                 completion_edge: exit_edge,
             },
         }]

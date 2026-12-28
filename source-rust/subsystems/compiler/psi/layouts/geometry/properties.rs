@@ -417,7 +417,7 @@ mod tests {
 
         // Borrowed-storage propagation: any record, non-empty array, or sum containing
         // borrowed storage sets TYF_HAS_BORROWED_STORAGE and blocks byte-view/recast.
-        let borrowed_ptr = LayoutSummary::new(
+        let borrowed_pointer = LayoutSummary::new(
             StorageGeometry {
                 byte_size: 8,
                 byte_alignment: 8,
@@ -425,17 +425,18 @@ mod tests {
             LayoutPropertyFlags::NO_PADDING.union(LayoutPropertyFlags::HAS_BORROWED_STORAGE),
         );
         let (_, rec_borrowed) =
-            LayoutSummary::record(&[U32, U32, borrowed_ptr]).expect("borrowed record");
+            LayoutSummary::record(&[U32, U32, borrowed_pointer]).expect("borrowed record");
         assert!(rec_borrowed.properties.has_borrowed_storage());
         assert!(!rec_borrowed.properties.can_view_as_bytes());
         assert!(!rec_borrowed.properties.can_recast_from_bytes());
 
-        let arr_borrowed = LayoutSummary::fixed_array(borrowed_ptr, 2).expect("borrowed array");
+        let arr_borrowed = LayoutSummary::fixed_array(borrowed_pointer, 2).expect("borrowed array");
         assert!(arr_borrowed.properties.has_borrowed_storage());
         assert!(!arr_borrowed.properties.can_view_as_bytes());
 
         // Empty array of borrowed elements carries zero borrowed storage.
-        let empty_borrowed = LayoutSummary::fixed_array(borrowed_ptr, 0).expect("empty borrowed");
+        let empty_borrowed =
+            LayoutSummary::fixed_array(borrowed_pointer, 0).expect("empty borrowed");
         assert!(!empty_borrowed.properties.has_borrowed_storage());
         assert!(empty_borrowed.properties.can_recast_from_bytes());
     }

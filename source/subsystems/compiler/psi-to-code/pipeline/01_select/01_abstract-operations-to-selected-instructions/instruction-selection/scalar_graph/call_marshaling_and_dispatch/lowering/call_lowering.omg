@@ -11,8 +11,8 @@
 //   - `tail_call.rs`: vreg use counting, pure identity-copy chain stripping,
 //     tail provenance partitioning/relocation, and in-place `TailCall` promotion
 
-use model/call_dispatch_model.omg as cmd;
-use lowering/call_arguments.omg as args;
+use model/call_dispatch_model.omg;
+use lowering/call_arguments.omg;
 
 public data CallStatus [copy] {
     case Ok;
@@ -452,23 +452,23 @@ public machine empty_call_inst(
 }
 
 machine alloc_vreg(
-    st: @mutable CallBuilderState,
-    vregs: @mutable [CallVreg],
+    builder_state: @mutable CallBuilderState,
+    virtual_registers: @mutable [CallVreg],
     value_id: u64,
-    reg_class: CallVregClass,
+    register_class: CallVregClass,
     scalar_type_tag: u32
 ) -> CallVregRes {
-    let current: u64 = st.vreg_len;
-    let outcome: CallVregRes = match current < vregs.length {
+    let current: u64 = builder_state.vreg_len;
+    let outcome: CallVregRes = match current < virtual_registers.length {
         false -> CallVregRes { status: CallStatus::ErrCapacity, has_vreg: false, vreg: 0u64 },
         true -> {
-            vregs[current] = CallVreg {
+            virtual_registers[current] = CallVreg {
                 id: current,
                 value_id: value_id,
-                reg_class: reg_class,
+                reg_class: register_class,
                 scalar_type_tag: scalar_type_tag
             };
-            st.vreg_len = current + 1u64;
+            builder_state.vreg_len = current + 1u64;
             CallVregRes { status: CallStatus::Ok, has_vreg: true, vreg: current }
         }
     };
@@ -476,13 +476,13 @@ machine alloc_vreg(
 }
 
 machine lookup_vreg_class(
-    vregs: @mutable [CallVreg],
-    vreg_len: u64,
-    vreg_id: u64
+    virtual_registers: @mutable [CallVreg],
+    virtual_register_length: u64,
+    virtual_register_id: u64
 ) -> CallVregClass {
-    let outcome: CallVregClass = match vreg_id < vreg_len && vreg_id < vregs.length {
+    let outcome: CallVregClass = match virtual_register_id < virtual_register_length && virtual_register_id < virtual_registers.length {
         true -> {
-            let entry: CallVreg = vregs[vreg_id];
+            let entry: CallVreg = virtual_registers[virtual_register_id];
             entry.reg_class
         },
         false -> CallVregClass::Gpr64
@@ -491,8 +491,8 @@ machine lookup_vreg_class(
 }
 
 machine push_inst_0(
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
     kind: CallInstKind,
     target_kind: CallTargetKind,
     callee_id: u64,
@@ -500,8 +500,8 @@ machine push_inst_0(
     aux_u64: u64,
     prov: CallProv
 ) -> CallStatus {
-    let current: u64 = st.inst_len;
-    let outcome: CallStatus = match current < insts.length {
+    let current: u64 = builder_state.inst_len;
+    let outcome: CallStatus = match current < instructions.length {
         false -> CallStatus::ErrCapacity,
         true -> {
             mutable row: CallInst = empty_call_inst();
@@ -513,8 +513,8 @@ machine push_inst_0(
             row.aux_u64 = aux_u64;
             row.operand_count = 0u8;
             row.prov = prov;
-            insts[current] = row;
-            st.inst_len = current + 1u64;
+            instructions[current] = row;
+            builder_state.inst_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -522,16 +522,16 @@ machine push_inst_0(
 }
 
 machine push_inst_1(
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
     kind: CallInstKind,
     key: u32,
     aux_u64: u64,
     op0: CallOperand,
     prov: CallProv
 ) -> CallStatus {
-    let current: u64 = st.inst_len;
-    let outcome: CallStatus = match current < insts.length {
+    let current: u64 = builder_state.inst_len;
+    let outcome: CallStatus = match current < instructions.length {
         false -> CallStatus::ErrCapacity,
         true -> {
             mutable row: CallInst = empty_call_inst();
@@ -542,8 +542,8 @@ machine push_inst_1(
             row.operand_count = 1u8;
             row.operands[0u64] = op0;
             row.prov = prov;
-            insts[current] = row;
-            st.inst_len = current + 1u64;
+            instructions[current] = row;
+            builder_state.inst_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -551,8 +551,8 @@ machine push_inst_1(
 }
 
 machine push_inst_2(
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
     kind: CallInstKind,
     key: u32,
     aux_u64: u64,
@@ -560,8 +560,8 @@ machine push_inst_2(
     op1: CallOperand,
     prov: CallProv
 ) -> CallStatus {
-    let current: u64 = st.inst_len;
-    let outcome: CallStatus = match current < insts.length {
+    let current: u64 = builder_state.inst_len;
+    let outcome: CallStatus = match current < instructions.length {
         false -> CallStatus::ErrCapacity,
         true -> {
             mutable row: CallInst = empty_call_inst();
@@ -573,8 +573,8 @@ machine push_inst_2(
             row.operands[0u64] = op0;
             row.operands[1u64] = op1;
             row.prov = prov;
-            insts[current] = row;
-            st.inst_len = current + 1u64;
+            instructions[current] = row;
+            builder_state.inst_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -582,8 +582,8 @@ machine push_inst_2(
 }
 
 machine push_inst_4(
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
     kind: CallInstKind,
     key: u32,
     aux_u64: u64,
@@ -593,8 +593,8 @@ machine push_inst_4(
     op3: CallOperand,
     prov: CallProv
 ) -> CallStatus {
-    let current: u64 = st.inst_len;
-    let outcome: CallStatus = match current < insts.length {
+    let current: u64 = builder_state.inst_len;
+    let outcome: CallStatus = match current < instructions.length {
         false -> CallStatus::ErrCapacity,
         true -> {
             mutable row: CallInst = empty_call_inst();
@@ -608,8 +608,8 @@ machine push_inst_4(
             row.operands[2u64] = op2;
             row.operands[3u64] = op3;
             row.prov = prov;
-            insts[current] = row;
-            st.inst_len = current + 1u64;
+            instructions[current] = row;
+            builder_state.inst_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -617,23 +617,23 @@ machine push_inst_4(
 }
 
 machine copy_operands_to_inst_loop(
-    src_regs: @mutable [u64],
-    src_len: u64,
-    def_start: u64,
-    vregs: @mutable [CallVreg],
-    vreg_len: u64,
+    source_registers: @mutable [u64],
+    source_length: u64,
+    definition_start: u64,
+    virtual_registers: @mutable [CallVreg],
+    virtual_register_length: u64,
     index: u64,
     row: @mutable CallInst
 )
-    requires index <= src_len && src_len <= 6u64 && src_len <= src_regs.length
-    terminates by src_len - index
+    requires index <= source_length && source_length <= 6u64 && source_length <= source_registers.length
+    terminates by source_length - index
 {
-    match index >= src_len {
+    match index >= source_length {
         true -> {},
         false -> {
-            let range_value: u64 = src_regs[index];
-            let cls: CallVregClass = lookup_vreg_class(vregs, vreg_len, range_value);
-            let accumulator: CallOperandAccess = match index >= def_start {
+            let range_value: u64 = source_registers[index];
+            let cls: CallVregClass = lookup_vreg_class(virtual_registers, virtual_register_length, range_value);
+            let accumulator: CallOperandAccess = match index >= definition_start {
                 true -> CallOperandAccess::Def,
                 false -> CallOperandAccess::Use
             };
@@ -643,28 +643,28 @@ machine copy_operands_to_inst_loop(
                 reg_class: cls,
                 fixed_view: 0u32
             };
-            copy_operands_to_inst_loop(src_regs, src_len, def_start, vregs, vreg_len, index + 1u64, row)
+            copy_operands_to_inst_loop(source_registers, source_length, definition_start, virtual_registers, virtual_register_length, index + 1u64, row)
         }
     };
 }
 
 machine push_call_inst(
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     kind: CallInstKind,
     target_kind: CallTargetKind,
     callee_id: u64,
     key: u32,
     aux_u64: u64,
-    operand_regs: @mutable [u64],
-    operand_len: u64,
-    def_start: u64,
+    operand_registers: @mutable [u64],
+    operand_length: u64,
+    definition_start: u64,
     prov: CallProv
 ) -> CallStatus {
-    let current: u64 = st.inst_len;
-    let cur_vlen: u64 = st.vreg_len;
-    let outcome: CallStatus = match current < insts.length && operand_len <= 6u64 && operand_len <= operand_regs.length {
+    let current: u64 = builder_state.inst_len;
+    let current_vlen: u64 = builder_state.vreg_len;
+    let outcome: CallStatus = match current < instructions.length && operand_length <= 6u64 && operand_length <= operand_registers.length {
         false -> CallStatus::ErrCapacity,
         true -> {
             mutable row: CallInst = empty_call_inst();
@@ -674,11 +674,11 @@ machine push_call_inst(
             row.callee_id = callee_id;
             row.key = key;
             row.aux_u64 = aux_u64;
-            row.operand_count = (operand_len & 255u64) as u8;
+            row.operand_count = (operand_length & 255u64) as u8;
             row.prov = prov;
-            copy_operands_to_inst_loop(operand_regs, operand_len, def_start, vregs, cur_vlen, 0u64, @mutable row);
-            insts[current] = row;
-            st.inst_len = current + 1u64;
+            copy_operands_to_inst_loop(operand_registers, operand_length, definition_start, virtual_registers, current_vlen, 0u64, @mutable row);
+            instructions[current] = row;
+            builder_state.inst_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -686,7 +686,7 @@ machine push_call_inst(
 }
 
 machine push_local_slot(
-    st: @mutable CallBuilderState,
+    builder_state: @mutable CallBuilderState,
     local_slots: @mutable [CallLocalSlot],
     kind: CallLocalSlotKind,
     operation_id: u64,
@@ -694,7 +694,7 @@ machine push_local_slot(
     byte_size: u64,
     alignment: u64
 ) -> CallVregRes {
-    let current: u64 = st.local_slot_len;
+    let current: u64 = builder_state.local_slot_len;
     let outcome: CallVregRes = match current < local_slots.length {
         false -> CallVregRes { status: CallStatus::ErrCapacity, has_vreg: false, vreg: 0u64 },
         true -> {
@@ -705,7 +705,7 @@ machine push_local_slot(
                 byte_size: byte_size,
                 alignment: alignment
             };
-            st.local_slot_len = current + 1u64;
+            builder_state.local_slot_len = current + 1u64;
             CallVregRes { status: CallStatus::Ok, has_vreg: true, vreg: current }
         }
     };
@@ -713,8 +713,8 @@ machine push_local_slot(
 }
 
 machine push_mem_access(
-    st: @mutable CallBuilderState,
-    mem_accesses: @mutable [CallMemAccess],
+    builder_state: @mutable CallBuilderState,
+    memory_accesses: @mutable [CallMemAccess],
     block_id: u64,
     place_id: u64,
     byte_offset: u64,
@@ -722,13 +722,13 @@ machine push_mem_access(
     role: CallMemAccessRole,
     slot_index: u64
 ) -> CallStatus {
-    let current: u64 = st.mem_access_len;
-    let next_inst: u64 = st.inst_len;
-    let outcome: CallStatus = match current < mem_accesses.length {
+    let current: u64 = builder_state.mem_access_len;
+    let next_instruction: u64 = builder_state.inst_len;
+    let outcome: CallStatus = match current < memory_accesses.length {
         false -> CallStatus::ErrCapacity,
         true -> {
-            mem_accesses[current] = CallMemAccess {
-                inst_id: next_inst,
+            memory_accesses[current] = CallMemAccess {
+                inst_id: next_instruction,
                 block_id: block_id,
                 place_id: place_id,
                 byte_offset: byte_offset,
@@ -736,7 +736,7 @@ machine push_mem_access(
                 role: role,
                 slot_index: slot_index
             };
-            st.mem_access_len = current + 1u64;
+            builder_state.mem_access_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -744,16 +744,16 @@ machine push_mem_access(
 }
 
 machine push_contract(
-    st: @mutable CallBuilderState,
+    builder_state: @mutable CallBuilderState,
     contracts: @mutable [CallContractRecord],
     record: CallContractRecord
 ) -> CallStatus {
-    let current: u64 = st.contract_len;
+    let current: u64 = builder_state.contract_len;
     let outcome: CallStatus = match current < contracts.length {
         false -> CallStatus::ErrCapacity,
         true -> {
             contracts[current] = record;
-            st.contract_len = current + 1u64;
+            builder_state.contract_len = current + 1u64;
             CallStatus::Ok
         }
     };
@@ -791,7 +791,7 @@ public machine emit_cleanup_call(
     vregs: @mutable [CallVreg],
     contracts: @mutable [CallContractRecord]
 ) -> CallStatus {
-    let valid: bool8 = |cmd|::validate_cleanup_call(
+    let valid: bool8 = |call_dispatch_model|::validate_cleanup_call(
         req.owner_is_cleanup,
         req.arg_count,
         req.arg_is_owned_structural,
@@ -805,13 +805,13 @@ public machine emit_cleanup_call(
     let outcome: CallStatus = match valid {
         false -> CallStatus::ErrCustody,
         true -> {
-            let prov_kind: u64 = |args|::classify_invocation_provenance(|cmd|::SITE_CLEANUP);
-            let prov: CallProv = match prov_kind == |args|::PROVENANCE_EDGE {
+            let prov_kind: u64 = |call_arguments|::classify_invocation_provenance(|call_dispatch_model|::SITE_CLEANUP);
+            let prov: CallProv = match prov_kind == |call_arguments|::PROVENANCE_EDGE {
                 true -> edge_call_prov(req.edge_id),
                 false -> empty_call_prov()
             };
-            let inst_id: u64 = st.inst_len;
-            let emit_st: CallStatus = push_call_inst(
+            let instruction_id: u64 = st.inst_len;
+            let emit_status: CallStatus = push_call_inst(
                 st,
                 insts,
                 vregs,
@@ -825,15 +825,15 @@ public machine emit_cleanup_call(
                 req.marshaled_len,
                 prov
             );
-            match call_status_is_ok(emit_st) {
-                false -> emit_st,
+            match call_status_is_ok(emit_status) {
+                false -> emit_status,
                 true ->
                     push_contract(
                         st,
                         contracts,
                         CallContractRecord {
-                            inst_id: inst_id,
-                            owner_site_kind: |cmd|::SITE_CLEANUP,
+                            inst_id: instruction_id,
+                            owner_site_kind: |call_dispatch_model|::SITE_CLEANUP,
                             owner_op: 0u64,
                             callee_id: req.callee_id,
                             target_kind: req.target_kind,
@@ -893,50 +893,50 @@ public data ScalarCallRequest [copy] {
 }
 
 machine emit_scalar_call_selector(
-    req: ScalarCallRequest,
-    operand_buf: @mutable [u64],
-    op_len: @mutable u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg]
+    request: ScalarCallRequest,
+    operand_buffer: @mutable [u64],
+    operand_length: @mutable u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg]
 ) -> CallStatus {
-    let outcome: CallStatus = match req.has_selector {
+    let outcome: CallStatus = match request.has_selector {
         false -> CallStatus::Ok,
         true ->
-            match req.selector_resolved && req.selector_type_matches {
+            match request.selector_resolved && request.selector_type_matches {
                 false -> CallStatus::ErrUnsupportedShape,
                 true -> {
-                    let sel_dst: CallVregRes = alloc_vreg(st, vregs, req.selector_value_id, CallVregClass::Gpr64, 0u32);
-                    match call_status_is_ok(sel_dst.status) {
-                        false -> sel_dst.status,
+                    let sel_destination: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.selector_value_id, CallVregClass::Gpr64, 0u32);
+                    match call_status_is_ok(sel_destination.status) {
+                        false -> sel_destination.status,
                         true -> {
-                            let k_copy: u32 = st.keys.copy_i64;
-                            let cp_st: CallStatus = push_inst_2(
-                                st,
-                                insts,
+                            let k_copy: u32 = builder_state.keys.copy_i64;
+                            let cp_status: CallStatus = push_inst_2(
+                                builder_state,
+                                instructions,
                                 CallInstKind::CopyI64,
                                 k_copy,
                                 0u64,
                                 CallOperand {
-                                    vreg: req.selector_input_vreg,
+                                    vreg: request.selector_input_vreg,
                                     access: CallOperandAccess::Use,
                                     reg_class: CallVregClass::Gpr64,
                                     fixed_view: 0u32
                                 },
                                 CallOperand {
-                                    vreg: sel_dst.vreg,
+                                    vreg: sel_destination.vreg,
                                     access: CallOperandAccess::Def,
                                     reg_class: CallVregClass::Gpr64,
                                     fixed_view: 0u32
                                 },
-                                value_call_prov(req.selector_value_id)
+                                value_call_prov(request.selector_value_id)
                             );
-                            let cur_op: u64 = $op_len;
-                            match call_status_is_ok(cp_st) && cur_op < operand_buf.length {
+                            let next_operand_index: u64 = $operand_length;
+                            match call_status_is_ok(cp_status) && next_operand_index < operand_buffer.length {
                                 false -> CallStatus::ErrCapacity,
                                 true -> {
-                                    operand_buf[cur_op] = sel_dst.vreg;
-                                    $op_len = cur_op + 1u64;
+                                    operand_buffer[next_operand_index] = sel_destination.vreg;
+                                    $operand_length = next_operand_index + 1u64;
                                     CallStatus::Ok
                                 }
                             }
@@ -949,55 +949,61 @@ machine emit_scalar_call_selector(
 }
 
 machine emit_scalar_call_result_bridge_vec128(
-    req: ScalarCallRequest,
-    short_vreg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: ScalarCallRequest,
+    short_virtual_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     live_floats: @mutable [CallLiveFloat]
 ) -> CallVregRes {
-    let outcome: CallVregRes = match st.keys.has_float64_to_vec128 {
+    let outcome: CallVregRes = match builder_state.keys.has_float64_to_vec128 {
         false -> CallVregRes {
                 status: CallStatus::ErrUnsupportedShape,
                 has_vreg: false,
                 vreg: 0u64
             },
         true -> {
-            let k_br: u32 = st.keys.float64_to_vec128;
-            let vec_out: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, CallVregClass::Vec128, req.result_scalar_type_tag);
-            match call_status_is_ok(vec_out.status) {
-                false -> vec_out,
+            let k_br: u32 = builder_state.keys.float64_to_vec128;
+            let vec_output: CallVregRes = alloc_vreg(
+                builder_state,
+                virtual_registers,
+                request.result_value_id,
+                CallVregClass::Vec128,
+                request.result_scalar_type_tag
+            );
+            match call_status_is_ok(vec_output.status) {
+                false -> vec_output,
                 true -> {
-                    let br_st: CallStatus = push_inst_2(
-                        st,
-                        insts,
+                    let br_status: CallStatus = push_inst_2(
+                        builder_state,
+                        instructions,
                         CallInstKind::Float64ToVector128,
                         k_br,
                         0u64,
                         CallOperand {
-                            vreg: short_vreg,
+                            vreg: short_virtual_register,
                             access: CallOperandAccess::Use,
                             reg_class: CallVregClass::Float64,
                             fixed_view: 0u32
                         },
                         CallOperand {
-                            vreg: vec_out.vreg,
+                            vreg: vec_output.vreg,
                             access: CallOperandAccess::Def,
                             reg_class: CallVregClass::Vec128,
                             fixed_view: 0u32
                         },
-                        value_call_prov(req.result_value_id)
+                        value_call_prov(request.result_value_id)
                     );
-                    let lf_len: u64 = st.live_float_len;
-                    match call_status_is_ok(br_st) && lf_len < live_floats.length {
+                    let lf_length: u64 = builder_state.live_float_len;
+                    match call_status_is_ok(br_status) && lf_length < live_floats.length {
                         false -> CallVregRes { status: CallStatus::ErrCapacity, has_vreg: false, vreg: 0u64 },
                         true -> {
-                            live_floats[lf_len] = CallLiveFloat {
-                                value_id: req.result_value_id,
-                                vreg: vec_out.vreg,
+                            live_floats[lf_length] = CallLiveFloat {
+                                value_id: request.result_value_id,
+                                vreg: vec_output.vreg,
                                 is_vec128: true
                             };
-                            st.live_float_len = lf_len + 1u64;
+                            builder_state.live_float_len = lf_length + 1u64;
                             CallVregRes { status: CallStatus::Ok, has_vreg: false, vreg: 0u64 }
                         }
                     }
@@ -1009,44 +1015,44 @@ machine emit_scalar_call_result_bridge_vec128(
 }
 
 machine emit_scalar_call_result_copy_f64(
-    req: ScalarCallRequest,
-    short_vreg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
-    f64_defs: @mutable [CallFloat64Def]
+    request: ScalarCallRequest,
+    short_virtual_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
+    f64_definitions: @mutable [CallFloat64Def]
 ) -> CallVregRes {
-    let k_f64: u32 = st.keys.copy_float64;
-    let f64_out: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, CallVregClass::Float64, req.result_scalar_type_tag);
-    let outcome: CallVregRes = match call_status_is_ok(f64_out.status) {
-        false -> f64_out,
+    let k_f64: u32 = builder_state.keys.copy_float64;
+    let f64_output: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.result_value_id, CallVregClass::Float64, request.result_scalar_type_tag);
+    let outcome: CallVregRes = match call_status_is_ok(f64_output.status) {
+        false -> f64_output,
         true -> {
-            let cf_st: CallStatus = push_inst_2(
-                st,
-                insts,
+            let cf_status: CallStatus = push_inst_2(
+                builder_state,
+                instructions,
                 CallInstKind::CopyFloat64,
                 k_f64,
                 0u64,
                 CallOperand {
-                    vreg: short_vreg,
+                    vreg: short_virtual_register,
                     access: CallOperandAccess::Use,
                     reg_class: CallVregClass::Float64,
                     fixed_view: 0u32
                 },
                 CallOperand {
-                    vreg: f64_out.vreg,
+                    vreg: f64_output.vreg,
                     access: CallOperandAccess::Def,
                     reg_class: CallVregClass::Float64,
                     fixed_view: 0u32
                 },
-                value_call_prov(req.result_value_id)
+                value_call_prov(request.result_value_id)
             );
-            let d_len: u64 = st.f64_def_len;
-            match call_status_is_ok(cf_st) && d_len < f64_defs.length {
+            let d_len: u64 = builder_state.f64_def_len;
+            match call_status_is_ok(cf_status) && d_len < f64_definitions.length {
                 false -> CallVregRes { status: CallStatus::ErrCapacity, has_vreg: false, vreg: 0u64 },
                 true -> {
-                    f64_defs[d_len] = CallFloat64Def { value_id: req.result_value_id, vreg: f64_out.vreg };
-                    st.f64_def_len = d_len + 1u64;
+                    f64_definitions[d_len] = CallFloat64Def { value_id: request.result_value_id, vreg: f64_output.vreg };
+                    builder_state.f64_def_len = d_len + 1u64;
                     CallVregRes { status: CallStatus::Ok, has_vreg: false, vreg: 0u64 }
                 }
             }
@@ -1056,56 +1062,56 @@ machine emit_scalar_call_result_copy_f64(
 }
 
 machine emit_scalar_call_result_gpr_transfer(
-    req: ScalarCallRequest,
+    request: ScalarCallRequest,
     route: u64,
-    short_vreg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg]
+    short_virtual_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg]
 ) -> CallVregRes {
-    let gpr_out: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, CallVregClass::Gpr64, req.result_scalar_type_tag);
-    let outcome: CallVregRes = match call_status_is_ok(gpr_out.status) {
-        false -> gpr_out,
+    let gpr_output: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.result_value_id, CallVregClass::Gpr64, request.result_scalar_type_tag);
+    let outcome: CallVregRes = match call_status_is_ok(gpr_output.status) {
+        false -> gpr_output,
         true -> {
-            let tr_kind: CallInstKind = match route == |cmd|::RESULT_INCOMING_FLOAT {
+            let tr_kind: CallInstKind = match route == |call_dispatch_model|::RESULT_INCOMING_FLOAT {
                 true -> CallInstKind::IncomingFloatTransfer,
                 false ->
-                    match route == |cmd|::RESULT_COPY_I64 {
+                    match route == |call_dispatch_model|::RESULT_COPY_I64 {
                         true -> CallInstKind::CopyI64,
                         false -> CallInstKind::IntegerCarrierTransfer
                     }
             };
-            let tr_key: u32 = match route == |cmd|::RESULT_INCOMING_FLOAT {
-                true -> st.keys.incoming_float_key,
+            let tr_key: u32 = match route == |call_dispatch_model|::RESULT_INCOMING_FLOAT {
+                true -> builder_state.keys.incoming_float_key,
                 false ->
-                    match route == |cmd|::RESULT_COPY_I64 {
-                        true -> st.keys.copy_i64,
-                        false -> st.keys.integer_carrier_key
+                    match route == |call_dispatch_model|::RESULT_COPY_I64 {
+                        true -> builder_state.keys.copy_i64,
+                        false -> builder_state.keys.integer_carrier_key
                     }
             };
-            let tr_st: CallStatus = push_inst_2(
-                st,
-                insts,
+            let tr_status: CallStatus = push_inst_2(
+                builder_state,
+                instructions,
                 tr_kind,
                 tr_key,
                 0u64,
                 CallOperand {
-                    vreg: short_vreg,
+                    vreg: short_virtual_register,
                     access: CallOperandAccess::Use,
-                    reg_class: req.short_result_class,
+                    reg_class: request.short_result_class,
                     fixed_view: 0u32
                 },
                 CallOperand {
-                    vreg: gpr_out.vreg,
+                    vreg: gpr_output.vreg,
                     access: CallOperandAccess::Def,
                     reg_class: CallVregClass::Gpr64,
                     fixed_view: 0u32
                 },
-                value_call_prov(req.result_value_id)
+                value_call_prov(request.result_value_id)
             );
-            match call_status_is_ok(tr_st) {
-                true -> gpr_out,
-                false -> CallVregRes { status: tr_st, has_vreg: false, vreg: 0u64 }
+            match call_status_is_ok(tr_status) {
+                true -> gpr_output,
+                false -> CallVregRes { status: tr_status, has_vreg: false, vreg: 0u64 }
             }
         }
     };
@@ -1113,32 +1119,32 @@ machine emit_scalar_call_result_gpr_transfer(
 }
 
 machine emit_scalar_call_result_transfer(
-    req: ScalarCallRequest,
-    short_vreg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: ScalarCallRequest,
+    short_virtual_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     live_floats: @mutable [CallLiveFloat],
-    f64_defs: @mutable [CallFloat64Def]
+    f64_definitions: @mutable [CallFloat64Def]
 ) -> CallVregRes {
-    let short_is_f64: bool8 = call_vreg_class_eq(req.short_result_class, CallVregClass::Float64);
-    let has_copy_f64: bool8 = st.keys.has_copy_float64;
-    let is_direct_machine: bool8 = call_target_kind_is_machine(req.target_kind);
-    let route: u64 = |cmd|::plan_scalar_call_result_transfer(
-        req.has_float_plan,
-        req.is_vec_only,
+    let short_is_f64: bool8 = call_vreg_class_eq(request.short_result_class, CallVregClass::Float64);
+    let has_copy_f64: bool8 = builder_state.keys.has_copy_float64;
+    let is_direct_machine: bool8 = call_target_kind_is_machine(request.target_kind);
+    let route: u64 = |call_dispatch_model|::plan_scalar_call_result_transfer(
+        request.has_float_plan,
+        request.is_vec_only,
         has_copy_f64,
-        req.is_float64_plan,
+        request.is_float64_plan,
         short_is_f64,
-        req.has_incoming_float_transfer,
+        request.has_incoming_float_transfer,
         is_direct_machine
     );
-    let outcome: CallVregRes = match route == |cmd|::RESULT_BRIDGE_VEC128 {
-        true -> emit_scalar_call_result_bridge_vec128(req, short_vreg, st, insts, vregs, live_floats),
+    let outcome: CallVregRes = match route == |call_dispatch_model|::RESULT_BRIDGE_VEC128 {
+        true -> emit_scalar_call_result_bridge_vec128(request, short_virtual_register, builder_state, instructions, virtual_registers, live_floats),
         false ->
-            match route == |cmd|::RESULT_COPY_FLOAT64 {
-                true -> emit_scalar_call_result_copy_f64(req, short_vreg, st, insts, vregs, f64_defs),
-                false -> emit_scalar_call_result_gpr_transfer(req, route, short_vreg, st, insts, vregs)
+            match route == |call_dispatch_model|::RESULT_COPY_FLOAT64 {
+                true -> emit_scalar_call_result_copy_f64(request, short_virtual_register, builder_state, instructions, virtual_registers, f64_definitions),
+                false -> emit_scalar_call_result_gpr_transfer(request, route, short_virtual_register, builder_state, instructions, virtual_registers)
             }
     };
     outcome
@@ -1161,20 +1167,20 @@ public machine emit_scalar_call(
                 vreg: 0u64
             },
         true -> {
-            mutable op_len: u64 = req.marshaled_len;
-            let sel_st: CallStatus = emit_scalar_call_selector(req, operand_buf, @mutable op_len, st, insts, vregs);
-            match call_status_is_ok(sel_st) {
-                false -> CallVregRes { status: sel_st, has_vreg: false, vreg: 0u64 },
+            mutable operand_length: u64 = req.marshaled_len;
+            let sel_status: CallStatus = emit_scalar_call_selector(req, operand_buf, @mutable operand_length, st, insts, vregs);
+            match call_status_is_ok(sel_status) {
+                false -> CallVregRes { status: sel_status, has_vreg: false, vreg: 0u64 },
                 true -> {
-                    let short_res: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, req.short_result_class, req.result_scalar_type_tag);
-                    match call_status_is_ok(short_res.status) && op_len < operand_buf.length {
+                    let short_result: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, req.short_result_class, req.result_scalar_type_tag);
+                    match call_status_is_ok(short_result.status) && operand_length < operand_buf.length {
                         false -> CallVregRes { status: CallStatus::ErrCapacity, has_vreg: false, vreg: 0u64 },
                         true -> {
-                            let def_start: u64 = op_len;
-                            operand_buf[op_len] = short_res.vreg;
-                            op_len = op_len + 1u64;
-                            let call_inst_id: u64 = st.inst_len;
-                            let call_st: CallStatus = push_call_inst(
+                            let definition_start: u64 = operand_length;
+                            operand_buf[operand_length] = short_result.vreg;
+                            operand_length = operand_length + 1u64;
+                            let call_instruction_id: u64 = st.inst_len;
+                            let call_status: CallStatus = push_call_inst(
                                 st,
                                 insts,
                                 vregs,
@@ -1184,19 +1190,19 @@ public machine emit_scalar_call(
                                 req.call_key,
                                 0u64,
                                 operand_buf,
-                                op_len,
-                                def_start,
+                                operand_length,
+                                definition_start,
                                 op_call_prov(req.operation_id, req.result_value_id, true)
                             );
-                            match call_status_is_ok(call_st) {
-                                false -> CallVregRes { status: call_st, has_vreg: false, vreg: 0u64 },
+                            match call_status_is_ok(call_status) {
+                                false -> CallVregRes { status: call_status, has_vreg: false, vreg: 0u64 },
                                 true -> {
-                                    let rec_st: CallStatus = push_contract(
+                                    let rec_status: CallStatus = push_contract(
                                         st,
                                         contracts,
                                         CallContractRecord {
-                                            inst_id: call_inst_id,
-                                            owner_site_kind: |cmd|::SITE_OPERATION,
+                                            inst_id: call_instruction_id,
+                                            owner_site_kind: |call_dispatch_model|::SITE_OPERATION,
                                             owner_op: req.operation_id,
                                             callee_id: req.callee_id,
                                             target_kind: req.target_kind,
@@ -1217,9 +1223,9 @@ public machine emit_scalar_call(
                                             ownership_count: req.ownership_count
                                         }
                                     );
-                                    match call_status_is_ok(rec_st) {
-                                        false -> CallVregRes { status: rec_st, has_vreg: false, vreg: 0u64 },
-                                        true -> emit_scalar_call_result_transfer(req, short_res.vreg, st, insts, vregs, live_floats, f64_defs)
+                                    match call_status_is_ok(rec_status) {
+                                        false -> CallVregRes { status: rec_status, has_vreg: false, vreg: 0u64 },
+                                        true -> emit_scalar_call_result_transfer(req, short_result.vreg, st, insts, vregs, live_floats, f64_defs)
                                     }
                                 }
                             }
@@ -1268,33 +1274,33 @@ public data RetainResultRequest [copy] {
 
 machine emit_float_to_bits_for_size(
     byte_size: u64,
-    val_reg: u64,
-    val_cls: CallVregClass,
-    dst_vreg: u64,
+    value_register: u64,
+    value_cls: CallVregClass,
+    destination_virtual_register: u64,
     prov: CallProv,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst]
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst]
 ) -> CallStatus {
     let outcome: CallStatus = match byte_size == 4u64 {
         true ->
-            match st.keys.has_float32_to_bits {
+            match builder_state.keys.has_float32_to_bits {
                 false -> CallStatus::ErrCustody,
                 true -> {
-                    let k_f32: u32 = st.keys.float32_to_bits;
+                    let k_f32: u32 = builder_state.keys.float32_to_bits;
                     push_inst_2(
-                        st,
-                        insts,
+                        builder_state,
+                        instructions,
                         CallInstKind::Float32ToBits,
                         k_f32,
                         0u64,
                         CallOperand {
-                            vreg: val_reg,
+                            vreg: value_register,
                             access: CallOperandAccess::Use,
-                            reg_class: val_cls,
+                            reg_class: value_cls,
                             fixed_view: 0u32
                         },
                         CallOperand {
-                            vreg: dst_vreg,
+                            vreg: destination_virtual_register,
                             access: CallOperandAccess::Def,
                             reg_class: CallVregClass::Gpr64,
                             fixed_view: 0u32
@@ -1304,24 +1310,24 @@ machine emit_float_to_bits_for_size(
                 }
             },
         false ->
-            match byte_size == 8u64 && st.keys.has_float64_to_bits {
+            match byte_size == 8u64 && builder_state.keys.has_float64_to_bits {
                 false -> CallStatus::ErrCustody,
                 true -> {
-                    let k_f64: u32 = st.keys.float64_to_bits;
+                    let k_f64: u32 = builder_state.keys.float64_to_bits;
                     push_inst_2(
-                        st,
-                        insts,
+                        builder_state,
+                        instructions,
                         CallInstKind::Float64ToBits,
                         k_f64,
                         0u64,
                         CallOperand {
-                            vreg: val_reg,
+                            vreg: value_register,
                             access: CallOperandAccess::Use,
-                            reg_class: val_cls,
+                            reg_class: value_cls,
                             fixed_view: 0u32
                         },
                         CallOperand {
-                            vreg: dst_vreg,
+                            vreg: destination_virtual_register,
                             access: CallOperandAccess::Def,
                             reg_class: CallVregClass::Gpr64,
                             fixed_view: 0u32
@@ -1335,40 +1341,40 @@ machine emit_float_to_bits_for_size(
 }
 
 machine retain_single_direct_fragment(
-    req: RetainResultRequest,
-    loc: ResultLocDesc,
-    val_reg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: RetainResultRequest,
+    location: ResultLocDesc,
+    value_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     fragments: @mutable [CallFragment]
 ) -> CallStatus {
-    let outcome: CallStatus = match loc.is_register {
+    let outcome: CallStatus = match location.is_register {
         false -> CallStatus::ErrCustody,
         true -> {
-            let cur_vlen: u64 = st.vreg_len;
-            let val_cls: CallVregClass = lookup_vreg_class(vregs, cur_vlen, val_reg);
-            let dst_res: CallVregRes = alloc_vreg(st, vregs, req.place_id, CallVregClass::Gpr64, 0u32);
-            match call_status_is_ok(dst_res.status) {
-                false -> dst_res.status,
+            let current_vlen: u64 = builder_state.vreg_len;
+            let value_cls: CallVregClass = lookup_vreg_class(virtual_registers, current_vlen, value_register);
+            let destination_result: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.place_id, CallVregClass::Gpr64, 0u32);
+            match call_status_is_ok(destination_result.status) {
+                false -> destination_result.status,
                 true -> {
-                    let emit_st: CallStatus = match call_vreg_class_eq(val_cls, CallVregClass::Gpr64) {
+                    let emit_status: CallStatus = match call_vreg_class_eq(value_cls, CallVregClass::Gpr64) {
                         true -> {
-                            let k_cp: u32 = st.keys.copy_i64;
+                            let k_cp: u32 = builder_state.keys.copy_i64;
                             push_inst_2(
-                                st,
-                                insts,
+                                builder_state,
+                                instructions,
                                 CallInstKind::CopyI64,
                                 k_cp,
                                 0u64,
                                 CallOperand {
-                                    vreg: val_reg,
+                                    vreg: value_register,
                                     access: CallOperandAccess::Use,
-                                    reg_class: val_cls,
+                                    reg_class: value_cls,
                                     fixed_view: 0u32
                                 },
                                 CallOperand {
-                                    vreg: dst_res.vreg,
+                                    vreg: destination_result.vreg,
                                     access: CallOperandAccess::Def,
                                     reg_class: CallVregClass::Gpr64,
                                     fixed_view: 0u32
@@ -1376,23 +1382,32 @@ machine retain_single_direct_fragment(
                                 empty_call_prov()
                             )
                         },
-                        false -> emit_float_to_bits_for_size(loc.byte_size, val_reg, val_cls, dst_res.vreg, empty_call_prov(), st, insts)
-                    };
-                    let flen: u64 = st.fragment_len;
-                    match call_status_is_ok(emit_st) && flen < fragments.length {
                         false ->
-                            match call_status_is_ok(emit_st) {
-                                false -> emit_st,
+                            emit_float_to_bits_for_size(
+                                location.byte_size,
+                                value_register,
+                                value_cls,
+                                destination_result.vreg,
+                                empty_call_prov(),
+                                builder_state,
+                                instructions
+                            )
+                    };
+                    let flen: u64 = builder_state.fragment_len;
+                    match call_status_is_ok(emit_status) && flen < fragments.length {
+                        false ->
+                            match call_status_is_ok(emit_status) {
+                                false -> emit_status,
                                 true -> CallStatus::ErrCapacity
                             },
                         true -> {
                             fragments[flen] = CallFragment {
-                                place_id: req.place_id,
-                                byte_offset: loc.value_byte_offset,
-                                byte_size: loc.byte_size,
-                                vreg: dst_res.vreg
+                                place_id: request.place_id,
+                                byte_offset: location.value_byte_offset,
+                                byte_size: location.byte_size,
+                                vreg: destination_result.vreg
                             };
-                            st.fragment_len = flen + 1u64;
+                            builder_state.fragment_len = flen + 1u64;
                             CallStatus::Ok
                         }
                     }
@@ -1404,25 +1419,34 @@ machine retain_single_direct_fragment(
 }
 
 machine retain_direct_fragments_loop(
-    req: RetainResultRequest,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
+    request: RetainResultRequest,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
     index: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     fragments: @mutable [CallFragment]
 ) -> CallStatus
-    requires index <= req.location_count && req.location_count <= locs.length && req.location_count <= res_regs.length
-    terminates by req.location_count - index
+    requires index <= request.location_count && request.location_count <= locations.length && request.location_count <= result_registers.length
+    terminates by request.location_count - index
 {
-    let outcome: CallStatus = match index >= req.location_count {
+    let outcome: CallStatus = match index >= request.location_count {
         true -> CallStatus::Ok,
         false -> {
-            let step_st: CallStatus = retain_single_direct_fragment(req, locs[index], res_regs[index], st, insts, vregs, fragments);
-            match call_status_is_ok(step_st) {
-                false -> step_st,
-                true -> retain_direct_fragments_loop(req, locs, res_regs, index + 1u64, st, insts, vregs, fragments)
+            let step_status: CallStatus = retain_single_direct_fragment(
+                request,
+                locations[index],
+                result_registers[index],
+                builder_state,
+                instructions,
+                virtual_registers,
+                fragments
+            );
+            match call_status_is_ok(step_status) {
+                false -> step_status,
+                true ->
+                    retain_direct_fragments_loop(request, locations, result_registers, index + 1u64, builder_state, instructions, virtual_registers, fragments)
             }
         }
     };
@@ -1430,46 +1454,46 @@ machine retain_direct_fragments_loop(
 }
 
 machine retain_store_packed_128(
-    req: RetainResultRequest,
-    loc: ResultLocDesc,
-    val_reg: u64,
-    pointer_vreg: u64,
+    request: RetainResultRequest,
+    location: ResultLocDesc,
+    value_register: u64,
+    pointer_virtual_register: u64,
     capture_prov: CallProv,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    mem_accesses: @mutable [CallMemAccess]
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus {
-    let outcome: CallStatus = match st.keys.has_packed_store_128 {
+    let outcome: CallStatus = match builder_state.keys.has_packed_store_128 {
         false -> CallStatus::ErrCustody,
         true -> {
-            let k_s128: u32 = st.keys.packed_store_128;
-            let ma_st: CallStatus = push_mem_access(
-                st,
-                mem_accesses,
-                req.block_id,
-                req.place_id,
-                loc.value_byte_offset,
+            let k_s128: u32 = builder_state.keys.packed_store_128;
+            let ma_status: CallStatus = push_mem_access(
+                builder_state,
+                memory_accesses,
+                request.block_id,
+                request.place_id,
+                location.value_byte_offset,
                 16u64,
                 CallMemAccessRole::WritePlace,
                 0u64
             );
-            match call_status_is_ok(ma_st) {
-                false -> ma_st,
+            match call_status_is_ok(ma_status) {
+                false -> ma_status,
                 true ->
                     push_inst_2(
-                        st,
-                        insts,
+                        builder_state,
+                        instructions,
                         CallInstKind::PackedStore128,
                         k_s128,
-                        loc.value_byte_offset,
+                        location.value_byte_offset,
                         CallOperand {
-                            vreg: pointer_vreg,
+                            vreg: pointer_virtual_register,
                             access: CallOperandAccess::Use,
                             reg_class: CallVregClass::Gpr64,
                             fixed_view: 0u32
                         },
                         CallOperand {
-                            vreg: val_reg,
+                            vreg: value_register,
                             access: CallOperandAccess::Use,
                             reg_class: CallVregClass::Vec128,
                             fixed_view: 0u32
@@ -1483,66 +1507,74 @@ machine retain_store_packed_128(
 }
 
 machine retain_store_scalar_location(
-    req: RetainResultRequest,
-    loc: ResultLocDesc,
-    val_reg: u64,
-    pointer_vreg: u64,
+    request: RetainResultRequest,
+    location: ResultLocDesc,
+    value_register: u64,
+    pointer_virtual_register: u64,
     capture_prov: CallProv,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
-    mem_accesses: @mutable [CallMemAccess]
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus {
-    let cur_vlen: u64 = st.vreg_len;
-    let val_cls: CallVregClass = lookup_vreg_class(vregs, cur_vlen, val_reg);
-    mutable store_val: u64 = val_reg;
-    mutable conv_st: CallStatus = CallStatus::Ok;
-    match call_vreg_class_eq(val_cls, CallVregClass::Gpr64) {
+    let current_vlen: u64 = builder_state.vreg_len;
+    let value_cls: CallVregClass = lookup_vreg_class(virtual_registers, current_vlen, value_register);
+    mutable store_value: u64 = value_register;
+    mutable conv_status: CallStatus = CallStatus::Ok;
+    match call_vreg_class_eq(value_cls, CallVregClass::Gpr64) {
         true -> {},
         false -> {
-            let conv_out: CallVregRes = alloc_vreg(st, vregs, req.place_id, CallVregClass::Gpr64, 0u32);
-            match call_status_is_ok(conv_out.status) {
+            let conv_output: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.place_id, CallVregClass::Gpr64, 0u32);
+            match call_status_is_ok(conv_output.status) {
                 false -> {
-                    conv_st = conv_out.status;
+                    conv_status = conv_output.status;
                 },
                 true -> {
-                    store_val = conv_out.vreg;
-                    conv_st = emit_float_to_bits_for_size(loc.byte_size, val_reg, val_cls, conv_out.vreg, capture_prov, st, insts);
+                    store_value = conv_output.vreg;
+                    conv_status = emit_float_to_bits_for_size(
+                        location.byte_size,
+                        value_register,
+                        value_cls,
+                        conv_output.vreg,
+                        capture_prov,
+                        builder_state,
+                        instructions
+                    );
                 }
             }
         }
     };
-    let outcome: CallStatus = match call_status_is_ok(conv_st) {
-        false -> conv_st,
+    let outcome: CallStatus = match call_status_is_ok(conv_status) {
+        false -> conv_status,
         true -> {
-            let ma_st: CallStatus = push_mem_access(
-                st,
-                mem_accesses,
-                req.block_id,
-                req.place_id,
-                loc.value_byte_offset,
-                loc.byte_size,
+            let ma_status: CallStatus = push_mem_access(
+                builder_state,
+                memory_accesses,
+                request.block_id,
+                request.place_id,
+                location.value_byte_offset,
+                location.byte_size,
                 CallMemAccessRole::WritePlace,
                 0u64
             );
-            match call_status_is_ok(ma_st) {
-                false -> ma_st,
+            match call_status_is_ok(ma_status) {
+                false -> ma_status,
                 true -> {
-                    let k_st: u32 = st.keys.store_bytes;
+                    let k_st: u32 = builder_state.keys.store_bytes;
                     push_inst_2(
-                        st,
-                        insts,
+                        builder_state,
+                        instructions,
                         CallInstKind::StoreBytes,
                         k_st,
-                        loc.value_byte_offset,
+                        location.value_byte_offset,
                         CallOperand {
-                            vreg: pointer_vreg,
+                            vreg: pointer_virtual_register,
                             access: CallOperandAccess::Use,
                             reg_class: CallVregClass::Gpr64,
                             fixed_view: 0u32
                         },
                         CallOperand {
-                            vreg: store_val,
+                            vreg: store_value,
                             access: CallOperandAccess::Use,
                             reg_class: CallVregClass::Gpr64,
                             fixed_view: 0u32
@@ -1557,35 +1589,68 @@ machine retain_store_scalar_location(
 }
 
 machine retain_store_locations_loop(
-    req: RetainResultRequest,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    pointer_vreg: u64,
+    request: RetainResultRequest,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    pointer_virtual_register: u64,
     capture_prov: CallProv,
     index: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
-    mem_accesses: @mutable [CallMemAccess]
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus
-    requires index <= req.location_count && req.location_count <= locs.length && req.location_count <= res_regs.length
-    terminates by req.location_count - index
+    requires index <= request.location_count && request.location_count <= locations.length && request.location_count <= result_registers.length
+    terminates by request.location_count - index
 {
-    let outcome: CallStatus = match index >= req.location_count {
+    let outcome: CallStatus = match index >= request.location_count {
         true -> CallStatus::Ok,
         false -> {
-            let loc: ResultLocDesc = locs[index];
-            match loc.is_register {
+            let location: ResultLocDesc = locations[index];
+            match location.is_register {
                 false -> CallStatus::ErrCustody,
                 true -> {
-                    let val_reg: u64 = res_regs[index];
-                    let step_st: CallStatus = match req.is_vector128 && loc.byte_size == 16u64 {
-                        true -> retain_store_packed_128(req, loc, val_reg, pointer_vreg, capture_prov, st, insts, mem_accesses),
-                        false -> retain_store_scalar_location(req, loc, val_reg, pointer_vreg, capture_prov, st, insts, vregs, mem_accesses)
+                    let value_register: u64 = result_registers[index];
+                    let step_status: CallStatus = match request.is_vector128 && location.byte_size == 16u64 {
+                        true ->
+                            retain_store_packed_128(
+                                request,
+                                location,
+                                value_register,
+                                pointer_virtual_register,
+                                capture_prov,
+                                builder_state,
+                                instructions,
+                                memory_accesses
+                            ),
+                        false ->
+                            retain_store_scalar_location(
+                                request,
+                                location,
+                                value_register,
+                                pointer_virtual_register,
+                                capture_prov,
+                                builder_state,
+                                instructions,
+                                virtual_registers,
+                                memory_accesses
+                            )
                     };
-                    match call_status_is_ok(step_st) {
-                        false -> step_st,
-                        true -> retain_store_locations_loop(req, locs, res_regs, pointer_vreg, capture_prov, index + 1u64, st, insts, vregs, mem_accesses)
+                    match call_status_is_ok(step_status) {
+                        false -> step_status,
+                        true ->
+                            retain_store_locations_loop(
+                                request,
+                                locations,
+                                result_registers,
+                                pointer_virtual_register,
+                                capture_prov,
+                                index + 1u64,
+                                builder_state,
+                                instructions,
+                                virtual_registers,
+                                memory_accesses
+                            )
                     }
                 }
             }
@@ -1595,28 +1660,28 @@ machine retain_store_locations_loop(
 }
 
 machine emit_retain_scalar_reference_codec(
-    req: RetainResultRequest,
-    ptr_vreg: u64,
+    request: RetainResultRequest,
+    pointer_virtual_register: u64,
     capture_prov: CallProv,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
-    mem_accesses: @mutable [CallMemAccess]
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus {
-    let outcome: CallStatus = match req.has_scalar_reference {
+    let outcome: CallStatus = match request.has_scalar_reference {
         false -> CallStatus::Ok,
         true -> {
-            let c_vreg: CallVregRes = alloc_vreg(st, vregs, req.place_id, CallVregClass::Gpr64, 0u32);
+            let c_vreg: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.place_id, CallVregClass::Gpr64, 0u32);
             match call_status_is_ok(c_vreg.status) {
                 false -> c_vreg.status,
                 true -> {
-                    let k_mat: u32 = st.keys.materialize_i64;
+                    let k_mat: u32 = builder_state.keys.materialize_i64;
                     let m_st: CallStatus = push_inst_1(
-                        st,
-                        insts,
+                        builder_state,
+                        instructions,
                         CallInstKind::MaterializeI64,
                         k_mat,
-                        req.codec_value,
+                        request.codec_value,
                         CallOperand {
                             vreg: c_vreg.vreg,
                             access: CallOperandAccess::Def,
@@ -1629,27 +1694,27 @@ machine emit_retain_scalar_reference_codec(
                         false -> m_st,
                         true -> {
                             let ma_c: CallStatus = push_mem_access(
-                                st,
-                                mem_accesses,
-                                req.block_id,
-                                req.place_id,
-                                req.codec_byte_offset,
-                                req.codec_byte_size,
+                                builder_state,
+                                memory_accesses,
+                                request.block_id,
+                                request.place_id,
+                                request.codec_byte_offset,
+                                request.codec_byte_size,
                                 CallMemAccessRole::WritePlace,
                                 0u64
                             );
                             match call_status_is_ok(ma_c) {
                                 false -> ma_c,
                                 true -> {
-                                    let k_sb: u32 = st.keys.store_bytes;
+                                    let k_sb: u32 = builder_state.keys.store_bytes;
                                     push_inst_2(
-                                        st,
-                                        insts,
+                                        builder_state,
+                                        instructions,
                                         CallInstKind::StoreBytes,
                                         k_sb,
-                                        req.codec_byte_offset,
+                                        request.codec_byte_offset,
                                         CallOperand {
-                                            vreg: ptr_vreg,
+                                            vreg: pointer_virtual_register,
                                             access: CallOperandAccess::Use,
                                             reg_class: CallVregClass::Gpr64,
                                             fixed_view: 0u32
@@ -1674,61 +1739,89 @@ machine emit_retain_scalar_reference_codec(
 }
 
 machine emit_retain_result_store_and_finish(
-    req: RetainResultRequest,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    slot_vreg: u64,
+    request: RetainResultRequest,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    slot_virtual_register: u64,
     slot_bytes: u64,
-    ptr_vreg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    pointer_virtual_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     pointers: @mutable [CallPointer],
-    mem_accesses: @mutable [CallMemAccess]
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus
-    requires req.location_count <= locs.length && req.location_count <= res_regs.length
+    requires request.location_count <= locations.length && request.location_count <= result_registers.length
 {
-    let ma_addr: CallStatus = push_mem_access(st, mem_accesses, req.block_id, req.place_id, 0u64, slot_bytes, CallMemAccessRole::AddressLocal, slot_vreg);
-    let outcome: CallStatus = match call_status_is_ok(ma_addr) {
-        false -> ma_addr,
+    let ma_address: CallStatus = push_mem_access(
+        builder_state,
+        memory_accesses,
+        request.block_id,
+        request.place_id,
+        0u64,
+        slot_bytes,
+        CallMemAccessRole::AddressLocal,
+        slot_virtual_register
+    );
+    let outcome: CallStatus = match call_status_is_ok(ma_address) {
+        false -> ma_address,
         true -> {
-            let capture_prov: CallProv = match req.is_normalized_foreign {
-                true -> op_call_prov(req.operation_id, 0u64, false),
+            let capture_prov: CallProv = match request.is_normalized_foreign {
+                true -> op_call_prov(request.operation_id, 0u64, false),
                 false -> empty_call_prov()
             };
-            let k_fa: u32 = st.keys.frame_address;
-            let fa_st: CallStatus = push_inst_1(
-                st,
-                insts,
+            let k_fa: u32 = builder_state.keys.frame_address;
+            let fa_status: CallStatus = push_inst_1(
+                builder_state,
+                instructions,
                 CallInstKind::FrameAddress,
                 k_fa,
-                slot_vreg,
+                slot_virtual_register,
                 CallOperand {
-                    vreg: ptr_vreg,
+                    vreg: pointer_virtual_register,
                     access: CallOperandAccess::Def,
                     reg_class: CallVregClass::Gpr64,
                     fixed_view: 0u32
                 },
                 capture_prov
             );
-            match call_status_is_ok(fa_st) {
-                false -> fa_st,
+            match call_status_is_ok(fa_status) {
+                false -> fa_status,
                 true -> {
-                    let store_st: CallStatus = retain_store_locations_loop(req, locs, res_regs, ptr_vreg, capture_prov, 0u64, st, insts, vregs, mem_accesses);
-                    match call_status_is_ok(store_st) {
-                        false -> store_st,
+                    let store_status: CallStatus = retain_store_locations_loop(
+                        request,
+                        locations,
+                        result_registers,
+                        pointer_virtual_register,
+                        capture_prov,
+                        0u64,
+                        builder_state,
+                        instructions,
+                        virtual_registers,
+                        memory_accesses
+                    );
+                    match call_status_is_ok(store_status) {
+                        false -> store_status,
                         true -> {
-                            let codec_st: CallStatus = emit_retain_scalar_reference_codec(req, ptr_vreg, capture_prov, st, insts, vregs, mem_accesses);
-                            let plen: u64 = st.pointer_len;
-                            match call_status_is_ok(codec_st) && plen < pointers.length {
+                            let codec_status: CallStatus = emit_retain_scalar_reference_codec(
+                                request,
+                                pointer_virtual_register,
+                                capture_prov,
+                                builder_state,
+                                instructions,
+                                virtual_registers,
+                                memory_accesses
+                            );
+                            let plen: u64 = builder_state.pointer_len;
+                            match call_status_is_ok(codec_status) && plen < pointers.length {
                                 false ->
-                                    match call_status_is_ok(codec_st) {
-                                        false -> codec_st,
+                                    match call_status_is_ok(codec_status) {
+                                        false -> codec_status,
                                         true -> CallStatus::ErrCapacity
                                     },
                                 true -> {
-                                    pointers[plen] = CallPointer { place_id: req.place_id, vreg: ptr_vreg };
-                                    st.pointer_len = plen + 1u64;
+                                    pointers[plen] = CallPointer { place_id: request.place_id, vreg: pointer_virtual_register };
+                                    builder_state.pointer_len = plen + 1u64;
                                     CallStatus::Ok
                                 }
                             }
@@ -1742,53 +1835,53 @@ machine emit_retain_result_store_and_finish(
 }
 
 machine emit_retain_result_to_slot(
-    req: RetainResultRequest,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: RetainResultRequest,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     local_slots: @mutable [CallLocalSlot],
     pointers: @mutable [CallPointer],
-    mem_accesses: @mutable [CallMemAccess]
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus
-    requires req.location_count <= locs.length && req.location_count <= res_regs.length
+    requires request.location_count <= locations.length && request.location_count <= result_registers.length
 {
-    let outcome: CallStatus = match |cmd|::check_unit_call_result_length(req.location_count, req.result_reg_count) {
+    let outcome: CallStatus = match |call_dispatch_model|::check_unit_call_result_length(request.location_count, request.result_reg_count) {
         false -> CallStatus::ErrCustody,
         true -> {
-            let slot_bytes: u64 = match req.storage_byte_size > 0u64 {
-                true -> req.storage_byte_size,
+            let slot_bytes: u64 = match request.storage_byte_size > 0u64 {
+                true -> request.storage_byte_size,
                 false -> 1u64
             };
-            let slot_res: CallVregRes = push_local_slot(
-                st,
+            let slot_result: CallVregRes = push_local_slot(
+                builder_state,
                 local_slots,
                 CallLocalSlotKind::Structural,
-                req.operation_id,
-                req.place_id,
+                request.operation_id,
+                request.place_id,
                 slot_bytes,
-                req.storage_alignment
+                request.storage_alignment
             );
-            match call_status_is_ok(slot_res.status) {
-                false -> slot_res.status,
+            match call_status_is_ok(slot_result.status) {
+                false -> slot_result.status,
                 true -> {
-                    let ptr_res: CallVregRes = alloc_vreg(st, vregs, req.place_id, CallVregClass::Gpr64, 0u32);
-                    match call_status_is_ok(ptr_res.status) {
-                        false -> ptr_res.status,
+                    let pointer_result: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.place_id, CallVregClass::Gpr64, 0u32);
+                    match call_status_is_ok(pointer_result.status) {
+                        false -> pointer_result.status,
                         true ->
                             emit_retain_result_store_and_finish(
-                                req,
-                                locs,
-                                res_regs,
-                                slot_res.vreg,
+                                request,
+                                locations,
+                                result_registers,
+                                slot_result.vreg,
                                 slot_bytes,
-                                ptr_res.vreg,
-                                st,
-                                insts,
-                                vregs,
+                                pointer_result.vreg,
+                                builder_state,
+                                instructions,
+                                virtual_registers,
                                 pointers,
-                                mem_accesses
+                                memory_accesses
                             )
                     }
                 }
@@ -1816,7 +1909,7 @@ public machine emit_retain_result(
             match req.location_count <= locs.length && req.location_count <= res_regs.length && req.result_reg_count <= res_regs.length {
                 false -> CallStatus::ErrCapacity,
                 true -> {
-                    let direct: bool8 = |cmd|::can_retain_direct_fragments(
+                    let direct: bool8 = |call_dispatch_model|::can_retain_direct_fragments(
                         req.has_scalar_reference,
                         req.location_count,
                         req.result_reg_count,
@@ -1866,60 +1959,60 @@ public data UnitCallRequest [copy] {
 machine alloc_inline_result_regs_loop(
     place_id: u64,
     is_vector128: bool8,
-    locs: @mutable [ResultLocDesc],
-    loc_count: u64,
+    locations: @mutable [ResultLocDesc],
+    location_count: u64,
     index: u64,
-    operand_buf: @mutable [u64],
-    op_len: @mutable u64,
-    res_regs: @mutable [u64],
-    res_len: @mutable u64,
-    st: @mutable CallBuilderState,
-    vregs: @mutable [CallVreg]
+    operand_buffer: @mutable [u64],
+    operand_length: @mutable u64,
+    result_registers: @mutable [u64],
+    result_register_count: @mutable u64,
+    builder_state: @mutable CallBuilderState,
+    virtual_registers: @mutable [CallVreg]
 ) -> CallStatus
-    requires index <= loc_count && loc_count <= locs.length
-    terminates by loc_count - index
+    requires index <= location_count && location_count <= locations.length
+    terminates by location_count - index
 {
-    let outcome: CallStatus = match index >= loc_count {
+    let outcome: CallStatus = match index >= location_count {
         true -> CallStatus::Ok,
         false -> {
-            let loc: ResultLocDesc = locs[index];
-            match loc.is_register {
+            let location: ResultLocDesc = locations[index];
+            match location.is_register {
                 false -> CallStatus::ErrCustody,
                 true -> {
-                    let cls: CallVregClass = match is_vector128 && loc.byte_size == 16u64 {
+                    let cls: CallVregClass = match is_vector128 && location.byte_size == 16u64 {
                         true ->
-                            match st.keys.has_packed_copy_128 {
+                            match builder_state.keys.has_packed_copy_128 {
                                 true -> CallVregClass::Vec128,
                                 false -> CallVregClass::Gpr64
                             },
-                        false -> loc.reg_class
+                        false -> location.reg_class
                     };
-                    let vec_missing: bool8 = is_vector128 && loc.byte_size == 16u64 && !st.keys.has_packed_copy_128;
+                    let vec_missing: bool8 = is_vector128 && location.byte_size == 16u64 && !builder_state.keys.has_packed_copy_128;
                     match vec_missing {
                         true -> CallStatus::ErrCustody,
                         false -> {
-                            let r_res: CallVregRes = alloc_vreg(st, vregs, place_id, cls, 0u32);
-                            let cur_op: u64 = $op_len;
-                            let cur_rl: u64 = $res_len;
-                            match call_status_is_ok(r_res.status) && cur_op < operand_buf.length && cur_rl < res_regs.length {
+                            let register_allocation: CallVregRes = alloc_vreg(builder_state, virtual_registers, place_id, cls, 0u32);
+                            let next_operand_index: u64 = $operand_length;
+                            let result_register_index: u64 = $result_register_count;
+                            match call_status_is_ok(register_allocation.status) && next_operand_index < operand_buffer.length && result_register_index < result_registers.length {
                                 false -> CallStatus::ErrCapacity,
                                 true -> {
-                                    operand_buf[cur_op] = r_res.vreg;
-                                    $op_len = cur_op + 1u64;
-                                    res_regs[cur_rl] = r_res.vreg;
-                                    $res_len = cur_rl + 1u64;
+                                    operand_buffer[next_operand_index] = register_allocation.vreg;
+                                    $operand_length = next_operand_index + 1u64;
+                                    result_registers[result_register_index] = register_allocation.vreg;
+                                    $result_register_count = result_register_index + 1u64;
                                     alloc_inline_result_regs_loop(
                                         place_id,
                                         is_vector128,
-                                        locs,
-                                        loc_count,
+                                        locations,
+                                        location_count,
                                         index + 1u64,
-                                        operand_buf,
-                                        op_len,
-                                        res_regs,
-                                        res_len,
-                                        st,
-                                        vregs
+                                        operand_buffer,
+                                        operand_length,
+                                        result_registers,
+                                        result_register_count,
+                                        builder_state,
+                                        virtual_registers
                                     )
                                 }
                             }
@@ -1933,46 +2026,46 @@ machine alloc_inline_result_regs_loop(
 }
 
 machine prepare_unit_call_result_operands(
-    req: UnitCallRequest,
-    operand_buf: @mutable [u64],
-    op_len: @mutable u64,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    res_len: @mutable u64,
-    st: @mutable CallBuilderState,
-    vregs: @mutable [CallVreg]
+    request: UnitCallRequest,
+    operand_buffer: @mutable [u64],
+    operand_length: @mutable u64,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    result_register_count: @mutable u64,
+    builder_state: @mutable CallBuilderState,
+    virtual_registers: @mutable [CallVreg]
 ) -> CallStatus {
-    let outcome: CallStatus = match req.has_hidden_pointer {
+    let outcome: CallStatus = match request.has_hidden_pointer {
         true -> {
-            let cur_op: u64 = $op_len;
-            match cur_op < operand_buf.length {
+            let next_operand_index: u64 = $operand_length;
+            match next_operand_index < operand_buffer.length {
                 false -> CallStatus::ErrCapacity,
                 true -> {
-                    operand_buf[cur_op] = req.hidden_pointer_vreg;
-                    $op_len = cur_op + 1u64;
+                    operand_buffer[next_operand_index] = request.hidden_pointer_vreg;
+                    $operand_length = next_operand_index + 1u64;
                     CallStatus::Ok
                 }
             }
         },
         false ->
-            match req.has_structural_result {
+            match request.has_structural_result {
                 false -> CallStatus::Ok,
                 true ->
-                    match req.has_result_placement && req.retain.location_count <= locs.length {
+                    match request.has_result_placement && request.retain.location_count <= locations.length {
                         false -> CallStatus::ErrCustody,
                         true ->
                             alloc_inline_result_regs_loop(
-                                req.retain.place_id,
-                                req.retain.is_vector128,
-                                locs,
-                                req.retain.location_count,
+                                request.retain.place_id,
+                                request.retain.is_vector128,
+                                locations,
+                                request.retain.location_count,
                                 0u64,
-                                operand_buf,
-                                op_len,
-                                res_regs,
-                                res_len,
-                                st,
-                                vregs
+                                operand_buffer,
+                                operand_length,
+                                result_registers,
+                                result_register_count,
+                                builder_state,
+                                virtual_registers
                             )
                     }
             }
@@ -1981,33 +2074,33 @@ machine prepare_unit_call_result_operands(
 }
 
 machine emit_unit_call_selector(
-    req: UnitCallRequest,
-    operand_buf: @mutable [u64],
-    op_len: @mutable u64,
-    res_len: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg]
+    request: UnitCallRequest,
+    operand_buffer: @mutable [u64],
+    operand_length: @mutable u64,
+    result_register_count: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg]
 ) -> CallStatus {
-    let outcome: CallStatus = match req.has_selector {
+    let outcome: CallStatus = match request.has_selector {
         false -> CallStatus::Ok,
         true ->
-            match req.selector_resolved && req.selector_type_matches {
+            match request.selector_resolved && request.selector_type_matches {
                 false -> CallStatus::ErrCustody,
                 true -> {
-                    let d_res: CallVregRes = alloc_vreg(st, vregs, req.selector_value_id, CallVregClass::Gpr64, 0u32);
+                    let d_res: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.selector_value_id, CallVregClass::Gpr64, 0u32);
                     match call_status_is_ok(d_res.status) {
                         false -> d_res.status,
                         true -> {
-                            let k_cp: u32 = st.keys.copy_i64;
-                            let cp_st: CallStatus = push_inst_2(
-                                st,
-                                insts,
+                            let k_cp: u32 = builder_state.keys.copy_i64;
+                            let cp_status: CallStatus = push_inst_2(
+                                builder_state,
+                                instructions,
                                 CallInstKind::CopyI64,
                                 k_cp,
                                 0u64,
                                 CallOperand {
-                                    vreg: req.selector_input_vreg,
+                                    vreg: request.selector_input_vreg,
                                     access: CallOperandAccess::Use,
                                     reg_class: CallVregClass::Gpr64,
                                     fixed_view: 0u32
@@ -2018,13 +2111,18 @@ machine emit_unit_call_selector(
                                     reg_class: CallVregClass::Gpr64,
                                     fixed_view: 0u32
                                 },
-                                value_call_prov(req.selector_value_id)
+                                value_call_prov(request.selector_value_id)
                             );
-                            let cur_op: u64 = $op_len;
-                            match call_status_is_ok(cp_st) && cur_op < operand_buf.length && res_len <= cur_op {
+                            let next_operand_index: u64 = $operand_length;
+                            match call_status_is_ok(cp_status) && next_operand_index < operand_buffer.length && result_register_count <= next_operand_index {
                                 false -> CallStatus::ErrCustody,
                                 true -> {
-                                    $op_len = |cmd|::insert_dispatch_before_results(operand_buf, cur_op, res_len, d_res.vreg);
+                                    $operand_length = |call_dispatch_model|::insert_dispatch_before_results(
+                                        operand_buffer,
+                                        next_operand_index,
+                                        result_register_count,
+                                        d_res.vreg
+                                    );
                                     CallStatus::Ok
                                 }
                             }
@@ -2037,109 +2135,133 @@ machine emit_unit_call_selector(
 }
 
 machine finalize_unit_call_result(
-    req: UnitCallRequest,
-    res_len: u64,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: UnitCallRequest,
+    result_register_count: u64,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     local_slots: @mutable [CallLocalSlot],
     fragments: @mutable [CallFragment],
     pointers: @mutable [CallPointer],
-    mem_accesses: @mutable [CallMemAccess]
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus {
-    let outcome: CallStatus = match req.has_hidden_pointer {
+    let outcome: CallStatus = match request.has_hidden_pointer {
         true -> {
-            match st.hidden_finished_count < 1000000000u64 {
+            match builder_state.hidden_finished_count < 1000000000u64 {
                 true -> {
-                    st.hidden_finished_count = st.hidden_finished_count + 1u64;
+                    builder_state.hidden_finished_count = builder_state.hidden_finished_count + 1u64;
                 },
                 false -> {}
             };
             CallStatus::Ok
         },
         false -> {
-            mutable retain_req: RetainResultRequest = req.retain;
-            retain_req.result_reg_count = res_len;
-            emit_retain_result(retain_req, locs, res_regs, st, insts, vregs, local_slots, fragments, pointers, mem_accesses)
+            mutable retain_req: RetainResultRequest = request.retain;
+            retain_req.result_reg_count = result_register_count;
+            emit_retain_result(
+                retain_req,
+                locations,
+                result_registers,
+                builder_state,
+                instructions,
+                virtual_registers,
+                local_slots,
+                fragments,
+                pointers,
+                memory_accesses
+            )
         }
     };
     outcome
 }
 
 machine emit_unit_call_instruction_and_finalize(
-    req: UnitCallRequest,
-    operand_buf: @mutable [u64],
-    op_len: u64,
-    res_len: u64,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: UnitCallRequest,
+    operand_buffer: @mutable [u64],
+    operand_length: u64,
+    result_register_count: u64,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     contracts: @mutable [CallContractRecord],
     local_slots: @mutable [CallLocalSlot],
     fragments: @mutable [CallFragment],
     pointers: @mutable [CallPointer],
-    mem_accesses: @mutable [CallMemAccess]
+    memory_accesses: @mutable [CallMemAccess]
 ) -> CallStatus {
-    let call_kind_code: u64 = |cmd|::classify_unit_or_aggregate_call(req.has_structural_result, req.empty_aggregate_placement);
-    let call_kind: CallInstKind = match call_kind_code == |cmd|::CALL_KIND_AGGREGATE {
+    let call_kind_code: u64 = |call_dispatch_model|::classify_unit_or_aggregate_call(request.has_structural_result, request.empty_aggregate_placement);
+    let call_kind: CallInstKind = match call_kind_code == |call_dispatch_model|::CALL_KIND_AGGREGATE {
         true -> CallInstKind::CallAggregate,
         false -> CallInstKind::CallUnit
     };
-    let def_start: u64 = match res_len <= op_len {
-        true -> op_len - res_len,
-        false -> op_len
+    let definition_start: u64 = match result_register_count <= operand_length {
+        true -> operand_length - result_register_count,
+        false -> operand_length
     };
-    let inst_id: u64 = st.inst_len;
-    let call_st: CallStatus = push_call_inst(
-        st,
-        insts,
-        vregs,
+    let instruction_id: u64 = builder_state.inst_len;
+    let call_status: CallStatus = push_call_inst(
+        builder_state,
+        instructions,
+        virtual_registers,
         call_kind,
-        req.target_kind,
-        req.callee_id,
-        req.call_key,
+        request.target_kind,
+        request.callee_id,
+        request.call_key,
         0u64,
-        operand_buf,
-        op_len,
-        def_start,
-        op_call_prov(req.operation_id, 0u64, false)
+        operand_buffer,
+        operand_length,
+        definition_start,
+        op_call_prov(request.operation_id, 0u64, false)
     );
-    let outcome: CallStatus = match call_status_is_ok(call_st) {
-        false -> call_st,
+    let outcome: CallStatus = match call_status_is_ok(call_status) {
+        false -> call_status,
         true -> {
-            let rec_st: CallStatus = push_contract(
-                st,
+            let rec_status: CallStatus = push_contract(
+                builder_state,
                 contracts,
                 CallContractRecord {
-                    inst_id: inst_id,
-                    owner_site_kind: |cmd|::SITE_OPERATION,
-                    owner_op: req.operation_id,
-                    callee_id: req.callee_id,
-                    target_kind: req.target_kind,
+                    inst_id: instruction_id,
+                    owner_site_kind: |call_dispatch_model|::SITE_OPERATION,
+                    owner_op: request.operation_id,
+                    callee_id: request.callee_id,
+                    target_kind: request.target_kind,
                     origin_authored: true,
                     is_native_policy: true,
                     has_suspension: false,
                     has_crash_conts: false,
-                    has_structural_result: req.has_structural_result,
+                    has_structural_result: request.has_structural_result,
                     params_regs_only: true,
-                    has_result_placement: req.has_result_placement,
+                    has_result_placement: request.has_result_placement,
                     result_matches_caller: false,
                     result_single_reg_at_zero: false,
                     tail_key: 0u32,
                     has_tail_key: false,
                     tail_expected_inputs: 0u8,
                     tail_operands_match: false,
-                    effect_id: req.effect_id,
-                    ownership_count: req.ownership_count
+                    effect_id: request.effect_id,
+                    ownership_count: request.ownership_count
                 }
             );
-            match call_status_is_ok(rec_st) {
-                false -> rec_st,
-                true -> finalize_unit_call_result(req, res_len, locs, res_regs, st, insts, vregs, local_slots, fragments, pointers, mem_accesses)
+            match call_status_is_ok(rec_status) {
+                false -> rec_status,
+                true ->
+                    finalize_unit_call_result(
+                        request,
+                        result_register_count,
+                        locations,
+                        result_registers,
+                        builder_state,
+                        instructions,
+                        virtual_registers,
+                        local_slots,
+                        fragments,
+                        pointers,
+                        memory_accesses
+                    )
             }
         }
     };
@@ -2166,21 +2288,38 @@ public machine emit_unit_or_aggregate_call(
             match req.crypto_round_handled {
                 true -> CallStatus::Ok,
                 false -> {
-                    mutable op_len: u64 = req.marshaled_len;
-                    mutable res_len: u64 = 0u64;
-                    let prep_st: CallStatus = prepare_unit_call_result_operands(req, operand_buf, @mutable op_len, locs, res_regs, @mutable res_len, st, vregs);
-                    match call_status_is_ok(prep_st) {
-                        false -> prep_st,
+                    mutable operand_length: u64 = req.marshaled_len;
+                    mutable result_register_count: u64 = 0u64;
+                    let prep_status: CallStatus = prepare_unit_call_result_operands(
+                        req,
+                        operand_buf,
+                        @mutable operand_length,
+                        locs,
+                        res_regs,
+                        @mutable result_register_count,
+                        st,
+                        vregs
+                    );
+                    match call_status_is_ok(prep_status) {
+                        false -> prep_status,
                         true -> {
-                            let disp_st: CallStatus = emit_unit_call_selector(req, operand_buf, @mutable op_len, res_len, st, insts, vregs);
-                            match call_status_is_ok(disp_st) {
-                                false -> disp_st,
+                            let displacement_status: CallStatus = emit_unit_call_selector(
+                                req,
+                                operand_buf,
+                                @mutable operand_length,
+                                result_register_count,
+                                st,
+                                insts,
+                                vregs
+                            );
+                            match call_status_is_ok(displacement_status) {
+                                false -> displacement_status,
                                 true ->
                                     emit_unit_call_instruction_and_finalize(
                                         req,
                                         operand_buf,
-                                        op_len,
-                                        res_len,
+                                        operand_length,
+                                        result_register_count,
                                         locs,
                                         res_regs,
                                         st,
@@ -2221,39 +2360,39 @@ public data DescriptorInputGuardRequest [copy] {
 }
 
 machine emit_descriptor_trapping_sub(
-    req: DescriptorInputGuardRequest,
-    bound_vreg: u64,
+    request: DescriptorInputGuardRequest,
+    bound_virtual_register: u64,
     prov: CallProv,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg]
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg]
 ) -> CallStatus {
-    let out_r: CallVregRes = alloc_vreg(st, vregs, req.count_value_id, CallVregClass::Gpr64, req.count_scalar_type_tag);
-    let scr_r: CallVregRes = alloc_vreg(st, vregs, 0u64, CallVregClass::Gpr64, 0u32);
-    let outcome: CallStatus = match call_status_is_ok(out_r.status) && call_status_is_ok(scr_r.status) {
+    let output_r: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.count_value_id, CallVregClass::Gpr64, request.count_scalar_type_tag);
+    let scr_r: CallVregRes = alloc_vreg(builder_state, virtual_registers, 0u64, CallVregClass::Gpr64, 0u32);
+    let outcome: CallStatus = match call_status_is_ok(output_r.status) && call_status_is_ok(scr_r.status) {
         false -> CallStatus::ErrCapacity,
         true -> {
-            let k_sub: u32 = st.keys.trapping_sub;
+            let k_sub: u32 = builder_state.keys.trapping_sub;
             push_inst_4(
-                st,
-                insts,
+                builder_state,
+                instructions,
                 CallInstKind::TrappingSub,
                 k_sub,
                 0u64,
                 CallOperand {
-                    vreg: bound_vreg,
+                    vreg: bound_virtual_register,
                     access: CallOperandAccess::Use,
                     reg_class: CallVregClass::Gpr64,
                     fixed_view: 0u32
                 },
                 CallOperand {
-                    vreg: req.count_vreg,
+                    vreg: request.count_vreg,
                     access: CallOperandAccess::Use,
                     reg_class: CallVregClass::Gpr64,
                     fixed_view: 0u32
                 },
                 CallOperand {
-                    vreg: out_r.vreg,
+                    vreg: output_r.vreg,
                     access: CallOperandAccess::Def,
                     reg_class: CallVregClass::Gpr64,
                     fixed_view: 0u32
@@ -2337,32 +2476,32 @@ public machine emit_scalar_result_buffer_prepare(
     let outcome: CallVregRes = match is_complete_scalar_result {
         false -> CallVregRes { status: CallStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
         true -> {
-            let slot_res: CallVregRes = push_local_slot(st, local_slots, CallLocalSlotKind::BoundaryResult, operation_id, 0u64, byte_size, alignment);
-            match call_status_is_ok(slot_res.status) {
-                false -> slot_res,
+            let slot_result: CallVregRes = push_local_slot(st, local_slots, CallLocalSlotKind::BoundaryResult, operation_id, 0u64, byte_size, alignment);
+            match call_status_is_ok(slot_result.status) {
+                false -> slot_result,
                 true -> {
-                    let addr_res: CallVregRes = alloc_vreg(st, vregs, result_value_id, CallVregClass::Gpr64, 0u32);
-                    match call_status_is_ok(addr_res.status) {
-                        false -> addr_res,
+                    let address_result: CallVregRes = alloc_vreg(st, vregs, result_value_id, CallVregClass::Gpr64, 0u32);
+                    match call_status_is_ok(address_result.status) {
+                        false -> address_result,
                         true -> {
                             let k_fa: u32 = st.keys.frame_address;
-                            let fa_st: CallStatus = push_inst_1(
+                            let fa_status: CallStatus = push_inst_1(
                                 st,
                                 insts,
                                 CallInstKind::FrameAddress,
                                 k_fa,
-                                slot_res.vreg,
+                                slot_result.vreg,
                                 CallOperand {
-                                    vreg: addr_res.vreg,
+                                    vreg: address_result.vreg,
                                     access: CallOperandAccess::Def,
                                     reg_class: CallVregClass::Gpr64,
                                     fixed_view: 0u32
                                 },
                                 op_call_prov(operation_id, result_value_id, true)
                             );
-                            match call_status_is_ok(fa_st) {
-                                true -> addr_res,
-                                false -> CallVregRes { status: fa_st, has_vreg: false, vreg: 0u64 }
+                            match call_status_is_ok(fa_status) {
+                                true -> address_result,
+                                false -> CallVregRes { status: fa_status, has_vreg: false, vreg: 0u64 }
                             }
                         }
                     }
@@ -2388,56 +2527,56 @@ public machine emit_scalar_result_buffer_load(
         false -> CallVregRes { status: CallStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
         true -> {
             let prov: CallProv = op_call_prov(operation_id, result_value_id, true);
-            let ptr_res: CallVregRes = alloc_vreg(st, vregs, result_value_id, CallVregClass::Gpr64, 0u32);
-            match call_status_is_ok(ptr_res.status) {
-                false -> ptr_res,
+            let pointer_result: CallVregRes = alloc_vreg(st, vregs, result_value_id, CallVregClass::Gpr64, 0u32);
+            match call_status_is_ok(pointer_result.status) {
+                false -> pointer_result,
                 true -> {
                     let k_fa: u32 = st.keys.frame_address;
-                    let fa_st: CallStatus = push_inst_1(
+                    let fa_status: CallStatus = push_inst_1(
                         st,
                         insts,
                         CallInstKind::FrameAddress,
                         k_fa,
                         slot_index,
                         CallOperand {
-                            vreg: ptr_res.vreg,
+                            vreg: pointer_result.vreg,
                             access: CallOperandAccess::Def,
                             reg_class: CallVregClass::Gpr64,
                             fixed_view: 0u32
                         },
                         prov
                     );
-                    match call_status_is_ok(fa_st) {
-                        false -> CallVregRes { status: fa_st, has_vreg: false, vreg: 0u64 },
+                    match call_status_is_ok(fa_status) {
+                        false -> CallVregRes { status: fa_status, has_vreg: false, vreg: 0u64 },
                         true -> {
-                            let out_res: CallVregRes = alloc_vreg(st, vregs, result_value_id, CallVregClass::Gpr64, result_scalar_type_tag);
-                            match call_status_is_ok(out_res.status) {
-                                false -> out_res,
+                            let output_result: CallVregRes = alloc_vreg(st, vregs, result_value_id, CallVregClass::Gpr64, result_scalar_type_tag);
+                            match call_status_is_ok(output_result.status) {
+                                false -> output_result,
                                 true -> {
                                     let k_ld: u32 = st.keys.load_bytes;
-                                    let ld_st: CallStatus = push_inst_2(
+                                    let ld_status: CallStatus = push_inst_2(
                                         st,
                                         insts,
                                         CallInstKind::LoadBytes,
                                         k_ld,
                                         home_byte_size,
                                         CallOperand {
-                                            vreg: ptr_res.vreg,
+                                            vreg: pointer_result.vreg,
                                             access: CallOperandAccess::Use,
                                             reg_class: CallVregClass::Gpr64,
                                             fixed_view: 0u32
                                         },
                                         CallOperand {
-                                            vreg: out_res.vreg,
+                                            vreg: output_result.vreg,
                                             access: CallOperandAccess::Def,
                                             reg_class: CallVregClass::Gpr64,
                                             fixed_view: 0u32
                                         },
                                         prov
                                     );
-                                    match call_status_is_ok(ld_st) {
-                                        true -> out_res,
-                                        false -> CallVregRes { status: ld_st, has_vreg: false, vreg: 0u64 }
+                                    match call_status_is_ok(ld_status) {
+                                        true -> output_result,
+                                        false -> CallVregRes { status: ld_status, has_vreg: false, vreg: 0u64 }
                                     }
                                 }
                             }
@@ -2729,17 +2868,17 @@ machine copy_sorted_foreign_regs_loop(
     array: @mutable [ForeignSortedOperand],
     byte_length: u64,
     index: u64,
-    out_regs: @mutable [u64]
+    output_registers: @mutable [u64]
 )
-    requires index <= byte_length && byte_length <= array.length && byte_length <= out_regs.length
+    requires index <= byte_length && byte_length <= array.length && byte_length <= output_registers.length
     terminates by byte_length - index
 {
     match index >= byte_length {
         true -> {},
         false -> {
             let item: ForeignSortedOperand = array[index];
-            out_regs[index] = item.vreg;
-            copy_sorted_foreign_regs_loop(array, byte_length, index + 1u64, out_regs)
+            output_registers[index] = item.vreg;
+            copy_sorted_foreign_regs_loop(array, byte_length, index + 1u64, output_registers)
         }
     };
 }
@@ -2748,22 +2887,22 @@ machine emit_callback_slots_loop(
     site_kind: u64,
     site_id: u64,
     callbacks: @mutable [ForeignCallbackDesc],
-    cb_len: u64,
+    cb_length: u64,
     index: u64,
-    st: @mutable CallBuilderState,
+    builder_state: @mutable CallBuilderState,
     outgoing_slots: @mutable [CallOutgoingSlot]
 ) -> CallStatus
-    requires index <= cb_len && cb_len <= callbacks.length
-    terminates by cb_len - index
+    requires index <= cb_length && cb_length <= callbacks.length
+    terminates by cb_length - index
 {
-    let outcome: CallStatus = match index >= cb_len {
+    let outcome: CallStatus = match index >= cb_length {
         true -> CallStatus::Ok,
         false -> {
             let cb: ForeignCallbackDesc = callbacks[index];
             match cb.is_parameter_dest && cb.is_single_stack_loc {
-                false -> emit_callback_slots_loop(site_kind, site_id, callbacks, cb_len, index + 1u64, st, outgoing_slots),
+                false -> emit_callback_slots_loop(site_kind, site_id, callbacks, cb_length, index + 1u64, builder_state, outgoing_slots),
                 true -> {
-                    let current: u64 = st.outgoing_slot_len;
+                    let current: u64 = builder_state.outgoing_slot_len;
                     match current < outgoing_slots.length {
                         false -> CallStatus::ErrCapacity,
                         true -> {
@@ -2775,8 +2914,8 @@ machine emit_callback_slots_loop(
                                 alignment: cb.alignment,
                                 abi_stack_byte_offset: cb.stack_byte_offset
                             };
-                            st.outgoing_slot_len = current + 1u64;
-                            emit_callback_slots_loop(site_kind, site_id, callbacks, cb_len, index + 1u64, st, outgoing_slots)
+                            builder_state.outgoing_slot_len = current + 1u64;
+                            emit_callback_slots_loop(site_kind, site_id, callbacks, cb_length, index + 1u64, builder_state, outgoing_slots)
                         }
                     }
                 }
@@ -2838,34 +2977,34 @@ machine empty_foreign_call_prep(
 }
 
 machine prepare_foreign_call_fp_save(
-    req: NormalizedForeignCallRequest,
+    request: NormalizedForeignCallRequest,
     save_fp: bool8,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
     local_slots: @mutable [CallLocalSlot],
     fp_slot_idx: @mutable u64
 ) -> CallStatus {
     let outcome: CallStatus = match save_fp {
         false -> CallStatus::Ok,
         true ->
-            match st.keys.has_save_fp_ctrl {
+            match builder_state.keys.has_save_fp_ctrl {
                 false -> CallStatus::ErrCustody,
                 true -> {
-                    let k_sv: u32 = st.keys.save_fp_ctrl;
-                    let sl_res: CallVregRes = push_local_slot(st, local_slots, CallLocalSlotKind::Boundary, req.site_id, 0u64, 8u64, 8u64);
-                    match call_status_is_ok(sl_res.status) {
-                        false -> sl_res.status,
+                    let k_sv: u32 = builder_state.keys.save_fp_ctrl;
+                    let sl_result: CallVregRes = push_local_slot(builder_state, local_slots, CallLocalSlotKind::Boundary, request.site_id, 0u64, 8u64, 8u64);
+                    match call_status_is_ok(sl_result.status) {
+                        false -> sl_result.status,
                         true -> {
-                            $fp_slot_idx = sl_res.vreg;
+                            $fp_slot_idx = sl_result.vreg;
                             push_inst_0(
-                                st,
-                                insts,
+                                builder_state,
+                                instructions,
                                 CallInstKind::SaveFloatingControl,
                                 CallTargetKind::Foreign,
                                 0u64,
                                 k_sv,
-                                sl_res.vreg,
-                                op_call_prov(req.site_id, 0u64, false)
+                                sl_result.vreg,
+                                op_call_prov(request.site_id, 0u64, false)
                             )
                         }
                     }
@@ -2876,89 +3015,95 @@ machine prepare_foreign_call_fp_save(
 }
 
 machine prepare_foreign_call_result_regs(
-    req: NormalizedForeignCallRequest,
-    is_op: bool8,
+    request: NormalizedForeignCallRequest,
+    is_operation_site: bool8,
     indirect_scalar: bool8,
-    has_scalar_ptr: bool8,
-    scalar_ptr_vreg: u64,
-    operand_buf: @mutable [u64],
-    op_len: @mutable u64,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    res_len: @mutable u64,
+    has_scalar_pointer: bool8,
+    scalar_pointer_virtual_register: u64,
+    operand_buffer: @mutable [u64],
+    operand_length: @mutable u64,
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    result_register_count: @mutable u64,
     has_short: @mutable bool8,
-    short_vreg: @mutable u64,
-    st: @mutable CallBuilderState,
-    vregs: @mutable [CallVreg]
+    short_virtual_register: @mutable u64,
+    builder_state: @mutable CallBuilderState,
+    virtual_registers: @mutable [CallVreg]
 ) -> CallStatus {
-    mutable agg_st: CallStatus = CallStatus::Ok;
-    match req.has_hidden_pointer {
+    mutable agg_status: CallStatus = CallStatus::Ok;
+    match request.has_hidden_pointer {
         true -> {
-            let cur_op: u64 = $op_len;
-            match cur_op < operand_buf.length {
+            let next_operand_index: u64 = $operand_length;
+            match next_operand_index < operand_buffer.length {
                 false -> {
-                    agg_st = CallStatus::ErrCapacity;
+                    agg_status = CallStatus::ErrCapacity;
                 },
                 true -> {
-                    operand_buf[cur_op] = req.hidden_pointer_vreg;
-                    $op_len = cur_op + 1u64;
+                    operand_buffer[next_operand_index] = request.hidden_pointer_vreg;
+                    $operand_length = next_operand_index + 1u64;
                 }
             }
         },
         false ->
-            match is_op && req.retain.has_completion && req.retain.location_count <= locs.length {
+            match is_operation_site && request.retain.has_completion && request.retain.location_count <= locations.length {
                 false -> {},
                 true -> {
-                    agg_st = alloc_inline_result_regs_loop(
-                        req.retain.place_id,
+                    agg_status = alloc_inline_result_regs_loop(
+                        request.retain.place_id,
                         false,
-                        locs,
-                        req.retain.location_count,
+                        locations,
+                        request.retain.location_count,
                         0u64,
-                        operand_buf,
-                        op_len,
-                        res_regs,
-                        res_len,
-                        st,
-                        vregs
+                        operand_buffer,
+                        operand_length,
+                        result_registers,
+                        result_register_count,
+                        builder_state,
+                        virtual_registers
                     );
                 }
             }
     };
-    let outcome: CallStatus = match call_status_is_ok(agg_st) {
-        false -> agg_st,
+    let outcome: CallStatus = match call_status_is_ok(agg_status) {
+        false -> agg_status,
         true -> {
-            mutable ptr_ok: bool8 = true;
-            match has_scalar_ptr {
+            mutable pointer_ok: bool8 = true;
+            match has_scalar_pointer {
                 false -> {},
                 true -> {
-                    let cur_op2: u64 = $op_len;
-                    match cur_op2 < operand_buf.length {
+                    let current_op2: u64 = $operand_length;
+                    match current_op2 < operand_buffer.length {
                         false -> {
-                            ptr_ok = false;
+                            pointer_ok = false;
                         },
                         true -> {
-                            operand_buf[cur_op2] = scalar_ptr_vreg;
-                            $op_len = cur_op2 + 1u64;
+                            operand_buffer[current_op2] = scalar_pointer_virtual_register;
+                            $operand_length = current_op2 + 1u64;
                         }
                     }
                 }
             };
-            match ptr_ok {
+            match pointer_ok {
                 false -> CallStatus::ErrCapacity,
                 true ->
-                    match is_op && req.has_scalar_result && !indirect_scalar {
+                    match is_operation_site && request.has_scalar_result && !indirect_scalar {
                         false -> CallStatus::Ok,
                         true -> {
-                            let sh_res: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, req.short_result_class, req.result_scalar_type_tag);
-                            let cur_op3: u64 = $op_len;
-                            match call_status_is_ok(sh_res.status) && cur_op3 < operand_buf.length {
+                            let sh_result: CallVregRes = alloc_vreg(
+                                builder_state,
+                                virtual_registers,
+                                request.result_value_id,
+                                request.short_result_class,
+                                request.result_scalar_type_tag
+                            );
+                            let current_op3: u64 = $operand_length;
+                            match call_status_is_ok(sh_result.status) && current_op3 < operand_buffer.length {
                                 false -> CallStatus::ErrCapacity,
                                 true -> {
                                     $has_short = true;
-                                    $short_vreg = sh_res.vreg;
-                                    operand_buf[cur_op3] = sh_res.vreg;
-                                    $op_len = cur_op3 + 1u64;
+                                    $short_virtual_register = sh_result.vreg;
+                                    operand_buffer[current_op3] = sh_result.vreg;
+                                    $operand_length = current_op3 + 1u64;
                                     CallStatus::Ok
                                 }
                             }
@@ -2971,87 +3116,87 @@ machine prepare_foreign_call_result_regs(
 }
 
 machine prepare_foreign_call_operands(
-    req: NormalizedForeignCallRequest,
-    is_op: bool8,
+    request: NormalizedForeignCallRequest,
+    is_operation_site: bool8,
     indirect_scalar: bool8,
     save_fp: bool8,
-    operand_buf: @mutable [u64],
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    operand_buffer: @mutable [u64],
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     local_slots: @mutable [CallLocalSlot]
 ) -> ForeignCallPrep {
-    mutable op_len: u64 = req.sorted_operand_count;
-    mutable has_scalar_ptr: bool8 = false;
-    mutable scalar_ptr_vreg: u64 = 0u64;
-    mutable scalar_slot_idx: u64 = 0u64;
-    mutable prep_st: CallStatus = CallStatus::Ok;
+    mutable operand_length: u64 = request.sorted_operand_count;
+    mutable has_scalar_pointer: bool8 = false;
+    mutable scalar_pointer_virtual_register: u64 = 0u64;
+    mutable scalar_slot_index: u64 = 0u64;
+    mutable prep_status: CallStatus = CallStatus::Ok;
     match indirect_scalar {
         false -> {},
         true ->
-            match is_op {
+            match is_operation_site {
                 false -> {
-                    prep_st = CallStatus::ErrCustody;
+                    prep_status = CallStatus::ErrCustody;
                 },
                 true -> {
-                    scalar_slot_idx = st.local_slot_len;
+                    scalar_slot_index = builder_state.local_slot_len;
                     let p_res: CallVregRes = emit_scalar_result_buffer_prepare(
-                        req.site_id,
-                        req.result_value_id,
-                        req.result_is_complete_scalar,
-                        req.result_home_byte_size,
-                        req.result_home_alignment,
-                        st,
-                        insts,
-                        vregs,
+                        request.site_id,
+                        request.result_value_id,
+                        request.result_is_complete_scalar,
+                        request.result_home_byte_size,
+                        request.result_home_alignment,
+                        builder_state,
+                        instructions,
+                        virtual_registers,
                         local_slots
                     );
-                    prep_st = p_res.status;
-                    has_scalar_ptr = p_res.has_vreg;
-                    scalar_ptr_vreg = p_res.vreg;
+                    prep_status = p_res.status;
+                    has_scalar_pointer = p_res.has_vreg;
+                    scalar_pointer_virtual_register = p_res.vreg;
                 }
             }
     };
-    let outcome: ForeignCallPrep = match call_status_is_ok(prep_st) {
-        false -> empty_foreign_call_prep(prep_st),
+    let outcome: ForeignCallPrep = match call_status_is_ok(prep_status) {
+        false -> empty_foreign_call_prep(prep_status),
         true -> {
             mutable fp_slot_idx: u64 = 0u64;
-            let fp_st: CallStatus = prepare_foreign_call_fp_save(req, save_fp, st, insts, local_slots, @mutable fp_slot_idx);
-            match call_status_is_ok(fp_st) {
-                false -> empty_foreign_call_prep(fp_st),
+            let fp_status: CallStatus = prepare_foreign_call_fp_save(request, save_fp, builder_state, instructions, local_slots, @mutable fp_slot_idx);
+            match call_status_is_ok(fp_status) {
+                false -> empty_foreign_call_prep(fp_status),
                 true -> {
-                    mutable res_len: u64 = 0u64;
+                    mutable result_register_count: u64 = 0u64;
                     mutable has_short: bool8 = false;
-                    mutable short_vreg: u64 = 0u64;
-                    let rr_st: CallStatus = prepare_foreign_call_result_regs(
-                        req,
-                        is_op,
+                    mutable short_virtual_register: u64 = 0u64;
+                    let rr_status: CallStatus = prepare_foreign_call_result_regs(
+                        request,
+                        is_operation_site,
                         indirect_scalar,
-                        has_scalar_ptr,
-                        scalar_ptr_vreg,
-                        operand_buf,
-                        @mutable op_len,
-                        locs,
-                        res_regs,
-                        @mutable res_len,
+                        has_scalar_pointer,
+                        scalar_pointer_virtual_register,
+                        operand_buffer,
+                        @mutable operand_length,
+                        locations,
+                        result_registers,
+                        @mutable result_register_count,
                         @mutable has_short,
-                        @mutable short_vreg,
-                        st,
-                        vregs
+                        @mutable short_virtual_register,
+                        builder_state,
+                        virtual_registers
                     );
-                    match call_status_is_ok(rr_st) {
-                        false -> empty_foreign_call_prep(rr_st),
+                    match call_status_is_ok(rr_status) {
+                        false -> empty_foreign_call_prep(rr_status),
                         true ->
                             ForeignCallPrep {
                                 status: CallStatus::Ok,
-                                op_len: op_len,
-                                res_len: res_len,
-                                scalar_slot_idx: scalar_slot_idx,
+                                op_len: operand_length,
+                                res_len: result_register_count,
+                                scalar_slot_idx: scalar_slot_index,
                                 fp_slot_idx: fp_slot_idx,
                                 has_short: has_short,
-                                short_vreg: short_vreg
+                                short_vreg: short_virtual_register
                             }
                     }
                 }
@@ -3062,35 +3207,35 @@ machine prepare_foreign_call_operands(
 }
 
 machine emit_foreign_call_and_restore_fp(
-    req: NormalizedForeignCallRequest,
-    is_op: bool8,
+    request: NormalizedForeignCallRequest,
+    is_operation_site: bool8,
     save_fp: bool8,
     prep: ForeignCallPrep,
-    operand_buf: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    operand_buffer: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     normalized_calls: @mutable [CallNormalizedRecord]
 ) -> CallStatus {
-    let norm_ord: u64 = st.normalized_len;
+    let norm_ord: u64 = builder_state.normalized_len;
     let outcome: CallStatus = match norm_ord < normalized_calls.length {
         false -> CallStatus::ErrCapacity,
         true -> {
-            let call_inst_id: u64 = st.inst_len;
+            let call_instruction_id: u64 = builder_state.inst_len;
             normalized_calls[norm_ord] = CallNormalizedRecord {
-                inst_id: call_inst_id,
-                invocation_site_kind: req.site_kind,
-                invocation_site_id: req.site_id,
-                boundary_id: req.boundary_id,
-                effect_id: req.effect_id,
-                ownership_count: req.ownership_count
+                inst_id: call_instruction_id,
+                invocation_site_kind: request.site_kind,
+                invocation_site_id: request.site_id,
+                boundary_id: request.boundary_id,
+                effect_id: request.effect_id,
+                ownership_count: request.ownership_count
             };
-            st.normalized_len = norm_ord + 1u64;
-            let call_prov: CallProv = match is_op {
-                true -> op_call_prov(req.site_id, req.result_value_id, req.has_scalar_result),
-                false -> edge_call_prov(req.site_id)
+            builder_state.normalized_len = norm_ord + 1u64;
+            let call_prov: CallProv = match is_operation_site {
+                true -> op_call_prov(request.site_id, request.result_value_id, request.has_scalar_result),
+                false -> edge_call_prov(request.site_id)
             };
-            let def_count: u64 = match prep.res_len < 1000000000u64 {
+            let definition_count: u64 = match prep.res_len < 1000000000u64 {
                 true ->
                     prep.res_len + match prep.has_short {
                         true -> 1u64,
@@ -3098,43 +3243,43 @@ machine emit_foreign_call_and_restore_fp(
                     },
                 false -> prep.res_len
             };
-            let def_start: u64 = match def_count <= prep.op_len {
-                true -> prep.op_len - def_count,
+            let definition_start: u64 = match definition_count <= prep.op_len {
+                true -> prep.op_len - definition_count,
                 false -> prep.op_len
             };
-            let nf_st: CallStatus = push_call_inst(
-                st,
-                insts,
-                vregs,
+            let nf_status: CallStatus = push_call_inst(
+                builder_state,
+                instructions,
+                virtual_registers,
                 CallInstKind::NormalizedForeignCall,
                 CallTargetKind::Foreign,
-                req.boundary_id,
-                req.call_key,
+                request.boundary_id,
+                request.call_key,
                 norm_ord,
-                operand_buf,
+                operand_buffer,
                 prep.op_len,
-                def_start,
+                definition_start,
                 call_prov
             );
-            match call_status_is_ok(nf_st) {
-                false -> nf_st,
+            match call_status_is_ok(nf_status) {
+                false -> nf_status,
                 true ->
                     match save_fp {
                         false -> CallStatus::Ok,
                         true ->
-                            match st.keys.has_restore_fp_ctrl {
+                            match builder_state.keys.has_restore_fp_ctrl {
                                 false -> CallStatus::ErrCustody,
                                 true -> {
-                                    let k_rs: u32 = st.keys.restore_fp_ctrl;
+                                    let k_rs: u32 = builder_state.keys.restore_fp_ctrl;
                                     push_inst_0(
-                                        st,
-                                        insts,
+                                        builder_state,
+                                        instructions,
                                         CallInstKind::RestoreFloatingControl,
                                         CallTargetKind::Foreign,
                                         0u64,
                                         k_rs,
                                         prep.fp_slot_idx,
-                                        op_call_prov(req.site_id, 0u64, false)
+                                        op_call_prov(request.site_id, 0u64, false)
                                     )
                                 }
                             }
@@ -3146,57 +3291,57 @@ machine emit_foreign_call_and_restore_fp(
 }
 
 machine finalize_foreign_call_scalar_transfer(
-    req: NormalizedForeignCallRequest,
+    request: NormalizedForeignCallRequest,
     indirect_scalar: bool8,
-    short_vreg: u64,
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
-    scalar_defs: @mutable [CallScalarDef]
+    short_virtual_register: u64,
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
+    scalar_definitions: @mutable [CallScalarDef]
 ) -> CallStatus {
-    let out_v: CallVregRes = alloc_vreg(st, vregs, req.result_value_id, CallVregClass::Gpr64, req.result_scalar_type_tag);
-    let outcome: CallStatus = match call_status_is_ok(out_v.status) {
-        false -> out_v.status,
+    let output_v: CallVregRes = alloc_vreg(builder_state, virtual_registers, request.result_value_id, CallVregClass::Gpr64, request.result_scalar_type_tag);
+    let outcome: CallStatus = match call_status_is_ok(output_v.status) {
+        false -> output_v.status,
         true -> {
-            let use_fp_in: bool8 = !indirect_scalar && req.has_incoming_float;
+            let use_fp_in: bool8 = !indirect_scalar && request.has_incoming_float;
             let tr_kind: CallInstKind = match use_fp_in {
                 true -> CallInstKind::IncomingFloatTransfer,
                 false -> CallInstKind::IntegerCarrierTransfer
             };
             let tr_key: u32 = match use_fp_in {
-                true -> st.keys.incoming_float_key,
-                false -> st.keys.integer_carrier_key
+                true -> builder_state.keys.incoming_float_key,
+                false -> builder_state.keys.integer_carrier_key
             };
-            let src_cls: CallVregClass = match indirect_scalar {
+            let source_cls: CallVregClass = match indirect_scalar {
                 true -> CallVregClass::Gpr64,
-                false -> req.short_result_class
+                false -> request.short_result_class
             };
-            let tr_st: CallStatus = push_inst_2(
-                st,
-                insts,
+            let tr_status: CallStatus = push_inst_2(
+                builder_state,
+                instructions,
                 tr_kind,
                 tr_key,
                 0u64,
                 CallOperand {
-                    vreg: short_vreg,
+                    vreg: short_virtual_register,
                     access: CallOperandAccess::Use,
-                    reg_class: src_cls,
+                    reg_class: source_cls,
                     fixed_view: 0u32
                 },
                 CallOperand {
-                    vreg: out_v.vreg,
+                    vreg: output_v.vreg,
                     access: CallOperandAccess::Def,
                     reg_class: CallVregClass::Gpr64,
                     fixed_view: 0u32
                 },
-                op_call_prov(req.site_id, req.result_value_id, true)
+                op_call_prov(request.site_id, request.result_value_id, true)
             );
-            let sd_len: u64 = st.scalar_def_len;
-            match call_status_is_ok(tr_st) && sd_len < scalar_defs.length {
+            let sd_length: u64 = builder_state.scalar_def_len;
+            match call_status_is_ok(tr_status) && sd_length < scalar_definitions.length {
                 false -> CallStatus::ErrCapacity,
                 true -> {
-                    scalar_defs[sd_len] = CallScalarDef { value_id: req.result_value_id, vreg: out_v.vreg };
-                    st.scalar_def_len = sd_len + 1u64;
+                    scalar_definitions[sd_length] = CallScalarDef { value_id: request.result_value_id, vreg: output_v.vreg };
+                    builder_state.scalar_def_len = sd_length + 1u64;
                     CallStatus::Ok
                 }
             }
@@ -3206,72 +3351,92 @@ machine finalize_foreign_call_scalar_transfer(
 }
 
 machine finalize_foreign_call_result(
-    req: NormalizedForeignCallRequest,
-    is_op: bool8,
+    request: NormalizedForeignCallRequest,
+    is_operation_site: bool8,
     indirect_scalar: bool8,
     prep: ForeignCallPrep,
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     local_slots: @mutable [CallLocalSlot],
     fragments: @mutable [CallFragment],
     pointers: @mutable [CallPointer],
-    mem_accesses: @mutable [CallMemAccess],
-    scalar_defs: @mutable [CallScalarDef]
+    memory_accesses: @mutable [CallMemAccess],
+    scalar_definitions: @mutable [CallScalarDef]
 ) -> CallStatus {
-    mutable fin_st: CallStatus = CallStatus::Ok;
-    match is_op {
+    mutable fin_status: CallStatus = CallStatus::Ok;
+    match is_operation_site {
         false -> {},
         true ->
-            match req.has_hidden_pointer {
+            match request.has_hidden_pointer {
                 true -> {
-                    match st.hidden_finished_count < 1000000000u64 {
+                    match builder_state.hidden_finished_count < 1000000000u64 {
                         true -> {
-                            st.hidden_finished_count = st.hidden_finished_count + 1u64;
+                            builder_state.hidden_finished_count = builder_state.hidden_finished_count + 1u64;
                         },
                         false -> {}
                     }
                 },
                 false -> {
-                    mutable r_req: RetainResultRequest = req.retain;
+                    mutable r_req: RetainResultRequest = request.retain;
                     r_req.is_normalized_foreign = true;
                     r_req.result_reg_count = prep.res_len;
-                    fin_st = emit_retain_result(r_req, locs, res_regs, st, insts, vregs, local_slots, fragments, pointers, mem_accesses);
+                    fin_status = emit_retain_result(
+                        r_req,
+                        locations,
+                        result_registers,
+                        builder_state,
+                        instructions,
+                        virtual_registers,
+                        local_slots,
+                        fragments,
+                        pointers,
+                        memory_accesses
+                    );
                 }
             }
     };
-    let outcome: CallStatus = match call_status_is_ok(fin_st) {
-        false -> fin_st,
+    let outcome: CallStatus = match call_status_is_ok(fin_status) {
+        false -> fin_status,
         true -> {
             mutable has_short: bool8 = prep.has_short;
-            mutable short_vreg: u64 = prep.short_vreg;
-            mutable ld_st: CallStatus = CallStatus::Ok;
+            mutable short_virtual_register: u64 = prep.short_vreg;
+            mutable ld_status: CallStatus = CallStatus::Ok;
             match indirect_scalar {
                 false -> {},
                 true -> {
-                    let ld_res: CallVregRes = emit_scalar_result_buffer_load(
-                        req.site_id,
-                        req.result_value_id,
-                        req.result_scalar_type_tag,
+                    let ld_result: CallVregRes = emit_scalar_result_buffer_load(
+                        request.site_id,
+                        request.result_value_id,
+                        request.result_scalar_type_tag,
                         prep.scalar_slot_idx,
-                        req.result_home_byte_size,
-                        st,
-                        insts,
-                        vregs
+                        request.result_home_byte_size,
+                        builder_state,
+                        instructions,
+                        virtual_registers
                     );
-                    ld_st = ld_res.status;
-                    has_short = ld_res.has_vreg;
-                    short_vreg = ld_res.vreg;
+                    ld_status = ld_result.status;
+                    has_short = ld_result.has_vreg;
+                    short_virtual_register = ld_result.vreg;
                 }
             };
-            match call_status_is_ok(ld_st) {
-                false -> ld_st,
+            match call_status_is_ok(ld_status) {
+                false -> ld_status,
                 true ->
-                    match has_short && is_op && req.has_scalar_result {
+                    match has_short && is_operation_site && request.has_scalar_result {
                         false -> CallStatus::Ok,
-                        true -> finalize_foreign_call_scalar_transfer(req, indirect_scalar, short_vreg, st, insts, vregs, scalar_defs)
+                        true ->
+                            finalize_foreign_call_scalar_transfer(
+                                request,
+                                indirect_scalar,
+                                short_virtual_register,
+                                builder_state,
+                                instructions,
+                                virtual_registers,
+                                scalar_definitions
+                            )
                     }
             }
         }
@@ -3280,46 +3445,68 @@ machine finalize_foreign_call_result(
 }
 
 machine emit_normalized_foreign_call_after_sort(
-    req: NormalizedForeignCallRequest,
-    is_op: bool8,
-    operand_buf: @mutable [u64],
-    locs: @mutable [ResultLocDesc],
-    res_regs: @mutable [u64],
-    st: @mutable CallBuilderState,
-    insts: @mutable [CallInst],
-    vregs: @mutable [CallVreg],
+    request: NormalizedForeignCallRequest,
+    is_operation_site: bool8,
+    operand_buffer: @mutable [u64],
+    locations: @mutable [ResultLocDesc],
+    result_registers: @mutable [u64],
+    builder_state: @mutable CallBuilderState,
+    instructions: @mutable [CallInst],
+    virtual_registers: @mutable [CallVreg],
     local_slots: @mutable [CallLocalSlot],
     normalized_calls: @mutable [CallNormalizedRecord],
     fragments: @mutable [CallFragment],
     pointers: @mutable [CallPointer],
-    mem_accesses: @mutable [CallMemAccess],
-    scalar_defs: @mutable [CallScalarDef]
+    memory_accesses: @mutable [CallMemAccess],
+    scalar_definitions: @mutable [CallScalarDef]
 ) -> CallStatus {
-    let indirect_scalar: bool8 = is_indirect_scalar_result(req.has_scalar_home, req.result_is_single_indirect);
-    let save_fp: bool8 = is_op && req.requires_fp_control_preservation;
-    let prep: ForeignCallPrep = prepare_foreign_call_operands(req, is_op, indirect_scalar, save_fp, operand_buf, locs, res_regs, st, insts, vregs, local_slots);
+    let indirect_scalar: bool8 = is_indirect_scalar_result(request.has_scalar_home, request.result_is_single_indirect);
+    let save_fp: bool8 = is_operation_site && request.requires_fp_control_preservation;
+    let prep: ForeignCallPrep = prepare_foreign_call_operands(
+        request,
+        is_operation_site,
+        indirect_scalar,
+        save_fp,
+        operand_buffer,
+        locations,
+        result_registers,
+        builder_state,
+        instructions,
+        virtual_registers,
+        local_slots
+    );
     let outcome: CallStatus = match call_status_is_ok(prep.status) {
         false -> prep.status,
         true -> {
-            let call_st: CallStatus = emit_foreign_call_and_restore_fp(req, is_op, save_fp, prep, operand_buf, st, insts, vregs, normalized_calls);
-            match call_status_is_ok(call_st) {
-                false -> call_st,
+            let call_status: CallStatus = emit_foreign_call_and_restore_fp(
+                request,
+                is_operation_site,
+                save_fp,
+                prep,
+                operand_buffer,
+                builder_state,
+                instructions,
+                virtual_registers,
+                normalized_calls
+            );
+            match call_status_is_ok(call_status) {
+                false -> call_status,
                 true ->
                     finalize_foreign_call_result(
-                        req,
-                        is_op,
+                        request,
+                        is_operation_site,
                         indirect_scalar,
                         prep,
-                        locs,
-                        res_regs,
-                        st,
-                        insts,
-                        vregs,
+                        locations,
+                        result_registers,
+                        builder_state,
+                        instructions,
+                        virtual_registers,
                         local_slots,
                         fragments,
                         pointers,
-                        mem_accesses,
-                        scalar_defs
+                        memory_accesses,
+                        scalar_definitions
                     )
             }
         }
@@ -3345,24 +3532,24 @@ public machine emit_normalized_foreign_call(
     mem_accesses: @mutable [CallMemAccess],
     scalar_defs: @mutable [CallScalarDef]
 ) -> CallStatus {
-    let is_op: bool8 = req.site_kind == |cmd|::SITE_OPERATION;
-    let scalar_match: bool8 = match is_op {
+    let is_operation_site: bool8 = req.site_kind == |call_dispatch_model|::SITE_OPERATION;
+    let scalar_match: bool8 = match is_operation_site {
         true -> req.has_scalar_result == req.has_scalar_home,
         false -> true
     };
     let outcome: CallStatus = match scalar_match && req.key_admitted && req.callback_count <= callbacks.length && req.sorted_operand_count <= sorted_ops.length {
         false -> CallStatus::ErrCustody,
         true -> {
-            let guard_st: CallStatus = match is_op {
+            let guard_status: CallStatus = match is_operation_site {
                 true -> emit_descriptor_input_guard(req.descriptor_guard, st, insts, vregs),
                 false -> CallStatus::Ok
             };
-            match call_status_is_ok(guard_st) {
-                false -> guard_st,
+            match call_status_is_ok(guard_status) {
+                false -> guard_status,
                 true -> {
-                    let cb_st: CallStatus = emit_callback_slots_loop(req.site_kind, req.site_id, callbacks, req.callback_count, 0u64, st, outgoing_slots);
-                    match call_status_is_ok(cb_st) {
-                        false -> cb_st,
+                    let cb_status: CallStatus = emit_callback_slots_loop(req.site_kind, req.site_id, callbacks, req.callback_count, 0u64, st, outgoing_slots);
+                    match call_status_is_ok(cb_status) {
+                        false -> cb_status,
                         true -> {
                             let sort_ok: bool8 = sort_normalized_foreign_operands(sorted_ops, req.sorted_operand_count, operand_buf);
                             match sort_ok {
@@ -3370,7 +3557,7 @@ public machine emit_normalized_foreign_call(
                                 true ->
                                     emit_normalized_foreign_call_after_sort(
                                         req,
-                                        is_op,
+                                        is_operation_site,
                                         operand_buf,
                                         locs,
                                         res_regs,
@@ -3485,12 +3672,12 @@ machine work_has_duplicate_after_loop(
 
 machine check_work_claimed_loop(
     position: CallProv,
-    op_limit: u64,
+    operation_limit: u64,
     edge_limit: u64,
     work_limit: u64,
     index: u64
 ) -> bool8
-    requires op_limit <= 4u64 && edge_limit <= 4u64 && index <= work_limit && work_limit <= 4u64
+    requires operation_limit <= 4u64 && edge_limit <= 4u64 && index <= work_limit && work_limit <= 4u64
     terminates by work_limit - index
 {
     let outcome: bool8 = match index >= work_limit {
@@ -3498,13 +3685,13 @@ machine check_work_claimed_loop(
         false -> {
             let width: CallWorkSettlement = position.work[index];
             let claimed: bool8 = match width.site_kind {
-                CallWorkSiteKind::Operation -> contains_provenance_id(@position.ops, width.site_id, 0u64, op_limit),
+                CallWorkSiteKind::Operation -> contains_provenance_id(@position.ops, width.site_id, 0u64, operation_limit),
                 CallWorkSiteKind::Edge -> contains_provenance_id(@position.edges, width.site_id, 0u64, edge_limit)
             };
             let dup: bool8 = work_has_duplicate_after_loop(position, width.site_kind, width.site_id, index + 1u64, work_limit);
             match claimed && !dup {
                 false -> false,
-                true -> check_work_claimed_loop(position, op_limit, edge_limit, work_limit, index + 1u64)
+                true -> check_work_claimed_loop(position, operation_limit, edge_limit, work_limit, index + 1u64)
             }
         }
     };
@@ -3514,19 +3701,19 @@ machine check_work_claimed_loop(
 public machine work_settles_only_claimed_sites(
     position: CallProv
 ) -> bool8 {
-    let op_lim: u64 = match (position.op_count as u64) <= 4u64 {
+    let operation_limit: u64 = match (position.op_count as u64) <= 4u64 {
         true -> position.op_count as u64,
         false -> 4u64
     };
-    let edge_lim: u64 = match (position.edge_count as u64) <= 4u64 {
+    let edge_limit: u64 = match (position.edge_count as u64) <= 4u64 {
         true -> position.edge_count as u64,
         false -> 4u64
     };
-    let work_lim: u64 = match (position.work_count as u64) <= 4u64 {
+    let work_limit: u64 = match (position.work_count as u64) <= 4u64 {
         true -> position.work_count as u64,
         false -> 4u64
     };
-    check_work_claimed_loop(position, op_lim, edge_lim, work_lim, 0u64)
+    check_work_claimed_loop(position, operation_limit, edge_limit, work_limit, 0u64)
 }
 
 machine append_unique_edge(
@@ -3555,19 +3742,19 @@ machine append_unique_edge(
 
 machine append_unique_op(
     destination: @mutable CallProv,
-    op_id: u64
+    operation_id: u64
 ) -> bool8 {
     let current: u64 = destination.op_count as u64;
     let outcome: bool8 = match current > 4u64 {
         true -> false,
         false ->
-            match contains_provenance_id(@destination.ops, op_id, 0u64, current) {
+            match contains_provenance_id(@destination.ops, operation_id, 0u64, current) {
                 true -> true,
                 false ->
                     match current < 4u64 {
                         false -> false,
                         true -> {
-                            destination.ops[current] = op_id;
+                            destination.ops[current] = operation_id;
                             destination.op_count = ((current + 1u64) & 255u64) as u8;
                             true
                         }
@@ -3615,10 +3802,10 @@ machine merge_extra_edges_loop(
 
 machine merge_extra_ops_loop(
     extra: CallProv,
-    owner_op: u64,
+    owner_operation: u64,
     index: u64,
     limit: u64,
-    out: @mutable PartitionedTailProv
+    output: @mutable PartitionedTailProv
 ) -> bool8
     requires index <= limit && limit <= 4u64
     terminates by limit - index
@@ -3626,17 +3813,17 @@ machine merge_extra_ops_loop(
     let outcome: bool8 = match index >= limit {
         true -> true,
         false -> {
-            let op_id: u64 = extra.ops[index];
-            match op_id == owner_op {
-                true -> merge_extra_ops_loop(extra, owner_op, index + 1u64, limit, out),
+            let operation_id: u64 = extra.ops[index];
+            match operation_id == owner_operation {
+                true -> merge_extra_ops_loop(extra, owner_operation, index + 1u64, limit, output),
                 false -> {
-                    let current: u64 = out.relocated_op_count as u64;
+                    let current: u64 = output.relocated_op_count as u64;
                     match current < 4u64 {
                         false -> false,
                         true -> {
-                            out.relocated_ops[current] = op_id;
-                            out.relocated_op_count = ((current + 1u64) & 255u64) as u8;
-                            merge_extra_ops_loop(extra, owner_op, index + 1u64, limit, out)
+                            output.relocated_ops[current] = operation_id;
+                            output.relocated_op_count = ((current + 1u64) & 255u64) as u8;
+                            merge_extra_ops_loop(extra, owner_operation, index + 1u64, limit, output)
                         }
                     }
                 }
@@ -3648,10 +3835,10 @@ machine merge_extra_ops_loop(
 
 machine merge_extra_work_loop(
     extra: CallProv,
-    owner_op: u64,
+    owner_operation: u64,
     index: u64,
     limit: u64,
-    out: @mutable PartitionedTailProv
+    output: @mutable PartitionedTailProv
 ) -> bool8
     requires index <= limit && limit <= 4u64
     terminates by limit - index
@@ -3661,28 +3848,28 @@ machine merge_extra_work_loop(
         false -> {
             let width: CallWorkSettlement = extra.work[index];
             let relocate: bool8 = match width.site_kind {
-                CallWorkSiteKind::Operation -> width.site_id != owner_op,
+                CallWorkSiteKind::Operation -> width.site_id != owner_operation,
                 CallWorkSiteKind::Edge -> false
             };
             match relocate {
                 true -> {
-                    let current: u64 = out.relocated_work_count as u64;
+                    let current: u64 = output.relocated_work_count as u64;
                     match current < 4u64 {
                         false -> false,
                         true -> {
-                            out.relocated_work[current] = width;
-                            out.relocated_work_count = ((current + 1u64) & 255u64) as u8;
-                            merge_extra_work_loop(extra, owner_op, index + 1u64, limit, out)
+                            output.relocated_work[current] = width;
+                            output.relocated_work_count = ((current + 1u64) & 255u64) as u8;
+                            merge_extra_work_loop(extra, owner_operation, index + 1u64, limit, output)
                         }
                     }
                 },
                 false -> {
-                    mutable target: CallProv = out.tail;
+                    mutable target: CallProv = output.tail;
                     let ok: bool8 = append_work_item(@mutable target, width);
-                    out.tail = target;
+                    output.tail = target;
                     match ok {
                         false -> false,
-                        true -> merge_extra_work_loop(extra, owner_op, index + 1u64, limit, out)
+                        true -> merge_extra_work_loop(extra, owner_operation, index + 1u64, limit, output)
                     }
                 }
             }
@@ -3693,8 +3880,8 @@ machine merge_extra_work_loop(
 
 machine merge_one_extra_prov(
     extra: CallProv,
-    owner_op: u64,
-    out: @mutable PartitionedTailProv
+    owner_operation: u64,
+    output: @mutable PartitionedTailProv
 ) -> bool8 {
     let e_lim: u64 = match (extra.edge_count as u64) <= 4u64 {
         true -> extra.edge_count as u64,
@@ -3708,15 +3895,15 @@ machine merge_one_extra_prov(
         true -> extra.work_count as u64,
         false -> 4u64
     };
-    mutable target: CallProv = out.tail;
+    mutable target: CallProv = output.tail;
     let e_ok: bool8 = merge_extra_edges_loop(extra, 0u64, e_lim, @mutable target);
-    out.tail = target;
+    output.tail = target;
     let outcome: bool8 = match e_ok {
         false -> false,
         true ->
-            match merge_extra_ops_loop(extra, owner_op, 0u64, o_lim, out) {
+            match merge_extra_ops_loop(extra, owner_operation, 0u64, o_lim, output) {
                 false -> false,
-                true -> merge_extra_work_loop(extra, owner_op, 0u64, w_lim, out)
+                true -> merge_extra_work_loop(extra, owner_operation, 0u64, w_lim, output)
             }
     };
     outcome
@@ -3725,9 +3912,9 @@ machine merge_one_extra_prov(
 machine merge_extras_slice_loop(
     extras: @mutable [CallProv],
     extra_count: u64,
-    owner_op: u64,
+    owner_operation: u64,
     index: u64,
-    out: @mutable PartitionedTailProv
+    output: @mutable PartitionedTailProv
 ) -> bool8
     requires index <= extra_count && extra_count <= extras.length
     terminates by extra_count - index
@@ -3735,9 +3922,9 @@ machine merge_extras_slice_loop(
     let outcome: bool8 = match index >= extra_count {
         true -> true,
         false ->
-            match merge_one_extra_prov(extras[index], owner_op, out) {
+            match merge_one_extra_prov(extras[index], owner_operation, output) {
                 false -> false,
-                true -> merge_extras_slice_loop(extras, extra_count, owner_op, index + 1u64, out)
+                true -> merge_extras_slice_loop(extras, extra_count, owner_operation, index + 1u64, output)
             }
     };
     outcome
@@ -3754,7 +3941,7 @@ public machine partition_tail_provenance(
         site_id: 0u64,
         units: 0u32
     };
-    mutable out: PartitionedTailProv = PartitionedTailProv {
+    mutable output: PartitionedTailProv = PartitionedTailProv {
         ok: false,
         tail: call_prov,
         relocated_op_count: 0u8,
@@ -3763,15 +3950,15 @@ public machine partition_tail_provenance(
         relocated_work: [empty_w, empty_w, empty_w, empty_w]
     };
     let outcome: PartitionedTailProv = match extra_count <= extras.length {
-        false -> out,
+        false -> output,
         true -> {
-            let merged: bool8 = merge_extras_slice_loop(extras, extra_count, owner_op, 0u64, @mutable out);
-            match merged && work_settles_only_claimed_sites(out.tail) {
+            let merged: bool8 = merge_extras_slice_loop(extras, extra_count, owner_op, 0u64, @mutable output);
+            match merged && work_settles_only_claimed_sites(output.tail) {
                 true -> {
-                    out.ok = true;
-                    out
+                    output.ok = true;
+                    output
                 },
-                false -> out
+                false -> output
             }
         }
     };
@@ -3823,7 +4010,7 @@ public machine attach_relocated_provenance(
     part: PartitionedTailProv
 ) -> AttachProvResult {
     mutable updated: CallProv = target;
-    let op_lim: u64 = match (part.relocated_op_count as u64) <= 4u64 {
+    let operation_limit: u64 = match (part.relocated_op_count as u64) <= 4u64 {
         true -> part.relocated_op_count as u64,
         false -> 4u64
     };
@@ -3831,8 +4018,8 @@ public machine attach_relocated_provenance(
         true -> part.relocated_work_count as u64,
         false -> 4u64
     };
-    let ok_ops: bool8 = attach_ops_loop(part, 0u64, op_lim, @mutable updated);
-    let ok_w: bool8 = match ok_ops {
+    let operations_attached: bool8 = attach_ops_loop(part, 0u64, operation_limit, @mutable updated);
+    let ok_w: bool8 = match operations_attached {
         true -> attach_work_loop(part, 0u64, w_lim, @mutable updated),
         false -> false
     };
@@ -3915,55 +4102,55 @@ machine is_unsafe_relocation_prev_kind(
 }
 
 machine bump_inst_uses_loop(
-    inst: CallInst,
-    op_idx: u64,
-    op_limit: u64,
+    instruction: CallInst,
+    operand_index: u64,
+    operand_limit: u64,
     use_counts: @mutable [u32]
 )
-    requires op_idx <= op_limit && op_limit <= 6u64
-    terminates by op_limit - op_idx
+    requires operand_index <= operand_limit && operand_limit <= 6u64
+    terminates by operand_limit - operand_index
 {
-    match op_idx >= op_limit {
+    match operand_index >= operand_limit {
         true -> {},
         false -> {
-            let operation: CallOperand = inst.operands[op_idx];
-            match !call_operand_access_is_def(operation.access) && operation.vreg < use_counts.length {
+            let operand: CallOperand = instruction.operands[operand_index];
+            match !call_operand_access_is_def(operand.access) && operand.vreg < use_counts.length {
                 true -> {
-                    let current: u32 = use_counts[operation.vreg];
+                    let current: u32 = use_counts[operand.vreg];
                     match current < 4294967295u32 {
                         true -> {
-                            use_counts[operation.vreg] = current + 1u32;
+                            use_counts[operand.vreg] = current + 1u32;
                         },
                         false -> {}
                     }
                 },
                 false -> {}
             };
-            bump_inst_uses_loop(inst, op_idx + 1u64, op_limit, use_counts)
+            bump_inst_uses_loop(instruction, operand_index + 1u64, operand_limit, use_counts)
         }
     };
 }
 
 machine count_block_inst_uses_loop(
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     start: u64,
     byte_length: u64,
     offset: u64,
     use_counts: @mutable [u32]
 )
-    requires offset <= byte_length && start <= insts.length && byte_length <= insts.length - start
+    requires offset <= byte_length && start <= instructions.length && byte_length <= instructions.length - start
     terminates by byte_length - offset
 {
     match offset >= byte_length {
         true -> {},
         false -> {
-            let inst: CallInst = insts[start + offset];
-            let op_lim: u64 = match (inst.operand_count as u64) <= 6u64 {
-                true -> inst.operand_count as u64,
+            let instruction: CallInst = instructions[start + offset];
+            let operand_limit: u64 = match (instruction.operand_count as u64) <= 6u64 {
+                true -> instruction.operand_count as u64,
                 false -> 6u64
             };
-            bump_inst_uses_loop(inst, 0u64, op_lim, use_counts);
-            count_block_inst_uses_loop(insts, start, byte_length, offset + 1u64, use_counts)
+            bump_inst_uses_loop(instruction, 0u64, operand_limit, use_counts);
+            count_block_inst_uses_loop(instructions, start, byte_length, offset + 1u64, use_counts)
         }
     };
 }
@@ -3972,7 +4159,7 @@ machine count_all_blocks_uses_loop(
     blocks: @mutable [TailBlockDesc],
     block_count: u64,
     b_idx: u64,
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     use_counts: @mutable [u32]
 )
     requires b_idx <= block_count && block_count <=
@@ -3983,8 +4170,8 @@ machine count_all_blocks_uses_loop(
         true -> {},
         false -> {
             let block: TailBlockDesc = blocks[b_idx];
-            match block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start {
-                true -> count_block_inst_uses_loop(insts, block.inst_start, block.inst_len, 0u64, use_counts),
+            match block.inst_start <= instructions.length && block.inst_len <= instructions.length - block.inst_start {
+                true -> count_block_inst_uses_loop(instructions, block.inst_start, block.inst_len, 0u64, use_counts),
                 false -> {}
             };
             let t_lim: u64 = match (block.term_inst.operand_count as u64) <= 6u64 {
@@ -3992,7 +4179,7 @@ machine count_all_blocks_uses_loop(
                 false -> 6u64
             };
             bump_inst_uses_loop(block.term_inst, 0u64, t_lim, use_counts);
-            count_all_blocks_uses_loop(blocks, block_count, b_idx + 1u64, insts, use_counts)
+            count_all_blocks_uses_loop(blocks, block_count, b_idx + 1u64, instructions, use_counts)
         }
     };
 }
@@ -4033,21 +4220,21 @@ public machine count_vreg_uses(
 }
 
 machine inst_has_mem_access_loop(
-    mem_accesses: @mutable [CallMemAccess],
+    memory_accesses: @mutable [CallMemAccess],
     count: u64,
-    inst_id: u64,
+    instruction_id: u64,
     index: u64
 ) -> bool8
-    requires index <= count && count <= mem_accesses.length
+    requires index <= count && count <= memory_accesses.length
     terminates by count - index
 {
     let outcome: bool8 = match index >= count {
         true -> false,
         false -> {
-            let ma: CallMemAccess = mem_accesses[index];
-            match ma.inst_id == inst_id {
+            let ma: CallMemAccess = memory_accesses[index];
+            match ma.inst_id == instruction_id {
                 true -> true,
-                false -> inst_has_mem_access_loop(mem_accesses, count, inst_id, index + 1u64)
+                false -> inst_has_mem_access_loop(memory_accesses, count, instruction_id, index + 1u64)
             }
         }
     };
@@ -4058,7 +4245,7 @@ machine has_settlement_at_or_after_loop(
     settlements: @mutable [TailBoundarySettlement],
     count: u64,
     block_id: u64,
-    call_idx: u64,
+    call_index: u64,
     index: u64
 ) -> bool8
     requires index <= count && count <= settlements.length
@@ -4068,9 +4255,9 @@ machine has_settlement_at_or_after_loop(
         true -> false,
         false -> {
             let state: TailBoundarySettlement = settlements[index];
-            match state.block_id == block_id && state.instruction_index >= call_idx {
+            match state.block_id == block_id && state.instruction_index >= call_index {
                 true -> true,
-                false -> has_settlement_at_or_after_loop(settlements, count, block_id, call_idx, index + 1u64)
+                false -> has_settlement_at_or_after_loop(settlements, count, block_id, call_index, index + 1u64)
             }
         }
     };
@@ -4080,7 +4267,7 @@ machine has_settlement_at_or_after_loop(
 machine find_contract_by_inst_loop(
     contracts: @mutable [CallContractRecord],
     count: u64,
-    inst_id: u64,
+    instruction_id: u64,
     index: u64
 ) -> u64
     requires index <= count && count <= contracts.length
@@ -4090,9 +4277,9 @@ machine find_contract_by_inst_loop(
         true -> count,
         false -> {
             let third: CallContractRecord = contracts[index];
-            match third.inst_id == inst_id {
+            match third.inst_id == instruction_id {
                 true -> index,
-                false -> find_contract_by_inst_loop(contracts, count, inst_id, index + 1u64)
+                false -> find_contract_by_inst_loop(contracts, count, instruction_id, index + 1u64)
             }
         }
     };
@@ -4100,40 +4287,40 @@ machine find_contract_by_inst_loop(
 }
 
 machine strip_copy_chain_loop(
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     start: u64,
     cursor: u64,
-    cur_reg: @mutable u64,
+    current_register: @mutable u64,
     use_counts: @mutable [u32],
-    mem_accesses: @mutable [CallMemAccess],
-    mem_count: u64,
+    memory_accesses: @mutable [CallMemAccess],
+    memory_count: u64,
     single_use_ok: @mutable bool8
 ) -> u64
-    requires start <= insts.length && cursor <= insts.length - start && mem_count <= mem_accesses.length
+    requires start <= instructions.length && cursor <= instructions.length - start && memory_count <= memory_accesses.length
     ensures result <= cursor
     terminates by cursor
 {
     let outcome: u64 = match cursor == 0u64 {
         true -> 0u64,
         false -> {
-            let end_pos: u64 = start + cursor;
-            let prev_idx: u64 = end_pos - 1u64;
-            match prev_idx < insts.length {
+            let end_position: u64 = start + cursor;
+            let previous_index: u64 = end_position - 1u64;
+            match previous_index < instructions.length {
                 false -> cursor,
                 true -> {
-                    let prev: CallInst = insts[prev_idx];
-                    let target_reg: u64 = $cur_reg;
-                    let is_id: bool8 = is_pure_identity_copy(prev) && prev.operands[1u64].vreg == target_reg && !inst_has_mem_access_loop(
-                        mem_accesses,
-                        mem_count,
-                        prev.id,
+                    let previous: CallInst = instructions[previous_index];
+                    let target_register: u64 = $current_register;
+                    let is_id: bool8 = is_pure_identity_copy(previous) && previous.operands[1u64].vreg == target_register && !inst_has_mem_access_loop(
+                        memory_accesses,
+                        memory_count,
+                        previous.id,
                         0u64
                     );
                     match is_id {
                         false -> cursor,
                         true -> {
-                            let ucnt: u32 = match target_reg < use_counts.length {
-                                true -> use_counts[target_reg],
+                            let ucnt: u32 = match target_register < use_counts.length {
+                                true -> use_counts[target_register],
                                 false -> 2u32
                             };
                             match ucnt != 1u32 {
@@ -4142,8 +4329,17 @@ machine strip_copy_chain_loop(
                                     cursor
                                 },
                                 false -> {
-                                    $cur_reg = prev.operands[0u64].vreg;
-                                    strip_copy_chain_loop(insts, start, cursor - 1u64, cur_reg, use_counts, mem_accesses, mem_count, single_use_ok)
+                                    $current_register = previous.operands[0u64].vreg;
+                                    strip_copy_chain_loop(
+                                        instructions,
+                                        start,
+                                        cursor - 1u64,
+                                        current_register,
+                                        use_counts,
+                                        memory_accesses,
+                                        memory_count,
+                                        single_use_ok
+                                    )
                                 }
                             }
                         }
@@ -4156,18 +4352,18 @@ machine strip_copy_chain_loop(
 }
 
 machine op_matches_foreign_insts_loop(
-    insts: @mutable [CallInst],
-    inst_limit: u64,
-    op_id: u64,
+    instructions: @mutable [CallInst],
+    instruction_limit: u64,
+    operation_id: u64,
     index: u64
 ) -> bool8
-    requires index <= inst_limit && inst_limit <= insts.length
-    terminates by inst_limit - index
+    requires index <= instruction_limit && instruction_limit <= instructions.length
+    terminates by instruction_limit - index
 {
-    let outcome: bool8 = match index >= inst_limit {
+    let outcome: bool8 = match index >= instruction_limit {
         true -> false,
         false -> {
-            let row: CallInst = insts[index];
+            let row: CallInst = instructions[index];
             let is_nf: bool8 = match row.kind {
                 CallInstKind::NormalizedForeignCall -> true,
                 CallInstKind::CallUnit -> false,
@@ -4196,13 +4392,13 @@ machine op_matches_foreign_insts_loop(
                 CallInstKind::ReturnScalar -> false,
                 CallInstKind::Other -> false
             };
-            let op_lim: u64 = match (row.prov.op_count as u64) <= 4u64 {
+            let operation_limit: u64 = match (row.prov.op_count as u64) <= 4u64 {
                 true -> row.prov.op_count as u64,
                 false -> 4u64
             };
-            match is_nf && contains_provenance_id(@row.prov.ops, op_id, 0u64, op_lim) {
+            match is_nf && contains_provenance_id(@row.prov.ops, operation_id, 0u64, operation_limit) {
                 true -> true,
-                false -> op_matches_foreign_insts_loop(insts, inst_limit, op_id, index + 1u64)
+                false -> op_matches_foreign_insts_loop(instructions, instruction_limit, operation_id, index + 1u64)
             }
         }
     };
@@ -4210,46 +4406,46 @@ machine op_matches_foreign_insts_loop(
 }
 
 machine prev_shares_foreign_op_loop(
-    prev_prov: CallProv,
-    op_idx: u64,
-    op_lim: u64,
-    insts: @mutable [CallInst],
-    inst_limit: u64
+    previous_prov: CallProv,
+    provenance_operation_index: u64,
+    operation_limit: u64,
+    instructions: @mutable [CallInst],
+    instruction_limit: u64
 ) -> bool8
-    requires op_idx <= op_lim && op_lim <= 4u64 && inst_limit <= insts.length
-    terminates by op_lim - op_idx
+    requires provenance_operation_index <= operation_limit && operation_limit <= 4u64 && instruction_limit <= instructions.length
+    terminates by operation_limit - provenance_operation_index
 {
-    let outcome: bool8 = match op_idx >= op_lim {
+    let outcome: bool8 = match provenance_operation_index >= operation_limit {
         true -> false,
         false ->
-            match op_matches_foreign_insts_loop(insts, inst_limit, prev_prov.ops[op_idx], 0u64) {
+            match op_matches_foreign_insts_loop(instructions, instruction_limit, previous_prov.ops[provenance_operation_index], 0u64) {
                 true -> true,
-                false -> prev_shares_foreign_op_loop(prev_prov, op_idx + 1u64, op_lim, insts, inst_limit)
+                false -> prev_shares_foreign_op_loop(previous_prov, provenance_operation_index + 1u64, operation_limit, instructions, instruction_limit)
             }
     };
     outcome
 }
 
 machine collect_trailing_provs_loop(
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     start: u64,
-    from_idx: u64,
-    end_idx: u64,
+    from_index: u64,
+    end_index: u64,
     extras: @mutable [CallProv],
-    out_len: u64
+    output_length: u64
 ) -> u64
-    requires from_idx <= end_idx && start <= insts.length && end_idx <= insts.length - start && out_len <= extras.length
-    terminates by end_idx - from_idx
+    requires from_index <= end_index && start <= instructions.length && end_index <= instructions.length - start && output_length <= extras.length
+    terminates by end_index - from_index
 {
-    let outcome: u64 = match from_idx >= end_idx {
-        true -> out_len,
+    let outcome: u64 = match from_index >= end_index {
+        true -> output_length,
         false ->
-            match out_len < extras.length {
-                false -> out_len,
+            match output_length < extras.length {
+                false -> output_length,
                 true -> {
-                    let row: CallInst = insts[start + from_idx];
-                    extras[out_len] = row.prov;
-                    collect_trailing_provs_loop(insts, start, from_idx + 1u64, end_idx, extras, out_len + 1u64)
+                    let row: CallInst = instructions[start + from_index];
+                    extras[output_length] = row.prov;
+                    collect_trailing_provs_loop(instructions, start, from_index + 1u64, end_index, extras, output_length + 1u64)
                 }
             }
     };
@@ -4400,21 +4596,21 @@ machine no_tail_call_candidate(
 }
 
 machine find_unit_tail_call_candidate(
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     b_start: u64,
     b_len: u64
 ) -> TailCallCandidate
-    requires b_start <= insts.length && b_len <= insts.length - b_start && b_len > 0u64
+    requires b_start <= instructions.length && b_len <= instructions.length - b_start && b_len > 0u64
 {
     let b_end: u64 = b_start + b_len;
-    let last_idx: u64 = b_len - 1u64;
-    let last_pos: u64 = b_end - 1u64;
-    let outcome: TailCallCandidate = match last_pos < insts.length {
+    let last_index: u64 = b_len - 1u64;
+    let last_position: u64 = b_end - 1u64;
+    let outcome: TailCallCandidate = match last_position < instructions.length {
         false -> no_tail_call_candidate(),
         true -> {
-            let cand_inst: CallInst = insts[last_pos];
-            match call_inst_kind_is_call_unit(cand_inst.kind) && call_target_kind_is_machine(cand_inst.target_kind) {
-                true -> TailCallCandidate { found: true, call_idx: last_idx, is_scalar_call: false },
+            let candidate_instruction: CallInst = instructions[last_position];
+            match call_inst_kind_is_call_unit(candidate_instruction.kind) && call_target_kind_is_machine(candidate_instruction.target_kind) {
+                true -> TailCallCandidate { found: true, call_idx: last_index, is_scalar_call: false },
                 false -> no_tail_call_candidate()
             }
         }
@@ -4425,40 +4621,50 @@ machine find_unit_tail_call_candidate(
 machine find_scalar_tail_call_candidate(
     cfg: TailPromoteConfig,
     block: TailBlockDesc,
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     b_start: u64,
     b_len: u64,
-    mem_accesses: @mutable [CallMemAccess],
+    memory_accesses: @mutable [CallMemAccess],
     use_counts: @mutable [u32]
 ) -> TailCallCandidate
-    requires b_start <= insts.length && b_len <= insts.length - b_start && cfg.mem_access_count <= mem_accesses.length
+    requires b_start <= instructions.length && b_len <= instructions.length - b_start && cfg.mem_access_count <= memory_accesses.length
 {
-    mutable cur_reg: u64 = block.term_inst.operands[0u64].vreg;
+    mutable current_register: u64 = block.term_inst.operands[0u64].vreg;
     mutable single_use_ok: bool8 = true;
-    let cursor: u64 = strip_copy_chain_loop(insts, b_start, b_len, @mutable cur_reg, use_counts, mem_accesses, cfg.mem_access_count, @mutable single_use_ok);
+    let cursor: u64 = strip_copy_chain_loop(
+        instructions,
+        b_start,
+        b_len,
+        @mutable current_register,
+        use_counts,
+        memory_accesses,
+        cfg.mem_access_count,
+        @mutable single_use_ok
+    );
     let outcome: TailCallCandidate = match single_use_ok && cursor > 0u64 {
         false -> no_tail_call_candidate(),
         true -> {
             let c_idx: u64 = cursor - 1u64;
             let c_abs_end: u64 = b_start + cursor;
-            let c_pos_abs: u64 = c_abs_end - 1u64;
-            match c_pos_abs < insts.length {
+            let c_position_abs: u64 = c_abs_end - 1u64;
+            match c_position_abs < instructions.length {
                 false -> no_tail_call_candidate(),
                 true -> {
-                    let cand_inst: CallInst = insts[c_pos_abs];
-                    let op_cnt: u64 = cand_inst.operand_count as u64;
-                    let last_def_ok: bool8 = match op_cnt > 0u64 && op_cnt <= 6u64 {
+                    let candidate_instruction: CallInst = instructions[c_position_abs];
+                    let operand_count: u64 = candidate_instruction.operand_count as u64;
+                    let last_definition_ok: bool8 = match operand_count > 0u64 && operand_count <= 6u64 {
                         true -> {
-                            let lop: CallOperand = cand_inst.operands[op_cnt - 1u64];
-                            call_operand_access_is_def(lop.access) && lop.vreg == cur_reg
+                            let lop: CallOperand = candidate_instruction.operands[operand_count - 1u64];
+                            call_operand_access_is_def(lop.access) && lop.vreg == current_register
                         },
                         false -> false
                     };
-                    let cur_uses: u32 = match cur_reg < use_counts.length {
-                        true -> use_counts[cur_reg],
+                    let current_uses: u32 = match current_register < use_counts.length {
+                        true -> use_counts[current_register],
                         false -> 2u32
                     };
-                    match call_inst_kind_is_call_scalar(cand_inst.kind) && call_target_kind_is_machine(cand_inst.target_kind) && last_def_ok && cur_uses == 1u32 {
+                    match call_inst_kind_is_call_scalar(candidate_instruction.kind) && call_target_kind_is_machine(candidate_instruction.target_kind)
+                            && last_definition_ok && current_uses == 1u32 {
                         true -> TailCallCandidate { found: true, call_idx: c_idx, is_scalar_call: true },
                         false -> no_tail_call_candidate()
                     }
@@ -4472,20 +4678,20 @@ machine find_scalar_tail_call_candidate(
 machine find_tail_call_candidate(
     cfg: TailPromoteConfig,
     block: TailBlockDesc,
-    insts: @mutable [CallInst],
+    instructions: @mutable [CallInst],
     b_start: u64,
     b_len: u64,
-    mem_accesses: @mutable [CallMemAccess],
+    memory_accesses: @mutable [CallMemAccess],
     use_counts: @mutable [u32]
 ) -> TailCallCandidate
-    requires b_start <= insts.length && b_len <= insts.length - b_start && b_len > 0u64 && cfg.mem_access_count <= mem_accesses.length
+    requires b_start <= instructions.length && b_len <= instructions.length - b_start && b_len > 0u64 && cfg.mem_access_count <= memory_accesses.length
 {
     let ret_k: CallInstKind = block.term_inst.kind;
     let outcome: TailCallCandidate = match call_inst_kind_is_return_unit(ret_k) {
-        true -> find_unit_tail_call_candidate(insts, b_start, b_len),
+        true -> find_unit_tail_call_candidate(instructions, b_start, b_len),
         false ->
             match call_inst_kind_is_return_scalar(ret_k) && block.term_inst.operand_count == 1u8 {
-                true -> find_scalar_tail_call_candidate(cfg, block, insts, b_start, b_len, mem_accesses, use_counts),
+                true -> find_scalar_tail_call_candidate(cfg, block, instructions, b_start, b_len, memory_accesses, use_counts),
                 false -> no_tail_call_candidate()
             }
     };
@@ -4493,12 +4699,12 @@ machine find_tail_call_candidate(
 }
 
 machine tail_call_contract_matches(
-    call_inst: CallInst,
+    call_instruction: CallInst,
     contract: CallContractRecord,
     is_scalar_call: bool8
 ) -> bool8 {
-    let owner_ok: bool8 = contract.owner_site_kind == |cmd|::SITE_OPERATION && call_inst.prov.op_count == 1u8 && call_inst.prov.ops[0u64] == contract.owner_op;
-    let policy_ok: bool8 = contract.is_native_policy && contract.origin_authored && call_target_kind_is_machine(contract.target_kind) && contract.callee_id == call_inst.callee_id
+    let owner_ok: bool8 = contract.owner_site_kind == |call_dispatch_model|::SITE_OPERATION && call_instruction.prov.op_count == 1u8 && call_instruction.prov.ops[0u64] == contract.owner_op;
+    let policy_ok: bool8 = contract.is_native_policy && contract.origin_authored && call_target_kind_is_machine(contract.target_kind) && contract.callee_id == call_instruction.callee_id
         && !contract.has_suspension && !contract.has_crash_conts && !contract.has_structural_result && contract.params_regs_only && contract.has_tail_key
         && contract.tail_operands_match;
     let ret_ok: bool8 = match is_scalar_call {
@@ -4506,44 +4712,50 @@ machine tail_call_contract_matches(
         false -> !contract.has_result_placement
     };
     let exp_inputs: u64 = contract.tail_expected_inputs as u64;
-    let exp_ops: u64 = exp_inputs + match is_scalar_call {
+    let expected_operand_count: u64 = exp_inputs + match is_scalar_call {
         true -> 1u64,
         false -> 0u64
     };
-    let ops_len_ok: bool8 = (call_inst.operand_count as u64) == exp_ops && exp_inputs <= 6u64;
-    owner_ok && policy_ok && ret_ok && ops_len_ok
+    let operand_count_matches: bool8 = (call_instruction.operand_count as u64) == expected_operand_count && exp_inputs <= 6u64;
+    owner_ok && policy_ok && ret_ok && operand_count_matches
 }
 
 machine try_relocate_tail_provenance(
-    insts: @mutable [CallInst],
-    inst_total: u64,
+    instructions: @mutable [CallInst],
+    instruction_total: u64,
     b_start: u64,
     b_len: u64,
-    call_idx: u64,
+    call_index: u64,
     part: PartitionedTailProv,
-    needs_reloc: bool8,
-    updated_prev: @mutable CallProv
+    needs_relocation: bool8,
+    updated_previous: @mutable CallProv
 ) -> bool8
-    requires inst_total <= insts.length && b_start <= insts.length && b_len <= insts.length - b_start && call_idx < b_len
+    requires instruction_total <= instructions.length && b_start <= instructions.length && b_len <= instructions.length - b_start && call_index < b_len
 {
-    let outcome: bool8 = match needs_reloc {
+    let outcome: bool8 = match needs_relocation {
         false -> true,
         true ->
-            match call_idx == 0u64 {
+            match call_index == 0u64 {
                 true -> false,
                 false -> {
-                    let call_abs: u64 = b_start + call_idx;
-                    let prev: CallInst = insts[call_abs - 1u64];
-                    let p_op_lim: u64 = match (prev.prov.op_count as u64) <= 4u64 {
-                        true -> prev.prov.op_count as u64,
+                    let call_abs: u64 = b_start + call_index;
+                    let previous: CallInst = instructions[call_abs - 1u64];
+                    let previous_operation_limit: u64 = match (previous.prov.op_count as u64) <= 4u64 {
+                        true -> previous.prov.op_count as u64,
                         false -> 4u64
                     };
-                    let prev_bad: bool8 = is_unsafe_relocation_prev_kind(prev.kind) || prev_shares_foreign_op_loop(prev.prov, 0u64, p_op_lim, insts, inst_total);
-                    match prev_bad {
+                    let previous_bad: bool8 = is_unsafe_relocation_prev_kind(previous.kind) || prev_shares_foreign_op_loop(
+                        previous.prov,
+                        0u64,
+                        previous_operation_limit,
+                        instructions,
+                        instruction_total
+                    );
+                    match previous_bad {
                         true -> false,
                         false -> {
-                            let att: AttachProvResult = attach_relocated_provenance(prev.prov, part);
-                            $updated_prev = att.prov;
+                            let att: AttachProvResult = attach_relocated_provenance(previous.prov, part);
+                            $updated_previous = att.prov;
                             att.ok
                         }
                     }
@@ -4555,56 +4767,65 @@ machine try_relocate_tail_provenance(
 
 machine apply_tail_call_promotion(
     blocks: @mutable [TailBlockDesc],
-    insts: @mutable [CallInst],
-    inst_total: u64,
+    instructions: @mutable [CallInst],
+    instruction_total: u64,
     b_idx: u64,
     block: TailBlockDesc,
     b_start: u64,
     b_len: u64,
-    call_idx: u64,
-    call_inst: CallInst,
+    call_index: u64,
+    call_instruction: CallInst,
     contract: CallContractRecord
 ) -> bool8
     requires b_idx <
-    blocks.length && inst_total <= insts.length && b_start <= insts.length && b_len <= insts.length - b_start && call_idx < b_len
+    blocks.length && instruction_total <= instructions.length && b_start <= instructions.length && b_len <= instructions.length - b_start && call_index < b_len
 {
     let ep: CallProv = empty_call_prov();
     mutable extras: [CallProv; 6] = [ep, ep, ep, ep, ep, ep];
-    let copied: u64 = collect_trailing_provs_loop(insts, b_start, call_idx + 1u64, b_len, @mutable extras[..], 0u64);
+    let copied: u64 = collect_trailing_provs_loop(instructions, b_start, call_index + 1u64, b_len, @mutable extras[..], 0u64);
     let outcome: bool8 = match copied < 6u64 {
         false -> false,
         true -> {
             extras[copied] = block.term_inst.prov;
-            let part: PartitionedTailProv = partition_tail_provenance(call_inst.prov, contract.owner_op, @mutable extras[..], copied + 1u64);
+            let part: PartitionedTailProv = partition_tail_provenance(call_instruction.prov, contract.owner_op, @mutable extras[..], copied + 1u64);
             match part.ok {
                 false -> false,
                 true -> {
-                    let needs_reloc: bool8 = part.relocated_op_count > 0u8 || part.relocated_work_count > 0u8;
-                    mutable updated_prev: CallProv = empty_call_prov();
-                    let reloc_ok: bool8 = try_relocate_tail_provenance(insts, inst_total, b_start, b_len, call_idx, part, needs_reloc, @mutable updated_prev);
-                    match reloc_ok {
+                    let needs_relocation: bool8 = part.relocated_op_count > 0u8 || part.relocated_work_count > 0u8;
+                    mutable updated_previous: CallProv = empty_call_prov();
+                    let relocation_ok: bool8 = try_relocate_tail_provenance(
+                        instructions,
+                        instruction_total,
+                        b_start,
+                        b_len,
+                        call_index,
+                        part,
+                        needs_relocation,
+                        @mutable updated_previous
+                    );
+                    match relocation_ok {
                         false -> false,
                         true -> {
-                            mutable tail_inst: CallInst = call_inst;
-                            tail_inst.kind = CallInstKind::TailCall;
-                            tail_inst.target_kind = CallTargetKind::Machine;
-                            tail_inst.key = contract.tail_key;
-                            tail_inst.operand_count = contract.tail_expected_inputs;
-                            tail_inst.prov = part.tail;
-                            match needs_reloc && call_idx > 0u64 {
+                            mutable tail_instruction: CallInst = call_instruction;
+                            tail_instruction.kind = CallInstKind::TailCall;
+                            tail_instruction.target_kind = CallTargetKind::Machine;
+                            tail_instruction.key = contract.tail_key;
+                            tail_instruction.operand_count = contract.tail_expected_inputs;
+                            tail_instruction.prov = part.tail;
+                            match needs_relocation && call_index > 0u64 {
                                 true -> {
-                                    let call_abs2: u64 = b_start + call_idx;
-                                    mutable prev_mut: CallInst = insts[call_abs2 - 1u64];
-                                    prev_mut.prov = updated_prev;
-                                    insts[call_abs2 - 1u64] = prev_mut;
+                                    let call_abs2: u64 = b_start + call_index;
+                                    mutable previous_mut: CallInst = instructions[call_abs2 - 1u64];
+                                    previous_mut.prov = updated_previous;
+                                    instructions[call_abs2 - 1u64] = previous_mut;
                                 },
                                 false -> {}
                             };
-                            mutable blk_mut: TailBlockDesc = block;
-                            blk_mut.inst_len = call_idx;
-                            blk_mut.term_kind = CallTermKind::TailCall;
-                            blk_mut.term_inst = tail_inst;
-                            blocks[b_idx] = blk_mut;
+                            mutable block_mut: TailBlockDesc = block;
+                            block_mut.inst_len = call_index;
+                            block_mut.term_kind = CallTermKind::TailCall;
+                            block_mut.term_inst = tail_instruction;
+                            blocks[b_idx] = block_mut;
                             true
                         }
                     }
@@ -4618,19 +4839,19 @@ machine apply_tail_call_promotion(
 machine try_promote_single_block(
     cfg: TailPromoteConfig,
     blocks: @mutable [TailBlockDesc],
-    insts: @mutable [CallInst],
-    inst_total: u64,
+    instructions: @mutable [CallInst],
+    instruction_total: u64,
     contracts: @mutable [CallContractRecord],
-    mem_accesses: @mutable [CallMemAccess],
+    memory_accesses: @mutable [CallMemAccess],
     settlements: @mutable [TailBoundarySettlement],
     use_counts: @mutable [u32],
     b_idx: u64
 ) -> bool8
     requires b_idx < cfg.block_count && cfg.block_count <=
     blocks.length
-        && inst_total <= insts.length
+        && instruction_total <= instructions.length
         && cfg.contract_count <= contracts.length
-        && cfg.mem_access_count <= mem_accesses.length
+        && cfg.mem_access_count <= memory_accesses.length
         && cfg.boundary_settlement_count <= settlements.length
 {
     let block: TailBlockDesc = blocks[b_idx];
@@ -4641,30 +4862,42 @@ machine try_promote_single_block(
         CallTermKind::TailCall -> false,
         CallTermKind::Other -> false
     };
-    let ret_has_mem: bool8 = inst_has_mem_access_loop(mem_accesses, cfg.mem_access_count, block.term_inst.id, 0u64);
-    let outcome: bool8 = match is_ret_term && !ret_has_mem && b_start <= insts.length && b_len <= insts.length - b_start && b_len > 0u64 {
+    let ret_has_memory: bool8 = inst_has_mem_access_loop(memory_accesses, cfg.mem_access_count, block.term_inst.id, 0u64);
+    let outcome: bool8 = match is_ret_term && !ret_has_memory && b_start <= instructions.length && b_len <= instructions.length - b_start && b_len > 0u64 {
         false -> false,
         true -> {
-            let cand: TailCallCandidate = find_tail_call_candidate(cfg, block, insts, b_start, b_len, mem_accesses, use_counts);
-            let eligible: bool8 = cand.found && cand.call_idx < b_len && !has_settlement_at_or_after_loop(
+            let candidate: TailCallCandidate = find_tail_call_candidate(cfg, block, instructions, b_start, b_len, memory_accesses, use_counts);
+            let eligible: bool8 = candidate.found && candidate.call_idx < b_len && !has_settlement_at_or_after_loop(
                 settlements,
                 cfg.boundary_settlement_count,
                 block.block_id,
-                cand.call_idx,
+                candidate.call_idx,
                 0u64
             );
             match eligible {
                 false -> false,
                 true -> {
-                    let call_inst: CallInst = insts[b_start + cand.call_idx];
-                    let c_pos: u64 = find_contract_by_inst_loop(contracts, cfg.contract_count, call_inst.id, 0u64);
+                    let call_instruction: CallInst = instructions[b_start + candidate.call_idx];
+                    let c_pos: u64 = find_contract_by_inst_loop(contracts, cfg.contract_count, call_instruction.id, 0u64);
                     match c_pos < cfg.contract_count {
                         false -> false,
                         true -> {
                             let contract: CallContractRecord = contracts[c_pos];
-                            match tail_call_contract_matches(call_inst, contract, cand.is_scalar_call) {
+                            match tail_call_contract_matches(call_instruction, contract, candidate.is_scalar_call) {
                                 false -> false,
-                                true -> apply_tail_call_promotion(blocks, insts, inst_total, b_idx, block, b_start, b_len, cand.call_idx, call_inst, contract)
+                                true ->
+                                    apply_tail_call_promotion(
+                                        blocks,
+                                        instructions,
+                                        instruction_total,
+                                        b_idx,
+                                        block,
+                                        b_start,
+                                        b_len,
+                                        candidate.call_idx,
+                                        call_instruction,
+                                        contract
+                                    )
                             }
                         }
                     }
@@ -4678,10 +4911,10 @@ machine try_promote_single_block(
 machine promote_blocks_loop(
     cfg: TailPromoteConfig,
     blocks: @mutable [TailBlockDesc],
-    insts: @mutable [CallInst],
-    inst_total: u64,
+    instructions: @mutable [CallInst],
+    instruction_total: u64,
     contracts: @mutable [CallContractRecord],
-    mem_accesses: @mutable [CallMemAccess],
+    memory_accesses: @mutable [CallMemAccess],
     settlements: @mutable [TailBoundarySettlement],
     use_counts: @mutable [u32],
     b_idx: u64,
@@ -4689,21 +4922,31 @@ machine promote_blocks_loop(
 ) -> u64
     requires b_idx <= cfg.block_count && cfg.block_count <=
     blocks.length
-        && inst_total <= insts.length
+        && instruction_total <= instructions.length
         && cfg.contract_count <= contracts.length
-        && cfg.mem_access_count <= mem_accesses.length
+        && cfg.mem_access_count <= memory_accesses.length
         && cfg.boundary_settlement_count <= settlements.length
     terminates by cfg.block_count - b_idx
 {
     let outcome: u64 = match b_idx >= cfg.block_count {
         true -> promoted_count,
         false -> {
-            let promoted: bool8 = try_promote_single_block(cfg, blocks, insts, inst_total, contracts, mem_accesses, settlements, use_counts, b_idx);
+            let promoted: bool8 = try_promote_single_block(
+                cfg,
+                blocks,
+                instructions,
+                instruction_total,
+                contracts,
+                memory_accesses,
+                settlements,
+                use_counts,
+                b_idx
+            );
             let next_promoted: u64 = match promoted && promoted_count < 1000000000u64 {
                 true -> promoted_count + 1u64,
                 false -> promoted_count
             };
-            promote_blocks_loop(cfg, blocks, insts, inst_total, contracts, mem_accesses, settlements, use_counts, b_idx + 1u64, next_promoted)
+            promote_blocks_loop(cfg, blocks, instructions, instruction_total, contracts, memory_accesses, settlements, use_counts, b_idx + 1u64, next_promoted)
         }
     };
     outcome

@@ -25,7 +25,7 @@ public machine test_retain_entries_and_deployment_targets()
 {
     // Retain skips already-evaluated and already-present entries, dedups new entries,
     // and rejects invalid evaluation_entry handles.
-    let decls: [|init|::ConstDeclRow; 4] = [
+    let declarations: [|init|::ConstDeclRow; 4] = [
         |init|::ConstDeclRow {
             handle_id: 1u64,
             symbol_key: 10u64,
@@ -69,12 +69,12 @@ public machine test_retain_entries_and_deployment_targets()
     ];
     let existing: [u64; 1] = [200u64];
     mutable added: [u64; 4];
-    let ro: |init|::RetainOutcome = |init|::plan_retained_evaluation_entries(@decls[..], @existing[..], @mutable added[..]);
-    require_true(ro.error == |init|::INIT_OK && ro.added_count == 1u64 && added[0u64] == 300u64);
+    let retain_outcome: |init|::RetainOutcome = |init|::plan_retained_evaluation_entries(@declarations[..], @existing[..], @mutable added[..]);
+    require_true(retain_outcome.error == |init|::INIT_OK && retain_outcome.added_count == 1u64 && added[0u64] == 300u64);
 
     // Invalid entry handle on an unevaluated constant is refused.
-    let bad_decl: [|init|::ConstDeclRow; 1] = [|init|::ConstDeclRow { handle_id: 9u64, symbol_key: 90u64, has_evaluated_value: false, has_evaluation_entry: true, evaluation_entry_valid: false, evaluation_entry_symbol: 900u64, pending_target_observation: false, selected: true }];
-    let rbad: |init|::RetainOutcome = |init|::plan_retained_evaluation_entries(@bad_decl[..], @existing[..], @mutable added[..]);
+    let invalid_declaration: [|init|::ConstDeclRow; 1] = [|init|::ConstDeclRow { handle_id: 9u64, symbol_key: 90u64, has_evaluated_value: false, has_evaluation_entry: true, evaluation_entry_valid: false, evaluation_entry_symbol: 900u64, pending_target_observation: false, selected: true }];
+    let rbad: |init|::RetainOutcome = |init|::plan_retained_evaluation_entries(@invalid_declaration[..], @existing[..], @mutable added[..]);
     require_true(rbad.error == |init|::INIT_ERR_MISSING_ENTRY);
 
     // Deployment targets: filters empty scopes, sorts by target_id, deduplicates identical facts.
@@ -114,7 +114,7 @@ public machine test_retain_entries_and_deployment_targets()
     mutable last_target: [u64; 2];
     mutable last_facts: [u64; 2];
     mutable assigns: [|init|::ConstantTargetAssignment; 8];
-    let dt: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
+    let deployment_targets_outcome: |init|::DeploymentTargetsOutcome = |init|::plan_deployment_targets_csr(
         @scopes[..],
         @reached_consts[..],
         2u64,
@@ -124,7 +124,7 @@ public machine test_retain_entries_and_deployment_targets()
         @mutable last_facts[..],
         @mutable assigns[..]
     );
-    require_true(dt.error == |init|::INIT_OK && dt.assignment_count == 3u64);
+    require_true(deployment_targets_outcome.error == |init|::INIT_OK && deployment_targets_outcome.assignment_count == 3u64);
     // First scope after sort is target 10 (const 0), then target 20 (const 0 & const 1).
     require_true(assigns[0u64].const_index == 0u64 && assigns[0u64].target_id == 10u64);
     require_true(assigns[1u64].const_index == 0u64 && assigns[1u64].target_id == 20u64);
@@ -165,7 +165,7 @@ public machine test_demanded_initializers_deferral_and_outcome_folding()
     satisfies CompileTimeConstantsInitializersTests::run
     crashes? Trap
 {
-    let decls: [|init|::ConstDeclRow; 3] = [
+    let declarations: [|init|::ConstDeclRow; 3] = [
         |init|::ConstDeclRow {
             handle_id: 11u64,
             symbol_key: 50u64,
@@ -198,18 +198,18 @@ public machine test_demanded_initializers_deferral_and_outcome_folding()
         }
     ];
     mutable selected_scratch: [|init|::ConstDeclRow; 4];
-    mutable vals: [|init|::ValueInputsRow; 4];
+    mutable values: [|init|::ValueInputsRow; 4];
     mutable jobs: [|init|::InitJobRow; 4];
     let dem: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
-        @decls[..],
+        @declarations[..],
         @mutable selected_scratch[..],
-        @mutable vals[..],
+        @mutable values[..],
         @mutable jobs[..]
     );
     require_true(dem.error == |init|::INIT_OK && dem.value_count == 2u64 && dem.job_count == 1u64);
     // Sorted by symbol_key: 10 (None) then 50 (Deferred); job points to inputs_index 1.
-    require_true(vals[0u64].symbol_key == 10u64 && vals[0u64].target_inputs == |init|::TARGET_INPUTS_NONE);
-    require_true(vals[1u64].symbol_key == 50u64 && vals[1u64].target_inputs == |init|::TARGET_INPUTS_DEFERRED);
+    require_true(values[0u64].symbol_key == 10u64 && values[0u64].target_inputs == |init|::TARGET_INPUTS_NONE);
+    require_true(values[1u64].symbol_key == 50u64 && values[1u64].target_inputs == |init|::TARGET_INPUTS_DEFERRED);
     require_true(jobs[0u64].handle_id == 11u64 && jobs[0u64].inputs_index == 1u64 && jobs[0u64].entry_symbol == 500u64);
 
     // Deferral predicate matches `evaluate_job`.
@@ -479,27 +479,27 @@ public machine test_unbounded_deployment_targets_csr_and_demanded_initializers()
     require_true(small_scratch.error == |init|::INIT_ERR_CAPACITY);
 
     // 80 declarations (> 64) in reversed symbol_key order sorted via O(N log N) heapsort.
-    mutable decls: [|init|::ConstDeclRow; 80];
-    fill_reversed_decls_loop(@mutable decls[..], 0u64);
+    mutable declarations: [|init|::ConstDeclRow; 80];
+    fill_reversed_decls_loop(@mutable declarations[..], 0u64);
     mutable selected_scratch: [|init|::ConstDeclRow; 80];
-    mutable vals: [|init|::ValueInputsRow; 80];
+    mutable values: [|init|::ValueInputsRow; 80];
     mutable jobs: [|init|::InitJobRow; 80];
     let dem_ok: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
-        @decls[..],
+        @declarations[..],
         @mutable selected_scratch[..],
-        @mutable vals[..],
+        @mutable values[..],
         @mutable jobs[..]
     );
     require_true(dem_ok.error == |init|::INIT_OK && dem_ok.value_count == 80u64 && dem_ok.job_count == 40u64);
-    verify_sorted_values_loop(@vals[..], 0u64, 80u64);
+    verify_sorted_values_loop(@values[..], 0u64, 80u64);
     require_true(jobs[0u64].handle_id == 101u64 && jobs[0u64].inputs_index == 0u64 && jobs[0u64].entry_symbol == 1001u64);
     require_true(jobs[39u64].handle_id == 179u64 && jobs[39u64].inputs_index == 78u64 && jobs[39u64].entry_symbol == 1079u64);
 
     // Negative twin for demanded initializers: undersized scratch fails closed.
     let dem_small: |init|::DemandedInitOutcome = |init|::plan_demanded_initializers_with_scratch(
-        @decls[..],
+        @declarations[..],
         @mutable selected_scratch[0u64..79u64],
-        @mutable vals[..],
+        @mutable values[..],
         @mutable jobs[..]
     );
     require_true(dem_small.error == |init|::INIT_ERR_CAPACITY);

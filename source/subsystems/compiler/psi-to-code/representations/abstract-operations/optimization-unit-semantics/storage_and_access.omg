@@ -185,7 +185,7 @@ public machine find_sorted_machine_index(
 
 machine view_chain_loop(
     nodes: @[ViewNode],
-    cur_idx: u64,
+    current_index: u64,
     has_requested: bool8,
     requested: u8,
     required: u8,
@@ -193,9 +193,9 @@ machine view_chain_loop(
 ) -> OptAccess
     terminates by remaining
 {
-    let outcome: OptAccess = match remaining > 0u64 && cur_idx < nodes.length {
+    let outcome: OptAccess = match remaining > 0u64 && current_index < nodes.length {
         true -> {
-            let node: ViewNode = nodes[cur_idx];
+            let node: ViewNode = nodes[current_index];
             match node.kind == VIEW_ROOT_PARAM {
                 true ->
                     match (node.access == ACCESS_SHARED_BORROW || node.access == ACCESS_MUTABLE_BORROW) && structural_access_can_supply(node.access, required) {

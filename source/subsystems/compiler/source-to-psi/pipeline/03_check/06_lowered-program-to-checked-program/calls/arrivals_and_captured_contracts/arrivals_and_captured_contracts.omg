@@ -1,15 +1,15 @@
 // Canonical facade entrypoints for the stage06_arrivals_and_captured_contracts package.
 // Wires all 3 sibling modules (arrivals, callable_arrivals, captured).
 
-use arrivals.omg as arr;
+use arrivals.omg;
 use callable_arrivals.omg as carr;
-use captured.omg as cap;
+use captured.omg;
 
 public machine arrivals_contracts_block_exists(
-    spec: @|arr|::InvariantSpec,
+    spec: @|arrivals|::InvariantSpec,
     id: u64
 ) -> bool8 {
-    |arr|::block_exists(spec, id)
+    |arrivals|::block_exists(spec, id)
 }
 
 public machine arrivals_contracts_empty_witness(
@@ -18,16 +18,16 @@ public machine arrivals_contracts_empty_witness(
 }
 
 public machine arrivals_contracts_checking_header(
-    spec: @|cap|::CapturedHeaderSpec
-) -> |cap|::CheckingHeaderResult {
-    |cap|::checking_header(spec)
+    spec: @|captured|::CapturedHeaderSpec
+) -> |captured|::CheckingHeaderResult {
+    |captured|::checking_header(spec)
 }
 
 public machine arrivals_contracts_checking_header_with_routes(
-    spec: @|cap|::CapturedHeaderSpec,
-    specialization: @|cap|::TemplateSpecializationContext,
-    routes: @[|cap|::EstablishmentRouteRow],
+    spec: @|captured|::CapturedHeaderSpec,
+    specialization: @|captured|::TemplateSpecializationContext,
+    routes: @[|captured|::EstablishmentRouteRow],
     route_count: u64
-) -> |cap|::CheckingHeaderResult {
-    |cap|::checking_header_with_routes(spec, specialization, routes, route_count)
+) -> |captured|::CheckingHeaderResult {
+    |captured|::checking_header_with_routes(spec, specialization, routes, route_count)
 }

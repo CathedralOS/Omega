@@ -492,8 +492,18 @@ public machine resolve_opaque_movement(
     native_parameters: @[NativeParameterMapping],
     target_shape_index: u64
 ) -> OpaqueMovementSummary {
-    let param_matches: ParameterMatchState = scan_parameter_roots_for_opaque(shapes, fields, parameter_roots, target_shape_index, 0u64, 0u64, 0u64, 0u64, 0u64);
-    let outcome: OpaqueMovementSummary = match param_matches.had_shape_error {
+    let parameter_matches: ParameterMatchState = scan_parameter_roots_for_opaque(
+        shapes,
+        fields,
+        parameter_roots,
+        target_shape_index,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    );
+    let outcome: OpaqueMovementSummary = match parameter_matches.had_shape_error {
         true -> {
             OpaqueMovementSummary {
                 status_code: MOVEMENT_SHAPE_ERROR,
@@ -525,12 +535,12 @@ public machine resolve_opaque_movement(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    match param_matches.match_count == 1u64 && result_match_count == 0u64 {
+                    match parameter_matches.match_count == 1u64 && result_match_count == 0u64 {
                         true -> {
                             let native_match: NativeMappingMatchState = match_native_parameter_for_formal(
                                 native_parameters,
-                                param_matches.matched_formal_ordinal,
-                                param_matches.matched_root_shape,
+                                parameter_matches.matched_formal_ordinal,
+                                parameter_matches.matched_root_shape,
                                 0u64,
                                 0u64,
                                 0u64
@@ -539,15 +549,15 @@ public machine resolve_opaque_movement(
                                 true -> {
                                     OpaqueMovementSummary {
                                         status_code: MOVEMENT_PARAMETER,
-                                        formal_ordinal: param_matches.matched_formal_ordinal,
+                                        formal_ordinal: parameter_matches.matched_formal_ordinal,
                                         native_ordinal: native_match.matched_native_ordinal,
-                                        path_depth: param_matches.matched_path_depth
+                                        path_depth: parameter_matches.matched_path_depth
                                     }
                                 },
                                 false -> {
                                     OpaqueMovementSummary {
                                         status_code: MOVEMENT_INVALID_NATIVE_PARAMETER_COUNT,
-                                        formal_ordinal: param_matches.matched_formal_ordinal,
+                                        formal_ordinal: parameter_matches.matched_formal_ordinal,
                                         native_ordinal: 0u64,
                                         path_depth: 0u64
                                     }
@@ -555,7 +565,7 @@ public machine resolve_opaque_movement(
                             }
                         },
                         false -> {
-                            match param_matches.match_count == 0u64 && result_match_count == 1u64 {
+                            match parameter_matches.match_count == 0u64 && result_match_count == 1u64 {
                                 true -> {
                                     OpaqueMovementSummary {
                                         status_code: MOVEMENT_RESULT,

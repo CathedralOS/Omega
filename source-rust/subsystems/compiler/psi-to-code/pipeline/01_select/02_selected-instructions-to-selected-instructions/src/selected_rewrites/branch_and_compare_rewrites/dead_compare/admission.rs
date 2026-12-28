@@ -151,11 +151,11 @@ pub(crate) fn audit_stable_paths<E: Copy>(
     let mut visited = vec![false; total_sites];
     let mut frontier = vec![compare_site];
     while let Some(site @ (block, position)) = frontier.pop() {
-        let flat_idx = block_offsets[block] + position;
-        if visited[flat_idx] {
+        let flat_index = block_offsets[block] + position;
+        if visited[flat_index] {
             continue;
         }
-        visited[flat_idx] = true;
+        visited[flat_index] = true;
         work.charge(1, || overflow, || budget)?;
         if site != compare_site && unit_sites.binary_search(&site).is_ok() {
             continue;
@@ -698,18 +698,18 @@ mod tests {
 
     #[test]
     fn compare_units_dedups_inline_and_overflow_in_sorted_order() {
-        let inline_inst = sample_compare(
+        let inline_instruction = sample_compare(
             vec![RegisterUnitId(5), RegisterUnitId(2), RegisterUnitId(5)],
             vec![RegisterUnitId(2), RegisterUnitId(3)],
         );
-        let inline = compare_units(&inline_inst);
+        let inline = compare_units(&inline_instruction);
         assert!(matches!(inline, CompareUnits::Inline { .. }));
         assert_eq!(
             inline.as_slice(),
             &[RegisterUnitId(2), RegisterUnitId(3), RegisterUnitId(5)]
         );
 
-        let overflow_inst = sample_compare(
+        let overflow_instruction = sample_compare(
             vec![
                 RegisterUnitId(9),
                 RegisterUnitId(1),
@@ -718,7 +718,7 @@ mod tests {
             ],
             vec![RegisterUnitId(7), RegisterUnitId(4), RegisterUnitId(3)],
         );
-        let overflow = compare_units(&overflow_inst);
+        let overflow = compare_units(&overflow_instruction);
         assert!(matches!(overflow, CompareUnits::Overflow(_)));
         assert_eq!(
             overflow.as_slice(),
@@ -763,7 +763,7 @@ mod tests {
         let keys = environment.selected_keys();
         let mut function = caller_and_callee(&environment).caller;
         let cmp_id = SelectedInstructionId(10);
-        let cmp_inst = instruction(
+        let comparison_instruction = instruction(
             cmp_id,
             SelectedInstructionKind::CompareI64Zero,
             environment.constraint(keys.compare_i64_zero).unwrap(),
@@ -774,7 +774,7 @@ mod tests {
         function.blocks.push(SelectedBlock {
             id: dead_block_id,
             origin: SelectedBlockOrigin::Source(BlockId::new(99).unwrap()),
-            instructions: vec![cmp_inst],
+            instructions: vec![comparison_instruction],
             terminator: SelectedTerminator::Jump {
                 instruction: instruction(
                     jump_id,
@@ -887,12 +887,12 @@ mod tests {
         };
 
         // Positive twin: clean dead compare (including operation-only work) removes cleanly.
-        let op = OperationId::new(1).unwrap();
+        let operation_id = OperationId::new(1).unwrap();
         let with_op_work =
             SelectedInstructionProvenance::from_data(SelectedInstructionProvenanceData {
-                operations: vec![op],
+                operations: vec![operation_id],
                 work: vec![WorkSettlement {
-                    site: PsiProvenance::Operation(op),
+                    site: PsiProvenance::Operation(operation_id),
                     units: 1,
                 }],
                 ..Default::default()

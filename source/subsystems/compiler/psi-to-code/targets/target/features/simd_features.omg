@@ -1,8 +1,8 @@
 use target_profile.omg as targets;
 use {compiler_foundation}/language-core/intrinsics/packed_integer_intrinsics.omg as primitives;
 use {compiler_foundation}/language-core/machine/cpu_features.omg as catalog;
-use features/x86_features.omg as xf;
-use features/aarch64_features.omg as af;
+use features/x86_features.omg;
+use features/aarch64_features.omg;
 
 public const PACKED_PRIMITIVE_COUNT: u64 = |primitives|::PACKED_INTEGER_PRIMITIVE_COUNT;
 
@@ -46,26 +46,26 @@ public const BASELINE_KIND_AARCH64: u8 = 2u8;
 
 public data SimdTargetFeatureRequirement [copy] {
     valid: bool8;
-    x86_64: |xf|::X86FeatureSet;
-    aarch64: |af|::Aarch64FeatureSet;
+    x86_64: |x86_features|::X86FeatureSet;
+    aarch64: |aarch64_features|::Aarch64FeatureSet;
 }
 
 public data TargetBaselineFeatures [copy] {
     kind: u8;
-    x86_64: |xf|::X86FeatureSet;
-    aarch64: |af|::Aarch64FeatureSet;
+    x86_64: |x86_features|::X86FeatureSet;
+    aarch64: |aarch64_features|::Aarch64FeatureSet;
 }
 
 public data X86PackedPrimitiveCheckResult [copy] {
     ok: bool8;
     valid_primitive: bool8;
-    missing: |xf|::X86FeatureSet;
+    missing: |x86_features|::X86FeatureSet;
 }
 
 public data Aarch64PackedPrimitiveCheckResult [copy] {
     ok: bool8;
     valid_primitive: bool8;
-    missing: |af|::Aarch64FeatureSet;
+    missing: |aarch64_features|::Aarch64FeatureSet;
 }
 
 public machine target_profile_baseline_features(
@@ -75,19 +75,19 @@ public machine target_profile_baseline_features(
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_UEFI_X64 ->
             TargetBaselineFeatures {
                 kind: BASELINE_KIND_X86_64,
-                x86_64: |xf|::x86_set_baseline(),
+                x86_64: |x86_features|::x86_set_baseline(),
                 ..
             },
         profile == |targets|::PROFILE_MACOS_ARM64 || |targets|::profile_is_ios(profile) ->
             TargetBaselineFeatures {
                 kind: BASELINE_KIND_AARCH64,
-                aarch64: |af|::aarch64_set_baseline_macos_arm64(),
+                aarch64: |aarch64_features|::aarch64_set_baseline_macos_arm64(),
                 ..
             },
         profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_WINDOWS_ARM64 ->
             TargetBaselineFeatures {
                 kind: BASELINE_KIND_AARCH64,
-                aarch64: |af|::aarch64_set_baseline(),
+                aarch64: |aarch64_features|::aarch64_set_baseline(),
                 ..
             },
         _ -> TargetBaselineFeatures { .. }
@@ -103,8 +103,8 @@ public machine packed_primitive_features(
             let requirement: |catalog|::SimdTargetFeatureRequirement = |catalog|::packed_primitive_features(primitive_index as u16);
             SimdTargetFeatureRequirement {
                 valid: true,
-                x86_64: |xf|::X86FeatureSet { bits: requirement.x86_64.bits },
-                aarch64: |af|::Aarch64FeatureSet { bits: requirement.aarch64.bits }
+                x86_64: |x86_features|::X86FeatureSet { bits: requirement.x86_64.bits },
+                aarch64: |aarch64_features|::Aarch64FeatureSet { bits: requirement.aarch64.bits }
             }
         },
         false -> SimdTargetFeatureRequirement { .. }
@@ -114,36 +114,36 @@ public machine packed_primitive_features(
 
 public machine check_packed_primitive_missing_x86(
     prim_index: u64,
-    available: |xf|::X86FeatureSet
-) -> |xf|::X86FeatureSet {
-    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    transition req.valid {
-        true -> |xf|::x86_set_missing_for(available, req.x86_64),
-        _ -> |xf|::X86FeatureSet { bits: |xf|::X86_SET_ALL_BITS }
+    available: |x86_features|::X86FeatureSet
+) -> |x86_features|::X86FeatureSet {
+    let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    transition requirement.valid {
+        true -> |x86_features|::x86_set_missing_for(available, requirement.x86_64),
+        _ -> |x86_features|::X86FeatureSet { bits: |x86_features|::X86_SET_ALL_BITS }
     }
 }
 
 public machine check_packed_primitive_missing_aarch64(
     prim_index: u64,
-    available: |af|::Aarch64FeatureSet
-) -> |af|::Aarch64FeatureSet {
-    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    transition req.valid {
-        true -> |af|::aarch64_set_missing_for(available, req.aarch64),
-        _ -> |af|::Aarch64FeatureSet { bits: |catalog|::AARCH64_ALL_BITS }
+    available: |aarch64_features|::Aarch64FeatureSet
+) -> |aarch64_features|::Aarch64FeatureSet {
+    let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    transition requirement.valid {
+        true -> |aarch64_features|::aarch64_set_missing_for(available, requirement.aarch64),
+        _ -> |aarch64_features|::Aarch64FeatureSet { bits: |catalog|::AARCH64_ALL_BITS }
     }
 }
 
 public machine check_packed_primitive_for_x86(
     prim_index: u64,
-    available: |xf|::X86FeatureSet
+    available: |x86_features|::X86FeatureSet
 ) -> X86PackedPrimitiveCheckResult {
-    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    let outcome: X86PackedPrimitiveCheckResult = match req.valid {
+    let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    let outcome: X86PackedPrimitiveCheckResult = match requirement.valid {
         true -> {
-            let missing: |xf|::X86FeatureSet = |xf|::x86_set_missing_for(available, req.x86_64);
+            let missing: |x86_features|::X86FeatureSet = |x86_features|::x86_set_missing_for(available, requirement.x86_64);
             X86PackedPrimitiveCheckResult {
-                ok: |xf|::x86_set_is_empty(missing),
+                ok: |x86_features|::x86_set_is_empty(missing),
                 valid_primitive: true,
                 missing: missing
             }
@@ -151,7 +151,7 @@ public machine check_packed_primitive_for_x86(
         _ -> X86PackedPrimitiveCheckResult {
                 ok: false,
                 valid_primitive: false,
-                missing: |xf|::x86_set_empty()
+                missing: |x86_features|::x86_set_empty()
             }
     };
     outcome
@@ -159,14 +159,14 @@ public machine check_packed_primitive_for_x86(
 
 public machine check_packed_primitive_for_aarch64(
     prim_index: u64,
-    available: |af|::Aarch64FeatureSet
+    available: |aarch64_features|::Aarch64FeatureSet
 ) -> Aarch64PackedPrimitiveCheckResult {
-    let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
-    let outcome: Aarch64PackedPrimitiveCheckResult = match req.valid {
+    let requirement: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
+    let outcome: Aarch64PackedPrimitiveCheckResult = match requirement.valid {
         true -> {
-            let missing: |af|::Aarch64FeatureSet = |af|::aarch64_set_missing_for(available, req.aarch64);
+            let missing: |aarch64_features|::Aarch64FeatureSet = |aarch64_features|::aarch64_set_missing_for(available, requirement.aarch64);
             Aarch64PackedPrimitiveCheckResult {
-                ok: |af|::aarch64_set_is_empty(missing),
+                ok: |aarch64_features|::aarch64_set_is_empty(missing),
                 valid_primitive: true,
                 missing: missing
             }
@@ -174,7 +174,7 @@ public machine check_packed_primitive_for_aarch64(
         _ -> Aarch64PackedPrimitiveCheckResult {
                 ok: false,
                 valid_primitive: false,
-                missing: |af|::aarch64_set_empty()
+                missing: |aarch64_features|::aarch64_set_empty()
             }
     };
     outcome

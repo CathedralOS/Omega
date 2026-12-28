@@ -2,12 +2,12 @@
 
 use super::project;
 
-fn execute(name: &str, build: &str, program: &str, args: &[&str]) -> (bool, String) {
+fn execute(name: &str, build: &str, program: &str, arguments: &[&str]) -> (bool, String) {
     let scratch = project::stage(name, &[("main.omg", program), ("build.omg", build)]);
-    let output = if args.contains(&"--target") {
-        project::omega(scratch.path(), args)
+    let output = if arguments.contains(&"--target") {
+        project::omega(scratch.path(), arguments)
     } else {
-        project::observe(scratch.path(), args)
+        project::observe(scratch.path(), arguments)
     };
     let report = format!(
         "{}{}",
@@ -255,12 +255,12 @@ machine main() reaches none invokes Wait {
     let second: i32 = Wait::poll(0u64, COUNT, 0i32);
 }
 "#;
-    let args = ["build", "--target", "macos_arm64", "build.omg"];
+    let arguments = ["build", "--target", "macos_arm64", "build.omg"];
     let (passed, report) = execute(
         "descriptor-free",
         build,
         &program.replace("COUNT", "0u32"),
-        &args,
+        &arguments,
     );
     assert!(passed, "{report}");
 
@@ -268,7 +268,7 @@ machine main() reaches none invokes Wait {
         "retired-native-binding-name",
         &build.replace("Build::bind_native::<", "Build::bind::<"),
         &program.replace("COUNT", "0u32"),
-        &args,
+        &arguments,
     );
     assert!(
         !passed && report.contains("this call has no visible declaration in its source scope"),
@@ -279,7 +279,7 @@ machine main() reaches none invokes Wait {
         "descriptor-bearing",
         build,
         &program.replace("COUNT", "1u32"),
-        &args,
+        &arguments,
     );
     assert!(
         !passed && report.contains("no physical authority classification"),

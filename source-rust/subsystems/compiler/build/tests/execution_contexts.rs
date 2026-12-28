@@ -204,7 +204,7 @@ public machine main() crashes? Trap {
     // Negative twin: a compilation with different generated source produces
     // different portable Psi and cannot share one output file.
     write_build(43);
-    let products_43 = open_products(
+    let opened_products_43 = open_products(
         ProjectInput::Staged(&entry),
         &targets,
         true,
@@ -216,22 +216,24 @@ public machine main() crashes? Trap {
         },
     )
     .unwrap();
-    let stage_43 = products_43
+    let product_stage_43 = opened_products_43
         .select(TargetProfile::LinuxX64)
         .unwrap()
         .product_stage(&targets)
         .unwrap();
-    let Artifact::Psi(psi_43) =
-        compiler::compile(CompileRequest::Psi(stage_43.source()), Default::default())
-            .unwrap()
-            .artifact
+    let Artifact::Psi(psi_43) = compiler::compile(
+        CompileRequest::Psi(product_stage_43.source()),
+        Default::default(),
+    )
+    .unwrap()
+    .artifact
     else {
         panic!("expected published Psi");
     };
-    let mut prod_42 = CompletedProduct::from_published_psi(psi_a).unwrap();
-    let mut prod_43 = CompletedProduct::from_published_psi(psi_43).unwrap();
+    let mut completed_product_42 = CompletedProduct::from_published_psi(psi_a).unwrap();
+    let mut completed_product_43 = CompletedProduct::from_published_psi(psi_43).unwrap();
     let mismatch = CompletedProduct::save_shared_psi(
-        &mut [&mut prod_42, &mut prod_43],
+        &mut [&mut completed_product_42, &mut completed_product_43],
         &root.join("mismatched.psi"),
     )
     .expect_err("targets with different portable Psi must not share one output file");
@@ -721,8 +723,8 @@ machine build(builder: @mutable BuildPlan) {{
             "handoffs produced under host profile must refuse a different execution profile",
         );
     assert!(
-        profile_err.iter().any(|d| {
-            d.refusal_kind
+        profile_err.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
                 == Some(diagnostics::RefusalKind::Build(
                     diagnostics::BuildRefusalKind::PackageConstructionInvalid,
                 ))
@@ -735,8 +737,8 @@ machine build(builder: @mutable BuildPlan) {{
         .validate_execution_context(Some(other_target), Some(host))
         .expect_err("handoffs produced for product_target must refuse a different target");
     assert!(
-        target_err.iter().any(|d| {
-            d.refusal_kind
+        target_err.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
                 == Some(diagnostics::RefusalKind::Build(
                     diagnostics::BuildRefusalKind::PackageConstructionInvalid,
                 ))
@@ -781,8 +783,8 @@ machine build(builder: @mutable BuildPlan) {{
             "Build-purpose compilation requires target == admitted build execution profile",
         );
     assert!(
-        purpose_err.iter().any(|d| {
-            d.refusal_kind
+        purpose_err.iter().any(|diagnostic| {
+            diagnostic.refusal_kind
                 == Some(diagnostics::RefusalKind::Build(
                     diagnostics::BuildRefusalKind::PackageConstructionInvalid,
                 ))

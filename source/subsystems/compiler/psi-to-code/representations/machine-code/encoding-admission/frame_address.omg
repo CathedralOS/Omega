@@ -2,7 +2,7 @@
 // stable-address loan verification, red-zone signed displacements, and
 // incoming parameter frame-base arithmetic. Mirrors `encoding-admission/src/frame_address.rs`.
 
-use layout_geometry.omg as lg;
+use layout_geometry.omg;
 
 public const FRAME_OK: u8 = 0u8;
 public const FRAME_ERR_BOUNDS: u8 = 1u8;
@@ -59,11 +59,11 @@ public machine reserved_size_bytes(
 public machine frame_displacement(
     frame_offset_bytes: u64,
     red_zone_resident_bytes: u64
-) -> |lg|::OptI64 {
-    let disp: |lg|::OptI64 = |lg|::byte_displacement(frame_offset_bytes, red_zone_resident_bytes);
+) -> |layout_geometry|::OptI64 {
+    let disp: |layout_geometry|::OptI64 = |layout_geometry|::byte_displacement(frame_offset_bytes, red_zone_resident_bytes);
     transition disp.some && disp.value >= -2147483648i64 && disp.value <= 2147483647i64 {
         true -> disp,
-        false -> |lg|::OptI64 { some: false, value: 0i64 }
+        false -> |layout_geometry|::OptI64 { some: false, value: 0i64 }
     }
 }
 
@@ -74,20 +74,20 @@ public machine resolve_incoming_displacement(
     abi_stack_byte_offset: u32,
     byte_offset: u32,
     byte_size: u8
-) -> |lg|::OptI64 {
-    let outcome: |lg|::OptI64 = match red_zone_resident_bytes > frame_size_bytes {
-        true -> |lg|::OptI64 { some: false, value: 0i64 },
+) -> |layout_geometry|::OptI64 {
+    let outcome: |layout_geometry|::OptI64 = match red_zone_resident_bytes > frame_size_bytes {
+        true -> |layout_geometry|::OptI64 { some: false, value: 0i64 },
         false -> {
             let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
             match return_address_bytes > 18446744073709551615u64 - committed {
-                true -> |lg|::OptI64 { some: false, value: 0i64 },
+                true -> |layout_geometry|::OptI64 { some: false, value: 0i64 },
                 false -> {
                     let base: u64 = committed + return_address_bytes;
-                    let off_sum: u64 = (abi_stack_byte_offset as u64) + (byte_offset as u64);
-                    let total_extra: u64 = off_sum + (byte_size as u64);
+                    let offset_sum: u64 = (abi_stack_byte_offset as u64) + (byte_offset as u64);
+                    let total_extra: u64 = offset_sum + (byte_size as u64);
                     match base > 2147483647u64 || total_extra > 2147483647u64 - base {
-                        true -> |lg|::OptI64 { some: false, value: 0i64 },
-                        false -> |lg|::OptI64 { some: true, value: (base + off_sum) as i64 }
+                        true -> |layout_geometry|::OptI64 { some: false, value: 0i64 },
+                        false -> |layout_geometry|::OptI64 { some: true, value: (base + offset_sum) as i64 }
                     }
                 }
             }
@@ -106,36 +106,36 @@ public machine check_address_loan(
 
     machine bsearch_loan(
         loans: @[u32],
-        lo: u64,
+        lower_bound: u64,
         span: u64,
         target: u32
     ) -> bool8
-        requires lo <= loans.length && span <= loans.length - lo
+        requires lower_bound <= loans.length && span <= loans.length - lower_bound
         terminates by span
     {
         let outcome: bool8 = match span > 0u64 {
             true -> {
                 let half: u64 = span >> 1u64;
-                match half < span && half < loans.length - lo {
+                match half < span && half < loans.length - lower_bound {
                     true -> {
-                        let mid: u64 = lo + half;
+                        let midpoint: u64 = lower_bound + half;
                         let remaining: u64 = span - half;
-                        match mid < loans.length && remaining >= 1u64 {
+                        match midpoint < loans.length && remaining >= 1u64 {
                             true -> {
-                                let value: u32 = loans[mid];
+                                let value: u32 = loans[midpoint];
                                 match value == target {
                                     true -> true,
                                     false ->
                                         match value < target {
                                             true -> {
-                                                let right_lo: u64 = mid + 1u64;
+                                                let right_lo: u64 = midpoint + 1u64;
                                                 let right_span: u64 = remaining - 1u64;
                                                 match right_lo <= loans.length && right_span <= loans.length - right_lo && right_span < span {
                                                     true -> bsearch_loan(loans, right_lo, right_span, target),
                                                     false -> false
                                                 }
                                             },
-                                            false -> bsearch_loan(loans, lo, half, target)
+                                            false -> bsearch_loan(loans, lower_bound, half, target)
                                         }
                                 }
                             },
@@ -165,17 +165,17 @@ public machine validate_frame_layout_with_scratch(
             match locals.length > sorted_ids_scratch.length {
                 true -> FRAME_ERR_CAPACITY,
                 false -> {
-                    let saved_end_res: SavedEndRes = compute_saved_end(callee_saves, 0u64, spec.saved_link_end);
-                    match !saved_end_res.ok {
+                    let saved_end_result: SavedEndRes = compute_saved_end(callee_saves, 0u64, spec.saved_link_end);
+                    match !saved_end_result.ok {
                         true -> FRAME_ERR_CALLEE_SAVE,
                         false -> {
-                            let initial_local_end: u64 = match spec.low_preservation && saved_end_res.end > spec.outgoing_byte_size {
-                                true -> saved_end_res.end,
+                            let initial_local_end: u64 = match spec.low_preservation && saved_end_result.end > spec.outgoing_byte_size {
+                                true -> saved_end_result.end,
                                 false -> spec.outgoing_byte_size
                             };
-                            let loc_res: LocalWalkRes = walk_locals(spec, locals, sorted_ids_scratch, 0u64, initial_local_end, 0u64, 0u64);
-                            match loc_res.status != FRAME_OK {
-                                true -> loc_res.status,
+                            let location_result: LocalWalkRes = walk_locals(spec, locals, sorted_ids_scratch, 0u64, initial_local_end, 0u64, 0u64);
+                            match location_result.status != FRAME_OK {
+                                true -> location_result.status,
                                 false -> {
                                     let loan_status: u8 = check_loans(loans, @sorted_ids_scratch[..], locals.length);
                                     match loan_status != FRAME_OK {
@@ -183,7 +183,7 @@ public machine validate_frame_layout_with_scratch(
                                         false -> {
                                             let save_floor: u64 = match spec.low_preservation {
                                                 true -> spec.outgoing_byte_size,
-                                                false -> loc_res.local_end
+                                                false -> location_result.local_end
                                             };
                                             check_callee_saves(callee_saves, 0u64, save_floor, spec.frame_size_bytes)
                                         }
@@ -501,8 +501,8 @@ public machine check_padding_use(
     requires alignment > 0u64
     ensures gap_start <= result.next_gap_end && result.next_gap_end <= gap_end
 {
-    let gap_len: u64 = gap_end - gap_start;
-    let outcome: PaddingUseResult = match size > gap_len || ((gap_end - size) % alignment) != 0u64 {
+    let gap_length: u64 = gap_end - gap_start;
+    let outcome: PaddingUseResult = match size > gap_length || ((gap_end - size) % alignment) != 0u64 {
         true -> PaddingUseResult { status: FRAME_OK, used: false, next_gap_end: gap_end },
         false ->
             match offset < gap_start || size > 18446744073709551615u64 - offset || (offset + size) != gap_end {

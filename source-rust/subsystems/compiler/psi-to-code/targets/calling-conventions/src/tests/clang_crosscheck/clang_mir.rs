@@ -330,11 +330,11 @@ fn operand<'a>(ops: &[&'a str], index: usize) -> Result<&'a str, HarnessFailure>
 
 /// Drops MIR operand flags that do not change which value flows.
 fn without_flags(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
+    let mut output_text = String::with_capacity(line.len());
     let mut rest = line;
     while !rest.is_empty() {
-        let at_word_start =
-            out.is_empty() || !out.ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        let at_word_start = output_text.is_empty()
+            || !output_text.ends_with(|c: char| c.is_alphanumeric() || c == '_');
         let flag = ["killed ", "undef ", "dead ", "renamable "]
             .iter()
             .find(|flag| at_word_start && rest.starts_with(**flag));
@@ -343,10 +343,10 @@ fn without_flags(line: &str) -> String {
             continue;
         }
         let c = rest.chars().next().unwrap();
-        out.push(c);
+        output_text.push(c);
         rest = &rest[c.len_utf8()..];
     }
-    out
+    output_text
 }
 
 /// What clang's caller left at the call: the argument registers, the
@@ -449,12 +449,13 @@ impl Tracer {
     // silent false ABI mismatches.
     fn step(
         &mut self,
-        dst: Option<&str>,
+        destination: Option<&str>,
         op: &str,
         ops: &[&str],
         line: &str,
     ) -> Result<(), HarnessFailure> {
-        let need_dst = || dst.ok_or_else(|| HarnessFailure(format!("no destination: {line}")));
+        let need_dst =
+            || destination.ok_or_else(|| HarnessFailure(format!("no destination: {line}")));
         match op {
             "MOVi64imm" | "MOVi32imm" | "MOV32ri64" | "MOV32ri" | "MOV64ri" => {
                 let value = Value {
@@ -577,33 +578,33 @@ impl Tracer {
             || (op.starts_with("MOV") && op[op.len().saturating_sub(8)..].contains("rm"));
         if memory
             && load_form
-            && let Some(dst) = dst
+            && let Some(destination) = destination
         {
-            return self.load(dst, op, ops, line);
+            return self.load(destination, op, ops, line);
         }
-        if memory && dst.is_none() && !op.starts_with("LD") {
+        if memory && destination.is_none() && !op.starts_with("LD") {
             return self.store(op, ops, line);
         }
         fail(format!("unknown op {op}: {line}"))
     }
 
-    fn copy(&mut self, dst: &str, src: &str, line: &str) -> Result<(), HarnessFailure> {
+    fn copy(&mut self, dst: &str, source: &str, line: &str) -> Result<(), HarnessFailure> {
         if let Some(register) = dst.strip_prefix('$') {
             let Some(register) = canonical_register(register) else {
                 return fail(format!("copy to {dst}"));
             };
-            let Some(value) = self.values.get(src).cloned() else {
+            let Some(value) = self.values.get(source).cloned() else {
                 return fail(format!("untracked copy {line}"));
             };
             self.argument_registers.insert(register, value);
             return Ok(());
         }
-        if matches!(src, "$rsp" | "$sp") {
+        if matches!(source, "$rsp" | "$sp") {
             self.values
                 .insert(dst.to_string(), Value::pointer(Base::OutgoingArea(0)));
             return Ok(());
         }
-        if let Some(register) = src.strip_prefix('$') {
+        if let Some(register) = source.strip_prefix('$') {
             let register = canonical_register(register);
             let bytes = (0..16)
                 .map(|j| (j, Some(Source::Register(register.clone(), j))))
@@ -611,9 +612,9 @@ impl Tracer {
             self.values.insert(dst.to_string(), Value::bytes(bytes));
             return Ok(());
         }
-        let (name, subregister) = match src.split_once('.') {
+        let (name, subregister) = match source.split_once('.') {
             Some((name, sub)) => (name, Some(sub)),
-            None => (src, None),
+            None => (source, None),
         };
         let mut value = self.values.get(name).cloned().unwrap_or_default();
         if let Some(subregister) = subregister {
@@ -671,7 +672,7 @@ impl Tracer {
 
     fn load(
         &mut self,
-        dst: &str,
+        destination: &str,
         op: &str,
         ops: &[&str],
         line: &str,
@@ -684,8 +685,10 @@ impl Tracer {
                     return fail(format!("rip load {line}"));
                 };
                 if target.contains("target-flags(x86-gotpcrel)") {
-                    self.values
-                        .insert(dst.to_string(), Value::pointer(Base::Global(name, offset)));
+                    self.values.insert(
+                        destination.to_string(),
+                        Value::pointer(Base::Global(name, offset)),
+                    );
                     return Ok(());
                 }
                 (Some(Base::Global(name, offset)), 0)
@@ -701,7 +704,7 @@ impl Tracer {
             return fail(format!("load base {line}"));
         };
         let value = self.read(&base, offset, size);
-        self.values.insert(dst.to_string(), value);
+        self.values.insert(destination.to_string(), value);
         Ok(())
     }
 

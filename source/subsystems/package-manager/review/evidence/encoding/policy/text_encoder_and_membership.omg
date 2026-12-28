@@ -2,7 +2,7 @@
 // grammar validator.
 // Mirrors `source-rust/subsystems/package-manager/review/evidence/src/encoding/encode/{encoder/text.rs,membership/membership.rs}` 1:1.
 
-use encoding/policy/framing_and_operator_policy.omg as fop;
+use encoding/policy/framing_and_operator_policy.omg;
 
 // Text writer modes and status codes.
 public const TW_MODE_WRITE: u8 = 0u8;
@@ -121,8 +121,8 @@ public machine label_is_valid(
     let outcome: bool8 = match value.length == 0u64 || value.length > 64u64 {
         true -> false,
         false -> {
-            let b0: u8 = value[0];
-            match b0 >= 97u8 && b0 <= 122u8 {
+            let input_byte_0: u8 = value[0];
+            match input_byte_0 >= 97u8 && input_byte_0 <= 122u8 {
                 false -> false,
                 true -> check_rest(value, 1u64)
             }
@@ -199,7 +199,7 @@ machine writer_fail(
 
 machine writer_append(
     writer: @mutable PolicyTextWriterSlice,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     chunk: @[u8]
 )
@@ -230,12 +230,12 @@ machine writer_append(
                                     writer.position = end;
                                 },
                                 false ->
-                                    match end <= out.length {
+                                    match end <= output_bytes.length {
                                         false -> {
                                             writer_fail(writer, TW_ERR_OUT_CAPACITY);
                                         },
                                         true -> {
-                                            copy_range(out, writer.position, chunk, 0u64);
+                                            copy_range(output_bytes, writer.position, chunk, 0u64);
                                             writer.position = end;
                                         }
                                     }
@@ -327,13 +327,13 @@ machine writer_indent(
 machine writer_open(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     permits_scalar: bool8
 )
     reaches none
 {
-    writer_append(writer, out, expected, @TW_OPEN_BRACE[..]);
+    writer_append(writer, output_bytes, expected, @TW_OPEN_BRACE[..]);
     match policy_text_writer_slice_push_scope(writer, scopes, permits_scalar) {
         true -> {},
         false -> writer_fail(writer, TW_ERR_MARKUP_DEPTH)
@@ -343,7 +343,7 @@ machine writer_open(
 machine writer_scalar(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8]
 )
     reaches none
@@ -361,7 +361,7 @@ machine writer_scalar(
                 },
                 false -> {
                     scopes[index] = TextScope { permits_scalar: sc.permits_scalar, has_scalar: true };
-                    writer_indent(writer, out, expected);
+                    writer_indent(writer, output_bytes, expected);
                 }
             }
         }
@@ -370,7 +370,7 @@ machine writer_scalar(
 
 machine writer_append_u64(
     writer: @mutable PolicyTextWriterSlice,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     value: u64,
     with_newline: bool8
@@ -390,7 +390,7 @@ machine writer_append_u64(
         },
         false -> fill_digits(@mutable buffer, value, 20u64)
     };
-    writer_append(writer, out, expected, @buffer[start..end]);
+    writer_append(writer, output_bytes, expected, @buffer[start..end]);
 
     machine fill_digits(
         bytes: @mutable [u8; 21],
@@ -405,9 +405,9 @@ machine writer_append_u64(
             false -> position,
             true -> {
                 let depth: u8 = (value % 10u64) as u8;
-                let param_count: u64 = position - 1u64;
-                bytes[param_count] = 48u8 + depth;
-                fill_digits(bytes, value / 10u64, param_count)
+                let parameter_count: u64 = position - 1u64;
+                bytes[parameter_count] = 48u8 + depth;
+                fill_digits(bytes, value / 10u64, parameter_count)
             }
         };
         outcome
@@ -418,7 +418,7 @@ public machine text_writer_init(
     mode: u8,
     maximum: u64,
     row_header: bool8,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8]
 ) -> PolicyTextWriterSlice
     reaches none
@@ -431,10 +431,10 @@ public machine text_writer_init(
     writer.error = TW_OK;
     match row_header {
         true -> {
-            writer_append(@mutable writer, out, expected, @TW_ROW_HEADER[..]);
+            writer_append(@mutable writer, output_bytes, expected, @TW_ROW_HEADER[..]);
         },
         false -> {
-            writer_append(@mutable writer, out, expected, @TW_HEADER[..]);
+            writer_append(@mutable writer, output_bytes, expected, @TW_HEADER[..]);
         }
     };
     writer
@@ -443,7 +443,7 @@ public machine text_writer_init(
 public machine text_writer_scope(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     scope_kind: u8,
     name: @[u8]
@@ -456,24 +456,24 @@ public machine text_writer_scope(
         },
         false -> {}
     };
-    writer_indent(writer, out, expected);
+    writer_indent(writer, output_bytes, expected);
     match scope_kind == SCOPE_FIELD {
         true -> {
-            writer_append(writer, out, expected, @TW_FIELD_KW[..]);
-            writer_append(writer, out, expected, name);
-            writer_open(writer, scopes, out, expected, true);
+            writer_append(writer, output_bytes, expected, @TW_FIELD_KW[..]);
+            writer_append(writer, output_bytes, expected, name);
+            writer_open(writer, scopes, output_bytes, expected, true);
         },
         false -> {
-            writer_append(writer, out, expected, @TW_RECORD_KW[..]);
-            writer_append(writer, out, expected, name);
-            writer_open(writer, scopes, out, expected, false);
+            writer_append(writer, output_bytes, expected, @TW_RECORD_KW[..]);
+            writer_append(writer, output_bytes, expected, name);
+            writer_open(writer, scopes, output_bytes, expected, false);
         }
     };
 }
 
 public machine text_writer_end(
     writer: @mutable PolicyTextWriterSlice,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8]
 )
     reaches none
@@ -483,8 +483,8 @@ public machine text_writer_end(
             writer_fail(writer, TW_ERR_SCOPE_UNDERFLOW);
         },
         true -> {
-            writer_indent(writer, out, expected);
-            writer_append(writer, out, expected, @TW_CLOSE_BRACE[..]);
+            writer_indent(writer, output_bytes, expected);
+            writer_append(writer, output_bytes, expected, @TW_CLOSE_BRACE[..]);
         }
     };
 }
@@ -492,19 +492,19 @@ public machine text_writer_end(
 public machine text_writer_boolean(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     value: bool8
 )
     reaches none
 {
-    writer_scalar(writer, scopes, out, expected);
+    writer_scalar(writer, scopes, output_bytes, expected);
     match value {
         true -> {
-            writer_append(writer, out, expected, @TW_BOOL_TRUE[..]);
+            writer_append(writer, output_bytes, expected, @TW_BOOL_TRUE[..]);
         },
         false -> {
-            writer_append(writer, out, expected, @TW_BOOL_FALSE[..]);
+            writer_append(writer, output_bytes, expected, @TW_BOOL_FALSE[..]);
         }
     };
 }
@@ -512,23 +512,23 @@ public machine text_writer_boolean(
 public machine text_writer_number_u64(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     kind: @[u8],
     value: u64
 )
     reaches none
 {
-    writer_scalar(writer, scopes, out, expected);
-    writer_append(writer, out, expected, kind);
-    writer_append(writer, out, expected, @TW_SPACE_1[..]);
-    writer_append_u64(writer, out, expected, value, true);
+    writer_scalar(writer, scopes, output_bytes, expected);
+    writer_append(writer, output_bytes, expected, kind);
+    writer_append(writer, output_bytes, expected, @TW_SPACE_1[..]);
+    writer_append_u64(writer, output_bytes, expected, value, true);
 }
 
 public machine text_writer_tag(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     name: @[u8],
     value: u8
@@ -541,58 +541,58 @@ public machine text_writer_tag(
         },
         false -> {}
     };
-    writer_scalar(writer, scopes, out, expected);
-    writer_append(writer, out, expected, @TW_TAG_KW[..]);
-    writer_append(writer, out, expected, name);
-    writer_append(writer, out, expected, @TW_SPACE_1[..]);
-    writer_append_u64(writer, out, expected, value as u64, true);
+    writer_scalar(writer, scopes, output_bytes, expected);
+    writer_append(writer, output_bytes, expected, @TW_TAG_KW[..]);
+    writer_append(writer, output_bytes, expected, name);
+    writer_append(writer, output_bytes, expected, @TW_SPACE_1[..]);
+    writer_append_u64(writer, output_bytes, expected, value as u64, true);
 }
 
 public machine text_writer_sequence(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     count: u64
 )
     reaches none
 {
-    writer_scalar(writer, scopes, out, expected);
-    writer_append(writer, out, expected, @TW_SEQ_KW[..]);
-    writer_append_u64(writer, out, expected, count, false);
-    writer_open(writer, scopes, out, expected, false);
+    writer_scalar(writer, scopes, output_bytes, expected);
+    writer_append(writer, output_bytes, expected, @TW_SEQ_KW[..]);
+    writer_append_u64(writer, output_bytes, expected, count, false);
+    writer_open(writer, scopes, output_bytes, expected, false);
 }
 
 public machine text_writer_item(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8]
 )
     reaches none
 {
-    writer_indent(writer, out, expected);
-    writer_append(writer, out, expected, @TW_ITEM_KW[..]);
-    writer_open(writer, scopes, out, expected, true);
+    writer_indent(writer, output_bytes, expected);
+    writer_append(writer, output_bytes, expected, @TW_ITEM_KW[..]);
+    writer_open(writer, scopes, output_bytes, expected, true);
 }
 
 public machine text_writer_option(
     writer: @mutable PolicyTextWriterSlice,
     scopes: @mutable [TextScope],
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     expected: @[u8],
     present: bool8
 )
     reaches none
 {
-    writer_scalar(writer, scopes, out, expected);
+    writer_scalar(writer, scopes, output_bytes, expected);
     match present {
         true -> {
-            writer_append(writer, out, expected, @TW_OPT_SOME[..]);
-            writer_open(writer, scopes, out, expected, true);
+            writer_append(writer, output_bytes, expected, @TW_OPT_SOME[..]);
+            writer_open(writer, scopes, output_bytes, expected, true);
         },
         false -> {
-            writer_append(writer, out, expected, @TW_OPT_NONE[..]);
+            writer_append(writer, output_bytes, expected, @TW_OPT_NONE[..]);
         }
     };
 }
@@ -927,9 +927,9 @@ public machine parse_owner_label(
 {
     mutable zero_digest: [u8; 32];
     let invalid: OwnerLabelResult = OwnerLabelResult { kind: LABEL_OWNER_INVALID, digest: zero_digest };
-    let is_pkg: bool8 = label.length == 72u64 && has_prefix(label, @LIT_PACKAGE_PREFIX[..]);
+    let is_package: bool8 = label.length == 72u64 && has_prefix(label, @LIT_PACKAGE_PREFIX[..]);
     let is_tc: bool8 = label.length == 81u64 && has_prefix(label, @LIT_TOOLCHAIN_SOURCE_PREFIX[..]);
-    let outcome: OwnerLabelResult = match is_pkg {
+    let outcome: OwnerLabelResult = match is_package {
         true -> decode_hex(@label[8..72], LABEL_OWNER_PACKAGE),
         false ->
             match is_tc {
@@ -974,8 +974,8 @@ public machine parse_owner_label(
                         false -> 1u8
                     },
                 true -> {
-                    let hi: u8 = |fop|::hex_nibble(handle[index * 2u64]);
-                    let lo: u8 = |fop|::hex_nibble(handle[index * 2u64 + 1u64]);
+                    let hi: u8 = |framing_and_operator_policy|::hex_nibble(handle[index * 2u64]);
+                    let lo: u8 = |framing_and_operator_policy|::hex_nibble(handle[index * 2u64 + 1u64]);
                     match hi < 16u8 && lo < 16u8 {
                         false -> 0u8,
                         true -> {
@@ -1074,18 +1074,18 @@ public data WorkFrame [copy] {
 }
 
 machine membership_charge_node(
-    st: @mutable MembershipState,
+    membership_state: @mutable MembershipState,
     depth: u64
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match st.identity_nodes >= st.limits.maximum_identity_nodes {
+    let outcome: u8 = match membership_state.identity_nodes >= membership_state.limits.maximum_identity_nodes {
         true -> MEM_ERR_IDENTITY_NODE_LIMIT,
         false ->
-            match depth >= st.limits.maximum_depth {
+            match depth >= membership_state.limits.maximum_depth {
                 true -> MEM_ERR_NESTING_LIMIT,
                 false -> {
-                    st.identity_nodes = st.identity_nodes + 1u64;
+                    membership_state.identity_nodes = membership_state.identity_nodes + 1u64;
                     MEM_OK
                 }
             }
@@ -1094,7 +1094,7 @@ machine membership_charge_node(
 }
 
 machine membership_check_owner_label(
-    st: @mutable MembershipState,
+    membership_state: @mutable MembershipState,
     allowed: @[[u8; 32]],
     label: @[u8],
     depth: u64
@@ -1108,7 +1108,7 @@ machine membership_check_owner_label(
             match parsed.kind != LABEL_OWNER_PACKAGE {
                 true -> MEM_ERR_MALFORMED_IDENTITY,
                 false -> {
-                    let ent: u8 = membership_charge_node(st, depth);
+                    let ent: u8 = membership_charge_node(membership_state, depth);
                     match ent != MEM_OK {
                         true -> ent,
                         false ->
@@ -1532,7 +1532,7 @@ machine expand_name_frame(
 
 // Expands a type topology: a leaf, a binder ordinal, or a tagged composite.
 machine expand_topology_frame(
-    st: @mutable MembershipState,
+    membership_state: @mutable MembershipState,
     source: @[u8],
     stack: @mutable [WorkFrame],
     top_index: u64,
@@ -1545,7 +1545,7 @@ machine expand_topology_frame(
     ensures result.stack_count <= stack.length
     reaches none
 {
-    let entered: u8 = membership_charge_node(st, frame.depth);
+    let entered: u8 = membership_charge_node(membership_state, frame.depth);
     let outcome: FrameExpansion = match {
         entered != MEM_OK -> refused_frame(entered),
         is_leaf_topology(source) -> finished_frame(top_index),
@@ -1973,7 +1973,7 @@ machine run_membership_worklist_with_scratch(
 
 // Mirrors `membership.rs::Visitor::visit_name` with caller-supplied worklist scratch.
 public machine validate_framed_name_with_scratch(
-    st: @mutable MembershipState,
+    membership_state: @mutable MembershipState,
     allowed: @[[u8; 32]],
     name: @[u8],
     stack: @mutable [WorkFrame]
@@ -1982,13 +1982,13 @@ public machine validate_framed_name_with_scratch(
 {
     transition name.length > MAX_IDENTITY_BYTES {
         true -> MEM_ERR_INVALID_POLICY,
-        false -> run_membership_worklist_with_scratch(st, allowed, name, FRAME_NAME, stack)
+        false -> run_membership_worklist_with_scratch(membership_state, allowed, name, FRAME_NAME, stack)
     }
 }
 
 // Mirrors `membership.rs::Visitor::topology` and `constraint` with caller-supplied worklist scratch.
 public machine validate_topology_with_scratch(
-    st: @mutable MembershipState,
+    membership_state: @mutable MembershipState,
     allowed: @[[u8; 32]],
     topology: @[u8],
     stack: @mutable [WorkFrame]
@@ -1997,14 +1997,14 @@ public machine validate_topology_with_scratch(
 {
     transition topology.length > MAX_IDENTITY_BYTES {
         true -> MEM_ERR_INVALID_POLICY,
-        false -> run_membership_worklist_with_scratch(st, allowed, topology, FRAME_TOPO, stack)
+        false -> run_membership_worklist_with_scratch(membership_state, allowed, topology, FRAME_TOPO, stack)
     }
 }
 
 // Mirrors `membership.rs::MalformedIdentityExcerpt::new` bounded window computation
 // (for ASCII/byte inputs; caller adjusts to UTF-8 char boundaries when needed).
 public machine compute_malformed_excerpt_window(
-    identity_len: u64,
+    identity_length: u64,
     has_stopped: bool8,
     stopped: u64
 ) -> ExcerptWindow
@@ -2012,8 +2012,8 @@ public machine compute_malformed_excerpt_window(
 {
     let clamped_stop: u64 = match has_stopped {
         true ->
-            match stopped > identity_len {
-                true -> identity_len,
+            match stopped > identity_length {
+                true -> identity_length,
                 false -> stopped
             },
         false -> 0u64
@@ -2026,9 +2026,9 @@ public machine compute_malformed_excerpt_window(
             },
         false -> 0u64
     };
-    let end: u64 = match identity_len - start > EXCERPT_WINDOW {
+    let end: u64 = match identity_length - start > EXCERPT_WINDOW {
         true -> start + EXCERPT_WINDOW,
-        false -> identity_len
+        false -> identity_length
     };
     ExcerptWindow {
         start: start,

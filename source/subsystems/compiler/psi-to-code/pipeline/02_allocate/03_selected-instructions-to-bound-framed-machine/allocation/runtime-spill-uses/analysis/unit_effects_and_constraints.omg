@@ -111,7 +111,7 @@ data DeferSearchResult [copy] {
 }
 
 machine search_defer_anchor_loop(
-    insts: @[UnitInstLiveness],
+    instructions: @[UnitInstLiveness],
     istart: u64,
     ilen: u64,
     store_clobber_mask: u64,
@@ -122,11 +122,11 @@ machine search_defer_anchor_loop(
 {
     let outcome: DeferSearchResult = match key < ilen {
         true -> {
-            let position: u64 = index_in_bounds(istart, key, insts.length);
-            match position < insts.length {
+            let position: u64 = index_in_bounds(istart, key, instructions.length);
+            match position < instructions.length {
                 false -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 },
                 true -> {
-                    let row: UnitInstLiveness = insts[position];
+                    let row: UnitInstLiveness = instructions[position];
                     match row.touches_victim_reg {
                         true -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 },
                         false ->
@@ -136,7 +136,7 @@ machine search_defer_anchor_loop(
                                         deferred_inst_id: row.inst_id,
                                         anchor_index: key
                                     },
-                                false -> search_defer_anchor_loop(insts, istart, ilen, store_clobber_mask, key + 1u64)
+                                false -> search_defer_anchor_loop(instructions, istart, ilen, store_clobber_mask, key + 1u64)
                             }
                     }
                 }
@@ -150,57 +150,58 @@ machine search_defer_anchor_loop(
 machine check_defs_live_units_loop(
     allow_defer: bool8,
     blocks: @[UnitBlockLiveness],
-    insts: @[UnitInstLiveness],
-    defs: @[UnitDefSpec],
+    instructions: @[UnitInstLiveness],
+    definitions: @[UnitDefSpec],
     store_clobber_mask: u64,
-    out_defers: @mutable [DeferredDefUpdate],
+    output_defers: @mutable [DeferredDefUpdate],
     defer_count: @mutable u64,
-    def_ordinal: u64
+    definition_ordinal: u64
 ) -> u8
-    requires def_ordinal <= defs.length
-    terminates by defs.length - def_ordinal
+    requires definition_ordinal <= definitions.length
+    terminates by definitions.length - definition_ordinal
 {
-    let outcome: u8 = match def_ordinal < defs.length {
+    let outcome: u8 = match definition_ordinal < definitions.length {
         true -> {
-            let def_spec: UnitDefSpec = defs[def_ordinal];
-            match def_spec.block_index < blocks.length {
+            let definition_spec: UnitDefSpec = definitions[definition_ordinal];
+            match definition_spec.block_index < blocks.length {
                 false -> UNIT_STATUS_SOURCE_MISMATCH,
                 true -> {
-                    let block: UnitBlockLiveness = blocks[def_spec.block_index];
+                    let block: UnitBlockLiveness = blocks[definition_spec.block_index];
                     let istart: u64 = block.inst_start as u64;
                     let ilen: u64 = block.inst_len as u64;
-                    let step_status: u8 = match def_spec.position_kind > STORAGE_POS_AFTER_USE_DEF {
+                    let step_status: u8 = match definition_spec.position_kind > STORAGE_POS_AFTER_USE_DEF {
                         true -> UNIT_STATUS_SOURCE_MISMATCH,
                         false ->
-                            match def_spec.position_kind == STORAGE_POS_BLOCK_START {
+                            match definition_spec.position_kind == STORAGE_POS_BLOCK_START {
                                 true ->
                                     match (block.unit_live_in_mask & store_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
                                         false -> UNIT_STATUS_OK
                                     },
                                 false -> {
-                                    let position: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
-                                    match istart <= insts.length && ilen <= insts.length - istart && def_spec.inst_index < ilen && position < insts.length {
+                                    let position: u64 = index_in_bounds(istart, definition_spec.inst_index, instructions.length);
+                                    match istart <= instructions.length && ilen <= instructions.length - istart && definition_spec.inst_index < ilen
+                                            && position < instructions.length {
                                         false -> UNIT_STATUS_SOURCE_MISMATCH,
                                         true -> {
-                                            let row: UnitInstLiveness = insts[position];
+                                            let row: UnitInstLiveness = instructions[position];
                                             match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
                                                 true -> UNIT_STATUS_OK,
                                                 false ->
-                                                    match allow_defer && def_spec.position_kind == STORAGE_POS_AFTER_INST && def_spec.inst_index < ilen {
+                                                    match allow_defer && definition_spec.position_kind == STORAGE_POS_AFTER_INST && definition_spec.inst_index < ilen {
                                                         false -> UNIT_STATUS_UNSUPPORTED_USE,
                                                         true -> {
                                                             let found: DeferSearchResult = search_defer_anchor_loop(
-                                                                insts,
+                                                                instructions,
                                                                 istart,
                                                                 ilen,
                                                                 store_clobber_mask,
-                                                                def_spec.inst_index + 1u64
+                                                                definition_spec.inst_index + 1u64
                                                             );
-                                                            match found.found && $defer_count < out_defers.length {
+                                                            match found.found && $defer_count < output_defers.length {
                                                                 true -> {
-                                                                    out_defers[$defer_count] = DeferredDefUpdate {
-                                                                        def_ordinal: def_ordinal,
+                                                                    output_defers[$defer_count] = DeferredDefUpdate {
+                                                                        def_ordinal: definition_ordinal,
                                                                         deferred_inst_id: found.deferred_inst_id,
                                                                         anchor_index: found.anchor_index
                                                                     };
@@ -219,7 +220,17 @@ machine check_defs_live_units_loop(
                     };
                     match step_status != UNIT_STATUS_OK {
                         true -> step_status,
-                        false -> check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, def_ordinal + 1u64)
+                        false ->
+                            check_defs_live_units_loop(
+                                allow_defer,
+                                blocks,
+                                instructions,
+                                definitions,
+                                store_clobber_mask,
+                                output_defers,
+                                defer_count,
+                                definition_ordinal + 1u64
+                            )
                     }
                 }
             }
@@ -231,7 +242,7 @@ machine check_defs_live_units_loop(
 
 machine check_uses_live_units_loop(
     blocks: @[UnitBlockLiveness],
-    insts: @[UnitInstLiveness],
+    instructions: @[UnitInstLiveness],
     uses: @[UnitUseSite],
     reload_clobber_mask: u64,
     use_index: u64
@@ -258,11 +269,11 @@ machine check_uses_live_units_loop(
                             },
                         false -> {
                             let ilen: u64 = block.inst_len as u64;
-                            let position: u64 = index_in_bounds(block.inst_start as u64, site.inst_index, insts.length);
-                            match site.inst_index < ilen && position < insts.length {
+                            let position: u64 = index_in_bounds(block.inst_start as u64, site.inst_index, instructions.length);
+                            match site.inst_index < ilen && position < instructions.length {
                                 false -> UNIT_STATUS_SOURCE_MISMATCH,
                                 true ->
-                                    match (insts[position].unit_live_in_mask & reload_clobber_mask) != 0u64 {
+                                    match (instructions[position].unit_live_in_mask & reload_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
                                         false -> UNIT_STATUS_OK
                                     }
@@ -271,7 +282,7 @@ machine check_uses_live_units_loop(
                     };
                     match step_status != UNIT_STATUS_OK {
                         true -> step_status,
-                        false -> check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, use_index + 1u64)
+                        false -> check_uses_live_units_loop(blocks, instructions, uses, reload_clobber_mask, use_index + 1u64)
                     }
                 }
             }
@@ -297,11 +308,11 @@ public machine preserve_or_defer_live_units(
     let outcome: u8 = match (reload_clobber_mask | store_clobber_mask) == 0u64 {
         true -> UNIT_STATUS_OK,
         false -> {
-            let def_st: u8 = check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, 0u64);
-            match def_st != UNIT_STATUS_OK {
+            let definition_st: u8 = check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, 0u64);
+            match definition_st != UNIT_STATUS_OK {
                 true -> {
                     $defer_count = 0u64;
-                    def_st
+                    definition_st
                 },
                 false -> {
                     let use_st: u8 = check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, 0u64);
@@ -444,7 +455,7 @@ public machine derive_spill_access_plan(
     store_operand_count: u64,
     condition_flags_mask: u64
 ) -> SpillAccessPlan {
-    let zero_desc: SpillSlotDescriptor = SpillSlotDescriptor {
+    let zero_descriptor: SpillSlotDescriptor = SpillSlotDescriptor {
         byte_size: 0u32,
         alignment: 0u16,
         direct_frame_load: false,
@@ -454,7 +465,7 @@ public machine derive_spill_access_plan(
     let mismatch: SpillAccessPlan = SpillAccessPlan {
         status: CONSTRAINT_STATUS_MISMATCH,
         transfer_kind: 0u8,
-        descriptor: zero_desc,
+        descriptor: zero_descriptor,
         needs_bits_conversion: false,
         reload_clobbers_mask: 0u64,
         store_clobbers_mask: 0u64,
@@ -503,7 +514,7 @@ public machine derive_spill_access_plan(
                             }
                     }
             };
-            let desc: SpillSlotDescriptor = spill_slot_descriptor(transfer_kind);
+            let descriptor: SpillSlotDescriptor = spill_slot_descriptor(transfer_kind);
             let load_uses_ok: bool8 = match direct_frame_load {
                 true -> load_uses_mask == addr_uses_mask,
                 false -> load_uses_mask == 0u64
@@ -535,17 +546,17 @@ public machine derive_spill_access_plan(
                 true -> mismatch,
                 false -> {
                     let needs_bits: bool8 = !packed && !direct_float_frame && victim_class != carrier_class;
-                    let x86_align_one: bool8 = arch == SPILL_ARCH_X86_64 && desc.alignment <= 16u16;
-                    let eff_addr: u64 = effective_row_clobbers(addr_clobbers_mask, x86_align_one, condition_flags_mask);
+                    let x86_align_one: bool8 = arch == SPILL_ARCH_X86_64 && descriptor.alignment <= 16u16;
+                    let eff_address: u64 = effective_row_clobbers(addr_clobbers_mask, x86_align_one, condition_flags_mask);
                     let eff_load: u64 = effective_row_clobbers(load_clobbers_mask, x86_align_one, condition_flags_mask);
                     let eff_store: u64 = effective_row_clobbers(store_clobbers_mask, x86_align_one, condition_flags_mask);
                     let reload_clob: u64 = match direct_frame_load {
                         true -> eff_load,
-                        false -> eff_addr | eff_load
+                        false -> eff_address | eff_load
                     };
                     let store_clob: u64 = match direct_frame_store {
                         true -> eff_store,
-                        false -> eff_addr | eff_store
+                        false -> eff_address | eff_store
                     };
                     let base_word_cost: u64 = match needs_bits {
                         true -> 3u64,
@@ -566,7 +577,7 @@ public machine derive_spill_access_plan(
                     SpillAccessPlan {
                         status: CONSTRAINT_STATUS_OK,
                         transfer_kind: transfer_kind,
-                        descriptor: desc,
+                        descriptor: descriptor,
                         needs_bits_conversion: needs_bits,
                         reload_clobbers_mask: reload_clob,
                         store_clobbers_mask: store_clob,

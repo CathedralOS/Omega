@@ -663,7 +663,7 @@ mod tests {
         let decl_a = TerminalIdentityIndex(1);
         let decl_b = TerminalIdentityIndex(3);
         let decl_c = TerminalIdentityIndex(5);
-        let decl_unknown = TerminalIdentityIndex(9);
+        let declaration_unknown = TerminalIdentityIndex(9);
         let mut module = terminal_psi::TerminalModule::declarations();
         module.interfaces.program_entry_contracts = vec![
             TerminalProgramEntryContract {
@@ -733,7 +733,7 @@ mod tests {
                 (decl_c, Ok(DeclarationCustody::Toolchain)),
             ]),
             vec![(
-                decl_unknown,
+                declaration_unknown,
                 CallingRelationshipLocation {
                     path: "app.omg".into(),
                     line: 1,

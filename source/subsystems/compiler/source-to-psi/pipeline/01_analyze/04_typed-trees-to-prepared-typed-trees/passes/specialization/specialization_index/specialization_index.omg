@@ -314,13 +314,13 @@ machine hash_operand_identity(
         operand.kind == IDENTITY_KIND_BOUND_CALLABLE -> {
             let h1: u64 = mix_u32(hash, 3u32);
             let h2: u64 = mix_u32(h1, operand.primary_arena);
-            let h3: u64 = mix_u32(h2, operand.primary_generation);
-            let h4: u64 = mix_u32(h3, operand.secondary_arena);
-            let h5: u64 = mix_u32(h4, operand.secondary_generation);
-            let h6: u64 = mix_length_low32(h5, operand.payload_length);
+            let fifth_hash_state: u64 = mix_u32(h2, operand.primary_generation);
+            let sixth_hash_state: u64 = mix_u32(fifth_hash_state, operand.secondary_arena);
+            let seventh_hash_state: u64 = mix_u32(sixth_hash_state, operand.secondary_generation);
+            let eighth_hash_state: u64 = mix_length_low32(seventh_hash_state, operand.payload_length);
             match operand.payload_offset <= trait_argument_slots.length && operand.payload_length <= trait_argument_slots.length - operand.payload_offset {
-                true -> mix_trait_arguments_loop(h6, trait_argument_slots, operand.payload_offset, operand.payload_length, 0u64),
-                false -> h6
+                true -> mix_trait_arguments_loop(eighth_hash_state, trait_argument_slots, operand.payload_offset, operand.payload_length, 0u64),
+                false -> eighth_hash_state
             }
         },
         operand.kind == IDENTITY_KIND_SCALAR -> {
@@ -376,12 +376,12 @@ public machine hash_application_key(
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
 ) -> u64 {
-    let h1: u64 = mix_u32(FNV1A_OFFSET_BASIS, key.template_arena);
-    let h2: u64 = mix_u32(h1, key.template_generation);
+    let first_hash_state: u64 = mix_u32(FNV1A_OFFSET_BASIS, key.template_arena);
+    let second_hash_state: u64 = mix_u32(first_hash_state, key.template_generation);
     let h_req: u64 = match key.has_requirement {
-        false -> mix_u32(h2, 0u32),
+        false -> mix_u32(second_hash_state, 0u32),
         true -> {
-            let second_value: u64 = mix_u32(h2, 1u32);
+            let second_value: u64 = mix_u32(second_hash_state, 1u32);
             let r2: u64 = mix_u32(second_value, key.requirement_arena);
             mix_u32(r2, key.requirement_generation)
         }

@@ -110,16 +110,16 @@ machine validate_declarations(
 
 public machine validate_service_hierarchy(
     services: @[ServiceDeclRow],
-    services_len: u64
+    services_length: u64
 ) -> u8
-    requires services_len <= services.length
+    requires services_length <= services.length
 {
-    let outcome: u8 = match services_len <= 64u64 {
+    let outcome: u8 = match services_length <= 64u64 {
         true -> {
-            let all_services: u64 = service_mask(services_len);
-            let status: u8 = validate_declarations(@services[0u64..services_len], all_services, 0u64, 0u64);
+            let all_services: u64 = service_mask(services_length);
+            let status: u8 = validate_declarations(@services[0u64..services_length], all_services, 0u64, 0u64);
             match status == BS_OK {
-                true -> check_dependencies(@services[0u64..services_len], all_services, 0u64, services_len),
+                true -> check_dependencies(@services[0u64..services_length], all_services, 0u64, services_length),
                 false -> status
             }
         },
@@ -153,15 +153,15 @@ machine check_row_parents(
 
 public machine validate_service_contract_mask(
     services: @[ServiceDeclRow],
-    services_len: u64,
+    services_length: u64,
     row_mask: u64
 ) -> u8
-    requires services_len <= services.length
+    requires services_length <= services.length
 {
-    let outcome: u8 = match services_len <= 64u64 {
+    let outcome: u8 = match services_length <= 64u64 {
         true -> {
-            match (row_mask & service_mask(services_len)) == row_mask {
-                true -> check_row_parents(@services[0u64..services_len], row_mask, 0u64),
+            match (row_mask & service_mask(services_length)) == row_mask {
+                true -> check_row_parents(@services[0u64..services_length], row_mask, 0u64),
                 false -> BS_ERR_BAD_CONTRACT_ROW
             }
         },

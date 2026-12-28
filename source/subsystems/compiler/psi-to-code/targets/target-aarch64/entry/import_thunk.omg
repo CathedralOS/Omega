@@ -2,9 +2,9 @@
 // `adrp x16, slot@page; ldr x16, [x16, slot@pageoff]; br x16`.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/abi/import_thunk.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_calling_conventions}/vocabulary.omg as voc;
+use {wire}/codec_bytes.omg;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_calling_conventions}/vocabulary.omg;
 
 public const AARCH64_IMPORT_THUNK_BYTE_COUNT: u64 = 12u64;
 
@@ -21,13 +21,15 @@ public const THUNK_ERR_ADRP_OUT_OF_RANGE: u8 = 3u8;
 public const THUNK_ERR_MISALIGNED_SLOT: u8 = 4u8;
 
 public machine aarch64_import_thunk_footprint_register(
-) -> |na|::MachineRegister {
-    |na|::reg_aarch64_x(16u8)
+) -> |native_architecture|::MachineRegister {
+    |native_architecture|::reg_aarch64_x(16u8)
 }
 
 public machine aarch64_import_thunk_footprint_state(
-) -> |voc|::MachineStateSet {
-    |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) }
+) -> |vocabulary|::MachineStateSet {
+    |vocabulary|::MachineStateSet {
+        bits: |vocabulary|::mstate_bit(|vocabulary|::MSTATE_INSTRUCTION_POINTER)
+    }
 }
 
 public machine decode_aarch64_import_thunk(
@@ -36,9 +38,9 @@ public machine decode_aarch64_import_thunk(
     let outcome: bool8 = match bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
         true -> false,
         _ -> {
-            let adrp: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
-            let ldr: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
-            let br: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
+            let adrp: u32 = |codec_bytes|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+            let ldr: u32 = |codec_bytes|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+            let br: u32 = |codec_bytes|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
             (adrp & (~ADRP_IMMEDIATE_MASK)) == ADRP_X16 && (ldr & (~LDR_IMMEDIATE_MASK)) == LDR_X16_FROM_X16 && br == BR_X16
         }
     };
@@ -53,9 +55,9 @@ public machine patch_aarch64_import_thunk(
     let outcome: u8 = match bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
         true -> THUNK_ERR_WRONG_LENGTH,
         _ -> {
-            let adrp: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
-            let ldr: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
-            let br: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
+            let adrp: u32 = |codec_bytes|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
+            let ldr: u32 = |codec_bytes|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
+            let br: u32 = |codec_bytes|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
             match adrp != ADRP_X16 || ldr != LDR_X16_FROM_X16 || br != BR_X16 {
                 true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
                 _ -> {

@@ -8,7 +8,7 @@
 //   - `borrowed_argument`: early O(1) field checks, source contract validation, opened
 //     package witness admission, and ValueShape classification
 
-use reference_and_record_inputs.omg as rri;
+use reference_and_record_inputs.omg;
 
 public const SOURCE_ORIGIN_PARAMETER: u64 = 0u64;
 public const SOURCE_ORIGIN_OPERATION_RESULT: u64 = 1u64;
@@ -33,15 +33,15 @@ public const PATH_SEGMENT_REFERENT: u64 = 2u64;
 
 public data SourceAccessResult [copy] {
     valid: bool8;
-    access: |rri|::BorrowAccessKind;
-    multiplicity: |rri|::MultiplicityKind;
+    access: |reference_and_record_inputs|::BorrowAccessKind;
+    multiplicity: |reference_and_record_inputs|::MultiplicityKind;
 }
 
 public data NativeAddressRequest [copy] {
     has_element_count: bool8;
     destination_is_native_slice: bool8;
     destination_is_shared_or_mutable_ref: bool8;
-    multiplicity: |rri|::MultiplicityKind;
+    multiplicity: |reference_and_record_inputs|::MultiplicityKind;
     has_qualification_establishments: bool8;
     has_claims: bool8;
     has_scalar_result: bool8;
@@ -58,11 +58,11 @@ public data NativeAddressPlan [copy] {
 
 public data EstablishmentRequest [copy] {
     kind: u64;
-    source_access: |rri|::BorrowAccessKind;
-    target_access: |rri|::BorrowAccessKind;
+    source_access: |reference_and_record_inputs|::BorrowAccessKind;
+    target_access: |reference_and_record_inputs|::BorrowAccessKind;
     has_scalar_result: bool8;
     shape_matches: bool8;
-    multiplicity: |rri|::MultiplicityKind;
+    multiplicity: |reference_and_record_inputs|::MultiplicityKind;
     has_qualification_establishments: bool8;
     has_claims: bool8;
     home_matches: bool8;
@@ -128,16 +128,16 @@ public data ReferentCrossingResult [copy] {
 
 public machine resolve_source_access(
     origin_kind: u64,
-    declared_access: |rri|::BorrowAccessKind,
-    declared_multiplicity: |rri|::MultiplicityKind,
+    declared_access: |reference_and_record_inputs|::BorrowAccessKind,
+    declared_multiplicity: |reference_and_record_inputs|::MultiplicityKind,
     is_descriptor_type: bool8,
     has_descriptor_access: bool8,
-    descriptor_access: |rri|::BorrowAccessKind
+    descriptor_access: |reference_and_record_inputs|::BorrowAccessKind
 ) -> SourceAccessResult {
     let outcome: SourceAccessResult = match origin_kind == SOURCE_ORIGIN_PARAMETER {
         true -> {
             let is_owned: bool8 = match declared_access {
-                |rri|::BorrowAccessKind::Owned -> true,
+                |reference_and_record_inputs|::BorrowAccessKind::Owned -> true,
                 _ -> false
             };
             match is_owned && is_descriptor_type {
@@ -151,8 +151,8 @@ public machine resolve_source_access(
                         false ->
                             SourceAccessResult {
                                 valid: false,
-                                access: |rri|::BorrowAccessKind::Owned,
-                                multiplicity: |rri|::MultiplicityKind::Unrestricted
+                                access: |reference_and_record_inputs|::BorrowAccessKind::Owned,
+                                multiplicity: |reference_and_record_inputs|::MultiplicityKind::Unrestricted
                             }
                     },
                 false -> SourceAccessResult {
@@ -176,28 +176,30 @@ public machine resolve_source_access(
                                 false ->
                                     SourceAccessResult {
                                         valid: false,
-                                        access: |rri|::BorrowAccessKind::Owned,
-                                        multiplicity: |rri|::MultiplicityKind::Unrestricted
+                                        access: |reference_and_record_inputs|::BorrowAccessKind::Owned,
+                                        multiplicity: |reference_and_record_inputs|::MultiplicityKind::Unrestricted
                                     }
                             },
-                        false -> SourceAccessResult {
+                        false ->
+                            SourceAccessResult {
                                 valid: true,
-                                access: |rri|::BorrowAccessKind::Owned,
+                                access: |reference_and_record_inputs|::BorrowAccessKind::Owned,
                                 multiplicity: declared_multiplicity
                             }
                     },
                 false ->
                     match origin_kind == SOURCE_ORIGIN_BYTE_LITERAL && has_descriptor_access {
-                        true -> SourceAccessResult {
+                        true ->
+                            SourceAccessResult {
                                 valid: true,
                                 access: descriptor_access,
-                                multiplicity: |rri|::MultiplicityKind::Unrestricted
+                                multiplicity: |reference_and_record_inputs|::MultiplicityKind::Unrestricted
                             },
                         false ->
                             SourceAccessResult {
                                 valid: false,
-                                access: |rri|::BorrowAccessKind::Owned,
-                                multiplicity: |rri|::MultiplicityKind::Unrestricted
+                                access: |reference_and_record_inputs|::BorrowAccessKind::Owned,
+                                multiplicity: |reference_and_record_inputs|::MultiplicityKind::Unrestricted
                             }
                     }
             }
@@ -213,7 +215,7 @@ public machine validate_native_address_borrow(
         false -> request.destination_is_shared_or_mutable_ref
     };
     let is_affine: bool8 = match request.multiplicity {
-        |rri|::MultiplicityKind::Affine -> true,
+        |reference_and_record_inputs|::MultiplicityKind::Affine -> true,
         _ -> false
     };
     let base_ok: bool8 = destination_admitted && is_affine && !request.has_qualification_establishments && !request.has_claims && !request.has_scalar_result
@@ -236,28 +238,28 @@ public machine validate_native_address_borrow(
 }
 
 machine borrow_access_equals(
-    left_access: |rri|::BorrowAccessKind,
-    right_access: |rri|::BorrowAccessKind
+    left_access: |reference_and_record_inputs|::BorrowAccessKind,
+    right_access: |reference_and_record_inputs|::BorrowAccessKind
 ) -> bool8 {
     let outcome: bool8 = match left_access {
-        |rri|::BorrowAccessKind::Owned ->
+        |reference_and_record_inputs|::BorrowAccessKind::Owned ->
             match right_access {
-                |rri|::BorrowAccessKind::Owned -> true,
+                |reference_and_record_inputs|::BorrowAccessKind::Owned -> true,
                 _ -> false
             },
-        |rri|::BorrowAccessKind::SharedBorrow ->
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow ->
             match right_access {
-                |rri|::BorrowAccessKind::SharedBorrow -> true,
+                |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow -> true,
                 _ -> false
             },
-        |rri|::BorrowAccessKind::MutableBorrow ->
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow ->
             match right_access {
-                |rri|::BorrowAccessKind::MutableBorrow -> true,
+                |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow -> true,
                 _ -> false
             },
-        |rri|::BorrowAccessKind::WriteOnlyBorrow ->
+        |reference_and_record_inputs|::BorrowAccessKind::WriteOnlyBorrow ->
             match right_access {
-                |rri|::BorrowAccessKind::WriteOnlyBorrow -> true,
+                |reference_and_record_inputs|::BorrowAccessKind::WriteOnlyBorrow -> true,
                 _ -> false
             }
     };
@@ -266,28 +268,28 @@ machine borrow_access_equals(
 
 public machine establishment_access_compatible(
     kind: u64,
-    source_access: |rri|::BorrowAccessKind,
-    target_access: |rri|::BorrowAccessKind
+    source_access: |reference_and_record_inputs|::BorrowAccessKind,
+    target_access: |reference_and_record_inputs|::BorrowAccessKind
 ) -> bool8 {
     let source_is_owned: bool8 = match source_access {
-        |rri|::BorrowAccessKind::Owned -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::Owned -> true,
         _ -> false
     };
     let source_is_shared: bool8 = match source_access {
-        |rri|::BorrowAccessKind::SharedBorrow -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow -> true,
         _ -> false
     };
     let source_is_mutable: bool8 = match source_access {
-        |rri|::BorrowAccessKind::MutableBorrow -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow -> true,
         _ -> false
     };
     let target_is_mutable: bool8 = match target_access {
-        |rri|::BorrowAccessKind::MutableBorrow -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::MutableBorrow -> true,
         _ -> false
     };
     let target_is_shared_or_write_only: bool8 = match target_access {
-        |rri|::BorrowAccessKind::SharedBorrow -> true,
-        |rri|::BorrowAccessKind::WriteOnlyBorrow -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::SharedBorrow -> true,
+        |reference_and_record_inputs|::BorrowAccessKind::WriteOnlyBorrow -> true,
         _ -> false
     };
     !source_is_owned && (borrow_access_equals(source_access, target_access) || (kind == ESTABLISH_KIND_UPGRADE_MUTABILITY && source_is_shared
@@ -298,7 +300,7 @@ public machine plan_establishment_address(
     request: EstablishmentRequest
 ) -> EstablishmentPlan {
     let is_affine: bool8 = match request.multiplicity {
-        |rri|::MultiplicityKind::Affine -> true,
+        |reference_and_record_inputs|::MultiplicityKind::Affine -> true,
         _ -> false
     };
     let header_ok: bool8 = !request.has_scalar_result && request.shape_matches && is_affine && !request.has_qualification_establishments && !request.has_claims
@@ -409,11 +411,11 @@ machine scan_last_referent_loop(
 
 public machine find_last_referent_crossing(
     segments: @[u64],
-    multiplicity: |rri|::MultiplicityKind,
+    multiplicity: |reference_and_record_inputs|::MultiplicityKind,
     has_blocking_claims_or_qualifications: bool8
 ) -> ReferentCrossingResult {
     let is_linear: bool8 = match multiplicity {
-        |rri|::MultiplicityKind::Linear -> true,
+        |reference_and_record_inputs|::MultiplicityKind::Linear -> true,
         _ -> false
     };
     transition is_linear || has_blocking_claims_or_qualifications {

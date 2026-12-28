@@ -1,4 +1,4 @@
-use virtual_memory/virtual_memory.omg as vm;
+use virtual_memory/virtual_memory.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use calling/calling.omg as abi;
 use calling/platforms/posix/byte_view_calling.omg as views;
@@ -19,14 +19,14 @@ public boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
     ) -> i64
         requires hint == 0 && protection == 1 && flags == 2
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead;
 
     machine unmap(
         base: u64,
         length: u64
     ) -> i64
         blocks?
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine pid(
     ) -> i32
@@ -56,7 +56,7 @@ public boundary trait WritableX86Io: |abi|::Calling<|views|::LinuxX86ByteViewCal
     ) -> i64
         requires hint == 0 && protection == 3 && flags == 1
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
 
     machine store(
         process: i32,
@@ -91,14 +91,14 @@ public boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling
     ) -> i64
         requires hint == 0 && protection == 1 && flags == 2
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead;
 
     machine unmap(
         base: u64,
         length: u64
     ) -> i64
         blocks?
-        reaches |vm|::OsPageMemory;
+        reaches |virtual_memory|::OsPageMemory;
 
     machine pid(
     ) -> i32
@@ -128,7 +128,7 @@ public boundary trait WritableArm64Io: |abi|::Calling<|views|::LinuxArm64ByteVie
     ) -> i64
         requires hint == 0 && protection == 3 && flags == 1
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
+        reaches |virtual_memory|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite;
 
     machine store(
         process: i32,

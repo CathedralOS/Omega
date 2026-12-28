@@ -423,20 +423,20 @@ fn mark3_batch_prefix_caching_benchmark() {
     let mut base_signature = Vec::with_capacity(prefix_len);
     for index in 0..prefix_len {
         let arg = if index % 2 == 0 { zero } else { one };
-        let reduced_ty = shared_arena.insert(Term::Apply {
+        let reduced_type = shared_arena.insert(Term::Apply {
             function: type_fn,
             argument: arg,
         });
-        base_signature.push(Declaration::definition(0, reduced_ty, identity));
+        base_signature.push(Declaration::definition(0, reduced_type, identity));
     }
 
     let mut proofs = Vec::with_capacity(batch_len);
     for proof_index in 0..batch_len {
         let mut signature = base_signature.clone();
         // Distinct tail declaration per proof referencing a different prefix constant.
-        let target_decl = (proof_index % prefix_len) as u32;
+        let target_declaration = (proof_index % prefix_len) as u32;
         let head = shared_arena.insert(Term::Constant {
-            declaration: target_decl,
+            declaration: target_declaration,
             levels: Vec::new(),
         });
         let tail_body = shared_arena.insert(Term::Apply {
@@ -553,9 +553,10 @@ fn batch_shares_signature_prefix_and_attributes_suffix_errors() {
     );
 
     // Invalid suffix declaration after a valid shared prefix must still fail at ordinal 1.
-    let mut sig_bad = prefix;
-    sig_bad.push(Declaration::definition(0, two, identity));
-    let proof_bad = MathematicalProofEvidence::with_signature(sig_bad, Vec::new(), tail_const, two);
+    let mut signature_bad = prefix;
+    signature_bad.push(Declaration::definition(0, two, identity));
+    let proof_bad =
+        MathematicalProofEvidence::with_signature(signature_bad, Vec::new(), tail_const, two);
     let failure = verify_mathematical_proof_evidence_batch(
         &[(&arena, &proof_a), (&arena, &proof_bad)],
         &mut Budget::new(DEFAULT_CONVERSION_STEPS),

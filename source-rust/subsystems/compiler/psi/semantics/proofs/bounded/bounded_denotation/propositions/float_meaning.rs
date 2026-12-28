@@ -155,23 +155,23 @@ impl FloatMeaningEGraph {
 
     #[inline]
     fn push_user(&mut self, class_root: usize, user_id: usize) {
-        let node_idx = self.user_nodes.len() as u32;
+        let node_index = self.user_nodes.len() as u32;
         self.user_nodes.push((user_id, NO_LIST_NODE));
         let prev_tail = self.user_tail[class_root];
         if prev_tail == NO_LIST_NODE {
-            self.user_head[class_root] = node_idx;
+            self.user_head[class_root] = node_index;
         } else {
-            self.user_nodes[prev_tail as usize].1 = node_idx;
+            self.user_nodes[prev_tail as usize].1 = node_index;
         }
-        self.user_tail[class_root] = node_idx;
+        self.user_tail[class_root] = node_index;
     }
 
     #[inline]
     fn push_adj(&mut self, from_value: usize, to_value: usize, proof_edge_index: usize) {
-        let node_idx = self.adj_nodes.len() as u32;
+        let node_index = self.adj_nodes.len() as u32;
         let next = self.adj_head[from_value];
         self.adj_nodes.push((to_value, proof_edge_index, next));
-        self.adj_head[from_value] = node_idx;
+        self.adj_head[from_value] = node_index;
     }
 
     fn root(&mut self, value_index: usize) -> usize {
@@ -310,8 +310,8 @@ impl FloatMeaningEGraph {
             let next_cap = self.raw_buckets.len() * 2;
             let mut buckets = vec![0u32; next_cap];
             let mask = next_cap - 1;
-            for (existing_id, val) in self.values.iter().enumerate() {
-                let mut slot = Self::hash_raw(val) & mask;
+            for (existing_id, value) in self.values.iter().enumerate() {
+                let mut slot = Self::hash_raw(value) & mask;
                 while buckets[slot] != 0 {
                     slot = (slot + 1) & mask;
                 }
@@ -436,16 +436,16 @@ impl FloatMeaningEGraph {
                 operands,
             } => {
                 let mut meaning_arg_formats = Vec::with_capacity(operands.len());
-                let mut arg_terms = Vec::with_capacity(operands.len());
+                let mut argument_terms = Vec::with_capacity(operands.len());
                 for operand in operands {
                     match operand {
                         RawOperand::Format(_) => {}
                         RawOperand::Meaning(id) => {
                             meaning_arg_formats.push(self.values[*id].format());
-                            arg_terms.push(self.terms[*id]);
+                            argument_terms.push(self.terms[*id]);
                         }
                         RawOperand::Integer(source) => {
-                            arg_terms.push(denotation.fixed_scalar_term(source)?);
+                            argument_terms.push(denotation.fixed_scalar_term(source)?);
                         }
                     }
                 }
@@ -454,7 +454,7 @@ impl FloatMeaningEGraph {
                         *contract,
                         *format,
                         &meaning_arg_formats,
-                        &arg_terms,
+                        &argument_terms,
                     )?
                     .ok_or(BoundedDenotationError::Unsupported(
                         "float meaning application denotation",
@@ -726,9 +726,9 @@ impl FloatMeaningEGraph {
                     let mut steps = Vec::new();
                     let mut cursor = to;
                     while cursor != from {
-                        let (prev, edge_index) = parent[cursor].unwrap();
-                        steps.push((prev, cursor, edge_index));
-                        cursor = prev;
+                        let (previous_cursor, edge_index) = parent[cursor].unwrap();
+                        steps.push((previous_cursor, cursor, edge_index));
+                        cursor = previous_cursor;
                     }
                     steps.reverse();
                     return Some(steps);
@@ -779,13 +779,13 @@ impl FloatMeaningEGraph {
     fn elaborate_edge(
         &mut self,
         denotation: &mut Denotation,
-        edge_idx: usize,
+        edge_index: usize,
         premise_evs: &[TermHandle],
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if let Some(cached) = self.edge_proofs[edge_idx] {
+        if let Some(cached) = self.edge_proofs[edge_index] {
             return Ok(cached);
         }
-        let edge = self.proof_edges[edge_idx].clone();
+        let edge = self.proof_edges[edge_index].clone();
         let format = self.values[edge.left].format();
         let carrier = denotation.meaning_carrier(format)?;
         let evidence = match edge.reason {
@@ -820,36 +820,36 @@ impl FloatMeaningEGraph {
                 let mut meaning_arg_formats = Vec::new();
                 let mut left_arg_terms = Vec::new();
                 let mut right_arg_terms = Vec::new();
-                let mut arg_eqs = Vec::new();
+                let mut argument_eqs = Vec::new();
                 for (l_op, r_op) in left_ops.iter().zip(&right_ops) {
                     match (l_op, r_op) {
                         (RawOperand::Format(_), RawOperand::Format(_)) => {}
                         (RawOperand::Meaning(left_node), RawOperand::Meaning(right_node)) => {
-                            let arg_fmt = self.values[*left_node].format();
-                            meaning_arg_formats.push(arg_fmt);
+                            let argument_fmt = self.values[*left_node].format();
+                            meaning_arg_formats.push(argument_fmt);
                             left_arg_terms.push(self.terms[*left_node]);
                             right_arg_terms.push(self.terms[*right_node]);
                             let eq = if left_node == right_node {
                                 None
                             } else {
                                 Some((
-                                    arg_fmt,
+                                    argument_fmt,
                                     self.prove_equality(
                                         denotation,
                                         *left_node,
                                         *right_node,
-                                        edge_idx,
+                                        edge_index,
                                         premise_evs,
                                     )?,
                                 ))
                             };
-                            arg_eqs.push(eq);
+                            argument_eqs.push(eq);
                         }
                         (RawOperand::Integer(scalar), RawOperand::Integer(_)) => {
                             let term = denotation.fixed_scalar_term(scalar)?;
                             left_arg_terms.push(term);
                             right_arg_terms.push(term);
-                            arg_eqs.push(None);
+                            argument_eqs.push(None);
                         }
                         _ => {
                             return Err(BoundedDenotationError::Unsupported(
@@ -864,7 +864,7 @@ impl FloatMeaningEGraph {
                     &meaning_arg_formats,
                     &left_arg_terms,
                     &right_arg_terms,
-                    &arg_eqs,
+                    &argument_eqs,
                 )?;
                 proof
             }
@@ -885,7 +885,7 @@ impl FloatMeaningEGraph {
                 let mut meaning_arg_formats = Vec::new();
                 let mut left_arg_terms = Vec::new();
                 let mut lit_arg_terms = Vec::new();
-                let mut arg_eqs = Vec::new();
+                let mut argument_eqs = Vec::new();
                 let mut lit_values = Vec::with_capacity(meaning_literals.len());
                 let mut int_operands = Vec::new();
                 let mut lit_cursor = 0usize;
@@ -901,31 +901,31 @@ impl FloatMeaningEGraph {
                                 ));
                             };
                             lit_values.push(right_node);
-                            let arg_fmt = self.values[*left_node].format();
-                            meaning_arg_formats.push(arg_fmt);
+                            let argument_fmt = self.values[*left_node].format();
+                            meaning_arg_formats.push(argument_fmt);
                             left_arg_terms.push(self.terms[*left_node]);
                             lit_arg_terms.push(self.terms[lit_node]);
                             let eq = if *left_node == lit_node {
                                 None
                             } else {
                                 Some((
-                                    arg_fmt,
+                                    argument_fmt,
                                     self.prove_equality(
                                         denotation,
                                         *left_node,
                                         lit_node,
-                                        edge_idx,
+                                        edge_index,
                                         premise_evs,
                                     )?,
                                 ))
                             };
-                            arg_eqs.push(eq);
+                            argument_eqs.push(eq);
                         }
                         RawOperand::Integer(source) => {
                             let term = denotation.fixed_scalar_term(source)?;
                             left_arg_terms.push(term);
                             lit_arg_terms.push(term);
-                            arg_eqs.push(None);
+                            argument_eqs.push(None);
                             int_operands.push((source.clone(), term));
                         }
                     }
@@ -936,7 +936,7 @@ impl FloatMeaningEGraph {
                     &meaning_arg_formats,
                     &left_arg_terms,
                     &lit_arg_terms,
-                    &arg_eqs,
+                    &argument_eqs,
                 )?;
                 let eval_proof = denotation.prove_closed_float_app(
                     contract,
@@ -964,7 +964,7 @@ impl FloatMeaningEGraph {
                 }
             }
         };
-        self.edge_proofs[edge_idx] = Some(evidence);
+        self.edge_proofs[edge_index] = Some(evidence);
         Ok(evidence)
     }
 }
@@ -1038,21 +1038,21 @@ impl Denotation {
 
     fn unary_congruence(
         &mut self,
-        arg_ty: TermHandle,
-        res_ty: TermHandle,
+        argument_type: TermHandle,
+        result_type: TermHandle,
         function: TermHandle,
         from: TermHandle,
         to: TermHandle,
         eq: TermHandle,
     ) -> TermHandle {
-        let lhs = self.app(function, from);
-        let lhs_shifted = shift(&mut self.arena, lhs, 0, 2);
+        let left_operand = self.app(function, from);
+        let left_shifted = shift(&mut self.arena, left_operand, 0, 2);
         let fn_shifted = shift(&mut self.arena, function, 0, 2);
         let v1 = self.var(1);
-        let rhs = self.app(fn_shifted, v1);
-        let body = self.id(res_ty, lhs_shifted, rhs);
-        let base = self.refl(res_ty, lhs);
-        self.id_elim(arg_ty, from, to, eq, base, body)
+        let right_operand = self.app(fn_shifted, v1);
+        let body = self.id(result_type, left_shifted, right_operand);
+        let base = self.refl(result_type, left_operand);
+        self.id_elim(argument_type, from, to, eq, base, body)
     }
 
     fn congruence_float_meaning_app(
@@ -1060,58 +1060,63 @@ impl Denotation {
         contract: FloatSemanticContractIdentity,
         format: IeeeFloatFormat,
         meaning_arg_formats: &[IeeeFloatFormat],
-        left_args: &[TermHandle],
-        right_args: &[TermHandle],
-        arg_eqs: &[Option<(IeeeFloatFormat, TermHandle)>],
+        left_arguments: &[TermHandle],
+        right_arguments: &[TermHandle],
+        argument_eqs: &[Option<(IeeeFloatFormat, TermHandle)>],
     ) -> Result<(TermHandle, TermHandle), BoundedDenotationError> {
         let res_carrier = self.meaning_carrier(format)?;
-        let mut current_args = left_args.to_vec();
+        let mut current_arguments = left_arguments.to_vec();
         let orig_term = self
-            .denote_float_meaning_application(contract, format, meaning_arg_formats, &current_args)?
+            .denote_float_meaning_application(
+                contract,
+                format,
+                meaning_arg_formats,
+                &current_arguments,
+            )?
             .ok_or(BoundedDenotationError::Unsupported(
                 "float meaning congruence application",
             ))?;
         let mut current_term = orig_term;
         let mut acc_proof: Option<TermHandle> = None;
 
-        for (index, eq_slot) in arg_eqs.iter().enumerate() {
+        for (index, eq_slot) in argument_eqs.iter().enumerate() {
             let Some((arg_fmt, eq_i)) = *eq_slot else {
                 continue;
             };
-            let from = current_args[index];
-            let to = right_args[index];
+            let from = current_arguments[index];
+            let to = right_arguments[index];
             if self.arena.structurally_equal(from, to) {
                 continue;
             }
-            let arg_carrier = self.meaning_carrier(arg_fmt)?;
+            let argument_carrier = self.meaning_carrier(arg_fmt)?;
             let v1 = self.var(1);
-            let mut shifted_args: Vec<TermHandle> = current_args
+            let mut shifted_arguments: Vec<TermHandle> = current_arguments
                 .iter()
                 .map(|&term| shift(&mut self.arena, term, 0, 2))
                 .collect();
-            shifted_args[index] = v1;
-            let rhs_with_x = self
+            shifted_arguments[index] = v1;
+            let right_with_x = self
                 .denote_float_meaning_application(
                     contract,
                     format,
                     meaning_arg_formats,
-                    &shifted_args,
+                    &shifted_arguments,
                 )?
                 .ok_or(BoundedDenotationError::Unsupported(
                     "float meaning congruence motive",
                 ))?;
-            let lhs_shifted = shift(&mut self.arena, current_term, 0, 2);
-            let body = self.id(res_carrier, lhs_shifted, rhs_with_x);
+            let left_shifted = shift(&mut self.arena, current_term, 0, 2);
+            let body = self.id(res_carrier, left_shifted, right_with_x);
             let base = self.refl(res_carrier, current_term);
-            let step = self.id_elim(arg_carrier, from, to, eq_i, base, body);
+            let step = self.id_elim(argument_carrier, from, to, eq_i, base, body);
 
-            current_args[index] = to;
+            current_arguments[index] = to;
             let next_term = self
                 .denote_float_meaning_application(
                     contract,
                     format,
                     meaning_arg_formats,
-                    &current_args,
+                    &current_arguments,
                 )?
                 .ok_or(BoundedDenotationError::Unsupported(
                     "float meaning congruence next term",
@@ -1215,7 +1220,7 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (_, bin, _, bridge) = self.ensure_binary_int_bridge()?;
         let (_, _, _, _, ia) = self.ensure_ieee_arith_ops()?;
-        let int_ty = self.integer_constant()?;
+        let integer_type = self.integer_constant()?;
         let bi_ty = self.constant(bin.bin_int);
         let res_carrier = self.meaning_carrier(format)?;
         let to_bin = self.constant(bridge.int_to_bin);
@@ -1225,17 +1230,17 @@ impl Denotation {
         };
         let (math_lit_term, bin_lit_term, mut bin_eq) = self.int_to_bin_literal_eq(neg, mag)?;
         if !self.arena.structurally_equal(int_term, math_lit_term) {
-            let eq_goal = self.id(int_ty, int_term, math_lit_term);
+            let eq_goal = self.id(integer_type, int_term, math_lit_term);
             let int_eq =
                 self.closed_inhabitant(eq_goal)?
                     .ok_or(BoundedDenotationError::Unsupported(
                         "closed integer operand equality",
                     ))?;
             let step1 =
-                self.unary_congruence(int_ty, bi_ty, to_bin, int_term, math_lit_term, int_eq);
-            let lhs = self.app(to_bin, int_term);
+                self.unary_congruence(integer_type, bi_ty, to_bin, int_term, math_lit_term, int_eq);
+            let left_operand = self.app(to_bin, int_term);
             let mid = self.app(to_bin, math_lit_term);
-            bin_eq = self.transitivity(bi_ty, lhs, mid, bin_lit_term, step1, bin_eq);
+            bin_eq = self.transitivity(bi_ty, left_operand, mid, bin_lit_term, step1, bin_eq);
         }
         let fmt_c = self.constant(match format {
             IeeeFloatFormat::Binary32 => ia.fmt_32,
@@ -1244,19 +1249,26 @@ impl Denotation {
         let rne = self.constant(ia.dir_rne);
         let fi = self.constant(ia.ieee_from_bin_int);
         let fi_fmt_dir = self.arena.apply_binary(fi, fmt_c, rne);
-        let src_bin = self.app(to_bin, int_term);
+        let source_bin = self.app(to_bin, int_term);
         let step_cong = self.unary_congruence(
             bi_ty,
             res_carrier,
             fi_fmt_dir,
-            src_bin,
+            source_bin,
             bin_lit_term,
             bin_eq,
         );
-        let lhs = self.app(fi_fmt_dir, src_bin);
+        let left_operand = self.app(fi_fmt_dir, source_bin);
         let mid = self.app(fi_fmt_dir, bin_lit_term);
         let step_eval = self.refl(res_carrier, result_term);
-        Ok(self.transitivity(res_carrier, lhs, mid, result_term, step_cong, step_eval))
+        Ok(self.transitivity(
+            res_carrier,
+            left_operand,
+            mid,
+            result_term,
+            step_cong,
+            step_eval,
+        ))
     }
 
     /// Proves `Id BinInt (int_to_bin math_lit) bin_lit` in O(log |n|) steps using
@@ -1273,22 +1285,22 @@ impl Denotation {
         let bin_odd = self.constant(arith.bin_odd);
         let bin_neg = self.constant(bin.bin_neg);
 
-        let mut int_decl = self.numeral_zero()?;
-        let mut int_term = self.constant(int_decl);
+        let mut int_declaration = self.numeral_zero()?;
+        let mut int_term = self.constant(int_declaration);
         let mut bin_term = self.constant(bin.bin_zero);
         let mut eq = self.constant(bridge.int_to_bin_zero);
         let mut cur_mag: u128 = 0;
 
         let bits = u128::BITS - mag.leading_zeros();
-        for bit_idx in (0..bits).rev() {
-            let bit = (mag & (1u128 << bit_idx)) != 0;
+        for bit_index in (0..bits).rev() {
+            let bit = (mag & (1u128 << bit_index)) != 0;
             let (ctor, lemma_decl, bin_op) = if bit {
                 (NumeralCtor::Odd, bridge.int_to_bin_odd, bin_odd)
             } else {
                 (NumeralCtor::Double, bridge.int_to_bin_double, bin_double)
             };
-            let next_int_decl = self.numeral_prefix(ctor, int_decl)?;
-            let next_int_term = self.constant(next_int_decl);
+            let next_int_declaration = self.numeral_prefix(ctor, int_declaration)?;
+            let next_int_term = self.constant(next_int_declaration);
             let lemma = self.constant(lemma_decl);
             let step1 = self.app(lemma, int_term);
             let old_to_bin = self.app(to_bin, int_term);
@@ -1301,14 +1313,14 @@ impl Denotation {
             let step12 = self.transitivity(bi_ty, new_to_bin, mid1, mid2, step1, step2);
             let step3 = self.refl(bi_ty, next_bin_term);
             eq = self.transitivity(bi_ty, new_to_bin, mid2, next_bin_term, step12, step3);
-            int_decl = next_int_decl;
+            int_declaration = next_int_declaration;
             int_term = next_int_term;
             bin_term = next_bin_term;
         }
 
         if neg && mag != 0 {
-            let next_int_decl = self.numeral_prefix(NumeralCtor::Negate, int_decl)?;
-            let next_int_term = self.constant(next_int_decl);
+            let next_int_declaration = self.numeral_prefix(NumeralCtor::Negate, int_declaration)?;
+            let next_int_term = self.constant(next_int_declaration);
             let lemma = self.constant(bridge.int_to_bin_neg);
             let step1 = self.app(lemma, int_term);
             let old_to_bin = self.app(to_bin, int_term);
@@ -1332,7 +1344,7 @@ impl Denotation {
         rounding_direction: RoundingDir,
         dividend: DecodedFinite,
         divisor: DecodedFinite,
-        lhs_term: TermHandle,
+        left_term: TermHandle,
         result_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (bin, _, bds, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
@@ -1359,7 +1371,7 @@ impl Denotation {
 
         let bi_ty = self.constant(bin.bin_int);
         let p_ty = self.constant(bin.bin_pos);
-        let two_ty = self.two;
+        let two_type = self.two;
         let t0 = self.two_zero;
         let t1 = self.two_one;
         let bpos_ctor = self.constant(bin.bin_pos_ctor);
@@ -1395,13 +1407,13 @@ impl Denotation {
 
         let h_m1 = self.refl(bi_ty, bpos_m1);
         let h_m2 = self.refl(bi_ty, bpos_m2);
-        let h_neg = self.refl(two_ty, neg_t);
+        let h_neg = self.refl(two_type, neg_t);
         let h_num = self.refl(p_ty, num_t);
         let h_den = self.refl(p_ty, sig2_t);
         let h_exp = self.refl(bi_ty, exp_q_t);
         let h_div = self.refl(bi_ty, bpos_num);
-        let h_r_lo = self.refl(two_ty, t1);
-        let h_r_hi = self.refl(two_ty, t1);
+        let h_r_lo = self.refl(two_type, t1);
+        let h_r_hi = self.refl(two_type, t1);
 
         let lemma = self.constant(ids.ieee_div_fin_eq);
         let step1 = self.arena.apply_arguments(
@@ -1431,7 +1443,7 @@ impl Denotation {
             ],
         );
         let step2 = self.refl(result_carrier, result_term);
-        Ok(self.transitivity(result_carrier, lhs_term, mid, result_term, step1, step2))
+        Ok(self.transitivity(result_carrier, left_term, mid, result_term, step1, step2))
     }
 
     fn prove_closed_positive_sqrt(
@@ -1439,7 +1451,7 @@ impl Denotation {
         format: IeeeFloatFormat,
         rounding_direction: RoundingDir,
         operand: DecodedFinite,
-        lhs_term: TermHandle,
+        left_term: TermHandle,
         result_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (bin, _, bds, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
@@ -1466,7 +1478,7 @@ impl Denotation {
 
         let bi_ty = self.constant(bin.bin_int);
         let p_ty = self.constant(bin.bin_pos);
-        let two_ty = self.two;
+        let two_type = self.two;
         let t0 = self.two_zero;
         let t1 = self.two_one;
         let bpos_ctor = self.constant(bin.bin_pos_ctor);
@@ -1496,8 +1508,8 @@ impl Denotation {
         let h_rad = self.refl(p_ty, rad_t);
         let h_exp = self.refl(bi_ty, he_t);
         let h_sq = self.refl(bi_ty, bpos_rad);
-        let h_r_lo = self.refl(two_ty, t1);
-        let h_r_hi = self.refl(two_ty, t1);
+        let h_r_lo = self.refl(two_type, t1);
+        let h_r_hi = self.refl(two_type, t1);
 
         let lemma = self.constant(ids.ieee_sqrt_fin_eq);
         let step1 = self.arena.apply_arguments(
@@ -1518,7 +1530,7 @@ impl Denotation {
             ],
         );
         let step2 = self.refl(result_carrier, result_term);
-        Ok(self.transitivity(result_carrier, lhs_term, mid, result_term, step1, step2))
+        Ok(self.transitivity(result_carrier, left_term, mid, result_term, step1, step2))
     }
 }
 

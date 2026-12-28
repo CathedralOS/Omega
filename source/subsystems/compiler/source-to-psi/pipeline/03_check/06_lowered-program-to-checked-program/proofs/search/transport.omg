@@ -71,9 +71,9 @@ machine equal_with_delta(
     right_delta: |order|::OptI64,
     right_offset: i64
 ) -> bool8 {
-    let left_val: |order|::OptI64 = |order|::checked_add_i64(left_delta.value, left_offset);
-    let right_val: |order|::OptI64 = |order|::checked_add_i64(right_delta.value, right_offset);
-    left_delta.present && right_delta.present && left_val.present && right_val.present && left_val.value == right_val.value
+    let left_value: |order|::OptI64 = |order|::checked_add_i64(left_delta.value, left_offset);
+    let right_value: |order|::OptI64 = |order|::checked_add_i64(right_delta.value, right_offset);
+    left_delta.present && right_delta.present && left_value.present && right_value.present && left_value.value == right_value.value
 }
 
 // Mirror `feb5e6b2e`: close `left == right` directly when active equalities

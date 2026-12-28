@@ -193,13 +193,13 @@ public machine verify_layout_type_and_scalar_invariants(
                             match sample_bit_address == |layout_overlays|::ADDR_INVALID || !boundary_authorized {
                                 true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::QualificationUnauthorized },
                                 false -> {
-                                    let param_index: u64 = |value_signatures|::find_param_by_place(
+                                    let parameter_index: u64 = |value_signatures|::find_param_by_place(
                                         structural_parameters,
                                         structural_parameters.length,
                                         required_parameter_place
                                     );
-                                    let param_ok: bool8 = param_index < structural_parameters.length && |value_signatures|::param_is_unqualified_root(structural_parameters[param_index]);
-                                    match !param_ok {
+                                    let parameter_ok: bool8 = parameter_index < structural_parameters.length && |value_signatures|::param_is_unqualified_root(structural_parameters[parameter_index]);
+                                    match !parameter_ok {
                                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::SignatureParameterInvalid },
                                         false ->
                                             verify_folded_scalar_closure(
@@ -296,7 +296,7 @@ public machine verify_machine_access_and_semantics(
     edge_rank_span: |cycle_ranking|::RankSpan,
     effect_concrete: bool8,
     effect_parameters: @[u32],
-    effect_telescope_len: u64,
+    effect_telescope_length: u64,
     atomic_event: |atomic_primitives|::AtomicAccessEvent,
     requested_access_tag: u8,
     granted_access_tag: u8,
@@ -327,7 +327,7 @@ public machine verify_machine_access_and_semantics(
                 effect_concrete,
                 effect_parameters,
                 effect_parameters.length,
-                effect_telescope_len
+                effect_telescope_length
             );
             match effect_status != |effect_contracts|::EC_OK {
                 true -> |refusals|::AspectVerifyOutcome::Refused {
@@ -405,8 +405,8 @@ public machine verify_proof_evidence_bundle(
     proof_envelope: |proof_evidence|::ProofEvidenceEnvelope,
     declaration_count: u64,
     declaration_id: u32,
-    scalar_param_count: u64,
-    type_params: @[u32],
+    scalar_parameter_count: u64,
+    type_parameters: @[u32],
     body_kind: u8,
     body_type_slot: u32,
     proof_nodes: @[|proof_evidence|::ProofNode],
@@ -414,8 +414,8 @@ public machine verify_proof_evidence_bundle(
     expected_root_node: u64,
     links: @mutable [u64]
 ) -> |refusals|::AspectVerifyOutcome
-    requires scalar_param_count <= 1000000u64
-    requires type_params.length <= 1000000u64
+    requires scalar_parameter_count <= 1000000u64
+    requires type_parameters.length <= 1000000u64
 {
     let outcome: |refusals|::AspectVerifyOutcome = match !|proof_system|::accepts(proof_envelope.proof_system_marker) {
         true ->
@@ -425,9 +425,9 @@ public machine verify_proof_evidence_bundle(
         false -> {
             let slot: u64 = |proof_declarations|::proof_declaration_slot(declaration_id, declaration_count);
             let clause_kind: u8 = |proof_declarations|::validate_scalar_predicate_clause_body(
-                scalar_param_count,
-                type_params,
-                type_params.length,
+                scalar_parameter_count,
+                type_parameters,
+                type_parameters.length,
                 body_kind,
                 body_type_slot
             );

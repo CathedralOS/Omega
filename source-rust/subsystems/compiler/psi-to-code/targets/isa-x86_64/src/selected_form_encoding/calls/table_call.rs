@@ -13,14 +13,14 @@ pub fn encode_x86_64_selected_table_call_form(
     views: &[RegisterViewId],
     accesses: &[RegisterOperandAccess],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let (reg, offset) = target_x86_64::form_effects::table_call::table_address(record)
+    let (register, offset) = target_x86_64::form_effects::table_call::table_address(record)
         .ok_or(Error::EncodedFormMismatch)?;
     let [o0, o1, o2, o3] = offset.to_le_bytes();
     // `mov r11, [reg + disp32]; call r11` using caller-saved `r11` as the indirect target scratch.
     let bytes = [
-        0x4c | (reg >> 3),
+        0x4c | (register >> 3),
         0x8b,
-        0x98 | (reg & 7),
+        0x98 | (register & 7),
         o0,
         o1,
         o2,

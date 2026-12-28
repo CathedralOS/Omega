@@ -8,175 +8,199 @@
 // and namespace module signatures while keeping ordinary non-build modules
 // untouched and strictly fail-closed.
 
-use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {symbol_table}/resolved_syntax_side_table.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg;
 
 public machine seed_build_prelude_types(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    match |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+    match |resolved_syntax_side_table|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |resolved_syntax_side_table|::SYMBOL_NONE
+            && |typed_syntax_side_table|::is_ok(typed) {
         false -> {},
         true -> {
-            let byte_slice_ty: u32 = intern_byte_slice(typed);
-            let args_inner_slice: u32 = intern_slice(typed, byte_slice_ty);
-            let args_slice_ty: u32 = intern_ref_shared(typed, args_inner_slice);
-            let selected_arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 69u64 });
+            let byte_slice_type: u32 = intern_byte_slice(typed);
+            let arguments_inner_slice: u32 = intern_slice(typed, byte_slice_type);
+            let arguments_slice_type: u32 = intern_ref_shared(typed, arguments_inner_slice);
+            let selected_array_type: u32 = |typed_syntax_side_table|::intern_array(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TYPE_U8,
+                |typed_syntax_side_table|::FixedArrayLength::Literal { value: 69u64 }
+            );
             seed_prelude_type_aliases(resolved, typed);
             seed_prelude_data_lifetimes(resolved, typed);
-            seed_prelude_struct_fields(resolved, typed, byte_slice_ty, args_slice_ty, selected_arr_ty);
+            seed_prelude_struct_fields(resolved, typed, byte_slice_type, arguments_slice_type, selected_array_type);
             seed_prelude_variants(resolved, typed);
-            seed_prelude_variant_fields(resolved, typed, byte_slice_ty);
+            seed_prelude_variant_fields(resolved, typed, byte_slice_type);
             seed_prelude_target_constants(resolved, typed);
             seed_prelude_helpers(resolved, typed);
             seed_prelude_protocol_requirements(resolved, typed);
-            seed_prelude_namespace_machines(resolved, typed, byte_slice_ty);
+            seed_prelude_namespace_machines(resolved, typed, byte_slice_type);
         }
     };
 }
 
 machine intern_slice(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     elem_ty: u32
 ) -> u32 {
-    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, elem_ty, 0u32, 0u32)
+    |typed_syntax_side_table|::intern_type(@mutable typed.pool, |typed_syntax_side_table|::TY_KIND_SLICE, elem_ty, 0u32, 0u32)
 }
 
 machine intern_ref_shared(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     inner_ty: u32
 ) -> u32 {
-    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, inner_ty, |tside|::REF_ACCESS_SHARED, 0u32)
+    |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        inner_ty,
+        |typed_syntax_side_table|::REF_ACCESS_SHARED,
+        0u32
+    )
 }
 
 machine intern_ref_mutable(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     inner_ty: u32
 ) -> u32 {
-    |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, inner_ty, |tside|::REF_ACCESS_MUTABLE, 0u32)
+    |typed_syntax_side_table|::intern_type(
+        @mutable typed.pool,
+        |typed_syntax_side_table|::TY_KIND_REFERENCE,
+        inner_ty,
+        |typed_syntax_side_table|::REF_ACCESS_MUTABLE,
+        0u32
+    )
 }
 
 machine intern_byte_slice(
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
-    let slice_ty: u32 = intern_slice(typed, |tside|::TYPE_U8);
-    intern_ref_shared(typed, slice_ty)
+    let slice_type: u32 = intern_slice(typed, |typed_syntax_side_table|::TYPE_U8);
+    intern_ref_shared(typed, slice_type)
 }
 
 machine set_type_if_absent(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     sym: u32,
     ty: u32
 ) {
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && ty != |tside|::TYPE_NONE && slot < |tside|::MAX_TYPED_SYMBOLS && |tside|::sym_types_get(typed, slot) == |tside|::TYPE_NONE {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && ty != |typed_syntax_side_table|::TYPE_NONE && slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+            && |typed_syntax_side_table|::sym_types_get(typed, slot) == |typed_syntax_side_table|::TYPE_NONE {
         true -> {
-            |tside|::sym_types_set(typed, slot, ty);
+            |typed_syntax_side_table|::sym_types_set(typed, slot, ty);
         },
         false -> {}
     };
 }
 
 machine lookup_root_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     name_text: u32,
     namespace_mask: u32
 ) -> u32 {
     let name_id: u32 = name_text;
     transition name_id == 0u32 {
-        true -> |rside|::SYMBOL_NONE,
-        false -> |rside|::find_direct_child_in_namespace(resolved, |rside|::ROOT_SYMBOL, name_id, namespace_mask)
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> |resolved_syntax_side_table|::find_direct_child_in_namespace(resolved, |resolved_syntax_side_table|::ROOT_SYMBOL, name_id, namespace_mask)
     }
 }
 
 machine lookup_root_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable,
     name_text: u32
 ) -> u32 {
-    let sym: u32 = lookup_root_symbol(resolved, name_text, |rside|::NS_TYPE);
-    let slot: u64 = (sym -| 1u32) as u64;
-    transition sym != |rside|::SYMBOL_NONE && slot < |tside|::MAX_TYPED_SYMBOLS {
-        true -> |tside|::sym_types_get(typed, slot),
-        false -> |tside|::TYPE_NONE
+    let symbol_id: u32 = lookup_root_symbol(resolved, name_text, |resolved_syntax_side_table|::NS_TYPE);
+    let slot: u64 = (symbol_id -| 1u32) as u64;
+    transition symbol_id != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+        true -> |typed_syntax_side_table|::sym_types_get(typed, slot),
+        false -> |typed_syntax_side_table|::TYPE_NONE
     }
 }
 
 machine lookup_child_sym(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     parent: u32,
     kind: u8,
     name_text: u32
 ) -> u32 {
     let name_id: u32 = name_text;
-    transition parent == |rside|::SYMBOL_NONE || name_id == 0u32 {
-        true -> |rside|::SYMBOL_NONE,
-        false -> |rside|::find_child_by_name_and_kind(resolved, parent, name_id, kind)
+    transition parent == |resolved_syntax_side_table|::SYMBOL_NONE || name_id == 0u32 {
+        true -> |resolved_syntax_side_table|::SYMBOL_NONE,
+        false -> |resolved_syntax_side_table|::find_child_by_name_and_kind(resolved, parent, name_id, kind)
     }
 }
 
 machine seed_field_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     owner: u32,
     field_name: u32,
     field_ty: u32
 ) {
-    let field_sym: u32 = lookup_child_sym(resolved, owner, |rside|::KIND_FIELD, field_name);
-    set_type_if_absent(typed, field_sym, field_ty);
+    let field_symbol: u32 = lookup_child_sym(resolved, owner, |resolved_syntax_side_table|::KIND_FIELD, field_name);
+    set_type_if_absent(typed, field_symbol, field_ty);
 }
 
 machine seed_named_field(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     owner: u32,
     field_name: u32,
     type_name: u32
 ) {
-    let field_ty: u32 = lookup_root_type(resolved, typed, type_name);
-    seed_field_type(resolved, typed, owner, field_name, field_ty);
+    let field_type: u32 = lookup_root_type(resolved, typed, type_name);
+    seed_field_type(resolved, typed, owner, field_name, field_type);
 }
 
 machine set_fn_1(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     sym: u32,
     first_param: u32,
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start < |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 1u64) {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start < |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+            @mutable typed.pool,
+            start + 1u64
+        ) {
         false -> {},
         true -> {
-            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start, first_param);
             typed.pool.args_count = (start + 1u64) as u32;
-            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 1u32, ret);
-            set_type_if_absent(typed, sym, fn_ty);
+            let function_type: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, start as u32, 1u32, ret);
+            set_type_if_absent(typed, sym, function_type);
         }
     };
 }
 
 machine set_fn_2(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     sym: u32,
     first_param: u32,
     second_param: u32,
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start + 2u64 <= |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 2u64) {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 2u64 <= |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+            @mutable typed.pool,
+            start + 2u64
+        ) {
         false -> {},
         true -> {
-            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
-            |tside|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start, first_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
             typed.pool.args_count = (start + 2u64) as u32;
-            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 2u32, ret);
-            set_type_if_absent(typed, sym, fn_ty);
+            let function_type: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, start as u32, 2u32, ret);
+            set_type_if_absent(typed, sym, function_type);
         }
     };
 }
 
 machine set_fn_3(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     sym: u32,
     first_param: u32,
     second_param: u32,
@@ -184,21 +208,24 @@ machine set_fn_3(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start + 3u64 <= |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 3u64) {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 3u64 <= |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+            @mutable typed.pool,
+            start + 3u64
+        ) {
         false -> {},
         true -> {
-            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
-            |tside|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
-            |tside|::pool_args_set(@mutable typed.pool, start + 2u64, p2);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start, first_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start + 2u64, p2);
             typed.pool.args_count = (start + 3u64) as u32;
-            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 3u32, ret);
-            set_type_if_absent(typed, sym, fn_ty);
+            let function_type: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, start as u32, 3u32, ret);
+            set_type_if_absent(typed, sym, function_type);
         }
     };
 }
 
 machine set_fn_4(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     sym: u32,
     first_param: u32,
     second_param: u32,
@@ -207,33 +234,36 @@ machine set_fn_4(
     ret: u32
 ) {
     let start: u64 = typed.pool.args_count as u64;
-    match sym != |rside|::SYMBOL_NONE && start + 4u64 <= |tside|::MAX_TYPE_ARGS && |tside|::ensure_type_args(@mutable typed.pool, start + 4u64) {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && start + 4u64 <= |typed_syntax_side_table|::MAX_TYPE_ARGS && |typed_syntax_side_table|::ensure_type_args(
+            @mutable typed.pool,
+            start + 4u64
+        ) {
         false -> {},
         true -> {
-            |tside|::pool_args_set(@mutable typed.pool, start, first_param);
-            |tside|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
-            |tside|::pool_args_set(@mutable typed.pool, start + 2u64, p2);
-            |tside|::pool_args_set(@mutable typed.pool, start + 3u64, p3);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start, first_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start + 1u64, second_param);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start + 2u64, p2);
+            |typed_syntax_side_table|::pool_args_set(@mutable typed.pool, start + 3u64, p3);
             typed.pool.args_count = (start + 4u64) as u32;
-            let fn_ty: u32 = |tside|::finish_signature(@mutable typed.pool, start as u32, 4u32, ret);
-            set_type_if_absent(typed, sym, fn_ty);
+            let function_type: u32 = |typed_syntax_side_table|::finish_signature(@mutable typed.pool, start as u32, 4u32, ret);
+            set_type_if_absent(typed, sym, function_type);
         }
     };
 }
 
 machine seed_prelude_type_aliases(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    let settings_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_group_settings);
-    let test_group_sym: u32 = lookup_root_symbol(resolved, resolved.build_names.type_test_group, |rside|::NS_TYPE);
-    let group_ty: u32 = intern_ref_mutable(typed, settings_ty);
-    set_type_if_absent(typed, test_group_sym, group_ty);
+    let settings_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_group_settings);
+    let test_group_symbol: u32 = lookup_root_symbol(resolved, resolved.build_names.type_test_group, |resolved_syntax_side_table|::NS_TYPE);
+    let group_type: u32 = intern_ref_mutable(typed, settings_type);
+    set_type_if_absent(typed, test_group_symbol, group_type);
 }
 
 machine seed_prelude_struct_fields(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     byte_slice_ty: u32,
     args_slice_ty: u32,
     selected_arr_ty: u32
@@ -255,47 +285,47 @@ machine seed_prelude_struct_fields(
     seed_named_field(resolved, typed, plan, resolved.build_names.member_declarations, resolved.build_names.type_build_declarations);
     seed_named_field(resolved, typed, plan, resolved.build_names.member_tests, resolved.build_names.type_build_tests);
 
-    let build_tests: u32 = lookup_root_symbol(resolved, resolved.build_names.type_build_tests, |rside|::NS_TYPE);
-    seed_field_type(resolved, typed, build_tests, resolved.build_names.member_disabled, |tside|::TYPE_BOOL);
+    let build_tests: u32 = lookup_root_symbol(resolved, resolved.build_names.type_build_tests, |resolved_syntax_side_table|::NS_TYPE);
+    seed_field_type(resolved, typed, build_tests, resolved.build_names.member_disabled, |typed_syntax_side_table|::TYPE_BOOL);
 
-    let group_settings: u32 = lookup_root_symbol(resolved, resolved.build_names.type_test_group_settings, |rside|::NS_TYPE);
-    seed_field_type(resolved, typed, group_settings, resolved.build_names.member_disabled, |tside|::TYPE_BOOL);
+    let group_settings: u32 = lookup_root_symbol(resolved, resolved.build_names.type_test_group_settings, |resolved_syntax_side_table|::NS_TYPE);
+    seed_field_type(resolved, typed, group_settings, resolved.build_names.member_disabled, |typed_syntax_side_table|::TYPE_BOOL);
     seed_named_field(resolved, typed, group_settings, resolved.build_names.member_inputs, resolved.build_names.type_test_invocation_inputs);
 
-    let test_inputs: u32 = lookup_root_symbol(resolved, resolved.build_names.type_test_invocation_inputs, |rside|::NS_TYPE);
-    seed_field_type(resolved, typed, test_inputs, resolved.build_names.member_private_filesystem, |tside|::TYPE_BOOL);
+    let test_inputs: u32 = lookup_root_symbol(resolved, resolved.build_names.type_test_invocation_inputs, |resolved_syntax_side_table|::NS_TYPE);
+    seed_field_type(resolved, typed, test_inputs, resolved.build_names.member_private_filesystem, |typed_syntax_side_table|::TYPE_BOOL);
 
-    let proof_policy: u32 = lookup_root_symbol(resolved, resolved.build_names.type_proof_work_policy, |rside|::NS_TYPE);
-    seed_field_type(resolved, typed, proof_policy, resolved.build_names.member_index_expansion_terms, |tside|::TYPE_U64);
+    let proof_policy: u32 = lookup_root_symbol(resolved, resolved.build_names.type_proof_work_policy, |resolved_syntax_side_table|::NS_TYPE);
+    seed_field_type(resolved, typed, proof_policy, resolved.build_names.member_index_expansion_terms, |typed_syntax_side_table|::TYPE_U64);
 
-    let elf_interp: u32 = lookup_root_symbol(resolved, resolved.build_names.type_elf_interpreter_selection, |rside|::NS_TYPE);
+    let elf_interp: u32 = lookup_root_symbol(resolved, resolved.build_names.type_elf_interpreter_selection, |resolved_syntax_side_table|::NS_TYPE);
     seed_field_type(resolved, typed, elf_interp, resolved.build_names.member_linux_arm64, byte_slice_ty);
     seed_field_type(resolved, typed, elf_interp, resolved.build_names.member_linux_x86_64, byte_slice_ty);
 
-    let optimizations: u32 = lookup_root_symbol(resolved, resolved.build_names.type_optimizations, |rside|::NS_TYPE);
-    seed_field_type(resolved, typed, optimizations, resolved.build_names.member_human_report, |tside|::TYPE_U8);
+    let optimizations: u32 = lookup_root_symbol(resolved, resolved.build_names.type_optimizations, |resolved_syntax_side_table|::NS_TYPE);
+    seed_field_type(resolved, typed, optimizations, resolved.build_names.member_human_report, |typed_syntax_side_table|::TYPE_U8);
     seed_field_type(resolved, typed, optimizations, resolved.build_names.member_selected, selected_arr_ty);
 
-    let dep_desc: u32 = lookup_root_symbol(resolved, resolved.build_names.type_dependency_description, |rside|::NS_TYPE);
+    let dep_desc: u32 = lookup_root_symbol(resolved, resolved.build_names.type_dependency_description, |resolved_syntax_side_table|::NS_TYPE);
     seed_named_field(resolved, typed, dep_desc, resolved.build_names.member_source, resolved.build_names.type_source);
-    seed_field_type(resolved, typed, dep_desc, resolved.build_names.member_explicit_alias, |tside|::TYPE_BOOL);
+    seed_field_type(resolved, typed, dep_desc, resolved.build_names.member_explicit_alias, |typed_syntax_side_table|::TYPE_BOOL);
     seed_field_type(resolved, typed, dep_desc, resolved.build_names.member_alias, byte_slice_ty);
     seed_named_field(resolved, typed, dep_desc, resolved.build_names.member_filesystem, resolved.build_names.type_child_filesystem);
 
-    let borrowed_reg: u32 = lookup_root_symbol(resolved, resolved.build_names.type_borrowed_registration, |rside|::NS_TYPE);
+    let borrowed_reg: u32 = lookup_root_symbol(resolved, resolved.build_names.type_borrowed_registration, |resolved_syntax_side_table|::NS_TYPE);
     seed_named_field(resolved, typed, borrowed_reg, resolved.build_names.member_registration, resolved.build_names.type_dependency_registration);
     seed_named_field(resolved, typed, borrowed_reg, resolved.build_names.member_filesystem, resolved.build_names.type_child_filesystem);
 }
 
 machine seed_prelude_data_lifetimes(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    let prelude_flags: @[bool8] = |rside|::build_prelude_data_slice(resolved);
-    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
-    let lifetime_counts: @[u32] = |rside|::data_lifetime_count_slice(resolved);
-    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length {
+    let prelude_flags: @[bool8] = |resolved_syntax_side_table|::build_prelude_data_slice(resolved);
+    let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
+    let lifetime_counts: @[u32] = |resolved_syntax_side_table|::data_lifetime_count_slice(resolved);
+    transition limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && limit <= kinds.length {
         false -> {},
         true -> walk(prelude_flags, kinds, lifetime_counts, typed, 0u64, limit)
     }
@@ -304,23 +334,26 @@ machine seed_prelude_data_lifetimes(
         prelude_flags: @[bool8],
         kinds: @[u8],
         lifetime_counts: @[u32],
-        typed: @mutable |tside|::TypedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length
+        requires slot <= limit
+            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
+            && limit <= kinds.length
         terminates by limit - slot
     {
-        match slot < limit && |tside|::is_ok(typed) {
+        match slot < limit && |typed_syntax_side_table|::is_ok(typed) {
             false -> {},
             true -> {
                 match slot < typed.data_parameters.length && slot < prelude_flags.length && slot < lifetime_counts.length && prelude_flags[slot]
-                        && kinds[slot] == |rside|::KIND_DATA && lifetime_counts[slot] > 0u32 {
+                        && kinds[slot] == |resolved_syntax_side_table|::KIND_DATA && lifetime_counts[slot] > 0u32 {
                     true -> {
-                        mutable row_w_314: |tside|::DataParameters = |tside|::data_parameters_get(typed, slot);
+                        mutable row_w_314: |typed_syntax_side_table|::DataParameters = |typed_syntax_side_table|::data_parameters_get(typed, slot);
                         row_w_314.lifetimes = lifetime_counts[slot];
-                        |tside|::data_parameters_set(typed, slot, row_w_314);
-                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_DATA_PARAMETERS, slot);
+                        |typed_syntax_side_table|::data_parameters_set(typed, slot, row_w_314);
+                        |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_DATA_PARAMETERS, slot);
                     },
                     false -> {}
                 };
@@ -331,57 +364,59 @@ machine seed_prelude_data_lifetimes(
 }
 
 machine seed_prelude_variants(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
-    let decl_indices: @[u32] = |rside|::symbol_decl_index_slice(resolved);
-    let parents: @[u32] = |rside|::symbol_parent_slice(resolved);
-    let prelude_flags: @[bool8] = |rside|::build_prelude_data_slice(resolved);
-    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length && limit <= decl_indices.length && limit <= parents.length {
+    let kinds: @[u8] = |resolved_syntax_side_table|::symbol_kind_slice(resolved);
+    let declaration_indices: @[u32] = |resolved_syntax_side_table|::symbol_decl_index_slice(resolved);
+    let parents: @[u32] = |resolved_syntax_side_table|::symbol_parent_slice(resolved);
+    let prelude_flags: @[bool8] = |resolved_syntax_side_table|::build_prelude_data_slice(resolved);
+    transition limit <= |resolved_syntax_side_table|::MAX_SYMBOLS && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS && limit <= kinds.length
+            && limit <= declaration_indices.length && limit <= parents.length {
         false -> {},
-        true -> walk(resolved, kinds, decl_indices, parents, prelude_flags, typed, 0u64, limit)
+        true -> walk(resolved, kinds, declaration_indices, parents, prelude_flags, typed, 0u64, limit)
     }
 
     machine walk(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
         kinds: @[u8],
         decl_indices: @[u32],
         parents: @[u32],
         prelude_flags: @[bool8],
-        typed: @mutable |tside|::TypedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         slot: u64,
         limit: u64
     )
         requires slot <= limit
-            && limit <= |rside|::MAX_SYMBOLS
-            && limit <= |tside|::MAX_TYPED_SYMBOLS
+            && limit <= |resolved_syntax_side_table|::MAX_SYMBOLS
+            && limit <= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS
             && limit <= kinds.length
             && limit <= decl_indices.length
             && limit <= parents.length
         terminates by limit - slot
     {
-        match slot < limit && |tside|::is_ok(typed) {
+        match slot < limit && |typed_syntax_side_table|::is_ok(typed) {
             false -> {},
             true -> {
-                match kinds[slot] == |rside|::KIND_VARIANT && decl_indices[slot] == |rside|::NO_ROOT_DECLARATION {
+                match kinds[slot] == |resolved_syntax_side_table|::KIND_VARIANT && decl_indices[slot] == |resolved_syntax_side_table|::NO_ROOT_DECLARATION {
                     true -> {
                         let owner: u32 = parents[slot];
                         let owner_slot: u64 = (owner -| 1u32) as u64;
-                        match owner != |rside|::SYMBOL_NONE && owner_slot < |rside|::MAX_SYMBOLS && owner_slot < prelude_flags.length && prelude_flags[owner_slot] {
+                        match owner != |resolved_syntax_side_table|::SYMBOL_NONE && owner_slot < |resolved_syntax_side_table|::MAX_SYMBOLS && owner_slot < prelude_flags.length
+                                && prelude_flags[owner_slot] {
                             true -> {
-                                let data_ty: u32 = |tside|::sym_types_get(typed, owner_slot);
-                                let variant_sym: u32 = (slot + 1u64) as u32;
-                                set_type_if_absent(typed, variant_sym, data_ty);
-                                match |tside|::variant_owner_get(typed, slot) == |rside|::SYMBOL_NONE {
+                                let data_type: u32 = |typed_syntax_side_table|::sym_types_get(typed, owner_slot);
+                                let variant_symbol: u32 = (slot + 1u64) as u32;
+                                set_type_if_absent(typed, variant_symbol, data_type);
+                                match |typed_syntax_side_table|::variant_owner_get(typed, slot) == |resolved_syntax_side_table|::SYMBOL_NONE {
                                     true -> {
-                                        |tside|::variant_owner_set(typed, slot, owner);
-                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_OWNER, slot);
-                                        match variant_sym == resolved.build_payloads.setting_set {
+                                        |typed_syntax_side_table|::variant_owner_set(typed, slot, owner);
+                                        |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_VARIANT_OWNER, slot);
+                                        match variant_symbol == resolved.build_payloads.setting_set {
                                             true -> {
-                                                |tside|::variant_arity_set(typed, slot, 2u32);
-                                                |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, slot);
+                                                |typed_syntax_side_table|::variant_arity_set(typed, slot, 2u32);
+                                                |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_VARIANT_ARITY, slot);
                                             },
                                             false -> {}
                                         };
@@ -401,62 +436,62 @@ machine seed_prelude_variants(
 }
 
 machine seed_prelude_variant_fields(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     byte_slice_ty: u32
 ) {
-    let ws_members_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_workspace_members);
-    let build_path_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_path);
-    let pkg_sel_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_package_selection);
-    let receipt_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_output_receipt);
-    let req_out_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_required_output);
+    let workspace_members_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_workspace_members);
+    let build_path_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_path);
+    let package_selection_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_package_selection);
+    let receipt_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_output_receipt);
+    let requirement_output_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_required_output);
 
-    seed_payload_type(resolved, typed, resolved.build_payloads.subsystem_value, |tside|::TYPE_U16);
-    seed_payload_type(resolved, typed, resolved.build_payloads.sealed_receipt, receipt_ty);
-    seed_payload_type(resolved, typed, resolved.build_payloads.retry_obligation, req_out_ty);
-    seed_payload_type(resolved, typed, resolved.build_payloads.retry_file, build_path_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.subsystem_value, |typed_syntax_side_table|::TYPE_U16);
+    seed_payload_type(resolved, typed, resolved.build_payloads.sealed_receipt, receipt_type);
+    seed_payload_type(resolved, typed, resolved.build_payloads.retry_obligation, requirement_output_type);
+    seed_payload_type(resolved, typed, resolved.build_payloads.retry_file, build_path_type);
     seed_payload_type(resolved, typed, resolved.build_payloads.package_name, byte_slice_ty);
     seed_payload_type(resolved, typed, resolved.build_payloads.application_name, byte_slice_ty);
     seed_payload_type(resolved, typed, resolved.build_payloads.library_name, byte_slice_ty);
-    seed_payload_type(resolved, typed, resolved.build_payloads.workspace_members, ws_members_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.workspace_members, workspace_members_type);
     seed_payload_type(resolved, typed, resolved.build_payloads.interpreted_entry, byte_slice_ty);
-    seed_payload_type(resolved, typed, resolved.build_payloads.directory_path, build_path_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.directory_path, build_path_type);
     seed_payload_type(resolved, typed, resolved.build_payloads.named_package, byte_slice_ty);
     seed_payload_type(resolved, typed, resolved.build_payloads.path_location, byte_slice_ty);
     seed_payload_type(resolved, typed, resolved.build_payloads.git_repository, byte_slice_ty);
     seed_payload_type(resolved, typed, resolved.build_payloads.git_revision, byte_slice_ty);
-    seed_payload_type(resolved, typed, resolved.build_payloads.git_selection, pkg_sel_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.git_selection, package_selection_type);
     seed_payload_type(resolved, typed, resolved.build_payloads.bundled_name, byte_slice_ty);
 }
 
 machine target_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_syntax_side_table|::TypedSyntaxSideTable
 ) -> u32 {
     let slot: u64 = (resolved.build_target -| 1u32) as u64;
-    transition resolved.build_target != |rside|::SYMBOL_NONE && slot < |tside|::MAX_TYPED_SYMBOLS {
-        true -> |tside|::sym_types_get(typed, slot),
-        false -> |tside|::TYPE_NONE
+    transition resolved.build_target != |resolved_syntax_side_table|::SYMBOL_NONE && slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+        true -> |typed_syntax_side_table|::sym_types_get(typed, slot),
+        false -> |typed_syntax_side_table|::TYPE_NONE
     }
 }
 
 machine seed_prelude_target_constants(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     let target_ty: u32 = target_type(resolved, typed);
     seed(resolved, typed, target_ty, 0u64)
 
     machine seed(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @mutable |tside|::TypedSyntaxSideTable,
+        resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
         target_ty: u32,
         index: u64
     )
-        requires index <= |rside|::BUILD_TARGET_COUNT
-        terminates by |rside|::BUILD_TARGET_COUNT - index
+        requires index <= |resolved_syntax_side_table|::BUILD_TARGET_COUNT
+        terminates by |resolved_syntax_side_table|::BUILD_TARGET_COUNT - index
     {
-        match index < |rside|::BUILD_TARGET_COUNT {
+        match index < |resolved_syntax_side_table|::BUILD_TARGET_COUNT {
             false -> {},
             true -> {
                 set_type_if_absent(typed, resolved.build_targets[index].constant_symbol, target_ty);
@@ -467,37 +502,52 @@ machine seed_prelude_target_constants(
 }
 
 machine seed_prelude_helpers(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
-    let plan_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
-    let plan_mut_ty: u32 = intern_ref_mutable(typed, plan_ty);
+    let plan_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
+    let plan_mutable_type: u32 = intern_ref_mutable(typed, plan_type);
     let target_ty: u32 = target_type(resolved, typed);
-    let crash_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_crash_cause);
-    let auth_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_physical_authority_class);
-    let mode_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_composition_mode);
+    let crash_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_crash_cause);
+    let auth_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_physical_authority_class);
+    let mode_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_composition_mode);
 
-    set_fn_1(typed, resolved.selection_receiver, plan_mut_ty, plan_mut_ty);
-    set_fn_1(typed, resolved.selection_target, target_ty, |tside|::TYPE_U64);
-    set_fn_1(typed, lookup_root_symbol(resolved, resolved.build_names.member_build_exclusion_crash_code, |rside|::NS_VALUE), crash_ty, |tside|::TYPE_U64);
-    set_fn_1(typed, lookup_root_symbol(resolved, resolved.build_names.member_build_exclusion_physical_code, |rside|::NS_VALUE), auth_ty, |tside|::TYPE_U64);
-    set_fn_1(typed, lookup_root_symbol(resolved, resolved.build_names.member_build_selection_independent, |rside|::NS_VALUE), mode_ty, |tside|::TYPE_BOOL);
+    set_fn_1(typed, resolved.selection_receiver, plan_mutable_type, plan_mutable_type);
+    set_fn_1(typed, resolved.selection_target, target_ty, |typed_syntax_side_table|::TYPE_U64);
+    set_fn_1(
+        typed,
+        lookup_root_symbol(resolved, resolved.build_names.member_build_exclusion_crash_code, |resolved_syntax_side_table|::NS_VALUE),
+        crash_type,
+        |typed_syntax_side_table|::TYPE_U64
+    );
+    set_fn_1(
+        typed,
+        lookup_root_symbol(resolved, resolved.build_names.member_build_exclusion_physical_code, |resolved_syntax_side_table|::NS_VALUE),
+        auth_type,
+        |typed_syntax_side_table|::TYPE_U64
+    );
+    set_fn_1(
+        typed,
+        lookup_root_symbol(resolved, resolved.build_names.member_build_selection_independent, |resolved_syntax_side_table|::NS_VALUE),
+        mode_type,
+        |typed_syntax_side_table|::TYPE_BOOL
+    );
 }
 
 machine lookup_protocol_req(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
     trait_sym: u32,
     name_text: u32
 ) -> u32 {
-    let state_sym: u32 = lookup_child_sym(resolved, trait_sym, |rside|::KIND_STATE, name_text);
-    transition state_sym != |rside|::SYMBOL_NONE {
-        true -> state_sym,
-        false -> lookup_child_sym(resolved, trait_sym, |rside|::KIND_MACHINE, name_text)
+    let state_symbol: u32 = lookup_child_sym(resolved, trait_sym, |resolved_syntax_side_table|::KIND_STATE, name_text);
+    transition state_symbol != |resolved_syntax_side_table|::SYMBOL_NONE {
+        true -> state_symbol,
+        false -> lookup_child_sym(resolved, trait_sym, |resolved_syntax_side_table|::KIND_MACHINE, name_text)
     }
 }
 
 machine set_boundary_req_1(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     proto: u32,
     sym: u32,
     first_param: u32,
@@ -505,17 +555,17 @@ machine set_boundary_req_1(
 ) {
     set_fn_1(typed, sym, first_param, ret);
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && |tside|::boundary_owner_get(typed, slot) == 0u32 {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && slot < typed.boundary_owner.length && |typed_syntax_side_table|::boundary_owner_get(typed, slot) == 0u32 {
         true -> {
-            |tside|::boundary_owner_set(typed, slot, proto);
-            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
+            |typed_syntax_side_table|::boundary_owner_set(typed, slot, proto);
+            |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
     };
 }
 
 machine set_boundary_req_2(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     proto: u32,
     sym: u32,
     first_param: u32,
@@ -524,17 +574,17 @@ machine set_boundary_req_2(
 ) {
     set_fn_2(typed, sym, first_param, second_param, ret);
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && |tside|::boundary_owner_get(typed, slot) == 0u32 {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && slot < typed.boundary_owner.length && |typed_syntax_side_table|::boundary_owner_get(typed, slot) == 0u32 {
         true -> {
-            |tside|::boundary_owner_set(typed, slot, proto);
-            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
+            |typed_syntax_side_table|::boundary_owner_set(typed, slot, proto);
+            |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
     };
 }
 
 machine set_boundary_req_3(
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     proto: u32,
     sym: u32,
     first_param: u32,
@@ -544,367 +594,542 @@ machine set_boundary_req_3(
 ) {
     set_fn_3(typed, sym, first_param, second_param, p2, ret);
     let slot: u64 = (sym -| 1u32) as u64;
-    match sym != |rside|::SYMBOL_NONE && slot < typed.boundary_owner.length && |tside|::boundary_owner_get(typed, slot) == 0u32 {
+    match sym != |resolved_syntax_side_table|::SYMBOL_NONE && slot < typed.boundary_owner.length && |typed_syntax_side_table|::boundary_owner_get(typed, slot) == 0u32 {
         true -> {
-            |tside|::boundary_owner_set(typed, slot, proto);
-            |tside|::mark_symbol_dirty(typed, |tside|::COLD_BOUNDARY_OWNER, slot);
+            |typed_syntax_side_table|::boundary_owner_set(typed, slot, proto);
+            |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_BOUNDARY_OWNER, slot);
         },
         false -> {}
     };
 }
 
 machine seed_prelude_protocol_requirements(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable
 ) {
     let proto: u32 = resolved.selection_protocol;
-    match proto == |rside|::SYMBOL_NONE {
+    match proto == |resolved_syntax_side_table|::SYMBOL_NONE {
         true -> {},
         false -> {
-            let plan_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
-            let plan_ref_ty: u32 = intern_ref_shared(typed, plan_ty);
-            let tests_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_tests);
-            let tests_ref_ty: u32 = intern_ref_shared(typed, tests_ty);
-            let settings_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_group_settings);
-            let settings_mut_ty: u32 = intern_ref_mutable(typed, settings_ty);
-            let service_ref_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_boundary_service_reference);
-            let entry_ref_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_entry_ref);
+            let plan_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
+            let plan_reference_type: u32 = intern_ref_shared(typed, plan_type);
+            let tests_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_tests);
+            let tests_reference_type: u32 = intern_ref_shared(typed, tests_type);
+            let settings_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_group_settings);
+            let settings_mutable_type: u32 = intern_ref_mutable(typed, settings_type);
+            let service_reference_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_boundary_service_reference);
+            let entry_reference_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_entry_ref);
 
-            set_boundary_req_1(typed, proto, lookup_protocol_req(resolved, proto, resolved.build_names.member_prepare), plan_ref_ty, |tside|::TYPE_U64);
-            set_boundary_req_1(typed, proto, lookup_protocol_req(resolved, proto, resolved.build_names.member_prepare_tests), tests_ref_ty, |tside|::TYPE_U64);
-            set_boundary_req_1(typed, proto, lookup_protocol_req(resolved, proto, resolved.build_names.member_bind), |tside|::TYPE_U64, |tside|::TYPE_UNIT);
+            set_boundary_req_1(
+                typed,
+                proto,
+                lookup_protocol_req(resolved, proto, resolved.build_names.member_prepare),
+                plan_reference_type,
+                |typed_syntax_side_table|::TYPE_U64
+            );
+            set_boundary_req_1(
+                typed,
+                proto,
+                lookup_protocol_req(resolved, proto, resolved.build_names.member_prepare_tests),
+                tests_reference_type,
+                |typed_syntax_side_table|::TYPE_U64
+            );
+            set_boundary_req_1(
+                typed,
+                proto,
+                lookup_protocol_req(resolved, proto, resolved.build_names.member_bind),
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_UNIT
+            );
             set_boundary_req_2(
                 typed,
                 proto,
                 lookup_protocol_req(resolved, proto, resolved.build_names.member_bind_description),
-                |tside|::TYPE_U64,
-                entry_ref_ty,
-                |tside|::TYPE_UNIT
+                |typed_syntax_side_table|::TYPE_U64,
+                entry_reference_type,
+                |typed_syntax_side_table|::TYPE_UNIT
             );
-            set_boundary_req_1(typed, proto, lookup_protocol_req(resolved, proto, resolved.build_names.member_select), |tside|::TYPE_U64, |tside|::TYPE_UNIT);
+            set_boundary_req_1(
+                typed,
+                proto,
+                lookup_protocol_req(resolved, proto, resolved.build_names.member_select),
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_UNIT
+            );
             set_boundary_req_1(
                 typed,
                 proto,
                 lookup_protocol_req(resolved, proto, resolved.build_names.member_await_provider),
-                |tside|::TYPE_U64,
-                |tside|::TYPE_UNIT
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_UNIT
             );
             set_boundary_req_1(
                 typed,
                 proto,
                 lookup_protocol_req(resolved, proto, resolved.build_names.member_enable_unsafe),
-                |tside|::TYPE_U64,
-                |tside|::TYPE_UNIT
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_UNIT
             );
             set_boundary_req_1(
                 typed,
                 proto,
                 lookup_protocol_req(resolved, proto, resolved.build_names.member_describe_service),
-                |tside|::TYPE_U64,
-                service_ref_ty
+                |typed_syntax_side_table|::TYPE_U64,
+                service_reference_type
             );
             set_boundary_req_1(
                 typed,
                 proto,
                 lookup_protocol_req(resolved, proto, resolved.build_names.member_register_test_group),
-                |tside|::TYPE_U64,
-                settings_mut_ty
+                |typed_syntax_side_table|::TYPE_U64,
+                settings_mutable_type
             );
             set_boundary_req_2(
                 typed,
                 proto,
                 lookup_protocol_req(resolved, proto, resolved.build_names.member_exclude),
-                |tside|::TYPE_U64,
-                |tside|::TYPE_U64,
-                |tside|::TYPE_UNIT
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_UNIT
             );
 
-            let bind_native_sym: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_bind_native);
-            let bind_native_param: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, bind_native_sym, 0u32, 0u32);
-            set_boundary_req_3(typed, proto, bind_native_sym, |tside|::TYPE_U64, |tside|::TYPE_U64, bind_native_param, |tside|::TYPE_UNIT);
+            let bind_native_symbol: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_bind_native);
+            let bind_native_parameter: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                bind_native_symbol,
+                0u32,
+                0u32
+            );
+            set_boundary_req_3(
+                typed,
+                proto,
+                bind_native_symbol,
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_U64,
+                bind_native_parameter,
+                |typed_syntax_side_table|::TYPE_UNIT
+            );
 
-            let export_native_sym: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_export_native);
-            let export_native_param: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, export_native_sym, 0u32, 0u32);
-            set_boundary_req_3(typed, proto, export_native_sym, |tside|::TYPE_U64, |tside|::TYPE_U64, export_native_param, |tside|::TYPE_UNIT);
+            let export_native_symbol: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_export_native);
+            let export_native_parameter: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                export_native_symbol,
+                0u32,
+                0u32
+            );
+            set_boundary_req_3(
+                typed,
+                proto,
+                export_native_symbol,
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_U64,
+                export_native_parameter,
+                |typed_syntax_side_table|::TYPE_UNIT
+            );
 
-            let select_provider_sym: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_select_provider);
-            let select_provider_param: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, select_provider_sym, 0u32, 0u32);
-            set_boundary_req_3(typed, proto, select_provider_sym, |tside|::TYPE_U64, |tside|::TYPE_U64, select_provider_param, |tside|::TYPE_UNIT);
+            let select_provider_symbol: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_select_provider);
+            let select_provider_parameter: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                select_provider_symbol,
+                0u32,
+                0u32
+            );
+            set_boundary_req_3(
+                typed,
+                proto,
+                select_provider_symbol,
+                |typed_syntax_side_table|::TYPE_U64,
+                |typed_syntax_side_table|::TYPE_U64,
+                select_provider_parameter,
+                |typed_syntax_side_table|::TYPE_UNIT
+            );
 
-            let select_opt_sym: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_select_provider_option);
-            let select_opt_param: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, select_opt_sym, 0u32, 0u32);
-            set_boundary_req_2(typed, proto, select_opt_sym, |tside|::TYPE_U64, select_opt_param, |tside|::TYPE_UNIT);
+            let select_provider_option_symbol: u32 = lookup_protocol_req(resolved, proto, resolved.build_names.member_select_provider_option);
+            let select_option_parameter: u32 = |typed_syntax_side_table|::intern_type(
+                @mutable typed.pool,
+                |typed_syntax_side_table|::TY_KIND_GENERIC_PARAM,
+                select_provider_option_symbol,
+                0u32,
+                0u32
+            );
+            set_boundary_req_2(
+                typed,
+                proto,
+                select_provider_option_symbol,
+                |typed_syntax_side_table|::TYPE_U64,
+                select_option_parameter,
+                |typed_syntax_side_table|::TYPE_UNIT
+            );
         }
     };
 }
 
 machine seed_prelude_namespace_machines(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     byte_slice_ty: u32
 ) {
-    let plan_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
-    let plan_ref_ty: u32 = intern_ref_shared(typed, plan_ty);
-    let plan_mut_ty: u32 = intern_ref_mutable(typed, plan_ty);
-    let dep_desc_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_dependency_description);
-    let dep_reg_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_dependency_registration);
-    let dep_reg_ref_ty: u32 = intern_ref_shared(typed, dep_reg_ty);
-    let borrowed_reg_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_borrowed_registration);
-    let dirs_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_directories);
-    let path_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_path);
-    let req_out_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_required_output);
-    let out_comp_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_output_completion);
-    let crash_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_crash_cause);
-    let auth_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_physical_authority_class);
+    let plan_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
+    let plan_reference_type: u32 = intern_ref_shared(typed, plan_type);
+    let plan_mutable_type: u32 = intern_ref_mutable(typed, plan_type);
+    let dependency_description_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_dependency_description);
+    let dependency_registration_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_dependency_registration);
+    let dependency_registration_reference_type: u32 = intern_ref_shared(typed, dependency_registration_type);
+    let borrowed_registration_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_borrowed_registration);
+    let directories_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_directories);
+    let path_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_path);
+    let requirement_output_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_required_output);
+    let output_completion_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_output_completion);
+    let crash_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_crash_cause);
+    let auth_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_physical_authority_class);
 
     let build_mod: u32 = resolved.selection_module;
-    set_fn_2(typed, lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_dependency), plan_mut_ty, dep_desc_ty, dep_reg_ty);
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_dependency_borrowed),
-        plan_mut_ty,
-        dep_desc_ty,
-        borrowed_reg_ty
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_dependency),
+        plan_mutable_type,
+        dependency_description_type,
+        dependency_registration_type
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_finish_borrowed),
-        plan_mut_ty,
-        borrowed_reg_ty,
-        |tside|::TYPE_UNIT
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_dependency_borrowed),
+        plan_mutable_type,
+        dependency_description_type,
+        borrowed_registration_type
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_validate),
-        plan_mut_ty,
-        dep_reg_ref_ty,
-        |tside|::TYPE_UNIT
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_finish_borrowed),
+        plan_mutable_type,
+        borrowed_registration_type,
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_prepare_dependency),
-        plan_mut_ty,
-        dep_reg_ty,
-        |tside|::TYPE_UNIT
-    );
-    set_fn_1(typed, lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_artifact_only), plan_mut_ty, |tside|::TYPE_UNIT);
-    set_fn_2(
-        typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_exclude_crash),
-        plan_mut_ty,
-        crash_ty,
-        |tside|::TYPE_UNIT
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_validate),
+        plan_mutable_type,
+        dependency_registration_reference_type,
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_exclude_physical_authority),
-        plan_mut_ty,
-        auth_ty,
-        |tside|::TYPE_UNIT
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_prepare_dependency),
+        plan_mutable_type,
+        dependency_registration_type,
+        |typed_syntax_side_table|::TYPE_UNIT
+    );
+    set_fn_1(
+        typed,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_artifact_only),
+        plan_mutable_type,
+        |typed_syntax_side_table|::TYPE_UNIT
+    );
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_exclude_crash),
+        plan_mutable_type,
+        crash_type,
+        |typed_syntax_side_table|::TYPE_UNIT
+    );
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_exclude_physical_authority),
+        plan_mutable_type,
+        auth_type,
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_map_readonly),
-        dirs_ty,
-        path_ty,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_map_readonly),
+        directories_type,
+        path_type,
         byte_slice_ty,
-        dirs_ty
+        directories_type
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_map_readwrite),
-        dirs_ty,
-        path_ty,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_map_readwrite),
+        directories_type,
+        path_type,
         byte_slice_ty,
-        dirs_ty
+        directories_type
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_forward_readonly),
-        dirs_ty,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_forward_readonly),
+        directories_type,
         byte_slice_ty,
         byte_slice_ty,
-        dirs_ty
+        directories_type
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_forward_readwrite),
-        dirs_ty,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_forward_readwrite),
+        directories_type,
         byte_slice_ty,
         byte_slice_ty,
-        dirs_ty
+        directories_type
     );
-    set_fn_2(typed, lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_source_path), plan_ref_ty, byte_slice_ty, path_ty);
-    set_fn_2(typed, lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_output_path), plan_ref_ty, byte_slice_ty, path_ty);
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_require_artifact),
-        plan_mut_ty,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_source_path),
+        plan_reference_type,
         byte_slice_ty,
-        req_out_ty
+        path_type
+    );
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_output_path),
+        plan_reference_type,
+        byte_slice_ty,
+        path_type
+    );
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_require_artifact),
+        plan_mutable_type,
+        byte_slice_ty,
+        requirement_output_type
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_fail_artifact),
-        plan_mut_ty,
-        req_out_ty,
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_fail_artifact),
+        plan_mutable_type,
+        requirement_output_type,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, build_mod, |rside|::KIND_MACHINE, resolved.build_names.member_complete_artifact),
-        plan_mut_ty,
-        req_out_ty,
-        path_ty,
-        out_comp_ty
+        lookup_child_sym(resolved, build_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_complete_artifact),
+        plan_mutable_type,
+        requirement_output_type,
+        path_type,
+        output_completion_type
     );
 
-    let test_group_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_test_group);
-    let settings_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_group_settings);
-    let group_ty: u32 = intern_ref_mutable(typed, settings_ty);
+    let test_group_mod: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_test_group
+    );
+    let settings_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_group_settings);
+    let group_type: u32 = intern_ref_mutable(typed, settings_type);
     let target_ty: u32 = target_type(resolved, typed);
-    let test_out_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_output);
-    let engine_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_engine);
-    let policy_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_engine_policy);
+    let test_output_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_output);
+    let engine_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_engine);
+    let policy_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_test_engine_policy);
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_tag),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_tag),
+        group_type,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_stdin),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_stdin),
+        group_type,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_expect),
-        group_ty,
-        test_out_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_expect),
+        group_type,
+        test_output_type,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_seed_file),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_seed_file),
+        group_type,
         byte_slice_ty,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_observe_file),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_observe_file),
+        group_type,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_expect_missing),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_expect_missing),
+        group_type,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_expect_file),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_expect_file),
+        group_type,
         byte_slice_ty,
         byte_slice_ty,
-        |tside|::TYPE_UNIT
+        |typed_syntax_side_table|::TYPE_UNIT
     );
     set_fn_4(
         typed,
-        lookup_child_sym(resolved, test_group_mod, |rside|::KIND_MACHINE, resolved.build_names.member_engine),
-        group_ty,
+        lookup_child_sym(resolved, test_group_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_engine),
+        group_type,
         target_ty,
-        engine_ty,
-        policy_ty,
-        |tside|::TYPE_UNIT
+        engine_type,
+        policy_type,
+        |typed_syntax_side_table|::TYPE_UNIT
     );
 
-    let opt_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_optimizations);
-    let opt_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_optimizations);
-    let opt_mut_ty: u32 = intern_ref_mutable(typed, opt_ty);
-    let opt_enum_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_optimization);
-    set_fn_2(typed, lookup_child_sym(resolved, opt_mod, |rside|::KIND_MACHINE, resolved.build_names.member_enable), opt_mut_ty, opt_enum_ty, |tside|::TYPE_UNIT);
-    set_fn_1(typed, lookup_child_sym(resolved, opt_mod, |rside|::KIND_MACHINE, resolved.build_names.member_emit_report), opt_mut_ty, |tside|::TYPE_UNIT);
-
-    let log_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_build_log);
-    let log_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_log);
-    let log_mut_ty: u32 = intern_ref_mutable(typed, log_ty);
+    let opt_mod: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_optimizations
+    );
+    let optimizations_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_optimizations);
+    let mutable_optimizations_type: u32 = intern_ref_mutable(typed, optimizations_type);
+    let optimization_enum_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_optimization);
     set_fn_2(
         typed,
-        lookup_child_sym(resolved, log_mod, |rside|::KIND_MACHINE, resolved.build_names.member_write_line),
-        log_mut_ty,
-        byte_slice_ty,
-        |tside|::TYPE_UNIT
+        lookup_child_sym(resolved, opt_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_enable),
+        mutable_optimizations_type,
+        optimization_enum_type,
+        |typed_syntax_side_table|::TYPE_UNIT
+    );
+    set_fn_1(
+        typed,
+        lookup_child_sym(resolved, opt_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_emit_report),
+        mutable_optimizations_type,
+        |typed_syntax_side_table|::TYPE_UNIT
     );
 
-    let req_out_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_required_output);
-    let req_out_ref_ty: u32 = intern_ref_shared(typed, req_out_ty);
-    set_fn_1(typed, lookup_child_sym(resolved, req_out_mod, |rside|::KIND_MACHINE, resolved.build_names.member_path), req_out_ref_ty, byte_slice_ty);
+    let log_mod: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_build_log
+    );
+    let log_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_log);
+    let log_mutable_type: u32 = intern_ref_mutable(typed, log_type);
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, log_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_write_line),
+        log_mutable_type,
+        byte_slice_ty,
+        |typed_syntax_side_table|::TYPE_UNIT
+    );
 
-    let schema_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_product_type_schema);
-    let schema_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_type_schema);
-    let schema_ref_ty: u32 = intern_ref_shared(typed, schema_ty);
-    set_fn_1(typed, lookup_child_sym(resolved, schema_mod, |rside|::KIND_MACHINE, resolved.build_names.member_path), schema_ref_ty, byte_slice_ty);
+    let requirement_output_module: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_required_output
+    );
+    let requirement_output_reference_type: u32 = intern_ref_shared(typed, requirement_output_type);
+    set_fn_1(
+        typed,
+        lookup_child_sym(resolved, requirement_output_module, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_path),
+        requirement_output_reference_type,
+        byte_slice_ty
+    );
 
-    let provider_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_product_provider_ref);
-    let provider_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_provider_ref);
-    let provider_ref_ty: u32 = intern_ref_shared(typed, provider_ty);
-    set_fn_1(typed, lookup_child_sym(resolved, provider_mod, |rside|::KIND_MACHINE, resolved.build_names.member_path), provider_ref_ty, byte_slice_ty);
+    let schema_mod: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_product_type_schema
+    );
+    let schema_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_type_schema);
+    let schema_reference_type: u32 = intern_ref_shared(typed, schema_type);
+    set_fn_1(
+        typed,
+        lookup_child_sym(resolved, schema_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_path),
+        schema_reference_type,
+        byte_slice_ty
+    );
 
-    let decl_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, resolved.build_names.type_build_declarations);
-    let decl_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_declarations);
-    let decl_ref_ty: u32 = intern_ref_shared(typed, decl_ty);
-    let entry_ref_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_entry_ref);
+    let provider_mod: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_product_provider_ref
+    );
+    let provider_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_provider_ref);
+    let provider_reference_type: u32 = intern_ref_shared(typed, provider_type);
+    set_fn_1(
+        typed,
+        lookup_child_sym(resolved, provider_mod, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_path),
+        provider_reference_type,
+        byte_slice_ty
+    );
+
+    let declaration_module: u32 = lookup_child_sym(
+        resolved,
+        |resolved_syntax_side_table|::ROOT_SYMBOL,
+        |resolved_syntax_side_table|::KIND_MODULE,
+        resolved.build_names.type_build_declarations
+    );
+    let declaration_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_declarations);
+    let declaration_reference_type: u32 = intern_ref_shared(typed, declaration_type);
+    let entry_reference_type: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_product_entry_ref);
     set_fn_3(
         typed,
-        lookup_child_sym(resolved, decl_mod, |rside|::KIND_MACHINE, resolved.build_names.member_entry),
-        decl_ref_ty,
+        lookup_child_sym(resolved, declaration_module, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_entry),
+        declaration_reference_type,
         byte_slice_ty,
         byte_slice_ty,
-        entry_ref_ty
+        entry_reference_type
     );
-    set_fn_2(typed, lookup_child_sym(resolved, decl_mod, |rside|::KIND_MACHINE, resolved.build_names.member_schema), decl_ref_ty, byte_slice_ty, schema_ty);
-    set_fn_2(typed, lookup_child_sym(resolved, decl_mod, |rside|::KIND_MACHINE, resolved.build_names.member_provider), decl_ref_ty, byte_slice_ty, provider_ty);
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, declaration_module, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_schema),
+        declaration_reference_type,
+        byte_slice_ty,
+        schema_type
+    );
+    set_fn_2(
+        typed,
+        lookup_child_sym(resolved, declaration_module, |resolved_syntax_side_table|::KIND_MACHINE, resolved.build_names.member_provider),
+        declaration_reference_type,
+        byte_slice_ty,
+        provider_type
+    );
 }
 
 // Named payloads have ordinary field symbols. Count each once while
 // installing its type. Positional payloads have no named children.
 machine seed_payload_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
+    resolved: @|resolved_syntax_side_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_syntax_side_table|::TypedSyntaxSideTable,
     field: u32,
     field_type: u32
 ) {
     let slot: u64 = (field -| 1u32) as u64;
     match {
-        field == |rside|::SYMBOL_NONE -> {},
-        slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
+        field == |resolved_syntax_side_table|::SYMBOL_NONE -> {},
+        slot >= |resolved_syntax_side_table|::MAX_SYMBOLS || slot >= |typed_syntax_side_table|::MAX_TYPED_SYMBOLS ->
+            |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
         _ -> {
-            let parent: u32 = |rside|::symbol_parent_get(resolved, slot);
+            let parent: u32 = |resolved_syntax_side_table|::symbol_parent_get(resolved, slot);
             let variant_slot: u64 = (parent -| 1u32) as u64;
-            match parent != |rside|::SYMBOL_NONE && variant_slot < |tside|::MAX_TYPED_SYMBOLS {
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
+            match parent != |resolved_syntax_side_table|::SYMBOL_NONE && variant_slot < |typed_syntax_side_table|::MAX_TYPED_SYMBOLS {
+                false -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
                 true -> {
-                    let arity: u32 = |tside|::variant_arity_get(typed, variant_slot);
+                    let arity: u32 = |typed_syntax_side_table|::variant_arity_get(typed, variant_slot);
                     match {
-                        |tside|::sym_types_get(typed, slot) != |tside|::TYPE_NONE -> {},
+                        |typed_syntax_side_table|::sym_types_get(typed, slot) != |typed_syntax_side_table|::TYPE_NONE -> {},
                         arity < 4294967295u32 -> {
-                            |tside|::variant_arity_set(typed, variant_slot, arity + 1u32);
-                            |tside|::mark_symbol_dirty(typed, |tside|::COLD_VARIANT_ARITY, variant_slot);
+                            |typed_syntax_side_table|::variant_arity_set(typed, variant_slot, arity + 1u32);
+                            |typed_syntax_side_table|::mark_symbol_dirty(typed, |typed_syntax_side_table|::COLD_VARIANT_ARITY, variant_slot);
                             set_type_if_absent(typed, field, field_type);
                         },
-                        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0)
+                        _ -> |typed_syntax_side_table|::record_refusal(typed, |typed_syntax_side_table|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0)
                     }
                 }
             }

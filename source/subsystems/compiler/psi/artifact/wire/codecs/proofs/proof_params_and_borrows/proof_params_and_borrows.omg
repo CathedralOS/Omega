@@ -294,10 +294,14 @@ public machine read_theorem_source(
     requires offset <= byte_length
     ensures result.offset <= byte_length
 {
-    let empty_src: TheoremSourceRow = TheoremSourceRow { tag: 0u8, id_or_pos: 0u64 };
+    let empty_source: TheoremSourceRow = TheoremSourceRow { tag: 0u8, id_or_pos: 0u64 };
     let target: ReadU8 = read_u8(buffer, byte_length, offset);
     let outcome: ReadTheoremSource = match target.code != OK {
-        true -> ReadTheoremSource { code: target.code, offset: target.offset, source: empty_src },
+        true -> ReadTheoremSource {
+                code: target.code,
+                offset: target.offset,
+                source: empty_source
+            },
         _ ->
             match target.value {
                 1u8 -> {
@@ -319,7 +323,7 @@ public machine read_theorem_source(
                 _ -> ReadTheoremSource {
                         code: ERR_INVALID_TAG,
                         offset: target.offset,
-                        source: empty_src
+                        source: empty_source
                     }
             }
     };
@@ -357,14 +361,14 @@ machine write_subjects_loop(
         true -> WireCursor { code: OK, offset: offset },
         _ -> {
             let subject: DataSubjectRow = subjects[subject_index];
-            let c1: WireCursor = write_id(buffer, offset, subject.place);
-            match c1.code != OK {
-                true -> c1,
+            let after_place: WireCursor = write_id(buffer, offset, subject.place);
+            match after_place.code != OK {
+                true -> after_place,
                 _ -> {
-                    let c2: WireCursor = write_id(buffer, c1.offset, subject.structural_type);
-                    match c2.code != OK {
-                        true -> c2,
-                        _ -> write_subjects_loop(buffer, c2.offset, subjects, subject_index + 1u64, end)
+                    let after_structural_type: WireCursor = write_id(buffer, after_place.offset, subject.structural_type);
+                    match after_structural_type.code != OK {
+                        true -> after_structural_type,
+                        _ -> write_subjects_loop(buffer, after_structural_type.offset, subjects, subject_index + 1u64, end)
                     }
                 }
             }
@@ -413,38 +417,44 @@ machine read_subjects_loop(
 public machine write_hypothesis_header_slice(
     buffer: @mutable [u8],
     offset: u64,
-    param_count: u32,
+    parameter_count: u32,
     subjects: @[DataSubjectRow],
     requires_count: u32,
     ensures_count: u32,
-    proof_param_count: u32
+    proof_parameter_count: u32
 ) -> WireCursor
     requires offset <= buffer.length
     ensures result.offset <= buffer.length
 {
     // A hypothesis (proof parameter) cannot carry nested proof parameters.
-    let outcome: WireCursor = match proof_param_count != 0u32 {
+    let outcome: WireCursor = match proof_parameter_count != 0u32 {
         true -> WireCursor { code: ERR_NESTED_PROOF_PARAMS, offset: offset },
         _ ->
             match subjects.length > 4294967295u64 {
                 true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
                 _ -> {
-                    let c0: WireCursor = write_u32_le(buffer, offset, param_count);
-                    match c0.code != OK {
-                        true -> c0,
+                    let after_parameter_count: WireCursor = write_u32_le(buffer, offset, parameter_count);
+                    match after_parameter_count.code != OK {
+                        true -> after_parameter_count,
                         _ -> {
-                            let c1: WireCursor = write_u32_le(buffer, c0.offset, subjects.length as u32);
-                            match c1.code != OK {
-                                true -> c1,
+                            let after_subjects_length: WireCursor = write_u32_le(buffer, after_parameter_count.offset, subjects.length as u32);
+                            match after_subjects_length.code != OK {
+                                true -> after_subjects_length,
                                 _ -> {
-                                    let c2: WireCursor = write_subjects_loop(buffer, c1.offset, subjects, 0u64, subjects.length);
-                                    match c2.code != OK {
-                                        true -> c2,
+                                    let after_subjects_length_2: WireCursor = write_subjects_loop(
+                                        buffer,
+                                        after_subjects_length.offset,
+                                        subjects,
+                                        0u64,
+                                        subjects.length
+                                    );
+                                    match after_subjects_length_2.code != OK {
+                                        true -> after_subjects_length_2,
                                         _ -> {
-                                            let c3: WireCursor = write_u32_le(buffer, c2.offset, requires_count);
-                                            match c3.code != OK {
-                                                true -> c3,
-                                                _ -> write_u32_le(buffer, c3.offset, ensures_count)
+                                            let after_requires_count: WireCursor = write_u32_le(buffer, after_subjects_length_2.offset, requires_count);
+                                            match after_requires_count.code != OK {
+                                                true -> after_requires_count,
+                                                _ -> write_u32_le(buffer, after_requires_count.offset, ensures_count)
                                             }
                                         }
                                     }
@@ -468,11 +478,11 @@ public machine read_hypothesis_header_into(
     requires offset <= byte_length
     ensures result.offset <= byte_length
 {
-    let param_read: ReadU32 = read_u32_le(buffer, byte_length, offset);
+    let parameter_read: ReadU32 = read_u32_le(buffer, byte_length, offset);
     let outcome: ReadHypothesisHeader = match {
-        param_read.code != OK -> hypothesis_header_error(param_read.code, param_read.offset),
+        parameter_read.code != OK -> hypothesis_header_error(parameter_read.code, parameter_read.offset),
         _ -> {
-            let count_read: ReadU32 = read_u32_le(buffer, byte_length, param_read.offset);
+            let count_read: ReadU32 = read_u32_le(buffer, byte_length, parameter_read.offset);
             let subject_count: u64 = count_read.value as u64;
             match {
                 count_read.code != OK -> hypothesis_header_error(count_read.code, count_read.offset),
@@ -481,7 +491,7 @@ public machine read_hypothesis_header_into(
                     let subjects_cursor: WireCursor = read_subjects_loop(buffer, byte_length, count_read.offset, out_subjects, 0u64, subject_count);
                     match {
                         subjects_cursor.code != OK -> hypothesis_header_error(subjects_cursor.code, subjects_cursor.offset),
-                        _ -> finish_hypothesis_counts(buffer, byte_length, subjects_cursor.offset, param_read.value, subject_count)
+                        _ -> finish_hypothesis_counts(buffer, byte_length, subjects_cursor.offset, parameter_read.value, subject_count)
                     }
                 }
             }
@@ -515,11 +525,11 @@ public machine read_hypothesis_header_into(
         requires byte_length <= buffer.length && offset <= byte_length
         ensures result.offset <= byte_length
     {
-        let req_read: ReadU32 = read_u32_le(buffer, byte_length, offset);
+        let requires_count_read: ReadU32 = read_u32_le(buffer, byte_length, offset);
         let outcome: ReadHypothesisHeader = match {
-            req_read.code != OK -> hypothesis_header_error(req_read.code, req_read.offset),
+            requires_count_read.code != OK -> hypothesis_header_error(requires_count_read.code, requires_count_read.offset),
             _ -> {
-                let ens_read: ReadU32 = read_u32_le(buffer, byte_length, req_read.offset);
+                let ens_read: ReadU32 = read_u32_le(buffer, byte_length, requires_count_read.offset);
                 match {
                     ens_read.code != OK -> hypothesis_header_error(ens_read.code, ens_read.offset),
                     _ ->
@@ -528,7 +538,7 @@ public machine read_hypothesis_header_into(
                             offset: ens_read.offset,
                             param_count: param_count,
                             subject_count: subject_count,
-                            requires_count: req_read.value,
+                            requires_count: requires_count_read.value,
                             ensures_count: ens_read.value
                         }
                 }
@@ -688,10 +698,10 @@ public machine write_proof_callable_target(
             match c1.code != OK {
                 true -> c1,
                 _ -> {
-                    let c2: WireCursor = write_id(buffer, c1.offset, target.first_id);
-                    match c2.code != OK {
-                        true -> c2,
-                        _ -> write_id(buffer, c2.offset, target.second_id)
+                    let after_first_id: WireCursor = write_id(buffer, c1.offset, target.first_id);
+                    match after_first_id.code != OK {
+                        true -> after_first_id,
+                        _ -> write_id(buffer, after_first_id.offset, target.second_id)
                     }
                 }
             }
@@ -831,11 +841,11 @@ public machine read_proof_runtime_result(
                         res: ProofRuntimeResult { tag: PO_RES_NO_NORMAL, payload: 0u64 }
                     },
                 3u8 -> {
-                    let st: ReadU64 = read_id(buffer, byte_length, target.offset);
+                    let payload_read: ReadU64 = read_id(buffer, byte_length, target.offset);
                     ReadProofRuntimeResult {
-                        code: st.code,
-                        offset: st.offset,
-                        res: ProofRuntimeResult { tag: PO_RES_STRUCTURAL, payload: st.value }
+                        code: payload_read.code,
+                        offset: payload_read.offset,
+                        res: ProofRuntimeResult { tag: PO_RES_STRUCTURAL, payload: payload_read.value }
                     }
                 },
                 _ -> ReadProofRuntimeResult { code: ERR_INVALID_TAG, offset: target.offset, res: empty }
@@ -882,14 +892,14 @@ public machine write_borrow_boundary(
             match c1.code != OK {
                 true -> c1,
                 _ -> {
-                    let c2: WireCursor = write_u64_le(buffer, c1.offset, right.statement_index);
-                    match c2.code != OK {
-                        true -> c2,
+                    let after_statement_index: WireCursor = write_u64_le(buffer, c1.offset, right.statement_index);
+                    match after_statement_index.code != OK {
+                        true -> after_statement_index,
                         _ -> {
-                            let c3: WireCursor = write_u64_le(buffer, c2.offset, right.call_ordinal);
-                            match c3.code != OK {
-                                true -> c3,
-                                _ -> write_u32_le(buffer, c3.offset, right.target_identity)
+                            let after_call_ordinal: WireCursor = write_u64_le(buffer, after_statement_index.offset, right.call_ordinal);
+                            match after_call_ordinal.code != OK {
+                                true -> after_call_ordinal,
+                                _ -> write_u32_le(buffer, after_call_ordinal.offset, right.target_identity)
                             }
                         }
                     }
@@ -984,31 +994,31 @@ public data ReadBorrowPlaceSegment [copy] {
 public machine write_borrow_place_segment(
     buffer: @mutable [u8],
     offset: u64,
-    seg: BorrowPlaceSegment
+    borrow_place_segment: BorrowPlaceSegment
 ) -> WireCursor
     requires offset <= buffer.length
     ensures result.offset <= buffer.length
 {
-    let outcome: WireCursor = match seg.tag {
+    let outcome: WireCursor = match borrow_place_segment.tag {
         1u8 ->
-            match seg.a > 4294967295u64 {
+            match borrow_place_segment.a > 4294967295u64 {
                 true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
                 _ -> {
                     let c1: WireCursor = write_u8(buffer, offset, PLACE_SEG_FIELD);
                     match c1.code != OK {
                         true -> c1,
-                        _ -> write_u32_le(buffer, c1.offset, seg.a as u32)
+                        _ -> write_u32_le(buffer, c1.offset, borrow_place_segment.a as u32)
                     }
                 }
             },
         2u8 ->
-            match seg.a > 4294967295u64 {
+            match borrow_place_segment.a > 4294967295u64 {
                 true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
                 _ -> {
                     let c1: WireCursor = write_u8(buffer, offset, PLACE_SEG_CASE);
                     match c1.code != OK {
                         true -> c1,
-                        _ -> write_u32_le(buffer, c1.offset, seg.a as u32)
+                        _ -> write_u32_le(buffer, c1.offset, borrow_place_segment.a as u32)
                     }
                 }
             },
@@ -1016,7 +1026,7 @@ public machine write_borrow_place_segment(
             let c1: WireCursor = write_u8(buffer, offset, PLACE_SEG_FIXED_INDEX);
             match c1.code != OK {
                 true -> c1,
-                _ -> write_u64_le(buffer, c1.offset, seg.a)
+                _ -> write_u64_le(buffer, c1.offset, borrow_place_segment.a)
             }
         },
         4u8 -> {
@@ -1024,22 +1034,22 @@ public machine write_borrow_place_segment(
             match c1.code != OK {
                 true -> c1,
                 _ -> {
-                    let c2: WireCursor = write_u64_le(buffer, c1.offset, seg.a);
-                    match c2.code != OK {
-                        true -> c2,
-                        _ -> write_u64_le(buffer, c2.offset, seg.b)
+                    let after_u64_le: WireCursor = write_u64_le(buffer, c1.offset, borrow_place_segment.a);
+                    match after_u64_le.code != OK {
+                        true -> after_u64_le,
+                        _ -> write_u64_le(buffer, after_u64_le.offset, borrow_place_segment.b)
                     }
                 }
             }
         },
         5u8 ->
-            match seg.a > 4294967295u64 {
+            match borrow_place_segment.a > 4294967295u64 {
                 true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
                 _ -> {
                     let c1: WireCursor = write_u8(buffer, offset, PLACE_SEG_CAPTURED_SELECTOR);
                     match c1.code != OK {
                         true -> c1,
-                        _ -> write_u32_le(buffer, c1.offset, seg.a as u32)
+                        _ -> write_u32_le(buffer, c1.offset, borrow_place_segment.a as u32)
                     }
                 }
             },
@@ -1088,22 +1098,22 @@ public machine read_borrow_place_segment(
                     }
                 },
                 4u8 -> {
-                    let first_value: ReadU64 = read_u64_le(buffer, byte_length, target.offset);
-                    match first_value.code != OK {
+                    let u64_le_read: ReadU64 = read_u64_le(buffer, byte_length, target.offset);
+                    match u64_le_read.code != OK {
                         true -> ReadBorrowPlaceSegment {
-                                code: first_value.code,
-                                offset: first_value.offset,
+                                code: u64_le_read.code,
+                                offset: u64_le_read.offset,
                                 seg: empty
                             },
                         _ -> {
-                            let second_value: ReadU64 = read_u64_le(buffer, byte_length, first_value.offset);
+                            let u64_le_read_2: ReadU64 = read_u64_le(buffer, byte_length, u64_le_read.offset);
                             ReadBorrowPlaceSegment {
-                                code: second_value.code,
-                                offset: second_value.offset,
+                                code: u64_le_read_2.code,
+                                offset: u64_le_read_2.offset,
                                 seg: BorrowPlaceSegment {
                                     tag: PLACE_SEG_FIXED_RANGE,
-                                    a: first_value.value,
-                                    b: second_value.value
+                                    a: u64_le_read.value,
+                                    b: u64_le_read_2.value
                                 }
                             }
                         }

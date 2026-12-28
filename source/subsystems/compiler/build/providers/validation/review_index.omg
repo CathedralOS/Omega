@@ -230,11 +230,11 @@ public machine lookup_unique_service_application(
             match first.identity_tag == identity_tag {
                 false -> OptU32 { found: false, value: 0u32 },
                 true -> {
-                    let next_idx: u64 = start + 1u64;
-                    match next_idx < rows.length {
+                    let next_index: u64 = start + 1u64;
+                    match next_index < rows.length {
                         false -> OptU32 { found: true, value: first.service_id },
                         true ->
-                            match rows[next_idx].identity_tag == identity_tag {
+                            match rows[next_index].identity_tag == identity_tag {
                                 true -> OptU32 { found: false, value: 0u32 },
                                 false -> OptU32 { found: true, value: first.service_id }
                             }

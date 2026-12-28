@@ -88,8 +88,8 @@ public machine finite_reach(
     start_row: u64
 ) -> FiniteReachResult {
     mutable active: [u64; 8];
-    mutable active_len: u64 = 0u64;
-    finite_reach_loop(rows, row_count, start_row, @mutable active[..], @mutable active_len, 0u64)
+    mutable active_length: u64 = 0u64;
+    finite_reach_loop(rows, row_count, start_row, @mutable active[..], @mutable active_length, 0u64)
 }
 
 // AuthoredInvocationTarget kind:
@@ -150,16 +150,16 @@ machine insert_target_down(
             true
         },
         true -> {
-            let prev: u64 = position - 1u64;
-            let prev_val: u64 = array[prev];
-            match prev_val <= key {
+            let previous: u64 = position - 1u64;
+            let previous_value: u64 = array[previous];
+            match previous_value <= key {
                 true -> {
                     array[position] = key;
                     true
                 },
                 false -> {
-                    array[position] = prev_val;
-                    insert_target_down(array, key, prev)
+                    array[position] = previous_value;
+                    insert_target_down(array, key, previous)
                 }
             }
         }
@@ -299,8 +299,8 @@ public machine lower_invocations(
                 sorted: false
             },
         true -> {
-            mutable out_len: u64 = 0u64;
-            let error: u64 = lower_invocations_loop(authored, authored_len, params, param_len, @mutable targets[..], @mutable out_len, 0u64);
+            mutable output_length: u64 = 0u64;
+            let error: u64 = lower_invocations_loop(authored, authored_len, params, param_len, @mutable targets[..], @mutable output_length, 0u64);
             match error != 0u64 {
                 true -> InvocationsResult {
                         error_code: error,
@@ -310,17 +310,17 @@ public machine lower_invocations(
                     },
                 false -> {
                     mutable sorted: bool8 = false;
-                    match out_len > 1u64 {
+                    match output_length > 1u64 {
                         true -> {
-                            _ = sort_targets_8(@mutable targets[..], out_len, 1u64);
-                            out_len = dedup_targets_8(@mutable targets[..], out_len, 1u64, 1u64);
+                            _ = sort_targets_8(@mutable targets[..], output_length, 1u64);
+                            output_length = dedup_targets_8(@mutable targets[..], output_length, 1u64, 1u64);
                             sorted = true;
                         },
                         false -> {}
                     };
                     InvocationsResult {
                         error_code: 0u64,
-                        count: out_len,
+                        count: output_length,
                         targets: targets,
                         sorted: sorted
                     }

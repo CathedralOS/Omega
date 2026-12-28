@@ -146,27 +146,27 @@ pub(super) fn emit_strict_mul_laws(
             let int_type = builder.c0(core.int);
             let one = builder.c0(core.int_one);
             let neg_one = builder.app1(core.int_neg, one);
-            let x1 = builder.app2(core.int_add, left_term, one);
+            let integer_sum_1 = builder.app2(core.int_add, left_term, one);
             let x1_le_y = builder.apps(
                 builder.c0(order_laws.int_lt_to_add_one_le),
                 &[left_term, right_term, h_lt],
             );
             let added = builder.apps(
                 builder.c0(order_laws.int_add_monotone),
-                &[x1, right_term, neg_one, x1_le_y],
+                &[integer_sum_1, right_term, neg_one, x1_le_y],
             );
-            let lhs0 = builder.app2(core.int_add, x1, neg_one);
+            let integer_sum_0 = builder.app2(core.int_add, integer_sum_1, neg_one);
             let s1 = builder.app2(
                 core.int_add,
                 left_term,
                 builder.app2(core.int_add, one, neg_one),
             );
-            let s2 = builder.app2(core.int_add, left_term, builder.c0(core.int_zero));
-            let e1 = builder.apps(
+            let integer_sum_2 = builder.app2(core.int_add, left_term, builder.c0(core.int_zero));
+            let multi_argument_application_1 = builder.apps(
                 builder.c0(order_laws.int_add_assoc),
                 &[left_term, one, neg_one],
             );
-            let e2 = builder.cong(
+            let congruence_proof_2 = builder.cong(
                 int_type,
                 int_type,
                 builder.lam("t", int_type, |builder| {
@@ -180,13 +180,21 @@ pub(super) fn emit_strict_mul_laws(
                 builder.c0(core.int_zero),
                 builder.app1(order_laws.int_add_neg_right, one),
             );
-            let e3 = builder.app1(order_laws.int_add_zero_right, left_term);
-            let lhs_eq =
-                builder.trans_chain(int_type, lhs0, &[(s1, e1), (s2, e2), (left_term, e3)]);
+            let integer_add_zero_right_application_3 =
+                builder.app1(order_laws.int_add_zero_right, left_term);
+            let lhs_eq = builder.trans_chain(
+                int_type,
+                integer_sum_0,
+                &[
+                    (s1, multi_argument_application_1),
+                    (integer_sum_2, congruence_proof_2),
+                    (left_term, integer_add_zero_right_application_3),
+                ],
+            );
             builder.apps(
                 builder.c0(order_laws.int_le_subst_left),
                 &[
-                    lhs0,
+                    integer_sum_0,
                     left_term,
                     builder.app2(core.int_sub, right_term, one),
                     lhs_eq,
@@ -322,7 +330,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let cc = kernel_term!(builder, (var c));
                                                     let hb = kernel_term!(builder, (var hb));
                                                     let ha = kernel_term!(builder, (var ha));
-                                                    let ha0 = kernel_term!(builder, (shift h_a_le_0, 0, 2));
+                                                    let shifted_term_0 = kernel_term!(builder, (shift h_a_le_0, 0, 2));
                                                     let quotient = kernel_term!(builder, (call div_ops.int_quot, dividend, bb));
                                                     let cm1 = kernel_term!(builder, (call core.int_sub, cc, (decl core.int_one)));
                                                     let q_le_cm1 = lt_to_le_sub_one(
@@ -332,7 +340,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let qb =
                                                         kernel_term!(builder, (call core.int_mul, quotient, bb));
                                                     let qb_le_cm1b = kernel_term!(builder, (call mul_laws.int_mul_monotone_pos, quotient, cm1, bb, q_le_cm1, hb));
-                                                    let a_le_qb = kernel_term!(builder, (call int_div_bound_nonpos, dividend, bb, ha0));
+                                                    let a_le_qb = kernel_term!(builder, (call int_div_bound_nonpos, dividend, bb, shifted_term_0));
                                                     let a_le_cm1b = kernel_term!(builder, (call order_laws.int_le_trans, dividend, qb, cm1b, a_le_qb, qb_le_cm1b));
                                                     let cm1b_lt_cm1b = kernel_term!(builder, (call order_laws.int_lt_le_trans, cm1b, dividend, cm1b, ha, a_le_cm1b));
                                                     let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, cm1b, cm1b_lt_cm1b));
@@ -405,7 +413,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let cc = kernel_term!(builder, (var c));
                                                     let hb = kernel_term!(builder, (var hb));
                                                     let ha = kernel_term!(builder, (var ha));
-                                                    let ha0 = kernel_term!(builder, (shift h_a_le_0, 0, 2));
+                                                    let shifted_term_0 = kernel_term!(builder, (shift h_a_le_0, 0, 2));
                                                     let quotient = kernel_term!(builder, (call div_ops.int_quot, dividend, bb));
                                                     let c1 = kernel_term!(builder, (call core.int_add, cc, (decl core.int_one)));
                                                     let c1_le_q = kernel_term!(builder, (call order_laws.int_lt_to_add_one_le, cc, quotient, h_c_lt_q));
@@ -413,7 +421,7 @@ pub(super) fn emit_strict_mul_laws(
                                                     let qb =
                                                         kernel_term!(builder, (call core.int_mul, quotient, bb));
                                                     let qb_le_c1b = kernel_term!(builder, (call mul_laws.int_mul_antitone_neg, c1, quotient, bb, c1_le_q, hb));
-                                                    let a_le_qb = kernel_term!(builder, (call int_div_bound_nonpos, dividend, bb, ha0));
+                                                    let a_le_qb = kernel_term!(builder, (call int_div_bound_nonpos, dividend, bb, shifted_term_0));
                                                     let a_le_c1b = kernel_term!(builder, (call order_laws.int_le_trans, dividend, qb, c1b, a_le_qb, qb_le_c1b));
                                                     let c1b_lt_c1b = kernel_term!(builder, (call order_laws.int_lt_le_trans, c1b, dividend, c1b, ha, a_le_c1b));
                                                     let absurd = kernel_term!(builder, (call order_laws.int_lt_irrefl, c1b, c1b_lt_c1b));

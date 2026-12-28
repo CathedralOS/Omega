@@ -26,24 +26,24 @@ fn build_multi_page_forest() -> (
     // Page 1: items, expressions, statements, NO type references (tests leading empty page).
     item_handles.push(forest.push_root_item(Item::Use(UseItem::default())));
     item_handles.push(forest.push_root_item(Item::Use(UseItem::default())));
-    let first_expr = forest
+    let first_expression = forest
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
-    let second_expr = forest.expressions.insert(ExpressionNode::Boolean(true));
-    expression_handles.push(first_expr);
-    expression_handles.push(second_expr);
+    let second_expression = forest.expressions.insert(ExpressionNode::Boolean(true));
+    expression_handles.push(first_expression);
+    expression_handles.push(second_expression);
     statement_handles.push(
         forest
             .statements
-            .insert(StatementNode::Expression(first_expr)),
+            .insert(StatementNode::Expression(first_expression)),
     );
 
     // Page 2: expressions and type references, NO items or statements (tests interior gap).
     forest.begin_page(2);
-    let third_expr = forest
+    let third_expression = forest
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(20)));
-    expression_handles.push(third_expr);
+    expression_handles.push(third_expression);
     type_reference_handles.push(forest.type_references.insert_unit());
     type_reference_handles.push(
         forest
@@ -54,23 +54,23 @@ fn build_multi_page_forest() -> (
     // Page 4 (skipping generation 3 completely): all four arenas populated.
     let mut adopted_unit = SyntaxTrees::new_with_generation(SourceId(2), 4);
     item_handles.push(adopted_unit.push_root_item(Item::Use(UseItem::default())));
-    let fourth_expr = adopted_unit
+    let fourth_expression = adopted_unit
         .expressions
         .insert(ExpressionNode::Integer(IntegerLiteral::from_value(40)));
-    let fifth_expr = adopted_unit
+    let fifth_expression = adopted_unit
         .expressions
         .insert(ExpressionNode::Boolean(false));
-    expression_handles.push(fourth_expr);
-    expression_handles.push(fifth_expr);
+    expression_handles.push(fourth_expression);
+    expression_handles.push(fifth_expression);
     statement_handles.push(
         adopted_unit
             .statements
-            .insert(StatementNode::Expression(fourth_expr)),
+            .insert(StatementNode::Expression(fourth_expression)),
     );
     statement_handles.push(
         adopted_unit
             .statements
-            .insert(StatementNode::Expression(fifth_expr)),
+            .insert(StatementNode::Expression(fifth_expression)),
     );
     type_reference_handles.push(
         adopted_unit

@@ -160,15 +160,15 @@ fn ordered<T: Ord>(rows: &[T]) -> bool {
 }
 
 fn is_sorted_subset<T: Ord>(subset: &[T], superset: &[T]) -> bool {
-    let mut sup_idx = 0usize;
+    let mut sup_index = 0usize;
     for item in subset {
-        while sup_idx < superset.len() && &superset[sup_idx] < item {
-            sup_idx += 1;
+        while sup_index < superset.len() && &superset[sup_index] < item {
+            sup_index += 1;
         }
-        if sup_idx >= superset.len() || &superset[sup_idx] != item {
+        if sup_index >= superset.len() || &superset[sup_index] != item {
             return false;
         }
-        sup_idx += 1;
+        sup_index += 1;
     }
     true
 }

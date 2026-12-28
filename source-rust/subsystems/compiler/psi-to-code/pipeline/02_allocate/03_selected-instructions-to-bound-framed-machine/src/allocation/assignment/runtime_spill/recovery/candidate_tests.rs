@@ -140,11 +140,11 @@ fn append_slice<T: Clone>(
         return selected_instructions::LiveRangeSlice::EMPTY;
     }
     let start = slot.len();
-    let len = items.len();
+    let item_count = items.len();
     let mut combined = slot.to_vec();
     combined.extend(items);
     *slot = combined.into_boxed_slice();
-    selected_instructions::LiveRangeSlice::from_parts(start, len)
+    selected_instructions::LiveRangeSlice::from_parts(start, item_count)
 }
 
 fn push_virtual_range(
@@ -812,10 +812,10 @@ fn nested_loop_depth_and_deterministic_vreg_tie_breaking() {
         Vec::new(),
     );
     // Reg 3 & Reg 4: tied outer-loop values (both 1 use in block 4, same live points).
-    for reg in [4u32, 3u32] {
+    for register in [4u32, 3u32] {
         push_virtual_range(
             &mut ranges,
-            VirtualRegisterId(reg),
+            VirtualRegisterId(register),
             RegisterClassId(0),
             vec![occ(45)],
             vec![LiveRangeFragment {
@@ -1192,7 +1192,7 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
         vec![4, 1],
         vec![],
     ];
-    let preds = vec![
+    let predecessors = vec![
         vec![],
         vec![0, 2, 4],
         vec![1, 3],
@@ -1202,7 +1202,7 @@ fn natural_and_scc_loop_depth_avoids_state_machine_inflation() {
     ];
     let dom = crate::allocation::BlockDominance::of_function(0, &function).unwrap();
     let mut exits = Vec::new();
-    let depths = natural_and_scc_loop_depths(6, &adj, &preds, Some(&dom), |src, tgt| {
+    let depths = natural_and_scc_loop_depths(6, &adj, &predecessors, Some(&dom), |src, tgt| {
         exits.push((src, tgt))
     });
     exits.sort_unstable();

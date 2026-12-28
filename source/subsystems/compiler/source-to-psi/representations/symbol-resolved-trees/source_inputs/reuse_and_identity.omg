@@ -2,7 +2,7 @@
 // heapsort/dedup finalization, two-pointer dependency filtering, and sorted
 // `selected_ids` helpers matching `symbol-table/source_inputs/reuse_and_identity.rs`.
 
-use source_inputs.omg as si;
+use source_inputs.omg;
 
 public data ToolchainIdentityRow [copy] {
     source_id: u64;
@@ -39,10 +39,10 @@ machine lower_bound_identity_step(
             match half_span < remaining_span && half_span < limit - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match entries[mid].source_id < target_source {
+                    let midpoint: u64 = low_index + half_span;
+                    match entries[midpoint].source_id < target_source {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= limit && next_span <= limit - next_low && next_span < remaining_span {
                                 true -> lower_bound_identity_step(entries, limit, target_source, next_low, next_span),
@@ -185,7 +185,7 @@ public data PackageDependencyRow [copy] {
 }
 
 machine collect_kept_packages_loop(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     selected_flags: @[bool8],
     file_index: u64,
     packages_out: @mutable [u64],
@@ -200,7 +200,7 @@ machine collect_kept_packages_loop(
     let outcome: u64 = match file_index < files.length {
         false -> collected_count,
         true -> {
-            let file: |si|::SourceFileMeta = files[file_index];
+            let file: |source_inputs|::SourceFileMeta = files[file_index];
             let keep: bool8 = selected_flags[file_index] && file.has_package_identity;
             match keep {
                 false -> collect_kept_packages_loop(files, selected_flags, file_index + 1u64, packages_out, collected_count),
@@ -369,7 +369,7 @@ machine dedup_sorted_u64_loop(
 }
 
 public machine finalize_kept_packages(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     selected_flags: @[bool8],
     packages_out: @mutable [u64]
 ) -> u64
@@ -517,10 +517,10 @@ machine lower_bound_u64_step(
             match half_span < remaining_span && half_span < limit - low_index {
                 false -> low_index,
                 true -> {
-                    let mid: u64 = low_index + half_span;
-                    match values[mid] < target {
+                    let midpoint: u64 = low_index + half_span;
+                    match values[midpoint] < target {
                         true -> {
-                            let next_low: u64 = mid + 1u64;
+                            let next_low: u64 = midpoint + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
                             match next_low <= limit && next_span <= limit - next_low && next_span < remaining_span {
                                 true -> lower_bound_u64_step(values, limit, target, next_low, next_span),
@@ -588,7 +588,7 @@ public machine insert_selected_id_sorted(
 }
 
 machine collect_kept_packages_selected_loop(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     selected_ids: @[u64],
     selected_count: u64,
     sel_index: u64,
@@ -608,7 +608,7 @@ machine collect_kept_packages_selected_loop(
             match fid < files.length {
                 false -> collect_kept_packages_selected_loop(files, selected_ids, selected_count, sel_index + 1u64, packages_out, collected_count),
                 true -> {
-                    let file: |si|::SourceFileMeta = files[fid];
+                    let file: |source_inputs|::SourceFileMeta = files[fid];
                     match file.has_package_identity {
                         false -> collect_kept_packages_selected_loop(files, selected_ids, selected_count, sel_index + 1u64, packages_out, collected_count),
                         true -> {
@@ -641,7 +641,7 @@ machine collect_kept_packages_selected_loop(
 }
 
 public machine finalize_kept_packages_selected(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     selected_ids: @[u64],
     selected_count: u64,
     packages_out: @mutable [u64]
@@ -687,7 +687,7 @@ public data ToolchainIdentityMatchResult [copy] {
 }
 
 machine collect_matching_toolchain_identities_loop(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     digests: @[AdmittedToolchainDigest],
     select_all: bool8,
     explicit_flags: @[bool8],
@@ -711,8 +711,8 @@ machine collect_matching_toolchain_identities_loop(
                 failing_source_id: 0u64
             },
         true -> {
-            let file: |si|::SourceFileMeta = files[index];
-            let selected: bool8 = |si|::source_is_selected(files.length, select_all, explicit_flags, file.source_id);
+            let file: |source_inputs|::SourceFileMeta = files[index];
+            let selected: bool8 = |source_inputs|::source_is_selected(files.length, select_all, explicit_flags, file.source_id);
             let keep: bool8 = match use_keep_flags {
                 true -> keep_flags[index],
                 false -> file.package_root_id != excluded_root_id
@@ -801,7 +801,7 @@ machine collect_matching_toolchain_identities_loop(
     `SourceMap::toolchain_source_identities_matching`).
 */
 public machine toolchain_source_identities_matching(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     digests: @[AdmittedToolchainDigest],
     select_all: bool8,
     explicit_flags: @[bool8],
@@ -819,7 +819,7 @@ public machine toolchain_source_identities_matching(
     calling `toolchain_source_identities_matching(|file| file.package_root != core_root)`.
 */
 public machine toolchain_source_identities_excluding_root(
-    files: @[|si|::SourceFileMeta],
+    files: @[|source_inputs|::SourceFileMeta],
     digests: @[AdmittedToolchainDigest],
     select_all: bool8,
     explicit_flags: @[bool8],

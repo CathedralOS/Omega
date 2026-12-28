@@ -1075,13 +1075,13 @@ pub fn borrowed_address_liveness(
     machine: &TerminalMachine,
     types: &[StructuralTypeDeclaration],
 ) -> Result<BorrowedAddressLiveness, Error> {
-    let has_borrowed_block_param = machine.blocks.iter().any(|block| {
+    let has_borrowed_block_parameter = machine.blocks.iter().any(|block| {
         block
             .structural_parameters
             .iter()
             .any(|parameter| parameter.access != StructuralAccess::Owned)
     });
-    if !has_borrowed_block_param {
+    if !has_borrowed_block_parameter {
         return Ok(BorrowedAddressLiveness {
             headers: IdSet::new(),
             blocks: (0..machine.blocks.len()).map(|_| None).collect(),

@@ -78,13 +78,13 @@ fn returned_borrow_keeps_its_input_lifetime_across_atomic_storage() {
         semantic_vocabulary::ReferenceOriginExtent::Projected
     );
 
-    let bad = SOURCE.replace(
+    let invalid_case = SOURCE.replace(
         "BorrowedCell { cell: cell }",
         "mutable local: Cell; BorrowedCell { cell: @local }",
     );
     let (built, report) = project::check(
         "invocation-local-atomic-storage",
-        &[("build.omg", BUILD), ("main.omg", &bad)],
+        &[("build.omg", BUILD), ("main.omg", &invalid_case)],
         &publish,
     );
     assert!(
@@ -131,8 +131,8 @@ fn with_cell_provider(
             ("application/main.omg", consumer),
         ],
     );
-    let app = scratch.path().join("application");
-    check(&app);
+    let application_directory = scratch.path().join("application");
+    check(&application_directory);
 }
 
 fn forwarding_cell_provider() -> String {
@@ -250,9 +250,9 @@ fn returned_cell_and_its_input_share_the_same_atomic_storage() {
         } else {
             consumer.to_owned()
         };
-        with_cell_provider(provider, &program, target, |app| {
+        with_cell_provider(provider, &program, target, |application_directory| {
             let (built, report) = project::status(&project::omega(
-                app,
+                application_directory,
                 &[
                     "build",
                     "--target",
@@ -264,9 +264,12 @@ fn returned_cell_and_its_input_share_the_same_atomic_storage() {
             ));
             assert!(built, "{name}: {report}");
             let executable = format!("viewer{}", std::env::consts::EXE_SUFFIX);
-            project::assert_native_returns(&app.join("out").join(executable), name);
+            project::assert_native_returns(
+                &application_directory.join("out").join(executable),
+                name,
+            );
             let (ran, report) = project::status(&project::omega(
-                app,
+                application_directory,
                 &[
                     "run",
                     "--target",
@@ -284,9 +287,9 @@ fn returned_cell_and_its_input_share_the_same_atomic_storage() {
     transition previous == 1 { true -> observe(cell), false -> done(previous) }
     machine done(value: u32) -> u32 { value }"#,
                 );
-                project::write(app, &[("main.omg", &retry)]);
+                project::write(application_directory, &[("main.omg", &retry)]);
                 let (built, report) = project::status(&project::omega(
-                    app,
+                    application_directory,
                     &["--check", "--target", target, "build.omg"],
                 ));
                 assert!(
@@ -301,20 +304,25 @@ fn returned_cell_and_its_input_share_the_same_atomic_storage() {
 #[test]
 fn psi_runs_the_worker_using_the_returned_cell() {
     for provider in [SOURCE, forwarding_cell_provider().as_str()] {
-        with_cell_provider(provider, ATOMIC_USER, "linux_x86_64", |app| {
-            let (ran, report) = project::status(&project::omega(
-                app,
-                &[
-                    "run",
-                    "--target",
-                    "linux_x86_64",
-                    "--psi-work-budget",
-                    "10000",
-                    "build.omg",
-                ],
-            ));
-            assert!(ran, "{report}");
-        });
+        with_cell_provider(
+            provider,
+            ATOMIC_USER,
+            "linux_x86_64",
+            |application_directory| {
+                let (ran, report) = project::status(&project::omega(
+                    application_directory,
+                    &[
+                        "run",
+                        "--target",
+                        "linux_x86_64",
+                        "--psi-work-budget",
+                        "10000",
+                        "build.omg",
+                    ],
+                ));
+                assert!(ran, "{report}");
+            },
+        );
     }
 }
 
@@ -387,7 +395,7 @@ public boundary trait Loan {
 public CellLoans satisfies Loan {
     machine read<'storage>(cell: @'storage Cell) -> u32 { cell.word }
 }"#;
-    let main = r#"use {signals}/main.omg as cells;
+    let main_source = r#"use {signals}/main.omg as cells;
 machine main() reaches |cells|::Loan {
     let cell: |cells|::Cell = |cells|::Cell { word: 31 };
     let value: u32 = |cells|::Loan::read(@cell);
@@ -398,7 +406,7 @@ machine main() reaches |cells|::Loan {
             ("supplier/build.omg", &package),
             ("supplier/main.omg", supplier),
             ("application/build.omg", &build),
-            ("application/main.omg", main),
+            ("application/main.omg", main_source),
         ],
     );
     let root = scratch.path().join("application");

@@ -1,5 +1,5 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
+use {system}/virtual_memory/virtual_memory.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
 // constraint_identity.rs::normalized_declared_domain_identity. A constraint
 // on a Product parameter belongs to the declaring file and its attachment.
 // Resolve each attachment in the parameter's file or its written import.
@@ -219,21 +219,21 @@ machine select(
 // Match the reference normalizer's byte order and collapse duplicate
 // coordinates before framing them as constraint atoms.
 data Names [linear] {
-    bytes: |db|::DynamicBuffer<u8>;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     window: u64;
     writer: |encoding|::Writer;
-    spans: |db|::DynamicBuffer<|records|::ByteSpan>;
+    spans: |dynamic_buffer|::DynamicBuffer<|records|::ByteSpan>;
     count: u64;
 }
 
 machine release_names(
     names: Names
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { bytes, spans, .. } = move names;
-    |db|::release::<u8>(move bytes);
-    |db|::release::<|records|::ByteSpan>(move spans);
+    |dynamic_buffer|::release::<u8>(move bytes);
+    |dynamic_buffer|::release::<|records|::ByteSpan>(move spans);
 }
 
 machine compare(
@@ -369,8 +369,8 @@ machine sort_names(
     names: @mutable Names
 ) {
     let count: u64 = names.count;
-    let bytes: @[u8] = |db|::as_slice::<u8>(@names.bytes);
-    let spans: @mutable [|records|::ByteSpan] = |db|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@names.bytes);
+    let spans: @mutable [|records|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
     match count > 1 && count <= spans.length {
         false -> {},
         true -> {
@@ -392,7 +392,7 @@ machine collect(
     end: u64,
     names: @mutable Names
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     requires index <= end
     terminates by end - index
 {
@@ -400,13 +400,13 @@ machine collect(
     let outcome: bool8 = match {
         index == end -> true,
         index >= table.constraints.length || start > 18446744073709551615u64 - names.window -> false,
-        !|db|::ensure_len_zeroed_in_place::<u8>(@mutable names.bytes, start + names.window) -> false,
-        !select(file, source, product, table, generation, |types|::tref_constraints_get(table, index), carrier, qualified, |db|::as_mut_slice::<u8>(@mutable names.bytes), @mutable names.writer) ->
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(@mutable names.bytes, start + names.window) -> false,
+        !select(file, source, product, table, generation, |types|::tref_constraints_get(table, index), carrier, qualified, |dynamic_buffer|::as_mut_slice::<u8>(@mutable names.bytes), @mutable names.writer) ->
             false,
         _ -> {
             let length: u64 = names.writer.length;
             let count: u64 = names.count;
-            let spans: @mutable [|records|::ByteSpan] = |db|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
+            let spans: @mutable [|records|::ByteSpan] = |dynamic_buffer|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
             match {
                 start >= length || length > names.bytes.length || count >= spans.length -> false,
                 _ -> {
@@ -429,8 +429,8 @@ machine write(
     requires index <= names.count
     terminates by names.count - index
 {
-    let bytes: @[u8] = |db|::as_slice::<u8>(@names.bytes);
-    let spans: @[|records|::ByteSpan] = |db|::as_slice::<|records|::ByteSpan>(@names.spans);
+    let bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@names.bytes);
+    let spans: @[|records|::ByteSpan] = |dynamic_buffer|::as_slice::<|records|::ByteSpan>(@names.spans);
     let outcome: bool8 = match {
         !writer.ok -> false,
         index == names.count -> index != 0,
@@ -465,7 +465,7 @@ public machine append(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let base: u64 = (span.start.arena_index as u64) -| 1;
     let end: u64 = base + (span.count as u64);
@@ -473,15 +473,15 @@ public machine append(
         generation == 0 || span.start.generation != generation || span.start.arena_index == 0 || span.count == 0 -> false,
         end > table.constraint_count || end > table.constraints.length -> false,
         _ ->
-            match |db|::allocate_zeroed::<|records|::ByteSpan>(end - base) {
-                |db|::CreateOutcome::Failed -> false,
-                |db|::CreateOutcome::Ok { buffer as spans } ->
-                    match |db|::allocate_zeroed::<u8>(0u64) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<|records|::ByteSpan>(move spans);
+            match |dynamic_buffer|::allocate_zeroed::<|records|::ByteSpan>(end - base) {
+                |dynamic_buffer|::CreateOutcome::Failed -> false,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as spans } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<|records|::ByteSpan>(move spans);
                             false
                         },
-                        |db|::CreateOutcome::Ok { buffer as bytes } -> {
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as bytes } -> {
                             // Each distinct name must fit the destination. Duplicates
                             // share one output atom but still need a sortable span.
                             mutable names: Names = Names {

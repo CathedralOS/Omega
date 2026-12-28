@@ -217,8 +217,8 @@ fn scalar_zero_bytes_specializes_straight_line_and_tight_loops() {
         family: Family::ZeroBytes,
         variant: 0,
     };
-    for dst in [0u8, 12u8, 13u8] {
-        let canonical = zero_bytes::encode_scalar_bytes([dst, 9, 10]);
+    for destination_register in [0u8, 12u8, 13u8] {
+        let canonical = zero_bytes::encode_scalar_bytes([destination_register, 9, 10]);
         assert_eq!(canonical.len(), 54);
         for length in [0u64, 1, 3, 7, 8, 15, 16, 32, 64, 128, 129, 255, 256, 4096] {
             let mut bytes = canonical.to_vec();
@@ -226,10 +226,10 @@ fn scalar_zero_bytes_specializes_straight_line_and_tight_loops() {
             constants[9] = Some(length);
             let res =
                 specialize_x86_64_vector_byte_loop(SCALAR_ZERO, &mut bytes, &constants).unwrap();
-            assert!(res.changed, "dst={dst} length={length}");
+            assert!(res.changed, "dst={destination_register} length={length}");
             assert!(
                 bytes.len() < 54,
-                "dst={dst} length={length} len={}",
+                "dst={destination_register} length={length} len={}",
                 bytes.len()
             );
             if length == 0 {

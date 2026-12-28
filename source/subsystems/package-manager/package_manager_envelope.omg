@@ -148,24 +148,24 @@ machine check_phase1_git_and_cache(
     spec: PackageManagerClosureSpec
 ) -> bool8 {
     let empty_coords: [|pm_sub_00|::DataCoordinate; 0] = [];
-    let enc01: |pm_sub_01|::ReviewSliceEncoder = |pm_sub_01|::slice_encoder_init_bounded(spec.encoder_max_bytes);
-    let rdr02: |pm_sub_02|::BoundedReaderState = |pm_sub_02|::reader_new(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let review_slice_encoder: |pm_sub_01|::ReviewSliceEncoder = |pm_sub_01|::slice_encoder_init_bounded(spec.encoder_max_bytes);
+    let bounded_reader_state: |pm_sub_02|::BoundedReaderState = |pm_sub_02|::reader_new(0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let acl_tags: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let hdr06: |pm_sub_06|::CapturedTreeHeader = |pm_sub_06|::tree_header_new();
+    let captured_tree_header: |pm_sub_06|::CapturedTreeHeader = |pm_sub_06|::tree_header_new();
     let roles07: [u64; 2] = [1u64, 2u64];
     let role_res07: |pm_sub_07|::HostRoleCheckResult = |pm_sub_07|::validate_host_semantic_roles_monotonic(@roles07[..], 2u64);
     let domain08: @[u8] = |pm_sub_08|::build_declaration_commitment_domain();
-    let dir11: |pm_sub_11|::DirectoryTableHeader = |pm_sub_11|::empty_directory_header();
-    let dec14: |pm_sub_14|::Decimal20 = |pm_sub_14|::format_decimal_u64(42u64);
+    let directory_table_header: |pm_sub_11|::DirectoryTableHeader = |pm_sub_11|::empty_directory_header();
+    let decimal20: |pm_sub_14|::Decimal20 = |pm_sub_14|::format_decimal_u64(42u64);
     let stem15: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
-    let z17: [u8; 64] = |pm_sub_17|::zero64();
-    |pm_sub_00|::earliest_duplicate_data_coordinate(@empty_coords[..]) == |pm_sub_00|::NO_DUP_INDEX && spec.encoder_max_bytes > 0u64 && |pm_sub_01|::slice_encoder_check(enc01) == |pm_sub_01|::ENC_OK
-        && rdr02.depth == 0u64 && |pm_sub_03|::saturating_add_u64(3u64, 4u64) == 7u64 && |pm_sub_04|::git_cache_custody_byte_limit(1024u64) > 0u64
-        && |pm_sub_05|::verify_extended_acl_tags_slice(@acl_tags[0u64..0u64], false) == |pm_sub_05|::OWNER_MODE_OK && hdr06.len == 0u64 && role_res07.is_unique
-        && role_res07.strictly_ascending && domain08.length > 0u64 && |pm_sub_09|::carries_blob(|pm_sub_09|::KIND_FILE) && |pm_sub_10|::git_init_arg_count(|pm_sub_10|::ALGO_SHA256) == 7u64
-        && dir11.len == 0u64 && |pm_sub_12|::git_resolution_captured_output_ceiling(1024u64) > 0u64 && |pm_sub_13|::phase_root_kind(|pm_sub_13|::PHASE_FETCH) > 0u64
-        && dec14.len == 2u64 && !|pm_sub_15|::is_reserved_windows_device_stem_slice(@stem15[..]) && |pm_sub_16|::carries_blob(|pm_sub_16|::KIND_FILE)
-        && z17[0u64] == 0u8
+    let zero64_result: [u8; 64] = |pm_sub_17|::zero64();
+    |pm_sub_00|::earliest_duplicate_data_coordinate(@empty_coords[..]) == |pm_sub_00|::NO_DUP_INDEX && spec.encoder_max_bytes > 0u64 && |pm_sub_01|::slice_encoder_check(review_slice_encoder) == |pm_sub_01|::ENC_OK
+        && bounded_reader_state.depth == 0u64 && |pm_sub_03|::saturating_add_u64(3u64, 4u64) == 7u64 && |pm_sub_04|::git_cache_custody_byte_limit(1024u64) > 0u64
+        && |pm_sub_05|::verify_extended_acl_tags_slice(@acl_tags[0u64..0u64], false) == |pm_sub_05|::OWNER_MODE_OK && captured_tree_header.len == 0u64
+        && role_res07.is_unique && role_res07.strictly_ascending && domain08.length > 0u64 && |pm_sub_09|::carries_blob(|pm_sub_09|::KIND_FILE)
+        && |pm_sub_10|::git_init_arg_count(|pm_sub_10|::ALGO_SHA256) == 7u64 && directory_table_header.len == 0u64 && |pm_sub_12|::git_resolution_captured_output_ceiling(1024u64) > 0u64
+        && |pm_sub_13|::phase_root_kind(|pm_sub_13|::PHASE_FETCH) > 0u64 && decimal20.len == 2u64 && !|pm_sub_15|::is_reserved_windows_device_stem_slice(@stem15[..])
+        && |pm_sub_16|::carries_blob(|pm_sub_16|::KIND_FILE) && zero64_result[0u64] == 0u8
 }
 
 // Phase 2 (18 subpackages, pm_sub_18..pm_sub_35): git resolution, local capture/snapshot, lockfile, review compare & inspect.
@@ -177,8 +177,8 @@ machine check_phase2_resolution_and_review(
     let sample_name: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
     let topo26: |pm_sub_26|::TopologyOutcome = |pm_sub_26|::validate_snapshot_topology(false, false, false);
     let entries27: [|pm_sub_27|::CapturedEntry; 0] = [];
-    let sum27: |pm_sub_27|::CaptureSummary = |pm_sub_27|::summarize_captured_entries_slice(@entries27[..]);
-    let pkg_ids28: [u64; 1] = [1u64];
+    let capture_summary: |pm_sub_27|::CaptureSummary = |pm_sub_27|::summarize_captured_entries_slice(@entries27[..]);
+    let package_ids28: [u64; 1] = [1u64];
     let empty_reqs28: [|pm_sub_28|::DependencyRequestEdge; 0] = [];
     mutable edge_starts28: [u32; 1];
     mutable edge_ends28: [u32; 1];
@@ -186,7 +186,7 @@ machine check_phase2_resolution_and_review(
     mutable pending28: [u32; 1];
     mutable masks28: [u8; 1];
     let verdict28: |pm_sub_28|::OccurrenceRosterVerdict = |pm_sub_28|::derive_occurrence_purpose_masks_csr(
-        @pkg_ids28[..],
+        @package_ids28[..],
         1u64,
         1u64,
         @empty_reqs28[..],
@@ -208,7 +208,7 @@ machine check_phase2_resolution_and_review(
     mutable stack_node30: [u64; 0];
     mutable stack_child30: [u64; 0];
     mutable out30: [u64; 1] = [0u64];
-    let ord30: |pm_sub_30|::PackageOrderStats = |pm_sub_30|::dependency_first_package_order_with_scratch(
+    let package_order_stats: |pm_sub_30|::PackageOrderStats = |pm_sub_30|::dependency_first_package_order_with_scratch(
         @nodes30[..],
         @edges30[..],
         0u64,
@@ -218,7 +218,7 @@ machine check_phase2_resolution_and_review(
         @mutable stack_child30[..],
         @mutable out30[..]
     );
-    let res31: |pm_sub_31|::ReservePolicyBytesResult = |pm_sub_31|::reserve_retained_policy_bytes(0u64, 64u64);
+    let reserve_policy_bytes_result: |pm_sub_31|::ReservePolicyBytesResult = |pm_sub_31|::reserve_retained_policy_bytes(0u64, 64u64);
     let empty_digests32: [[u8; 32]; 0] = [];
     let d34: [u8; 32] = |pm_sub_68|::empty_digest();
     |pm_sub_18|::permits_new_acquisition(|pm_sub_18|::SEL_ORDINARY_FLOATING) && |pm_sub_19|::select_rev_parse_target(true, false) == |pm_sub_19|::TARGET_EXPECTED_COMMIT
@@ -226,27 +226,29 @@ machine check_phase2_resolution_and_review(
         @sample_name[..],
         4u64
     ) == |pm_sub_22|::GIT_OK && !|pm_sub_23|::catalog_entry_excluded_bytes(@sample_name[..]) && !|pm_sub_24|::is_root_control_file(@sample_name[..])
-        && |pm_sub_25|::validate_canonical_origin(true, false, spec.origin_has_parent_dir) && topo26.status == |pm_sub_26|::TOPOLOGY_OK && sum27.valid
-        && verdict28_ok && |pm_sub_29|::source_line_count(@sample_name[..]) == 1u64 && ord30.status == |pm_sub_30|::ORDER_ERR_INVALID_ROOT && res31.ok
-        && |pm_sub_32|::count_sorted_package_union(@empty_digests32[..], @empty_digests32[..]) == 0u64 && |pm_sub_33|::derive_commitment(1u64, 2u64) != 0u64
-        && |pm_sub_34|::digest32_eq(@d34[..], @d34[..]) && |pm_sub_35|::verify_snapshot_directory_mode(true, |pm_sub_35|::CANONICAL_DIR_MODE)
+        && |pm_sub_25|::validate_canonical_origin(true, false, spec.origin_has_parent_dir) && topo26.status == |pm_sub_26|::TOPOLOGY_OK && capture_summary.valid
+        && verdict28_ok && |pm_sub_29|::source_line_count(@sample_name[..]) == 1u64 && package_order_stats.status == |pm_sub_30|::ORDER_ERR_INVALID_ROOT
+        && reserve_policy_bytes_result.ok && |pm_sub_32|::count_sorted_package_union(@empty_digests32[..], @empty_digests32[..]) == 0u64 && |pm_sub_33|::derive_commitment(
+        1u64,
+        2u64
+    ) != 0u64 && |pm_sub_34|::digest32_eq(@d34[..], @d34[..]) && |pm_sub_35|::verify_snapshot_directory_mode(true, |pm_sub_35|::CANONICAL_DIR_MODE)
 }
 
 // Phase 3 (18 subpackages, pm_sub_36..pm_sub_53): source acquisition, transaction primitives, workspace, candidate & closure/reconcile.
 machine check_phase3_acquisition_and_closure(
     spec: PackageManagerClosureSpec
 ) -> bool8 {
-    let s36: |pm_sub_36|::ByteSpan = |pm_sub_36|::empty_byte_span();
+    let byte_span: |pm_sub_36|::ByteSpan = |pm_sub_36|::empty_byte_span();
     let abs_path: [u8; 5] = [47u8, 109u8, 97u8, 105u8, 110u8];
     let empty_bytes: [u8; 0] = [];
-    let j40: |pm_sub_40|::RecoveredJournalView = |pm_sub_40|::recover_publication_journal(@empty_bytes[..], 1024u64, 1024u64);
+    let recovered_journal_view: |pm_sub_40|::RecoveredJournalView = |pm_sub_40|::recover_publication_journal(@empty_bytes[..], 1024u64, 1024u64);
     let zeros64: [u8; 64] = [
         48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
         48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8,
         48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8
     ];
-    let pin44: |pm_sub_44|::PinDecodeResult = |pm_sub_44|::decode_hex_digest_ignore_case_slice(@zeros64[..]);
-    let lim45: |pm_sub_45|::PackagePolicyChangeLimits = |pm_sub_45|::default_change_limits();
+    let hex_digest_ignore_case_slice_decoding: |pm_sub_44|::PinDecodeResult = |pm_sub_44|::decode_hex_digest_ignore_case_slice(@zeros64[..]);
+    let package_policy_change_limits: |pm_sub_45|::PackagePolicyChangeLimits = |pm_sub_45|::default_change_limits();
     let span47: |pm_sub_47|::NameDisplaySpan = |pm_sub_47|::package_name_display_span(8u64);
     let handoff48: |pm_sub_48|::HandoffCustodyCheck = |pm_sub_48|::HandoffCustodyCheck {
         bundle_package_id: 1u64,
@@ -259,21 +261,27 @@ machine check_phase3_acquisition_and_closure(
         expected_purpose: |pm_sub_48|::PURPOSE_PRODUCT
     };
     let pkgs49: [|pm_sub_49|::LockedPackageRow; 0] = [];
-    let dig50: [u8; 32] = |pm_sub_50|::source_digest(@abs_path[..]);
-    let ts51: |pm_sub_51|::TextSpan = |pm_sub_51|::empty_span();
+    let source_digest_result: [u8; 32] = |pm_sub_50|::source_digest(@abs_path[..]);
+    let text_span: |pm_sub_51|::TextSpan = |pm_sub_51|::empty_span();
     let empty_nodes53: [|pm_sub_53|::AcceptedNode; 0] = [];
     let empty_edges53: [|pm_sub_53|::ResolvedEdge; 0] = [];
     mutable indegrees53: [u32; 0];
     mutable targets53: [u32; 0];
     mutable queue53: [u32; 0];
-    s36.len == 0u64 && |pm_sub_37|::is_canonical_unix_absolute_path(@abs_path[..]) && |pm_sub_38|::bytes32_eq(
+    byte_span.len == 0u64 && |pm_sub_37|::is_canonical_unix_absolute_path(@abs_path[..]) && |pm_sub_38|::bytes32_eq(
         |pm_sub_38|::empty_bytes32(),
         |pm_sub_38|::empty_bytes32()
-    ) && !|pm_sub_39|::is_network_source(@empty_bytes[..]) && j40.status != |pm_sub_40|::JOURNAL_OK && |pm_sub_41|::batch_count_for_leaves(1u64) == 1u64
+    ) && !|pm_sub_39|::is_network_source(@empty_bytes[..]) && recovered_journal_view.status != |pm_sub_40|::JOURNAL_OK && |pm_sub_41|::batch_count_for_leaves(1u64) == 1u64
         && |pm_sub_42|::verify_batch_request_attempt_budget(0u64) == |pm_sub_42|::STATUS_OK && |pm_sub_43|::validate_workspace_member_declaration_kind(spec.workspace_decl_kind)
-        && pin44.ok && lim45.maximum_packages > 0u64 && |pm_sub_46|::admit_successor(false) && span47.shown_bytes == 8u64 && |pm_sub_48|::verify_dependency_handoff_custody(handoff48)
-        && |pm_sub_49|::admit_locked_build_activation_in_slice(@pkgs49[..], 0u64, 0u64, 0u64, 0u64) != |pm_sub_49|::ADM_OK && (dig50[0u64] != 0u8
-        || dig50[1u64] != 0u8) && ts51.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64]) && !|pm_sub_53|::closure_has_cycle_csr(
+        && hex_digest_ignore_case_slice_decoding.ok && package_policy_change_limits.maximum_packages > 0u64 && |pm_sub_46|::admit_successor(false)
+        && span47.shown_bytes == 8u64 && |pm_sub_48|::verify_dependency_handoff_custody(handoff48) && |pm_sub_49|::admit_locked_build_activation_in_slice(
+        @pkgs49[..],
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ) != |pm_sub_49|::ADM_OK && (source_digest_result[0u64] != 0u8 || source_digest_result[1u64] != 0u8) && text_span.len == 0u64 && |pm_sub_52|::is_full_git_commit_hex(@zeros64[0u64..40u64])
+        && !|pm_sub_53|::closure_has_cycle_csr(
         @empty_nodes53[..],
         0u64,
         @empty_edges53[..],
@@ -297,8 +305,8 @@ machine check_phase4_lockfile_and_policy(
     };
     let empty_u64: [u64; 0] = [];
     let aliases61: [u64; 2] = [1u64, 2u64];
-    let rf62: |pm_sub_62|::ReadFilesStatus = |pm_sub_62|::evaluate_read_files_state(false, false, false);
-    let rf62_ok: bool8 = match rf62 {
+    let read_files_status: |pm_sub_62|::ReadFilesStatus = |pm_sub_62|::evaluate_read_files_state(false, false, false);
+    let rf62_ok: bool8 = match read_files_status {
         |pm_sub_62|::ReadFilesStatus::Valid -> true,
         _ -> false
     };
@@ -319,7 +327,7 @@ machine check_phase4_lockfile_and_policy(
     mutable parents65: [|pm_sub_65|::ParentLink; 1];
     mutable ids65: [u64; 1];
     mutable queue65: [u64; 1];
-    let bfs65: |pm_sub_65|::BfsHeader = |pm_sub_65|::build_bfs_parents_with_scratch(
+    let bfs_header: |pm_sub_65|::BfsHeader = |pm_sub_65|::build_bfs_parents_with_scratch(
         @keys65[..],
         1u64,
         @edges65[..],
@@ -332,7 +340,7 @@ machine check_phase4_lockfile_and_policy(
     let sorted66: [u64; 2] = [1u64, 2u64];
     mutable scratch67: [u64; 2] = [0u64, 0u64];
     let uniq67: |pm_sub_67|::UniquenessResult = |pm_sub_67|::check_unique_requirement_ids(@sorted66[..], @mutable scratch67[..]);
-    let lim68: |pm_sub_68|::RecoveryLimits = |pm_sub_68|::default_limits();
+    let recovery_limits: |pm_sub_68|::RecoveryLimits = |pm_sub_68|::default_limits();
     let seen70: |pm_sub_70|::SeenRoleBitset = |pm_sub_70|::seen_role_bitset_new();
     let line71: [u8; 4] = [116u8, 101u8, 115u8, 116u8];
     |pm_sub_54|::validate_compiler_identity(spec.compiler_id_hi, 0u64) == |pm_sub_54|::COMP_OK && |pm_sub_55|::decimal_digit_count(100u64) == 3u64
@@ -342,8 +350,8 @@ machine check_phase4_lockfile_and_policy(
         0u8
     ) <= 2u8 && |pm_sub_59|::validate_unsafe_dependency_edges(@empty_u64[..], @empty_u64[..]) && |pm_sub_60|::can_open_shared_product(false, 0u64, true)
         && |pm_sub_61|::check_unique_supplied_aliases(@aliases61[..]) && rf62_ok && |pm_sub_63|::cmp_key32(@k63, @k63) == 0i8 && proj64.status == |pm_sub_64|::PROJ_OK
-        && bfs65.status == |pm_sub_65|::PATH_OK && |pm_sub_66|::reviews_sorted_by_key(@sorted66[..], 2u64) && uniq67.status == |pm_sub_67|::DECL_OK
-        && lim68.maximum_bytes > 0u64 && |pm_sub_69|::is_valid_row_kind_tag(|pm_sub_69|::ROW_HEADER) && seen70.words[0u64] == 0u64 && |pm_sub_71|::source_line_count(@line71[..]) == 1u64
+        && bfs_header.status == |pm_sub_65|::PATH_OK && |pm_sub_66|::reviews_sorted_by_key(@sorted66[..], 2u64) && uniq67.status == |pm_sub_67|::DECL_OK
+        && recovery_limits.maximum_bytes > 0u64 && |pm_sub_69|::is_valid_row_kind_tag(|pm_sub_69|::ROW_HEADER) && seen70.words[0u64] == 0u64 && |pm_sub_71|::source_line_count(@line71[..]) == 1u64
 }
 
 // Validate handoffs, pins, proposals, policy rows, recovery and boundary inputs.
@@ -351,12 +359,12 @@ machine check_phase4_lockfile_and_policy(
 machine check_phase5_evidence_and_boundaries(
     spec: PackageManagerClosureSpec
 ) -> bool8 {
-    let bud74: |pm_sub_74|::RecoveryBudget = |pm_sub_74|::budget_new(128u64);
+    let recovery_budget: |pm_sub_74|::RecoveryBudget = |pm_sub_74|::budget_new(128u64);
     let accepted75: [u64; 1] = [1u64];
     let updates75: [u64; 1] = [1u64];
     let empty_bytes: [u8; 0] = [];
     let pool79: [u64; 2] = [10u64, 20u64];
-    let wb80: |pm_sub_80|::WireSliceState = |pm_sub_80|::wire_slice_new(128u64);
+    let wire_slice_state: |pm_sub_80|::WireSliceState = |pm_sub_80|::wire_slice_new(128u64);
     let empty_carried81: [|pm_sub_81|::CarriedTypeRow; 0] = [];
     let keys82: [u64; 2] = [1u64, 2u64];
     let scan82: |pm_sub_82|::UniqueKeyScanResult = |pm_sub_82|::keys_are_unique_u64(@keys82[..]);
@@ -398,7 +406,7 @@ machine check_phase5_evidence_and_boundaries(
     };
     mutable child91_bad: |pm_sub_91|::BundledChildInfo = child91_ok;
     child91_bad.backing.has_network = true;
-    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && bud74.maximum_bytes == 128u64 && |pm_sub_75|::validate_git_pin_updates_in_slice(
+    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && recovery_budget.maximum_bytes == 128u64 && |pm_sub_75|::validate_git_pin_updates_in_slice(
         @accepted75[..],
         1u64,
         @updates75[..],
@@ -409,8 +417,8 @@ machine check_phase5_evidence_and_boundaries(
         0u64,
         2u64,
         20u64
-    ) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(1u64, @empty_carried81[..]) == |pm_sub_81|::BASELINE_OK && scan82.unique
-        && scan82.strictly_ascending && |pm_sub_83|::has_unique_keys_monotonic(@keys82[..], 2u64) && |pm_sub_84|::find_earliest_duplicate_coordinate(
+    ) && wire_slice_state.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(1u64, @empty_carried81[..]) == |pm_sub_81|::BASELINE_OK
+        && scan82.unique && scan82.strictly_ascending && |pm_sub_83|::has_unique_keys_monotonic(@keys82[..], 2u64) && |pm_sub_84|::find_earliest_duplicate_coordinate(
         @empty_coords84[..],
         0u64
     ) == |pm_sub_84|::NO_DUPLICATE_FOUND && |pm_sub_85|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_85|::REC_OK && |pm_sub_86|::opaque_occurrences_strictly_ascending(@empty_occ86[..])
@@ -536,23 +544,23 @@ public machine verify_all_package_manager_submodules_wired(
     let ok_cat: bool8 = cat_sum.status == 0u64 && cat_sum.projected_count == 0u64;
 
     // subject_construction_and_budget: compiler_bounded_limits clamps oversized limits.
-    let raw_lim: |pm_w_scon|::SubjectLimits = |pm_w_scon|::SubjectLimits {
+    let raw_limit: |pm_w_scon|::SubjectLimits = |pm_w_scon|::SubjectLimits {
         maximum_record_bytes: 999999999u64,
         maximum_packages: 999999999u64,
         maximum_dependency_requests: 999999999u64,
         maximum_identity_bytes: 999999999u64,
         maximum_request_bytes: 999999999u64
     };
-    let clamped: |pm_w_scon|::SubjectLimits = |pm_w_scon|::compiler_bounded_limits(raw_lim);
+    let clamped: |pm_w_scon|::SubjectLimits = |pm_w_scon|::compiler_bounded_limits(raw_limit);
     let ok_scon: bool8 = clamped.maximum_record_bytes > 0u64 && clamped.maximum_record_bytes < 999999999u64;
 
     // source_and_requests: write_resolution writes a bundled resolution record without error.
     mutable w_state: |pm_sub_38|::WriterState = zero_value::<|pm_sub_38|::WriterState>();
     w_state.maximum = 160u64;
     w_state.budget_limit = 256u64;
-    mutable res_rec: |pm_w_sreq|::ResolutionRecord = zero_value::<|pm_w_sreq|::ResolutionRecord>();
-    res_rec.kind = |pm_w_sreq|::RES_BUNDLED;
-    |pm_w_sreq|::write_resolution(@mutable w_state, res_rec);
+    mutable resolution_record: |pm_w_sreq|::ResolutionRecord = zero_value::<|pm_w_sreq|::ResolutionRecord>();
+    resolution_record.kind = |pm_w_sreq|::RES_BUNDLED;
+    |pm_w_sreq|::write_resolution(@mutable w_state, resolution_record);
     let ok_sreq: bool8 = w_state.err == 0u64;
 
     // subject_validation & subject_walk: bundled selection kind check & 1-node CSR graph walk.
@@ -580,7 +588,7 @@ public machine verify_all_package_manager_submodules_wired(
     let ok_saf: bool8 = |pm_w_saf|::git_sources_lane_name().length > 0u64;
 
     // lockfile/lockfile: publication step admission precondition check.
-    let lock_res: |pm_w_lock|::LockfilePublishCheckResult = |pm_w_lock|::admit_lockfile_publication_step(
+    let lock_result: |pm_w_lock|::LockfilePublishCheckResult = |pm_w_lock|::admit_lockfile_publication_step(
         false,
         true,
         true,
@@ -590,7 +598,7 @@ public machine verify_all_package_manager_submodules_wired(
         1u64,
         4096u64
     );
-    let ok_lock: bool8 = lock_res.status == 0u64 && lock_res.has_next_step;
+    let ok_lock: bool8 = lock_result.status == 0u64 && lock_result.has_next_step;
 
     // review/audit/snapshot: identical empty snapshot entries do not require standalone audit.
     let empty_pool: [u8; 0] = [];
@@ -619,12 +627,12 @@ public machine verify_all_package_manager_submodules_wired(
     let ok_smc: bool8 = |pm_w_smc|::encode_local_snapshot_metadata_into(1u64, 16u64, @id64[..], @mutable meta_wire[..]) == |pm_w_smc|::META_OK;
     let git_pool: [u8; 0] = [];
     let git_rows: [|pm_sub_22|::GitEntrySpanRow; 0] = [];
-    let proj_res: |pm_w_gtp|::ProjectionResult = |pm_w_gtp|::project_member_subtree_slice(@git_pool[..], @git_rows[..], @git_pool[..], 16u64, 8u64);
-    let ok_gtp: bool8 = proj_res.err == 0u64 && proj_res.projected_count == 0u64;
-    let https_src: [u8; 10] = [
+    let projection_result: |pm_w_gtp|::ProjectionResult = |pm_w_gtp|::project_member_subtree_slice(@git_pool[..], @git_rows[..], @git_pool[..], 16u64, 8u64);
+    let ok_gtp: bool8 = projection_result.err == 0u64 && projection_result.projected_count == 0u64;
+    let https_source: [u8; 10] = [
         104u8, 116u8, 116u8, 112u8, 115u8, 58u8, 47u8, 47u8, 120u8, 47u8
     ];
-    let ok_tx: bool8 = |pm_w_tx|::tx_is_network_source(@https_src[..]);
+    let ok_tx: bool8 = |pm_w_tx|::tx_is_network_source(@https_source[..]);
 
     ok_cat && ok_scon && ok_sreq && ok_sval && ok_swlk && ok_gsf && ok_saf && ok_lock && ok_snap && ok_cand && ok_cmp && ok_dec && ok_perm && ok_ev
         && ok_elp && ok_insp && ok_acq && ok_smc && ok_gtp && ok_tx

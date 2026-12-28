@@ -1,11 +1,11 @@
 // Functional tests for AArch64 adjacent 64-bit GPR and 128-bit vector load/store pairing.
 
-use pair_model.omg as pm;
-use pair_pass.omg as pp;
-use pair_memory.omg as ep;
+use pair_model.omg;
+use pair_pass.omg;
+use pair_memory.omg;
 
 public data TestBufs {
-    insts: [|pm|::InstRec; 32];
+    insts: [|pair_model|::InstRec; 32];
     non_escaping_locals: [u8; 16];
     multi_def: [u8; 32];
     global_kind: [u8; 32];
@@ -16,8 +16,8 @@ public data TestBufs {
     vreg_off: [u32; 32];
     outgoing_escape: [u64; 16];
     removed: [u8; 32];
-    origin_remaps: [|pm|::OriginRemap; 32];
-    mem_remaps: [|pm|::MemRemap; 32];
+    origin_remaps: [|pair_model|::OriginRemap; 32];
+    mem_remaps: [|pair_model|::MemRemap; 32];
 }
 
 public trait PairMemoryTests {
@@ -32,16 +32,16 @@ public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
 {
-    mutable bufs: TestBufs;
-    Test(@mutable bufs);
+    mutable buffers: TestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -50,8 +50,8 @@ machine require_true(
 }
 
 machine all_caps(
-) -> |pm|::PairCapabilities {
-    |pm|::PairCapabilities {
+) -> |pair_model|::PairCapabilities {
+    |pair_model|::PairCapabilities {
         has_load64_pair: 1u8,
         has_store64_pair: 1u8,
         has_vec_load_pair: 1u8,
@@ -64,13 +64,13 @@ machine mk_load64(
     base: u32,
     destination: u32,
     offset: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_LOAD64,
+        kind: |pair_model|::IK_LOAD64,
         op0: base,
         op1: destination,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -78,7 +78,7 @@ machine mk_load64(
         op1_writes: 1u8,
         byte_offset: offset,
         access_width: 8u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
@@ -90,13 +90,13 @@ machine mk_store64(
     base: u32,
     value: u32,
     offset: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_STORE64,
+        kind: |pair_model|::IK_STORE64,
         op0: base,
         op1: value,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -104,7 +104,7 @@ machine mk_store64(
         op1_writes: 0u8,
         byte_offset: offset,
         access_width: 8u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
@@ -116,13 +116,13 @@ machine mk_vec_store128(
     base: u32,
     value: u32,
     offset: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_PACKED_STORE128,
+        kind: |pair_model|::IK_PACKED_STORE128,
         op0: base,
         op1: value,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -130,7 +130,7 @@ machine mk_vec_store128(
         op1_writes: 0u8,
         byte_offset: offset,
         access_width: 16u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
@@ -141,13 +141,13 @@ machine mk_alu_def(
     id: u32,
     source: u32,
     destination: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_OTHER,
+        kind: |pair_model|::IK_OTHER,
         op0: source,
         op1: destination,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -155,7 +155,7 @@ machine mk_alu_def(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
@@ -168,13 +168,13 @@ machine mk_frame_addr(
     slot_kind: u8,
     slot_id: u32,
     offset: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_FRAME_ADDRESS,
+        kind: |pair_model|::IK_FRAME_ADDRESS,
         op0: destination,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 1u8,
         op0_reads: 0u8,
         op0_writes: 1u8,
@@ -195,13 +195,13 @@ machine mk_direct_frame_store(
     slot_id: u32,
     offset: u32,
     width: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_DIRECT_FRAME_STORE,
-        op0: |pm|::NONE_U32,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        kind: |pair_model|::IK_DIRECT_FRAME_STORE,
+        op0: |pair_model|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 0u8,
         op0_reads: 0u8,
         op0_writes: 0u8,
@@ -222,13 +222,13 @@ machine mk_direct_frame_load(
     slot_id: u32,
     offset: u32,
     width: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_DIRECT_FRAME_LOAD,
-        op0: |pm|::NONE_U32,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        kind: |pair_model|::IK_DIRECT_FRAME_LOAD,
+        op0: |pair_model|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 0u8,
         op0_reads: 0u8,
         op0_writes: 0u8,
@@ -245,14 +245,14 @@ machine mk_direct_frame_load(
 
 machine mk_call_escape(
     id: u32,
-    arg_vreg: u32
-) -> |pm|::InstRec {
-    |pm|::InstRec {
+    argument_virtual_register: u32
+) -> |pair_model|::InstRec {
+    |pair_model|::InstRec {
         id: id,
-        kind: |pm|::IK_CALL_OR_BARRIER,
-        op0: arg_vreg,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        kind: |pair_model|::IK_CALL_OR_BARRIER,
+        op0: argument_virtual_register,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 1u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -260,7 +260,7 @@ machine mk_call_escape(
         op1_writes: 0u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
@@ -269,16 +269,16 @@ machine mk_call_escape(
 
 machine clear_u8_slice(
     buffer: @mutable [u8],
-    elem_index: u64
+    element_index: u64
 ) -> u64
-    requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index
+    requires element_index <= buffer.length
+    terminates by buffer.length - element_index
 {
-    let outcome: u64 = match elem_index >= buffer.length {
+    let outcome: u64 = match element_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buffer[elem_index] = 0u8;
-            clear_u8_slice(buffer, elem_index + 1u64)
+            buffer[element_index] = 0u8;
+            clear_u8_slice(buffer, element_index + 1u64)
         }
     };
     outcome
@@ -286,29 +286,29 @@ machine clear_u8_slice(
 
 machine clear_u32_slice(
     buffer: @mutable [u32],
-    elem_index: u64
+    element_index: u64
 ) -> u64
-    requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index
+    requires element_index <= buffer.length
+    terminates by buffer.length - element_index
 {
-    let outcome: u64 = match elem_index >= buffer.length {
+    let outcome: u64 = match element_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buffer[elem_index] = 0u32;
-            clear_u32_slice(buffer, elem_index + 1u64)
+            buffer[element_index] = 0u32;
+            clear_u32_slice(buffer, element_index + 1u64)
         }
     };
     outcome
 }
 
 machine clear_bufs(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 ) -> u64 {
-    _ = clear_u8_slice(@mutable bufs.multi_def[..], 0u64);
-    _ = clear_u8_slice(@mutable bufs.global_kind[..], 0u64);
-    _ = clear_u32_slice(@mutable bufs.global_id[..], 0u64);
-    _ = clear_u32_slice(@mutable bufs.global_off[..], 0u64);
-    clear_u8_slice(@mutable bufs.non_escaping_locals[..], 0u64)
+    _ = clear_u8_slice(@mutable buffers.multi_def[..], 0u64);
+    _ = clear_u8_slice(@mutable buffers.global_kind[..], 0u64);
+    _ = clear_u32_slice(@mutable buffers.global_id[..], 0u64);
+    _ = clear_u32_slice(@mutable buffers.global_off[..], 0u64);
+    clear_u8_slice(@mutable buffers.non_escaping_locals[..], 0u64)
 }
 
 // Test 1: Ascending Load64 pair hoisted across pure ALU + descending PackedStore128 pair sunk across pure ALU.
@@ -326,7 +326,7 @@ public machine test_pair_ascending_and_descending_with_remaps(
     bufs.insts[4u64] = mk_alu_def(21u32, 2u32, 6u32);
     bufs.insts[5u64] = mk_vec_store128(22u32, 4u32, 6u32, 0u32);
 
-    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pair_pass|::PairResult = |pair_pass|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         6u64,
         all_caps(),
@@ -350,7 +350,7 @@ public machine test_pair_ascending_and_descending_with_remaps(
     require_true(outcome.mem_remap_count == 2u64);
 
     // [0] Load64Pair(id=10, base=1, rt1=2, rt2=3, off=0)
-    require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64_PAIR);
+    require_true(bufs.insts[0u64].kind == |pair_model|::IK_LOAD64_PAIR);
     require_true(bufs.insts[0u64].id == 10u32);
     require_true(bufs.insts[0u64].op0 == 1u32);
     require_true(bufs.insts[0u64].op1 == 2u32);
@@ -362,7 +362,7 @@ public machine test_pair_ascending_and_descending_with_remaps(
     require_true(bufs.insts[2u64].id == 21u32);
 
     // [3] PackedStore128Pair(id=22, base=4, rt1=6, rt2=5, off=0)
-    require_true(bufs.insts[3u64].kind == |pm|::IK_PACKED_STORE128_PAIR);
+    require_true(bufs.insts[3u64].kind == |pair_model|::IK_PACKED_STORE128_PAIR);
     require_true(bufs.insts[3u64].id == 22u32);
     require_true(bufs.insts[3u64].op0 == 4u32);
     require_true(bufs.insts[3u64].op1 == 6u32);
@@ -391,22 +391,22 @@ public machine test_pair_across_disjoint_local_and_outgoing_slots(
     _ = clear_bufs(bufs);
     bufs.non_escaping_locals[0u64] = 1u8;
     bufs.non_escaping_locals[1u64] = 1u8;
-    bufs.global_kind[1u64] = |pm|::SLOT_LOCAL;
+    bufs.global_kind[1u64] = |pair_model|::SLOT_LOCAL;
     bufs.global_id[1u64] = 0u32;
     bufs.global_off[1u64] = 0u32;
 
-    bufs.insts[0u64] = mk_frame_addr(28u32, 2u32, |pm|::SLOT_LOCAL, 1u32, 0u32);
-    bufs.insts[1u64] = mk_frame_addr(29u32, 3u32, |pm|::SLOT_OUTGOING, 0u32, 0u32);
+    bufs.insts[0u64] = mk_frame_addr(28u32, 2u32, |pair_model|::SLOT_LOCAL, 1u32, 0u32);
+    bufs.insts[1u64] = mk_frame_addr(29u32, 3u32, |pair_model|::SLOT_OUTGOING, 0u32, 0u32);
     bufs.insts[2u64] = mk_load64(30u32, 1u32, 4u32, 0u32);
     bufs.insts[3u64] = mk_store64(31u32, 2u32, 9u32, 0u32);
-    bufs.insts[4u64] = mk_direct_frame_store(32u32, |pm|::SLOT_LOCAL, 0u32, 24u32, 8u32);
+    bufs.insts[4u64] = mk_direct_frame_store(32u32, |pair_model|::SLOT_LOCAL, 0u32, 24u32, 8u32);
     bufs.insts[5u64] = mk_load64(33u32, 1u32, 5u32, 8u32);
     bufs.insts[6u64] = mk_store64(34u32, 3u32, 4u32, 0u32);
-    bufs.insts[7u64] = mk_direct_frame_load(35u32, |pm|::SLOT_LOCAL, 0u32, 0u32, 8u32);
+    bufs.insts[7u64] = mk_direct_frame_load(35u32, |pair_model|::SLOT_LOCAL, 0u32, 0u32, 8u32);
     bufs.insts[8u64] = mk_store64(36u32, 3u32, 5u32, 8u32);
     bufs.insts[9u64] = mk_call_escape(37u32, 3u32);
 
-    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pair_pass|::PairResult = |pair_pass|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         10u64,
         all_caps(),
@@ -426,10 +426,10 @@ public machine test_pair_across_disjoint_local_and_outgoing_slots(
 
     require_true(outcome.changed == 1u8);
     require_true(outcome.new_inst_count == 8u64);
-    require_true(bufs.insts[2u64].kind == |pm|::IK_LOAD64_PAIR);
+    require_true(bufs.insts[2u64].kind == |pair_model|::IK_LOAD64_PAIR);
     require_true(bufs.insts[2u64].op1 == 4u32);
     require_true(bufs.insts[2u64].op2 == 5u32);
-    require_true(bufs.insts[6u64].kind == |pm|::IK_STORE64_PAIR);
+    require_true(bufs.insts[6u64].kind == |pair_model|::IK_STORE64_PAIR);
     require_true(bufs.insts[6u64].op1 == 4u32);
     require_true(bufs.insts[6u64].op2 == 5u32);
 }
@@ -452,7 +452,7 @@ public machine test_pair_safety_guards_reject_hazards(
     bufs.insts[7u64] = mk_store64(47u32, 11u32, 12u32, 0u32);
     bufs.insts[8u64] = mk_load64(48u32, 8u32, 10u32, 8u32);
 
-    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    let outcome: |pair_pass|::PairResult = |pair_pass|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         9u64,
         all_caps(),
@@ -489,12 +489,12 @@ public machine test_global_local_ptr_worklist_deep_chain(
 
     // Reverse-ordered 5-hop chain: v0 (local 2 + 8) -> v1 (+0) -> v2 (+8) -> v3 (+8) -> v4 (+0) -> v5 (+16),
     // plus overflow v5 -> v6 (+u32::MAX) and multi-def target v5 -> v7 (+8).
-    bufs.insts[0u64] = |pm|::InstRec {
+    bufs.insts[0u64] = |pair_model|::InstRec {
         id: 1u32,
-        kind: |pm|::IK_ADDRESS_OFFSET,
+        kind: |pair_model|::IK_ADDRESS_OFFSET,
         op0: 4u32,
         op1: 5u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -502,17 +502,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 16u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[1u64] = |pm|::InstRec {
+    bufs.insts[1u64] = |pair_model|::InstRec {
         id: 2u32,
-        kind: |pm|::IK_COPY_I64,
+        kind: |pair_model|::IK_COPY_I64,
         op0: 3u32,
         op1: 4u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -520,17 +520,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[2u64] = |pm|::InstRec {
+    bufs.insts[2u64] = |pair_model|::InstRec {
         id: 3u32,
-        kind: |pm|::IK_ADDRESS_OFFSET,
+        kind: |pair_model|::IK_ADDRESS_OFFSET,
         op0: 2u32,
         op1: 3u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -538,17 +538,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 8u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[3u64] = |pm|::InstRec {
+    bufs.insts[3u64] = |pair_model|::InstRec {
         id: 4u32,
-        kind: |pm|::IK_ADDRESS_OFFSET,
+        kind: |pair_model|::IK_ADDRESS_OFFSET,
         op0: 1u32,
         op1: 2u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -556,17 +556,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 8u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[4u64] = |pm|::InstRec {
+    bufs.insts[4u64] = |pair_model|::InstRec {
         id: 5u32,
-        kind: |pm|::IK_COPY_I64,
+        kind: |pair_model|::IK_COPY_I64,
         op0: 0u32,
         op1: 1u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -574,17 +574,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[5u64] = |pm|::InstRec {
+    bufs.insts[5u64] = |pair_model|::InstRec {
         id: 6u32,
-        kind: |pm|::IK_ADDRESS_OFFSET,
+        kind: |pair_model|::IK_ADDRESS_OFFSET,
         op0: 5u32,
         op1: 6u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -592,17 +592,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 4294967295u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[6u64] = |pm|::InstRec {
+    bufs.insts[6u64] = |pair_model|::InstRec {
         id: 7u32,
-        kind: |pm|::IK_ADDRESS_OFFSET,
+        kind: |pair_model|::IK_ADDRESS_OFFSET,
         op0: 5u32,
         op1: 7u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -610,17 +610,17 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 1u8,
         byte_offset: 8u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[7u64] = |pm|::InstRec {
+    bufs.insts[7u64] = |pair_model|::InstRec {
         id: 8u32,
-        kind: |pm|::IK_FRAME_ADDRESS,
+        kind: |pair_model|::IK_FRAME_ADDRESS,
         op0: 0u32,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 1u8,
         op0_reads: 0u8,
         op0_writes: 1u8,
@@ -628,7 +628,7 @@ public machine test_global_local_ptr_worklist_deep_chain(
         op1_writes: 0u8,
         byte_offset: 8u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_LOCAL,
+        slot_kind: |pair_model|::SLOT_LOCAL,
         slot_id: 2u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
@@ -640,7 +640,7 @@ public machine test_global_local_ptr_worklist_deep_chain(
     mutable write_cursors: [u64; 32];
     mutable edge_dsts: [u64; 8];
     mutable edge_deltas: [u32; 8];
-    require_true(|pp|::collect_global_non_escaping_local_ptrs_with_scratch(
+    require_true(|pair_pass|::collect_global_non_escaping_local_ptrs_with_scratch(
         @bufs.insts[..],
         8u64,
         @bufs.non_escaping_locals[..],
@@ -655,14 +655,14 @@ public machine test_global_local_ptr_worklist_deep_chain(
         @mutable edge_dsts[..],
         @mutable edge_deltas[..]
     ));
-    require_true(bufs.global_kind[0u64] == |pm|::SLOT_LOCAL && bufs.global_id[0u64] == 2u32 && bufs.global_off[0u64] == 8u32);
-    require_true(bufs.global_kind[1u64] == |pm|::SLOT_LOCAL && bufs.global_id[1u64] == 2u32 && bufs.global_off[1u64] == 8u32);
-    require_true(bufs.global_kind[2u64] == |pm|::SLOT_LOCAL && bufs.global_id[2u64] == 2u32 && bufs.global_off[2u64] == 16u32);
-    require_true(bufs.global_kind[3u64] == |pm|::SLOT_LOCAL && bufs.global_id[3u64] == 2u32 && bufs.global_off[3u64] == 24u32);
-    require_true(bufs.global_kind[4u64] == |pm|::SLOT_LOCAL && bufs.global_id[4u64] == 2u32 && bufs.global_off[4u64] == 24u32);
-    require_true(bufs.global_kind[5u64] == |pm|::SLOT_LOCAL && bufs.global_id[5u64] == 2u32 && bufs.global_off[5u64] == 40u32);
-    require_true(bufs.global_kind[6u64] == |pm|::SLOT_NONE);
-    require_true(bufs.global_kind[7u64] == |pm|::SLOT_NONE);
+    require_true(bufs.global_kind[0u64] == |pair_model|::SLOT_LOCAL && bufs.global_id[0u64] == 2u32 && bufs.global_off[0u64] == 8u32);
+    require_true(bufs.global_kind[1u64] == |pair_model|::SLOT_LOCAL && bufs.global_id[1u64] == 2u32 && bufs.global_off[1u64] == 8u32);
+    require_true(bufs.global_kind[2u64] == |pair_model|::SLOT_LOCAL && bufs.global_id[2u64] == 2u32 && bufs.global_off[2u64] == 16u32);
+    require_true(bufs.global_kind[3u64] == |pair_model|::SLOT_LOCAL && bufs.global_id[3u64] == 2u32 && bufs.global_off[3u64] == 24u32);
+    require_true(bufs.global_kind[4u64] == |pair_model|::SLOT_LOCAL && bufs.global_id[4u64] == 2u32 && bufs.global_off[4u64] == 24u32);
+    require_true(bufs.global_kind[5u64] == |pair_model|::SLOT_LOCAL && bufs.global_id[5u64] == 2u32 && bufs.global_off[5u64] == 40u32);
+    require_true(bufs.global_kind[6u64] == |pair_model|::SLOT_NONE);
+    require_true(bufs.global_kind[7u64] == |pair_model|::SLOT_NONE);
 }
 
 public machine test_pair_memory_aliasing_and_bounds_fail_closed(
@@ -672,32 +672,32 @@ public machine test_pair_memory_aliasing_and_bounds_fail_closed(
     crashes? Trap
 {
     // 1. intervals_disjoint rejects zero-width (unknown-width) accesses even at equal/adjacent offsets.
-    require_true(!|pm|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
-    require_true(!|pm|::intervals_disjoint(8u32, 8u32, 16u32, 0u32));
-    require_true(|pm|::intervals_disjoint(8u32, 8u32, 16u32, 8u32));
+    require_true(!|pair_model|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
+    require_true(!|pair_model|::intervals_disjoint(8u32, 8u32, 16u32, 0u32));
+    require_true(|pair_model|::intervals_disjoint(8u32, 8u32, 16u32, 8u32));
 
     // 2. origins_disjoint rejects SLOT_OTHER and unknown slot kinds instead of assuming disjointness.
-    let s_other: |pm|::SlotOrigin = |pm|::SlotOrigin { kind: |pm|::SLOT_OTHER, slot_id: 0u32, offset: 0u32 };
-    let s_none: |pm|::SlotOrigin = |pm|::empty_slot_origin();
-    let s_local: |pm|::SlotOrigin = |pm|::SlotOrigin { kind: |pm|::SLOT_LOCAL, slot_id: 1u32, offset: 0u32 };
-    let s_bad: |pm|::SlotOrigin = |pm|::SlotOrigin { kind: 99u8, slot_id: 1u32, offset: 0u32 };
-    require_true(!|pm|::origins_disjoint(s_other, 8u32, s_other, 8u32));
-    require_true(!|pm|::origins_disjoint(s_other, 8u32, s_none, 8u32));
-    require_true(!|pm|::origins_disjoint(s_other, 8u32, s_local, 8u32));
-    require_true(!|pm|::origins_disjoint(s_bad, 8u32, s_local, 8u32));
+    let s_other: |pair_model|::SlotOrigin = |pair_model|::SlotOrigin { kind: |pair_model|::SLOT_OTHER, slot_id: 0u32, offset: 0u32 };
+    let s_none: |pair_model|::SlotOrigin = |pair_model|::empty_slot_origin();
+    let s_local: |pair_model|::SlotOrigin = |pair_model|::SlotOrigin { kind: |pair_model|::SLOT_LOCAL, slot_id: 1u32, offset: 0u32 };
+    let s_bad: |pair_model|::SlotOrigin = |pair_model|::SlotOrigin { kind: 99u8, slot_id: 1u32, offset: 0u32 };
+    require_true(!|pair_model|::origins_disjoint(s_other, 8u32, s_other, 8u32));
+    require_true(!|pair_model|::origins_disjoint(s_other, 8u32, s_none, 8u32));
+    require_true(!|pair_model|::origins_disjoint(s_other, 8u32, s_local, 8u32));
+    require_true(!|pair_model|::origins_disjoint(s_bad, 8u32, s_local, 8u32));
     // Positive twin: non-escaping SLOT_LOCAL is disjoint from SLOT_NONE.
-    require_true(|pm|::origins_disjoint(s_local, 8u32, s_none, 8u32));
+    require_true(|pair_model|::origins_disjoint(s_local, 8u32, s_none, 8u32));
 
     // 3. pair_kind_is_enabled rejects unknown pair kind tags even when all capabilities are enabled.
-    let all_caps: |pm|::PairCapabilities = |pm|::PairCapabilities {
+    let all_caps: |pair_model|::PairCapabilities = |pair_model|::PairCapabilities {
         has_load64_pair: 1u8,
         has_store64_pair: 1u8,
         has_vec_load_pair: 1u8,
         has_vec_store_pair: 1u8
     };
-    require_true(!|pm|::pair_kind_is_enabled(0u8, all_caps));
-    require_true(!|pm|::pair_kind_is_enabled(99u8, all_caps));
-    require_true(|pm|::pair_kind_is_enabled(|pm|::PAIR_PACKED_STORE128, all_caps));
+    require_true(!|pair_model|::pair_kind_is_enabled(0u8, all_caps));
+    require_true(!|pair_model|::pair_kind_is_enabled(99u8, all_caps));
+    require_true(|pair_model|::pair_kind_is_enabled(|pair_model|::PAIR_PACKED_STORE128, all_caps));
 }
 
 public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fail_closed(
@@ -709,14 +709,14 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
     _ = clear_bufs(bufs);
     // 72 vregs (> 64) and 70 reverse-ordered insts (> 64):
     // insts[69] seeds v0 = (local slot 1, offset 8); insts[0..69] derive v69 <- ... <- v0 (+8 each => v69 offset 560).
-    mutable insts: [|pm|::InstRec; 70];
-    fill_reverse_local_insts(@mutable insts[..], 0u64);
-    insts[69u64] = |pm|::InstRec {
+    mutable instructions: [|pair_model|::InstRec; 70];
+    fill_reverse_local_insts(@mutable instructions[..], 0u64);
+    instructions[69u64] = |pair_model|::InstRec {
         id: 70u32,
-        kind: |pm|::IK_FRAME_ADDRESS,
+        kind: |pair_model|::IK_FRAME_ADDRESS,
         op0: 0u32,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 1u8,
         op0_reads: 0u8,
         op0_writes: 1u8,
@@ -724,17 +724,17 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
         op1_writes: 0u8,
         byte_offset: 8u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_LOCAL,
+        slot_kind: |pair_model|::SLOT_LOCAL,
         slot_id: 1u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
     let non_escaping: [u8; 2] = [0u8, 1u8];
-    mutable multi_def: [u8; 72];
-    multi_def[71u64] = 1u8;
+    mutable multi_definition: [u8; 72];
+    multi_definition[71u64] = 1u8;
     mutable global_kind: [u8; 72];
     mutable global_id: [u32; 72];
-    mutable global_off: [u32; 72];
+    mutable global_offset: [u32; 72];
     mutable worklist: [u64; 72];
     mutable edge_counts: [u64; 72];
     edge_counts[0u64] = 99u64;
@@ -743,14 +743,14 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
     mutable edge_dsts: [u64; 70];
     mutable edge_deltas: [u32; 70];
 
-    require_true(|pp|::collect_global_non_escaping_local_ptrs_with_scratch(
-        @insts[..],
+    require_true(|pair_pass|::collect_global_non_escaping_local_ptrs_with_scratch(
+        @instructions[..],
         70u64,
         @non_escaping[..],
-        @multi_def[..],
+        @multi_definition[..],
         @mutable global_kind[..],
         @mutable global_id[..],
-        @mutable global_off[..],
+        @mutable global_offset[..],
         @mutable worklist[..],
         @mutable edge_counts[..],
         @mutable edge_offsets[..],
@@ -758,20 +758,20 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
         @mutable edge_dsts[..],
         @mutable edge_deltas[..]
     ));
-    require_true(global_kind[0u64] == |pm|::SLOT_LOCAL && global_id[0u64] == 1u32 && global_off[0u64] == 8u32);
-    require_true(global_kind[69u64] == |pm|::SLOT_LOCAL && global_id[69u64] == 1u32 && global_off[69u64] == 560u32);
-    require_true(global_kind[71u64] == |pm|::SLOT_NONE);
+    require_true(global_kind[0u64] == |pair_model|::SLOT_LOCAL && global_id[0u64] == 1u32 && global_offset[0u64] == 8u32);
+    require_true(global_kind[69u64] == |pair_model|::SLOT_LOCAL && global_id[69u64] == 1u32 && global_offset[69u64] == 560u32);
+    require_true(global_kind[71u64] == |pair_model|::SLOT_NONE);
 
     // Undersized scratch fails closed (returns false and leaves outputs cleared).
     mutable tiny_wl: [u64; 4];
-    require_true(!|pp|::collect_global_non_escaping_local_ptrs_with_scratch(
-        @insts[..],
+    require_true(!|pair_pass|::collect_global_non_escaping_local_ptrs_with_scratch(
+        @instructions[..],
         70u64,
         @non_escaping[..],
-        @multi_def[..],
+        @multi_definition[..],
         @mutable global_kind[..],
         @mutable global_id[..],
-        @mutable global_off[..],
+        @mutable global_offset[..],
         @mutable tiny_wl[..],
         @mutable edge_counts[..],
         @mutable edge_offsets[..],
@@ -779,10 +779,10 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
         @mutable edge_dsts[..],
         @mutable edge_deltas[..]
     ));
-    require_true(global_kind[0u64] == |pm|::SLOT_NONE && global_kind[69u64] == |pm|::SLOT_NONE);
+    require_true(global_kind[0u64] == |pair_model|::SLOT_NONE && global_kind[69u64] == |pair_model|::SLOT_NONE);
 
     machine fill_reverse_local_insts(
-        buffer: @mutable [|pm|::InstRec],
+        buffer: @mutable [|pair_model|::InstRec],
         index: u64
     )
         requires buffer.length == 70u64 && index <= 69u64
@@ -792,12 +792,12 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
             false -> {},
             true -> {
                 let source: u64 = 68u64 - index;
-                buffer[index] = |pm|::InstRec {
+                buffer[index] = |pair_model|::InstRec {
                     id: (index + 1u64) as u32,
-                    kind: |pm|::IK_ADDRESS_OFFSET,
+                    kind: |pair_model|::IK_ADDRESS_OFFSET,
                     op0: source as u32,
                     op1: (source + 1u64) as u32,
-                    op2: |pm|::NONE_U32,
+                    op2: |pair_model|::NONE_U32,
                     op_count: 2u8,
                     op0_reads: 1u8,
                     op0_writes: 0u8,
@@ -805,7 +805,7 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
                     op1_writes: 1u8,
                     byte_offset: 8u32,
                     access_width: 0u32,
-                    slot_kind: |pm|::SLOT_NONE,
+                    slot_kind: |pair_model|::SLOT_NONE,
                     slot_id: 0u32,
                     is_protected: 0u8,
                     has_disqualifying_attr: 0u8
@@ -823,16 +823,16 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
     crashes? Trap
 {
     // 1. Unknown pair kinds and unknown instruction kinds fail closed.
-    require_true(|pm|::pair_kind_stride(0u8) == 0u32 && |pm|::pair_kind_stride(99u8) == 0u32);
-    require_true(|pm|::pair_kind_pair_width(99u8) == 0u32);
-    require_true(|pm|::pair_kind_max_offset(99u8) == 0u32);
-    require_true(|pm|::paired_inst_kind(99u8) == |pm|::IK_OTHER);
-    require_true(|pm|::inst_may_write_memory(99u8) && |pm|::inst_is_barrier_or_trap(99u8));
+    require_true(|pair_model|::pair_kind_stride(0u8) == 0u32 && |pair_model|::pair_kind_stride(99u8) == 0u32);
+    require_true(|pair_model|::pair_kind_pair_width(99u8) == 0u32);
+    require_true(|pair_model|::pair_kind_max_offset(99u8) == 0u32);
+    require_true(|pair_model|::paired_inst_kind(99u8) == |pair_model|::IK_OTHER);
+    require_true(|pair_model|::inst_may_write_memory(99u8) && |pair_model|::inst_is_barrier_or_trap(99u8));
 
     // 2. inst_writes_vreg detects writes to op2 (rt2) on paired loads.
-    let paired_ld: |pm|::InstRec = |pm|::InstRec {
+    let paired_ld: |pair_model|::InstRec = |pair_model|::InstRec {
         id: 1u32,
-        kind: |pm|::IK_LOAD64_PAIR,
+        kind: |pair_model|::IK_LOAD64_PAIR,
         op0: 10u32,
         op1: 11u32,
         op2: 12u32,
@@ -843,24 +843,24 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 16u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    require_true(|pm|::inst_writes_vreg(paired_ld, 11u32));
-    require_true(|pm|::inst_writes_vreg(paired_ld, 12u32));
-    require_true(!|pm|::inst_writes_vreg(paired_ld, 10u32));
+    require_true(|pair_model|::inst_writes_vreg(paired_ld, 11u32));
+    require_true(|pair_model|::inst_writes_vreg(paired_ld, 12u32));
+    require_true(!|pair_model|::inst_writes_vreg(paired_ld, 10u32));
 
     // 3. Outgoing slot pointer flowing into multi_def vreg or read in op2 marks the outgoing slot escaped.
     _ = clear_bufs(bufs);
     bufs.multi_def[2u64] = 1u8;
-    bufs.insts[0u64] = |pm|::InstRec {
+    bufs.insts[0u64] = |pair_model|::InstRec {
         id: 1u32,
-        kind: |pm|::IK_FRAME_ADDRESS,
+        kind: |pair_model|::IK_FRAME_ADDRESS,
         op0: 1u32,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 1u8,
         op0_reads: 0u8,
         op0_writes: 1u8,
@@ -868,17 +868,17 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 0u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_OUTGOING,
+        slot_kind: |pair_model|::SLOT_OUTGOING,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[1u64] = |pm|::InstRec {
+    bufs.insts[1u64] = |pair_model|::InstRec {
         id: 2u32,
-        kind: |pm|::IK_COPY_I64,
+        kind: |pair_model|::IK_COPY_I64,
         op0: 1u32,
         op1: 2u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -886,18 +886,18 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
     // Slot 1 escapes via op2 of a paired store at inst index 3.
-    bufs.insts[2u64] = |pm|::InstRec {
+    bufs.insts[2u64] = |pair_model|::InstRec {
         id: 3u32,
-        kind: |pm|::IK_FRAME_ADDRESS,
+        kind: |pair_model|::IK_FRAME_ADDRESS,
         op0: 3u32,
-        op1: |pm|::NONE_U32,
-        op2: |pm|::NONE_U32,
+        op1: |pair_model|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 1u8,
         op0_reads: 0u8,
         op0_writes: 1u8,
@@ -905,14 +905,14 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 0u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_OUTGOING,
+        slot_kind: |pair_model|::SLOT_OUTGOING,
         slot_id: 1u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[3u64] = |pm|::InstRec {
+    bufs.insts[3u64] = |pair_model|::InstRec {
         id: 4u32,
-        kind: |pm|::IK_STORE64_PAIR,
+        kind: |pair_model|::IK_STORE64_PAIR,
         op0: 9u32,
         op1: 8u32,
         op2: 3u32,
@@ -923,12 +923,12 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 0u8,
         byte_offset: 0u32,
         access_width: 16u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    _ = |pp|::build_block_disjoint_info(
+    _ = |pair_pass|::build_block_disjoint_info(
         @bufs.insts[..],
         4u64,
         @bufs.non_escaping_locals[..],
@@ -946,12 +946,12 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
 
     // 4. Exhausted origin_remaps or mem_remaps capacity refuses to pair instead of dropping remaps.
     _ = clear_bufs(bufs);
-    bufs.insts[0u64] = |pm|::InstRec {
+    bufs.insts[0u64] = |pair_model|::InstRec {
         id: 10u32,
-        kind: |pm|::IK_LOAD64,
+        kind: |pair_model|::IK_LOAD64,
         op0: 1u32,
         op1: 2u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -959,17 +959,17 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 8u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[1u64] = |pm|::InstRec {
+    bufs.insts[1u64] = |pair_model|::InstRec {
         id: 11u32,
-        kind: |pm|::IK_LOAD64,
+        kind: |pair_model|::IK_LOAD64,
         op0: 1u32,
         op1: 3u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -977,19 +977,19 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         op1_writes: 1u8,
         byte_offset: 8u32,
         access_width: 8u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    let caps: |pm|::PairCapabilities = |pm|::PairCapabilities {
+    let caps: |pair_model|::PairCapabilities = |pair_model|::PairCapabilities {
         has_load64_pair: 1u8,
         has_store64_pair: 1u8,
         has_vec_load_pair: 1u8,
         has_vec_store_pair: 1u8
     };
-    mutable empty_orig: [|pm|::OriginRemap; 0];
-    let outcome: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+    mutable empty_original: [|pair_model|::OriginRemap; 0];
+    let outcome: |pair_pass|::PairResult = |pair_pass|::pair_block_loads_and_stores(
         @mutable bufs.insts[..],
         2u64,
         caps,
@@ -1003,11 +1003,11 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
         @mutable bufs.vreg_off[..],
         @mutable bufs.outgoing_escape[..],
         @mutable bufs.removed[..],
-        @mutable empty_orig[..],
+        @mutable empty_original[..],
         @mutable bufs.mem_remaps[..]
     );
     require_true(outcome.changed == 0u8 && outcome.new_inst_count == 2u64 && outcome.origin_remap_count == 0u64 && outcome.mem_remap_count == 0u64);
-    require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64 && bufs.insts[1u64].kind == |pm|::IK_LOAD64);
+    require_true(bufs.insts[0u64].kind == |pair_model|::IK_LOAD64 && bufs.insts[1u64].kind == |pair_model|::IK_LOAD64);
 }
 
 // Mirrors Rust `#19184`: settled blocks skip adjacent load/store pairing,
@@ -1019,12 +1019,12 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
     crashes? Trap
 {
     _ = clear_bufs(bufs);
-    bufs.insts[0u64] = |pm|::InstRec {
+    bufs.insts[0u64] = |pair_model|::InstRec {
         id: 10u32,
-        kind: |pm|::IK_LOAD64,
+        kind: |pair_model|::IK_LOAD64,
         op0: 1u32,
         op1: 2u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -1032,17 +1032,17 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 8u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    bufs.insts[1u64] = |pm|::InstRec {
+    bufs.insts[1u64] = |pair_model|::InstRec {
         id: 11u32,
-        kind: |pm|::IK_LOAD64,
+        kind: |pair_model|::IK_LOAD64,
         op0: 1u32,
         op1: 3u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -1050,18 +1050,18 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
         op1_writes: 1u8,
         byte_offset: 8u32,
         access_width: 8u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    let caps: |pm|::PairCapabilities = |pm|::PairCapabilities {
+    let caps: |pair_model|::PairCapabilities = |pair_model|::PairCapabilities {
         has_load64_pair: 1u8,
         has_store64_pair: 1u8,
         has_vec_load_pair: 1u8,
         has_vec_store_pair: 1u8
     };
-    let neg: |pp|::PairResult = |pp|::pair_block_loads_and_stores_guarded(
+    let neg: |pair_pass|::PairResult = |pair_pass|::pair_block_loads_and_stores_guarded(
         @mutable bufs.insts[..],
         2u64,
         caps,
@@ -1080,9 +1080,9 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
         @mutable bufs.mem_remaps[..]
     );
     require_true(neg.changed == 0u8 && neg.new_inst_count == 2u64);
-    require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64 && bufs.insts[1u64].kind == |pm|::IK_LOAD64);
+    require_true(bufs.insts[0u64].kind == |pair_model|::IK_LOAD64 && bufs.insts[1u64].kind == |pair_model|::IK_LOAD64);
 
-    let position: |pp|::PairResult = |pp|::pair_block_loads_and_stores_guarded(
+    let position: |pair_pass|::PairResult = |pair_pass|::pair_block_loads_and_stores_guarded(
         @mutable bufs.insts[..],
         2u64,
         caps,
@@ -1100,7 +1100,7 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
         @mutable bufs.origin_remaps[..],
         @mutable bufs.mem_remaps[..]
     );
-    require_true(position.changed == 1u8 && position.new_inst_count == 1u64 && bufs.insts[0u64].kind == |pm|::IK_LOAD64_PAIR);
+    require_true(position.changed == 1u8 && position.new_inst_count == 1u64 && bufs.insts[0u64].kind == |pair_model|::IK_LOAD64_PAIR);
 }
 
 // Mirrors Rust `#19027` (`pair_memory.rs`): deep (>4-hop) reverse-ordered
@@ -1116,18 +1116,18 @@ public machine test_pair_memory_deep_copy_chain_escape_fixpoint_and_terminator_d
     //    where v6 is multi-def: a 4-hop cap would miss escaping local 0!
     //    Plus colliding chain from local slot 1 (v8 -> v9) and local slot 2 (v10 -> v9)
     //    must mark BOTH local 1 and local 2 escaped, leaving untouched local 3 non-escaped.
-    let copies: [|pp|::PairCopyEdge; 8] = [
-        |pp|::PairCopyEdge { src: 5u32, dst: 6u32 },
-        |pp|::PairCopyEdge { src: 4u32, dst: 5u32 },
-        |pp|::PairCopyEdge { src: 3u32, dst: 4u32 },
-        |pp|::PairCopyEdge { src: 2u32, dst: 3u32 },
-        |pp|::PairCopyEdge { src: 1u32, dst: 2u32 },
-        |pp|::PairCopyEdge { src: 0u32, dst: 1u32 },
-        |pp|::PairCopyEdge { src: 8u32, dst: 9u32 },
-        |pp|::PairCopyEdge { src: 10u32, dst: 9u32 }
+    let copies: [|pair_pass|::PairCopyEdge; 8] = [
+        |pair_pass|::PairCopyEdge { src: 5u32, dst: 6u32 },
+        |pair_pass|::PairCopyEdge { src: 4u32, dst: 5u32 },
+        |pair_pass|::PairCopyEdge { src: 3u32, dst: 4u32 },
+        |pair_pass|::PairCopyEdge { src: 2u32, dst: 3u32 },
+        |pair_pass|::PairCopyEdge { src: 1u32, dst: 2u32 },
+        |pair_pass|::PairCopyEdge { src: 0u32, dst: 1u32 },
+        |pair_pass|::PairCopyEdge { src: 8u32, dst: 9u32 },
+        |pair_pass|::PairCopyEdge { src: 10u32, dst: 9u32 }
     ];
-    mutable multi_def: [u8; 16];
-    multi_def[6u64] = 1u8;
+    mutable multi_definition: [u8; 16];
+    multi_definition[6u64] = 1u8;
     mutable has_slot: [u8; 16];
     mutable slots: [u32; 16];
     mutable escaped: [u8; 8];
@@ -1140,20 +1140,20 @@ public machine test_pair_memory_deep_copy_chain_escape_fixpoint_and_terminator_d
     has_slot[11u64] = 1u8;
     slots[11u64] = 3u32;
 
-    |pp|::propagate_local_copy_chain_escapes(@copies[..], @multi_def[..], @mutable has_slot[..], @mutable slots[..], @mutable escaped[..]);
+    |pair_pass|::propagate_local_copy_chain_escapes(@copies[..], @multi_definition[..], @mutable has_slot[..], @mutable slots[..], @mutable escaped[..]);
     require_true(escaped[0u64] == 1u8);
     require_true(escaped[1u64] == 1u8);
     require_true(escaped[2u64] == 1u8);
     require_true(escaped[3u64] == 0u8);
 
     // 2. Terminator instruction writes are counted in `collect_pair_multi_def_flags`.
-    let entry_defs: [u32; 1] = [1u32];
-    bufs.insts[0u64] = |pm|::InstRec {
+    let entry_definitions: [u32; 1] = [1u32];
+    bufs.insts[0u64] = |pair_model|::InstRec {
         id: 1u32,
-        kind: |pm|::IK_COPY_I64,
+        kind: |pair_model|::IK_COPY_I64,
         op0: 1u32,
         op1: 2u32,
-        op2: |pm|::NONE_U32,
+        op2: |pair_model|::NONE_U32,
         op_count: 2u8,
         op0_reads: 1u8,
         op0_writes: 0u8,
@@ -1161,20 +1161,36 @@ public machine test_pair_memory_deep_copy_chain_escape_fixpoint_and_terminator_d
         op1_writes: 1u8,
         byte_offset: 0u32,
         access_width: 0u32,
-        slot_kind: |pm|::SLOT_NONE,
+        slot_kind: |pair_model|::SLOT_NONE,
         slot_id: 0u32,
         is_protected: 0u8,
         has_disqualifying_attr: 0u8
     };
-    let term_insts: [|pm|::InstRec; 1] = [|pm|::InstRec { id: 2u32, kind: |pm|::IK_CALL_OR_BARRIER, op0: 2u32, op1: |pm|::NONE_U32, op2: |pm|::NONE_U32, op_count: 1u8, op0_reads: 0u8, op0_writes: 1u8, op1_reads: 0u8, op1_writes: 0u8, byte_offset: 0u32, access_width: 0u32, slot_kind: |pm|::SLOT_NONE, slot_id: 0u32, is_protected: 0u8, has_disqualifying_attr: 0u8 }];
-    mutable seen_def: [u8; 8];
-    mutable out_multi: [u8; 8];
-    |pp|::collect_pair_multi_def_flags(@entry_defs[..], @bufs.insts[..], 1u64, @term_insts[..], 1u64, @mutable seen_def[..], @mutable out_multi[..]);
-    require_true(out_multi[1u64] == 0u8);
-    require_true(out_multi[2u64] == 1u8);
+    let term_instructions: [|pair_model|::InstRec; 1] = [|pair_model|::InstRec { id: 2u32, kind: |pair_model|::IK_CALL_OR_BARRIER, op0: 2u32, op1: |pair_model|::NONE_U32, op2: |pair_model|::NONE_U32, op_count: 1u8, op0_reads: 0u8, op0_writes: 1u8, op1_reads: 0u8, op1_writes: 0u8, byte_offset: 0u32, access_width: 0u32, slot_kind: |pair_model|::SLOT_NONE, slot_id: 0u32, is_protected: 0u8, has_disqualifying_attr: 0u8 }];
+    mutable seen_definition: [u8; 8];
+    mutable output_multi: [u8; 8];
+    |pair_pass|::collect_pair_multi_def_flags(
+        @entry_definitions[..],
+        @bufs.insts[..],
+        1u64,
+        @term_instructions[..],
+        1u64,
+        @mutable seen_definition[..],
+        @mutable output_multi[..]
+    );
+    require_true(output_multi[1u64] == 0u8);
+    require_true(output_multi[2u64] == 1u8);
     // Negative twin: without terminator write, v2 stays single-def.
-    |pp|::collect_pair_multi_def_flags(@entry_defs[..], @bufs.insts[..], 1u64, @term_insts[..], 0u64, @mutable seen_def[..], @mutable out_multi[..]);
-    require_true(out_multi[2u64] == 0u8);
+    |pair_pass|::collect_pair_multi_def_flags(
+        @entry_definitions[..],
+        @bufs.insts[..],
+        1u64,
+        @term_instructions[..],
+        0u64,
+        @mutable seen_definition[..],
+        @mutable output_multi[..]
+    );
+    require_true(output_multi[2u64] == 0u8);
 }
 
 public machine test_pair_memory_entrypoints_wiring(
@@ -1183,17 +1199,25 @@ public machine test_pair_memory_entrypoints_wiring(
     satisfies PairMemoryTests::run
     crashes? Trap
 {
-    require_true(|ep|::pair_memory_kind_is_load(|pm|::PAIR_LOAD64));
-    require_true(!|ep|::pair_memory_kind_is_load(|pm|::PAIR_STORE64));
-    require_true(|ep|::pair_memory_kind_stride(|pm|::PAIR_LOAD64) == 8u32);
-    require_true(|ep|::pair_memory_kind_stride(|pm|::PAIR_PACKED_LOAD128) == 16u32);
-    require_true(|ep|::pair_memory_intervals_disjoint(0u32, 8u32, 8u32, 8u32));
-    require_true(!|ep|::pair_memory_intervals_disjoint(0u32, 8u32, 4u32, 8u32));
+    require_true(|pair_memory|::pair_memory_kind_is_load(|pair_model|::PAIR_LOAD64));
+    require_true(!|pair_memory|::pair_memory_kind_is_load(|pair_model|::PAIR_STORE64));
+    require_true(|pair_memory|::pair_memory_kind_stride(|pair_model|::PAIR_LOAD64) == 8u32);
+    require_true(|pair_memory|::pair_memory_kind_stride(|pair_model|::PAIR_PACKED_LOAD128) == 16u32);
+    require_true(|pair_memory|::pair_memory_intervals_disjoint(0u32, 8u32, 8u32, 8u32));
+    require_true(!|pair_memory|::pair_memory_intervals_disjoint(0u32, 8u32, 4u32, 8u32));
 
-    let entry_defs: [u32; 1] = [1u32];
-    let empty_insts: [|pm|::InstRec; 0] = [];
-    mutable seen_def: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    mutable out_multi: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    |ep|::pair_memory_collect_multi_def_flags(@entry_defs[..], @bufs.insts[..], 0u64, @empty_insts[..], 0u64, @mutable seen_def[..], @mutable out_multi[..]);
-    require_true(out_multi[1u64] == 0u8);
+    let entry_definitions: [u32; 1] = [1u32];
+    let empty_instructions: [|pair_model|::InstRec; 0] = [];
+    mutable seen_definition: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable output_multi: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    |pair_memory|::pair_memory_collect_multi_def_flags(
+        @entry_definitions[..],
+        @bufs.insts[..],
+        0u64,
+        @empty_instructions[..],
+        0u64,
+        @mutable seen_definition[..],
+        @mutable output_multi[..]
+    );
+    require_true(output_multi[1u64] == 0u8);
 }

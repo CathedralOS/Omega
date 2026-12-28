@@ -126,66 +126,66 @@ public machine for_function(
 
     machine scan_insts(
         prog: @|selected_ir|::SelectedInstructionProgram,
-        si_functions: @[|selected_ir|::SelectedFunctionEntry],
-        si_blocks: @[|selected_ir|::SelectedBlockEntry],
-        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
-        si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+        selected_functions: @[|selected_ir|::SelectedFunctionEntry],
+        selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+        selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
         si_trapping: @[|selected_ir|::TrappingInteger],
-        si_arg_vregs: @[u64],
-        si_arg_param_bits: @[u16],
+        selected_argument_virtual_registers: @[u64],
+        selected_argument_parameter_bits: @[u16],
         cursor: u64,
         limit: u64,
         accumulator: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - cursor
     {
         let outcome: u64 = match cursor < limit {
             false -> accumulator,
             true -> {
-                let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
+                let instruction: @|selected_ir|::SelectedInstructionEntry = @selected_instructions[cursor];
                 let next_acc: u64 = max_u64(
-                    max_u64(accumulator, max_u64((inst.destination_vreg as u64), (inst.high_result_vreg as u64))),
-                    max_u64((inst.source_left_vreg as u64), (inst.source_right_vreg as u64))
+                    max_u64(accumulator, max_u64((instruction.destination_vreg as u64), (instruction.high_result_vreg as u64))),
+                    max_u64((instruction.source_left_vreg as u64), (instruction.source_right_vreg as u64))
                 );
-                let span: |selected_ir|::CallArgumentSpan = inst.arguments;
-                let arg_start: u64 = span.start as u64;
-                let arg_count: u64 = span.count as u64;
+                let span: |selected_ir|::CallArgumentSpan = instruction.arguments;
+                let argument_start: u64 = span.start as u64;
+                let argument_count: u64 = span.count as u64;
                 match {
                     span.count == 0 ->
                         scan_insts(
                             prog,
-                            si_functions,
-                            si_blocks,
-                            si_instructions,
-                            si_terminators,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
                             si_trapping,
-                            si_arg_vregs,
-                            si_arg_param_bits,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
                             cursor + 1,
                             limit,
                             next_acc
                         ),
-                    !(|selected_ir|::contains_arguments(@prog.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start) ->
+                    !(|selected_ir|::contains_arguments(@prog.arguments, selected_argument_virtual_registers, span) && argument_start <= selected_argument_virtual_registers.length && argument_count <= selected_argument_virtual_registers.length - argument_start) ->
                         LIMIT,
                     _ -> {
-                        let high: u64 = arguments(@si_arg_vregs[arg_start..arg_start + arg_count], 0, next_acc);
+                        let high: u64 = arguments(@selected_argument_virtual_registers[argument_start..argument_start + argument_count], 0, next_acc);
                         scan_insts(
                             prog,
-                            si_functions,
-                            si_blocks,
-                            si_instructions,
-                            si_terminators,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
                             si_trapping,
-                            si_arg_vregs,
-                            si_arg_param_bits,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
                             cursor + 1,
                             limit,
                             high
@@ -199,57 +199,57 @@ public machine for_function(
 
     machine scan_blocks(
         prog: @|selected_ir|::SelectedInstructionProgram,
-        si_functions: @[|selected_ir|::SelectedFunctionEntry],
-        si_blocks: @[|selected_ir|::SelectedBlockEntry],
-        si_instructions: @[|selected_ir|::SelectedInstructionEntry],
-        si_terminators: @[|selected_ir|::SelectedTerminatorEntry],
+        selected_functions: @[|selected_ir|::SelectedFunctionEntry],
+        selected_blocks: @[|selected_ir|::SelectedBlockEntry],
+        selected_instructions: @[|selected_ir|::SelectedInstructionEntry],
+        selected_terminators: @[|selected_ir|::SelectedTerminatorEntry],
         si_trapping: @[|selected_ir|::TrappingInteger],
-        si_arg_vregs: @[u64],
-        si_arg_param_bits: @[u16],
+        selected_argument_virtual_registers: @[u64],
+        selected_argument_parameter_bits: @[u16],
         cursor: u64,
         limit: u64,
         accumulator: u64
     ) -> u64
         requires cursor <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-        requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-        requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        requires selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        requires selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-        requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_argument_virtual_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        requires selected_argument_parameter_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - cursor
     {
         let outcome: u64 = match cursor < limit {
             false -> accumulator,
             true -> {
-                let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[cursor];
-                let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[cursor];
-                let with_term: u64 = max_u64(accumulator, max_u64(term.condition_vreg, term.high_result_vreg));
+                let block: @|selected_ir|::SelectedBlockEntry = @selected_blocks[cursor];
+                let terminator: @|selected_ir|::SelectedTerminatorEntry = @selected_terminators[cursor];
+                let with_term: u64 = max_u64(accumulator, max_u64(terminator.condition_vreg, terminator.high_result_vreg));
                 let istart: u64 = block.instructions_start;
                 let ilen: u64 = block.instructions_len;
                 match istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     true ->
                         scan_blocks(
                             prog,
-                            si_functions,
-                            si_blocks,
-                            si_instructions,
-                            si_terminators,
+                            selected_functions,
+                            selected_blocks,
+                            selected_instructions,
+                            selected_terminators,
                             si_trapping,
-                            si_arg_vregs,
-                            si_arg_param_bits,
+                            selected_argument_virtual_registers,
+                            selected_argument_parameter_bits,
                             cursor + 1u64,
                             limit,
                             scan_insts(
                                 prog,
-                                si_functions,
-                                si_blocks,
-                                si_instructions,
-                                si_terminators,
+                                selected_functions,
+                                selected_blocks,
+                                selected_instructions,
+                                selected_terminators,
                                 si_trapping,
-                                si_arg_vregs,
-                                si_arg_param_bits,
+                                selected_argument_virtual_registers,
+                                selected_argument_parameter_bits,
                                 istart,
                                 istart + ilen,
                                 with_term

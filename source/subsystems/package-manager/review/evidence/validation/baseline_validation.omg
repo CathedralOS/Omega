@@ -513,12 +513,12 @@ public machine validate_external_associations(
 ) -> u8
     reaches none
 {
-    let ord_err: u8 = match supplies.length <= 1u64 {
+    let supply_order_error: u8 = match supplies.length <= 1u64 {
         true -> BASELINE_OK,
         false -> check_supply_order(supplies, 1u64)
     };
-    let outcome: u8 = match ord_err != BASELINE_OK {
-        true -> ord_err,
+    let outcome: u8 = match supply_order_error != BASELINE_OK {
+        true -> supply_order_error,
         false -> {
             let fwd_err: u8 = check_supplies(package_id, callables, supplies, 0u64);
             match fwd_err != BASELINE_OK {
@@ -539,12 +539,12 @@ public machine validate_external_associations(
         let outcome: u8 = match index < supplies.length {
             false -> BASELINE_OK,
             true -> {
-                let prev: u64 = supplies[index - 1u64].callable_id;
+                let previous_callable_id: u64 = supplies[index - 1u64].callable_id;
                 let curr: u64 = supplies[index].callable_id;
-                match prev == curr {
+                match previous_callable_id == curr {
                     true -> BASELINE_ERR_DUPLICATE_EXTERNAL_CALLABLE,
                     false ->
-                        match prev < curr {
+                        match previous_callable_id < curr {
                             false -> BASELINE_ERR_UNORDERED,
                             true -> check_supply_order(supplies, index + 1u64)
                         }
@@ -865,9 +865,9 @@ public machine validate_semantic_dependencies(
                                 match depth.dep_owner_kind != OWNER_KIND_PACKAGE || depth.dep_owner_pkg_id == package_id {
                                     true -> BASELINE_ERR_CARRIED_TYPE_OWNER,
                                     false -> {
-                                        let bad_prev: bool8 = has_prev_carried && ((prev_owner_pkg == depth.dep_owner_pkg_id && prev_dep_id == depth.dep_id)
+                                        let bad_previous: bool8 = has_prev_carried && ((prev_owner_pkg == depth.dep_owner_pkg_id && prev_dep_id == depth.dep_id)
                                             || (prev_owner_pkg == depth.dep_owner_pkg_id && prev_commitment != depth.supplier_commitment_id));
-                                        match bad_prev {
+                                        match bad_previous {
                                             true -> BASELINE_ERR_CARRIED_TYPE_SUPPLIER_MISMATCH,
                                             false ->
                                                 check(
@@ -1145,16 +1145,16 @@ public machine apply_service_audit_policy(
     service_pool: @[u64],
     audit_services_sorted: @[u64],
     dangerous: @mutable [DangerousAuthorityRow],
-    dangerous_len: u64,
+    dangerous_length: u64,
     slack: @mutable [DangerousAuthoritySlackRow],
-    slack_len: u64
+    slack_length: u64
 ) -> AuditApplyResult
-    requires dangerous_len <= dangerous.length && slack_len <= slack.length
+    requires dangerous_length <= dangerous.length && slack_length <= slack.length
     ensures result.dangerous_count <= dangerous.length && result.slack_count <= slack.length
     reaches none
 {
-    let d_kept: u64 = strip_consumer_audit_dangerous(dangerous, dangerous_len, 0u64, 0u64);
-    let s_kept: u64 = strip_consumer_audit_slack(slack, slack_len, 0u64, 0u64);
+    let d_kept: u64 = strip_consumer_audit_dangerous(dangerous, dangerous_length, 0u64, 0u64);
+    let s_kept: u64 = strip_consumer_audit_slack(slack, slack_length, 0u64, 0u64);
     apply_audits(callables, service_pool, audit_services_sorted, dangerous, d_kept, slack, s_kept, 0u64)
 
     machine strip_consumer_audit_dangerous(

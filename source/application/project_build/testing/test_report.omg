@@ -3,7 +3,7 @@
 use {application_test_groups}/reporting/comparison_diagnostic.omg;
 use {application_test_groups}/reporting/counts.omg;
 use project_build/diagnostics/source_diagnostics.omg as diagnostics;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_test_groups}/reporting/results.omg as outcomes;
 use {application_test_groups}/planning/preflight.omg;
@@ -174,7 +174,7 @@ public machine notes(
     };
     match compare && empty {
         true -> {
-            |err|::ErrorConsole::write(prefix);
+            |stderr|::ErrorConsole::write(prefix);
             |test_notes|::write_empty_comparison(target);
         },
         false -> {}

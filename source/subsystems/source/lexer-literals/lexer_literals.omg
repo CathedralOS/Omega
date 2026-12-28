@@ -11,14 +11,14 @@
 // - `keywords.omg`: reserved words of the hosted formatter and rewriter
 // - `utf8.omg`: UTF-8 validation and line/column lookup
 
-use identifiers.omg as id;
-use numbers.omg as num;
-use quoted_bytes.omg as qb;
+use identifiers.omg;
+use numbers.omg;
+use quoted_bytes.omg;
 
 public machine is_ident_start(
     byte: u8
 ) -> bool8 {
-    |id|::is_ident_start(byte)
+    |identifiers|::is_ident_start(byte)
 }
 
 public machine identifier_end(
@@ -26,38 +26,43 @@ public machine identifier_end(
     position: u64
 ) -> u64
     requires position <= source.length
-    ensures result >= position, result <= source.length {
-    |id|::identifier_end(source, position)
+    ensures result >= position, result <= source.length
+{
+    |identifiers|::identifier_end(source, position)
 }
 
 public machine prefix_radix(
     position: u8
 ) -> u64
-    ensures result <= 16 {
-    |num|::prefix_radix(position)
+    ensures result <= 16
+{
+    |numbers|::prefix_radix(position)
 }
 
 public machine scan_number(
     source: @[u8],
     start: u64
-) -> |num|::NumericSpan
-    requires start < source.length {
-    |num|::scan_number(source, start)
+) -> |numbers|::NumericSpan
+    requires start < source.length
+{
+    |numbers|::scan_number(source, start)
 }
 
 public machine scan_quoted_validate(
     source: @[u8],
     start: u64
-) -> |qb|::ScannedQuotedLiteral
-    requires start < source.length {
-    |qb|::scan_quoted_validate(source, start)
+) -> |quoted_bytes|::ScannedQuotedLiteral
+    requires start < source.length
+{
+    |quoted_bytes|::scan_quoted_validate(source, start)
 }
 
 public machine scan_quoted(
     source: @[u8],
     start: u64,
-    out: @mutable [u8]
-) -> |qb|::ScannedQuotedLiteral
-    requires start < source.length {
-    |qb|::scan_quoted(source, start, out)
+    output_bytes: @mutable [u8]
+) -> |quoted_bytes|::ScannedQuotedLiteral
+    requires start < source.length
+{
+    |quoted_bytes|::scan_quoted(source, start, output_bytes)
 }

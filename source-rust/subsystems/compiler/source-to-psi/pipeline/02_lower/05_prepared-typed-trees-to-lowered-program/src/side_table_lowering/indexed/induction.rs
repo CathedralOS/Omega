@@ -149,15 +149,15 @@ pub(in super::super) fn prepare(
             );
             let bindings = syntax.expressions.match_fields(pattern.fields);
             let inputs = syntax.expressions.expression_handles(call.arguments);
-            let step_params = syntax.items.state_parameters(step_state.parameters);
-            if step_params.len() != inputs.len()
+            let step_parameters = syntax.items.state_parameters(step_state.parameters);
+            if step_parameters.len() != inputs.len()
                 || step_state.return_type.is_valid()
                 || !step.type_parameters.is_empty()
             {
                 return Err(invalid());
             }
             let mut children = Vec::new();
-            for (&parameter, &input) in step_params.iter().zip(inputs) {
+            for (&parameter, &input) in step_parameters.iter().zip(inputs) {
                 let parameter = syntax.items.state_parameter(parameter);
                 let field_name = parameter.name.as_str(syntax);
                 let field = fields

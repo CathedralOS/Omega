@@ -1,8 +1,8 @@
 // Check scalar assembly return registers and x86-64 hardware-entry arrival contracts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/assembly_returns/assembly_returns.rs`.
 
-use {backend_target}/target_profile.omg as tp;
-use assembly/assembly_versions.omg as av;
+use {backend_target}/target_profile.omg;
+use assembly/assembly_versions.omg;
 
 // Hardware entry contract kinds.
 public const HW_ENTRY_NONE: u32 = 0u32;
@@ -65,7 +65,7 @@ data ExitScan [copy] {
 }
 
 machine scan_exit_kind(
-    blocks: @[|av|::AsmBlockDesc],
+    blocks: @[|assembly_versions|::AsmBlockDesc],
     wanted_exit_kind: u8,
     index: u64,
     found: bool8,
@@ -98,16 +98,16 @@ machine scan_exit_kind(
 public machine bind_scalar_assembly_return(
     summary: AsmMachineSummary,
     struct_param_count: u64,
-    blocks: @[|av|::AsmBlockDesc],
-    ops: @[|av|::AsmOpDesc],
+    blocks: @[|assembly_versions|::AsmBlockDesc],
+    ops: @[|assembly_versions|::AsmOpDesc],
     block_params: @[u64],
     exit_regs: @[u32],
     term_args: @[u64],
-    out_versions: @mutable [|av|::AssemblyRegisterVersion],
-    incoming_scratch: @mutable [|av|::IncomingBinding],
-    arrived_scratch: @mutable [|av|::IncomingBinding]
+    out_versions: @mutable [|assembly_versions|::AssemblyRegisterVersion],
+    incoming_scratch: @mutable [|assembly_versions|::IncomingBinding],
+    arrived_scratch: @mutable [|assembly_versions|::IncomingBinding]
 ) -> ScalarReturnBindResult {
-    let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_SCALAR_RETURN, 0u64, false, 0u32);
+    let scan: ExitScan = scan_exit_kind(blocks, |assembly_versions|::ASM_EXIT_SCALAR_RETURN, 0u64, false, 0u32);
     let outcome: ScalarReturnBindResult = match !scan.found {
         true -> ScalarReturnBindResult {
                 status: ASM_BIND_NONE,
@@ -152,7 +152,7 @@ public machine bind_scalar_assembly_return(
                                                         version_count: 0u64
                                                     },
                                                 _ -> {
-                                                    let vr: |av|::DeriveVersionsResult = |av|::derive_assembly_register_versions(
+                                                    let vr: |assembly_versions|::DeriveVersionsResult = |assembly_versions|::derive_assembly_register_versions(
                                                         summary.entry_block_id,
                                                         scan.tag,
                                                         blocks,
@@ -164,7 +164,7 @@ public machine bind_scalar_assembly_return(
                                                         incoming_scratch,
                                                         arrived_scratch
                                                     );
-                                                    match vr.status == |av|::VER_OK {
+                                                    match vr.status == |assembly_versions|::VER_OK {
                                                         true -> ScalarReturnBindResult {
                                                                 status: ASM_BIND_OK,
                                                                 result_view: scan.tag,
@@ -187,7 +187,7 @@ public machine bind_scalar_assembly_return(
 }
 
 machine check_hw_exit_blocks(
-    blocks: @[|av|::AsmBlockDesc],
+    blocks: @[|assembly_versions|::AsmBlockDesc],
     entry: u32,
     index: u64
 ) -> bool8
@@ -199,11 +199,13 @@ machine check_hw_exit_blocks(
     let outcome: bool8 = match index < blocks.length {
         false -> true,
         _ -> {
-            let block: |av|::AsmBlockDesc = blocks[index];
-            let has_scalar_ret: bool8 = block.exit_kind == |av|::ASM_EXIT_SCALAR_RETURN;
-            let has_ord_ret: bool8 = block.term_kind == |av|::TERM_RETURN || block.term_kind == |av|::TERM_RETURN_UNIT || block.term_kind == |av|::TERM_RETURN_STRUCTURAL;
-            let priv_ok: bool8 = (block.term_kind != |av|::TERM_PRIVILEGE_EXIT) || (block.exit_kind == |av|::ASM_EXIT_HARDWARE_ENTRY && block.exit_tag == entry);
-            let hw_ok: bool8 = (block.exit_kind != |av|::ASM_EXIT_HARDWARE_ENTRY) || (block.term_kind == |av|::TERM_PRIVILEGE_EXIT);
+            let block: |assembly_versions|::AsmBlockDesc = blocks[index];
+            let has_scalar_ret: bool8 = block.exit_kind == |assembly_versions|::ASM_EXIT_SCALAR_RETURN;
+            let has_ord_ret: bool8 = block.term_kind == |assembly_versions|::TERM_RETURN || block.term_kind == |assembly_versions|::TERM_RETURN_UNIT
+                || block.term_kind == |assembly_versions|::TERM_RETURN_STRUCTURAL;
+            let priv_ok: bool8 = (block.term_kind != |assembly_versions|::TERM_PRIVILEGE_EXIT) || (block.exit_kind == |assembly_versions|::ASM_EXIT_HARDWARE_ENTRY
+                && block.exit_tag == entry);
+            let hw_ok: bool8 = (block.exit_kind != |assembly_versions|::ASM_EXIT_HARDWARE_ENTRY) || (block.term_kind == |assembly_versions|::TERM_PRIVILEGE_EXIT);
             match !has_scalar_ret && !has_ord_ret && priv_ok && hw_ok {
                 true -> check_hw_exit_blocks(blocks, entry, index + 1u64),
                 _ -> false
@@ -214,26 +216,26 @@ machine check_hw_exit_blocks(
 }
 
 machine check_idt_params(
-    params: @[HwStructParamDesc],
+    parameters: @[HwStructParamDesc],
     expected_words: u64,
     require_frame: bool8,
     index: u64,
     saw_frame: bool8,
     saw_ack: bool8
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index < params.length {
+    let outcome: bool8 = match index < parameters.length {
         false -> !require_frame || saw_frame,
         _ -> {
-            let parameter: HwStructParamDesc = params[index];
+            let parameter: HwStructParamDesc = parameters[index];
             let is_frame: bool8 = parameter.is_borrowed_u64_array && parameter.array_len == expected_words;
             match is_frame && !saw_frame && !saw_ack {
-                true -> check_idt_params(params, expected_words, require_frame, index + 1u64, true, saw_ack),
+                true -> check_idt_params(parameters, expected_words, require_frame, index + 1u64, true, saw_ack),
                 _ ->
                     match parameter.is_owned_linear_opaque && !saw_ack {
-                        true -> check_idt_params(params, expected_words, require_frame, index + 1u64, saw_frame, true),
+                        true -> check_idt_params(parameters, expected_words, require_frame, index + 1u64, saw_frame, true),
                         _ -> false
                     }
             }
@@ -243,17 +245,17 @@ machine check_idt_params(
 }
 
 machine all_linear_opaque(
-    params: @[HwStructParamDesc],
+    parameters: @[HwStructParamDesc],
     index: u64
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index < params.length {
+    let outcome: bool8 = match index < parameters.length {
         false -> true,
         _ ->
-            match params[index].is_owned_linear_opaque {
-                true -> all_linear_opaque(params, index + 1u64),
+            match parameters[index].is_owned_linear_opaque {
+                true -> all_linear_opaque(parameters, index + 1u64),
                 _ -> false
             }
     };
@@ -269,16 +271,16 @@ public machine bind_hardware_entry(
     arch: u8,
     summary: AsmMachineSummary,
     struct_params: @[HwStructParamDesc],
-    blocks: @[|av|::AsmBlockDesc]
+    blocks: @[|assembly_versions|::AsmBlockDesc]
 ) -> HardwareEntryBindResult {
-    let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_HARDWARE_ENTRY, 0u64, false, 0u32);
+    let scan: ExitScan = scan_exit_kind(blocks, |assembly_versions|::ASM_EXIT_HARDWARE_ENTRY, 0u64, false, 0u32);
     let outcome: HardwareEntryBindResult = match !scan.found {
         true -> HardwareEntryBindResult { status: ASM_BIND_NONE, entry: HW_ENTRY_NONE },
         _ ->
             match scan.disagree {
                 true -> HardwareEntryBindResult { status: ASM_BIND_ERR_DISAGREEING_EXITS, entry: HW_ENTRY_NONE },
                 _ ->
-                    match arch != |tp|::ARCH_X86_64 || summary.assembly_target_req != REG_TARGET_X86_64 {
+                    match arch != |target_profile|::ARCH_X86_64 || summary.assembly_target_req != REG_TARGET_X86_64 {
                         true -> HardwareEntryBindResult { status: ASM_BIND_ERR_TARGET_REQUIRED, entry: HW_ENTRY_NONE },
                         _ ->
                             match summary.is_provider_candidate {
@@ -293,7 +295,7 @@ public machine bind_hardware_entry(
                                             match !check_hw_exit_blocks(blocks, scan.tag, 0u64) {
                                                 true -> HardwareEntryBindResult { status: ASM_BIND_ERR_MIXED_EXITS, entry: HW_ENTRY_NONE },
                                                 _ -> {
-                                                    let params_ok: bool8 = match scan.tag {
+                                                    let parameters_ok: bool8 = match scan.tag {
                                                         1u32 -> // HW_ENTRY_IDT_NO_ERROR_CODE (5 qwords)
                                                             summary.scalar_param_count == 0u32 && check_idt_params(
                                                                 struct_params,
@@ -319,7 +321,7 @@ public machine bind_hardware_entry(
                                                         },
                                                         _ -> false
                                                     };
-                                                    match params_ok {
+                                                    match parameters_ok {
                                                         true -> HardwareEntryBindResult { status: ASM_BIND_OK, entry: scan.tag },
                                                         _ -> HardwareEntryBindResult { status: ASM_BIND_ERR_HW_PARAMS, entry: HW_ENTRY_NONE }
                                                     }

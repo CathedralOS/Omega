@@ -239,28 +239,27 @@ public machine solve_reachable_callables_into(
                         ),
                     true -> {
                         let valid_mask: u64 = machine_mask_limit(num_machines);
-                        let sel_add: u64 = match state.target_kind == TARGET_DIRECT {
-                            true -> bit_u64(state.direct_callee) & valid_mask,
-                            false ->
-                                match state.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
-                                    true -> state.constructed_mask & valid_mask,
-                                    false ->
-                                        match state.target_kind == TARGET_DYNAMIC_FORMAL {
-                                            true -> {
-                                                formal_active[state.caller] = true;
-                                                formal_desc[state.caller] & valid_mask
-                                            },
-                                            false -> 0u64
-                                        }
+                        let sel_add: u64 = match
+                        state.target_kind == TARGET_DIRECT {
+                            true -> bit_u64(state.direct_callee) & valid_mask, false -> match
+                            state.target_kind == TARGET_DYNAMIC_CONSTRUCTED {
+                                true ->
+                                state.constructed_mask & valid_mask, false -> match state.target_kind == TARGET_DYNAMIC_FORMAL {
+                                    true -> {
+                                        formal_active[state.caller] = true;
+                                        formal_desc[state.caller] & valid_mask
+                                    }, false -> 0u64
                                 }
-                        };
-                        let prev_sel: u64 = out_selected[index];
-                        let merged_sel: u64 = prev_sel | sel_add;
+                            }
+                        }
+                        ;
+                        let previous_sel: u64 = out_selected[index];
+                        let merged_sel: u64 = previous_sel | sel_add;
                         out_selected[index] = merged_sel;
                         let register: u64 = state.registrar_roots_mask & valid_mask;
                         let new_reached: u64 = next_reached | merged_sel | register;
                         let new_roots: u64 = next_roots | register;
-                        let site_changed: bool8 = changed || merged_sel != prev_sel || new_reached != next_reached || new_roots != next_roots;
+                        let site_changed: bool8 = changed || merged_sel != previous_sel || new_reached != next_reached || new_roots != next_roots;
                         eval_sites(
                             num_machines,
                             sites,
@@ -326,23 +325,23 @@ public machine solve_reachable_callables_into(
                         ),
                     true -> {
                         let valid_mask: u64 = machine_mask_limit(num_machines);
-                        let prev_d: u64 = formal_desc[callee];
+                        let previous_descriptor: u64 = formal_desc[callee];
                         let prev_i: u64 = formal_inputs[callee];
-                        let prev_c: bool8 = formal_ceiling[callee];
+                        let previous_ceiling: bool8 = formal_ceiling[callee];
                         match state.actual_kind == ACTUAL_NONE {
                             true -> {},
                             false ->
                                 match state.actual_kind == ACTUAL_CONSTRUCTED {
                                     true -> {
-                                        formal_desc[callee] = prev_d | (state.actual_mask & valid_mask);
+                                        formal_desc[callee] = previous_descriptor | (state.actual_mask & valid_mask);
                                     },
                                     false ->
                                         match state.actual_kind == ACTUAL_FORMAL {
                                             true -> {
                                                 formal_active[state.caller] = true;
-                                                formal_desc[callee] = prev_d | formal_desc[state.caller];
+                                                formal_desc[callee] = previous_descriptor | formal_desc[state.caller];
                                                 formal_inputs[callee] = prev_i | formal_inputs[state.caller];
-                                                formal_ceiling[callee] = prev_c || formal_ceiling[state.caller];
+                                                formal_ceiling[callee] = previous_ceiling || formal_ceiling[state.caller];
                                             },
                                             false -> {
                                                 // ACTUAL_CEILING or any unknown actual_kind conservatively raises the ceiling.
@@ -351,7 +350,7 @@ public machine solve_reachable_callables_into(
                                         }
                                 }
                         };
-                        let now_changed: bool8 = changed || formal_desc[callee] != prev_d || formal_inputs[callee] != prev_i || formal_ceiling[callee] != prev_c;
+                        let now_changed: bool8 = changed || formal_desc[callee] != previous_descriptor || formal_inputs[callee] != prev_i || formal_ceiling[callee] != previous_ceiling;
                         update_formals_from_sites(
                             num_machines,
                             sites,
@@ -421,7 +420,7 @@ public machine solve_reachable_callables_into(
                         };
                         formal_inputs[callee] = prev_i | root_add;
                         let c1: bool8 = changed || formal_inputs[callee] != prev_i;
-                        let c2: bool8 = update_formals_from_sites(
+                        let update_formals_from_sites_result: bool8 = update_formals_from_sites(
                             num_machines,
                             sites,
                             reached_mask,
@@ -445,7 +444,7 @@ public machine solve_reachable_callables_into(
                             formal_active,
                             formal_ceiling,
                             callee + 1u64,
-                            c2
+                            update_formals_from_sites_result
                         )
                     }
                 }
@@ -496,11 +495,11 @@ public machine solve_reachable_callables_into(
         let outcome: u64 = match index < num_machines {
             false -> accumulator,
             true -> {
-                let next_acc: u64 = match formal_ceiling[index] {
+                let next_accumulator: u64 = match formal_ceiling[index] {
                     true -> accumulator | bit_u64(index),
                     false -> accumulator
                 };
-                collect_ceiling_mask(num_machines, formal_ceiling, index + 1u64, next_acc)
+                collect_ceiling_mask(num_machines, formal_ceiling, index + 1u64, next_accumulator)
             }
         };
         outcome
@@ -870,9 +869,9 @@ public machine push_incoming_edge_intrusive(
                             edge_head[callee_index] = new_node_id;
                         },
                         false -> {
-                            let prev_tail_index: u64 = prev_tail as u64;
-                            edge_nodes[prev_tail_index] = IncomingEdgeNode {
-                                invocation_index: edge_nodes[prev_tail_index].invocation_index,
+                            let previous_tail_index: u64 = prev_tail as u64;
+                            edge_nodes[previous_tail_index] = IncomingEdgeNode {
+                                invocation_index: edge_nodes[previous_tail_index].invocation_index,
                                 next_edge: new_node_id
                             };
                         }
@@ -941,23 +940,23 @@ public data DirtyQueueCounts [copy] {
 // is false, providing O(1) deduplicated dirty-worklist insertion.
 public machine enqueue_dirty_slot(
     slot_id: u32,
-    queue_len: u64,
+    queue_length: u64,
     queue_out: @mutable [u32],
     in_queue: @mutable [bool8]
 ) -> u64
-    requires queue_len <= queue_out.length && queue_out.length <= 1048576u64
+    requires queue_length <= queue_out.length && queue_out.length <= 1048576u64
     ensures result <= queue_out.length
 {
     let slot_index: u64 = slot_id as u64;
-    let outcome: u64 = match slot_index < in_queue.length && queue_len < queue_out.length {
-        false -> queue_len,
+    let outcome: u64 = match slot_index < in_queue.length && queue_length < queue_out.length {
+        false -> queue_length,
         true ->
             match in_queue[slot_index] {
-                true -> queue_len,
+                true -> queue_length,
                 false -> {
                     in_queue[slot_index] = true;
-                    queue_out[queue_len] = slot_id;
-                    queue_len + 1u64
+                    queue_out[queue_length] = slot_id;
+                    queue_length + 1u64
                 }
             }
     };
@@ -988,17 +987,17 @@ public machine notify_input_dependents_intrusive(
         && input_queue.length <= 1048576u64
     ensures result.site_queue_len <= site_queue.length && result.input_queue_len <= input_queue.length
 {
-    let next_site_len: u64 = match formal_input_id < dep_site_head.length {
+    let next_site_length: u64 = match formal_input_id < dep_site_head.length {
         false -> site_queue_len,
         true -> walk_and_enqueue(dep_site_head[formal_input_id], max_steps, dep_site_nodes, site_queue, site_in_queue, site_queue_len)
     };
-    let next_input_len: u64 = match formal_input_id < dep_input_head.length {
+    let next_input_length: u64 = match formal_input_id < dep_input_head.length {
         false -> input_queue_len,
         true -> walk_and_enqueue(dep_input_head[formal_input_id], max_steps, dep_input_nodes, input_queue, input_in_queue, input_queue_len)
     };
     DirtyQueueCounts {
-        site_queue_len: next_site_len,
-        input_queue_len: next_input_len
+        site_queue_len: next_site_length,
+        input_queue_len: next_input_length
     }
 
     machine walk_and_enqueue(
@@ -1021,8 +1020,8 @@ public machine notify_input_dependents_intrusive(
                     false -> queue_len,
                     true -> {
                         let node: IncomingEdgeNode = nodes[node_index];
-                        let updated_len: u64 = enqueue_dirty_slot(node.invocation_index, queue_len, queue_out, in_queue);
-                        walk_and_enqueue(node.next_edge, remaining_steps - 1u64, nodes, queue_out, in_queue, updated_len)
+                        let updated_length: u64 = enqueue_dirty_slot(node.invocation_index, queue_len, queue_out, in_queue);
+                        walk_and_enqueue(node.next_edge, remaining_steps - 1u64, nodes, queue_out, in_queue, updated_length)
                     }
                 }
             }
@@ -1154,15 +1153,15 @@ public machine enqueue_machine_inputs_intrusive(
     input_nodes: @[IncomingEdgeNode],
     input_queue: @mutable [u32],
     input_in_queue: @mutable [bool8],
-    input_queue_len: u64
+    input_queue_length: u64
 ) -> u64
     requires node_count <= input_nodes.length && input_nodes.length <= 1048576u64
-    requires input_queue_len <= input_queue.length && input_queue.length <= 1048576u64
+    requires input_queue_length <= input_queue.length && input_queue.length <= 1048576u64
     ensures result <= input_queue.length
 {
     transition callee_index < input_head.length {
-        false -> input_queue_len,
-        true -> walk_inputs(input_head[callee_index], node_count, node_count, input_nodes, input_queue, input_in_queue, input_queue_len)
+        false -> input_queue_length,
+        true -> walk_inputs(input_head[callee_index], node_count, node_count, input_nodes, input_queue, input_in_queue, input_queue_length)
     }
 
     machine walk_inputs(
@@ -1187,8 +1186,8 @@ public machine enqueue_machine_inputs_intrusive(
                     false -> queue_len,
                     true -> {
                         let node: IncomingEdgeNode = nodes[node_index];
-                        let updated_len: u64 = enqueue_dirty_slot(node.invocation_index, queue_len, queue_out, in_queue);
-                        walk_inputs(node.next_edge, active_node_count, remaining_steps - 1u64, nodes, queue_out, in_queue, updated_len)
+                        let updated_length: u64 = enqueue_dirty_slot(node.invocation_index, queue_len, queue_out, in_queue);
+                        walk_inputs(node.next_edge, active_node_count, remaining_steps - 1u64, nodes, queue_out, in_queue, updated_length)
                     }
                 }
             }

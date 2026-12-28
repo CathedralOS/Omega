@@ -4,10 +4,10 @@
 // - `conditions.omg`: entry facade
 // - `environment.omg`, `interrupt_stack.omg`, `review.omg`: environment, interrupt-stack, and review condition checks
 
-use {backend_target}/target_profile.omg as tp;
+use {backend_target}/target_profile.omg;
 use environment.omg as env;
-use interrupt_stack.omg as ist;
-use review.omg as rev;
+use interrupt_stack.omg;
+use review.omg;
 
 public machine installation_conditions_is_bootstrap(
     row: @|env|::InstallationEnvironmentAssumption
@@ -30,13 +30,13 @@ public machine installation_conditions_validate_description_slices(
 }
 
 public machine installation_conditions_requirement_own_bytes(
-    req: @|ist|::InstalledInterruptStackRequirement
-) -> |tp|::OptU64 {
-    |ist|::requirement_own_bytes(req)
+    req: @|interrupt_stack|::InstalledInterruptStackRequirement
+) -> |target_profile|::OptU64 {
+    |interrupt_stack|::requirement_own_bytes(req)
 }
 
 public machine installation_conditions_profile_to_review_tag(
     profile: u8
 ) -> u16 {
-    |rev|::profile_to_review_tag(profile)
+    |review|::profile_to_review_tag(profile)
 }

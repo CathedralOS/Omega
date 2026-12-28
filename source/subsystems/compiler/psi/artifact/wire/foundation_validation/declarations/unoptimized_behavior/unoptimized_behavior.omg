@@ -93,7 +93,7 @@ machine is_known_machine(
 machine bodies_strictly_increasing(
     bodies: @[UnoptimizedBody],
     index: u64,
-    prev_id: u64
+    previous_id: u64
 ) -> bool8
     requires index <= bodies.length
     terminates by bodies.length - index
@@ -102,7 +102,7 @@ machine bodies_strictly_increasing(
         true -> true,
         false -> {
             let id: u64 = bodies[index].machine_id;
-            match id <= prev_id {
+            match id <= previous_id {
                 true -> false,
                 false -> bodies_strictly_increasing(bodies, index + 1u64, id)
             }
@@ -150,11 +150,11 @@ machine check_captured_contributions(
     ret_count: u64,
     captured_ops: @[UnoptimizedOp],
     cap_start: u64,
-    cap_rem: u64
+    remaining_captured_operations: u64
 ) -> u32
-    terminates by cap_rem
+    terminates by remaining_captured_operations
 {
-    let outcome: u32 = match cap_rem == 0u64 {
+    let outcome: u32 = match remaining_captured_operations == 0u64 {
         true -> OK,
         false ->
             match cap_start >= captured_ops.length {
@@ -162,7 +162,15 @@ machine check_captured_contributions(
                 false ->
                     match retained_has_contribution(retained_ops, ret_start, ret_count, captured_ops[cap_start]) {
                         false -> ERR_OMITTED_CONTRIBUTION,
-                        true -> check_captured_contributions(retained_ops, ret_start, ret_count, captured_ops, cap_start +% 1u64, cap_rem - 1u64)
+                        true ->
+                            check_captured_contributions(
+                                retained_ops,
+                                ret_start,
+                                ret_count,
+                                captured_ops,
+                                cap_start +% 1u64,
+                                remaining_captured_operations - 1u64
+                            )
                     }
             }
     };

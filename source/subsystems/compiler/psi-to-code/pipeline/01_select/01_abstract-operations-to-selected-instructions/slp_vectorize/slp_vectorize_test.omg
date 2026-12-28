@@ -1,4 +1,4 @@
-use slp_vectorize.omg as slp;
+use slp_vectorize.omg;
 
 public trait SlpTests {
     machine run()
@@ -15,9 +15,9 @@ public machine run_slp_test<const Test: SlpTestFn>()
 
 machine load(
     offset: u32
-) -> |slp|::TreeNode {
-    |slp|::TreeNode {
-        op: |slp|::LOAD,
+) -> |slp_vectorize|::TreeNode {
+    |slp_vectorize|::TreeNode {
+        op: |slp_vectorize|::LOAD,
         left: 0u64,
         right: 0u64,
         base: 1u64,
@@ -30,9 +30,9 @@ machine load(
 machine add(
     left: u64,
     right: u64
-) -> |slp|::TreeNode {
-    |slp|::TreeNode {
-        op: |slp|::ADD,
+) -> |slp_vectorize|::TreeNode {
+    |slp_vectorize|::TreeNode {
+        op: |slp_vectorize|::ADD,
         left: left,
         right: right,
         base: 0u64,
@@ -46,7 +46,7 @@ public machine alternating_four_lanes()
     satisfies SlpTests::run
     crashes? Trap
 {
-    let nodes: [|slp|::TreeNode; 12] = [
+    let nodes: [|slp_vectorize|::TreeNode; 12] = [
         load(0u32),
         load(16u32),
         add(0u64, 1u64),
@@ -60,19 +60,19 @@ public machine alternating_four_lanes()
         load(28u32),
         add(10u64, 9u64)
     ];
-    let stores: [|slp|::Store; 4] = [
+    let stores: [|slp_vectorize|::Store; 4] = [
         store(2u64, 32u32),
         store(5u64, 36u32),
         store(8u64, 40u32),
         store(11u64, 44u32)
     ];
-    mutable facts: [|slp|::NodeFacts; 12];
+    mutable facts: [|slp_vectorize|::NodeFacts; 12];
     prepare_facts(@mutable facts[..], 0u64);
     mutable used: [bool8; 12];
-    mutable packed: [|slp|::PackedRow; 4];
-    let count: u64 = |slp|::pack_window(true, true, @nodes[..], @facts[..], @stores[..], @mutable used[..], @mutable packed[..]);
-    transition count == 4u64 && packed[0u64].op == |slp|::LOAD && packed[0u64].offset == 0u32 && packed[1u64].op == |slp|::LOAD && packed[1u64].offset == 16u32
-            && packed[2u64].op == |slp|::ADD && packed[3u64].op == |slp|::STORE && packed[3u64].offset == 32u32 {
+    mutable packed: [|slp_vectorize|::PackedRow; 4];
+    let count: u64 = |slp_vectorize|::pack_window(true, true, @nodes[..], @facts[..], @stores[..], @mutable used[..], @mutable packed[..]);
+    transition count == 4u64 && packed[0u64].op == |slp_vectorize|::LOAD && packed[0u64].offset == 0u32 && packed[1u64].op == |slp_vectorize|::LOAD
+            && packed[1u64].offset == 16u32 && packed[2u64].op == |slp_vectorize|::ADD && packed[3u64].op == |slp_vectorize|::STORE && packed[3u64].offset == 32u32 {
         true -> {},
         _ -> {
             crash Trap;
@@ -83,8 +83,8 @@ public machine alternating_four_lanes()
 machine store(
     root: u64,
     offset: u32
-) -> |slp|::Store {
-    |slp|::Store {
+) -> |slp_vectorize|::Store {
+    |slp_vectorize|::Store {
         effects_preserved: true,
         memory_contract: true,
         stable_base: true,
@@ -98,7 +98,7 @@ machine store(
 }
 
 machine prepare_facts(
-    facts: @mutable [|slp|::NodeFacts],
+    facts: @mutable [|slp_vectorize|::NodeFacts],
     index: u64
 )
     requires index <= facts.length
@@ -106,7 +106,7 @@ machine prepare_facts(
 {
     match index < facts.length {
         true -> {
-            facts[index] = |slp|::NodeFacts {
+            facts[index] = |slp_vectorize|::NodeFacts {
                 occurrences: 2u64,
                 effects_preserved: true,
                 memory_contract: true,
@@ -120,11 +120,11 @@ machine prepare_facts(
 }
 
 machine require_cond(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -136,8 +136,8 @@ machine binary_node(
     operation: u8,
     left: u64,
     right: u64
-) -> |slp|::TreeNode {
-    |slp|::TreeNode {
+) -> |slp_vectorize|::TreeNode {
+    |slp_vectorize|::TreeNode {
         op: operation,
         left: left,
         right: right,
@@ -152,9 +152,9 @@ machine load_from(
     base: u64,
     place: u64,
     offset: u32
-) -> |slp|::TreeNode {
-    |slp|::TreeNode {
-        op: |slp|::LOAD,
+) -> |slp_vectorize|::TreeNode {
+    |slp_vectorize|::TreeNode {
+        op: |slp_vectorize|::LOAD,
         left: 0u64,
         right: 0u64,
         base: base,
@@ -169,15 +169,15 @@ public machine slp_fail_closed_guards()
     crashes? Trap
 {
     // encodable_offset boundaries: unscaled <= 255 or 16-byte aligned <= 65520.
-    require_cond(|slp|::encodable_offset(255u32));
-    require_cond(|slp|::encodable_offset(256u32));
-    require_cond(!|slp|::encodable_offset(257u32));
-    require_cond(|slp|::encodable_offset(65520u32));
-    require_cond(!|slp|::encodable_offset(65536u32));
+    require_cond(|slp_vectorize|::encodable_offset(255u32));
+    require_cond(|slp_vectorize|::encodable_offset(256u32));
+    require_cond(!|slp_vectorize|::encodable_offset(257u32));
+    require_cond(|slp_vectorize|::encodable_offset(65520u32));
+    require_cond(!|slp_vectorize|::encodable_offset(65536u32));
 
     // Distinct base register pointing to the same place as store must fail closed
     // even if disjoint_place is erroneously marked true.
-    let alias_nodes: [|slp|::TreeNode; 6] = [
+    let alias_nodes: [|slp_vectorize|::TreeNode; 6] = [
         load_from(9u64, 2u64, 0u32),
         load_from(9u64, 2u64, 16u32),
         add(0u64, 1u64),
@@ -185,8 +185,8 @@ public machine slp_fail_closed_guards()
         load_from(9u64, 2u64, 24u32),
         add(3u64, 4u64)
     ];
-    let wide_stores: [|slp|::Store; 2] = [
-        |slp|::Store {
+    let wide_stores: [|slp_vectorize|::Store; 2] = [
+        |slp_vectorize|::Store {
             effects_preserved: true,
             memory_contract: true,
             stable_base: true,
@@ -197,7 +197,7 @@ public machine slp_fail_closed_guards()
             offset: 32u32,
             width: 8u32
         },
-        |slp|::Store {
+        |slp_vectorize|::Store {
             effects_preserved: true,
             memory_contract: true,
             stable_base: true,
@@ -209,43 +209,43 @@ public machine slp_fail_closed_guards()
             width: 8u32
         }
     ];
-    let disjoint_facts: [|slp|::NodeFacts; 6] = [
-        |slp|::NodeFacts {
+    let disjoint_facts: [|slp_vectorize|::NodeFacts; 6] = [
+        |slp_vectorize|::NodeFacts {
             occurrences: 2u64,
             effects_preserved: true,
             memory_contract: true,
             disjoint_place: true,
             stable_base: true
         },
-        |slp|::NodeFacts {
+        |slp_vectorize|::NodeFacts {
             occurrences: 2u64,
             effects_preserved: true,
             memory_contract: true,
             disjoint_place: true,
             stable_base: true
         },
-        |slp|::NodeFacts {
+        |slp_vectorize|::NodeFacts {
             occurrences: 2u64,
             effects_preserved: true,
             memory_contract: true,
             disjoint_place: true,
             stable_base: true
         },
-        |slp|::NodeFacts {
+        |slp_vectorize|::NodeFacts {
             occurrences: 2u64,
             effects_preserved: true,
             memory_contract: true,
             disjoint_place: true,
             stable_base: true
         },
-        |slp|::NodeFacts {
+        |slp_vectorize|::NodeFacts {
             occurrences: 2u64,
             effects_preserved: true,
             memory_contract: true,
             disjoint_place: true,
             stable_base: true
         },
-        |slp|::NodeFacts {
+        |slp_vectorize|::NodeFacts {
             occurrences: 2u64,
             effects_preserved: true,
             memory_contract: true,
@@ -254,11 +254,11 @@ public machine slp_fail_closed_guards()
         }
     ];
     mutable used6: [bool8; 6];
-    mutable packed4: [|slp|::PackedRow; 4];
-    require_cond(|slp|::pack_window(true, true, @alias_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
+    mutable packed4: [|slp_vectorize|::PackedRow; 4];
+    require_cond(|slp_vectorize|::pack_window(true, true, @alias_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
 
     // Distinct base AND distinct place with disjoint_place=true succeeds.
-    let distinct_nodes: [|slp|::TreeNode; 6] = [
+    let distinct_nodes: [|slp_vectorize|::TreeNode; 6] = [
         load_from(9u64, 7u64, 0u32),
         load_from(9u64, 7u64, 16u32),
         add(0u64, 1u64),
@@ -266,36 +266,36 @@ public machine slp_fail_closed_guards()
         load_from(9u64, 7u64, 24u32),
         add(3u64, 4u64)
     ];
-    require_cond(|slp|::pack_window(true, true, @distinct_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 4u64);
+    require_cond(|slp_vectorize|::pack_window(true, true, @distinct_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 4u64);
 
     // 64-bit MUL (width == 8) is unsupported and must fail closed.
-    let mul64_nodes: [|slp|::TreeNode; 6] = [
+    let mul64_nodes: [|slp_vectorize|::TreeNode; 6] = [
         load_from(9u64, 7u64, 0u32),
         load_from(9u64, 7u64, 16u32),
-        binary_node(|slp|::MUL, 0u64, 1u64),
+        binary_node(|slp_vectorize|::MUL, 0u64, 1u64),
         load_from(9u64, 7u64, 8u32),
         load_from(9u64, 7u64, 24u32),
-        binary_node(|slp|::MUL, 3u64, 4u64)
+        binary_node(|slp_vectorize|::MUL, 3u64, 4u64)
     ];
-    require_cond(|slp|::pack_window(true, true, @mul64_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
+    require_cond(|slp_vectorize|::pack_window(true, true, @mul64_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
 
     // FLOAT_ADD must preserve IEEE operand order (non-commutative).
-    let fadd_swapped: [|slp|::TreeNode; 6] = [
+    let fadd_swapped: [|slp_vectorize|::TreeNode; 6] = [
         load(0u32),
         load(16u32),
-        binary_node(|slp|::FLOAT_ADD, 0u64, 1u64),
+        binary_node(|slp_vectorize|::FLOAT_ADD, 0u64, 1u64),
         load(4u32),
         load(20u32),
-        binary_node(|slp|::FLOAT_ADD, 4u64, 3u64)
+        binary_node(|slp_vectorize|::FLOAT_ADD, 4u64, 3u64)
     ];
-    require_cond(!|slp|::matches_lane(@fadd_swapped[..], 2u64, 5u64, 4u32));
+    require_cond(!|slp_vectorize|::matches_lane(@fadd_swapped[..], 2u64, 5u64, 4u32));
 }
 
 machine bridge_node(
     operation: u8,
     input: u64
-) -> |slp|::TreeNode {
-    |slp|::TreeNode {
+) -> |slp_vectorize|::TreeNode {
+    |slp_vectorize|::TreeNode {
         op: operation,
         left: input,
         right: 0u64,
@@ -310,8 +310,8 @@ machine store_width(
     root: u64,
     offset: u32,
     width: u32
-) -> |slp|::Store {
-    |slp|::Store {
+) -> |slp_vectorize|::Store {
+    |slp_vectorize|::Store {
         effects_preserved: true,
         memory_contract: true,
         stable_base: true,
@@ -325,8 +325,8 @@ machine store_width(
 }
 
 machine fill_byte_lanes(
-    nodes: @mutable [|slp|::TreeNode],
-    stores: @mutable [|slp|::Store],
+    nodes: @mutable [|slp_vectorize|::TreeNode],
+    stores: @mutable [|slp_vectorize|::Store],
     operation: u8,
     with_bridge: bool8,
     swap_odd: bool8,
@@ -341,26 +341,26 @@ machine fill_byte_lanes(
                 true -> 4u64,
                 _ -> 3u64
             };
-            let base_idx: u64 = lane * stride;
+            let base_index: u64 = lane * stride;
             let offset: u32 = lane as u32;
-            nodes[base_idx] = load(offset);
-            nodes[base_idx + 1u64] = load(16u32 + offset);
+            nodes[base_index] = load(offset);
+            nodes[base_index + 1u64] = load(16u32 + offset);
             let odd: bool8 = (lane % 2u64) == 1u64;
-            let lhs: u64 = match swap_odd && odd {
-                true -> base_idx + 1u64,
-                _ -> base_idx
+            let left_operand: u64 = match swap_odd && odd {
+                true -> base_index + 1u64,
+                _ -> base_index
             };
-            let rhs: u64 = match swap_odd && odd {
-                true -> base_idx,
-                _ -> base_idx + 1u64
+            let right_operand: u64 = match swap_odd && odd {
+                true -> base_index,
+                _ -> base_index + 1u64
             };
-            nodes[base_idx + 2u64] = binary_node(operation, lhs, rhs);
+            nodes[base_index + 2u64] = binary_node(operation, left_operand, right_operand);
             let root: u64 = match with_bridge {
                 true -> {
-                    nodes[base_idx + 3u64] = bridge_node(|slp|::BYTE_EXTEND_BRIDGE, base_idx + 2u64);
-                    base_idx + 3u64
+                    nodes[base_index + 3u64] = bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, base_index + 2u64);
+                    base_index + 3u64
                 },
-                _ -> base_idx + 2u64
+                _ -> base_index + 2u64
             };
             stores[lane] = store_width(root, 32u32 + offset, 1u32);
             fill_byte_lanes(nodes, stores, operation, with_bridge, swap_odd, lane + 1u64)
@@ -370,8 +370,8 @@ machine fill_byte_lanes(
 }
 
 machine fill_deep_byte_chain(
-    nodes: @mutable [|slp|::TreeNode],
-    stores: @mutable [|slp|::Store],
+    nodes: @mutable [|slp_vectorize|::TreeNode],
+    stores: @mutable [|slp_vectorize|::Store],
     lane: u64
 )
     requires nodes.length == 144u64 && stores.length == 16u64 && lane <= 16u64
@@ -379,29 +379,29 @@ machine fill_deep_byte_chain(
 {
     match lane < 16u64 {
         true -> {
-            let base_idx: u64 = lane * 9u64;
+            let base_index: u64 = lane * 9u64;
             let offset: u32 = lane as u32;
             // 9 nodes per lane * 16 lanes = 144 nodes (exceeds legacy 128-node cap):
             // ((load(off) & load(16+off)) | (load(48+off) ^ load(64+off))) + byte_extend
-            nodes[base_idx] = load(offset);
-            nodes[base_idx + 1u64] = load(16u32 + offset);
-            nodes[base_idx + 2u64] = binary_node(|slp|::AND, base_idx, base_idx + 1u64);
-            nodes[base_idx + 3u64] = load(48u32 + offset);
-            nodes[base_idx + 4u64] = load(64u32 + offset);
-            nodes[base_idx + 5u64] = binary_node(|slp|::XOR, base_idx + 3u64, base_idx + 4u64);
+            nodes[base_index] = load(offset);
+            nodes[base_index + 1u64] = load(16u32 + offset);
+            nodes[base_index + 2u64] = binary_node(|slp_vectorize|::AND, base_index, base_index + 1u64);
+            nodes[base_index + 3u64] = load(48u32 + offset);
+            nodes[base_index + 4u64] = load(64u32 + offset);
+            nodes[base_index + 5u64] = binary_node(|slp_vectorize|::XOR, base_index + 3u64, base_index + 4u64);
             let odd: bool8 = (lane % 2u64) == 1u64;
-            let lhs: u64 = match odd {
-                true -> base_idx + 5u64,
-                _ -> base_idx + 2u64
+            let left_operand: u64 = match odd {
+                true -> base_index + 5u64,
+                _ -> base_index + 2u64
             };
-            let rhs: u64 = match odd {
-                true -> base_idx + 2u64,
-                _ -> base_idx + 5u64
+            let right_operand: u64 = match odd {
+                true -> base_index + 2u64,
+                _ -> base_index + 5u64
             };
-            nodes[base_idx + 6u64] = binary_node(|slp|::OR, lhs, rhs);
-            nodes[base_idx + 7u64] = bridge_node(|slp|::BYTE_EXTEND_BRIDGE, base_idx + 6u64);
-            nodes[base_idx + 8u64] = bridge_node(|slp|::BYTE_EXTEND_BRIDGE, base_idx + 7u64);
-            stores[lane] = store_width(base_idx + 8u64, 32u32 + offset, 1u32);
+            nodes[base_index + 6u64] = binary_node(|slp_vectorize|::OR, left_operand, right_operand);
+            nodes[base_index + 7u64] = bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, base_index + 6u64);
+            nodes[base_index + 8u64] = bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, base_index + 7u64);
+            stores[lane] = store_width(base_index + 8u64, 32u32 + offset, 1u32);
             fill_deep_byte_chain(nodes, stores, lane + 1u64)
         },
         _ -> {}
@@ -413,19 +413,20 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
     crashes? Trap
 {
     // 1. 16-lane byte ADD with BYTE_EXTEND_BRIDGE and commutative swaps.
-    mutable nodes64: [|slp|::TreeNode; 64];
-    mutable stores16: [|slp|::Store; 16];
-    mutable facts64: [|slp|::NodeFacts; 64];
+    mutable nodes64: [|slp_vectorize|::TreeNode; 64];
+    mutable stores16: [|slp_vectorize|::Store; 16];
+    mutable facts64: [|slp_vectorize|::NodeFacts; 64];
     mutable used64: [bool8; 64];
-    mutable packed16: [|slp|::PackedRow; 16];
+    mutable packed16: [|slp_vectorize|::PackedRow; 16];
     prepare_facts(@mutable facts64[..], 0u64);
-    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp|::ADD, true, true, 0u64);
-    let add_count: u64 = |slp|::pack_window(true, true, @nodes64[..], @facts64[..], @stores16[..], @mutable used64[..], @mutable packed16[..]);
-    require_cond(add_count == 4u64 && packed16[2u64].op == |slp|::ADD && packed16[2u64].result == 3u64 && packed16[3u64].op == |slp|::STORE && packed16[3u64].width == 1u32);
+    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp_vectorize|::ADD, true, true, 0u64);
+    let add_count: u64 = |slp_vectorize|::pack_window(true, true, @nodes64[..], @facts64[..], @stores16[..], @mutable used64[..], @mutable packed16[..]);
+    require_cond(add_count == 4u64 && packed16[2u64].op == |slp_vectorize|::ADD && packed16[2u64].result == 3u64 && packed16[3u64].op == |slp_vectorize|::STORE
+        && packed16[3u64].width == 1u32);
 
     // 2. 16-lane byte AND and OR with commutative operand swaps.
-    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp|::AND, false, true, 0u64);
-    let and_count: u64 = |slp|::pack_window(
+    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp_vectorize|::AND, false, true, 0u64);
+    let and_count: u64 = |slp_vectorize|::pack_window(
         true,
         true,
         @nodes64[0u64..48u64],
@@ -434,10 +435,10 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
         @mutable used64[0u64..48u64],
         @mutable packed16[..]
     );
-    require_cond(and_count == 4u64 && packed16[2u64].op == |slp|::AND);
+    require_cond(and_count == 4u64 && packed16[2u64].op == |slp_vectorize|::AND);
 
-    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp|::OR, false, true, 0u64);
-    let or_count: u64 = |slp|::pack_window(
+    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp_vectorize|::OR, false, true, 0u64);
+    let or_count: u64 = |slp_vectorize|::pack_window(
         true,
         true,
         @nodes64[0u64..48u64],
@@ -446,11 +447,11 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
         @mutable used64[0u64..48u64],
         @mutable packed16[..]
     );
-    require_cond(or_count == 4u64 && packed16[2u64].op == |slp|::OR);
+    require_cond(or_count == 4u64 && packed16[2u64].op == |slp_vectorize|::OR);
 
     // 3. Negative guards: 8-bit MUL and swapped 8-bit SUB must fail closed.
-    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp|::MUL, false, false, 0u64);
-    require_cond(|slp|::pack_window(
+    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp_vectorize|::MUL, false, false, 0u64);
+    require_cond(|slp_vectorize|::pack_window(
         true,
         true,
         @nodes64[0u64..48u64],
@@ -460,8 +461,8 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
         @mutable packed16[..]
     ) == 0u64);
 
-    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp|::SUB, false, true, 0u64);
-    require_cond(|slp|::pack_window(
+    fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp_vectorize|::SUB, false, true, 0u64);
+    require_cond(|slp_vectorize|::pack_window(
         true,
         true,
         @nodes64[0u64..48u64],
@@ -472,31 +473,31 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
     ) == 0u64);
 
     // 4. Bridge width mismatch must fail closed: BYTE_EXTEND_BRIDGE rejected for width=4.
-    let mismatch_nodes: [|slp|::TreeNode; 16] = [
+    let mismatch_nodes: [|slp_vectorize|::TreeNode; 16] = [
         load(0u32),
         load(16u32),
         add(0u64, 1u64),
-        bridge_node(|slp|::BYTE_EXTEND_BRIDGE, 2u64),
+        bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, 2u64),
         load(4u32),
         load(20u32),
         add(4u64, 5u64),
-        bridge_node(|slp|::BYTE_EXTEND_BRIDGE, 6u64),
+        bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, 6u64),
         load(8u32),
         load(24u32),
         add(8u64, 9u64),
-        bridge_node(|slp|::BYTE_EXTEND_BRIDGE, 10u64),
+        bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, 10u64),
         load(12u32),
         load(28u32),
         add(12u64, 13u64),
-        bridge_node(|slp|::BYTE_EXTEND_BRIDGE, 14u64)
+        bridge_node(|slp_vectorize|::BYTE_EXTEND_BRIDGE, 14u64)
     ];
-    let mismatch_stores: [|slp|::Store; 4] = [
+    let mismatch_stores: [|slp_vectorize|::Store; 4] = [
         store(3u64, 32u32),
         store(7u64, 36u32),
         store(11u64, 40u32),
         store(15u64, 44u32)
     ];
-    require_cond(|slp|::pack_window(
+    require_cond(|slp_vectorize|::pack_window(
         true,
         true,
         @mismatch_nodes[..],
@@ -507,30 +508,38 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
     ) == 0u64);
 
     // 5. 8-lane width=2 pack with HALF_EXTEND_BRIDGE succeeds, while HALF_EXTEND_BRIDGE at width=4 fails closed.
-    mutable nodes32: [|slp|::TreeNode; 32];
-    mutable stores8: [|slp|::Store; 8];
+    mutable nodes32: [|slp_vectorize|::TreeNode; 32];
+    mutable stores8: [|slp_vectorize|::Store; 8];
     fill_half_bridge_lanes(@mutable nodes32[..], @mutable stores8[..], 0u64);
-    let half_count: u64 = |slp|::pack_window(true, true, @nodes32[..], @facts64[0u64..32u64], @stores8[..], @mutable used64[0u64..32u64], @mutable packed16[..]);
-    require_cond(half_count == 4u64 && packed16[2u64].op == |slp|::ADD && packed16[2u64].result == 3u64 && packed16[3u64].width == 2u32);
-    let mismatch_half_nodes: [|slp|::TreeNode; 16] = [
+    let half_count: u64 = |slp_vectorize|::pack_window(
+        true,
+        true,
+        @nodes32[..],
+        @facts64[0u64..32u64],
+        @stores8[..],
+        @mutable used64[0u64..32u64],
+        @mutable packed16[..]
+    );
+    require_cond(half_count == 4u64 && packed16[2u64].op == |slp_vectorize|::ADD && packed16[2u64].result == 3u64 && packed16[3u64].width == 2u32);
+    let mismatch_half_nodes: [|slp_vectorize|::TreeNode; 16] = [
         load(0u32),
         load(16u32),
         add(0u64, 1u64),
-        bridge_node(|slp|::HALF_EXTEND_BRIDGE, 2u64),
+        bridge_node(|slp_vectorize|::HALF_EXTEND_BRIDGE, 2u64),
         load(4u32),
         load(20u32),
         add(4u64, 5u64),
-        bridge_node(|slp|::HALF_EXTEND_BRIDGE, 6u64),
+        bridge_node(|slp_vectorize|::HALF_EXTEND_BRIDGE, 6u64),
         load(8u32),
         load(24u32),
         add(8u64, 9u64),
-        bridge_node(|slp|::HALF_EXTEND_BRIDGE, 10u64),
+        bridge_node(|slp_vectorize|::HALF_EXTEND_BRIDGE, 10u64),
         load(12u32),
         load(28u32),
         add(12u64, 13u64),
-        bridge_node(|slp|::HALF_EXTEND_BRIDGE, 14u64)
+        bridge_node(|slp_vectorize|::HALF_EXTEND_BRIDGE, 14u64)
     ];
-    require_cond(|slp|::pack_window(
+    require_cond(|slp_vectorize|::pack_window(
         true,
         true,
         @mismatch_half_nodes[..],
@@ -541,19 +550,19 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
     ) == 0u64);
 
     // 6. Unbounded window > 128 nodes (144 nodes across 16 byte lanes) packs without any 16KB table.
-    mutable nodes144: [|slp|::TreeNode; 144];
-    mutable facts144: [|slp|::NodeFacts; 144];
+    mutable nodes144: [|slp_vectorize|::TreeNode; 144];
+    mutable facts144: [|slp_vectorize|::NodeFacts; 144];
     mutable used144: [bool8; 144];
     prepare_facts(@mutable facts144[..], 0u64);
     fill_deep_byte_chain(@mutable nodes144[..], @mutable stores16[..], 0u64);
-    let deep_count: u64 = |slp|::pack_window(true, true, @nodes144[..], @facts144[..], @stores16[..], @mutable used144[..], @mutable packed16[..]);
-    require_cond(deep_count == 8u64 && packed16[2u64].op == |slp|::AND && packed16[5u64].op == |slp|::XOR && packed16[6u64].op == |slp|::OR && packed16[6u64].result == 8u64
-        && packed16[7u64].op == |slp|::STORE);
+    let deep_count: u64 = |slp_vectorize|::pack_window(true, true, @nodes144[..], @facts144[..], @stores16[..], @mutable used144[..], @mutable packed16[..]);
+    require_cond(deep_count == 8u64 && packed16[2u64].op == |slp_vectorize|::AND && packed16[5u64].op == |slp_vectorize|::XOR && packed16[6u64].op == |slp_vectorize|::OR
+        && packed16[6u64].result == 8u64 && packed16[7u64].op == |slp_vectorize|::STORE);
 }
 
 machine fill_half_bridge_lanes(
-    nodes: @mutable [|slp|::TreeNode],
-    stores: @mutable [|slp|::Store],
+    nodes: @mutable [|slp_vectorize|::TreeNode],
+    stores: @mutable [|slp_vectorize|::Store],
     lane: u64
 )
     requires nodes.length == 32u64 && stores.length == 8u64 && lane <= 8u64
@@ -561,13 +570,13 @@ machine fill_half_bridge_lanes(
 {
     match lane < 8u64 {
         true -> {
-            let base_idx: u64 = lane * 4u64;
+            let base_index: u64 = lane * 4u64;
             let offset: u32 = (lane as u32) * 2u32;
-            nodes[base_idx] = load(offset);
-            nodes[base_idx + 1u64] = load(16u32 + offset);
-            nodes[base_idx + 2u64] = binary_node(|slp|::ADD, base_idx, base_idx + 1u64);
-            nodes[base_idx + 3u64] = bridge_node(|slp|::HALF_EXTEND_BRIDGE, base_idx + 2u64);
-            stores[lane] = store_width(base_idx + 3u64, 32u32 + offset, 2u32);
+            nodes[base_index] = load(offset);
+            nodes[base_index + 1u64] = load(16u32 + offset);
+            nodes[base_index + 2u64] = binary_node(|slp_vectorize|::ADD, base_index, base_index + 1u64);
+            nodes[base_index + 3u64] = bridge_node(|slp_vectorize|::HALF_EXTEND_BRIDGE, base_index + 2u64);
+            stores[lane] = store_width(base_index + 3u64, 32u32 + offset, 2u32);
             fill_half_bridge_lanes(nodes, stores, lane + 1u64)
         },
         _ -> {}

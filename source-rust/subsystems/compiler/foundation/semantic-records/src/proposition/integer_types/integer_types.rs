@@ -51,16 +51,20 @@ enum IntegerKind {
 
 // Psi inspection and selection traces render the kind and sign separately.
 impl std::fmt::Debug for IntegerType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut integer = f.debug_struct("IntegerType");
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut integer = formatter.debug_struct("IntegerType");
         match self.kind {
             IntegerKind::Fixed(_, width) => integer.field(
                 "kind",
-                &std::fmt::from_fn(|f| f.debug_tuple("Fixed").field(&width).finish()),
+                &std::fmt::from_fn(|formatter| {
+                    formatter.debug_tuple("Fixed").field(&width).finish()
+                }),
             ),
             IntegerKind::Address(bits) => integer.field(
                 "kind",
-                &std::fmt::from_fn(|f| f.debug_tuple("Address").field(&bits).finish()),
+                &std::fmt::from_fn(|formatter| {
+                    formatter.debug_tuple("Address").field(&bits).finish()
+                }),
             ),
             IntegerKind::Unbounded(_) => integer.field("kind", &format_args!("Unbounded")),
         };

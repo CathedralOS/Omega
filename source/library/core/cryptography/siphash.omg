@@ -86,8 +86,8 @@ machine absorb_tail(
     requires index <= bytes.length && bytes.length - index < 8u64
     reaches none
 {
-    let rem: u64 = bytes.length - index;
-    let pending: u64 = match rem {
+    let remaining_bytes: u64 = bytes.length - index;
+    let pending: u64 = match remaining_bytes {
         0u64 -> 0u64,
         1u64 -> bytes[index] as u64,
         2u64 -> (bytes[index] as u64) | ((bytes[index + 1u64] as u64) <<% 8u64),

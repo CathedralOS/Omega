@@ -174,9 +174,9 @@ public machine canonical_equal(
 public machine canonicalize_clauses(
     input: @[ClauseSpec],
     repeated: u32,
-    out: @mutable [ClauseSpec]
+    output: @mutable [ClauseSpec]
 ) -> ClauseListResult {
-    let outcome: ClauseListResult = match input.length > out.length {
+    let outcome: ClauseListResult = match input.length > output.length {
         true -> ClauseListResult {
                 status: ERR_CAPACITY,
                 prop_kind: PROP_CONJUNCTION,
@@ -188,15 +188,15 @@ public machine canonicalize_clauses(
                 false ->
                     match input.length == 1u64 {
                         true -> {
-                            out[0u64] = input[0u64];
+                            output[0u64] = input[0u64];
                             ClauseListResult { status: ERR_OK, prop_kind: input[0u64].kind, count: 1u64 }
                         },
                         false -> {
-                            copy_clauses(input, out, 0u64);
-                            sort_clauses(out, input.length);
+                            copy_clauses(input, output, 0u64);
+                            sort_clauses(output, input.length);
                             match repeated == REPEATED_REFUSE {
                                 true ->
-                                    match has_dup_clause(out, input.length, 1u64) {
+                                    match has_dup_clause(output, input.length, 1u64) {
                                         true -> ClauseListResult {
                                                 status: ERR_DUPLICATE_CLAUSE,
                                                 prop_kind: PROP_CONJUNCTION,
@@ -209,7 +209,7 @@ public machine canonicalize_clauses(
                                             }
                                     },
                                 false -> {
-                                    let unique: u64 = dedup_clauses(out, input.length, 1u64, 1u64);
+                                    let unique: u64 = dedup_clauses(output, input.length, 1u64, 1u64);
                                     ClauseListResult { status: ERR_OK, prop_kind: PROP_CONJUNCTION, count: unique }
                                 }
                             }
@@ -281,11 +281,11 @@ public machine canonicalize_clauses(
             let tail_count: u64 = heap_len - root;
             match tail_count > root + 1u64 {
                 true -> {
-                    let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_len - rem_after_left;
-                    let best: u64 = match rem_after_left > 1u64 {
+                    let remaining_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - remaining_after_left;
+                    let best: u64 = match remaining_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (remaining_after_left - 1u64);
                             match array[left].order_key < array[right].order_key {
                                 true -> right,
                                 false -> left
@@ -405,28 +405,28 @@ public machine normalize_conjunction(
     conjuncts: @[ClauseSpec],
     nested_pool: @[ClauseSpec],
     scratch: @mutable [ClauseSpec],
-    out: @mutable [ClauseSpec]
+    output: @mutable [ClauseSpec]
 ) -> ClauseListResult {
     let selected_outcome: ClauseListResult = match conjuncts.length == 0u64 {
         true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_TRUTH, count: 0u64 },
         false -> {
-            let flat_len: u64 = flatten(conjuncts, nested_pool, scratch, 0u64, 0u64);
-            match flat_len > scratch.length {
+            let flat_length: u64 = flatten(conjuncts, nested_pool, scratch, 0u64, 0u64);
+            match flat_length > scratch.length {
                 true -> ClauseListResult {
                         status: ERR_CAPACITY,
                         prop_kind: PROP_CONJUNCTION,
                         count: 0u64
                     },
                 false -> {
-                    let outcome: ClauseListResult = canonicalize_clauses(scratch[..flat_len], REPEATED_MERGE, out);
+                    let outcome: ClauseListResult = canonicalize_clauses(scratch[..flat_length], REPEATED_MERGE, output);
                     match outcome.status != ERR_OK {
                         true -> outcome,
                         false ->
                             match outcome.count == 0u64 {
                                 true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_TRUTH, count: 0u64 },
                                 false ->
-                                    match outcome.count == 1u64 && out.length > 0u64 {
-                                        true -> ClauseListResult { status: ERR_OK, prop_kind: out[0u64].kind, count: 1u64 },
+                                    match outcome.count == 1u64 && output.length > 0u64 {
+                                        true -> ClauseListResult { status: ERR_OK, prop_kind: output[0u64].kind, count: 1u64 },
                                         false -> ClauseListResult {
                                                 status: ERR_OK,
                                                 prop_kind: PROP_CONJUNCTION,
@@ -461,10 +461,10 @@ public machine normalize_conjunction(
                         match count.sub_start > nested_pool.length || count.sub_len > nested_pool.length - count.sub_start {
                             true -> destination.length +% 1u64,
                             false -> {
-                                let next_len: u64 = copy_nested(nested_pool, count.sub_start, count.sub_start + count.sub_len, destination, out_len);
-                                match next_len > destination.length {
-                                    true -> next_len,
-                                    false -> flatten(conjuncts, nested_pool, destination, index + 1u64, next_len)
+                                let next_length: u64 = copy_nested(nested_pool, count.sub_start, count.sub_start + count.sub_len, destination, out_len);
+                                match next_length > destination.length {
+                                    true -> next_length,
+                                    false -> flatten(conjuncts, nested_pool, destination, index + 1u64, next_length)
                                 }
                             }
                         },
@@ -512,20 +512,20 @@ public machine normalize_conjunction(
 // 1:1 with `contract_forms::disjunction`: empty -> `PROP_FALSEHOOD`, singleton -> unwrap, else `PROP_DISJUNCTION`.
 public machine normalize_disjunction(
     alternatives: @[ClauseSpec],
-    out: @mutable [ClauseSpec]
+    output: @mutable [ClauseSpec]
 ) -> ClauseListResult {
     let selected_outcome: ClauseListResult = match alternatives.length == 0u64 {
         true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_FALSEHOOD, count: 0u64 },
         false -> {
-            let outcome: ClauseListResult = canonicalize_clauses(alternatives, REPEATED_MERGE, out);
+            let outcome: ClauseListResult = canonicalize_clauses(alternatives, REPEATED_MERGE, output);
             match outcome.status != ERR_OK {
                 true -> outcome,
                 false ->
                     match outcome.count == 0u64 {
                         true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_FALSEHOOD, count: 0u64 },
                         false ->
-                            match outcome.count == 1u64 && out.length > 0u64 {
-                                true -> ClauseListResult { status: ERR_OK, prop_kind: out[0u64].kind, count: 1u64 },
+                            match outcome.count == 1u64 && output.length > 0u64 {
+                                true -> ClauseListResult { status: ERR_OK, prop_kind: output[0u64].kind, count: 1u64 },
                                 false -> ClauseListResult {
                                         status: ERR_OK,
                                         prop_kind: PROP_DISJUNCTION,
@@ -662,11 +662,11 @@ public machine canonicalize_routes(
             let tail_count: u64 = heap_len - root;
             match tail_count > root + 1u64 {
                 true -> {
-                    let rem_after_left: u64 = tail_count - (root + 1u64);
-                    let left: u64 = heap_len - rem_after_left;
-                    let best: u64 = match rem_after_left > 1u64 {
+                    let remaining_after_left: u64 = tail_count - (root + 1u64);
+                    let left: u64 = heap_len - remaining_after_left;
+                    let best: u64 = match remaining_after_left > 1u64 {
                         true -> {
-                            let right: u64 = heap_len - (rem_after_left - 1u64);
+                            let right: u64 = heap_len - (remaining_after_left - 1u64);
                             match route_alt_lt(array[left], array[right]) {
                                 true -> right,
                                 false -> left
@@ -840,9 +840,9 @@ public machine canonicalize_routes(
 // Mirrors `call_storage` same-location-view determination (`SharedBorrow | MutableBorrow` with empty path).
 public machine formal_same_location_view(
     access: u32,
-    path_len: u64
+    path_length: u64
 ) -> bool8 {
-    path_len == 0u64 && (access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW)
+    path_length == 0u64 && (access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW)
 }
 
 // Mirrors `ScalarFormals::field` + `structural_read` + `byte_predicate` restatement with

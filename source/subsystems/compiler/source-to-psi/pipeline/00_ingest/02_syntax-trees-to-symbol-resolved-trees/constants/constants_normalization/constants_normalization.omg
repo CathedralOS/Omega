@@ -5,10 +5,10 @@
 // - `initializers/` — closed application arguments, initializer destinations, and normalized leaves
 // - `custody/` — custody reconciliation, dependency classification, and scalar-fold shared custody
 
-use initializers/closed_application_arguments.omg as caa;
-use custody/custody_reconciliation_and_payload.omg as crp;
-use custody/dependency_traversal_and_classification.omg as dtc;
-use initializers/initializer_destination_and_literals.omg as idl;
+use initializers/closed_application_arguments.omg;
+use custody/custody_reconciliation_and_payload.omg;
+use custody/dependency_traversal_and_classification.omg;
+use initializers/initializer_destination_and_literals.omg;
 use initializers/initializer_leaves_and_normalized_arguments.omg as ilna;
 use custody/scalar_fold_shared_custody.omg as sfsc;
 
@@ -21,16 +21,23 @@ public machine cn_classify_closed_application_precheck(
     has_type_equations: bool8,
     has_pending_const_op: bool8
 ) -> u8 {
-    |caa|::classify_closed_application_precheck(is_generic, has_base_info, arg_count, param_count, has_type_equations, has_pending_const_op)
+    |closed_application_arguments|::classify_closed_application_precheck(
+        is_generic,
+        has_base_info,
+        arg_count,
+        param_count,
+        has_type_equations,
+        has_pending_const_op
+    )
 }
 
 // 2. custody_reconciliation_and_payload.omg
 public machine cn_resolve_bound_operand(
-    type_nodes: @[|crp|::PayloadTypeRefNode],
-    bindings: @[|crp|::PayloadBindingEntry],
-    operand: |crp|::PayloadOperand
-) -> |crp|::PayloadUnwrapResult {
-    |crp|::resolve_bound_operand(type_nodes, bindings, operand)
+    type_nodes: @[|custody_reconciliation_and_payload|::PayloadTypeRefNode],
+    bindings: @[|custody_reconciliation_and_payload|::PayloadBindingEntry],
+    operand: |custody_reconciliation_and_payload|::PayloadOperand
+) -> |custody_reconciliation_and_payload|::PayloadUnwrapResult {
+    |custody_reconciliation_and_payload|::resolve_bound_operand(type_nodes, bindings, operand)
 }
 
 // 3. dependency_traversal_and_classification.omg
@@ -40,17 +47,17 @@ public machine cn_classify_constant_call_query(
     is_layout_spelling: bool8,
     deferred_mode: bool8
 ) -> u8 {
-    |dtc|::classify_constant_call_query(builtin_kind, has_receiver, is_layout_spelling, deferred_mode)
+    |dependency_traversal_and_classification|::classify_constant_call_query(builtin_kind, has_receiver, is_layout_spelling, deferred_mode)
 }
 
 // 4. initializer_destination_and_literals.omg
 public machine cn_validate_literal_initializer_tree(
-    nodes: @[|idl|::LiteralInitializerNode],
+    nodes: @[|initializer_destination_and_literals|::LiteralInitializerNode],
     child_indices: @[u32],
     root_node: u32,
     work_stack: @mutable [u32]
 ) -> bool8 {
-    |idl|::validate_literal_initializer_tree(nodes, child_indices, root_node, work_stack)
+    |initializer_destination_and_literals|::validate_literal_initializer_tree(nodes, child_indices, root_node, work_stack)
 }
 
 // 5. initializer_leaves_and_normalized_arguments.omg

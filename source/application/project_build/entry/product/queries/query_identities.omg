@@ -9,7 +9,7 @@ use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/owner.omg as retained;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
@@ -107,7 +107,7 @@ public machine prepare(
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
     tables: @|trees|::SyntaxTreeTables,
-    definition: |decl|::DataDefinition,
+    definition: |declarations|::DataDefinition,
     selected: u32,
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
@@ -155,10 +155,10 @@ public machine prepare(
                     mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
                     mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
                     let valid: bool8 = match |trees|::tables_data_members_get(tables, at) {
-                        |decl|::DataMember::Field { value } -> {
+                        |declarations|::DataMember::Field { value } -> {
                             field(file, source, first.generation, tables, product, typed, value, slot, @mutable child, identities, @mutable writer)
                         },
-                        |decl|::DataMember::Variant { identity, name, payload,.. } -> {
+                        |declarations|::DataMember::Variant { identity, name, payload,.. } -> {
                             child.name = name.source_span;
                             child.has_stable_number = identity.some;
                             child.stable_number = identity.value;
@@ -200,7 +200,7 @@ machine field(
     tables: @|trees|::SyntaxTreeTables,
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
-    value: |decl|::DataField,
+    value: |declarations|::DataField,
     slot: u64,
     child: @mutable |answers|::Declaration,
     identities: @mutable [u8],
@@ -240,7 +240,7 @@ public machine prepare_member(
     product: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|typing|::TypedSyntaxSideTable,
     tables: @|trees|::SyntaxTreeTables,
-    definition: |decl|::DataDefinition,
+    definition: |declarations|::DataDefinition,
     selected: u32,
     rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
@@ -272,7 +272,7 @@ public machine prepare_member(
                         file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> 0,
                         _ -> {
                             match |trees|::tables_data_members_get(tables, index) {
-                                |decl|::DataMember::Variant { payload,.. } ->
+                                |declarations|::DataMember::Variant { payload,.. } ->
                                     payload_field(
                                         file,
                                         @source_pool[file.source.start..file.source.start + file.source.len],

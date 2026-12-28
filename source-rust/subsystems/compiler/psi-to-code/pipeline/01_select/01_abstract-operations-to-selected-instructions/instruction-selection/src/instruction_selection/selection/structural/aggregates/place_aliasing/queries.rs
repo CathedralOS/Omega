@@ -81,10 +81,11 @@ impl PlaceAliasingFacts {
             if inst_index == TERMINATOR_MENTION_SITE {
                 return false;
             }
-            let inst = &source.blocks[block_index as usize].instructions[inst_index as usize];
-            if inst.operation == def_op {
+            let instruction =
+                &source.blocks[block_index as usize].instructions[inst_index as usize];
+            if instruction.operation == def_op {
                 def_block = Some(block_index);
-            } else if inst.operation != entry.store_op {
+            } else if instruction.operation != entry.store_op {
                 return false;
             }
         }
@@ -95,12 +96,15 @@ impl PlaceAliasingFacts {
             if inst_index == TERMINATOR_MENTION_SITE || block_index != def_block {
                 return false;
             }
-            let inst = &source.blocks[block_index as usize].instructions[inst_index as usize];
-            if inst.operation == entry.establish_op || inst.operation == entry.store_op {
+            let instruction =
+                &source.blocks[block_index as usize].instructions[inst_index as usize];
+            if instruction.operation == entry.establish_op
+                || instruction.operation == entry.store_op
+            {
                 continue;
             }
             let Some((read_place, offset, size)) =
-                direct_fragment_scalar_read_geometry(source, inst)
+                direct_fragment_scalar_read_geometry(source, instruction)
             else {
                 return false;
             };
@@ -136,10 +140,10 @@ impl PlaceAliasingFacts {
 
     pub(crate) fn deferred_source_of(
         &self,
-        dest: PlaceId,
+        destination_place: PlaceId,
     ) -> Option<(OperationId, OperationId, PlaceId)> {
         self.deferred_locals
-            .binary_search_by_key(&dest, |entry| entry.dest)
+            .binary_search_by_key(&destination_place, |entry| entry.dest)
             .ok()
             .map(|entry_index| {
                 let entry = self.deferred_locals[entry_index];
@@ -156,11 +160,11 @@ impl PlaceAliasingFacts {
     pub(crate) fn is_deferred_store(
         &self,
         operation: OperationId,
-        dest: PlaceId,
+        destination_place: PlaceId,
         source_place: PlaceId,
     ) -> bool {
         self.deferred_locals
-            .binary_search_by_key(&dest, |entry| entry.dest)
+            .binary_search_by_key(&destination_place, |entry| entry.dest)
             .is_ok_and(|entry_index| {
                 let entry = self.deferred_locals[entry_index];
                 entry.store_op == operation && entry.source == source_place
@@ -529,9 +533,9 @@ impl PlaceAliasingFacts {
                 }
                 let b_idx = mention_block as usize;
                 let i_idx = mention_inst as usize;
-                let inst = &source.blocks[b_idx].instructions[i_idx];
+                let instruction = &source.blocks[b_idx].instructions[i_idx];
                 if (b_idx, i_idx) == current_pos
-                    || self.is_deferred_establish(inst.operation, current)
+                    || self.is_deferred_establish(instruction.operation, current)
                 {
                     continue;
                 }
@@ -542,18 +546,22 @@ impl PlaceAliasingFacts {
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
                 )]
-                match &inst.kind {
+                match &instruction.kind {
                     Kind::StoreStructuralField {
                         destination, value, ..
                     } if *value == current
-                        && self.is_deferred_store(inst.operation, destination.place(), current) =>
+                        && self.is_deferred_store(
+                            instruction.operation,
+                            destination.place(),
+                            current,
+                        ) =>
                     {
                         if next_hop.is_some() || packed_consumers > 0 {
                             return false;
                         }
                         next_hop = Some(((b_idx, i_idx), destination.place()));
                     }
-                    _ if next_hop.is_none() && consumer_admits(inst, current) => {
+                    _ if next_hop.is_none() && consumer_admits(instruction, current) => {
                         packed_consumers += 1;
                     }
                     _ => return false,

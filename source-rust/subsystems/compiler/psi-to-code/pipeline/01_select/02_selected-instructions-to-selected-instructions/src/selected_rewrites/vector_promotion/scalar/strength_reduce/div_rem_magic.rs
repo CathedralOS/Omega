@@ -35,14 +35,14 @@ fn instruction(
     id: SelectedInstructionId,
     kind: Op,
     row: &RegisterInstructionConstraint,
-    regs: &[VirtualRegisterId],
+    registers: &[VirtualRegisterId],
     provenance: SelectedInstructionProvenance,
 ) -> SelectedInstruction {
     SelectedInstruction {
         id,
         kind,
         constraint: row.key,
-        operands: make_operands(row, regs).into(),
+        operands: make_operands(row, registers).into(),
         implicit_uses: row.implicit_uses.as_slice().into(),
         implicit_defs: row.implicit_defs.as_slice().into(),
         clobbers: row.clobbers.as_slice().into(),
@@ -147,8 +147,8 @@ pub(super) fn fold(
     uses: &[u32],
     pinned_or_tied: &[bool],
     memory: &StampSet,
-    next_inst: &mut u32,
-    next_reg: &mut u32,
+    next_instruction: &mut u32,
+    next_register: &mut u32,
 ) -> bool {
     let pure_row = |key, arity| {
         env.constraint(key).filter(|row| {
@@ -351,8 +351,8 @@ pub(super) fn fold(
             }
             let (inverse, shift, limit) = parameters(divisor);
             let mut materialize = |value: u64, function: &mut SelectedFunction| {
-                let id = next_instruction_id(next_inst);
-                let reg = alloc_scratch_vreg(function, next_reg, id, 0, class);
+                let id = next_instruction_id(next_instruction);
+                let reg = alloc_scratch_vreg(function, next_register, id, 0, class);
                 (
                     reg,
                     instruction(
@@ -379,8 +379,8 @@ pub(super) fn fold(
             let value = if shift == 0 {
                 destination
             } else {
-                let id = next_instruction_id(next_inst);
-                let rotated = alloc_scratch_vreg(function, next_reg, id, 1, class);
+                let id = next_instruction_id(next_instruction);
+                let rotated = alloc_scratch_vreg(function, next_register, id, 1, class);
                 out.push(instruction(
                     id,
                     Op::RotateRightI64Immediate { shift },

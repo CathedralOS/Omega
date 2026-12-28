@@ -272,9 +272,9 @@ impl<'input> SideTableTyper<'input> {
         // opaque quotient field accesses and ill-typed terms/signatures are diagnosed.
         for &(symbol, handle) in &self.resolved.mathematical_definitions {
             let definition = self.ast.root_mathematical_definition(handle);
-            let body_expr = match definition.body {
-                syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) => {
-                    body_expr.is_valid().then_some(body_expr)
+            let body_expression = match definition.body {
+                syntax_trees::item::MathematicalDefinitionBody::Definition(body_expression) => {
+                    body_expression.is_valid().then_some(body_expression)
                 }
                 syntax_trees::item::MathematicalDefinitionBody::Assumption => None,
                 syntax_trees::item::MathematicalDefinitionBody::DependentArrow { .. } => continue,
@@ -288,13 +288,13 @@ impl<'input> SideTableTyper<'input> {
                 .items
                 .mathematical_parameters(definition.parameters)
             {
-                let param = self.ast.items.mathematical_parameter(param_handle);
-                let param_ty = if param.ty.is_valid()
+                let parameter = self.ast.items.mathematical_parameter(param_handle);
+                let parameter_type = if parameter.ty.is_valid()
                     && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
-                        self.ast.items.mathematical_type(param.ty)
+                        self.ast.items.mathematical_type(parameter.ty)
                     && type_ref.is_valid()
                 {
-                    self.lower_type_reference(*type_ref, param.name.source_span())
+                    self.lower_type_reference(*type_ref, parameter.name.source_span())
                         .unwrap_or(TypeId::UNIT)
                 } else {
                     TypeId::UNIT
@@ -302,14 +302,14 @@ impl<'input> SideTableTyper<'input> {
                 self.local_bindings.push(LocalBindingEntry {
                     type_reference: TypeReferenceHandle::invalid(),
                     symbol_id: None,
-                    name_text: param.name.as_str(self.ast),
-                    type_id: param_ty,
+                    name_text: parameter.name.as_str(self.ast),
+                    type_id: parameter_type,
                     domain: None,
                     domain_unknown: false,
                     is_parameter: true,
                 });
             }
-            if body_expr.is_none()
+            if body_expression.is_none()
                 && definition.result.is_valid()
                 && let syntax_trees::item::MathematicalTypeNode::Ordinary(type_ref) =
                     self.ast.items.mathematical_type(definition.result)
@@ -317,8 +317,8 @@ impl<'input> SideTableTyper<'input> {
             {
                 let _ = self.lower_type_reference(*type_ref, definition.name.source_span());
             }
-            if let Some(body_expr) = body_expr {
-                let _ = self.type_expression(body_expr, None);
+            if let Some(body_expression) = body_expression {
+                let _ = self.type_expression(body_expression, None);
             }
             self.in_contract = saved_in_contract;
             self.local_bindings.truncate(saved_locals);
@@ -379,9 +379,10 @@ impl<'input> SideTableTyper<'input> {
                                 .resolved
                                 .conformance_member_symbol(conf_sym, ordinal)
                                 .map_or(conf_sym, SymbolId::raw);
-                            let sig_ty = self.lower_machine_signature(machine, member_owner);
+                            let signature_type =
+                                self.lower_machine_signature(machine, member_owner);
                             self.active_machine_states
-                                .push((machine.name.as_str(self.ast), sig_ty));
+                                .push((machine.name.as_str(self.ast), signature_type));
                         }
                     }
                     for (ordinal, member) in self
@@ -420,7 +421,7 @@ impl<'input> SideTableTyper<'input> {
                             && let Some(super_schema) =
                                 self.find_trait_schema(super_sym.raw()).cloned()
                         {
-                            let super_args: Vec<u32> = match self
+                            let super_arguments: Vec<u32> = match self
                                 .ast
                                 .type_references
                                 .type_reference(super_ref)
@@ -450,30 +451,31 @@ impl<'input> SideTableTyper<'input> {
                             let super_bindings = generic_bindings_for_owner(
                                 &self.generic_params,
                                 super_sym.raw(),
-                                &super_args,
+                                &super_arguments,
                             );
                             for method in super_schema.methods.iter() {
                                 let method_sig =
                                     self.ast.items.state_signature(method.signature_handle);
-                                let raw_ty = self.lower_state_signature_type(
+                                let raw_type = self.lower_state_signature_type(
                                     method_sig,
                                     trait_def.name.source_span(),
                                 );
-                                let subst_ty = substitute_type(
+                                let subst_type = substitute_type(
                                     &mut self.typed.type_pool,
-                                    raw_ty,
+                                    raw_type,
                                     &super_bindings,
                                 );
                                 self.active_machine_states
-                                    .push((method_sig.name.as_str(self.ast), subst_ty));
+                                    .push((method_sig.name.as_str(self.ast), subst_type));
                             }
                         }
                     }
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
-                        let sig = self.ast.items.state_signature(sig_handle);
-                        let sig_ty = self.lower_state_signature_type(sig, sig.name.source_span());
+                        let signature = self.ast.items.state_signature(sig_handle);
+                        let signature_type = self
+                            .lower_state_signature_type(signature, signature.name.source_span());
                         self.active_machine_states
-                            .push((sig.name.as_str(self.ast), sig_ty));
+                            .push((signature.name.as_str(self.ast), signature_type));
                     }
                     let saved_trait_field_locals = self.local_bindings.len();
                     for field in self.ast.items.trait_fields(trait_def.fields) {
@@ -493,19 +495,19 @@ impl<'input> SideTableTyper<'input> {
                     self.type_proof_facts(trait_def.requires_facts);
                     self.local_bindings.truncate(saved_trait_field_locals);
                     for &sig_handle in self.ast.items.state_signatures(trait_def.machines) {
-                        let sig = self.ast.items.state_signature(sig_handle);
+                        let signature = self.ast.items.state_signature(sig_handle);
                         // A requirement owns its contract even when every provider
                         // supplies its own body. Type the operands in the signature scope.
-                        if sig.default_body.is_some()
-                            || (trait_def.is_boundary && !sig.contracts.is_empty())
+                        if signature.default_body.is_some()
+                            || (trait_def.is_boundary && !signature.contracts.is_empty())
                         {
-                            let saved_method_params = self.push_existing_owner_generic_params(
-                                Self::signature_generic_owner(sig.name.source_span()),
+                            let saved_method_parameters = self.push_existing_owner_generic_params(
+                                Self::signature_generic_owner(signature.name.source_span()),
                             );
                             let saved_method_lifetimes =
-                                self.push_lifetimes(&sig.lifetime_parameters);
+                                self.push_lifetimes(&signature.lifetime_parameters);
                             let saved_default_states = self.active_machine_states.len();
-                            if let Some(default_body) = sig.default_body {
+                            if let Some(default_body) = signature.default_body {
                                 for nested_handle in default_body.nested_machines.handles() {
                                     if let Item::Machine(nested_machine) =
                                         self.ast.items.item(nested_handle)
@@ -531,21 +533,23 @@ impl<'input> SideTableTyper<'input> {
                                             let nested_owner = nested_sym.map_or(0, SymbolId::raw);
                                             let saved_nested_g = self
                                                 .push_existing_owner_generic_params(nested_owner);
-                                            let nested_sig = self.state_signature(
+                                            let nested_signature = self.state_signature(
                                                 nested_entry,
                                                 nested_machine.name.source_span(),
                                             );
                                             self.active_generic_params.truncate(saved_nested_g);
                                             self.active_machine_states
-                                                .push((nested_name, nested_sig));
+                                                .push((nested_name, nested_signature));
                                         }
                                     }
                                 }
                             }
                             let saved_locals = self.local_bindings.len();
-                            for &param_handle in self.ast.items.state_parameters(sig.parameters) {
-                                let param = self.ast.items.state_parameter(param_handle);
-                                let param_name = param.name.as_str(self.ast);
+                            for &param_handle in
+                                self.ast.items.state_parameters(signature.parameters)
+                            {
+                                let parameter = self.ast.items.state_parameter(param_handle);
+                                let param_name = parameter.name.as_str(self.ast);
                                 if self
                                     .active_generic_params
                                     .iter()
@@ -553,7 +557,7 @@ impl<'input> SideTableTyper<'input> {
                                 {
                                     self.record_diagnostic(
                                         TypeRefusalKind::ContractMismatch,
-                                        param.name.source_span(),
+                                        parameter.name.source_span(),
                                         None,
                                         None,
                                         format!(
@@ -561,36 +565,39 @@ impl<'input> SideTableTyper<'input> {
                                         ),
                                     );
                                 }
-                                let param_ty = self
+                                let parameter_type = self
                                     .lower_type_reference(
-                                        param.type_reference,
-                                        param.name.source_span(),
+                                        parameter.type_reference,
+                                        parameter.name.source_span(),
                                     )
                                     .unwrap_or(TypeId::UNIT);
                                 self.check_callable_binding_machine_collision(
                                     param_name,
-                                    param_ty,
-                                    param.name.source_span(),
+                                    parameter_type,
+                                    parameter.name.source_span(),
                                 );
                                 self.local_bindings.push(LocalBindingEntry {
-                                    type_reference: param.type_reference,
+                                    type_reference: parameter.type_reference,
                                     symbol_id: None,
-                                    name_text: param.name.as_str(self.ast),
-                                    type_id: param_ty,
+                                    name_text: parameter.name.as_str(self.ast),
+                                    type_id: parameter_type,
                                     domain: None,
                                     domain_unknown: false,
                                     is_parameter: true,
                                 });
                             }
-                            let return_ty = self
-                                .lower_type_reference(sig.return_type, sig.name.source_span())
+                            let return_type = self
+                                .lower_type_reference(
+                                    signature.return_type,
+                                    signature.name.source_span(),
+                                )
                                 .unwrap_or(TypeId::UNIT);
-                            self.type_contracts(sig.contracts, return_ty);
-                            if let Some(default_body) = sig.default_body {
+                            self.type_contracts(signature.contracts, return_type);
+                            if let Some(default_body) = signature.default_body {
                                 for &stmt_handle in
                                     self.ast.items.statements(default_body.statements)
                                 {
-                                    self.type_statement(stmt_handle, return_ty);
+                                    self.type_statement(stmt_handle, return_type);
                                 }
                                 for nested_handle in default_body.nested_machines.handles() {
                                     if let Item::Machine(nested_machine) =
@@ -605,7 +612,7 @@ impl<'input> SideTableTyper<'input> {
                             }
                             self.local_bindings.truncate(saved_locals);
                             self.active_machine_states.truncate(saved_default_states);
-                            self.active_generic_params.truncate(saved_method_params);
+                            self.active_generic_params.truncate(saved_method_parameters);
                             self.active_lifetimes.truncate(saved_method_lifetimes);
                         }
                     }
@@ -639,15 +646,18 @@ impl<'input> SideTableTyper<'input> {
                 Item::Measure(measure) => {
                     let saved_locals = self.local_bindings.len();
                     if measure.parameter.is_valid() {
-                        let param = self.ast.items.state_parameter(measure.parameter);
-                        let param_ty = self
-                            .lower_type_reference(param.type_reference, param.name.source_span())
+                        let parameter = self.ast.items.state_parameter(measure.parameter);
+                        let parameter_type = self
+                            .lower_type_reference(
+                                parameter.type_reference,
+                                parameter.name.source_span(),
+                            )
                             .unwrap_or(TypeId::UNIT);
                         self.local_bindings.push(LocalBindingEntry {
-                            type_reference: param.type_reference,
+                            type_reference: parameter.type_reference,
                             symbol_id: None,
-                            name_text: param.name.as_str(self.ast),
-                            type_id: param_ty,
+                            name_text: parameter.name.as_str(self.ast),
+                            type_id: parameter_type,
                             domain: None,
                             domain_unknown: false,
                             is_parameter: true,
@@ -678,13 +688,13 @@ impl<'input> SideTableTyper<'input> {
                                 }),
                         );
                     }
-                    let return_ty = if measure.return_type.is_valid() {
+                    let return_type = if measure.return_type.is_valid() {
                         self.lower_type_reference(measure.return_type, SourceSpan::default())
                     } else {
                         None
                     };
                     for &expr_handle in self.ast.expressions.expression_handles(measure.body) {
-                        let _ = self.type_expression_with_expected(expr_handle, return_ty);
+                        let _ = self.type_expression_with_expected(expr_handle, return_type);
                     }
                     self.local_bindings.truncate(saved_locals);
                 }
@@ -778,8 +788,9 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             }
             let state_name = state.name.as_str(self.ast);
-            let state_sig = self.state_signature(state, state.name.source_span());
-            self.active_machine_states.push((state_name, state_sig));
+            let state_signature = self.state_signature(state, state.name.source_span());
+            self.active_machine_states
+                .push((state_name, state_signature));
         }
         for nested_handle in machine.nested_machines.handles() {
             if let Item::Machine(nested_machine) = self.ast.items.item(nested_handle)
@@ -788,9 +799,10 @@ impl<'input> SideTableTyper<'input> {
             {
                 let nested_entry = self.ast.items.state(nested_entry_handle);
                 let nested_name = nested_machine.name.as_str(self.ast);
-                let nested_sig =
+                let nested_signature =
                     self.state_signature(nested_entry, nested_machine.name.source_span());
-                self.active_machine_states.push((nested_name, nested_sig));
+                self.active_machine_states
+                    .push((nested_name, nested_signature));
             }
         }
 
@@ -815,29 +827,29 @@ impl<'input> SideTableTyper<'input> {
             let saved_locals = self.local_bindings.len();
             let saved_binding_type_refs = self.state_binding_type_refs.len();
             for &param_handle in self.ast.items.state_parameters(entry_state.parameters) {
-                let param = self.ast.items.state_parameter(param_handle);
-                let param_ty = self
-                    .lower_type_reference(param.type_reference, param.name.source_span())
+                let parameter = self.ast.items.state_parameter(param_handle);
+                let parameter_type = self
+                    .lower_type_reference(parameter.type_reference, parameter.name.source_span())
                     .unwrap_or(TypeId::UNIT);
-                let param_name = param.name.as_str(self.ast);
-                if param.type_reference.is_valid() {
+                let parameter_name = parameter.name.as_str(self.ast);
+                if parameter.type_reference.is_valid() {
                     self.state_binding_type_refs
-                        .push((param_name, param.type_reference));
+                        .push((parameter_name, parameter.type_reference));
                 }
                 self.local_bindings.push(LocalBindingEntry {
-                    type_reference: param.type_reference,
+                    type_reference: parameter.type_reference,
                     symbol_id: None,
-                    name_text: param_name,
-                    type_id: param_ty,
-                    domain: self.binding_domain(param.type_reference),
+                    name_text: parameter_name,
+                    type_id: parameter_type,
+                    domain: self.binding_domain(parameter.type_reference),
                     domain_unknown: false,
                     is_parameter: true,
                 });
             }
-            let entry_return_ty = self
+            let entry_return_type = self
                 .lower_type_reference(entry_state.return_type, machine.name.source_span())
                 .unwrap_or(TypeId::UNIT);
-            self.type_contracts(machine.contracts, entry_return_ty);
+            self.type_contracts(machine.contracts, entry_return_type);
             let ranking_uses_direct_integer = machine.ranking_view.is_empty()
                 || self
                     .ast
@@ -915,14 +927,14 @@ impl<'input> SideTableTyper<'input> {
 
     pub(super) fn collect_active_type_equations_from_expr(
         &mut self,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
         owner_symbol: u32,
         depth: usize,
     ) {
-        if !expr.is_valid() || depth >= 16 {
+        if !expression.is_valid() || depth >= 16 {
             return;
         }
-        let ExpressionNode::Binary(binary) = self.ast.expressions.expression(expr) else {
+        let ExpressionNode::Binary(binary) = self.ast.expressions.expression(expression) else {
             return;
         };
         match binary.operator {
@@ -971,9 +983,12 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn lower_type_equation_rhs(&mut self, expr: ExpressionHandle) -> Option<TypeId> {
-        let span = self.ast.expressions.source_span(expr);
-        match self.ast.expressions.expression(expr) {
+    pub(super) fn lower_type_equation_rhs(
+        &mut self,
+        expression: ExpressionHandle,
+    ) -> Option<TypeId> {
+        let span = self.ast.expressions.source_span(expression);
+        match self.ast.expressions.expression(expression) {
             ExpressionNode::TypeExpression(type_ref) => self.lower_type_reference(*type_ref, span),
             ExpressionNode::Name {
                 members,
@@ -983,7 +998,7 @@ impl<'input> SideTableTyper<'input> {
                 let leaf = idents.last().map(|ident| ident.as_str(self.ast))?;
                 let resolved_sym = self
                     .resolved
-                    .expression_symbol(self.dense_index, expr)
+                    .expression_symbol(self.dense_index, expression)
                     .map(SymbolId::raw);
                 let shadowed_by_user = resolved_sym.is_some_and(|sym| {
                     self.find_alias(sym).is_some() || self.data_names.contains_key(sym)
@@ -994,23 +1009,23 @@ impl<'input> SideTableTyper<'input> {
                 {
                     return Some(builtin);
                 }
-                let sym_raw = resolved_sym?;
+                let symbol_raw = resolved_sym?;
                 if let Some(app) = application
                     && !app.arguments.is_empty()
                 {
-                    let mut lowered_args = Vec::with_capacity(app.arguments.len());
-                    for arg in app.arguments.iter() {
-                        if let Some(arg_ty) = self.lower_static_machine_argument(arg, span) {
-                            lowered_args.push(arg_ty.raw());
+                    let mut lowered_arguments = Vec::with_capacity(app.arguments.len());
+                    for argument in app.arguments.iter() {
+                        if let Some(arg_ty) = self.lower_static_machine_argument(argument, span) {
+                            lowered_arguments.push(arg_ty.raw());
                         }
                     }
-                    if lowered_args.len() == app.arguments.len() {
-                        if self.find_alias(sym_raw).is_some() {
-                            let expanded = self.resolve_alias_type(sym_raw, span)?;
+                    if lowered_arguments.len() == app.arguments.len() {
+                        if self.find_alias(symbol_raw).is_some() {
+                            let expanded = self.resolve_alias_type(symbol_raw, span)?;
                             let bindings = generic_bindings_for_owner(
                                 &self.generic_params,
-                                sym_raw,
-                                &lowered_args,
+                                symbol_raw,
+                                &lowered_arguments,
                             );
                             return Some(substitute_type(
                                 &mut self.typed.type_pool,
@@ -1021,14 +1036,14 @@ impl<'input> SideTableTyper<'input> {
                         return Some(
                             self.typed
                                 .type_pool
-                                .intern_generic_instance(sym_raw, &lowered_args),
+                                .intern_generic_instance(symbol_raw, &lowered_arguments),
                         );
                     }
                 }
-                if self.find_alias(sym_raw).is_some() {
-                    return self.resolve_alias_type(sym_raw, span);
+                if self.find_alias(symbol_raw).is_some() {
+                    return self.resolve_alias_type(symbol_raw, span);
                 }
-                Some(self.typed.type_pool.intern_data(sym_raw))
+                Some(self.typed.type_pool.intern_data(symbol_raw))
             }
             ExpressionNode::Match(_)
             | ExpressionNode::Block(_)
@@ -1052,7 +1067,7 @@ impl<'input> SideTableTyper<'input> {
             | ExpressionNode::String(_)
             | ExpressionNode::Unary(_)
             | ExpressionNode::ZeroValue(_) => {
-                let name = self.simple_identifier_text(expr)?;
+                let name = self.simple_identifier_text(expression)?;
                 builtin_type_from_name(&mut self.typed.type_pool, name)
             }
         }
@@ -1062,9 +1077,9 @@ impl<'input> SideTableTyper<'input> {
         &mut self,
         owner_symbol: u32,
         name: &str,
-        expr: ExpressionHandle,
+        expression: ExpressionHandle,
     ) -> Option<TypeId> {
-        let entry_idx = self
+        let entry_index = self
             .generic_params
             .owner_indices(owner_symbol)
             .filter(|&index| {
@@ -1082,28 +1097,29 @@ impl<'input> SideTableTyper<'input> {
                         .filter(|&index| !self.generic_params[index].is_const)
                 })
             })?;
-        let param_sym = if let Some(existing) = self.generic_params[entry_idx].param_symbol {
+        let parameter_symbol = if let Some(existing) = self.generic_params[entry_index].param_symbol
+        {
             existing
         } else {
             let resolved_sym = self
                 .resolved
-                .expression_symbol(self.dense_index, expr)
+                .expression_symbol(self.dense_index, expression)
                 .or_else(|| {
                     if let ExpressionNode::TypeExpression(type_ref) =
-                        self.ast.expressions.expression(expr)
+                        self.ast.expressions.expression(expression)
                     {
                         self.resolved.type_symbol(self.dense_index, *type_ref)
                     } else {
                         None
                     }
                 })?;
-            self.generic_params[entry_idx].param_symbol = Some(resolved_sym);
+            self.generic_params[entry_index].param_symbol = Some(resolved_sym);
             resolved_sym
         };
         Some(self.typed.type_pool.intern(
             TypeKind::GenericParam,
-            param_sym.raw(),
-            self.generic_params[entry_idx].param_index,
+            parameter_symbol.raw(),
+            self.generic_params[entry_index].param_index,
             0,
         ))
     }
@@ -1139,7 +1155,7 @@ impl<'input> SideTableTyper<'input> {
                     continue;
                 };
                 let callback_type = param.const_type;
-                let machine_params: Option<Vec<u32>> = callback_type.and_then(|ty| {
+                let machine_parameters: Option<Vec<u32>> = callback_type.and_then(|ty| {
                     let row = self.typed.type_pool.row(ty)?;
                     (row.kind == TypeKind::Machine).then(|| {
                         self.typed
@@ -1148,8 +1164,8 @@ impl<'input> SideTableTyper<'input> {
                             .to_vec()
                     })
                 });
-                let is_machine_param = machine_params.is_some() || param.is_machine;
-                if !is_machine_param {
+                let is_machine_parameter = machine_parameters.is_some() || param.is_machine;
+                if !is_machine_parameter {
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
                         span,
@@ -1163,7 +1179,7 @@ impl<'input> SideTableTyper<'input> {
                 }
                 if mapped {
                     let facts = self.ast.items.proof_facts(contract.facts);
-                    if let Some(expected_params) = &machine_params
+                    if let Some(expected_params) = &machine_parameters
                         && expected_params.len() != facts.len()
                     {
                         self.record_diagnostic(
@@ -1184,7 +1200,7 @@ impl<'input> SideTableTyper<'input> {
                         if let ProofFact::Expression(expr) = fact
                             && expr.is_valid()
                         {
-                            let expected = machine_params
+                            let expected = machine_parameters
                                 .as_ref()
                                 .and_then(|params| params.get(index).copied())
                                 .and_then(TypeId::new);
@@ -1353,7 +1369,7 @@ impl<'input> SideTableTyper<'input> {
                         .iter()
                         .enumerate()
                     {
-                        let mut lowered_args = Vec::new();
+                        let mut lowered_arguments = Vec::new();
                         for &arg in self
                             .ast
                             .type_references
@@ -1362,7 +1378,7 @@ impl<'input> SideTableTyper<'input> {
                             if let Some(arg_ty) =
                                 self.lower_type_reference(arg, parameter.name.source_span())
                             {
-                                lowered_args.push(arg_ty);
+                                lowered_arguments.push(arg_ty);
                             }
                         }
                         if let Some(domain_sym) = self
@@ -1373,29 +1389,34 @@ impl<'input> SideTableTyper<'input> {
                             self.state_domain_constraints.push((
                                 base_owner,
                                 domain_sym,
-                                std::sync::Arc::from(lowered_args),
+                                std::sync::Arc::from(lowered_arguments),
                             ));
                         }
                     }
                 }
             }
-            let param_name = parameter.name.as_str(self.ast);
+            let parameter_name = parameter.name.as_str(self.ast);
             self.check_callable_binding_machine_collision(
-                param_name,
+                parameter_name,
                 parameter_type,
                 parameter.name.source_span(),
             );
             let param_lt = self.reference_lifetime(parameter.type_reference);
-            self.state_parameter_lifetimes.push((param_name, param_lt));
+            self.state_parameter_lifetimes
+                .push((parameter_name, param_lt));
             if parameter.type_reference.is_valid() {
                 self.state_binding_type_refs
-                    .push((param_name, parameter.type_reference));
-                self.register_opened_package_binding(param_name, parameter.type_reference, None);
+                    .push((parameter_name, parameter.type_reference));
+                self.register_opened_package_binding(
+                    parameter_name,
+                    parameter.type_reference,
+                    None,
+                );
             }
             self.local_bindings.push(LocalBindingEntry {
                 type_reference: parameter.type_reference,
                 symbol_id: None,
-                name_text: param_name,
+                name_text: parameter_name,
                 type_id: parameter_type,
                 domain: self.binding_domain(parameter.type_reference),
                 domain_unknown: false,

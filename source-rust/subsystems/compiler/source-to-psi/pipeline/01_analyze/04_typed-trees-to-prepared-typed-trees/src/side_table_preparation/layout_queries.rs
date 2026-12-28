@@ -16,17 +16,21 @@ pub(super) fn geometry(
     prepared: &PreparedSideTable,
     argument: &StaticMachineArgument,
 ) -> Option<StorageGeometry> {
-    let ty = if argument.type_reference.is_valid() {
+    let value_type = if argument.type_reference.is_valid() {
         typed.type_reference_type(dense.type_reference_slot(argument.type_reference)?)?
     } else {
         typed.applied_call_argument(expression_slot, 0)?
     };
-    if ty == TypeId::ADDRESS {
+    if value_type == TypeId::ADDRESS {
         return Some(word(8));
     }
-    let row = typed.type_pool.row(ty)?;
+    let row = typed.type_pool.row(value_type)?;
     if row.kind != TypeKind::Data {
-        return primitive(typed, ty, layout_planning::standalone_integer_geometry);
+        return primitive(
+            typed,
+            value_type,
+            layout_planning::standalone_integer_geometry,
+        );
     }
     let symbol = row.data_first;
     let [(_, handle)] = index.data_items_for_symbol(symbol) else {
@@ -49,8 +53,9 @@ pub(super) fn geometry(
         if field.relevance == language_core::BindingRelevance::Erased {
             continue;
         }
-        let ty = typed.type_reference_type(dense.type_reference_slot(field.type_reference)?)?;
-        fields.push(field_geometry(typed, prepared, ty)?);
+        let value_type =
+            typed.type_reference_type(dense.type_reference_slot(field.type_reference)?)?;
+        fields.push(field_geometry(typed, prepared, value_type)?);
     }
     if fields.is_empty() {
         return None;
@@ -63,13 +68,13 @@ pub(super) fn geometry(
 fn field_geometry(
     typed: &TypedSideTable,
     prepared: &PreparedSideTable,
-    ty: TypeId,
+    type_id: TypeId,
 ) -> Option<StorageGeometry> {
-    let row = typed.type_pool.row(ty)?;
+    let row = typed.type_pool.row(type_id)?;
     if row.kind != TypeKind::Array {
-        return primitive(typed, ty, layout_planning::field_integer_geometry);
+        return primitive(typed, type_id, layout_planning::field_integer_geometry);
     }
-    let count = match typed.type_pool.array_extent(ty) {
+    let count = match typed.type_pool.array_extent(type_id) {
         FixedArrayExtent::Expression {
             expression_slot, ..
         } => {
@@ -95,10 +100,10 @@ fn field_geometry(
 
 pub(super) fn primitive(
     typed: &TypedSideTable,
-    ty: TypeId,
+    type_id: TypeId,
     integer: fn(u16) -> Option<StorageGeometry>,
 ) -> Option<StorageGeometry> {
-    let row = unwrap_carrier_type_row(ty, typed)?;
+    let row = unwrap_carrier_type_row(type_id, typed)?;
     match row.kind {
         TypeKind::Unit => Some(unit()),
         TypeKind::Bool if row.is_truth_only_boolean() => Some(word(1)),

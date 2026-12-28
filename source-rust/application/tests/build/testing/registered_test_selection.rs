@@ -151,7 +151,7 @@ fn disabled_suites_validate_selectors_without_scheduling_tests() {
         ["run", "--tests"],
     ] {
         let select = |group: &str, tag: &str, exclude: &str| {
-            let args = [
+            let arguments = [
                 command,
                 mode,
                 "--group",
@@ -161,7 +161,7 @@ fn disabled_suites_validate_selectors_without_scheduling_tests() {
                 "--exclude-tag",
                 exclude,
             ];
-            project::status(&invoke_with_sources(&args, &disabled, PRODUCT))
+            project::status(&invoke_with_sources(&arguments, &disabled, PRODUCT))
         };
         let (success, report) = select("Suite::storage", "memory", "slow");
         assert!(success, "{report}");

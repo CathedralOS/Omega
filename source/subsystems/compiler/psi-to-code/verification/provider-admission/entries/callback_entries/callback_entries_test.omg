@@ -1,5 +1,5 @@
 use index.omg;
-use callback_entries.omg as ce;
+use callback_entries.omg;
 
 public trait CallbackEntriesTests {
     machine run()
@@ -17,12 +17,12 @@ public machine run_callback_entries_test<const Test: CallbackEntriesTestFn>()
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
     reaches none
 {
-    transition cond {
+    transition condition {
         true -> pass(),
         _ -> fail()
     }
@@ -45,24 +45,24 @@ public machine test_project_native_callback_arguments()
     crashes? Trap
     reaches none
 {
-    mutable apps: [|ce|::CallbackApplication; 2];
-    mutable placements: [|ce|::CallbackPlacement; 2];
-    mutable occs: [|ce|::CallbackOccurrence; 2];
+    mutable apps: [|callback_entries|::CallbackApplication; 2];
+    mutable placements: [|callback_entries|::CallbackPlacement; 2];
+    mutable occs: [|callback_entries|::CallbackOccurrence; 2];
 
     mutable seen: [u8; 2];
-    mutable out: [|ce|::EntryRequest; 2];
-    let empty_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(
+    mutable output: [|callback_entries|::EntryRequest; 2];
+    let empty_result: |callback_entries|::ProjectionResult = |callback_entries|::project_native_callback_arguments(
         @apps[..0],
         @placements[..0],
         @occs[..0],
         @mutable seen[..],
-        @mutable out[..]
+        @mutable output[..]
     );
-    require_true(empty_res.status == |ce|::STATUS_OK && empty_res.count == 0);
+    require_true(empty_result.status == |callback_entries|::STATUS_OK && empty_result.count == 0);
 
     apps[0].registrar_operation = 50;
     apps[0].registrar_machine = 7;
-    placements[0] = |ce|::CallbackPlacement {
+    placements[0] = |callback_entries|::CallbackPlacement {
         has_materialization: true,
         registrar_invokes_callback: true,
         destination_id: 101,
@@ -74,51 +74,69 @@ public machine test_project_native_callback_arguments()
     occs[0].terminal_operation = 50;
     occs[0].callback_thunk_id = 300;
 
-    let ok_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps[..1], @placements[..1], @occs[..1], @mutable seen[..], @mutable out[..]);
-    require_true(ok_res.status == |ce|::STATUS_OK && ok_res.count == 1);
-    require_true(
-        out[0].registrar_machine == 7 && match out[0].purpose {
-            |ce|::EntryUse::Native { placement } -> placement.destination_id == 101,
-            |ce|::EntryUse::InstalledInterrupt -> false
-        }
-    );
-
-    placements[0].has_materialization = false;
-    let none_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(
+    let success_result: |callback_entries|::ProjectionResult = |callback_entries|::project_native_callback_arguments(
         @apps[..1],
         @placements[..1],
         @occs[..1],
         @mutable seen[..],
-        @mutable out[..]
+        @mutable output[..]
     );
-    require_true(none_res.status == |ce|::STATUS_ABSENT_MATERIALIZATION);
+    require_true(success_result.status == |callback_entries|::STATUS_OK && success_result.count == 1);
+    require_true(
+        output[0].registrar_machine == 7 && match output[0].purpose {
+            |callback_entries|::EntryUse::Native { placement } -> placement.destination_id == 101,
+            |callback_entries|::EntryUse::InstalledInterrupt -> false
+        }
+    );
+
+    placements[0].has_materialization = false;
+    let absent_result: |callback_entries|::ProjectionResult = |callback_entries|::project_native_callback_arguments(
+        @apps[..1],
+        @placements[..1],
+        @occs[..1],
+        @mutable seen[..],
+        @mutable output[..]
+    );
+    require_true(absent_result.status == |callback_entries|::STATUS_ABSENT_MATERIALIZATION);
     placements[0].has_materialization = true;
 
     occs[1] = occs[0];
-    let dup_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps[..1], @placements[..1], @occs[..2], @mutable seen[..], @mutable out[..]);
-    require_true(dup_res.status == |ce|::STATUS_DUPLICATE_PLACEMENT && dup_res.count == 0);
+    let dup_result: |callback_entries|::ProjectionResult = |callback_entries|::project_native_callback_arguments(
+        @apps[..1],
+        @placements[..1],
+        @occs[..2],
+        @mutable seen[..],
+        @mutable output[..]
+    );
+    require_true(dup_result.status == |callback_entries|::STATUS_DUPLICATE_PLACEMENT && dup_result.count == 0);
 
     occs[0].terminal_operation = 51;
-    let reg_res: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(@apps[..1], @placements[..1], @occs[..1], @mutable seen[..], @mutable out[..]);
-    require_true(reg_res.status == |ce|::STATUS_REGISTRAR_MISMATCH && reg_res.count == 0);
+    let register_result: |callback_entries|::ProjectionResult = |callback_entries|::project_native_callback_arguments(
+        @apps[..1],
+        @placements[..1],
+        @occs[..1],
+        @mutable seen[..],
+        @mutable output[..]
+    );
+    require_true(register_result.status == |callback_entries|::STATUS_REGISTRAR_MISMATCH && register_result.count == 0);
     apps[0].application_index = 7;
     apps[0].registrar_operation = occs[0].terminal_operation;
-    require_true(|ce|::project_native_callback_arguments(@apps[..1], @placements[..1], @occs[..1], @mutable seen[..], @mutable out[..]).status == |ce|::STATUS_REGISTRAR_MISMATCH);
+    require_true(|callback_entries|::project_native_callback_arguments(@apps[..1], @placements[..1], @occs[..1], @mutable seen[..], @mutable output[..]).status == |callback_entries|::STATUS_REGISTRAR_MISMATCH);
 }
 
 machine init_formals_and_params_24(
     formals: @mutable [u64],
-    params: @mutable [|ce|::EntryParameterSpec],
+    parameters: @mutable [|callback_entries|::EntryParameterSpec],
     index: u64
 )
-    requires 48u64 <= formals.length && 24u64 <= params.length && index <= 24u64
+    requires 48u64 <= formals.length && 24u64 <= parameters.length && index <= 24u64
     terminates by 24u64 - index
 {
     match index < 24u64 {
         true -> {
             formals[index] = index;
             formals[24u64 + index] = 23u64 - index;
-            params[index] = |ce|::EntryParameterSpec {
+            parameters[index] = |callback_entries|::EntryParameterSpec {
                 is_semantic_formal: true,
                 formal_ordinal: index,
                 parameter_identity: 1000u64 + index,
@@ -126,19 +144,19 @@ machine init_formals_and_params_24(
                 placement_id: 2000u64 + index,
                 shape_id: 1u64
             };
-            init_formals_and_params_24(formals, params, index + 1u64)
+            init_formals_and_params_24(formals, parameters, index + 1u64)
         },
         false -> {}
     };
 }
 
 machine init_tables(
-    machines: @mutable [|ce|::CanonicalBody],
-    apps: @mutable [|ce|::CallbackApplication],
-    placements: @mutable [|ce|::CallbackPlacement],
-    occs: @mutable [|ce|::CallbackOccurrence],
-    calling: @mutable [|ce|::InstalledCalling],
-    boundary_abis: @mutable [|ce|::BoundaryAbiBinding],
+    machines: @mutable [|callback_entries|::CanonicalBody],
+    apps: @mutable [|callback_entries|::CallbackApplication],
+    placements: @mutable [|callback_entries|::CallbackPlacement],
+    occs: @mutable [|callback_entries|::CallbackOccurrence],
+    calling: @mutable [|callback_entries|::InstalledCalling],
+    boundary_abis: @mutable [|callback_entries|::BoundaryAbiBinding],
     index: u64
 )
     requires 80u64 <= machines.length
@@ -157,14 +175,14 @@ machine init_tables(
                 true -> 24u64,
                 false -> 0u64
             };
-            machines[index] = |ce|::CanonicalBody {
+            machines[index] = |callback_entries|::CanonicalBody {
                 machine_id: 1000u64 + rev,
                 declaration_id: 5000u64 + rev,
                 formal_start: f_start,
                 formal_count: 24u64,
                 has_declaration: true
             };
-            apps[index] = |ce|::CallbackApplication {
+            apps[index] = |callback_entries|::CallbackApplication {
                 entry_admitted: true,
                 application_index: index,
                 registrar_operation: 7000u64 + index,
@@ -177,7 +195,7 @@ machine init_tables(
                 boundary_id: 100u64 + index,
                 calling_owner_id: 900u64 + index
             };
-            placements[index] = |ce|::CallbackPlacement {
+            placements[index] = |callback_entries|::CallbackPlacement {
                 has_materialization: true,
                 registrar_invokes_callback: true,
                 destination_id: 4000u64 + index,
@@ -188,7 +206,7 @@ machine init_tables(
                 true -> 24u64,
                 false -> 0u64
             };
-            occs[index] = |ce|::CallbackOccurrence {
+            occs[index] = |callback_entries|::CallbackOccurrence {
                 placement_index: rev,
                 application_index: rev,
                 terminal_operation: 7000u64 + rev,
@@ -204,7 +222,7 @@ machine init_tables(
                 entry_param_start: 0u64,
                 entry_param_count: 24u64
             };
-            calling[index] = |ce|::InstalledCalling {
+            calling[index] = |callback_entries|::InstalledCalling {
                 abi_id: 200u64 + rev,
                 owner_id: 900u64 + rev,
                 target_id: 1u64,
@@ -216,7 +234,7 @@ machine init_tables(
                 has_owner: true,
                 has_dispatch_only_formal: false
             };
-            boundary_abis[index] = |ce|::BoundaryAbiBinding { boundary_id: 100u64 + index, abi_id: 200u64 + index };
+            boundary_abis[index] = |callback_entries|::BoundaryAbiBinding { boundary_id: 100u64 + index, abi_id: 200u64 + index };
             init_tables(machines, apps, placements, occs, calling, boundary_abis, index + 1u64)
         },
         false -> {}
@@ -229,27 +247,27 @@ public machine test_admit_eighty_callbacks_in_body_order()
     reaches none
 {
     mutable formals: [u64; 48];
-    mutable params: [|ce|::EntryParameterSpec; 24];
-    init_formals_and_params_24(@mutable formals[..], @mutable params[..], 0u64);
+    mutable parameters: [|callback_entries|::EntryParameterSpec; 24];
+    init_formals_and_params_24(@mutable formals[..], @mutable parameters[..], 0u64);
 
-    mutable machines: [|ce|::CanonicalBody; 80];
-    mutable apps: [|ce|::CallbackApplication; 80];
-    mutable placements: [|ce|::CallbackPlacement; 80];
-    mutable occs: [|ce|::CallbackOccurrence; 80];
-    mutable calling: [|ce|::InstalledCalling; 80];
-    mutable boundary_abis: [|ce|::BoundaryAbiBinding; 80];
+    mutable machines: [|callback_entries|::CanonicalBody; 80];
+    mutable apps: [|callback_entries|::CallbackApplication; 80];
+    mutable placements: [|callback_entries|::CallbackPlacement; 80];
+    mutable occs: [|callback_entries|::CallbackOccurrence; 80];
+    mutable calling: [|callback_entries|::InstalledCalling; 80];
+    mutable boundary_abis: [|callback_entries|::BoundaryAbiBinding; 80];
     init_tables(@mutable machines[..], @mutable apps[..], @mutable placements[..], @mutable occs[..], @mutable calling[..], @mutable boundary_abis[..], 0u64);
 
     mutable seen_placements: [u8; 80];
-    mutable proposals: [|ce|::EntryRequest; 80];
-    let proj: |ce|::ProjectionResult = |ce|::project_native_callback_arguments(
+    mutable proposals: [|callback_entries|::EntryRequest; 80];
+    let proj: |callback_entries|::ProjectionResult = |callback_entries|::project_native_callback_arguments(
         @apps[..],
         @placements[..],
         @occs[..],
         @mutable seen_placements[..],
         @mutable proposals[..]
     );
-    require_true(proj.status == |ce|::STATUS_OK && proj.count == 80u64);
+    require_true(proj.status == |callback_entries|::STATUS_OK && proj.count == 80u64);
     require_true(proposals[0u64].placement_index == 79u64 && proposals[79u64].placement_index == 0u64);
 
     mutable bodies: [|index|::Row; 80];
@@ -257,9 +275,9 @@ public machine test_admit_eighty_callbacks_in_body_order()
     mutable bindings: [|index|::Row; 80];
     mutable plans: [|index|::Row; 80];
     mutable scratch: [|index|::Row; 80];
-    mutable out_entries: [|ce|::AdmittedEntry; 80];
-    mutable out_ordinals: [u64; 1920];
-    let adm: |ce|::AdmissionResult = |ce|::admit_callback_entries(
+    mutable output_entries: [|callback_entries|::AdmittedEntry; 80];
+    mutable output_ordinals: [u64; 1920];
+    let adm: |callback_entries|::AdmissionResult = |callback_entries|::admit_callback_entries(
         777,
         1,
         false,
@@ -268,9 +286,9 @@ public machine test_admit_eighty_callbacks_in_body_order()
         @apps[..],
         @occs[..],
         @formals[..],
-        @params[..],
+        @parameters[..],
         @calling[..],
-        @params[..],
+        @parameters[..],
         @boundary_abis[..],
         @proposals[..],
         @mutable bodies[..],
@@ -278,21 +296,21 @@ public machine test_admit_eighty_callbacks_in_body_order()
         @mutable bindings[..],
         @mutable plans[..],
         @mutable scratch[..],
-        @mutable out_entries[..],
-        @mutable out_ordinals[..]
+        @mutable output_entries[..],
+        @mutable output_ordinals[..]
     );
-    require_true(adm.status == |ce|::STATUS_OK && adm.entry_count == 80u64 && adm.ordinal_count == 1920u64);
-    let s0: u64 = out_entries[0u64].inbound_ordinal_start;
-    require_true(out_entries[0u64].occurrence.thunk_entry_machine == 1079u64 && out_entries[0u64].inbound_ordinal_count == 24u64);
-    require_true(s0 == 0u64 && out_ordinals[0u64] == 100u64 && out_ordinals[23u64] == 123u64);
-    let s79: u64 = out_entries[79u64].inbound_ordinal_start;
-    require_true(out_entries[79u64].occurrence.thunk_entry_machine == 1000u64 && out_entries[79u64].inbound_ordinal_count == 24u64);
-    require_true(s79 == 1896u64 && out_ordinals[1896u64] == 123u64 && out_ordinals[1919u64] == 100u64);
+    require_true(adm.status == |callback_entries|::STATUS_OK && adm.entry_count == 80u64 && adm.ordinal_count == 1920u64);
+    let s0: u64 = output_entries[0u64].inbound_ordinal_start;
+    require_true(output_entries[0u64].occurrence.thunk_entry_machine == 1079u64 && output_entries[0u64].inbound_ordinal_count == 24u64);
+    require_true(s0 == 0u64 && output_ordinals[0u64] == 100u64 && output_ordinals[23u64] == 123u64);
+    let s79: u64 = output_entries[79u64].inbound_ordinal_start;
+    require_true(output_entries[79u64].occurrence.thunk_entry_machine == 1000u64 && output_entries[79u64].inbound_ordinal_count == 24u64);
+    require_true(s79 == 1896u64 && output_ordinals[1896u64] == 123u64 && output_ordinals[1919u64] == 100u64);
 
     mutable small_seen: [u8; 79];
-    require_true(|ce|::project_native_callback_arguments(@apps[..], @placements[..], @occs[..], @mutable small_seen[..], @mutable proposals[..]).status == |ce|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|callback_entries|::project_native_callback_arguments(@apps[..], @placements[..], @occs[..], @mutable small_seen[..], @mutable proposals[..]).status == |callback_entries|::STATUS_CAPACITY_EXCEEDED);
 
-    let too_short: |ce|::AdmissionResult = |ce|::admit_callback_entries(
+    let too_short: |callback_entries|::AdmissionResult = |callback_entries|::admit_callback_entries(
         777,
         1,
         false,
@@ -301,9 +319,9 @@ public machine test_admit_eighty_callbacks_in_body_order()
         @apps[..],
         @occs[..],
         @formals[..],
-        @params[..],
+        @parameters[..],
         @calling[..],
-        @params[..],
+        @parameters[..],
         @boundary_abis[..],
         @proposals[..],
         @mutable bodies[..],
@@ -311,24 +329,24 @@ public machine test_admit_eighty_callbacks_in_body_order()
         @mutable bindings[..],
         @mutable plans[..],
         @mutable scratch[..],
-        @mutable out_entries[..],
-        @mutable out_ordinals[..1919]
+        @mutable output_entries[..],
+        @mutable output_ordinals[..1919]
     );
-    require_true(too_short.status == |ce|::STATUS_CAPACITY_EXCEEDED && too_short.ordinal_count == 0 && too_short.entry_count == 0);
+    require_true(too_short.status == |callback_entries|::STATUS_CAPACITY_EXCEEDED && too_short.ordinal_count == 0 && too_short.entry_count == 0);
 }
 
 // Use two retained entries from the same tables as the permutation test.
 // Rebuild the indexes after every mutation so no earlier preparation can
 // attest to a different set of inputs.
 data Fixture {
-    machines: [|ce|::CanonicalBody; 80];
-    apps: [|ce|::CallbackApplication; 80];
-    occs: [|ce|::CallbackOccurrence; 80];
-    calling: [|ce|::InstalledCalling; 80];
-    boundary_abis: [|ce|::BoundaryAbiBinding; 80];
+    machines: [|callback_entries|::CanonicalBody; 80];
+    apps: [|callback_entries|::CallbackApplication; 80];
+    occs: [|callback_entries|::CallbackOccurrence; 80];
+    calling: [|callback_entries|::InstalledCalling; 80];
+    boundary_abis: [|callback_entries|::BoundaryAbiBinding; 80];
     formals: [u64; 48];
-    params: [|ce|::EntryParameterSpec; 24];
-    proposals: [|ce|::EntryRequest; 2];
+    params: [|callback_entries|::EntryParameterSpec; 24];
+    proposals: [|callback_entries|::EntryRequest; 2];
 }
 
 machine review(
@@ -344,9 +362,9 @@ machine review(
     mutable bindings: [|index|::Row; 2];
     mutable plans: [|index|::Row; 2];
     mutable scratch: [|index|::Row; 24];
-    mutable entries: [|ce|::AdmittedEntry; 2];
+    mutable entries: [|callback_entries|::AdmittedEntry; 2];
     mutable ordinals: [u64; 48];
-    let result: |ce|::AdmissionResult = |ce|::admit_callback_entries(
+    let result: |callback_entries|::AdmissionResult = |callback_entries|::admit_callback_entries(
         777,
         1,
         false,
@@ -369,7 +387,7 @@ machine review(
         @mutable ordinals[..]
     );
     require_true(result.status == expected);
-    match expected == |ce|::STATUS_OK {
+    match expected == |callback_entries|::STATUS_OK {
         true -> require_true(result.entry_count == 2 && result.ordinal_count == 48),
         false -> require_true(result.entry_count == 0 && result.ordinal_count == 0)
     };
@@ -380,19 +398,19 @@ public machine test_exact_callback_entry_and_calling_owner()
     crashes? Trap
     reaches none
 {
-    mutable machines: [|ce|::CanonicalBody; 80];
-    mutable apps: [|ce|::CallbackApplication; 80];
-    mutable placements: [|ce|::CallbackPlacement; 80];
-    mutable occs: [|ce|::CallbackOccurrence; 80];
-    mutable calling: [|ce|::InstalledCalling; 80];
-    mutable abis: [|ce|::BoundaryAbiBinding; 80];
+    mutable machines: [|callback_entries|::CanonicalBody; 80];
+    mutable apps: [|callback_entries|::CallbackApplication; 80];
+    mutable placements: [|callback_entries|::CallbackPlacement; 80];
+    mutable occs: [|callback_entries|::CallbackOccurrence; 80];
+    mutable calling: [|callback_entries|::InstalledCalling; 80];
+    mutable abis: [|callback_entries|::BoundaryAbiBinding; 80];
     init_tables(@mutable machines[..], @mutable apps[..], @mutable placements[..], @mutable occs[..], @mutable calling[..], @mutable abis[..], 0);
     mutable formals: [u64; 48];
-    mutable params: [|ce|::EntryParameterSpec; 24];
-    init_formals_and_params_24(@mutable formals[..], @mutable params[..], 0);
+    mutable parameters: [|callback_entries|::EntryParameterSpec; 24];
+    init_formals_and_params_24(@mutable formals[..], @mutable parameters[..], 0);
     mutable seen: [u8; 80];
-    mutable proposals: [|ce|::EntryRequest; 2];
-    require_true(|ce|::project_native_callback_arguments(@apps[..], @placements[..], @occs[..2], @mutable seen[..], @mutable proposals[..]).status == |ce|::STATUS_OK);
+    mutable proposals: [|callback_entries|::EntryRequest; 2];
+    require_true(|callback_entries|::project_native_callback_arguments(@apps[..], @placements[..], @occs[..2], @mutable seen[..], @mutable proposals[..]).status == |callback_entries|::STATUS_OK);
     mutable field_value: Fixture = Fixture {
         machines: machines,
         apps: apps,
@@ -400,44 +418,44 @@ public machine test_exact_callback_entry_and_calling_owner()
         calling: calling,
         boundary_abis: abis,
         formals: formals,
-        params: params,
+        params: parameters,
         proposals: proposals
     };
-    review(@field_value, 24, |ce|::STATUS_OK);
-    review(@field_value, 23, |ce|::STATUS_CAPACITY_EXCEEDED);
+    review(@field_value, 24, |callback_entries|::STATUS_OK);
+    review(@field_value, 23, |callback_entries|::STATUS_CAPACITY_EXCEEDED);
     field_value.calling[0].recomputed_commitment = 0;
-    review(@field_value, 24, |ce|::STATUS_CALLING_COMMITMENT_DRIFT);
+    review(@field_value, 24, |callback_entries|::STATUS_CALLING_COMMITMENT_DRIFT);
     field_value.calling[0] = calling[0];
     field_value.machines[0].machine_id = field_value.machines[1].machine_id;
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_BODY_ID);
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_BODY_ID);
     field_value.machines[0] = machines[0];
     field_value.occs[0].application_index = field_value.occs[1].application_index;
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_APPLICATION);
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_APPLICATION);
     field_value.occs[0] = occs[0];
     field_value.occs[0].placement_index = field_value.occs[1].placement_index;
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_PLACEMENT);
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_PLACEMENT);
     field_value.occs[0] = occs[0];
     field_value.occs[0].thunk_formal_start = 48;
-    review(@field_value, 24, |ce|::STATUS_CAPACITY_EXCEEDED);
+    review(@field_value, 24, |callback_entries|::STATUS_CAPACITY_EXCEEDED);
     field_value.occs[0] = occs[0];
     field_value.params[23].formal_ordinal = 0;
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
-    field_value.params[23] = params[23];
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
+    field_value.params[23] = parameters[23];
     field_value.formals[23] = field_value.formals[0];
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_SEMANTIC_FORMAL);
     field_value.formals[23] = formals[23];
     field_value.proposals[1] = proposals[0];
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_PLACEMENT);
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_PLACEMENT);
     field_value.proposals[1] = proposals[1];
     field_value.boundary_abis[78].boundary_id = field_value.boundary_abis[79].boundary_id;
-    review(@field_value, 24, |ce|::STATUS_MISSING_CALLING);
+    review(@field_value, 24, |callback_entries|::STATUS_MISSING_CALLING);
     field_value.boundary_abis[78] = abis[78];
     field_value.apps[79].calling_owner_id = 0;
     field_value.calling[0].owner_id = 0;
-    review(@field_value, 24, |ce|::STATUS_OK);
+    review(@field_value, 24, |callback_entries|::STATUS_OK);
     field_value.calling[0].has_owner = false;
-    review(@field_value, 24, |ce|::STATUS_MISSING_CALLING);
+    review(@field_value, 24, |callback_entries|::STATUS_MISSING_CALLING);
     field_value.calling[1].has_owner = false;
     field_value.calling[1].abi_id = field_value.calling[0].abi_id;
-    review(@field_value, 24, |ce|::STATUS_DUPLICATE_CALLING);
+    review(@field_value, 24, |callback_entries|::STATUS_DUPLICATE_CALLING);
 }

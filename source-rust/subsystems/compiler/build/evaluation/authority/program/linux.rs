@@ -25,7 +25,7 @@ pub(super) fn require_static_image(image: &[u8]) -> io::Result<()> {
             "program grant requires a static native ELF image with its runtime included",
         )
     };
-    let arch = match std::env::consts::ARCH {
+    let architecture = match std::env::consts::ARCH {
         "x86_64" => 62u16,
         "aarch64" => 183u16,
         _ => return Err(bad()),
@@ -39,7 +39,7 @@ pub(super) fn require_static_image(image: &[u8]) -> io::Result<()> {
     // no external dynamic loader is required, and require at least one
     // executable PT_LOAD (1) with PF_X (1).
     let word = |at: usize| u16::from_le_bytes([image[at], image[at + 1]]);
-    if !matches!(word(16), 2 | 3) || word(18) != arch || word(54) != 56 {
+    if !matches!(word(16), 2 | 3) || word(18) != architecture || word(54) != 56 {
         return Err(bad());
     }
     let offset = usize::try_from(u64::from_le_bytes(image[32..40].try_into().unwrap()))

@@ -3,9 +3,9 @@
 // has one direct slot. Zero remains the absent value.
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
-use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_abstract_operations}/abstract_operation_program.omg;
 
-public const MAX_VALUE_TYPE_ROWS: u64 = |ir|::MAX_ABSTRACT_VREGS;
+public const MAX_VALUE_TYPE_ROWS: u64 = |abstract_operation_program|::MAX_ABSTRACT_VREGS;
 
 public machine get(
     types: @[|body|::ScalarType],
@@ -82,16 +82,16 @@ machine results(
     record_results: @|body|::RecordResultPool,
     rr_rows: @[|inputs|::RecordResult],
     fields: @[|body|::ScalarType],
-    ops: @[|body|::ScalarOperation],
+    operations: @[|body|::ScalarOperation],
     entry_index: u64
 ) -> bool8
-    requires entry_index <= ops.length
-    terminates by ops.length - entry_index
+    requires entry_index <= operations.length
+    terminates by operations.length - entry_index
 {
     let outcome: bool8 = match {
-        entry_index == ops.length -> true,
-        !define_result(types, record_results, rr_rows, fields, ops[entry_index]) -> false,
-        _ -> results(types, record_results, rr_rows, fields, ops, entry_index + 1)
+        entry_index == operations.length -> true,
+        !define_result(types, record_results, rr_rows, fields, operations[entry_index]) -> false,
+        _ -> results(types, record_results, rr_rows, fields, operations, entry_index + 1)
     };
     outcome
 
@@ -102,9 +102,9 @@ machine results(
         fields: @[|body|::ScalarType],
         operation: |body|::ScalarOperation
     ) -> bool8 {
-        let rec_res: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
-        let first: u64 = rec_res.first;
-        let count: u64 = rec_res.count;
+        let rec_result: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
+        let first: u64 = rec_result.first;
+        let count: u64 = rec_result.count;
         let outcome: bool8 = match {
             count == 0 -> operation.result.id == 0 || insert(types, operation.result),
             first > fields.length || count > fields.length - first -> false,

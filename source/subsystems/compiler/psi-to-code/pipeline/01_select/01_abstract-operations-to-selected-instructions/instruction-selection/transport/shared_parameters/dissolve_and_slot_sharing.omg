@@ -11,7 +11,7 @@ owned-copy dissolution eligibility logic in
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use shared_parameters.omg as sp;
+use shared_parameters.omg;
 
 public const SLOT_KIND_ADDRESS: u8 = 0u8;
 public const SLOT_KIND_WHOLE_VALUE: u8 = 1u8;
@@ -39,7 +39,7 @@ public data SlotLayoutInfo [copy] {
     byte_size: u32;
     alignment: u16;
     structural_type_id: u32;
-    access_kind: |sp|::StructuralAccessKind;
+    access_kind: |shared_parameters|::StructuralAccessKind;
     kind_discriminant: u8;
     address_promotable: bool8;
 }
@@ -94,7 +94,7 @@ public data CanonicalInvariantEntry [copy] {
     byte_size: u32;
     alignment: u16;
     structural_type_id: u32;
-    access_kind: |sp|::StructuralAccessKind;
+    access_kind: |shared_parameters|::StructuralAccessKind;
     canonical_slot_index: u64;
 }
 
@@ -104,26 +104,26 @@ data CanonicalLookupResult [copy] {
 }
 
 machine access_kinds_equal(
-    left: |sp|::StructuralAccessKind,
-    right: |sp|::StructuralAccessKind
+    left: |shared_parameters|::StructuralAccessKind,
+    right: |shared_parameters|::StructuralAccessKind
 ) -> bool8 {
-    |sp|::structural_access_tag(left) == |sp|::structural_access_tag(right)
+    |shared_parameters|::structural_access_tag(left) == |shared_parameters|::structural_access_tag(right)
 }
 
 machine is_descriptor_access(
-    access_kind: |sp|::StructuralAccessKind
+    access_kind: |shared_parameters|::StructuralAccessKind
 ) -> bool8 {
-    |sp|::structural_access_tag(access_kind) != 0u8
+    |shared_parameters|::structural_access_tag(access_kind) != 0u8
 }
 
 machine mark_slot_promotions(
     slots: @[SlotLayoutInfo],
-    roots: @[|sp|::RootLatticeValue],
-    promoted_out: @mutable [bool8],
+    roots: @[|shared_parameters|::RootLatticeValue],
+    promoted_output: @mutable [bool8],
     slot_index: u64,
     promoted_count: u64
 ) -> u64
-    requires roots.length == slots.length && promoted_out.length == slots.length
+    requires roots.length == slots.length && promoted_output.length == slots.length
     requires slot_index <= slots.length && promoted_count <= slot_index
     terminates by slots.length - slot_index
 {
@@ -131,14 +131,14 @@ machine mark_slot_promotions(
         false -> promoted_count,
         true -> {
             let slot: SlotLayoutInfo = slots[slot_index];
-            let root: |sp|::RootLatticeValue = roots[slot_index];
-            let promote: bool8 = slot.address_promotable && root.tag == |sp|::LATTICE_INVARIANT;
-            promoted_out[slot_index] = promote;
+            let root: |shared_parameters|::RootLatticeValue = roots[slot_index];
+            let promote: bool8 = slot.address_promotable && root.tag == |shared_parameters|::LATTICE_INVARIANT;
+            promoted_output[slot_index] = promote;
             let next_count: u64 = match promote {
                 true -> promoted_count + 1u64,
                 false -> promoted_count
             };
-            mark_slot_promotions(slots, roots, promoted_out, slot_index + 1u64, next_count)
+            mark_slot_promotions(slots, roots, promoted_output, slot_index + 1u64, next_count)
         }
     };
     outcome
@@ -180,8 +180,8 @@ machine canonical_entry_key_compare(
                                         false -> KEY_CMP_GREATER
                                     },
                                 false -> {
-                                    let left_tag: u8 = |sp|::structural_access_tag(left.access_kind);
-                                    let right_tag: u8 = |sp|::structural_access_tag(right.access_kind);
+                                    let left_tag: u8 = |shared_parameters|::structural_access_tag(left.access_kind);
+                                    let right_tag: u8 = |shared_parameters|::structural_access_tag(right.access_kind);
                                     match left_tag != right_tag {
                                         true ->
                                             match left_tag < right_tag {
@@ -216,7 +216,7 @@ machine canonical_entry_sort_less(
 
 machine build_sorted_canonical_invariant_index(
     slots: @[SlotLayoutInfo],
-    roots: @[|sp|::RootLatticeValue],
+    roots: @[|shared_parameters|::RootLatticeValue],
     promoted: @[bool8],
     canonical_table: @mutable [CanonicalInvariantEntry]
 ) -> u64
@@ -242,26 +242,26 @@ machine build_sorted_canonical_invariant_index(
 
     machine collect_entries(
         slots: @[SlotLayoutInfo],
-        roots: @[|sp|::RootLatticeValue],
+        roots: @[|shared_parameters|::RootLatticeValue],
         promoted: @[bool8],
         table: @mutable [CanonicalInvariantEntry],
         slot_index: u64,
-        out_count: u64
+        output_count: u64
     ) -> u64
         requires roots.length == slots.length && promoted.length == slots.length
         requires slots.length <= table.length
-        requires slot_index <= slots.length && out_count <= slot_index
+        requires slot_index <= slots.length && output_count <= slot_index
         ensures result <= table.length
         terminates by slots.length - slot_index
     {
         let outcome: u64 = match slot_index < slots.length {
-            false -> out_count,
+            false -> output_count,
             true -> {
                 let slot: SlotLayoutInfo = slots[slot_index];
-                let root: |sp|::RootLatticeValue = roots[slot_index];
-                match !promoted[slot_index] && root.tag == |sp|::LATTICE_INVARIANT {
+                let root: |shared_parameters|::RootLatticeValue = roots[slot_index];
+                match !promoted[slot_index] && root.tag == |shared_parameters|::LATTICE_INVARIANT {
                     true -> {
-                        table[out_count] = CanonicalInvariantEntry {
+                        table[output_count] = CanonicalInvariantEntry {
                             invariant_id: root.root_id,
                             byte_size: slot.byte_size,
                             alignment: slot.alignment,
@@ -269,9 +269,9 @@ machine build_sorted_canonical_invariant_index(
                             access_kind: slot.access_kind,
                             canonical_slot_index: slot_index
                         };
-                        collect_entries(slots, roots, promoted, table, slot_index + 1u64, out_count + 1u64)
+                        collect_entries(slots, roots, promoted, table, slot_index + 1u64, output_count + 1u64)
                     },
-                    false -> collect_entries(slots, roots, promoted, table, slot_index + 1u64, out_count)
+                    false -> collect_entries(slots, roots, promoted, table, slot_index + 1u64, output_count)
                 }
             }
         };
@@ -385,9 +385,9 @@ machine build_sorted_canonical_invariant_index(
         let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
-                let prev: CanonicalInvariantEntry = table[write_index - 1u64];
+                let previous: CanonicalInvariantEntry = table[write_index - 1u64];
                 let current: CanonicalInvariantEntry = table[read_index];
-                match canonical_entry_key_compare(prev, current) == KEY_CMP_EQUAL {
+                match canonical_entry_key_compare(previous, current) == KEY_CMP_EQUAL {
                     true -> dedup_first_per_key(table, count, read_index + 1u64, write_index),
                     false -> {
                         table[write_index] = current;
@@ -437,8 +437,8 @@ machine lookup_sorted_canonical_invariant(
                 match half_span < remaining_span && half_span < count - low_index {
                     false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
                     true -> {
-                        let mid: u64 = low_index + half_span;
-                        let entry: CanonicalInvariantEntry = table[mid];
+                        let midpoint: u64 = low_index + half_span;
+                        let entry: CanonicalInvariantEntry = table[midpoint];
                         let cmp: u8 = canonical_entry_key_compare(entry, needle);
                         match cmp == KEY_CMP_EQUAL {
                             true -> CanonicalLookupResult {
@@ -448,7 +448,7 @@ machine lookup_sorted_canonical_invariant(
                             false ->
                                 match cmp == KEY_CMP_LESS {
                                     true -> {
-                                        let next_low: u64 = mid + 1u64;
+                                        let next_low: u64 = midpoint + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
                                         match next_low <= count && next_span <= count - next_low && next_span < remaining_span {
                                             true -> bsearch(table, count, needle, next_low, next_span),
@@ -467,18 +467,18 @@ machine lookup_sorted_canonical_invariant(
 }
 
 machine maybe_append_rename(
-    renames_out: @mutable [SlotRenamePair],
+    renames_output: @mutable [SlotRenamePair],
     rename_count: u64,
     should_append: bool8,
     from_slot_id: u32,
     to_slot_id: u32
 ) -> u64
-    requires rename_count <= renames_out.length
-    ensures result <= renames_out.length
+    requires rename_count <= renames_output.length
+    ensures result <= renames_output.length
 {
-    let outcome: u64 = match should_append && rename_count < renames_out.length {
+    let outcome: u64 = match should_append && rename_count < renames_output.length {
         true -> {
-            renames_out[rename_count] = SlotRenamePair { from_slot_id: from_slot_id, to_slot_id: to_slot_id };
+            renames_output[rename_count] = SlotRenamePair { from_slot_id: from_slot_id, to_slot_id: to_slot_id };
             rename_count + 1u64
         },
         false -> rename_count
@@ -491,7 +491,7 @@ machine maybe_append_rename(
 // Removes both the 64-slot and 64-block ceilings of `plan_slot_sharing_and_promotions`.
 public machine plan_slot_sharing_and_promotions_euler(
     slots: @[SlotLayoutInfo],
-    roots: @[|sp|::RootLatticeValue],
+    roots: @[|shared_parameters|::RootLatticeValue],
     dom_tin: @[u32],
     dom_tout: @[u32],
     canonical_table: @mutable [CanonicalInvariantEntry],
@@ -524,20 +524,20 @@ public machine plan_slot_sharing_and_promotions_euler(
 
     machine collect_renames_euler(
         slots: @[SlotLayoutInfo],
-        roots: @[|sp|::RootLatticeValue],
+        roots: @[|shared_parameters|::RootLatticeValue],
         dom_tin: @[u32],
         dom_tout: @[u32],
         promoted: @[bool8],
         canonical_table: @[CanonicalInvariantEntry],
         canonical_count: u64,
-        renames_out: @mutable [SlotRenamePair],
+        renames_output: @mutable [SlotRenamePair],
         rename_count: u64,
         slot_index: u64
     ) -> u64
         requires roots.length == slots.length && promoted.length == slots.length
         requires dom_tin.length == dom_tout.length
         requires canonical_count <= canonical_table.length
-        requires rename_count <= renames_out.length
+        requires rename_count <= renames_output.length
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
     {
@@ -554,23 +554,23 @@ public machine plan_slot_sharing_and_promotions_euler(
                             promoted,
                             canonical_table,
                             canonical_count,
-                            renames_out,
+                            renames_output,
                             rename_count,
                             slot_index + 1u64
                         ),
                     false -> {
                         let slot: SlotLayoutInfo = slots[slot_index];
-                        let root: |sp|::RootLatticeValue = roots[slot_index];
-                        match root.tag == |sp|::LATTICE_INVARIANT {
+                        let root: |shared_parameters|::RootLatticeValue = roots[slot_index];
+                        match root.tag == |shared_parameters|::LATTICE_INVARIANT {
                             true -> {
                                 let lookup: CanonicalLookupResult = lookup_sorted_canonical_invariant(canonical_table, canonical_count, root.root_id, slot);
-                                let canon_idx: u64 = lookup.canonical_slot_index;
-                                let can_merge: bool8 = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
-                                let target_slot_id: u32 = match can_merge && canon_idx < slots.length {
-                                    true -> slots[canon_idx].slot_id,
+                                let canon_index: u64 = lookup.canonical_slot_index;
+                                let can_merge: bool8 = lookup.found && canon_index < slots.length && canon_index != slot_index && slots[canon_index].kind_discriminant == slot.kind_discriminant;
+                                let target_slot_id: u32 = match can_merge && canon_index < slots.length {
+                                    true -> slots[canon_index].slot_id,
                                     false -> 0u32
                                 };
-                                let next_renames: u64 = maybe_append_rename(renames_out, rename_count, can_merge, slot.slot_id, target_slot_id);
+                                let next_renames: u64 = maybe_append_rename(renames_output, rename_count, can_merge, slot.slot_id, target_slot_id);
                                 collect_renames_euler(
                                     slots,
                                     roots,
@@ -579,13 +579,13 @@ public machine plan_slot_sharing_and_promotions_euler(
                                     promoted,
                                     canonical_table,
                                     canonical_count,
-                                    renames_out,
+                                    renames_output,
                                     next_renames,
                                     slot_index + 1u64
                                 )
                             },
                             false ->
-                                match root.tag == |sp|::LATTICE_ANCHOR {
+                                match root.tag == |shared_parameters|::LATTICE_ANCHOR {
                                     false ->
                                         collect_renames_euler(
                                             slots,
@@ -595,29 +595,35 @@ public machine plan_slot_sharing_and_promotions_euler(
                                             promoted,
                                             canonical_table,
                                             canonical_count,
-                                            renames_out,
+                                            renames_output,
                                             rename_count,
                                             slot_index + 1u64
                                         ),
                                     true -> {
-                                        let anchor_idx: u64 = root.root_id as u64;
-                                        let valid_anchor: bool8 = anchor_idx < slots.length && anchor_idx != slot_index && !promoted[anchor_idx];
+                                        let anchor_index: u64 = root.root_id as u64;
+                                        let valid_anchor: bool8 = anchor_index < slots.length && anchor_index != slot_index && !promoted[anchor_index];
                                         let can_share_anchor: bool8 = match valid_anchor {
                                             false -> false,
                                             true -> {
-                                                let anchor: SlotLayoutInfo = slots[anchor_idx];
+                                                let anchor: SlotLayoutInfo = slots[anchor_index];
                                                 anchor.kind_discriminant == slot.kind_discriminant && anchor.byte_size == slot.byte_size && anchor.alignment == slot.alignment
                                                     && anchor.structural_type_id == slot.structural_type_id && access_kinds_equal(
                                                     anchor.access_kind,
                                                     slot.access_kind
-                                                ) && |sp|::dominates_euler(dom_tin, dom_tout, anchor.block_index as u64, slot.block_index as u64)
+                                                ) && |shared_parameters|::dominates_euler(dom_tin, dom_tout, anchor.block_index as u64, slot.block_index as u64)
                                             }
                                         };
-                                        let anchor_slot_id: u32 = match can_share_anchor && anchor_idx < slots.length {
-                                            true -> slots[anchor_idx].slot_id,
+                                        let anchor_slot_id: u32 = match can_share_anchor && anchor_index < slots.length {
+                                            true -> slots[anchor_index].slot_id,
                                             false -> 0u32
                                         };
-                                        let next_renames: u64 = maybe_append_rename(renames_out, rename_count, can_share_anchor, slot.slot_id, anchor_slot_id);
+                                        let next_renames: u64 = maybe_append_rename(
+                                            renames_output,
+                                            rename_count,
+                                            can_share_anchor,
+                                            slot.slot_id,
+                                            anchor_slot_id
+                                        );
                                         collect_renames_euler(
                                             slots,
                                             roots,
@@ -626,7 +632,7 @@ public machine plan_slot_sharing_and_promotions_euler(
                                             promoted,
                                             canonical_table,
                                             canonical_count,
-                                            renames_out,
+                                            renames_output,
                                             next_renames,
                                             slot_index + 1u64
                                         )
@@ -667,7 +673,7 @@ public machine classify_slot_unwritten(
     slot_id: u32,
     owner_block_id: u32,
     place_id: u32,
-    access_kind: |sp|::StructuralAccessKind,
+    access_kind: |shared_parameters|::StructuralAccessKind,
     has_direct_store64: bool8,
     dissolved_operations: @[u32],
     memory_accesses: @[MemoryAccessRow]

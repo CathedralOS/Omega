@@ -299,11 +299,11 @@ machine execution_hosted_requirement(
 
 // Mirrors `BoundaryMachineDeclaration::external_completion_requirement`.
 public machine external_completion_requirement(
-    decl: BoundaryMachineDeclaration
+    declaration: BoundaryMachineDeclaration
 ) -> u64 {
-    transition decl.has_declaration {
-        false -> decl.id,
-        true -> execution_hosted_requirement(decl.execution, decl.id)
+    transition declaration.has_declaration {
+        false -> declaration.id,
+        true -> execution_hosted_requirement(declaration.execution, declaration.id)
     }
 }
 
@@ -319,15 +319,15 @@ machine is_scalar_param(
 // Check the ordered parameters against their two actual carriers.
 // Decrementing the remaining counts avoids overflow on malformed totals.
 public machine has_valid_parameter_order(
-    decl: BoundaryMachineDeclaration,
+    declaration: BoundaryMachineDeclaration,
     order: @[BoundaryParameterKind]
 ) -> bool8 {
-    let first: u64 = decl.param_order_start;
-    let size: u64 = decl.param_order_len;
+    let first: u64 = declaration.param_order_start;
+    let size: u64 = declaration.param_order_len;
     transition {
         first > order.length || size > order.length - first -> false,
-        decl.scalar_param_len > size || decl.structural_param_len != size - decl.scalar_param_len -> false,
-        _ -> check(@order[first..first + size], size, decl.scalar_param_len)
+        declaration.scalar_param_len > size || declaration.structural_param_len != size - declaration.scalar_param_len -> false,
+        _ -> check(@order[first..first + size], size, declaration.scalar_param_len)
     }
 
     machine check(
@@ -356,12 +356,12 @@ public machine has_valid_parameter_order(
 
 // Mirrors `BoundaryMachineDeclaration::structural_contract_result` (returns 0 if absent).
 public machine structural_contract_result_place(
-    decl: BoundaryMachineDeclaration
+    declaration: BoundaryMachineDeclaration
 ) -> u64 {
-    let outcome: u64 = match result_has_structural(decl.result) && decl.structural_param_len < 18446744073709551615u64 {
+    let outcome: u64 = match result_has_structural(declaration.result) && declaration.structural_param_len < 18446744073709551615u64 {
         false -> 0u64,
         true -> {
-            decl.structural_param_len + 1u64
+            declaration.structural_param_len + 1u64
         }
     };
     outcome
@@ -369,12 +369,12 @@ public machine structural_contract_result_place(
 
 // Mirrors `BoundaryMachineDeclaration::scalar_contract_result` (returns 0 if absent).
 public machine scalar_contract_result_value(
-    decl: BoundaryMachineDeclaration
+    declaration: BoundaryMachineDeclaration
 ) -> u64 {
-    let outcome: u64 = match result_has_scalar(decl.result) && decl.scalar_param_len < 18446744073709551615u64 {
+    let outcome: u64 = match result_has_scalar(declaration.result) && declaration.scalar_param_len < 18446744073709551615u64 {
         false -> 0u64,
         true -> {
-            decl.scalar_param_len + 1u64
+            declaration.scalar_param_len + 1u64
         }
     };
     outcome

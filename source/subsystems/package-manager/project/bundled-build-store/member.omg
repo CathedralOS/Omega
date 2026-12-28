@@ -484,22 +484,22 @@ machine compare(
             }
         },
         false -> {
-            let prefix_len: u64 = match candidate.length < length {
+            let prefix_length: u64 = match candidate.length < length {
                 true -> candidate.length,
                 false -> length
             };
-            let prefix_ord: i8 = cmp_bytes(@candidate[..prefix_len], @root[..prefix_len]);
+            let prefix_comparison: i8 = cmp_bytes(@candidate[..prefix_length], @root[..prefix_length]);
             match {
-                prefix_ord < 0i8 -> Order::Earlier,
-                prefix_ord > 0i8 -> Order::Later,
+                prefix_comparison < 0i8 -> Order::Earlier,
+                prefix_comparison > 0i8 -> Order::Later,
                 candidate.length <= length -> Order::Earlier,
                 candidate[length] < 47u8 -> Order::Earlier,
                 candidate[length] > 47u8 -> Order::Later,
                 _ -> {
-                    let tail_ord: i8 = cmp_bytes(@candidate[length + 1u64..], path);
+                    let tail_comparison: i8 = cmp_bytes(@candidate[length + 1u64..], path);
                     match {
-                        tail_ord < 0i8 -> Order::Earlier,
-                        tail_ord > 0i8 -> Order::Later,
+                        tail_comparison < 0i8 -> Order::Earlier,
+                        tail_comparison > 0i8 -> Order::Later,
                         _ -> Order::Same
                     }
                 }

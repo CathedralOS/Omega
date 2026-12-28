@@ -495,33 +495,33 @@ data AppendLoopResult [copy] {
 
 machine append_rows_loop(
     destination: @mutable [CellRow],
-    dst_count: u64,
+    destination_count: u64,
     source: @[CellRow],
-    src_count: u64,
+    source_count: u64,
     index: u64
 ) -> AppendLoopResult
-    requires dst_count <= destination.length
-    requires src_count <= source.length
-    requires index <= src_count
+    requires destination_count <= destination.length
+    requires source_count <= source.length
+    requires index <= source_count
     ensures result.count <= destination.length
-    terminates by src_count - index
+    terminates by source_count - index
 {
-    let outcome: AppendLoopResult = match (index >= src_count) {
-        true -> AppendLoopResult { ok: true, count: dst_count },
+    let outcome: AppendLoopResult = match (index >= source_count) {
+        true -> AppendLoopResult { ok: true, count: destination_count },
         false -> {
             let item: CellRow = source[index];
-            let position: u64 = find_cell_row_loop(@destination[..], dst_count, item.key, 0u64);
-            match (position < dst_count && position < destination.length) {
+            let position: u64 = find_cell_row_loop(@destination[..], destination_count, item.key, 0u64);
+            match (position < destination_count && position < destination.length) {
                 true -> {
                     destination[position] = item;
-                    append_rows_loop(destination, dst_count, source, src_count, index + 1u64)
+                    append_rows_loop(destination, destination_count, source, source_count, index + 1u64)
                 },
                 false -> {
-                    match (dst_count >= destination.length) {
-                        true -> AppendLoopResult { ok: false, count: dst_count },
+                    match (destination_count >= destination.length) {
+                        true -> AppendLoopResult { ok: false, count: destination_count },
                         false -> {
-                            destination[dst_count] = item;
-                            append_rows_loop(destination, dst_count + 1u64, source, src_count, index + 1u64)
+                            destination[destination_count] = item;
+                            append_rows_loop(destination, destination_count + 1u64, source, source_count, index + 1u64)
                         }
                     }
                 }
@@ -533,28 +533,28 @@ machine append_rows_loop(
 
 machine count_new_append_keys_loop(
     destination: @[CellRow],
-    dst_count: u64,
+    destination_count: u64,
     source: @[CellRow],
-    src_count: u64,
+    source_count: u64,
     index: u64,
     new_keys: u64
 ) -> u64
-    requires dst_count <= destination.length
-    requires src_count <= source.length
-    requires index <= src_count
+    requires destination_count <= destination.length
+    requires source_count <= source.length
+    requires index <= source_count
     requires new_keys <= index
-    ensures result <= src_count
-    terminates by src_count - index
+    ensures result <= source_count
+    terminates by source_count - index
 {
-    let outcome: u64 = match (index >= src_count) {
+    let outcome: u64 = match (index >= source_count) {
         true -> new_keys,
         false -> {
             let key: u64 = source[index].key;
-            let in_dst: bool8 = find_cell_row_loop(destination, dst_count, key, 0u64) < dst_count;
-            let in_prev_src: bool8 = find_cell_row_loop(source, index, key, 0u64) < index;
-            match (in_dst || in_prev_src) {
-                true -> count_new_append_keys_loop(destination, dst_count, source, src_count, index + 1u64, new_keys),
-                false -> count_new_append_keys_loop(destination, dst_count, source, src_count, index + 1u64, new_keys + 1u64)
+            let in_destination: bool8 = find_cell_row_loop(destination, destination_count, key, 0u64) < destination_count;
+            let in_previous_source: bool8 = find_cell_row_loop(source, index, key, 0u64) < index;
+            match (in_destination || in_previous_source) {
+                true -> count_new_append_keys_loop(destination, destination_count, source, source_count, index + 1u64, new_keys),
+                false -> count_new_append_keys_loop(destination, destination_count, source, source_count, index + 1u64, new_keys + 1u64)
             }
         }
     };

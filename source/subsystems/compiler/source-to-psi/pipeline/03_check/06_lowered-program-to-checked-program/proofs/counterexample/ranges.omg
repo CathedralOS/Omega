@@ -67,7 +67,7 @@ public machine min_u64(
 public machine carrier_interval_u64(
     bits: u32
 ) -> UnsignedInterval {
-    let hi: u64 = match bits == 0u32 {
+    let upper_bound: u64 = match bits == 0u32 {
         true -> 0u64,
         false ->
             match bits >= 64u32 {
@@ -75,7 +75,7 @@ public machine carrier_interval_u64(
                 false -> (1u64 << (bits as u64)) - 1u64
             }
     };
-    UnsignedInterval { lo: 0u64, hi: hi, nonempty: bits > 0u32 }
+    UnsignedInterval { lo: 0u64, hi: upper_bound, nonempty: bits > 0u32 }
 }
 
 public machine interval_intersect(
@@ -85,9 +85,13 @@ public machine interval_intersect(
     let outcome: UnsignedInterval = match !left.nonempty || !right.nonempty {
         true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
         false -> {
-            let lo: u64 = max_u64(left.lo, right.lo);
-            let hi: u64 = min_u64(left.hi, right.hi);
-            UnsignedInterval { lo: lo, hi: hi, nonempty: lo <= hi }
+            let lower_bound: u64 = max_u64(left.lo, right.lo);
+            let upper_bound: u64 = min_u64(left.hi, right.hi);
+            UnsignedInterval {
+                lo: lower_bound,
+                hi: upper_bound,
+                nonempty: lower_bound <= upper_bound
+            }
         }
     };
     outcome
@@ -310,11 +314,11 @@ machine tighten_exclusions_loop(
     match entry_value >= var_count {
         true -> {},
         false -> {
-            let iv: UnsignedInterval = intervals[entry_value];
-            match iv.nonempty {
+            let unsigned_interval: UnsignedInterval = intervals[entry_value];
+            match unsigned_interval.nonempty {
                 true -> {
-                    let lo_r: OptionalU64 = step_up_excluded(iv.lo, iv.hi, cons_count, entry_value, cons_count, constraints);
-                    let hi_r: OptionalU64 = step_down_excluded(iv.hi, iv.lo, cons_count, entry_value, cons_count, constraints);
+                    let lo_r: OptionalU64 = step_up_excluded(unsigned_interval.lo, unsigned_interval.hi, cons_count, entry_value, cons_count, constraints);
+                    let hi_r: OptionalU64 = step_down_excluded(unsigned_interval.hi, unsigned_interval.lo, cons_count, entry_value, cons_count, constraints);
                     match lo_r.valid && hi_r.valid && lo_r.value <= hi_r.value {
                         true -> {
                             intervals[entry_value] = UnsignedInterval { lo: lo_r.value, hi: hi_r.value, nonempty: true };
@@ -353,25 +357,25 @@ machine relax_var_orders_pass(
             match is_order && count.left_var < var_count && count.right_var < var_count && count.left_var != count.right_var {
                 false -> relax_var_orders_pass(index + 1u64, cons_count, var_count, changed, constraints, intervals),
                 true -> {
-                    let lr: UnsignedInterval = intervals[count.left_var];
-                    let rr: UnsignedInterval = intervals[count.right_var];
-                    match !lr.nonempty || !rr.nonempty {
+                    let first_unsigned_interval: UnsignedInterval = intervals[count.left_var];
+                    let second_unsigned_interval: UnsignedInterval = intervals[count.right_var];
+                    match !first_unsigned_interval.nonempty || !second_unsigned_interval.nonempty {
                         true -> relax_var_orders_pass(index + 1u64, cons_count, var_count, changed, constraints, intervals),
                         false -> {
                             let req_r_lo: OptionalU64 = match strict {
                                 true ->
-                                    match lr.lo < RANGE_MAX_U64 {
-                                        true -> OptionalU64 { valid: true, value: lr.lo + 1u64 },
+                                    match first_unsigned_interval.lo < RANGE_MAX_U64 {
+                                        true -> OptionalU64 { valid: true, value: first_unsigned_interval.lo + 1u64 },
                                         false -> OptionalU64 { valid: false, value: 0u64 }
                                     },
-                                false -> OptionalU64 { valid: true, value: lr.lo }
+                                false -> OptionalU64 { valid: true, value: first_unsigned_interval.lo }
                             };
-                            let c1: bool8 = match req_r_lo.valid && req_r_lo.value > rr.lo {
+                            let c1: bool8 = match req_r_lo.valid && req_r_lo.value > second_unsigned_interval.lo {
                                 true -> {
                                     intervals[count.right_var] = UnsignedInterval {
                                         lo: req_r_lo.value,
-                                        hi: rr.hi,
-                                        nonempty: req_r_lo.value <= rr.hi
+                                        hi: second_unsigned_interval.hi,
+                                        nonempty: req_r_lo.value <= second_unsigned_interval.hi
                                     };
                                     true
                                 },
@@ -379,18 +383,18 @@ machine relax_var_orders_pass(
                             };
                             let req_l_hi: OptionalU64 = match strict {
                                 true ->
-                                    match rr.hi > 0u64 {
-                                        true -> OptionalU64 { valid: true, value: rr.hi - 1u64 },
+                                    match second_unsigned_interval.hi > 0u64 {
+                                        true -> OptionalU64 { valid: true, value: second_unsigned_interval.hi - 1u64 },
                                         false -> OptionalU64 { valid: false, value: 0u64 }
                                     },
-                                false -> OptionalU64 { valid: true, value: rr.hi }
+                                false -> OptionalU64 { valid: true, value: second_unsigned_interval.hi }
                             };
-                            let c2: bool8 = match req_l_hi.valid && req_l_hi.value < lr.hi {
+                            let c2: bool8 = match req_l_hi.valid && req_l_hi.value < first_unsigned_interval.hi {
                                 true -> {
                                     intervals[count.left_var] = UnsignedInterval {
-                                        lo: lr.lo,
+                                        lo: first_unsigned_interval.lo,
                                         hi: req_l_hi.value,
-                                        nonempty: lr.lo <= req_l_hi.value
+                                        nonempty: first_unsigned_interval.lo <= req_l_hi.value
                                     };
                                     true
                                 },
@@ -449,16 +453,16 @@ machine emit_seeds_loop(
     let outcome: u64 = match entry_value >= var_count {
         true -> out_cursor,
         false -> {
-            let iv: UnsignedInterval = intervals[entry_value];
-            let skip: bool8 = is_defined[entry_value] || !iv.nonempty || iv.lo > iv.hi || out_cursor >= out_seeds.length;
+            let unsigned_interval: UnsignedInterval = intervals[entry_value];
+            let skip: bool8 = is_defined[entry_value] || !unsigned_interval.nonempty || unsigned_interval.lo > unsigned_interval.hi || out_cursor >= out_seeds.length;
             match skip {
                 true -> emit_seeds_loop(entry_value + 1u64, var_count, out_cursor, cons_count, is_defined, constraints, intervals, out_seeds),
                 false -> {
-                    let lo_seed: OptionalU64 = step_up_excluded(iv.lo, iv.hi, cons_count, entry_value, cons_count, constraints);
-                    let hi_seed: OptionalU64 = step_down_excluded(iv.hi, iv.lo, cons_count, entry_value, cons_count, constraints);
-                    let mid_raw: OptionalU64 = interior_point_u64(iv);
+                    let lo_seed: OptionalU64 = step_up_excluded(unsigned_interval.lo, unsigned_interval.hi, cons_count, entry_value, cons_count, constraints);
+                    let hi_seed: OptionalU64 = step_down_excluded(unsigned_interval.hi, unsigned_interval.lo, cons_count, entry_value, cons_count, constraints);
+                    let mid_raw: OptionalU64 = interior_point_u64(unsigned_interval);
                     let mid_seed: OptionalU64 = match mid_raw.valid {
-                        true -> step_up_excluded(mid_raw.value, iv.hi, cons_count, entry_value, cons_count, constraints),
+                        true -> step_up_excluded(mid_raw.value, unsigned_interval.hi, cons_count, entry_value, cons_count, constraints),
                         false -> OptionalU64 { valid: false, value: 0u64 }
                     };
                     out_seeds[out_cursor] = IntegerSeed {
@@ -669,17 +673,17 @@ machine relax_lower_edges_step(
                                 queue_len
                             ),
                         true -> {
-                            let lr: UnsignedInterval = intervals[count.left_var];
-                            let rr: UnsignedInterval = intervals[count.right_var];
+                            let first_unsigned_interval: UnsignedInterval = intervals[count.left_var];
+                            let second_unsigned_interval: UnsignedInterval = intervals[count.right_var];
                             let req_r_lo: OptionalU64 = match strict {
                                 true ->
-                                    match lr.lo < RANGE_MAX_U64 {
-                                        true -> OptionalU64 { valid: true, value: lr.lo + 1u64 },
+                                    match first_unsigned_interval.lo < RANGE_MAX_U64 {
+                                        true -> OptionalU64 { valid: true, value: first_unsigned_interval.lo + 1u64 },
                                         false -> OptionalU64 { valid: false, value: 0u64 }
                                     },
-                                false -> OptionalU64 { valid: true, value: lr.lo }
+                                false -> OptionalU64 { valid: true, value: first_unsigned_interval.lo }
                             };
-                            match lr.nonempty && rr.nonempty && req_r_lo.valid && req_r_lo.value > rr.lo {
+                            match first_unsigned_interval.nonempty && second_unsigned_interval.nonempty && req_r_lo.valid && req_r_lo.value > second_unsigned_interval.lo {
                                 false ->
                                     relax_lower_edges_step(
                                         edge_pos + 1u64,
@@ -698,8 +702,8 @@ machine relax_lower_edges_step(
                                 true -> {
                                     intervals[count.right_var] = UnsignedInterval {
                                         lo: req_r_lo.value,
-                                        hi: rr.hi,
-                                        nonempty: req_r_lo.value <= rr.hi
+                                        hi: second_unsigned_interval.hi,
+                                        nonempty: req_r_lo.value <= second_unsigned_interval.hi
                                     };
                                     match lower_offsets[count.right_var] < lower_offsets[count.right_var + 1u64] && !in_worklist[count.right_var]
                                             && pop_counts[count.right_var] < 4u64 && queue_len < worklist.length {
@@ -785,7 +789,7 @@ machine drain_lower_worklist(
                 true -> queue_head + 1u64,
                 false -> 0u64
             };
-            let after_pop_len: u64 = queue_len - 1u64;
+            let after_pop_length: u64 = queue_len - 1u64;
             match left_var < var_count {
                 false ->
                     drain_lower_worklist(
@@ -798,7 +802,7 @@ machine drain_lower_worklist(
                         pop_counts,
                         worklist,
                         next_head,
-                        after_pop_len,
+                        after_pop_length,
                         fuel - 1u64
                     ),
                 true -> {
@@ -815,7 +819,7 @@ machine drain_lower_worklist(
                                 pop_counts,
                                 worklist,
                                 next_head,
-                                after_pop_len,
+                                after_pop_length,
                                 fuel - 1u64
                             ),
                         false -> {
@@ -834,11 +838,11 @@ machine drain_lower_worklist(
                                         pop_counts,
                                         worklist,
                                         next_head,
-                                        after_pop_len,
+                                        after_pop_length,
                                         fuel - 1u64
                                     ),
                                 true -> {
-                                    let next_len: u64 = relax_lower_edges_step(
+                                    let next_length: u64 = relax_lower_edges_step(
                                         edge_start,
                                         edge_end,
                                         var_count,
@@ -850,9 +854,9 @@ machine drain_lower_worklist(
                                         pop_counts,
                                         worklist,
                                         next_head,
-                                        after_pop_len
+                                        after_pop_length
                                     );
-                                    match next_len <= worklist.length {
+                                    match next_length <= worklist.length {
                                         true ->
                                             drain_lower_worklist(
                                                 var_count,
@@ -864,7 +868,7 @@ machine drain_lower_worklist(
                                                 pop_counts,
                                                 worklist,
                                                 next_head,
-                                                next_len,
+                                                next_length,
                                                 fuel - 1u64
                                             ),
                                         false -> {}
@@ -946,17 +950,17 @@ machine relax_upper_edges_step(
                                 queue_len
                             ),
                         true -> {
-                            let lr: UnsignedInterval = intervals[count.left_var];
-                            let rr: UnsignedInterval = intervals[count.right_var];
+                            let first_unsigned_interval: UnsignedInterval = intervals[count.left_var];
+                            let second_unsigned_interval: UnsignedInterval = intervals[count.right_var];
                             let req_l_hi: OptionalU64 = match strict {
                                 true ->
-                                    match rr.hi > 0u64 {
-                                        true -> OptionalU64 { valid: true, value: rr.hi - 1u64 },
+                                    match second_unsigned_interval.hi > 0u64 {
+                                        true -> OptionalU64 { valid: true, value: second_unsigned_interval.hi - 1u64 },
                                         false -> OptionalU64 { valid: false, value: 0u64 }
                                     },
-                                false -> OptionalU64 { valid: true, value: rr.hi }
+                                false -> OptionalU64 { valid: true, value: second_unsigned_interval.hi }
                             };
-                            match lr.nonempty && rr.nonempty && req_l_hi.valid && req_l_hi.value < lr.hi {
+                            match first_unsigned_interval.nonempty && second_unsigned_interval.nonempty && req_l_hi.valid && req_l_hi.value < first_unsigned_interval.hi {
                                 false ->
                                     relax_upper_edges_step(
                                         edge_pos + 1u64,
@@ -974,9 +978,9 @@ machine relax_upper_edges_step(
                                     ),
                                 true -> {
                                     intervals[count.left_var] = UnsignedInterval {
-                                        lo: lr.lo,
+                                        lo: first_unsigned_interval.lo,
                                         hi: req_l_hi.value,
-                                        nonempty: lr.lo <= req_l_hi.value
+                                        nonempty: first_unsigned_interval.lo <= req_l_hi.value
                                     };
                                     match upper_offsets[count.left_var] < upper_offsets[count.left_var + 1u64] && !in_worklist[count.left_var]
                                             && pop_counts[count.left_var] < 4u64 && queue_len < worklist.length {
@@ -1062,7 +1066,7 @@ machine drain_upper_worklist(
                 true -> queue_head + 1u64,
                 false -> 0u64
             };
-            let after_pop_len: u64 = queue_len - 1u64;
+            let after_pop_length: u64 = queue_len - 1u64;
             match right_var < var_count {
                 false ->
                     drain_upper_worklist(
@@ -1075,7 +1079,7 @@ machine drain_upper_worklist(
                         pop_counts,
                         worklist,
                         next_head,
-                        after_pop_len,
+                        after_pop_length,
                         fuel - 1u64
                     ),
                 true -> {
@@ -1092,7 +1096,7 @@ machine drain_upper_worklist(
                                 pop_counts,
                                 worklist,
                                 next_head,
-                                after_pop_len,
+                                after_pop_length,
                                 fuel - 1u64
                             ),
                         false -> {
@@ -1111,11 +1115,11 @@ machine drain_upper_worklist(
                                         pop_counts,
                                         worklist,
                                         next_head,
-                                        after_pop_len,
+                                        after_pop_length,
                                         fuel - 1u64
                                     ),
                                 true -> {
-                                    let next_len: u64 = relax_upper_edges_step(
+                                    let next_length: u64 = relax_upper_edges_step(
                                         edge_start,
                                         edge_end,
                                         var_count,
@@ -1127,9 +1131,9 @@ machine drain_upper_worklist(
                                         pop_counts,
                                         worklist,
                                         next_head,
-                                        after_pop_len
+                                        after_pop_length
                                     );
-                                    match next_len <= worklist.length {
+                                    match next_length <= worklist.length {
                                         true ->
                                             drain_upper_worklist(
                                                 var_count,
@@ -1141,7 +1145,7 @@ machine drain_upper_worklist(
                                                 pop_counts,
                                                 worklist,
                                                 next_head,
-                                                next_len,
+                                                next_length,
                                                 fuel - 1u64
                                             ),
                                         false -> {}
@@ -1180,16 +1184,40 @@ public machine relax_var_orders_csr_worklist(
     requires var_count <= worklist.length
 {
     let fuel: u64 = var_count * 4u64;
-    let lower_seed_len: u64 = seed_csr_worklist_vars(0u64, var_count, lower_offsets, in_worklist, pop_counts, worklist, 0u64);
-    match lower_seed_len <= worklist.length {
+    let lower_seed_length: u64 = seed_csr_worklist_vars(0u64, var_count, lower_offsets, in_worklist, pop_counts, worklist, 0u64);
+    match lower_seed_length <= worklist.length {
         true ->
-            drain_lower_worklist(var_count, constraints, lower_offsets, lower_edges, intervals, in_worklist, pop_counts, worklist, 0u64, lower_seed_len, fuel),
+            drain_lower_worklist(
+                var_count,
+                constraints,
+                lower_offsets,
+                lower_edges,
+                intervals,
+                in_worklist,
+                pop_counts,
+                worklist,
+                0u64,
+                lower_seed_length,
+                fuel
+            ),
         false -> {}
     };
-    let upper_seed_len: u64 = seed_csr_worklist_vars(0u64, var_count, upper_offsets, in_worklist, pop_counts, worklist, 0u64);
-    match upper_seed_len <= worklist.length {
+    let upper_seed_length: u64 = seed_csr_worklist_vars(0u64, var_count, upper_offsets, in_worklist, pop_counts, worklist, 0u64);
+    match upper_seed_length <= worklist.length {
         true ->
-            drain_upper_worklist(var_count, constraints, upper_offsets, upper_edges, intervals, in_worklist, pop_counts, worklist, 0u64, upper_seed_len, fuel),
+            drain_upper_worklist(
+                var_count,
+                constraints,
+                upper_offsets,
+                upper_edges,
+                intervals,
+                in_worklist,
+                pop_counts,
+                worklist,
+                0u64,
+                upper_seed_length,
+                fuel
+            ),
         false -> {}
     };
 }
@@ -1397,11 +1425,11 @@ public machine propagate_determined_equations_kahn(
                 let input_slot: u64 = inputs[position];
                 match input_slot < v_count && input_slot < cursors.length {
                     true -> {
-                        let write_pos: u64 = cursors[input_slot];
-                        match write_pos < watch_list.length {
+                        let write_position: u64 = cursors[input_slot];
+                        match write_position < watch_list.length {
                             true -> {
-                                watch_list[write_pos] = rule_index;
-                                cursors[input_slot] = write_pos + 1u64;
+                                watch_list[write_position] = rule_index;
+                                cursors[input_slot] = write_position + 1u64;
                             },
                             false -> {}
                         };
@@ -1540,9 +1568,9 @@ public machine propagate_determined_equations_kahn(
             false -> tail,
             true -> {
                 let rule: DirectedEquationRule = eq_rules[rule_index];
-                let subj: u64 = rule.subject_slot;
-                let can_fire: bool8 = subj < v_count && subj < det_flags.length && is_slot_allowed(subj, v_count, unreached_flags, has_ovr, ovr_slot)
-                    && !det_flags[subj] && rule.input_start <= rule.input_end && rule.input_end <= inputs.length;
+                let subject: u64 = rule.subject_slot;
+                let can_fire: bool8 = subject < v_count && subject < det_flags.length && is_slot_allowed(subject, v_count, unreached_flags, has_ovr, ovr_slot)
+                    && !det_flags[subject] && rule.input_start <= rule.input_end && rule.input_end <= inputs.length;
                 let next_tail: u64 = match can_fire {
                     false -> {
                         rem_inputs[rule_index] = 18446744073709551615u64;
@@ -1561,13 +1589,13 @@ public machine propagate_determined_equations_kahn(
                             0u64
                         );
                         rem_inputs[rule_index] = missing;
-                        match missing == 0u64 && subj < in_wl.length {
+                        match missing == 0u64 && subject < in_wl.length {
                             true -> {
-                                det_flags[subj] = true;
-                                match !in_wl[subj] && tail < wl.length {
+                                det_flags[subject] = true;
+                                match !in_wl[subject] && tail < wl.length {
                                     true -> {
-                                        in_wl[subj] = true;
-                                        wl[tail] = subj;
+                                        in_wl[subject] = true;
+                                        wl[tail] = subject;
                                         tail + 1u64
                                     },
                                     false -> tail
@@ -1613,20 +1641,20 @@ public machine propagate_determined_equations_kahn(
                         match next_rem == 0u64 {
                             false -> tail,
                             true -> {
-                                let subj: u64 = eq_rules[rule_index].subject_slot;
-                                match subj < v_count && subj < det_flags.length && subj < in_wl.length && is_slot_allowed(
-                                        subj,
+                                let subject: u64 = eq_rules[rule_index].subject_slot;
+                                match subject < v_count && subject < det_flags.length && subject < in_wl.length && is_slot_allowed(
+                                        subject,
                                         v_count,
                                         unreached_flags,
                                         has_ovr,
                                         ovr_slot
-                                    ) && !det_flags[subj] {
+                                    ) && !det_flags[subject] {
                                     true -> {
-                                        det_flags[subj] = true;
-                                        match !in_wl[subj] && tail < wl.length {
+                                        det_flags[subject] = true;
+                                        match !in_wl[subject] && tail < wl.length {
                                             true -> {
-                                                in_wl[subj] = true;
-                                                wl[tail] = subj;
+                                                in_wl[subject] = true;
+                                                wl[tail] = subject;
                                                 tail + 1u64
                                             },
                                             false -> tail

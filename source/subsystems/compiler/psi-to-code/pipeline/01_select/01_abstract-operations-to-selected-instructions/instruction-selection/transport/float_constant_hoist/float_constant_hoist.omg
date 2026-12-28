@@ -24,8 +24,8 @@ Zero `crashes?` and zero `terminates?`: every traversal, sort, and fixpoint carr
 proved `terminates by` bound.
 */
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public const NO_BLOCK: u64 = 18446744073709551615u64;
 public const NO_REGISTER: u32 = 4294967295u32;
@@ -38,13 +38,13 @@ const INDEX_EXTENT: u64 = 4294967295u64;
 const SLOT_WORD_EXTENT: u64 = 67108864u64;
 
 public data LivenessScratch [linear] {
-    parameters: |dyn|::DynamicBuffer<u64>;
-    uses: |dyn|::DynamicBuffer<u64>;
-    definitions: |dyn|::DynamicBuffer<u64>;
-    arguments: |dyn|::DynamicBuffer<u64>;
-    live_in: |dyn|::DynamicBuffer<u64>;
-    live_out: |dyn|::DynamicBuffer<u64>;
-    live_words: |dyn|::DynamicBuffer<u64>;
+    parameters: |dynamic_buffer|::DynamicBuffer<u64>;
+    uses: |dynamic_buffer|::DynamicBuffer<u64>;
+    definitions: |dynamic_buffer|::DynamicBuffer<u64>;
+    arguments: |dynamic_buffer|::DynamicBuffer<u64>;
+    live_in: |dynamic_buffer|::DynamicBuffer<u64>;
+    live_out: |dynamic_buffer|::DynamicBuffer<u64>;
+    live_words: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 public data LivenessScratchOutcome {
@@ -55,7 +55,7 @@ public data LivenessScratchOutcome {
 public machine release_liveness_scratch(
     storage: LivenessScratch
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let LivenessScratch {
         parameters,
@@ -66,75 +66,75 @@ public machine release_liveness_scratch(
         live_out,
         live_words
     } = move storage;
-    |dyn|::release::<u64>(move live_words);
-    |dyn|::release::<u64>(move live_out);
-    |dyn|::release::<u64>(move live_in);
-    |dyn|::release::<u64>(move arguments);
-    |dyn|::release::<u64>(move definitions);
-    |dyn|::release::<u64>(move uses);
-    |dyn|::release::<u64>(move parameters);
+    |dynamic_buffer|::release::<u64>(move live_words);
+    |dynamic_buffer|::release::<u64>(move live_out);
+    |dynamic_buffer|::release::<u64>(move live_in);
+    |dynamic_buffer|::release::<u64>(move arguments);
+    |dynamic_buffer|::release::<u64>(move definitions);
+    |dynamic_buffer|::release::<u64>(move uses);
+    |dynamic_buffer|::release::<u64>(move parameters);
 }
 
 public machine create_liveness_scratch(
 ) -> LivenessScratchOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: LivenessScratchOutcome = match |dyn|::allocate_zeroed::<u64>(0u64) {
-        |dyn|::CreateOutcome::Failed -> {
+    let outcome: LivenessScratchOutcome = match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> {
             LivenessScratchOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as parameters } ->
-            match |dyn|::allocate_zeroed::<u64>(0u64) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<u64>(move parameters);
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as parameters } ->
+            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<u64>(move parameters);
                     LivenessScratchOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as uses } ->
-                    match |dyn|::allocate_zeroed::<u64>(0u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move uses);
-                            |dyn|::release::<u64>(move parameters);
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as uses } ->
+                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<u64>(move uses);
+                            |dynamic_buffer|::release::<u64>(move parameters);
                             LivenessScratchOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as definitions } ->
-                            match |dyn|::allocate_zeroed::<u64>(0u64) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release::<u64>(move definitions);
-                                    |dyn|::release::<u64>(move uses);
-                                    |dyn|::release::<u64>(move parameters);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as definitions } ->
+                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                    |dynamic_buffer|::release::<u64>(move definitions);
+                                    |dynamic_buffer|::release::<u64>(move uses);
+                                    |dynamic_buffer|::release::<u64>(move parameters);
                                     LivenessScratchOutcome::Failed
                                 },
-                                |dyn|::CreateOutcome::Ok { buffer as arguments } ->
-                                    match |dyn|::allocate_zeroed::<u64>(0u64) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<u64>(move arguments);
-                                            |dyn|::release::<u64>(move definitions);
-                                            |dyn|::release::<u64>(move uses);
-                                            |dyn|::release::<u64>(move parameters);
+                                |dynamic_buffer|::CreateOutcome::Ok { buffer as arguments } ->
+                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                            |dynamic_buffer|::release::<u64>(move arguments);
+                                            |dynamic_buffer|::release::<u64>(move definitions);
+                                            |dynamic_buffer|::release::<u64>(move uses);
+                                            |dynamic_buffer|::release::<u64>(move parameters);
                                             LivenessScratchOutcome::Failed
                                         },
-                                        |dyn|::CreateOutcome::Ok { buffer as live_in } ->
-                                            match |dyn|::allocate_zeroed::<u64>(0u64) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<u64>(move live_in);
-                                                    |dyn|::release::<u64>(move arguments);
-                                                    |dyn|::release::<u64>(move definitions);
-                                                    |dyn|::release::<u64>(move uses);
-                                                    |dyn|::release::<u64>(move parameters);
+                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as live_in } ->
+                                            match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                                |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                    |dynamic_buffer|::release::<u64>(move live_in);
+                                                    |dynamic_buffer|::release::<u64>(move arguments);
+                                                    |dynamic_buffer|::release::<u64>(move definitions);
+                                                    |dynamic_buffer|::release::<u64>(move uses);
+                                                    |dynamic_buffer|::release::<u64>(move parameters);
                                                     LivenessScratchOutcome::Failed
                                                 },
-                                                |dyn|::CreateOutcome::Ok { buffer as live_out } ->
-                                                    match |dyn|::allocate_zeroed::<u64>(0u64) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<u64>(move live_out);
-                                                            |dyn|::release::<u64>(move live_in);
-                                                            |dyn|::release::<u64>(move arguments);
-                                                            |dyn|::release::<u64>(move definitions);
-                                                            |dyn|::release::<u64>(move uses);
-                                                            |dyn|::release::<u64>(move parameters);
+                                                |dynamic_buffer|::CreateOutcome::Ok { buffer as live_out } ->
+                                                    match |dynamic_buffer|::allocate_zeroed::<u64>(0u64) {
+                                                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                                                            |dynamic_buffer|::release::<u64>(move live_out);
+                                                            |dynamic_buffer|::release::<u64>(move live_in);
+                                                            |dynamic_buffer|::release::<u64>(move arguments);
+                                                            |dynamic_buffer|::release::<u64>(move definitions);
+                                                            |dynamic_buffer|::release::<u64>(move uses);
+                                                            |dynamic_buffer|::release::<u64>(move parameters);
                                                             LivenessScratchOutcome::Failed
                                                         },
-                                                        |dyn|::CreateOutcome::Ok { buffer as live_words } ->
+                                                        |dynamic_buffer|::CreateOutcome::Ok { buffer as live_words } ->
                                                             LivenessScratchOutcome::Ready {
                                                                 storage: LivenessScratch {
                                                                     parameters: move parameters,
@@ -161,23 +161,23 @@ public machine prepare_liveness_scratch(
     loop_block_count: u64,
     slot_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let word_count: u64 = compute_word_count(slot_count);
     let outcome: bool8 = match loop_block_count <= INDEX_EXTENT && slot_count <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT {
         false -> false,
         true -> {
             let total_words: u64 = loop_block_count * word_count;
-            |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.parameters, total_words) && |dyn|::resize_zeroed_in_place::<u64>(
+            |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.parameters, total_words) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
                 @mutable scratch.uses,
                 total_words
-            ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.definitions, total_words) && |dyn|::resize_zeroed_in_place::<u64>(
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.definitions, total_words) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
                 @mutable scratch.arguments,
                 total_words
-            ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.live_in, total_words) && |dyn|::resize_zeroed_in_place::<u64>(
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.live_in, total_words) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(
                 @mutable scratch.live_out,
                 total_words
-            ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.live_words, word_count)
+            ) && |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable scratch.live_words, word_count)
         }
     };
     outcome
@@ -1166,7 +1166,7 @@ public machine collect_natural_loops(
         edge_end: u64,
         in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
-        body_pool_out: @mutable [u64],
+        body_pool_output: @mutable [u64],
         body_pool_capacity: u64,
         body_start: u64,
         state: LoopBodySeedState
@@ -1174,7 +1174,7 @@ public machine collect_natural_loops(
         requires block_count <= INDEX_EXTENT && dominators.length == block_count
         requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
-        requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
+        requires body_pool_capacity == body_pool_output.length && body_start <= body_pool_capacity
         requires state.body_count <= body_pool_capacity - body_start
         requires state.worklist_tail <= block_count
         ensures result.body_count <= body_pool_capacity - body_start
@@ -1200,7 +1200,7 @@ public machine collect_natural_loops(
                             edge_end,
                             in_body_scratch,
                             worklist_scratch,
-                            body_pool_out,
+                            body_pool_output,
                             body_pool_capacity,
                             body_start,
                             state
@@ -1224,7 +1224,7 @@ public machine collect_natural_loops(
                                     edge_end,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
                                     body_start,
                                     marked_state
@@ -1233,7 +1233,7 @@ public machine collect_natural_loops(
                             true -> {
                                 in_body_scratch[predecessor_block] = true;
                                 worklist_scratch[state.worklist_tail] = predecessor_block;
-                                body_pool_out[body_start + state.body_count] = predecessor_block;
+                                body_pool_output[body_start + state.body_count] = predecessor_block;
                                 let next_state: LoopBodySeedState = LoopBodySeedState {
                                     has_backedge: true,
                                     body_count: state.body_count + 1u64,
@@ -1248,7 +1248,7 @@ public machine collect_natural_loops(
                                     edge_end,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
                                     body_start,
                                     next_state
@@ -1270,7 +1270,7 @@ public machine collect_natural_loops(
         edge_end: u64,
         in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
-        body_pool_out: @mutable [u64],
+        body_pool_output: @mutable [u64],
         body_pool_capacity: u64,
         body_start: u64,
         min_worklist_tail: u64,
@@ -1279,7 +1279,7 @@ public machine collect_natural_loops(
         requires block_count <= INDEX_EXTENT && dominators.length == block_count
         requires in_body_scratch.length >= block_count && worklist_scratch.length >= block_count
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
-        requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
+        requires body_pool_capacity == body_pool_output.length && body_start <= body_pool_capacity
         requires state.body_count <= body_pool_capacity - body_start
         requires min_worklist_tail <= state.worklist_tail && state.worklist_tail <= block_count
         ensures result.body_count <= body_pool_capacity - body_start
@@ -1302,7 +1302,7 @@ public machine collect_natural_loops(
                             edge_end,
                             in_body_scratch,
                             worklist_scratch,
-                            body_pool_out,
+                            body_pool_output,
                             body_pool_capacity,
                             body_start,
                             min_worklist_tail,
@@ -1311,7 +1311,7 @@ public machine collect_natural_loops(
                     true -> {
                         in_body_scratch[predecessor_block] = true;
                         worklist_scratch[state.worklist_tail] = predecessor_block;
-                        body_pool_out[body_start + state.body_count] = predecessor_block;
+                        body_pool_output[body_start + state.body_count] = predecessor_block;
                         let next_state: LoopBfsStepState = LoopBfsStepState {
                             body_count: state.body_count + 1u64,
                             worklist_tail: state.worklist_tail + 1u64
@@ -1324,7 +1324,7 @@ public machine collect_natural_loops(
                             edge_end,
                             in_body_scratch,
                             worklist_scratch,
-                            body_pool_out,
+                            body_pool_output,
                             body_pool_capacity,
                             body_start,
                             min_worklist_tail,
@@ -1343,7 +1343,7 @@ public machine collect_natural_loops(
         dominators: @[DominatorInterval],
         in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
-        body_pool_out: @mutable [u64],
+        body_pool_output: @mutable [u64],
         body_pool_capacity: u64,
         body_start: u64,
         worklist_head: u64,
@@ -1355,7 +1355,7 @@ public machine collect_natural_loops(
         requires in_body_scratch.length >=
         blocks.length && worklist_scratch.length >=
         blocks.length
-        requires body_pool_capacity == body_pool_out.length && body_start <= body_pool_capacity
+        requires body_pool_capacity == body_pool_output.length && body_start <= body_pool_capacity
         requires state.body_count <= body_pool_capacity - body_start
         requires worklist_head <= state.worklist_tail && state.worklist_tail <=
         blocks.length
@@ -1363,9 +1363,10 @@ public machine collect_natural_loops(
         terminates by
         blocks.length - worklist_head
     {
-        let outcome: u64 = match worklist_head < state.worklist_tail {
-            false -> state.body_count,
-            true -> {
+        let outcome: u64 = match worklist_head <
+        state.worklist_tail {
+            false ->
+            state.body_count, true -> {
                 let current_block: u64 = worklist_scratch[worklist_head];
                 match current_block < blocks.length {
                     false ->
@@ -1375,7 +1376,7 @@ public machine collect_natural_loops(
                             dominators,
                             in_body_scratch,
                             worklist_scratch,
-                            body_pool_out,
+                            body_pool_output,
                             body_pool_capacity,
                             body_start,
                             worklist_head + 1u64,
@@ -1393,7 +1394,7 @@ public machine collect_natural_loops(
                                     dominators,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
                                     body_start,
                                     worklist_head + 1u64,
@@ -1408,7 +1409,7 @@ public machine collect_natural_loops(
                                     pred_start + pred_count,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
                                     body_start,
                                     state.worklist_tail,
@@ -1420,7 +1421,7 @@ public machine collect_natural_loops(
                                     dominators,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
                                     body_start,
                                     worklist_head + 1u64,
@@ -1431,7 +1432,8 @@ public machine collect_natural_loops(
                     }
                 }
             }
-        };
+        }
+        ;
         outcome
     }
 
@@ -1489,9 +1491,9 @@ public machine collect_natural_loops(
         block_has_float_constant: @[bool8],
         in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
-        body_pool_out: @mutable [u64],
+        body_pool_output: @mutable [u64],
         body_pool_capacity: u64,
-        loops_out: @mutable [NaturalLoopRange],
+        loops_output: @mutable [NaturalLoopRange],
         loops_capacity: u64,
         header_block: u64,
         body_cursor: u64,
@@ -1507,8 +1509,8 @@ public machine collect_natural_loops(
         blocks.length
         requires worklist_scratch.length >=
         blocks.length
-        requires body_pool_capacity == body_pool_out.length && body_pool_capacity <= INDEX_EXTENT
-        requires loops_capacity == loops_out.length
+        requires body_pool_capacity == body_pool_output.length && body_pool_capacity <= INDEX_EXTENT
+        requires loops_capacity == loops_output.length
         requires header_block <=
         blocks.length && body_cursor <= body_pool_capacity && loop_count <= loops_capacity
         ensures result <= loops_capacity
@@ -1529,9 +1531,9 @@ public machine collect_natural_loops(
                             block_has_float_constant,
                             in_body_scratch,
                             worklist_scratch,
-                            body_pool_out,
+                            body_pool_output,
                             body_pool_capacity,
-                            loops_out,
+                            loops_output,
                             loops_capacity,
                             header_block + 1u64,
                             body_cursor,
@@ -1550,9 +1552,9 @@ public machine collect_natural_loops(
                                     block_has_float_constant,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
-                                    loops_out,
+                                    loops_output,
                                     loops_capacity,
                                     header_block + 1u64,
                                     body_cursor,
@@ -1560,7 +1562,7 @@ public machine collect_natural_loops(
                                 ),
                             true -> {
                                 in_body_scratch[header_block] = true;
-                                body_pool_out[body_cursor] = header_block;
+                                body_pool_output[body_cursor] = header_block;
                                 let seed_state: LoopBodySeedState = seed_backedges(
                                     predecessor_pool,
                                     dominators,
@@ -1570,7 +1572,7 @@ public machine collect_natural_loops(
                                     pred_start + pred_count,
                                     in_body_scratch,
                                     worklist_scratch,
-                                    body_pool_out,
+                                    body_pool_output,
                                     body_pool_capacity,
                                     body_cursor,
                                     LoopBodySeedState { has_backedge: false, body_count: 1u64, worklist_tail: 0u64 }
@@ -1585,9 +1587,9 @@ public machine collect_natural_loops(
                                             block_has_float_constant,
                                             in_body_scratch,
                                             worklist_scratch,
-                                            body_pool_out,
+                                            body_pool_output,
                                             body_pool_capacity,
-                                            loops_out,
+                                            loops_output,
                                             loops_capacity,
                                             header_block + 1u64,
                                             body_cursor,
@@ -1601,7 +1603,7 @@ public machine collect_natural_loops(
                                             dominators,
                                             in_body_scratch,
                                             worklist_scratch,
-                                            body_pool_out,
+                                            body_pool_output,
                                             body_pool_capacity,
                                             body_cursor,
                                             0u64,
@@ -1611,14 +1613,19 @@ public machine collect_natural_loops(
                                             }
                                         );
                                         let body_end: u64 = body_cursor + body_count;
-                                        clear_body_membership(@body_pool_out[..], in_body_scratch, body_cursor, body_end);
+                                        clear_body_membership(@body_pool_output[..], in_body_scratch, body_cursor, body_end);
                                         match body_count > 1u64 {
                                             true -> {
-                                                sort_u64_range_heapsort(body_pool_out, body_cursor, body_end);
+                                                sort_u64_range_heapsort(body_pool_output, body_cursor, body_end);
                                             },
                                             false -> {}
                                         };
-                                        let keep_loop: bool8 = body_contains_float_constant(@body_pool_out[..], block_has_float_constant, body_cursor, body_end);
+                                        let keep_loop: bool8 = body_contains_float_constant(
+                                            @body_pool_output[..],
+                                            block_has_float_constant,
+                                            body_cursor,
+                                            body_end
+                                        );
                                         match keep_loop {
                                             false ->
                                                 collect_headers(
@@ -1628,16 +1635,16 @@ public machine collect_natural_loops(
                                                     block_has_float_constant,
                                                     in_body_scratch,
                                                     worklist_scratch,
-                                                    body_pool_out,
+                                                    body_pool_output,
                                                     body_pool_capacity,
-                                                    loops_out,
+                                                    loops_output,
                                                     loops_capacity,
                                                     header_block + 1u64,
                                                     body_cursor,
                                                     loop_count
                                                 ),
                                             true -> {
-                                                loops_out[loop_count] = NaturalLoopRange {
+                                                loops_output[loop_count] = NaturalLoopRange {
                                                     header_block: header_block as u32,
                                                     body_start: body_cursor as u32,
                                                     body_count: body_count as u32
@@ -1649,9 +1656,9 @@ public machine collect_natural_loops(
                                                     block_has_float_constant,
                                                     in_body_scratch,
                                                     worklist_scratch,
-                                                    body_pool_out,
+                                                    body_pool_output,
                                                     body_pool_capacity,
-                                                    loops_out,
+                                                    loops_output,
                                                     loops_capacity,
                                                     header_block + 1u64,
                                                     body_end,
@@ -1735,25 +1742,31 @@ public machine build_block_parameter_csr(
     }
 
     machine prefix_sum_offsets(
-        offsets_out: @mutable [u64],
+        offsets_output: @mutable [u64],
         write_cursors_scratch: @mutable [u64],
         block_count: u64,
         block_index: u64,
         running_offset: u64
     )
-        requires block_count <= INDEX_EXTENT && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
+        requires block_count <= INDEX_EXTENT && block_count + 1u64 <= offsets_output.length && block_count <= write_cursors_scratch.length
         requires block_index <= block_count
         terminates by block_count - block_index
     {
         match block_index < block_count {
             false -> {
-                offsets_out[block_count] = running_offset;
+                offsets_output[block_count] = running_offset;
             },
             true -> {
-                let block_param_count: u64 = offsets_out[block_index];
-                offsets_out[block_index] = running_offset;
+                let block_parameter_count: u64 = offsets_output[block_index];
+                offsets_output[block_index] = running_offset;
                 write_cursors_scratch[block_index] = running_offset;
-                prefix_sum_offsets(offsets_out, write_cursors_scratch, block_count, block_index + 1u64, saturating_add_u64(running_offset, block_param_count))
+                prefix_sum_offsets(
+                    offsets_output,
+                    write_cursors_scratch,
+                    block_count,
+                    block_index + 1u64,
+                    saturating_add_u64(running_offset, block_parameter_count)
+                )
             }
         };
     }
@@ -1992,9 +2005,9 @@ public machine scan_loop_call_barriers(
                         ),
                     true -> {
                         let span: BlockInstructionSpan = block_instruction_spans[block_index];
-                        let inst_start: u64 = span.instruction_start as u64;
-                        let inst_count: u64 = span.instruction_count as u64;
-                        match inst_start <= instructions.length && inst_count <= instructions.length - inst_start {
+                        let instruction_start: u64 = span.instruction_start as u64;
+                        let instruction_count: u64 = span.instruction_count as u64;
+                        match instruction_start <= instructions.length && instruction_count <= instructions.length - instruction_start {
                             false ->
                                 scan_loop_blocks_for_barriers(
                                     loop_blocks,
@@ -2008,8 +2021,8 @@ public machine scan_loop_call_barriers(
                                 let block_verdict: LoopBarrierSummary = scan_block_for_barriers(
                                     instructions,
                                     callee_saved_fp_register_count,
-                                    inst_start,
-                                    inst_start + inst_count,
+                                    instruction_start,
+                                    instruction_start + instruction_count,
                                     seen_machine_call
                                 );
                                 match block_verdict.hoisting_disallowed {
@@ -2686,7 +2699,7 @@ public machine compute_loop_fp_liveness_multi_word(
     registers.length
     requires touched_fp_registers_scratch.length >=
     registers.length
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let touched_count: u64 = assign_loop_fp_slots(
         loop_blocks,
@@ -2734,13 +2747,13 @@ public machine compute_loop_fp_liveness_multi_word(
                 fp_register_slot_scratch,
                 touched_fp_registers_scratch,
                 touched_count,
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.parameters),
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.uses),
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.definitions),
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.arguments),
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.live_in),
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.live_out),
-                |dyn|::as_mut_slice::<u64>(@mutable scratch.live_words)
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.parameters),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.uses),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.definitions),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.arguments),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.live_in),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.live_out),
+                |dynamic_buffer|::as_mut_slice::<u64>(@mutable scratch.live_words)
             )
     };
     outcome
@@ -3369,22 +3382,22 @@ machine measure_assigned_slots(
     outcome
 
     machine mark_param_bits_for_block(
-        block_param_registers: @[u32],
+        block_parameter_registers: @[u32],
         entry_index: u64,
         entry_end: u64,
         fp_register_slots: @[u32],
         loop_position: u64,
         word_count: u64,
-        block_param_bits: @mutable [u64],
-        block_def_bits: @mutable [u64]
+        block_parameter_bits: @mutable [u64],
+        block_definition_bits: @mutable [u64]
     )
-        requires entry_index <= entry_end && entry_end <= block_param_registers.length
+        requires entry_index <= entry_end && entry_end <= block_parameter_registers.length
         terminates by entry_end - entry_index
     {
         match entry_index < entry_end {
             false -> {},
             true -> {
-                let register_index: u64 = block_param_registers[entry_index] as u64;
+                let register_index: u64 = block_parameter_registers[entry_index] as u64;
                 match register_index < fp_register_slots.length {
                     true -> {
                         let slot_value: u32 = fp_register_slots[register_index];
@@ -3393,8 +3406,8 @@ machine measure_assigned_slots(
                                 let slot_index: u64 = slot_value as u64;
                                 let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
                                 let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
-                                set_bitset_word_mask(block_param_bits, cell_index, bit_mask);
-                                set_bitset_word_mask(block_def_bits, cell_index, bit_mask);
+                                set_bitset_word_mask(block_parameter_bits, cell_index, bit_mask);
+                                set_bitset_word_mask(block_definition_bits, cell_index, bit_mask);
                             },
                             false -> {}
                         };
@@ -3402,14 +3415,14 @@ machine measure_assigned_slots(
                     false -> {}
                 };
                 mark_param_bits_for_block(
-                    block_param_registers,
+                    block_parameter_registers,
                     entry_index + 1u64,
                     entry_end,
                     fp_register_slots,
                     loop_position,
                     word_count,
-                    block_param_bits,
-                    block_def_bits
+                    block_parameter_bits,
+                    block_definition_bits
                 )
             }
         };
@@ -3420,7 +3433,7 @@ machine measure_assigned_slots(
         virtual_register: u32,
         loop_position: u64,
         word_count: u64,
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         block_use_bits: @mutable [u64]
     ) {
         let register_index: u64 = virtual_register as u64;
@@ -3432,8 +3445,8 @@ machine measure_assigned_slots(
                         let slot_index: u64 = slot_value as u64;
                         let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
                         let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
-                        let def_word: u64 = read_u64_or_zero(block_def_bits, cell_index);
-                        match (def_word & bit_mask) == 0u64 {
+                        let definition_word: u64 = read_u64_or_zero(block_definition_bits, cell_index);
+                        match (definition_word & bit_mask) == 0u64 {
                             true -> {
                                 set_bitset_word_mask(block_use_bits, cell_index, bit_mask);
                             },
@@ -3452,7 +3465,7 @@ machine measure_assigned_slots(
         virtual_register: u32,
         loop_position: u64,
         word_count: u64,
-        block_def_bits: @mutable [u64]
+        block_definition_bits: @mutable [u64]
     ) {
         let register_index: u64 = virtual_register as u64;
         match register_index < fp_register_slots.length {
@@ -3463,7 +3476,7 @@ machine measure_assigned_slots(
                         let slot_index: u64 = slot_value as u64;
                         let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
                         let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
-                        set_bitset_word_mask(block_def_bits, cell_index, bit_mask);
+                        set_bitset_word_mask(block_definition_bits, cell_index, bit_mask);
                     },
                     false -> {}
                 };
@@ -3479,7 +3492,7 @@ machine measure_assigned_slots(
         fp_register_slots: @[u32],
         loop_position: u64,
         word_count: u64,
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         block_use_bits: @mutable [u64]
     )
         requires operand_index <= operand_end && operand_end <= operands.length
@@ -3491,7 +3504,7 @@ machine measure_assigned_slots(
                 let operand: OperandRef = operands[operand_index];
                 match operand.is_use {
                     true -> {
-                        mark_use_if_not_defined(fp_register_slots, operand.virtual_register, loop_position, word_count, block_def_bits, block_use_bits);
+                        mark_use_if_not_defined(fp_register_slots, operand.virtual_register, loop_position, word_count, block_definition_bits, block_use_bits);
                     },
                     false -> {}
                 };
@@ -3502,7 +3515,7 @@ machine measure_assigned_slots(
                     fp_register_slots,
                     loop_position,
                     word_count,
-                    block_def_bits,
+                    block_definition_bits,
                     block_use_bits
                 )
             }
@@ -3516,7 +3529,7 @@ machine measure_assigned_slots(
         fp_register_slots: @[u32],
         loop_position: u64,
         word_count: u64,
-        block_def_bits: @mutable [u64]
+        block_definition_bits: @mutable [u64]
     )
         requires operand_index <= operand_end && operand_end <= operands.length
         terminates by operand_end - operand_index
@@ -3527,11 +3540,11 @@ machine measure_assigned_slots(
                 let operand: OperandRef = operands[operand_index];
                 match operand.is_def {
                     true -> {
-                        mark_def_bit(fp_register_slots, operand.virtual_register, loop_position, word_count, block_def_bits);
+                        mark_def_bit(fp_register_slots, operand.virtual_register, loop_position, word_count, block_definition_bits);
                     },
                     false -> {}
                 };
-                mark_inst_operand_defs(operands, operand_index + 1u64, operand_end, fp_register_slots, loop_position, word_count, block_def_bits)
+                mark_inst_operand_defs(operands, operand_index + 1u64, operand_end, fp_register_slots, loop_position, word_count, block_definition_bits)
             }
         };
     }
@@ -3545,7 +3558,7 @@ machine measure_assigned_slots(
         loop_position: u64,
         word_count: u64,
         block_use_bits: @mutable [u64],
-        block_def_bits: @mutable [u64]
+        block_definition_bits: @mutable [u64]
     )
         requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
         terminates by instruction_end - instruction_index
@@ -3553,14 +3566,23 @@ machine measure_assigned_slots(
         match instruction_index < instruction_end {
             false -> {},
             true -> {
-                let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
-                let op_start: u64 = inst_span.operand_start as u64;
-                let op_count: u64 = inst_span.operand_count as u64;
-                match op_start <= operands.length && op_count <= operands.length - op_start {
+                let instruction_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
+                let operand_start: u64 = instruction_span.operand_start as u64;
+                let operand_count: u64 = instruction_span.operand_count as u64;
+                match operand_start <= operands.length && operand_count <= operands.length - operand_start {
                     true -> {
-                        let op_end: u64 = op_start + op_count;
-                        mark_inst_operand_uses(operands, op_start, op_end, fp_register_slots, loop_position, word_count, @block_def_bits[..], block_use_bits);
-                        mark_inst_operand_defs(operands, op_start, op_end, fp_register_slots, loop_position, word_count, block_def_bits);
+                        let op_end: u64 = operand_start + operand_count;
+                        mark_inst_operand_uses(
+                            operands,
+                            operand_start,
+                            op_end,
+                            fp_register_slots,
+                            loop_position,
+                            word_count,
+                            @block_definition_bits[..],
+                            block_use_bits
+                        );
+                        mark_inst_operand_defs(operands, operand_start, op_end, fp_register_slots, loop_position, word_count, block_definition_bits);
                     },
                     false -> {}
                 };
@@ -3573,7 +3595,7 @@ machine measure_assigned_slots(
                     loop_position,
                     word_count,
                     block_use_bits,
-                    block_def_bits
+                    block_definition_bits
                 )
             }
         };
@@ -3586,7 +3608,7 @@ machine measure_assigned_slots(
         fp_register_slots: @[u32],
         loop_position: u64,
         word_count: u64,
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         block_use_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= terminator_uses.length
@@ -3595,7 +3617,7 @@ machine measure_assigned_slots(
         match entry_index < entry_end {
             false -> {},
             true -> {
-                mark_use_if_not_defined(fp_register_slots, terminator_uses[entry_index], loop_position, word_count, block_def_bits, block_use_bits);
+                mark_use_if_not_defined(fp_register_slots, terminator_uses[entry_index], loop_position, word_count, block_definition_bits, block_use_bits);
                 mark_terminator_uses_for_block(
                     terminator_uses,
                     entry_index + 1u64,
@@ -3603,7 +3625,7 @@ machine measure_assigned_slots(
                     fp_register_slots,
                     loop_position,
                     word_count,
-                    block_def_bits,
+                    block_definition_bits,
                     block_use_bits
                 )
             }
@@ -3617,9 +3639,9 @@ machine measure_assigned_slots(
         fp_register_slots: @[u32],
         loop_position: u64,
         word_count: u64,
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         block_use_bits: @mutable [u64],
-        edge_arg_bits: @mutable [u64]
+        edge_argument_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= edge_arguments.length
         terminates by entry_end - entry_index
@@ -3637,9 +3659,9 @@ machine measure_assigned_slots(
                                 let slot_index: u64 = slot_value as u64;
                                 let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, slot_index >> 6u64);
                                 let bit_mask: u64 = bit_mask_u64(slot_index & 63u64);
-                                set_bitset_word_mask(edge_arg_bits, cell_index, bit_mask);
-                                let def_word: u64 = read_u64_or_zero(block_def_bits, cell_index);
-                                match (def_word & bit_mask) == 0u64 {
+                                set_bitset_word_mask(edge_argument_bits, cell_index, bit_mask);
+                                let definition_word: u64 = read_u64_or_zero(block_definition_bits, cell_index);
+                                match (definition_word & bit_mask) == 0u64 {
                                     true -> {
                                         set_bitset_word_mask(block_use_bits, cell_index, bit_mask);
                                     },
@@ -3658,9 +3680,9 @@ machine measure_assigned_slots(
                     fp_register_slots,
                     loop_position,
                     word_count,
-                    block_def_bits,
+                    block_definition_bits,
                     block_use_bits,
-                    edge_arg_bits
+                    edge_argument_bits
                 )
             }
         };
@@ -3668,9 +3690,9 @@ machine measure_assigned_slots(
 
     machine populate_loop_block_bitsets(
         loop_blocks: @[u64],
-        has_block_params: bool8,
-        block_param_offsets: @[u64],
-        block_param_registers: @[u32],
+        has_block_parameters: bool8,
+        block_parameter_offsets: @[u64],
+        block_parameter_registers: @[u32],
         liveness_blocks: @[LivenessBlockSpan],
         liveness_instructions: @[LivenessInstructionSpan],
         operands: @[OperandRef],
@@ -3678,10 +3700,10 @@ machine measure_assigned_slots(
         edge_arguments: @[u32],
         fp_register_slots: @[u32],
         word_count: u64,
-        block_param_bits: @mutable [u64],
+        block_parameter_bits: @mutable [u64],
         block_use_bits: @mutable [u64],
-        block_def_bits: @mutable [u64],
-        edge_arg_bits: @mutable [u64],
+        block_definition_bits: @mutable [u64],
+        edge_argument_bits: @mutable [u64],
         loop_position: u64
     )
         requires loop_position <= loop_blocks.length
@@ -3693,21 +3715,21 @@ machine measure_assigned_slots(
                 let block_index: u64 = loop_blocks[loop_position];
                 match block_index < liveness_blocks.length {
                     true -> {
-                        match has_block_params && block_index <= INDEX_EXTENT && block_index < block_param_offsets.length && block_index + 1u64 < block_param_offsets.length {
+                        match has_block_parameters && block_index <= INDEX_EXTENT && block_index < block_parameter_offsets.length && block_index + 1u64 < block_parameter_offsets.length {
                             true -> {
-                                let param_start: u64 = block_param_offsets[block_index];
-                                let param_end: u64 = block_param_offsets[block_index + 1u64];
-                                match param_start <= param_end && param_end <= block_param_registers.length {
+                                let parameter_start: u64 = block_parameter_offsets[block_index];
+                                let parameter_end: u64 = block_parameter_offsets[block_index + 1u64];
+                                match parameter_start <= parameter_end && parameter_end <= block_parameter_registers.length {
                                     true -> {
                                         mark_param_bits_for_block(
-                                            block_param_registers,
-                                            param_start,
-                                            param_end,
+                                            block_parameter_registers,
+                                            parameter_start,
+                                            parameter_end,
                                             fp_register_slots,
                                             loop_position,
                                             word_count,
-                                            block_param_bits,
-                                            block_def_bits
+                                            block_parameter_bits,
+                                            block_definition_bits
                                         );
                                     },
                                     false -> {}
@@ -3716,20 +3738,20 @@ machine measure_assigned_slots(
                             false -> {}
                         };
                         let live_block: LivenessBlockSpan = liveness_blocks[block_index];
-                        let inst_start: u64 = live_block.instruction_start as u64;
-                        let inst_count: u64 = live_block.instruction_count as u64;
-                        match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+                        let instruction_start: u64 = live_block.instruction_start as u64;
+                        let instruction_count: u64 = live_block.instruction_count as u64;
+                        match instruction_start <= liveness_instructions.length && instruction_count <= liveness_instructions.length - instruction_start {
                             true -> {
                                 mark_block_instructions_use_def(
                                     liveness_instructions,
                                     operands,
-                                    inst_start,
-                                    inst_start + inst_count,
+                                    instruction_start,
+                                    instruction_start + instruction_count,
                                     fp_register_slots,
                                     loop_position,
                                     word_count,
                                     block_use_bits,
-                                    block_def_bits
+                                    block_definition_bits
                                 );
                             },
                             false -> {}
@@ -3745,7 +3767,7 @@ machine measure_assigned_slots(
                                     fp_register_slots,
                                     loop_position,
                                     word_count,
-                                    @block_def_bits[..],
+                                    @block_definition_bits[..],
                                     block_use_bits
                                 );
                             },
@@ -3762,9 +3784,9 @@ machine measure_assigned_slots(
                                     fp_register_slots,
                                     loop_position,
                                     word_count,
-                                    @block_def_bits[..],
+                                    @block_definition_bits[..],
                                     block_use_bits,
-                                    edge_arg_bits
+                                    edge_argument_bits
                                 );
                             },
                             false -> {}
@@ -3774,9 +3796,9 @@ machine measure_assigned_slots(
                 };
                 populate_loop_block_bitsets(
                     loop_blocks,
-                    has_block_params,
-                    block_param_offsets,
-                    block_param_registers,
+                    has_block_parameters,
+                    block_parameter_offsets,
+                    block_parameter_registers,
                     liveness_blocks,
                     liveness_instructions,
                     operands,
@@ -3784,10 +3806,10 @@ machine measure_assigned_slots(
                     edge_arguments,
                     fp_register_slots,
                     word_count,
-                    block_param_bits,
+                    block_parameter_bits,
                     block_use_bits,
-                    block_def_bits,
-                    edge_arg_bits,
+                    block_definition_bits,
+                    edge_argument_bits,
                     loop_position + 1u64
                 )
             }
@@ -3801,7 +3823,7 @@ machine measure_assigned_slots(
         block_to_loop_position: @[u32],
         word_count: u64,
         word_index: u64,
-        block_param_bits: @[u64],
+        block_parameter_bits: @[u64],
         live_in_bits: @[u64],
         accumulated_word: u64
     ) -> u64
@@ -3821,7 +3843,7 @@ machine measure_assigned_slots(
                             block_to_loop_position,
                             word_count,
                             word_index,
-                            block_param_bits,
+                            block_parameter_bits,
                             live_in_bits,
                             accumulated_word
                         ),
@@ -3829,8 +3851,8 @@ machine measure_assigned_slots(
                         let succ_loop_position: u64 = block_to_loop_position[successor_block] as u64;
                         let succ_cell: u64 = safe_bitset_cell_index(succ_loop_position, word_count, word_index);
                         let succ_live_in: u64 = read_u64_or_zero(live_in_bits, succ_cell);
-                        let succ_params: u64 = read_u64_or_zero(block_param_bits, succ_cell);
-                        let next_word: u64 = accumulated_word | (succ_live_in & (~succ_params));
+                        let succ_parameters: u64 = read_u64_or_zero(block_parameter_bits, succ_cell);
+                        let next_word: u64 = accumulated_word | (succ_live_in & (~succ_parameters));
                         union_successor_live_in_word(
                             successor_pool,
                             edge_index + 1u64,
@@ -3838,7 +3860,7 @@ machine measure_assigned_slots(
                             block_to_loop_position,
                             word_count,
                             word_index,
-                            block_param_bits,
+                            block_parameter_bits,
                             live_in_bits,
                             next_word
                         )
@@ -3857,11 +3879,11 @@ machine measure_assigned_slots(
         loop_position: u64,
         word_count: u64,
         word_index: u64,
-        block_param_bits: @[u64],
+        block_parameter_bits: @[u64],
         block_use_bits: @[u64],
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         live_in_bits: @mutable [u64],
-        live_out_bits: @mutable [u64],
+        live_output_bits: @mutable [u64],
         any_changed: bool8
     ) -> bool8
         requires succ_start <= succ_end && succ_end <= successor_pool.length
@@ -3871,27 +3893,27 @@ machine measure_assigned_slots(
         let outcome: bool8 = match word_index < word_count {
             false -> any_changed,
             true -> {
-                let new_out_word: u64 = union_successor_live_in_word(
+                let new_output_word: u64 = union_successor_live_in_word(
                     successor_pool,
                     succ_start,
                     succ_end,
                     block_to_loop_position,
                     word_count,
                     word_index,
-                    block_param_bits,
+                    block_parameter_bits,
                     @live_in_bits[..],
                     0u64
                 );
                 let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, word_index);
                 let use_word: u64 = read_u64_or_zero(block_use_bits, cell_index);
-                let def_word: u64 = read_u64_or_zero(block_def_bits, cell_index);
-                let new_in_word: u64 = use_word | (new_out_word & (~def_word));
-                let old_out_word: u64 = read_u64_or_zero(@live_out_bits[..], cell_index);
+                let definition_word: u64 = read_u64_or_zero(block_definition_bits, cell_index);
+                let new_in_word: u64 = use_word | (new_output_word & (~definition_word));
+                let old_output_word: u64 = read_u64_or_zero(@live_output_bits[..], cell_index);
                 let old_in_word: u64 = read_u64_or_zero(@live_in_bits[..], cell_index);
-                let word_changed: bool8 = new_out_word != old_out_word || new_in_word != old_in_word;
-                match word_changed && cell_index < live_out_bits.length && cell_index < live_in_bits.length {
+                let word_changed: bool8 = new_output_word != old_output_word || new_in_word != old_in_word;
+                match word_changed && cell_index < live_output_bits.length && cell_index < live_in_bits.length {
                     true -> {
-                        live_out_bits[cell_index] = new_out_word;
+                        live_output_bits[cell_index] = new_output_word;
                         live_in_bits[cell_index] = new_in_word;
                     },
                     false -> {}
@@ -3904,11 +3926,11 @@ machine measure_assigned_slots(
                     loop_position,
                     word_count,
                     word_index + 1u64,
-                    block_param_bits,
+                    block_parameter_bits,
                     block_use_bits,
-                    block_def_bits,
+                    block_definition_bits,
                     live_in_bits,
-                    live_out_bits,
+                    live_output_bits,
                     any_changed || word_changed
                 )
             }
@@ -3922,11 +3944,11 @@ machine measure_assigned_slots(
         successor_pool: @[u64],
         block_to_loop_position: @[u32],
         word_count: u64,
-        block_param_bits: @[u64],
+        block_parameter_bits: @[u64],
         block_use_bits: @[u64],
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         live_in_bits: @mutable [u64],
-        live_out_bits: @mutable [u64],
+        live_output_bits: @mutable [u64],
         remaining_blocks: u64,
         any_changed: bool8
     ) -> bool8
@@ -3946,11 +3968,11 @@ machine measure_assigned_slots(
                             successor_pool,
                             block_to_loop_position,
                             word_count,
-                            block_param_bits,
+                            block_parameter_bits,
                             block_use_bits,
-                            block_def_bits,
+                            block_definition_bits,
                             live_in_bits,
-                            live_out_bits,
+                            live_output_bits,
                             loop_position,
                             any_changed
                         ),
@@ -3966,11 +3988,11 @@ machine measure_assigned_slots(
                                     successor_pool,
                                     block_to_loop_position,
                                     word_count,
-                                    block_param_bits,
+                                    block_parameter_bits,
                                     block_use_bits,
-                                    block_def_bits,
+                                    block_definition_bits,
                                     live_in_bits,
-                                    live_out_bits,
+                                    live_output_bits,
                                     loop_position,
                                     any_changed
                                 ),
@@ -3983,11 +4005,11 @@ machine measure_assigned_slots(
                                     loop_position,
                                     word_count,
                                     0u64,
-                                    block_param_bits,
+                                    block_parameter_bits,
                                     block_use_bits,
-                                    block_def_bits,
+                                    block_definition_bits,
                                     live_in_bits,
-                                    live_out_bits,
+                                    live_output_bits,
                                     false
                                 );
                                 sweep_blocks_reverse_fixpoint(
@@ -3996,11 +4018,11 @@ machine measure_assigned_slots(
                                     successor_pool,
                                     block_to_loop_position,
                                     word_count,
-                                    block_param_bits,
+                                    block_parameter_bits,
                                     block_use_bits,
-                                    block_def_bits,
+                                    block_definition_bits,
                                     live_in_bits,
-                                    live_out_bits,
+                                    live_output_bits,
                                     loop_position,
                                     any_changed || block_changed
                                 )
@@ -4019,11 +4041,11 @@ machine measure_assigned_slots(
         successor_pool: @[u64],
         block_to_loop_position: @[u32],
         word_count: u64,
-        block_param_bits: @[u64],
+        block_parameter_bits: @[u64],
         block_use_bits: @[u64],
-        block_def_bits: @[u64],
+        block_definition_bits: @[u64],
         live_in_bits: @mutable [u64],
-        live_out_bits: @mutable [u64],
+        live_output_bits: @mutable [u64],
         remaining_rounds: u64
     )
         requires word_count <= SLOT_WORD_EXTENT
@@ -4038,11 +4060,11 @@ machine measure_assigned_slots(
                     successor_pool,
                     block_to_loop_position,
                     word_count,
-                    block_param_bits,
+                    block_parameter_bits,
                     block_use_bits,
-                    block_def_bits,
+                    block_definition_bits,
                     live_in_bits,
-                    live_out_bits,
+                    live_output_bits,
                     loop_blocks.length,
                     false
                 );
@@ -4055,11 +4077,11 @@ machine measure_assigned_slots(
                             successor_pool,
                             block_to_loop_position,
                             word_count,
-                            block_param_bits,
+                            block_parameter_bits,
                             block_use_bits,
-                            block_def_bits,
+                            block_definition_bits,
                             live_in_bits,
-                            live_out_bits,
+                            live_output_bits,
                             remaining_rounds - 1u64
                         )
                 }
@@ -4068,8 +4090,8 @@ machine measure_assigned_slots(
     }
 
     machine seed_block_live_words(
-        live_out_bits: @[u64],
-        edge_arg_bits: @[u64],
+        live_output_bits: @[u64],
+        edge_argument_bits: @[u64],
         loop_position: u64,
         word_count: u64,
         word_index: u64,
@@ -4083,10 +4105,10 @@ machine measure_assigned_slots(
             false -> live_count,
             true -> {
                 let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, word_index);
-                let combined_bits: u64 = read_u64_or_zero(live_out_bits, cell_index) | read_u64_or_zero(edge_arg_bits, cell_index);
+                let combined_bits: u64 = read_u64_or_zero(live_output_bits, cell_index) | read_u64_or_zero(edge_argument_bits, cell_index);
                 live_words[word_index] = combined_bits;
                 let updated_count: u64 = saturating_add_u64(live_count, popcount_u64(combined_bits));
-                seed_block_live_words(live_out_bits, edge_arg_bits, loop_position, word_count, word_index + 1u64, live_words, updated_count)
+                seed_block_live_words(live_output_bits, edge_argument_bits, loop_position, word_count, word_index + 1u64, live_words, updated_count)
             }
         };
         outcome
@@ -4166,36 +4188,45 @@ machine measure_assigned_slots(
     machine scan_block_insts_reverse_peaks(
         liveness_instructions: @[LivenessInstructionSpan],
         operands: @[OperandRef],
-        inst_start: u64,
+        instruction_start: u64,
         remaining_count: u64,
         fp_register_slots: @[u32],
         live_words: @mutable [u64],
         accumulator: PeakScanAccumulator
     ) -> PeakScanAccumulator
-        requires inst_start <= liveness_instructions.length && remaining_count <= liveness_instructions.length - inst_start
+        requires instruction_start <= liveness_instructions.length && remaining_count <= liveness_instructions.length - instruction_start
         terminates by remaining_count
     {
         let outcome: PeakScanAccumulator = match remaining_count > 0u64 {
             false -> accumulator,
             true -> {
-                let inst_index: u64 = inst_start + (remaining_count - 1u64);
+                let inst_index: u64 = instruction_start + (remaining_count - 1u64);
                 match inst_index < liveness_instructions.length {
                     false -> accumulator,
                     true -> {
-                        let inst_span: LivenessInstructionSpan = liveness_instructions[inst_index];
-                        let op_start: u64 = inst_span.operand_start as u64;
-                        let op_count: u64 = inst_span.operand_count as u64;
-                        let after_defs_count: u64 = match op_start <= operands.length && op_count <= operands.length - op_start {
-                            true -> remove_pure_defs_from_live(operands, op_start, op_start + op_count, fp_register_slots, live_words, accumulator.live_count),
+                        let instruction_span: LivenessInstructionSpan = liveness_instructions[inst_index];
+                        let operand_start: u64 = instruction_span.operand_start as u64;
+                        let operand_count: u64 = instruction_span.operand_count as u64;
+                        let after_definitions_count: u64 = match operand_start <= operands.length && operand_count <= operands.length - operand_start {
+                            true ->
+                                remove_pure_defs_from_live(
+                                    operands,
+                                    operand_start,
+                                    operand_start + operand_count,
+                                    fp_register_slots,
+                                    live_words,
+                                    accumulator.live_count
+                                ),
                             false -> accumulator.live_count
                         };
-                        let next_call_peak: u64 = match inst_span.is_machine_call {
-                            true -> max_u64(accumulator.peak_live_across_call, after_defs_count),
+                        let next_call_peak: u64 = match instruction_span.is_machine_call {
+                            true -> max_u64(accumulator.peak_live_across_call, after_definitions_count),
                             false -> accumulator.peak_live_across_call
                         };
-                        let after_uses_count: u64 = match op_start <= operands.length && op_count <= operands.length - op_start {
-                            true -> add_uses_to_live(operands, op_start, op_start + op_count, fp_register_slots, live_words, after_defs_count),
-                            false -> after_defs_count
+                        let after_uses_count: u64 = match operand_start <= operands.length && operand_count <= operands.length - operand_start {
+                            true ->
+                                add_uses_to_live(operands, operand_start, operand_start + operand_count, fp_register_slots, live_words, after_definitions_count),
+                            false -> after_definitions_count
                         };
                         let next_fp_peak: u64 = max_u64(accumulator.peak_live_fp, after_uses_count);
                         let next_acc: PeakScanAccumulator = PeakScanAccumulator {
@@ -4206,7 +4237,7 @@ machine measure_assigned_slots(
                         scan_block_insts_reverse_peaks(
                             liveness_instructions,
                             operands,
-                            inst_start,
+                            instruction_start,
                             remaining_count - 1u64,
                             fp_register_slots,
                             live_words,
@@ -4227,8 +4258,8 @@ machine measure_assigned_slots(
         terminator_uses: @[u32],
         fp_register_slots: @[u32],
         word_count: u64,
-        live_out_bits: @[u64],
-        edge_arg_bits: @[u64],
+        live_output_bits: @[u64],
+        edge_argument_bits: @[u64],
         live_words: @mutable [u64],
         loop_position: u64,
         peaks: MultiWordLivenessPeaks
@@ -4251,15 +4282,15 @@ machine measure_assigned_slots(
                             terminator_uses,
                             fp_register_slots,
                             word_count,
-                            live_out_bits,
-                            edge_arg_bits,
+                            live_output_bits,
+                            edge_argument_bits,
                             live_words,
                             loop_position + 1u64,
                             peaks
                         ),
                     true -> {
                         let live_block: LivenessBlockSpan = liveness_blocks[block_index];
-                        let initial_live: u64 = seed_block_live_words(live_out_bits, edge_arg_bits, loop_position, word_count, 0u64, live_words, 0u64);
+                        let initial_live: u64 = seed_block_live_words(live_output_bits, edge_argument_bits, loop_position, word_count, 0u64, live_words, 0u64);
                         let term_start: u64 = live_block.terminator_use_start as u64;
                         let term_count: u64 = live_block.terminator_use_count as u64;
                         let after_term_live: u64 = match term_start <= terminator_uses.length && term_count <= terminator_uses.length - term_start {
@@ -4272,15 +4303,15 @@ machine measure_assigned_slots(
                             peak_live_across_call: peaks.peak_live_across_call,
                             live_count: after_term_live
                         };
-                        let inst_start: u64 = live_block.instruction_start as u64;
-                        let inst_count: u64 = live_block.instruction_count as u64;
-                        let end_acc: PeakScanAccumulator = match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+                        let instruction_start: u64 = live_block.instruction_start as u64;
+                        let instruction_count: u64 = live_block.instruction_count as u64;
+                        let end_acc: PeakScanAccumulator = match instruction_start <= liveness_instructions.length && instruction_count <= liveness_instructions.length - instruction_start {
                             true ->
                                 scan_block_insts_reverse_peaks(
                                     liveness_instructions,
                                     operands,
-                                    inst_start,
-                                    inst_count,
+                                    instruction_start,
+                                    instruction_count,
                                     fp_register_slots,
                                     live_words,
                                     start_acc
@@ -4301,8 +4332,8 @@ machine measure_assigned_slots(
                             terminator_uses,
                             fp_register_slots,
                             word_count,
-                            live_out_bits,
-                            edge_arg_bits,
+                            live_output_bits,
+                            edge_argument_bits,
                             live_words,
                             loop_position + 1u64,
                             next_peaks
@@ -4334,11 +4365,11 @@ public machine compute_float_hoist_budget(
             min_u64(headroom, 4u64)
         },
         false -> {
-            let allocatable_fp_regs: u64 = match callee_saved_fp_register_count == 8u64 {
+            let allocatable_fp_registers: u64 = match callee_saved_fp_register_count == 8u64 {
                 true -> 24u64,
                 false -> 12u64
             };
-            let after_reserve: u64 = saturating_sub_u64(allocatable_fp_regs, 4u64);
+            let after_reserve: u64 = saturating_sub_u64(allocatable_fp_registers, 4u64);
             let headroom: u64 = saturating_sub_u64(after_reserve, peak_live_fp);
             min_u64(headroom, 4u64)
         }
@@ -4684,33 +4715,33 @@ public machine plan_float_constant_hoist_rewrites(
 
     machine append_candidate_removals(
         candidate: FloatConstantCandidate,
-        removals_out: @mutable [RemovalPosition],
+        removals_output: @mutable [RemovalPosition],
         removals_capacity: u64,
         removal_count: u64
     ) -> u64
-        requires removals_capacity == removals_out.length && removal_count <= removals_capacity
+        requires removals_capacity == removals_output.length && removal_count <= removals_capacity
         ensures result <= removals_capacity
     {
         let after_mat: u64 = match candidate.has_materialize_pair && removal_count < removals_capacity {
-            true -> write_removal(removals_out, removal_count, candidate.block_index, candidate.materialize_position),
+            true -> write_removal(removals_output, removal_count, candidate.block_index, candidate.materialize_position),
             false -> removal_count
         };
         transition after_mat < removals_capacity {
-            true -> write_removal(removals_out, after_mat, candidate.block_index, candidate.conversion_position),
+            true -> write_removal(removals_output, after_mat, candidate.block_index, candidate.conversion_position),
             false -> after_mat
         }
     }
 
     machine write_removal(
-        removals_out: @mutable [RemovalPosition],
+        removals_output: @mutable [RemovalPosition],
         write_index: u64,
         block_index: u32,
         instruction_position: u32
     ) -> u64
-        requires write_index < removals_out.length
+        requires write_index < removals_output.length
         ensures result == write_index + 1u64
     {
-        removals_out[write_index] = RemovalPosition {
+        removals_output[write_index] = RemovalPosition {
             block_index: block_index,
             instruction_position: instruction_position
         };
@@ -4858,16 +4889,16 @@ public machine plan_float_constant_hoist_rewrites(
     }
 
     machine write_rewrite_action(
-        actions_out: @mutable [FloatHoistRewriteAction],
+        actions_output: @mutable [FloatHoistRewriteAction],
         write_index: u64,
         action_kind: u8,
         candidate: FloatConstantCandidate,
         reuse_register: u32
     ) -> u64
-        requires write_index < actions_out.length
+        requires write_index < actions_output.length
         ensures result == write_index + 1u64
     {
-        actions_out[write_index] = FloatHoistRewriteAction {
+        actions_output[write_index] = FloatHoistRewriteAction {
             action_kind: action_kind,
             block_index: candidate.block_index,
             has_materialize_pair: candidate.has_materialize_pair,
@@ -4880,15 +4911,15 @@ public machine plan_float_constant_hoist_rewrites(
     }
 
     machine write_substitution(
-        substitutions_out: @mutable [RegisterSubstitution],
+        substitutions_output: @mutable [RegisterSubstitution],
         write_index: u64,
         original_register: u32,
         replacement_register: u32
     ) -> u64
-        requires write_index < substitutions_out.length
+        requires write_index < substitutions_output.length
         ensures result == write_index + 1u64
     {
-        substitutions_out[write_index] = RegisterSubstitution {
+        substitutions_output[write_index] = RegisterSubstitution {
             original_register: original_register,
             replacement_register: replacement_register
         };

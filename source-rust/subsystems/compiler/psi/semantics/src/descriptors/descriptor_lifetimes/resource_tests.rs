@@ -855,13 +855,17 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
         successors: vec![edge(2), edge(3)],
         ..Default::default()
     };
-    for i in 0..16u64 {
-        let s = slot(1, i);
-        let d = slot(2, i);
-        birth_step.definitions.push(s.clone());
-        split_step.definitions.push(d.clone());
-        split_step.derivations.push((s.clone(), d.clone()));
-        split_step.authority_derivations.push((s, d));
+    for slot_index in 0..16u64 {
+        let source_slot = slot(1, slot_index);
+        let destination_slot = slot(2, slot_index);
+        birth_step.definitions.push(source_slot.clone());
+        split_step.definitions.push(destination_slot.clone());
+        split_step
+            .derivations
+            .push((source_slot.clone(), destination_slot.clone()));
+        split_step
+            .authority_derivations
+            .push((source_slot, destination_slot));
     }
 
     // Left arm keeps all slots in place 2, derives place 2 -> place 4,
@@ -870,17 +874,21 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
         successors: vec![edge(4)],
         ..Default::default()
     };
-    for i in 0..16u64 {
-        let s = slot(2, i);
-        let d = slot(4, i);
-        left_step.definitions.push(d.clone());
-        left_step.derivations.push((s.clone(), d.clone()));
-        left_step.authority_derivations.push((s, d));
+    for slot_index in 0..16u64 {
+        let source_slot = slot(2, slot_index);
+        let destination_slot = slot(4, slot_index);
+        left_step.definitions.push(destination_slot.clone());
+        left_step
+            .derivations
+            .push((source_slot.clone(), destination_slot.clone()));
+        left_step
+            .authority_derivations
+            .push((source_slot, destination_slot));
     }
     left_step.inputs.push((Some(elem(2, 7)), None));
     left_step.inputs.push((Some(slot(2, 9)), None));
-    for i in 10..16u64 {
-        left_step.inputs.push((Some(slot(4, i)), None));
+    for slot_index in 10..16u64 {
+        left_step.inputs.push((Some(slot(4, slot_index)), None));
     }
 
     // Right arm overwrites container `elem(2, 3)` (killing `slot(2, 3)` via prefix
@@ -891,17 +899,21 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
     };
     right_step.definitions.push(elem(2, 3));
     right_step.definitions.push(slot(2, 5));
-    for i in 0..14u64 {
-        let d = slot(5, i);
-        right_step.definitions.push(d.clone());
-        right_step.derivations.push((slot(2, i), d.clone()));
-        right_step.authority_derivations.push((slot(2, i), d));
+    for slot_index in 0..14u64 {
+        let destination_slot = slot(5, slot_index);
+        right_step.definitions.push(destination_slot.clone());
+        right_step
+            .derivations
+            .push((slot(2, slot_index), destination_slot.clone()));
+        right_step
+            .authority_derivations
+            .push((slot(2, slot_index), destination_slot));
     }
 
     // Join step observes slot(2, 0..10).
     let mut join_step = DescriptorFlowStep::default();
-    for i in 0..10u64 {
-        join_step.inputs.push((Some(slot(2, i)), None));
+    for slot_index in 0..10u64 {
+        join_step.inputs.push((Some(slot(2, slot_index)), None));
     }
 
     let mut steps = FlatIdMap::new();
@@ -956,13 +968,13 @@ fn indexed_large_step_matches_unindexed_lifetimes_and_compact_representation() {
         let compact_live: FlatIdSet<_> = compact
             .live_pos
             .iter()
-            .map(|&p| positions[p as usize])
+            .map(|&position_index| positions[position_index as usize])
             .collect();
         let compact_auth = compact.authorized.to_btree_map(positions);
         let compact_surv = compact
             .surviving
             .as_ref()
-            .map(|s| s.to_btree_map(positions))
+            .map(|surviving_slots| surviving_slots.to_btree_map(positions))
             .unwrap_or_else(|| compact_auth.clone());
 
         assert_eq!(

@@ -1382,12 +1382,12 @@ machine bytes_are_valid_utf8_step(
     let outcome: bool8 = match step_index < byte_count {
         false -> true,
         true -> {
-            let base_pos: u64 = start_offset + step_index;
-            let remaining_slice: @[u8] = @bytes[base_pos..bytes.length];
-            let seq_len: u64 = utf8_sequence_len(remaining_slice, byte_count - step_index);
-            match seq_len == 0u64 {
+            let base_position: u64 = start_offset + step_index;
+            let remaining_slice: @[u8] = @bytes[base_position..bytes.length];
+            let seq_length: u64 = utf8_sequence_len(remaining_slice, byte_count - step_index);
+            match seq_length == 0u64 {
                 true -> false,
-                false -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + seq_len)
+                false -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + seq_length)
             }
         }
     };
@@ -1532,14 +1532,10 @@ public machine predicate_set_holds_for_slice(
         true -> {
             let non_empty_ok: bool8 = (predicate_mask & BYTE_PRED_BIT_NON_EMPTY) == 0u64 || byte_count > 0u64;
             let ascii_ok: bool8 = (predicate_mask & BYTE_PRED_BIT_ASCII_ONLY) == 0u64 || bytes_are_ascii_only_step(bytes, start_offset, byte_count, 0u64);
-            let utf8_ok: bool8 = (predicate_mask & BYTE_PRED_BIT_ASCII_ONLY) != 0u64 || (predicate_mask & BYTE_PRED_BIT_VALID_UTF8) == 0u64 || bytes_are_valid_utf8_step(
-                bytes,
-                start_offset,
-                byte_count,
-                0u64
-            );
+            let utf8_valid: bool8 = (predicate_mask & BYTE_PRED_BIT_ASCII_ONLY) != 0u64 || (predicate_mask & BYTE_PRED_BIT_VALID_UTF8) == 0u64
+                || bytes_are_valid_utf8_step(bytes, start_offset, byte_count, 0u64);
             let no_nul_ok: bool8 = (predicate_mask & BYTE_PRED_BIT_NO_NUL) == 0u64 || bytes_have_no_nul_step(bytes, start_offset, byte_count, 0u64);
-            non_empty_ok && ascii_ok && utf8_ok && no_nul_ok
+            non_empty_ok && ascii_ok && utf8_valid && no_nul_ok
         }
     };
     outcome
@@ -1695,38 +1691,38 @@ machine empty_byte_read_predicate_premises(
 machine evaluate_u8_byte_read_predicate_premises(
     input: ByteReadPredicatePremiseInput
 ) -> ByteReadPredicatePremiseResult {
-    let ascii_res: ByteSourceResult = resolve_byte_read_condition(
+    let ascii_result: ByteSourceResult = resolve_byte_read_condition(
         input.ascii_source_status,
         input.ascii_source_term,
         input.has_known_argument_predicates,
         input.known_argument_predicate_mask,
         BYTE_PRED_BIT_ASCII_ONLY
     );
-    let outcome: ByteReadPredicatePremiseResult = match ascii_res.status != VIEW_STATUS_OK && ascii_res.status != VIEW_STATUS_UNPROVED {
-        true -> empty_byte_read_predicate_premises(ascii_res.status),
+    let outcome: ByteReadPredicatePremiseResult = match ascii_result.status != VIEW_STATUS_OK && ascii_result.status != VIEW_STATUS_UNPROVED {
+        true -> empty_byte_read_predicate_premises(ascii_result.status),
         false -> {
-            let no_nul_res: ByteSourceResult = resolve_byte_read_condition(
+            let no_nul_result: ByteSourceResult = resolve_byte_read_condition(
                 input.no_nul_source_status,
                 input.no_nul_source_term,
                 input.has_known_argument_predicates,
                 input.known_argument_predicate_mask,
                 BYTE_PRED_BIT_NO_NUL
             );
-            match no_nul_res.status != VIEW_STATUS_OK && no_nul_res.status != VIEW_STATUS_UNPROVED {
-                true -> empty_byte_read_predicate_premises(no_nul_res.status),
+            match no_nul_result.status != VIEW_STATUS_OK && no_nul_result.status != VIEW_STATUS_UNPROVED {
+                true -> empty_byte_read_predicate_premises(no_nul_result.status),
                 false -> {
-                    let emit_ascii: bool8 = ascii_res.status == VIEW_STATUS_OK;
-                    let emit_no_nul: bool8 = no_nul_res.status == VIEW_STATUS_OK;
+                    let emit_ascii: bool8 = ascii_result.status == VIEW_STATUS_OK;
+                    let emit_no_nul: bool8 = no_nul_result.status == VIEW_STATUS_OK;
                     ByteReadPredicatePremiseResult {
                         status: VIEW_STATUS_OK,
                         emit_ascii_upper_bound: emit_ascii,
-                        ascii_condition: ascii_res.term,
+                        ascii_condition: ascii_result.term,
                         ascii_upper_limit: match emit_ascii {
                             true -> 127u64,
                             false -> 0u64
                         },
                         emit_no_nul_lower_bound: emit_no_nul,
-                        no_nul_condition: no_nul_res.term,
+                        no_nul_condition: no_nul_result.term,
                         no_nul_lower_limit: match emit_no_nul {
                             true -> 1u64,
                             false -> 0u64
@@ -1841,8 +1837,8 @@ machine check_representation_count_after_backing(
     let plain_target_ok: bool8 = input.target_element_requires_empty && !input.target_element_has_scalar_restriction;
     let quals_ok: bool8 = input.restorable_selection_valid && input.restorable_whole_empty && input.restorable_projected_empty && input.additional_input_qualifications_empty;
     let borrowed_ok: bool8 = input.backing_storage_kind == STORAGE_BORROWED && input.storage_access_shared_ok;
-    let preceding_is_len: bool8 = input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH || input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH;
-    let measured_ok: bool8 = input.after_position >= 2u64 && preceding_is_len && input.preceding_same_coordinate && input.preceding_has_scalar_result
+    let preceding_is_length: bool8 = input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH || input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH;
+    let measured_ok: bool8 = input.after_position >= 2u64 && preceding_is_length && input.preceding_same_coordinate && input.preceding_has_scalar_result
         && input.preceding_result_id == input.source_length_value && input.preceding_result_is_u64;
     let outcome: RepresentationCountResult = match plain_target_ok && quals_ok && borrowed_ok {
         false -> representation_count_err(VIEW_STATUS_VIOLATION),
@@ -2148,15 +2144,15 @@ machine check_observed_operand_slot(
     requires operand_count == 1u64 || operand_count == 2u64
     requires ordinal < operand_count
 {
-    let arg_status: u64 = check_byte_operand_argument(
+    let argument_status: u64 = check_byte_operand_argument(
         slot.operand_kind,
         slot.source_access,
         slot.field_carrier_valid,
         slot.field_found,
         slot.field_has_byte_carrier
     );
-    let outcome: u64 = match arg_status == VIEW_STATUS_OK {
-        false -> arg_status,
+    let outcome: u64 = match argument_status == VIEW_STATUS_OK {
+        false -> argument_status,
         true -> {
             let readable_status: u64 = check_readable_byte_view(
                 slot.readable_shape_kind,
@@ -2168,11 +2164,11 @@ machine check_observed_operand_slot(
                 false -> readable_status,
                 true -> {
                     let required_back_delta: u64 = (operand_count + 1u64) - ordinal;
-                    let expected_measure_op: u64 = match slot.operand_kind == OBS_OPERAND_WHOLE {
+                    let expected_measure_operation: u64 = match slot.operand_kind == OBS_OPERAND_WHOLE {
                         true -> BYTE_OP_BYTE_SEQUENCE_LENGTH,
                         false -> BYTE_OP_STRUCTURAL_BYTE_FIELD_LENGTH
                     };
-                    let measured_ok: bool8 = after_position >= required_back_delta && slot.measurement_op_kind == expected_measure_op && slot.measurement_source_matches
+                    let measured_ok: bool8 = after_position >= required_back_delta && slot.measurement_op_kind == expected_measure_operation && slot.measurement_source_matches
                         && slot.measurement_has_scalar_result && slot.measurement_result_id == slot.operand_length_id && slot.measurement_result_is_u64;
                     match measured_ok {
                         true -> VIEW_STATUS_OK,
@@ -2371,8 +2367,8 @@ public machine check_subslice_operation(
     input: SubsliceCheckInput
 ) -> u64 {
     let is_byte_subslice: bool8 = input.op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
-    let is_elem_subslice: bool8 = input.op_kind == BYTE_OP_ELEMENT_VIEW_SUBSLICE;
-    let outcome: u64 = match (is_byte_subslice || is_elem_subslice) && input.has_structural_result {
+    let is_element_subslice: bool8 = input.op_kind == BYTE_OP_ELEMENT_VIEW_SUBSLICE;
+    let outcome: u64 = match (is_byte_subslice || is_element_subslice) && input.has_structural_result {
         false -> VIEW_STATUS_FOREIGN,
         true -> {
             let access_valid: bool8 = input.has_descriptor_access && (input.descriptor_access == |view_cells|::ACCESS_SHARED_BORROW || input.descriptor_access == |view_cells|::ACCESS_MUTABLE_BORROW);
@@ -2383,35 +2379,35 @@ public machine check_subslice_operation(
                         true -> MULTIPLICITY_AFFINE,
                         false -> MULTIPLICITY_UNRESTRICTED
                     };
-                    let header_ok: bool8 = input.result_multiplicity == expected_multiplicity && input.result_qualifications_empty && !(!is_elem_subslice
+                    let header_ok: bool8 = input.result_multiplicity == expected_multiplicity && input.result_qualifications_empty && !(!is_element_subslice
                         && !input.result_projected_qualifications_empty) && input.result_qualification_establishments_empty && input.result_additional_input_qualifications_empty
                         && input.result_claims_empty && input.root_kind_matches_operation_result;
                     match header_ok {
                         false -> VIEW_STATUS_FOREIGN,
                         true -> {
-                            let has_element: bool8 = is_elem_subslice && input.selected_shape_kind == VIEW_SHAPE_ELEMENT_VIEW;
+                            let has_element: bool8 = is_element_subslice && input.selected_shape_kind == VIEW_SHAPE_ELEMENT_VIEW;
                             let selected_ok: bool8 = descriptor_shape_admits(
                                 input.selected_shape_kind,
                                 input.selected_element_id,
                                 input.selected_has_access,
                                 input.selected_access,
-                                is_elem_subslice,
+                                is_element_subslice,
                                 has_element,
                                 input.selected_element_id,
                                 input.descriptor_access
                             );
-                            let dest_ok: bool8 = descriptor_shape_admits(
+                            let destination_valid: bool8 = descriptor_shape_admits(
                                 input.destination_shape_kind,
                                 input.destination_element_id,
                                 input.destination_has_access,
                                 input.destination_access,
-                                is_elem_subslice,
+                                is_element_subslice,
                                 has_element,
                                 input.selected_element_id,
                                 input.descriptor_access
                             );
-                            let access_and_reborrow_ok: bool8 = selected_ok && dest_ok && input.source_access == input.descriptor_access && input.storage_access_ok
-                                && input.descriptor_reborrow_shapes_match;
+                            let access_and_reborrow_ok: bool8 = selected_ok && destination_valid && input.source_access == input.descriptor_access
+                                && input.storage_access_ok && input.descriptor_reborrow_shapes_match;
                             match access_and_reborrow_ok {
                                 false -> VIEW_STATUS_VIOLATION,
                                 true ->
@@ -2450,7 +2446,7 @@ machine authenticate_backing_path_step(
         true -> false,
         false -> {
             let hop: BackingPathHopNode = path_nodes[node_index];
-            let param_descriptor_ok: bool8 = hop.root_is_parameter && hop.has_byte_shape && hop.storage_access_ok && descriptor_matches_with_arrival(
+            let parameter_descriptor_valid: bool8 = hop.root_is_parameter && hop.has_byte_shape && hop.storage_access_ok && descriptor_matches_with_arrival(
                 hop.byte_shape_kind,
                 hop.byte_shape_element_id,
                 hop.byte_shape_has_access,
@@ -2461,7 +2457,7 @@ machine authenticate_backing_path_step(
                 expected_element_id,
                 requested_access
             );
-            match param_descriptor_ok {
+            match parameter_descriptor_valid {
                 true -> true,
                 false ->
                     match hop.tip_node_kind == BACKING_NODE_REFERENCE {
@@ -2578,7 +2574,7 @@ machine authenticate_backing_argument_origin(
     current_machine_id: u64,
     converted_source: u64
 ) -> bool8 {
-    let param_short_circuit: bool8 = origin.root_is_parameter && origin.has_direct_param_shape && origin.direct_param_storage_access_ok && descriptor_matches_with_arrival(
+    let parameter_short_circuit: bool8 = origin.root_is_parameter && origin.has_direct_param_shape && origin.direct_param_storage_access_ok && descriptor_matches_with_arrival(
         origin.direct_param_shape_kind,
         origin.direct_param_element_id,
         origin.direct_param_has_access,
@@ -2589,7 +2585,7 @@ machine authenticate_backing_argument_origin(
         expected_element_id,
         requested_access
     );
-    transition param_short_circuit {
+    transition parameter_short_circuit {
         true -> true,
         false ->
             authenticate_projected_backing(
@@ -2805,7 +2801,7 @@ machine authenticate_all_locations_step(
                     match location.origin_offset <= origins.length && location.origin_count <= origins.length - location.origin_offset {
                         false -> VIEW_STATUS_FOREIGN,
                         true -> {
-                            let loc_status: u64 = authenticate_location_origins_step(
+                            let local_status: u64 = authenticate_location_origins_step(
                                 origins,
                                 path_nodes,
                                 location.origin_offset,
@@ -2818,8 +2814,8 @@ machine authenticate_all_locations_step(
                                 requested_access,
                                 current_machine_id
                             );
-                            match loc_status == VIEW_STATUS_OK {
-                                false -> loc_status,
+                            match local_status == VIEW_STATUS_OK {
+                                false -> local_status,
                                 true ->
                                     authenticate_all_locations_step(
                                         locations,
@@ -2883,8 +2879,8 @@ public machine check_fixed_array_view(
     let outcome: u64 = match input.has_structural_result && input.result_shape_kind == VIEW_SHAPE_REFERENCE {
         false -> VIEW_STATUS_FOREIGN,
         true -> {
-            let ref_access_valid: bool8 = input.result_ref_access == |view_cells|::ACCESS_SHARED_BORROW || input.result_ref_access == |view_cells|::ACCESS_MUTABLE_BORROW;
-            match ref_access_valid {
+            let reference_access_valid: bool8 = input.result_ref_access == |view_cells|::ACCESS_SHARED_BORROW || input.result_ref_access == |view_cells|::ACCESS_MUTABLE_BORROW;
+            match reference_access_valid {
                 false -> VIEW_STATUS_VIOLATION,
                 true -> {
                     let header_ok: bool8 = input.referent_is_fixed_array && input.result_multiplicity == MULTIPLICITY_AFFINE && input.result_qualifications_empty
@@ -2934,8 +2930,8 @@ public machine check_fixed_array_view(
 public machine check_fixed_array_goal(
     input: FixedArrayGoalInput
 ) -> u64 {
-    let valid_measure_op: bool8 = input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH || input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH;
-    let measured_ok: bool8 = input.after_position >= 2u64 && valid_measure_op && input.preceding_source_matches && input.preceding_has_scalar_result
+    let valid_measure_operation: bool8 = input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH || input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH;
+    let measured_ok: bool8 = input.after_position >= 2u64 && valid_measure_operation && input.preceding_source_matches && input.preceding_has_scalar_result
         && input.preceding_result_id == input.expected_length_id && input.length_type_is_u64 && input.has_canonical_safety_goal;
     transition measured_ok {
         true -> VIEW_STATUS_OK,
@@ -2947,11 +2943,11 @@ public machine check_fixed_array_goal(
 public machine check_subslice_goal(
     input: SubsliceGoalInput
 ) -> u64 {
-    let expected_measure_op: u64 = match input.is_typed_element_view {
+    let expected_measure_operation: u64 = match input.is_typed_element_view {
         true -> BYTE_OP_ELEMENT_VIEW_LENGTH,
         false -> BYTE_OP_BYTE_SEQUENCE_LENGTH
     };
-    let measured_ok: bool8 = input.after_position >= 2u64 && input.preceding_op_kind == expected_measure_op && input.preceding_source_matches
+    let measured_ok: bool8 = input.after_position >= 2u64 && input.preceding_op_kind == expected_measure_operation && input.preceding_source_matches
         && input.preceding_has_scalar_result && input.preceding_result_id == input.expected_length_id && input.start_type_is_u64 && input.end_type_is_u64
         && input.length_type_is_u64 && input.has_canonical_bounds_goal;
     transition measured_ok {
@@ -3750,14 +3746,14 @@ machine evaluate_operation_result_byte_source(
     place_index: u64,
     node: ByteSourcePlaceNode
 ) -> ByteSourceResult {
-    let admitted_op: bool8 = node.producer_op_kind == BYTE_OP_CALL_STRUCTURAL_PAIR || node.producer_op_kind == BYTE_OP_CALL_MACHINE || node.producer_op_kind == BYTE_OP_BOUNDARY_CALL
+    let admitted_operation: bool8 = node.producer_op_kind == BYTE_OP_CALL_STRUCTURAL_PAIR || node.producer_op_kind == BYTE_OP_CALL_MACHINE || node.producer_op_kind == BYTE_OP_BOUNDARY_CALL
         || node.producer_op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY
         || node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE;
-    let conditional_op: bool8 = node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
+    let conditional_operation: bool8 = node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
     let outcome: ByteSourceResult = match 0u8 {
-        _ if !admitted_op -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
+        _ if !admitted_operation -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
         _ if node.establishes_predicate -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
-        _ if conditional_op && node.is_shared_readable_byte_view ->
+        _ if conditional_operation && node.is_shared_readable_byte_view ->
             ByteSourceResult {
                 status: VIEW_STATUS_OK,
                 term: symbolic_predicate_term(predicate_kind, place_index, false)
@@ -3866,7 +3862,7 @@ machine resolve_byte_source_chain_step(
                             },
                         true -> {
                             chain_places[chain_len] = current_place;
-                            let next_chain_len: u64 = chain_len + 1u64;
+                            let next_chain_length: u64 = chain_len + 1u64;
                             let node: ByteSourcePlaceNode = places[current_place];
                             let is_forward: bool8 = node.root_kind == ROOT_KIND_OPERATION_RESULT && node.forwards_whole_source && (node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE
                                 || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY);
@@ -3880,7 +3876,7 @@ machine resolve_byte_source_chain_step(
                                         place_states,
                                         cached_terms,
                                         chain_places,
-                                        next_chain_len,
+                                        next_chain_length,
                                         steps_remaining - 1u64
                                     ),
                                 false ->
@@ -3892,7 +3888,7 @@ machine resolve_byte_source_chain_step(
                                         place_states,
                                         cached_terms,
                                         chain_places,
-                                        next_chain_len
+                                        next_chain_length
                                     )
                             }
                         }
@@ -4133,11 +4129,11 @@ machine scan_saved_predicate_candidates_step(
                     },
                 _ if dec.action == 2u64 -> {
                     let is_later: bool8 = !has_saved || candidate.dominates_rank >= saved_dominates_rank;
-                    let next_val: u64 = match is_later {
+                    let next_value: u64 = match is_later {
                         true -> candidate.result_value_id,
                         false -> saved_value_id
                     };
-                    let next_op: u64 = match is_later {
+                    let next_operation: u64 = match is_later {
                         true -> candidate.operation_id,
                         false -> saved_operation_id
                     };
@@ -4152,8 +4148,8 @@ machine scan_saved_predicate_candidates_step(
                         alias_hops,
                         step_index + 1u64,
                         true,
-                        next_val,
-                        next_op,
+                        next_value,
+                        next_operation,
                         next_rank,
                         retired
                     )
@@ -4992,8 +4988,8 @@ public machine check_readable_byte_recast_coverage(
             // Count them in 2^16 chunks of 2^64 to keep both ranks in u64.
             mutable stack: [RecastFrame; 65];
             stack[0u64] = RecastFrame { node_index: root_type_index, cursor: 0u64, covered: 0u64 };
-            let ok: bool8 = verify_recast_stack(nodes, fields, @mutable stack[..], 0u64, 65535u64, MAX_U64);
-            match ok {
+            let verify_recast_stack_result: bool8 = verify_recast_stack(nodes, fields, @mutable stack[..], 0u64, 65535u64, MAX_U64);
+            match verify_recast_stack_result {
                 true -> ByteRecastCoverageResult { admitted: true, tight_byte_extent: requested_byte_length },
                 false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
             }

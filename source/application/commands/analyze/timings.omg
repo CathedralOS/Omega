@@ -1,10 +1,10 @@
 // Progress and measured work for one source analyze invocation. Only this
 // adapter reads the clock. No measurements enter a finding or wire report.
-use arguments/invocation.omg as args;
+use arguments/invocation.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_tools;
 use {source_analysis}/timings.omg as counters;
-use {system}/console/stderr.omg as err;
+use {system}/console/stderr.omg;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
 
@@ -65,8 +65,8 @@ machine write_count(
     reaches |process|::StandardError
 {
     mutable digits: [u8; 20];
-    let end: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, value);
-    |err|::ErrorConsole::write(@digits[..end]);
+    let end: u64 = |source_tools|::append_u64_decimal(@mutable digits[..], 0, value);
+    |stderr|::ErrorConsole::write(@digits[..end]);
 }
 
 machine end_stage(
@@ -75,11 +75,11 @@ machine end_stage(
     reaches |process|::StandardError + |time_host|::TimeHost
 {
     let elapsed: u64 = elapsed_ns(trace.stage_started);
-    |err|::ErrorConsole::write("analysis end ");
-    |err|::ErrorConsole::write(stage_name(trace.current));
-    |err|::ErrorConsole::write(" elapsed_ns=");
+    |stderr|::ErrorConsole::write("analysis end ");
+    |stderr|::ErrorConsole::write(stage_name(trace.current));
+    |stderr|::ErrorConsole::write(" elapsed_ns=");
     write_count(elapsed);
-    |err|::ErrorConsole::write_line("");
+    |stderr|::ErrorConsole::write_line("");
 }
 
 // Announce before doing the work, so a refusal retains the last stage reached.
@@ -98,8 +98,8 @@ public machine begin(
                 },
                 false -> end_stage(trace)
             };
-            |err|::ErrorConsole::write("analysis begin ");
-            |err|::ErrorConsole::write_line(stage_name(stage));
+            |stderr|::ErrorConsole::write("analysis begin ");
+            |stderr|::ErrorConsole::write_line(stage_name(stage));
             trace.current = stage;
             trace.stage_started = |time|::instant_now();
         }
@@ -170,25 +170,25 @@ machine row(
 )
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("analysis part ");
-    |err|::ErrorConsole::write(name);
-    |err|::ErrorConsole::write(" elapsed_ns=");
+    |stderr|::ErrorConsole::write("analysis part ");
+    |stderr|::ErrorConsole::write(name);
+    |stderr|::ErrorConsole::write(" elapsed_ns=");
     write_count(part.elapsed_nanos);
-    |err|::ErrorConsole::write(" calls=");
+    |stderr|::ErrorConsole::write(" calls=");
     write_count(part.calls);
     match scratch {
         true -> {
-            |err|::ErrorConsole::write(" peak_scratch_bytes=");
+            |stderr|::ErrorConsole::write(" peak_scratch_bytes=");
             write_count(part.peak_scratch_bytes);
         },
         false -> {}
     };
-    |err|::ErrorConsole::write_line("");
+    |stderr|::ErrorConsole::write_line("");
 }
 
 public machine finish(
     trace: @Trace,
-    request: |args|::AnalyzeRequest
+    request: |invocation|::AnalyzeRequest
 )
     reaches |process|::StandardError + |time_host|::TimeHost
 {
@@ -218,9 +218,9 @@ public machine finish(
                 false -> {}
             };
             row("report", trace.parts.report, false);
-            |err|::ErrorConsole::write("analysis total elapsed_ns=");
+            |stderr|::ErrorConsole::write("analysis total elapsed_ns=");
             write_count(total);
-            |err|::ErrorConsole::write_line("");
+            |stderr|::ErrorConsole::write_line("");
         }
     };
 }

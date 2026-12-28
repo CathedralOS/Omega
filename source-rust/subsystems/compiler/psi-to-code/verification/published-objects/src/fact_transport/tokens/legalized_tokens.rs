@@ -460,8 +460,8 @@ fn collect_closed_direct_call_constants(
         if sites.is_empty() {
             continue;
         }
-        let param_count = machine.contract.parameters.len();
-        if sites.iter().any(|row| row.2.len() != param_count) {
+        let parameter_count = machine.contract.parameters.len();
+        if sites.iter().any(|row| row.2.len() != parameter_count) {
             continue;
         }
         for (slot, parameter) in machine.contract.parameters.iter().enumerate() {

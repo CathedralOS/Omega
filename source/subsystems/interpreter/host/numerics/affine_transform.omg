@@ -1,5 +1,5 @@
 // Interpret macOS CoreGraphics `_CGAffineTransformMake` (`AffineTransformImport`)
-use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/collections/byte_observation.omg;
 // as a shared six-double C word-record admission returning a materialized
 // six-field aggregate over IEEE-754 Binary64 bit words.
 // Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/affine_transform.rs` 1:1.
@@ -112,12 +112,12 @@ machine bytes_equal(
             false -> {
                 match {
                     first_slice.length - byte_index >= 8u64 ->
-                        match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u64_le(first_slice, byte_index) == |byte_observation|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
                             false -> false
                         },
                     first_slice.length - byte_index >= 4u64 ->
-                        match |byte_obs|::load_u32_le(first_slice, byte_index) == |byte_obs|::load_u32_le(second_slice, byte_index) {
+                        match |byte_observation|::load_u32_le(first_slice, byte_index) == |byte_observation|::load_u32_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 4u64),
                             false -> false
                         },

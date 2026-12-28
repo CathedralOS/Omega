@@ -65,9 +65,10 @@ public data LeafPathResult [copy] {
 }
 
 public machine is_plain_packed_type(
-    ty: ScalarArrayTypeRow
+    scalar_array_type_row: ScalarArrayTypeRow
 ) -> bool8 {
-    ty.is_copyable && !ty.owns_linear_claim && !ty.has_restriction && !ty.has_requires && !ty.has_quotient && !ty.has_cleanup
+    scalar_array_type_row.is_copyable && !scalar_array_type_row.owns_linear_claim && !scalar_array_type_row.has_restriction && !scalar_array_type_row.has_requires
+        && !scalar_array_type_row.has_quotient && !scalar_array_type_row.has_cleanup
 }
 
 machine find_sa_type_step(
@@ -359,19 +360,19 @@ public machine validate_packed_array_role(
     let outcome: bool8 = match !spec.valid {
         true -> false,
         false -> {
-            let arr_pos: u64 = find_sa_type_step(types, 0u64, root);
-            match arr_pos < types.length {
+            let array_position: u64 = find_sa_type_step(types, 0u64, root);
+            match array_position < types.length {
                 false -> false,
                 true -> {
-                    let array: ScalarArrayTypeRow = types[arr_pos];
+                    let array: ScalarArrayTypeRow = types[array_position];
                     match array.shape != SA_SHAPE_FIXED_ARRAY || !array.has_literal_len || array.literal_len != spec.lanes || !is_plain_packed_type(array) {
                         true -> false,
                         false -> {
-                            let leaf_pos: u64 = find_sa_type_step(types, 0u64, array.element_type);
-                            match leaf_pos < types.length {
+                            let leaf_position: u64 = find_sa_type_step(types, 0u64, array.element_type);
+                            match leaf_position < types.length {
                                 false -> false,
                                 true -> {
-                                    let leaf: ScalarArrayTypeRow = types[leaf_pos];
+                                    let leaf: ScalarArrayTypeRow = types[leaf_position];
                                     match leaf.shape != SA_SHAPE_PRIMITIVE_SCALAR || leaf.scalar_kind != spec.scalar_kind {
                                         true -> false,
                                         false -> {
@@ -397,7 +398,7 @@ machine collect_dims_step(
     steps_left: u64,
     dims: @mutable [u64],
     depth: u64,
-    acc_count: u64,
+    accumulator_count: u64,
     saw_zero: bool8,
     overflowed: bool8
 ) -> LeafCountResult
@@ -429,12 +430,12 @@ machine collect_dims_step(
                                                         steps_left - 1u64,
                                                         dims,
                                                         depth + 1u64,
-                                                        acc_count,
+                                                        accumulator_count,
                                                         saw_zero,
                                                         overflowed
                                                     ),
                                                 false -> {
-                                                    match acc_count <= 4294967295u64 {
+                                                    match accumulator_count <= 4294967295u64 {
                                                         false ->
                                                             collect_dims_step(types, row.element_type, steps_left - 1u64, dims, depth + 1u64, 0u64, false, true),
                                                         true -> {
@@ -457,7 +458,7 @@ machine collect_dims_step(
                                                                         steps_left - 1u64,
                                                                         dims,
                                                                         depth + 1u64,
-                                                                        acc_count * row.literal_len,
+                                                                        accumulator_count * row.literal_len,
                                                                         false,
                                                                         false
                                                                     )
@@ -480,7 +481,11 @@ machine collect_dims_step(
                                         false -> {
                                             match overflowed {
                                                 true -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
-                                                false -> LeafCountResult { valid: true, leaf_type_id: row.type_id, count: acc_count }
+                                                false -> LeafCountResult {
+                                                        valid: true,
+                                                        leaf_type_id: row.type_id,
+                                                        count: accumulator_count
+                                                    }
                                             }
                                         }
                                     }
@@ -531,7 +536,7 @@ machine count_dims_depth_step(
 machine decompose_ordinal_step(
     dims: @[u64],
     position: u64,
-    rem_ordinal: u64,
+    remaining_ordinal: u64,
     out_indices: @mutable [u64]
 ) -> bool8
     requires position <= dims.length
@@ -542,12 +547,12 @@ machine decompose_ordinal_step(
         true -> true,
         false -> {
             let index: u64 = position - 1u64;
-            let dim_len: u64 = dims[index];
-            match dim_len == 0u64 {
+            let dim_length: u64 = dims[index];
+            match dim_length == 0u64 {
                 true -> false,
                 false -> {
-                    out_indices[index] = rem_ordinal % dim_len;
-                    decompose_ordinal_step(dims, index, rem_ordinal / dim_len, out_indices)
+                    out_indices[index] = remaining_ordinal % dim_length;
+                    decompose_ordinal_step(dims, index, remaining_ordinal / dim_length, out_indices)
                 }
             }
         }

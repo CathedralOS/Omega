@@ -14,32 +14,32 @@
 //   (`packed.omg`)
 
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use lowering/binding.omg as ab;
-use encoding.omg as enc;
-use lowering/frame.omg as fr;
-use selection/memory.omg as mem;
-use selection/operands.omg as opd;
+use lowering/binding.omg;
+use encoding.omg;
+use lowering/frame.omg;
+use selection/memory.omg;
+use selection/operands.omg;
 use selection/operations.omg as ops;
-use selection/references.omg as refs;
+use selection/references.omg;
 use tape.omg;
 
 // 1. binding.omg
 public machine alpha_reg_fixed(
     reg_num: u8
-) -> |ab|::AlphaReg {
-    |ab|::reg_fixed(reg_num)
+) -> |binding|::AlphaReg {
+    |binding|::reg_fixed(reg_num)
 }
 
 public machine alpha_bind_instructions(
-    code: @[|ab|::AlphaInst],
-    homes: @[|ab|::AlphaHome],
+    code: @[|binding|::AlphaInst],
+    homes: @[|binding|::AlphaHome],
     frame_size_bytes: u64,
-    saved_registers: @[|ab|::SavedRegEntry],
+    saved_registers: @[|binding|::SavedRegEntry],
     spill_offsets: @[u64],
     local_offsets: @[u64],
-    out: @mutable [|ab|::AlphaInst]
-) -> |ab|::BindResult {
-    |ab|::bind_alpha_instructions(code, homes, frame_size_bytes, saved_registers, spill_offsets, local_offsets, out)
+    out: @mutable [|binding|::AlphaInst]
+) -> |binding|::BindResult {
+    |binding|::bind_alpha_instructions(code, homes, frame_size_bytes, saved_registers, spill_offsets, local_offsets, out)
 }
 
 // 2. encoding.omg
@@ -55,15 +55,16 @@ public machine alpha_encode(
     out: @mutable [u8],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |enc|::Outcome
+) -> |encoding|::Outcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
     requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    |enc|::encode(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, out, labels, functions)
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
+    |encoding|::encode(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, out, labels, functions)
 }
 
 public machine alpha_encode_with_imports(
@@ -75,19 +76,20 @@ public machine alpha_encode_with_imports(
     bf_terminators: @[|bound|::BoundTerminatorEntry],
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
-    imports: @[|enc|::AlphaPackageSymbol],
+    imports: @[|encoding|::AlphaPackageSymbol],
     out: @mutable [u8],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |enc|::Outcome
+) -> |encoding|::Outcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
     requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    |enc|::encode_with_imports(
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
+    |encoding|::encode_with_imports(
         program,
         bf_functions,
         bf_parameter_moves,
@@ -113,20 +115,21 @@ public machine alpha_encode_package(
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
     base_address: u64,
-    imports: @[|enc|::AlphaPackageSymbol],
+    imports: @[|encoding|::AlphaPackageSymbol],
     out: @mutable [u8],
-    exported_symbols: @mutable [|enc|::AlphaPackageSymbol],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |enc|::PackageOutcome
+) -> |encoding|::PackageOutcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
     requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    |enc|::encode_package(
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
+    |encoding|::encode_package(
         program,
         bf_functions,
         bf_parameter_moves,
@@ -154,21 +157,22 @@ public machine alpha_encode_package_relocatable(
     bf_trapping: @[|bound|::TrappingInteger],
     bf_arg_rows: @[|bound|::CallArgument],
     base_address: u64,
-    imports: @[|enc|::AlphaPackageSymbol],
+    imports: @[|encoding|::AlphaPackageSymbol],
     out: @mutable [u8],
-    exported_symbols: @mutable [|enc|::AlphaPackageSymbol],
-    pending_patches: @mutable [|enc|::AlphaCallPatch],
+    exported_symbols: @mutable [|encoding|::AlphaPackageSymbol],
+    pending_patches: @mutable [|encoding|::AlphaCallPatch],
     labels: @mutable [u64],
     functions: @mutable [u64]
-) -> |enc|::RelocatablePackageOutcome
+) -> |encoding|::RelocatablePackageOutcome
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
     requires bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
     requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    |enc|::encode_package_relocatable(
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
+    |encoding|::encode_package_relocatable(
         program,
         bf_functions,
         bf_parameter_moves,
@@ -190,44 +194,44 @@ public machine alpha_encode_package_relocatable(
 public machine alpha_patch_package_calls(
     tape: @mutable [u8],
     base_address: u64,
-    patches: @[|enc|::AlphaCallPatch],
-    symbols: @[|enc|::AlphaPackageSymbol]
+    patches: @[|encoding|::AlphaCallPatch],
+    symbols: @[|encoding|::AlphaPackageSymbol]
 ) -> bool8 {
-    |enc|::patch_package_calls(tape, base_address, patches, symbols)
+    |encoding|::patch_package_calls(tape, base_address, patches, symbols)
 }
 
 public machine alpha_encode_entry_stub(
     entry_address: u64,
     out: @mutable [u8]
-) -> |enc|::Outcome {
-    |enc|::encode_entry_stub(entry_address, out)
+) -> |encoding|::Outcome {
+    |encoding|::encode_entry_stub(entry_address, out)
 }
 
 public machine alpha_emit_indirect_dispatch_stub(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
-    targets: @[|enc|::IndirectDispatchTarget]
+    targets: @[|encoding|::IndirectDispatchTarget]
 ) -> bool8 {
-    |enc|::emit_indirect_dispatch_stub(table, out, targets)
+    |encoding|::emit_indirect_dispatch_stub(table, out, targets)
 }
 
 public machine alpha_peephole_pass(
-    code: @[|ab|::AlphaInst],
-    out: @mutable [|ab|::AlphaInst]
+    code: @[|binding|::AlphaInst],
+    out: @mutable [|binding|::AlphaInst]
 ) -> u64 {
-    |enc|::peephole_pass(code, out)
+    |encoding|::peephole_pass(code, out)
 }
 
 public machine alpha_compact_code(
-    input: @[|ab|::AlphaInst],
-    pass1_buf: @mutable [|ab|::AlphaInst],
+    input: @[|binding|::AlphaInst],
+    pass1_buf: @mutable [|binding|::AlphaInst],
     const_vals_buf: @mutable [u64],
     pool_vals_buf: @mutable [u64],
     pool_regs_buf: @mutable [u8],
-    startup_out: @mutable [|ab|::AlphaInst],
-    compacted_out: @mutable [|ab|::AlphaInst]
-) -> |enc|::AlphaCompactResult {
-    |enc|::compact_code(input, pass1_buf, const_vals_buf, pool_vals_buf, pool_regs_buf, startup_out, compacted_out)
+    startup_out: @mutable [|binding|::AlphaInst],
+    compacted_out: @mutable [|binding|::AlphaInst]
+) -> |encoding|::AlphaCompactResult {
+    |encoding|::compact_code(input, pass1_buf, const_vals_buf, pool_vals_buf, pool_regs_buf, startup_out, compacted_out)
 }
 
 // 3. frame.omg
@@ -239,24 +243,24 @@ public machine alpha_read_home(
     spill: u16,
     destination: u8
 ) -> bool8 {
-    |fr|::read_home(table, out, func, register, spill, destination)
+    |frame|::read_home(table, out, func, register, spill, destination)
 }
 
 // 4. operands.omg
 public machine alpha_describe_block(
     source_block: u64,
-    code: @[|ab|::AlphaInst],
-    out_instructions: @mutable [|opd|::AlphaScalarInstruction],
+    code: @[|binding|::AlphaInst],
+    out_instructions: @mutable [|operands|::AlphaScalarInstruction],
     out_successors: @mutable [u64]
-) -> |opd|::AlphaBlockDescription {
-    |opd|::describe_alpha_block(source_block, code, out_instructions, out_successors)
+) -> |operands|::AlphaBlockDescription {
+    |operands|::describe_alpha_block(source_block, code, out_instructions, out_successors)
 }
 
 // 5. operations.omg / memory.omg
 public machine alpha_emit_atomic_fence(
     has_result: bool8
 ) -> bool8 {
-    |mem|::emit_atomic_fence(has_result)
+    |memory|::emit_atomic_fence(has_result)
 }
 
 public machine alpha_emit_console_read_byte(
@@ -292,7 +296,7 @@ public machine alpha_emit_core_resident_store(
     byte_offset: u64,
     byte_size: u64
 ) -> bool8 {
-    |refs|::emit_core_resident_store(table, out, address_reg, source_kind, value_or_src_reg, length_reg, pointer_offsets, byte_offset, byte_size)
+    |references|::emit_core_resident_store(table, out, address_reg, source_kind, value_or_src_reg, length_reg, pointer_offsets, byte_offset, byte_size)
 }
 
 public machine alpha_emit_core_resident_load(
@@ -303,7 +307,7 @@ public machine alpha_emit_core_resident_load(
     value_offset: u64,
     value_byte_size: u64
 ) -> bool8 {
-    |refs|::emit_core_resident_load(table, out, dst_slot_ptr_reg, address_reg, value_offset, value_byte_size)
+    |references|::emit_core_resident_load(table, out, dst_slot_ptr_reg, address_reg, value_offset, value_byte_size)
 }
 
 public machine alpha_emit_core_resident_project(
@@ -320,7 +324,7 @@ public machine alpha_emit_core_resident_project(
     scalar_width_bytes: u8,
     scalar_signed: bool8
 ) -> bool8 {
-    |refs|::emit_core_resident_project(
+    |references|::emit_core_resident_project(
         table,
         out,
         dst_slot_ptr_reg,

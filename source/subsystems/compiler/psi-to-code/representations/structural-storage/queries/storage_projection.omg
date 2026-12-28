@@ -2,7 +2,7 @@
 // inline byte field, or inline scalar field.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/structural-storage/queries/src/storage_projection.rs` 1:1.
 
-use schema.omg as sch;
+use schema.omg;
 
 public const PROJ_NONE: u8 = 0u8;
 public const PROJ_ENDPOINT: u8 = 1u8;
@@ -40,9 +40,9 @@ public machine proj_none(
 }
 
 public machine shared_view_declaration(
-    decl: |sch|::StructuralTypeDesc
+    decl: |schema|::StructuralTypeDesc
 ) -> bool8 {
-    |sch|::is_view_descriptor_shape(decl.shape_kind)
+    |schema|::is_view_descriptor_shape(decl.shape_kind)
 }
 
 public machine projection_matches(
@@ -66,45 +66,45 @@ public machine projection_matches(
 }
 
 machine resolve_step(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
-    current: |sch|::StructuralTypeDesc,
+    declarations: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    current: |schema|::StructuralTypeDesc,
     has_payload: bool8,
-    payload_range: |sch|::PoolRange,
-    seg: |sch|::PathSegment
-) -> |sch|::OptTypeId {
-    let outcome: |sch|::OptTypeId = match seg.kind {
+    payload_range: |schema|::PoolRange,
+    segment: |schema|::PathSegment
+) -> |schema|::OptTypeId {
+    let outcome: |schema|::OptTypeId = match segment.kind {
         6u8 -> // SEG_REPRESENTATION_VIEW
-            match current.shape_kind == |sch|::SHAPE_REFERENCE {
-                true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+            match current.shape_kind == |schema|::SHAPE_REFERENCE {
+                true -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> {
-                    let vidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, seg.arg0);
+                    let vidx: |schema|::OptIndex = |schema|::unique_decl_index(declarations, segment.arg0);
                     match vidx.found {
-                        true -> |sch|::OptTypeId { found: true, type_id: seg.arg0 },
-                        _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+                        true -> |schema|::OptTypeId { found: true, type_id: segment.arg0 },
+                        _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
                     }
                 }
             },
         0u8 -> { // SEG_FIELD
-            let fr: |sch|::PoolRange = match has_payload {
+            let fr: |schema|::PoolRange = match has_payload {
                 true -> payload_range,
                 _ -> current.members_range
             };
-            let shape_ok: bool8 = has_payload || current.shape_kind == |sch|::SHAPE_RECORD || current.shape_kind == |sch|::SHAPE_MIXED;
+            let shape_ok: bool8 = has_payload || current.shape_kind == |schema|::SHAPE_RECORD || current.shape_kind == |schema|::SHAPE_MIXED;
             match shape_ok && fr.start <= fr.end && fr.end <= fields.length {
-                false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                false -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> {
-                    let fslice: @[|sch|::StructuralFieldDesc] = @fields[fr.start..fr.end];
-                    let fidx: |sch|::OptIndex = |sch|::live_field_by_identity(fslice, seg.tag_or_identity);
+                    let fslice: @[|schema|::StructuralFieldDesc] = @fields[fr.start..fr.end];
+                    let fidx: |schema|::OptIndex = |schema|::live_field_by_identity(fslice, segment.tag_or_identity);
                     match fidx.found && fidx.index < fslice.length {
-                        false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                        false -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                         _ -> {
-                            let field: |sch|::StructuralFieldDesc = fslice[fidx.index];
+                            let field: |schema|::StructuralFieldDesc = fslice[fidx.index];
                             match field.kind {
-                                0u8 -> |sch|::OptTypeId { found: true, type_id: field.target_or_capacity },
-                                1u8 -> |sch|::unique_owned_byte_decl(decls, field.target_or_capacity),
-                                3u8 -> |sch|::unique_scalar_decl(decls, field.access_or_scalar),
-                                _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+                                0u8 -> |schema|::OptTypeId { found: true, type_id: field.target_or_capacity },
+                                1u8 -> |schema|::unique_owned_byte_decl(declarations, field.target_or_capacity),
+                                3u8 -> |schema|::unique_scalar_decl(declarations, field.access_or_scalar),
+                                _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
                             }
                         }
                     }
@@ -112,121 +112,121 @@ machine resolve_step(
             }
         },
         2u8 -> // SEG_FIXED_INDEX
-            match (current.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 < current.extent) || current.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
-                true -> |sch|::OptTypeId { found: true, type_id: current.target_type },
-                _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+            match (current.shape_kind == |schema|::SHAPE_FIXED_ARRAY && segment.arg0 < current.extent) || current.shape_kind == |schema|::SHAPE_ELEMENT_VIEW {
+                true -> |schema|::OptTypeId { found: true, type_id: current.target_type },
+                _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
             },
         3u8 -> // SEG_RUNTIME_INDEX
-            match current.shape_kind == |sch|::SHAPE_FIXED_ARRAY || current.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
-                true -> |sch|::OptTypeId { found: true, type_id: current.target_type },
-                _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+            match current.shape_kind == |schema|::SHAPE_FIXED_ARRAY || current.shape_kind == |schema|::SHAPE_ELEMENT_VIEW {
+                true -> |schema|::OptTypeId { found: true, type_id: current.target_type },
+                _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
             },
-        _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+        _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
     };
     outcome
 }
 
 // Resolves a structural path while caching the current declaration across FixedRange and Case steps.
 public machine resolve_path(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
-    cases: @[|sch|::StructuralCaseDesc],
+    decls: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    cases: @[|schema|::StructuralCaseDesc],
     root: u64,
-    path: @[|sch|::PathSegment]
-) -> |sch|::OptTypeId {
-    let start: |sch|::OptIndex = |sch|::unique_decl_index(decls, root);
+    path: @[|schema|::PathSegment]
+) -> |schema|::OptTypeId {
+    let start: |schema|::OptIndex = |schema|::unique_decl_index(decls, root);
     transition start.found && start.index < decls.length {
-        false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
-        _ -> resolve_path_loop(decls, fields, cases, start.index, false, |sch|::PoolRange { start: 0u64, end: 0u64 }, path, 0u64)
+        false -> |schema|::OptTypeId { found: false, type_id: 0u64 },
+        _ -> resolve_path_loop(decls, fields, cases, start.index, false, |schema|::PoolRange { start: 0u64, end: 0u64 }, path, 0u64)
     }
 }
 
 machine resolve_path_loop(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
-    cases: @[|sch|::StructuralCaseDesc],
-    cur_idx: u64,
+    declarations: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    cases: @[|schema|::StructuralCaseDesc],
+    current_index: u64,
     has_payload: bool8,
-    payload_range: |sch|::PoolRange,
-    path: @[|sch|::PathSegment],
+    payload_range: |schema|::PoolRange,
+    path: @[|schema|::PathSegment],
     entry_index: u64
-) -> |sch|::OptTypeId
-    requires cur_idx < decls.length && entry_index <= path.length
+) -> |schema|::OptTypeId
+    requires current_index < declarations.length && entry_index <= path.length
     terminates by path.length - entry_index
 {
-    let outcome: |sch|::OptTypeId = match entry_index < path.length {
+    let outcome: |schema|::OptTypeId = match entry_index < path.length {
         false ->
             match has_payload {
-                true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
-                _ -> |sch|::OptTypeId { found: true, type_id: decls[cur_idx].id }
+                true -> |schema|::OptTypeId { found: false, type_id: 0u64 },
+                _ -> |schema|::OptTypeId { found: true, type_id: declarations[current_index].id }
             },
         _ -> {
-            let seg: |sch|::PathSegment = path[entry_index];
-            let current: |sch|::StructuralTypeDesc = decls[cur_idx];
-            match seg.kind == |sch|::SEG_FIXED_RANGE {
+            let segment: |schema|::PathSegment = path[entry_index];
+            let current: |schema|::StructuralTypeDesc = declarations[current_index];
+            match segment.kind == |schema|::SEG_FIXED_RANGE {
                 true -> {
-                    let next_is_rep_view: bool8 = (entry_index + 1u64 < path.length) && path[entry_index + 1u64].kind == |sch|::SEG_REPRESENTATION_VIEW;
-                    match !has_payload && current.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 <= seg.arg1 && seg.arg1 <= current.extent
+                    let next_is_rep_view: bool8 = (entry_index + 1u64 < path.length) && path[entry_index + 1u64].kind == |schema|::SEG_REPRESENTATION_VIEW;
+                    match !has_payload && current.shape_kind == |schema|::SHAPE_FIXED_ARRAY && segment.arg0 <= segment.arg1 && segment.arg1 <= current.extent
                             && next_is_rep_view {
-                        true -> resolve_path_loop(decls, fields, cases, cur_idx, false, payload_range, path, entry_index + 1u64),
-                        _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+                        true -> resolve_path_loop(declarations, fields, cases, current_index, false, payload_range, path, entry_index + 1u64),
+                        _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
                     }
                 },
                 _ ->
-                    match seg.kind == |sch|::SEG_CASE {
+                    match segment.kind == |schema|::SEG_CASE {
                         true ->
-                            match has_payload || current.shape_kind != |sch|::SHAPE_SUM {
-                                true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                            match has_payload || current.shape_kind != |schema|::SHAPE_SUM {
+                                true -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                                 _ -> {
-                                    let cr: |sch|::PoolRange = current.members_range;
+                                    let cr: |schema|::PoolRange = current.members_range;
                                     match cr.start <= cr.end && cr.end <= cases.length {
-                                        false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                                        false -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                                         _ -> {
-                                            let cslice: @[|sch|::StructuralCaseDesc] = @cases[cr.start..cr.end];
-                                            let cidx: |sch|::OptIndex = |sch|::find_case_by_id(cslice, seg.arg0);
+                                            let cslice: @[|schema|::StructuralCaseDesc] = @cases[cr.start..cr.end];
+                                            let cidx: |schema|::OptIndex = |schema|::find_case_by_id(cslice, segment.arg0);
                                             match cidx.found && cidx.index < cslice.length {
                                                 true ->
                                                     resolve_path_loop(
-                                                        decls,
+                                                        declarations,
                                                         fields,
                                                         cases,
-                                                        cur_idx,
+                                                        current_index,
                                                         true,
                                                         cslice[cidx.index].fields_range,
                                                         path,
                                                         entry_index + 1u64
                                                     ),
-                                                _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+                                                _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
                                             }
                                         }
                                     }
                                 }
                             },
                         _ ->
-                            match has_payload && seg.kind != |sch|::SEG_FIELD {
-                                true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                            match has_payload && segment.kind != |schema|::SEG_FIELD {
+                                true -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                                 _ -> {
-                                    let next: |sch|::OptTypeId = resolve_step(decls, fields, current, has_payload, payload_range, seg);
+                                    let next: |schema|::OptTypeId = resolve_step(declarations, fields, current, has_payload, payload_range, segment);
                                     match next.found {
-                                        false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
+                                        false -> |schema|::OptTypeId { found: false, type_id: 0u64 },
                                         _ ->
                                             match entry_index + 1u64 < path.length {
                                                 false -> next,
                                                 _ -> {
-                                                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, next.type_id);
-                                                    match nidx.found && nidx.index < decls.length {
+                                                    let nidx: |schema|::OptIndex = |schema|::unique_decl_index(declarations, next.type_id);
+                                                    match nidx.found && nidx.index < declarations.length {
                                                         true ->
                                                             resolve_path_loop(
-                                                                decls,
+                                                                declarations,
                                                                 fields,
                                                                 cases,
                                                                 nidx.index,
                                                                 false,
-                                                                |sch|::PoolRange { start: 0u64, end: 0u64 },
+                                                                |schema|::PoolRange { start: 0u64, end: 0u64 },
                                                                 path,
                                                                 entry_index + 1u64
                                                             ),
-                                                        _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
+                                                        _ -> |schema|::OptTypeId { found: false, type_id: 0u64 }
                                                     }
                                                 }
                                             }
@@ -241,66 +241,66 @@ machine resolve_path_loop(
 }
 
 machine resolve_leaf_field(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
-    cases: @[|sch|::StructuralCaseDesc],
+    declarations: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    cases: @[|schema|::StructuralCaseDesc],
     root: u64,
-    path: @[|sch|::PathSegment]
+    path: @[|schema|::PathSegment]
 ) -> StructuralStorageProjection {
     let outcome: StructuralStorageProjection = match path.length == 0u64 {
         true -> proj_none(),
         _ -> {
-            let last: |sch|::PathSegment = path[path.length - 1u64];
-            match last.kind != |sch|::SEG_FIELD {
+            let last: |schema|::PathSegment = path[path.length - 1u64];
+            match last.kind != |schema|::SEG_FIELD {
                 true -> proj_none(),
                 _ -> {
-                    let before_field_len: u64 = path.length - 1u64;
-                    let has_case: bool8 = before_field_len > 0u64 && path[before_field_len - 1u64].kind == |sch|::SEG_CASE;
-                    let container_len: u64 = match has_case {
-                        true -> before_field_len - 1u64,
-                        _ -> before_field_len
+                    let before_field_length: u64 = path.length - 1u64;
+                    let has_case: bool8 = before_field_length > 0u64 && path[before_field_length - 1u64].kind == |schema|::SEG_CASE;
+                    let container_length: u64 = match has_case {
+                        true -> before_field_length - 1u64,
+                        _ -> before_field_length
                     };
-                    let owner_id: |sch|::OptTypeId = resolve_path(decls, fields, cases, root, @path[0u64..container_len]);
+                    let owner_id: |schema|::OptTypeId = resolve_path(declarations, fields, cases, root, @path[0u64..container_length]);
                     match owner_id.found {
                         false -> proj_none(),
                         _ -> {
-                            let oidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, owner_id.type_id);
-                            match oidx.found && oidx.index < decls.length {
+                            let oidx: |schema|::OptIndex = |schema|::unique_decl_index(declarations, owner_id.type_id);
+                            match oidx.found && oidx.index < declarations.length {
                                 false -> proj_none(),
                                 _ -> {
-                                    let owner: |sch|::StructuralTypeDesc = decls[oidx.index];
-                                    let fr_ok_and_range: |sch|::PoolRange = match has_case {
+                                    let owner: |schema|::StructuralTypeDesc = declarations[oidx.index];
+                                    let fr_ok_and_range: |schema|::PoolRange = match has_case {
                                         true ->
-                                            match owner.shape_kind == |sch|::SHAPE_SUM && owner.members_range.start <= owner.members_range.end
+                                            match owner.shape_kind == |schema|::SHAPE_SUM && owner.members_range.start <= owner.members_range.end
                                                     && owner.members_range.end <= cases.length {
-                                                false -> |sch|::PoolRange { start: 1u64, end: 0u64 },
+                                                false -> |schema|::PoolRange { start: 1u64, end: 0u64 },
                                                 _ -> {
-                                                    let cr: |sch|::PoolRange = owner.members_range;
-                                                    let cid: u64 = path[before_field_len - 1u64].arg0;
-                                                    let cslice: @[|sch|::StructuralCaseDesc] = @cases[cr.start..cr.end];
-                                                    let cidx: |sch|::OptIndex = |sch|::find_case_by_id(cslice, cid);
+                                                    let cr: |schema|::PoolRange = owner.members_range;
+                                                    let cid: u64 = path[before_field_length - 1u64].arg0;
+                                                    let cslice: @[|schema|::StructuralCaseDesc] = @cases[cr.start..cr.end];
+                                                    let cidx: |schema|::OptIndex = |schema|::find_case_by_id(cslice, cid);
                                                     match cidx.found && cidx.index < cslice.length {
                                                         true -> cslice[cidx.index].fields_range,
-                                                        _ -> |sch|::PoolRange { start: 1u64, end: 0u64 }
+                                                        _ -> |schema|::PoolRange { start: 1u64, end: 0u64 }
                                                     }
                                                 }
                                             },
                                         _ ->
-                                            match owner.shape_kind == |sch|::SHAPE_RECORD || owner.shape_kind == |sch|::SHAPE_MIXED {
+                                            match owner.shape_kind == |schema|::SHAPE_RECORD || owner.shape_kind == |schema|::SHAPE_MIXED {
                                                 true -> owner.members_range,
-                                                _ -> |sch|::PoolRange { start: 1u64, end: 0u64 }
+                                                _ -> |schema|::PoolRange { start: 1u64, end: 0u64 }
                                             }
                                     };
                                     match fr_ok_and_range.start <= fr_ok_and_range.end && fr_ok_and_range.end <= fields.length {
                                         false -> proj_none(),
                                         _ -> {
-                                            let fslice: @[|sch|::StructuralFieldDesc] = @fields[fr_ok_and_range.start..fr_ok_and_range.end];
-                                            let fidx: |sch|::OptIndex = |sch|::live_field_by_identity(fslice, last.tag_or_identity);
+                                            let fslice: @[|schema|::StructuralFieldDesc] = @fields[fr_ok_and_range.start..fr_ok_and_range.end];
+                                            let fidx: |schema|::OptIndex = |schema|::live_field_by_identity(fslice, last.tag_or_identity);
                                             match fidx.found && fidx.index < fslice.length {
                                                 false -> proj_none(),
                                                 _ -> {
-                                                    let field: |sch|::StructuralFieldDesc = fslice[fidx.index];
-                                                    match field.kind == |sch|::FIELD_BYTE_BOUNDED_OWNED || field.kind == |sch|::FIELD_BYTE_BORROWED_VIEW {
+                                                    let field: |schema|::StructuralFieldDesc = fslice[fidx.index];
+                                                    match field.kind == |schema|::FIELD_BYTE_BOUNDED_OWNED || field.kind == |schema|::FIELD_BYTE_BORROWED_VIEW {
                                                         true ->
                                                             StructuralStorageProjection {
                                                                 kind: PROJ_BYTE_FIELD,
@@ -312,7 +312,7 @@ machine resolve_leaf_field(
                                                                 predicates: field.predicates
                                                             },
                                                         _ ->
-                                                            match field.kind == |sch|::FIELD_SCALAR && |sch|::is_valid_scalar_code(field.access_or_scalar) {
+                                                            match field.kind == |schema|::FIELD_SCALAR && |schema|::is_valid_scalar_code(field.access_or_scalar) {
                                                                 true ->
                                                                     StructuralStorageProjection {
                                                                         kind: PROJ_SCALAR_FIELD,
@@ -342,21 +342,21 @@ machine resolve_leaf_field(
 }
 
 public machine structural_storage_projection(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
-    cases: @[|sch|::StructuralCaseDesc],
+    decls: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    cases: @[|schema|::StructuralCaseDesc],
     root: u64,
-    path: @[|sch|::PathSegment]
+    path: @[|schema|::PathSegment]
 ) -> StructuralStorageProjection {
-    let outcome: StructuralStorageProjection = match path.length > 0u64 && path[path.length - 1u64].kind == |sch|::SEG_FIXED_RANGE {
+    let outcome: StructuralStorageProjection = match path.length > 0u64 && path[path.length - 1u64].kind == |schema|::SEG_FIXED_RANGE {
         true -> {
-            let last: |sch|::PathSegment = path[path.length - 1u64];
-            let backing: |sch|::OptTypeId = resolve_path(decls, fields, cases, root, @path[0u64..path.length - 1u64]);
+            let last: |schema|::PathSegment = path[path.length - 1u64];
+            let backing: |schema|::OptTypeId = resolve_path(decls, fields, cases, root, @path[0u64..path.length - 1u64]);
             match backing.found && last.arg0 <= last.arg1 {
                 false -> proj_none(),
                 _ -> {
-                    let bidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, backing.type_id);
-                    match bidx.found && bidx.index < decls.length && decls[bidx.index].shape_kind == |sch|::SHAPE_FIXED_ARRAY && last.arg1 <= decls[bidx.index].extent {
+                    let bidx: |schema|::OptIndex = |schema|::unique_decl_index(decls, backing.type_id);
+                    match bidx.found && bidx.index < decls.length && decls[bidx.index].shape_kind == |schema|::SHAPE_FIXED_ARRAY && last.arg1 <= decls[bidx.index].extent {
                         true ->
                             StructuralStorageProjection {
                                 kind: PROJ_COLLECTION_WINDOW,
@@ -373,7 +373,7 @@ public machine structural_storage_projection(
             }
         },
         _ -> {
-            let ep: |sch|::OptTypeId = resolve_path(decls, fields, cases, root, path);
+            let ep: |schema|::OptTypeId = resolve_path(decls, fields, cases, root, path);
             match ep.found {
                 true ->
                     StructuralStorageProjection {
@@ -393,11 +393,11 @@ public machine structural_storage_projection(
 }
 
 public machine structural_borrowed_storage_projection(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
-    cases: @[|sch|::StructuralCaseDesc],
+    decls: @[|schema|::StructuralTypeDesc],
+    fields: @[|schema|::StructuralFieldDesc],
+    cases: @[|schema|::StructuralCaseDesc],
     root: u64,
-    path: @[|sch|::PathSegment],
+    path: @[|schema|::PathSegment],
     _access: u8
 ) -> StructuralStorageProjection {
     structural_storage_projection(decls, fields, cases, root, path)

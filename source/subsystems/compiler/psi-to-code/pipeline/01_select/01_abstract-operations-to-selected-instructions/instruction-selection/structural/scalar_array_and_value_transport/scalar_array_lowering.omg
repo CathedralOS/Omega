@@ -19,7 +19,7 @@ Zero `terminates?`: every loop, fixpoint, hash probe, and sort carries a proved
 `terminates by` bound.
 */
 
-use scalar_array_and_value_transport.omg as svt;
+use scalar_array_and_value_transport.omg;
 
 // -----------------------------------------------------------------------------
 // ImmutableByteSeqSet (inline 256-bit bitset + open-addressed overflow table)
@@ -95,45 +95,45 @@ machine overflow_entries_contains(
 
 machine probe_overflow_contains(
     overflow_entries: @[u64],
-    overflow_len: u64,
+    overflow_length: u64,
     overflow_slots: @[u32],
     overflow_slot_count: u64,
     place_id: u64,
-    slot_pos: u64,
+    slot_position: u64,
     slot_mask: u64,
     remaining: u64
 ) -> bool8
-    requires overflow_len <= overflow_entries.length
+    requires overflow_length <= overflow_entries.length
     requires overflow_slot_count > 0u64 && overflow_slot_count <= overflow_slots.length
     requires slot_mask == overflow_slot_count - 1u64
-    requires slot_pos < overflow_slot_count
+    requires slot_position < overflow_slot_count
     terminates by remaining
 {
     let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true -> {
-            let entry_slot: u32 = overflow_slots[slot_pos];
+            let entry_slot: u32 = overflow_slots[slot_position];
             match entry_slot == 4294967295u32 {
                 true -> false,
                 false -> {
-                    let entry_idx: u64 = entry_slot as u64;
-                    match entry_idx < overflow_len {
+                    let entry_index: u64 = entry_slot as u64;
+                    match entry_index < overflow_length {
                         false -> false,
                         true ->
-                            match overflow_entries[entry_idx] == place_id {
+                            match overflow_entries[entry_index] == place_id {
                                 true -> true,
                                 false -> {
-                                    let next_pos: u64 = (slot_pos +% 1u64) & slot_mask;
-                                    match next_pos < overflow_slot_count {
+                                    let next_position: u64 = (slot_position +% 1u64) & slot_mask;
+                                    match next_position < overflow_slot_count {
                                         false -> false,
                                         true ->
                                             probe_overflow_contains(
                                                 overflow_entries,
-                                                overflow_len,
+                                                overflow_length,
                                                 overflow_slots,
                                                 overflow_slot_count,
                                                 place_id,
-                                                next_pos,
+                                                next_position,
                                                 slot_mask,
                                                 remaining - 1u64
                                             )
@@ -161,29 +161,29 @@ public machine immutable_byte_seq_set_contains(
             (hdr.inline_words[word_index] & bit_flag_u64(bit_offset)) != 0u64
         },
         false -> {
-            let overflow_len: u64 = hdr.overflow_len;
-            match overflow_len <= overflow_entries.length {
+            let overflow_length: u64 = hdr.overflow_len;
+            match overflow_length <= overflow_entries.length {
                 false -> false,
                 true ->
                     match hdr.has_overflow_slots {
-                        false -> overflow_entries_contains(overflow_entries, overflow_len, place_id, 0u64),
+                        false -> overflow_entries_contains(overflow_entries, overflow_length, place_id, 0u64),
                         true -> {
                             let slot_count: u64 = hdr.overflow_slot_count;
                             match slot_count > 0u64 && slot_count <= overflow_slots.length {
                                 false -> false,
                                 true -> {
                                     let slot_mask: u64 = slot_count - 1u64;
-                                    let start_pos: u64 = hash_place_id(place_id) & slot_mask;
-                                    match start_pos < slot_count {
+                                    let start_position: u64 = hash_place_id(place_id) & slot_mask;
+                                    match start_position < slot_count {
                                         false -> false,
                                         true ->
                                             probe_overflow_contains(
                                                 overflow_entries,
-                                                overflow_len,
+                                                overflow_length,
                                                 overflow_slots,
                                                 slot_count,
                                                 place_id,
-                                                start_pos,
+                                                start_position,
                                                 slot_mask,
                                                 slot_count
                                             )
@@ -272,28 +272,28 @@ machine probe_and_place_slot(
     slots: @mutable [u32],
     slot_count: u64,
     slot_mask: u64,
-    slot_pos: u64,
+    slot_position: u64,
     entry_slot: u32,
     remaining: u64
 ) -> bool8
     requires slot_count > 0u64 && slot_count <= slots.length
     requires slot_mask == slot_count - 1u64
-    requires slot_pos < slot_count
+    requires slot_position < slot_count
     terminates by remaining
 {
     let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true ->
-            match slots[slot_pos] == 4294967295u32 {
+            match slots[slot_position] == 4294967295u32 {
                 true -> {
-                    slots[slot_pos] = entry_slot;
+                    slots[slot_position] = entry_slot;
                     true
                 },
                 false -> {
-                    let next_pos: u64 = (slot_pos +% 1u64) & slot_mask;
-                    match next_pos < slot_count {
+                    let next_position: u64 = (slot_position +% 1u64) & slot_mask;
+                    match next_position < slot_count {
                         false -> false,
-                        true -> probe_and_place_slot(slots, slot_count, slot_mask, next_pos, entry_slot, remaining - 1u64)
+                        true -> probe_and_place_slot(slots, slot_count, slot_mask, next_position, entry_slot, remaining - 1u64)
                     }
                 }
             }
@@ -307,18 +307,18 @@ machine place_overflow_slot(
     overflow_slots: @mutable [u32],
     entry_index: u64
 ) -> bool8 {
-    let overflow_len: u64 = hdr.overflow_len;
+    let overflow_length: u64 = hdr.overflow_len;
     let slot_count: u64 = hdr.overflow_slot_count;
-    let outcome: bool8 = match entry_index < overflow_len && overflow_len <= overflow_entries.length && entry_index <= 4294967294u64 && slot_count > 0u64
+    let outcome: bool8 = match entry_index < overflow_length && overflow_length <= overflow_entries.length && entry_index <= 4294967294u64 && slot_count > 0u64
             && slot_count <= overflow_slots.length {
         false -> false,
         true -> {
             let slot_mask: u64 = slot_count - 1u64;
             let entry_place: u64 = overflow_entries[entry_index];
-            let start_pos: u64 = hash_place_id(entry_place) & slot_mask;
-            match start_pos < slot_count {
+            let start_position: u64 = hash_place_id(entry_place) & slot_mask;
+            match start_position < slot_count {
                 false -> false,
-                true -> probe_and_place_slot(overflow_slots, slot_count, slot_mask, start_pos, entry_index as u32, slot_count)
+                true -> probe_and_place_slot(overflow_slots, slot_count, slot_mask, start_position, entry_index as u32, slot_count)
             }
         }
     };
@@ -401,13 +401,13 @@ public machine immutable_byte_seq_set_insert(
                         false -> ImmutableSetInsertResult { ok: false, inserted: false },
                         true -> {
                             overflow_entries[entry_index] = place_id;
-                            let new_len: u64 = entry_index + 1u64;
+                            let new_length: u64 = entry_index + 1u64;
                             mutable next: ImmutableByteSeqSet = $hdr;
-                            next.overflow_len = new_len;
+                            next.overflow_len = new_length;
                             next.non_empty = true;
                             let placed: bool8 = match {
-                                new_len <= 16u64 -> true,
-                                !next.has_overflow_slots || new_len > next.overflow_slot_count / 2u64 ->
+                                new_length <= 16u64 -> true,
+                                !next.has_overflow_slots || new_length > next.overflow_slot_count / 2u64 ->
                                     rehash_overflow(@mutable next, @overflow_entries[..], overflow_slots),
                                 _ -> place_overflow_slot(@next, @overflow_entries[..], overflow_slots, entry_index)
                             };
@@ -536,45 +536,45 @@ machine byte_slice_alias_plan_overflowed(
 }
 
 machine is_shared_byte_slice_param(
-    param: SaStructuralParam
+    parameter: SaStructuralParam
 ) -> bool8 {
-    let is_borrowed_carrier: bool8 = match param.carrier {
+    let is_borrowed_carrier: bool8 = match parameter.carrier {
         SaByteSeqCarrier::BorrowedView -> true,
         SaByteSeqCarrier::BoundedView -> true,
         _ -> false
     };
-    let carrier_shared: bool8 = is_borrowed_carrier && param.has_carrier_access && match param.carrier_access {
+    let carrier_shared: bool8 = is_borrowed_carrier && parameter.has_carrier_access && match parameter.carrier_access {
         SaStructuralAccess::SharedBorrow -> true,
         _ -> false
     };
-    let param_shared: bool8 = is_borrowed_carrier && match param.param_access {
+    let parameter_shared: bool8 = is_borrowed_carrier && match parameter.param_access {
         SaStructuralAccess::SharedBorrow -> true,
         _ -> false
     };
-    carrier_shared || param_shared
+    carrier_shared || parameter_shared
 }
 
 machine seed_immutable_params_loop(
-    params: @[SaStructuralParam],
+    parameters: @[SaStructuralParam],
     index: u64,
-    set_hdr: @mutable ImmutableByteSeqSet,
+    set_header: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
 ) -> bool8
-    requires index <= params.length
-    terminates by params.length - index
+    requires index <= parameters.length
+    terminates by parameters.length - index
 {
-    let outcome: bool8 = match index < params.length {
+    let outcome: bool8 = match index < parameters.length {
         false -> true,
         true -> {
-            let parameter: SaStructuralParam = params[index];
+            let parameter: SaStructuralParam = parameters[index];
             match is_shared_byte_slice_param(parameter) {
-                false -> seed_immutable_params_loop(params, index + 1u64, set_hdr, overflow_entries, overflow_slots),
+                false -> seed_immutable_params_loop(parameters, index + 1u64, set_header, overflow_entries, overflow_slots),
                 true -> {
-                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert(set_hdr, overflow_entries, overflow_slots, parameter.place_id);
+                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert(set_header, overflow_entries, overflow_slots, parameter.place_id);
                     match ins.ok {
                         false -> false,
-                        true -> seed_immutable_params_loop(params, index + 1u64, set_hdr, overflow_entries, overflow_slots)
+                        true -> seed_immutable_params_loop(parameters, index + 1u64, set_header, overflow_entries, overflow_slots)
                     }
                 }
             }
@@ -608,7 +608,12 @@ machine scan_instructions_loop(
             let row: SaInstructionRow = rows[index];
             match row.kind {
                 SaInstructionKind::EstablishScalarArray -> {
-                    match |svt|::is_byte_slice_array_candidate_shape(row.elem_len, row.element_is_u8, row.shape_byte_size, row.shape_alignment) {
+                    match |scalar_array_and_value_transport|::is_byte_slice_array_candidate_shape(
+                            row.elem_len,
+                            row.element_is_u8,
+                            row.shape_byte_size,
+                            row.shape_alignment
+                        ) {
                         true -> {
                             scratch.has_u8_array = true;
                         },
@@ -840,16 +845,16 @@ machine bsearch_constant(
             match half < remaining && half <= byte_length - low {
                 false -> ConstLookup { found: false, value: 0u64 },
                 true -> {
-                    let mid: u64 = low + half;
-                    match mid < byte_length {
+                    let midpoint: u64 = low + half;
+                    match midpoint < byte_length {
                         false -> ConstLookup { found: false, value: 0u64 },
                         true -> {
-                            let entry: ValueConstEntry = array[mid];
+                            let entry: ValueConstEntry = array[midpoint];
                             match entry.value_id == target_value {
                                 true -> ConstLookup { found: true, value: entry.constant_u64 },
                                 false ->
                                     match entry.value_id < target_value {
-                                        true -> bsearch_constant(array, byte_length, target_value, mid + 1u64, remaining - (half + 1u64)),
+                                        true -> bsearch_constant(array, byte_length, target_value, midpoint + 1u64, remaining - (half + 1u64)),
                                         false -> bsearch_constant(array, byte_length, target_value, low, half)
                                     }
                             }
@@ -869,28 +874,28 @@ data FixpointSweepResult [copy] {
 
 machine sweep_derived_edges_64(
     edges: @[PlaceEdge64],
-    edge_len: u64,
+    edge_length: u64,
     index: u64,
     added: bool8,
-    set_hdr: @mutable ImmutableByteSeqSet,
+    set_header: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
 ) -> FixpointSweepResult
-    requires edge_len <= edges.length
-    requires index <= edge_len
-    terminates by edge_len - index
+    requires edge_length <= edges.length
+    requires index <= edge_length
+    terminates by edge_length - index
 {
-    let outcome: FixpointSweepResult = match index < edge_len {
+    let outcome: FixpointSweepResult = match index < edge_length {
         false -> FixpointSweepResult { ok: true, added: added },
         true -> {
             let edge: PlaceEdge64 = edges[index];
-            match immutable_byte_seq_set_contains(set_hdr, @overflow_entries[..], @overflow_slots[..], edge.source_place_id) {
-                false -> sweep_derived_edges_64(edges, edge_len, index + 1u64, added, set_hdr, overflow_entries, overflow_slots),
+            match immutable_byte_seq_set_contains(set_header, @overflow_entries[..], @overflow_slots[..], edge.source_place_id) {
+                false -> sweep_derived_edges_64(edges, edge_length, index + 1u64, added, set_header, overflow_entries, overflow_slots),
                 true -> {
-                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert(set_hdr, overflow_entries, overflow_slots, edge.destination_place_id);
+                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert(set_header, overflow_entries, overflow_slots, edge.destination_place_id);
                     match ins.ok {
                         false -> FixpointSweepResult { ok: false, added: false },
-                        true -> sweep_derived_edges_64(edges, edge_len, index + 1u64, added || ins.inserted, set_hdr, overflow_entries, overflow_slots)
+                        true -> sweep_derived_edges_64(edges, edge_length, index + 1u64, added || ins.inserted, set_header, overflow_entries, overflow_slots)
                     }
                 }
             }
@@ -901,25 +906,25 @@ machine sweep_derived_edges_64(
 
 machine run_derived_fixpoint(
     edges: @[PlaceEdge64],
-    edge_len: u64,
+    edge_length: u64,
     remaining_rounds: u64,
-    set_hdr: @mutable ImmutableByteSeqSet,
+    set_header: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
 ) -> bool8
-    requires edge_len <= edges.length
+    requires edge_length <= edges.length
     terminates by remaining_rounds
 {
     let outcome: bool8 = match remaining_rounds > 0u64 {
         false -> false,
         true -> {
-            let range_value: FixpointSweepResult = sweep_derived_edges_64(edges, edge_len, 0u64, false, set_hdr, overflow_entries, overflow_slots);
+            let range_value: FixpointSweepResult = sweep_derived_edges_64(edges, edge_length, 0u64, false, set_header, overflow_entries, overflow_slots);
             match range_value.ok {
                 false -> false,
                 true ->
                     match range_value.added {
                         false -> true,
-                        true -> run_derived_fixpoint(edges, edge_len, remaining_rounds - 1u64, set_hdr, overflow_entries, overflow_slots)
+                        true -> run_derived_fixpoint(edges, edge_length, remaining_rounds - 1u64, set_header, overflow_entries, overflow_slots)
                     }
             }
         }
@@ -929,41 +934,41 @@ machine run_derived_fixpoint(
 
 machine any_written_seq_is_immutable(
     written: @[u64],
-    written_len: u64,
+    written_length: u64,
     index: u64,
-    set_hdr: @ImmutableByteSeqSet,
+    set_header: @ImmutableByteSeqSet,
     overflow_entries: @[u64],
     overflow_slots: @[u32]
 ) -> bool8
-    requires written_len <= written.length
-    requires index <= written_len
-    terminates by written_len - index
+    requires written_length <= written.length
+    requires index <= written_length
+    terminates by written_length - index
 {
-    let outcome: bool8 = match index < written_len {
+    let outcome: bool8 = match index < written_length {
         false -> false,
         true ->
-            match immutable_byte_seq_set_contains(set_hdr, overflow_entries, overflow_slots, written[index]) {
+            match immutable_byte_seq_set_contains(set_header, overflow_entries, overflow_slots, written[index]) {
                 true -> true,
-                false -> any_written_seq_is_immutable(written, written_len, index + 1u64, set_hdr, overflow_entries, overflow_slots)
+                false -> any_written_seq_is_immutable(written, written_length, index + 1u64, set_header, overflow_entries, overflow_slots)
             }
     };
     outcome
 }
 
 machine is_function_param_value(
-    param_values: @[u32],
+    parameter_values: @[u32],
     target_value: u32,
     index: u64
 ) -> bool8
-    requires index <= param_values.length
-    terminates by param_values.length - index
+    requires index <= parameter_values.length
+    terminates by parameter_values.length - index
 {
-    let outcome: bool8 = match index < param_values.length {
+    let outcome: bool8 = match index < parameter_values.length {
         false -> false,
         true ->
-            match param_values[index] == target_value {
+            match parameter_values[index] == target_value {
                 true -> true,
-                false -> is_function_param_value(param_values, target_value, index + 1u64)
+                false -> is_function_param_value(parameter_values, target_value, index + 1u64)
             }
     };
     outcome
@@ -971,7 +976,7 @@ machine is_function_param_value(
 
 // O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `|svt|::BlockByteRead` by `value_id`.
 machine block_reads_is_sorted_loop(
-    array: @[|svt|::BlockByteRead],
+    array: @[|scalar_array_and_value_transport|::BlockByteRead],
     byte_length: u64,
     index: u64
 ) -> bool8
@@ -992,7 +997,7 @@ machine block_reads_is_sorted_loop(
 }
 
 machine block_reads_sift_down(
-    array: @mutable [|svt|::BlockByteRead],
+    array: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
     end: u64,
     root: u64
 )
@@ -1019,7 +1024,7 @@ machine block_reads_sift_down(
             match best > root && end - best < end - root && array[root].value_id < array[best].value_id {
                 false -> {},
                 true -> {
-                    let temporary: |svt|::BlockByteRead = array[root];
+                    let temporary: |scalar_array_and_value_transport|::BlockByteRead = array[root];
                     array[root] = array[best];
                     array[best] = temporary;
                     block_reads_sift_down(array, end, best)
@@ -1030,7 +1035,7 @@ machine block_reads_sift_down(
 }
 
 machine block_reads_heapify_loop(
-    array: @mutable [|svt|::BlockByteRead],
+    array: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
     byte_length: u64,
     remaining: u64
 )
@@ -1049,7 +1054,7 @@ machine block_reads_heapify_loop(
 }
 
 machine block_reads_extract_loop(
-    array: @mutable [|svt|::BlockByteRead],
+    array: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
     end: u64
 )
     requires end <= array.length
@@ -1059,7 +1064,7 @@ machine block_reads_extract_loop(
         true -> {},
         false -> {
             let last: u64 = end - 1u64;
-            let temporary: |svt|::BlockByteRead = array[0u64];
+            let temporary: |scalar_array_and_value_transport|::BlockByteRead = array[0u64];
             array[0u64] = array[last];
             array[last] = temporary;
             block_reads_sift_down(array, last, 0u64);
@@ -1069,7 +1074,7 @@ machine block_reads_extract_loop(
 }
 
 machine sort_block_reads(
-    array: @mutable [|svt|::BlockByteRead],
+    array: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
     byte_length: u64
 )
     requires byte_length <= array.length
@@ -1101,32 +1106,32 @@ machine compact_reads(
 }
 
 machine append_elidable_reads_loop(
-    read_ops: @[u32],
+    read_operations: @[u32],
     count: u64,
     index: u64,
-    plan_hdr: @mutable ByteSliceArrayAliasPlan,
+    plan_header: @mutable ByteSliceArrayAliasPlan,
     elidable_reads: @mutable [u32]
 ) -> bool8
-    requires count <= read_ops.length && index <= count
+    requires count <= read_operations.length && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            let byte_length: u64 = plan_hdr.elidable_read_len;
-            let operation: u32 = read_ops[index];
+            let byte_length: u64 = plan_header.elidable_read_len;
+            let operation: u32 = read_operations[index];
             match {
                 byte_length < elidable_reads.length -> {
                     elidable_reads[byte_length] = operation;
-                    let next_len: u64 = byte_length + 1u64;
-                    plan_hdr.elidable_read_len = match next_len == elidable_reads.length {
-                        true -> compact_reads(elidable_reads, next_len),
-                        false -> next_len
+                    let next_length: u64 = byte_length + 1u64;
+                    plan_header.elidable_read_len = match next_length == elidable_reads.length {
+                        true -> compact_reads(elidable_reads, next_length),
+                        false -> next_length
                     };
-                    append_elidable_reads_loop(read_ops, count, index + 1u64, plan_hdr, elidable_reads)
+                    append_elidable_reads_loop(read_operations, count, index + 1u64, plan_header, elidable_reads)
                 },
                 byte_length == elidable_reads.length && bsearch_u32(@elidable_reads[..], byte_length, operation, 0u64, byte_length) ->
-                    append_elidable_reads_loop(read_ops, count, index + 1u64, plan_hdr, elidable_reads),
+                    append_elidable_reads_loop(read_operations, count, index + 1u64, plan_header, elidable_reads),
                 _ -> false
             }
         }
@@ -1137,11 +1142,11 @@ machine append_elidable_reads_loop(
 data BlockMatchScratch [copy] {
     block_read_len: u64;
     block_reads_sorted: bool8;
-    order: |svt|::ReadOrder;
+    order: |scalar_array_and_value_transport|::ReadOrder;
 }
 
 machine is_block_read_still_sorted(
-    reads: @[|svt|::BlockByteRead],
+    reads: @[|scalar_array_and_value_transport|::BlockByteRead],
     r_len: u64,
     next_value_id: u32,
     was_sorted: bool8
@@ -1162,74 +1167,74 @@ machine is_block_read_still_sorted(
 machine process_block_instructions_loop(
     rows: @[SaInstructionRow],
     element_pool: @[u32],
-    param_values: @[u32],
+    parameter_values: @[u32],
     constants: @[ValueConstEntry],
-    const_len: u64,
-    immutable_hdr: @ImmutableByteSeqSet,
+    const_length: u64,
+    immutable_header: @ImmutableByteSeqSet,
     immutable_overflow_entries: @[u64],
     immutable_overflow_slots: @[u32],
-    end_idx: u64,
+    end_index: u64,
     index: u64,
     scratch: @mutable BlockMatchScratch,
-    block_reads: @mutable [|svt|::BlockByteRead],
-    read_ops: @mutable [u32],
-    plan_hdr: @mutable ByteSliceArrayAliasPlan,
+    block_reads: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
+    read_operations: @mutable [u32],
+    plan_header: @mutable ByteSliceArrayAliasPlan,
     aliases: @mutable [ByteSliceArrayAlias],
     elidable_reads: @mutable [u32]
 ) -> bool8
-    requires const_len <= constants.length
-    requires end_idx <= rows.length
-    requires index <= end_idx
-    terminates by end_idx - index
+    requires const_length <= constants.length
+    requires end_index <= rows.length
+    requires index <= end_index
+    terminates by end_index - index
 {
-    let outcome: bool8 = match index < end_idx {
+    let outcome: bool8 = match index < end_index {
         false -> true,
         true -> {
             let row: SaInstructionRow = rows[index];
             match row.kind {
                 SaInstructionKind::ByteSequenceRead -> {
                     let qualifies: bool8 = row.has_result && row.result_is_u8 && !row.has_ownership && row.source_path_empty && row.indices_empty
-                        && immutable_byte_seq_set_contains(immutable_hdr, immutable_overflow_entries, immutable_overflow_slots, row.source_place_id)
-                        && !is_function_param_value(param_values, row.length_value_id, 0u64);
+                        && immutable_byte_seq_set_contains(immutable_header, immutable_overflow_entries, immutable_overflow_slots, row.source_place_id)
+                        && !is_function_param_value(parameter_values, row.length_value_id, 0u64);
                     match qualifies {
                         false ->
                             process_block_instructions_loop(
                                 rows,
                                 element_pool,
-                                param_values,
+                                parameter_values,
                                 constants,
-                                const_len,
-                                immutable_hdr,
+                                const_length,
+                                immutable_header,
                                 immutable_overflow_entries,
                                 immutable_overflow_slots,
-                                end_idx,
+                                end_index,
                                 index + 1u64,
                                 scratch,
                                 block_reads,
-                                read_ops,
-                                plan_hdr,
+                                read_operations,
+                                plan_header,
                                 aliases,
                                 elidable_reads
                             ),
                         true -> {
-                            let c_lk: ConstLookup = bsearch_constant(constants, const_len, row.index_value_id, 0u64, const_len);
+                            let c_lk: ConstLookup = bsearch_constant(constants, const_length, row.index_value_id, 0u64, const_length);
                             match c_lk.found {
                                 false ->
                                     process_block_instructions_loop(
                                         rows,
                                         element_pool,
-                                        param_values,
+                                        parameter_values,
                                         constants,
-                                        const_len,
-                                        immutable_hdr,
+                                        const_length,
+                                        immutable_header,
                                         immutable_overflow_entries,
                                         immutable_overflow_slots,
-                                        end_idx,
+                                        end_index,
                                         index + 1u64,
                                         scratch,
                                         block_reads,
-                                        read_ops,
-                                        plan_hdr,
+                                        read_operations,
+                                        plan_header,
                                         aliases,
                                         elidable_reads
                                     ),
@@ -1244,7 +1249,7 @@ machine process_block_instructions_loop(
                                                 row.result_value_id,
                                                 scratch.block_reads_sorted
                                             );
-                                            block_reads[r_len] = |svt|::BlockByteRead {
+                                            block_reads[r_len] = |scalar_array_and_value_transport|::BlockByteRead {
                                                 value_id: row.result_value_id,
                                                 operation_id: row.operation_id,
                                                 sequence_place_id: row.source_place_id,
@@ -1254,18 +1259,18 @@ machine process_block_instructions_loop(
                                             process_block_instructions_loop(
                                                 rows,
                                                 element_pool,
-                                                param_values,
+                                                parameter_values,
                                                 constants,
-                                                const_len,
-                                                immutable_hdr,
+                                                const_length,
+                                                immutable_header,
                                                 immutable_overflow_entries,
                                                 immutable_overflow_slots,
-                                                end_idx,
+                                                end_index,
                                                 index + 1u64,
                                                 scratch,
                                                 block_reads,
-                                                read_ops,
-                                                plan_hdr,
+                                                read_operations,
+                                                plan_header,
                                                 aliases,
                                                 elidable_reads
                                             )
@@ -1277,7 +1282,12 @@ machine process_block_instructions_loop(
                     }
                 },
                 SaInstructionKind::EstablishScalarArray -> {
-                    let shape_ok: bool8 = |svt|::is_byte_slice_array_candidate_shape(row.elem_len, row.element_is_u8, row.shape_byte_size, row.shape_alignment);
+                    let shape_ok: bool8 = |scalar_array_and_value_transport|::is_byte_slice_array_candidate_shape(
+                        row.elem_len,
+                        row.element_is_u8,
+                        row.shape_byte_size,
+                        row.shape_alignment
+                    );
                     let guard_ok: bool8 = shape_ok && !row.has_result && !row.has_ownership && row.unrestricted_multiplicity && !row.has_claims
                         && !row.has_qual_establishments && scratch.block_read_len >= row.elem_len && row.is_immutable_result && !row.has_byte_literal
                         && row.elem_start <= element_pool.length && row.elem_len <= element_pool.length - row.elem_start;
@@ -1286,24 +1296,25 @@ machine process_block_instructions_loop(
                             process_block_instructions_loop(
                                 rows,
                                 element_pool,
-                                param_values,
+                                parameter_values,
                                 constants,
-                                const_len,
-                                immutable_hdr,
+                                const_length,
+                                immutable_header,
                                 immutable_overflow_entries,
                                 immutable_overflow_slots,
-                                end_idx,
+                                end_index,
                                 index + 1u64,
                                 scratch,
                                 block_reads,
-                                read_ops,
-                                plan_hdr,
+                                read_operations,
+                                plan_header,
                                 aliases,
                                 elidable_reads
                             ),
                         true -> {
                             let r_len: u64 = scratch.block_read_len;
-                            match r_len <= block_reads.length && row.elem_len <= read_ops.length && row.elem_start <= element_pool.length && row.elem_len <= element_pool.length - row.elem_start {
+                            match r_len <= block_reads.length && row.elem_len <= read_operations.length && row.elem_start <= element_pool.length
+                                    && row.elem_len <= element_pool.length - row.elem_start {
                                 false -> false,
                                 true -> {
                                     match scratch.block_reads_sorted {
@@ -1314,34 +1325,34 @@ machine process_block_instructions_loop(
                                             scratch.order.checked = 0;
                                         }
                                     };
-                                    let matched: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads(
+                                    let matched: |scalar_array_and_value_transport|::ByteSliceAliasMatch = |scalar_array_and_value_transport|::match_consecutive_byte_reads(
                                         @mutable scratch.order,
                                         @element_pool[row.elem_start..row.elem_start + row.elem_len],
                                         @block_reads[0u64..r_len],
-                                        read_ops
+                                        read_operations
                                     );
                                     match matched.matched {
                                         false ->
                                             process_block_instructions_loop(
                                                 rows,
                                                 element_pool,
-                                                param_values,
+                                                parameter_values,
                                                 constants,
-                                                const_len,
-                                                immutable_hdr,
+                                                const_length,
+                                                immutable_header,
                                                 immutable_overflow_entries,
                                                 immutable_overflow_slots,
-                                                end_idx,
+                                                end_index,
                                                 index + 1u64,
                                                 scratch,
                                                 block_reads,
-                                                read_ops,
-                                                plan_hdr,
+                                                read_operations,
+                                                plan_header,
                                                 aliases,
                                                 elidable_reads
                                             ),
                                         true -> {
-                                            let a_len: u64 = plan_hdr.alias_len;
+                                            let a_len: u64 = plan_header.alias_len;
                                             match a_len < aliases.length {
                                                 false -> false,
                                                 true -> {
@@ -1350,25 +1361,25 @@ machine process_block_instructions_loop(
                                                         sequence_place_id: matched.sequence_place_id,
                                                         base_offset: matched.base_offset
                                                     };
-                                                    plan_hdr.alias_len = a_len + 1u64;
-                                                    match append_elidable_reads_loop(@read_ops[..], row.elem_len, 0u64, plan_hdr, elidable_reads) {
+                                                    plan_header.alias_len = a_len + 1u64;
+                                                    match append_elidable_reads_loop(@read_operations[..], row.elem_len, 0u64, plan_header, elidable_reads) {
                                                         false -> false,
                                                         true ->
                                                             process_block_instructions_loop(
                                                                 rows,
                                                                 element_pool,
-                                                                param_values,
+                                                                parameter_values,
                                                                 constants,
-                                                                const_len,
-                                                                immutable_hdr,
+                                                                const_length,
+                                                                immutable_header,
                                                                 immutable_overflow_entries,
                                                                 immutable_overflow_slots,
-                                                                end_idx,
+                                                                end_index,
                                                                 index + 1u64,
                                                                 scratch,
                                                                 block_reads,
-                                                                read_ops,
-                                                                plan_hdr,
+                                                                read_operations,
+                                                                plan_header,
                                                                 aliases,
                                                                 elidable_reads
                                                             )
@@ -1386,18 +1397,18 @@ machine process_block_instructions_loop(
                     process_block_instructions_loop(
                         rows,
                         element_pool,
-                        param_values,
+                        parameter_values,
                         constants,
-                        const_len,
-                        immutable_hdr,
+                        const_length,
+                        immutable_header,
                         immutable_overflow_entries,
                         immutable_overflow_slots,
-                        end_idx,
+                        end_index,
                         index + 1u64,
                         scratch,
                         block_reads,
-                        read_ops,
-                        plan_hdr,
+                        read_operations,
+                        plan_header,
                         aliases,
                         elidable_reads
                     )
@@ -1411,52 +1422,52 @@ machine process_blocks_loop(
     blocks: @[SaBlockSpan],
     rows: @[SaInstructionRow],
     element_pool: @[u32],
-    param_values: @[u32],
+    parameter_values: @[u32],
     constants: @[ValueConstEntry],
-    const_len: u64,
-    immutable_hdr: @ImmutableByteSeqSet,
+    const_length: u64,
+    immutable_header: @ImmutableByteSeqSet,
     immutable_overflow_entries: @[u64],
     immutable_overflow_slots: @[u32],
-    block_idx: u64,
+    block_index: u64,
     scratch: @mutable BlockMatchScratch,
-    block_reads: @mutable [|svt|::BlockByteRead],
-    read_ops: @mutable [u32],
-    plan_hdr: @mutable ByteSliceArrayAliasPlan,
+    block_reads: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
+    read_operations: @mutable [u32],
+    plan_header: @mutable ByteSliceArrayAliasPlan,
     aliases: @mutable [ByteSliceArrayAlias],
     elidable_reads: @mutable [u32]
 ) -> bool8
-    requires const_len <= constants.length
-    requires block_idx <=
+    requires const_length <= constants.length
+    requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_idx
+    blocks.length - block_index
 {
-    let outcome: bool8 = match block_idx < blocks.length {
+    let outcome: bool8 = match block_index < blocks.length {
         false -> true,
         true -> {
-            let block: SaBlockSpan = blocks[block_idx];
+            let block: SaBlockSpan = blocks[block_index];
             match block.inst_start <= rows.length && block.inst_len <= rows.length - block.inst_start {
                 false -> false,
                 true -> {
                     scratch.block_read_len = 0u64;
                     scratch.block_reads_sorted = true;
                     scratch.order.checked = 0;
-                    let end_idx: u64 = block.inst_start + block.inst_len;
+                    let end_index: u64 = block.inst_start + block.inst_len;
                     match process_block_instructions_loop(
                             rows,
                             element_pool,
-                            param_values,
+                            parameter_values,
                             constants,
-                            const_len,
-                            immutable_hdr,
+                            const_length,
+                            immutable_header,
                             immutable_overflow_entries,
                             immutable_overflow_slots,
-                            end_idx,
+                            end_index,
                             block.inst_start,
                             scratch,
                             block_reads,
-                            read_ops,
-                            plan_hdr,
+                            read_operations,
+                            plan_header,
                             aliases,
                             elidable_reads
                         ) {
@@ -1466,17 +1477,17 @@ machine process_blocks_loop(
                                 blocks,
                                 rows,
                                 element_pool,
-                                param_values,
+                                parameter_values,
                                 constants,
-                                const_len,
-                                immutable_hdr,
+                                const_length,
+                                immutable_header,
                                 immutable_overflow_entries,
                                 immutable_overflow_slots,
-                                block_idx + 1u64,
+                                block_index + 1u64,
                                 scratch,
                                 block_reads,
-                                read_ops,
-                                plan_hdr,
+                                read_operations,
+                                plan_header,
                                 aliases,
                                 elidable_reads
                             )
@@ -1727,31 +1738,31 @@ machine sort_u32(
 machine dedup_u32_loop(
     array: @mutable [u32],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
     requires byte_length <= array.length
-    requires read_idx <= byte_length
-    requires write_idx <= read_idx
+    requires read_index <= byte_length
+    requires write_index <= read_index
     ensures result <= byte_length
-    terminates by byte_length - read_idx
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match read_idx < byte_length {
-        false -> write_idx,
+    let outcome: u64 = match read_index < byte_length {
+        false -> write_index,
         true -> {
-            let value: u32 = array[read_idx];
-            match write_idx > 0u64 {
+            let value: u32 = array[read_index];
+            match write_index > 0u64 {
                 true ->
-                    match array[write_idx - 1u64] == value {
-                        true -> dedup_u32_loop(array, byte_length, read_idx + 1u64, write_idx),
+                    match array[write_index - 1u64] == value {
+                        true -> dedup_u32_loop(array, byte_length, read_index + 1u64, write_index),
                         false -> {
-                            array[write_idx] = value;
-                            dedup_u32_loop(array, byte_length, read_idx + 1u64, write_idx + 1u64)
+                            array[write_index] = value;
+                            dedup_u32_loop(array, byte_length, read_index + 1u64, write_index + 1u64)
                         }
                     },
                 false -> {
-                    array[write_idx] = value;
-                    dedup_u32_loop(array, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    array[write_index] = value;
+                    dedup_u32_loop(array, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -1773,17 +1784,17 @@ public machine analyze_byte_slice_array_aliases(
     constants_scratch: @mutable [ValueConstEntry],
     derived_edges_scratch: @mutable [PlaceEdge64],
     written_seqs_scratch: @mutable [u64],
-    block_reads_scratch: @mutable [|svt|::BlockByteRead],
+    block_reads_scratch: @mutable [|scalar_array_and_value_transport|::BlockByteRead],
     read_ops_scratch: @mutable [u32]
 ) -> ByteSliceArrayAliasPlan {
     let outcome: ByteSliceArrayAliasPlan = match has_structural {
         false -> byte_slice_alias_plan_empty(),
         true -> {
-            mutable immutable_hdr: ImmutableByteSeqSet = immutable_byte_seq_set_new();
-            match seed_immutable_params_loop(structural_params, 0u64, @mutable immutable_hdr, overflow_entries_scratch, overflow_slots_scratch) {
+            mutable immutable_header: ImmutableByteSeqSet = immutable_byte_seq_set_new();
+            match seed_immutable_params_loop(structural_params, 0u64, @mutable immutable_header, overflow_entries_scratch, overflow_slots_scratch) {
                 false -> byte_slice_alias_plan_overflowed(),
                 true ->
-                    match immutable_byte_seq_set_is_empty(@immutable_hdr) {
+                    match immutable_byte_seq_set_is_empty(@immutable_header) {
                         true -> byte_slice_alias_plan_empty(),
                         false -> {
                             mutable scan: ScanScratch = ScanScratch {
@@ -1799,24 +1810,24 @@ public machine analyze_byte_slice_array_aliases(
                                     match !scan.has_u8_array || scan.const_len == 0u64 {
                                         true -> byte_slice_alias_plan_empty(),
                                         false -> {
-                                            let const_len: u64 = scan.const_len;
-                                            let edge_len: u64 = scan.edge_len;
-                                            let written_len: u64 = scan.written_len;
-                                            match const_len <= constants_scratch.length && edge_len <= derived_edges_scratch.length && written_len <= written_seqs_scratch.length {
+                                            let const_length: u64 = scan.const_len;
+                                            let edge_length: u64 = scan.edge_len;
+                                            let written_length: u64 = scan.written_len;
+                                            match const_length <= constants_scratch.length && edge_length <= derived_edges_scratch.length && written_length <= written_seqs_scratch.length {
                                                 false -> byte_slice_alias_plan_overflowed(),
                                                 true -> {
-                                                    sort_constants(constants_scratch, const_len);
-                                                    let fp_ok: bool8 = match edge_len > 0u64 {
+                                                    sort_constants(constants_scratch, const_length);
+                                                    let fp_ok: bool8 = match edge_length > 0u64 {
                                                         false -> true,
                                                         true ->
-                                                            match edge_len < 18446744073709551615u64 {
+                                                            match edge_length < 18446744073709551615u64 {
                                                                 false -> false,
                                                                 true ->
                                                                     run_derived_fixpoint(
                                                                         @derived_edges_scratch[..],
-                                                                        edge_len,
-                                                                        edge_len + 1u64,
-                                                                        @mutable immutable_hdr,
+                                                                        edge_length,
+                                                                        edge_length + 1u64,
+                                                                        @mutable immutable_header,
                                                                         overflow_entries_scratch,
                                                                         overflow_slots_scratch
                                                                     )
@@ -1827,19 +1838,19 @@ public machine analyze_byte_slice_array_aliases(
                                                         false ->
                                                             match any_written_seq_is_immutable(
                                                                     @written_seqs_scratch[..],
-                                                                    written_len,
+                                                                    written_length,
                                                                     0u64,
-                                                                    @immutable_hdr,
+                                                                    @immutable_header,
                                                                     @overflow_entries_scratch[..],
                                                                     @overflow_slots_scratch[..]
                                                                 ) {
                                                                 true -> byte_slice_alias_plan_empty(),
                                                                 false -> {
-                                                                    mutable plan_hdr: ByteSliceArrayAliasPlan = byte_slice_alias_plan_empty();
+                                                                    mutable plan_header: ByteSliceArrayAliasPlan = byte_slice_alias_plan_empty();
                                                                     mutable bscratch: BlockMatchScratch = BlockMatchScratch {
                                                                         block_read_len: 0u64,
                                                                         block_reads_sorted: true,
-                                                                        order: |svt|::ReadOrder { checked: 0 }
+                                                                        order: |scalar_array_and_value_transport|::ReadOrder { checked: 0 }
                                                                     };
                                                                     match process_blocks_loop(
                                                                             blocks,
@@ -1847,28 +1858,31 @@ public machine analyze_byte_slice_array_aliases(
                                                                             element_pool,
                                                                             function_param_values,
                                                                             @constants_scratch[..],
-                                                                            const_len,
-                                                                            @immutable_hdr,
+                                                                            const_length,
+                                                                            @immutable_header,
                                                                             @overflow_entries_scratch[..],
                                                                             @overflow_slots_scratch[..],
                                                                             0u64,
                                                                             @mutable bscratch,
                                                                             block_reads_scratch,
                                                                             read_ops_scratch,
-                                                                            @mutable plan_hdr,
+                                                                            @mutable plan_header,
                                                                             aliases,
                                                                             elidable_reads
                                                                         ) {
                                                                         false -> byte_slice_alias_plan_overflowed(),
                                                                         true -> {
-                                                                            let alias_len: u64 = plan_hdr.alias_len;
-                                                                            let elidable_len: u64 = plan_hdr.elidable_read_len;
-                                                                            match alias_len <= aliases.length && elidable_len <= elidable_reads.length {
+                                                                            let alias_length: u64 = plan_header.alias_len;
+                                                                            let elidable_length: u64 = plan_header.elidable_read_len;
+                                                                            match alias_length <= aliases.length && elidable_length <= elidable_reads.length {
                                                                                 false -> byte_slice_alias_plan_overflowed(),
                                                                                 true -> {
-                                                                                    sort_aliases(aliases, alias_len);
-                                                                                    plan_hdr.elidable_read_len = compact_reads(elidable_reads, elidable_len);
-                                                                                    plan_hdr
+                                                                                    sort_aliases(aliases, alias_length);
+                                                                                    plan_header.elidable_read_len = compact_reads(
+                                                                                        elidable_reads,
+                                                                                        elidable_length
+                                                                                    );
+                                                                                    plan_header
                                                                                 }
                                                                             }
                                                                         }
@@ -1922,8 +1936,8 @@ machine bsearch_alias(
                         }
                     },
                 true -> {
-                    let mid: u64 = low + half;
-                    match mid < byte_length {
+                    let midpoint: u64 = low + half;
+                    match midpoint < byte_length {
                         false ->
                             ByteSliceAliasLookup {
                                 found: false,
@@ -1934,12 +1948,12 @@ machine bsearch_alias(
                                 }
                             },
                         true -> {
-                            let entry: ByteSliceArrayAlias = array[mid];
+                            let entry: ByteSliceArrayAlias = array[midpoint];
                             match entry.operation_id == operation_id {
                                 true -> ByteSliceAliasLookup { found: true, alias: entry },
                                 false ->
                                     match entry.operation_id < operation_id {
-                                        true -> bsearch_alias(array, byte_length, operation_id, mid + 1u64, remaining - (half + 1u64)),
+                                        true -> bsearch_alias(array, byte_length, operation_id, midpoint + 1u64, remaining - (half + 1u64)),
                                         false -> bsearch_alias(array, byte_length, operation_id, low, half)
                                     }
                             }
@@ -1971,16 +1985,16 @@ machine bsearch_u32(
             match half < remaining && half <= byte_length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    match mid < byte_length {
+                    let midpoint: u64 = low + half;
+                    match midpoint < byte_length {
                         false -> false,
                         true -> {
-                            let value: u32 = array[mid];
+                            let value: u32 = array[midpoint];
                             match value == target {
                                 true -> true,
                                 false ->
                                     match value < target {
-                                        true -> bsearch_u32(array, byte_length, target, mid + 1u64, remaining - (half + 1u64)),
+                                        true -> bsearch_u32(array, byte_length, target, midpoint + 1u64, remaining - (half + 1u64)),
                                         false -> bsearch_u32(array, byte_length, target, low, half)
                                     }
                             }
@@ -2125,16 +2139,16 @@ public data SaEmitState [copy] {
 }
 
 machine emit_inst(
-    st: @mutable SaEmitState,
-    insts: @mutable [SaEmittedInstruction],
-    inst: SaEmittedInstruction
+    emission_state: @mutable SaEmitState,
+    instructions: @mutable [SaEmittedInstruction],
+    instruction: SaEmittedInstruction
 ) -> SaEstablishStatus {
-    let index: u64 = st.inst_len;
-    let outcome: SaEstablishStatus = match index < insts.length {
+    let index: u64 = emission_state.inst_len;
+    let outcome: SaEstablishStatus = match index < instructions.length {
         false -> SaEstablishStatus::CapacityError,
         true -> {
-            insts[index] = inst;
-            st.inst_len = index + 1u64;
+            instructions[index] = instruction;
+            emission_state.inst_len = index + 1u64;
             SaEstablishStatus::Ok
         }
     };
@@ -2142,17 +2156,17 @@ machine emit_inst(
 }
 
 machine register_pointer(
-    st: @mutable SaEmitState,
+    emission_state: @mutable SaEmitState,
     pointers: @mutable [SaPointerBinding],
     place_id: u64,
-    pointer_reg: u32
+    pointer_register: u32
 ) -> SaEstablishStatus {
-    let index: u64 = st.pointer_len;
+    let index: u64 = emission_state.pointer_len;
     let outcome: SaEstablishStatus = match index < pointers.length {
         false -> SaEstablishStatus::CapacityError,
         true -> {
-            pointers[index] = SaPointerBinding { place_id: place_id, pointer_reg: pointer_reg };
-            st.pointer_len = index + 1u64;
+            pointers[index] = SaPointerBinding { place_id: place_id, pointer_reg: pointer_register };
+            emission_state.pointer_len = index + 1u64;
             SaEstablishStatus::Ok
         }
     };
@@ -2257,10 +2271,10 @@ machine lookup_value_loop(
 machine emit_elements_loop(
     input: SaEstablishInput,
     elements: @[u32],
-    pointer_reg: u32,
+    pointer_register: u32,
     ordinal: u64,
-    st: @mutable SaEmitState,
-    insts: @mutable [SaEmittedInstruction],
+    emission_state: @mutable SaEmitState,
+    instructions: @mutable [SaEmittedInstruction],
     values: @[SaValueBinding]
 ) -> SaEstablishStatus
     requires ordinal <= elements.length
@@ -2269,12 +2283,12 @@ machine emit_elements_loop(
     let outcome: SaEstablishStatus = match ordinal < elements.length {
         false -> SaEstablishStatus::Ok,
         true -> {
-            let value_len: u64 = st.value_len;
-            match value_len <= values.length {
+            let value_length: u64 = emission_state.value_len;
+            match value_length <= values.length {
                 false -> SaEstablishStatus::CustodyError,
                 true -> {
-                    let elem_id: u32 = elements[ordinal];
-                    let vlk: ValueLookup = lookup_value_loop(values, value_len, elem_id);
+                    let element_id: u32 = elements[ordinal];
+                    let vlk: ValueLookup = lookup_value_loop(values, value_length, element_id);
                     match vlk.found {
                         false -> SaEstablishStatus::CustodyError,
                         true ->
@@ -2292,11 +2306,11 @@ machine emit_elements_loop(
                                                     match vlk.binding.is_wide {
                                                         true -> {
                                                             let st_em: SaEstablishStatus = emit_inst(
-                                                                st,
-                                                                insts,
+                                                                emission_state,
+                                                                instructions,
                                                                 SaEmittedInstruction {
                                                                     kind: SaEmittedKind::StoreWideToMemory,
-                                                                    dst_reg: pointer_reg,
+                                                                    dst_reg: pointer_register,
                                                                     src_reg: 0u32,
                                                                     aux_reg: 0u32,
                                                                     operation_id: input.operation_id,
@@ -2305,14 +2319,22 @@ machine emit_elements_loop(
                                                                     byte_offset: offset_u32,
                                                                     byte_width: input.element_byte_stride,
                                                                     constraint_key: 0u32,
-                                                                    element_value_id: elem_id,
+                                                                    element_value_id: element_id,
                                                                     scalar_type_id: vlk.binding.scalar_type_id,
                                                                     is_write: true
                                                                 }
                                                             );
                                                             match st_em {
                                                                 SaEstablishStatus::Ok ->
-                                                                    emit_elements_loop(input, elements, pointer_reg, ordinal + 1u64, st, insts, values),
+                                                                    emit_elements_loop(
+                                                                        input,
+                                                                        elements,
+                                                                        pointer_register,
+                                                                        ordinal + 1u64,
+                                                                        emission_state,
+                                                                        instructions,
+                                                                        values
+                                                                    ),
                                                                 _ -> st_em
                                                             }
                                                         },
@@ -2323,11 +2345,11 @@ machine emit_elements_loop(
                                                                 false -> SaEstablishStatus::CustodyError,
                                                                 true -> {
                                                                     let st_em: SaEstablishStatus = emit_inst(
-                                                                        st,
-                                                                        insts,
+                                                                        emission_state,
+                                                                        instructions,
                                                                         SaEmittedInstruction {
                                                                             kind: SaEmittedKind::StoreScalarToPlace,
-                                                                            dst_reg: pointer_reg,
+                                                                            dst_reg: pointer_register,
                                                                             src_reg: vlk.binding.reg_or_slot,
                                                                             aux_reg: 0u32,
                                                                             operation_id: input.operation_id,
@@ -2336,14 +2358,22 @@ machine emit_elements_loop(
                                                                             byte_offset: offset_u32,
                                                                             byte_width: width,
                                                                             constraint_key: 0u32,
-                                                                            element_value_id: elem_id,
+                                                                            element_value_id: element_id,
                                                                             scalar_type_id: vlk.binding.scalar_type_id,
                                                                             is_write: true
                                                                         }
                                                                     );
                                                                     match st_em {
                                                                         SaEstablishStatus::Ok ->
-                                                                            emit_elements_loop(input, elements, pointer_reg, ordinal + 1u64, st, insts, values),
+                                                                            emit_elements_loop(
+                                                                                input,
+                                                                                elements,
+                                                                                pointer_register,
+                                                                                ordinal + 1u64,
+                                                                                emission_state,
+                                                                                instructions,
+                                                                                values
+                                                                            ),
                                                                         _ -> st_em
                                                                     }
                                                                 }
@@ -2367,8 +2397,8 @@ machine emit_elements_loop(
 machine emit_local_slot_path(
     input: SaEstablishInput,
     elements: @[u32],
-    st: @mutable SaEmitState,
-    insts: @mutable [SaEmittedInstruction],
+    emission_state: @mutable SaEmitState,
+    instructions: @mutable [SaEmittedInstruction],
     local_slots: @mutable [SaLocalSlot],
     pointers: @mutable [SaPointerBinding],
     values: @[SaValueBinding]
@@ -2377,15 +2407,15 @@ machine emit_local_slot_path(
         true -> input.shape_byte_size,
         false -> 1u32
     };
-    let s_idx: u64 = st.local_slot_len;
+    let s_idx: u64 = emission_state.local_slot_len;
     let outcome: SaEstablishStatus = match s_idx < local_slots.length {
         false -> SaEstablishStatus::CapacityError,
         true -> {
-            let slot_id: u32 = st.next_slot;
+            let slot_id: u32 = emission_state.next_slot;
             match slot_id < 4294967295u32 {
                 false -> SaEstablishStatus::CapacityError,
                 true -> {
-                    st.next_slot = slot_id + 1u32;
+                    emission_state.next_slot = slot_id + 1u32;
                     local_slots[s_idx] = SaLocalSlot {
                         slot_id: slot_id,
                         operation_id: input.operation_id,
@@ -2393,16 +2423,16 @@ machine emit_local_slot_path(
                         byte_size: slot_bytes,
                         alignment: input.shape_alignment
                     };
-                    st.local_slot_len = s_idx + 1u64;
-                    let allocated_ptr: RegLookup = allocate_register(st);
-                    match allocated_ptr.found {
+                    emission_state.local_slot_len = s_idx + 1u64;
+                    let allocated_pointer: RegLookup = allocate_register(emission_state);
+                    match allocated_pointer.found {
                         false -> SaEstablishStatus::CapacityError,
                         true -> {
-                            let pointer: u32 = allocated_ptr.reg;
+                            let pointer: u32 = allocated_pointer.reg;
 
                             let st_fa: SaEstablishStatus = emit_inst(
-                                st,
-                                insts,
+                                emission_state,
+                                instructions,
                                 SaEmittedInstruction {
                                     kind: SaEmittedKind::FrameAddress,
                                     dst_reg: pointer,
@@ -2421,10 +2451,18 @@ machine emit_local_slot_path(
                             );
                             match st_fa {
                                 SaEstablishStatus::Ok -> {
-                                    let st_elems: SaEstablishStatus = emit_elements_loop(input, elements, pointer, 0u64, st, insts, values);
-                                    match st_elems {
-                                        SaEstablishStatus::Ok -> register_pointer(st, pointers, input.established_place_id, pointer),
-                                        _ -> st_elems
+                                    let st_elements: SaEstablishStatus = emit_elements_loop(
+                                        input,
+                                        elements,
+                                        pointer,
+                                        0u64,
+                                        emission_state,
+                                        instructions,
+                                        values
+                                    );
+                                    match st_elements {
+                                        SaEstablishStatus::Ok -> register_pointer(emission_state, pointers, input.established_place_id, pointer),
+                                        _ -> st_elements
                                     }
                                 },
                                 _ -> st_fa
@@ -2441,27 +2479,27 @@ machine emit_local_slot_path(
 machine resolve_alias_base_pointer(
     input: SaEstablishInput,
     base_offset: u32,
-    backing_reg: u32,
+    backing_register: u32,
     view_lk: RegLookup,
-    st: @mutable SaEmitState,
-    insts: @mutable [SaEmittedInstruction],
-    pending_provenance_ops: @mutable [u32]
+    emission_state: @mutable SaEmitState,
+    instructions: @mutable [SaEmittedInstruction],
+    pending_provenance_operations: @mutable [u32]
 ) -> RegLookup {
     let outcome: RegLookup = match view_lk.found {
         true -> {
-            let allocated_vptr: RegLookup = allocate_register(st);
+            let allocated_vptr: RegLookup = allocate_register(emission_state);
             match allocated_vptr.found {
                 false -> RegLookup { found: false, reg: 0u32 },
                 true -> {
                     let vptr: u32 = allocated_vptr.reg;
 
                     let st_v: SaEstablishStatus = emit_inst(
-                        st,
-                        insts,
+                        emission_state,
+                        instructions,
                         SaEmittedInstruction {
                             kind: SaEmittedKind::ByteViewAddress,
                             dst_reg: vptr,
-                            src_reg: backing_reg,
+                            src_reg: backing_register,
                             aux_reg: view_lk.reg,
                             operation_id: input.operation_id,
                             place_id: input.established_place_id,
@@ -2483,18 +2521,18 @@ machine resolve_alias_base_pointer(
         },
         false ->
             match base_offset == 0u32 {
-                false -> RegLookup { found: true, reg: backing_reg },
+                false -> RegLookup { found: true, reg: backing_register },
                 true -> {
-                    let pp_idx: u64 = st.pending_provenance_op_len;
+                    let pp_index: u64 = emission_state.pending_provenance_op_len;
                     let work: u64 = input.work_count as u64;
-                    let total: u64 = st.pending_provenance_work_total;
-                    match pp_idx < pending_provenance_ops.length && total <= 18446744073709551615u64 - work {
+                    let total: u64 = emission_state.pending_provenance_work_total;
+                    match pp_index < pending_provenance_operations.length && total <= 18446744073709551615u64 - work {
                         false -> RegLookup { found: false, reg: 0u32 },
                         true -> {
-                            pending_provenance_ops[pp_idx] = input.operation_id;
-                            st.pending_provenance_op_len = pp_idx + 1u64;
-                            st.pending_provenance_work_total = total + work;
-                            RegLookup { found: true, reg: backing_reg }
+                            pending_provenance_operations[pp_index] = input.operation_id;
+                            emission_state.pending_provenance_op_len = pp_index + 1u64;
+                            emission_state.pending_provenance_work_total = total + work;
+                            RegLookup { found: true, reg: backing_register }
                         }
                     }
                 }
@@ -2530,11 +2568,11 @@ public machine emit_scalar_array_establish(
                     match lit_ok {
                         false -> SaEstablishStatus::CustodyError,
                         true -> {
-                            let allocated_ptr: RegLookup = allocate_register(st);
-                            match allocated_ptr.found {
+                            let allocated_pointer: RegLookup = allocate_register(st);
+                            match allocated_pointer.found {
                                 false -> SaEstablishStatus::CapacityError,
                                 true -> {
-                                    let pointer: u32 = allocated_ptr.reg;
+                                    let pointer: u32 = allocated_pointer.reg;
 
                                     let key: u32 = st.byte_literal_image_address_key;
                                     let st_em: SaEstablishStatus = emit_inst(
@@ -2570,17 +2608,17 @@ public machine emit_scalar_array_establish(
                     let alias_lk: ByteSliceAliasLookup = plan_lookup_alias(plan_hdr, plan_aliases, input.operation_id);
                     match alias_lk.found && input.unsliced_payload_offset == 0u32 {
                         true -> {
-                            let pointer_len: u64 = st.pointer_len;
-                            let view_len: u64 = st.view_len;
-                            match pointer_len <= pointers.length && view_len <= views.length {
+                            let pointer_length: u64 = st.pointer_len;
+                            let view_length: u64 = st.view_len;
+                            match pointer_length <= pointers.length && view_length <= views.length {
                                 false -> SaEstablishStatus::CustodyError,
                                 true -> {
-                                    let backing_lk: RegLookup = lookup_pointer_loop(@pointers[..], pointer_len, alias_lk.alias.sequence_place_id);
+                                    let backing_lk: RegLookup = lookup_pointer_loop(@pointers[..], pointer_length, alias_lk.alias.sequence_place_id);
                                     match backing_lk.found {
                                         false -> SaEstablishStatus::CustodyError,
                                         true -> {
-                                            let view_lk: RegLookup = lookup_view_loop(views, view_len, alias_lk.alias.sequence_place_id);
-                                            let base_ok_and_ptr: RegLookup = resolve_alias_base_pointer(
+                                            let view_lk: RegLookup = lookup_view_loop(views, view_length, alias_lk.alias.sequence_place_id);
+                                            let base_ok_and_pointer: RegLookup = resolve_alias_base_pointer(
                                                 input,
                                                 alias_lk.alias.base_offset,
                                                 backing_lk.reg,
@@ -2589,11 +2627,11 @@ public machine emit_scalar_array_establish(
                                                 insts,
                                                 pending_provenance_ops
                                             );
-                                            match base_ok_and_ptr.found {
+                                            match base_ok_and_pointer.found {
                                                 false -> SaEstablishStatus::CapacityError,
                                                 true ->
                                                     match alias_lk.alias.base_offset == 0u32 {
-                                                        true -> register_pointer(st, pointers, input.established_place_id, base_ok_and_ptr.reg),
+                                                        true -> register_pointer(st, pointers, input.established_place_id, base_ok_and_pointer.reg),
                                                         false -> {
                                                             let allocated_shifted: RegLookup = allocate_register(st);
                                                             match allocated_shifted.found {
@@ -2601,13 +2639,13 @@ public machine emit_scalar_array_establish(
                                                                 true -> {
                                                                     let shifted: u32 = allocated_shifted.reg;
 
-                                                                    let st_off: SaEstablishStatus = emit_inst(
+                                                                    let st_offset: SaEstablishStatus = emit_inst(
                                                                         st,
                                                                         insts,
                                                                         SaEmittedInstruction {
                                                                             kind: SaEmittedKind::AddressOffset,
                                                                             dst_reg: shifted,
-                                                                            src_reg: base_ok_and_ptr.reg,
+                                                                            src_reg: base_ok_and_pointer.reg,
                                                                             aux_reg: 0u32,
                                                                             operation_id: input.operation_id,
                                                                             place_id: input.established_place_id,
@@ -2620,10 +2658,10 @@ public machine emit_scalar_array_establish(
                                                                             is_write: false
                                                                         }
                                                                     );
-                                                                    match st_off {
+                                                                    match st_offset {
                                                                         SaEstablishStatus::Ok ->
                                                                             register_pointer(st, pointers, input.established_place_id, shifted),
-                                                                        _ -> st_off
+                                                                        _ -> st_offset
                                                                     }
                                                                 }
                                                             }

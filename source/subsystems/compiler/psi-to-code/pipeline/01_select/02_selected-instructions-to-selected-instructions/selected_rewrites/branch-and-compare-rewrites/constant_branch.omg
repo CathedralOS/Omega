@@ -3,7 +3,7 @@
 // 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
 // branch_and_compare_rewrites/constant_branch/{constant_branch,admission,pair}.rs`.
 
-use condition_state.omg as cs;
+use condition_state.omg;
 
 public const CBR_OK: u8 = 0u8;
 public const CBR_ERR_SOURCE_MISMATCH: u8 = 1u8;
@@ -35,23 +35,23 @@ public data BranchEffectSurface [copy] {
 public data ConstantBranchResult [copy] {
     status: u8;
     taken_target_block: u64;
-    compare_site: |cs|::EventSite;
-    work: |cs|::ConditionWork;
+    compare_site: |condition_state|::EventSite;
+    work: |condition_state|::ConditionWork;
 }
 
 machine map_cs_error(
     status: u8
 ) -> u8 {
-    let outcome: u8 = match status == |cs|::CS_ERR_USE {
+    let outcome: u8 = match status == |condition_state|::CS_ERR_USE {
         true -> CBR_ERR_UNSUPPORTED_USE,
         false ->
-            match status == |cs|::CS_ERR_PRODUCER {
+            match status == |condition_state|::CS_ERR_PRODUCER {
                 true -> CBR_ERR_UNSUPPORTED_PRODUCER,
                 false ->
-                    match status == |cs|::CS_ERR_LITERAL {
+                    match status == |condition_state|::CS_ERR_LITERAL {
                         true -> CBR_ERR_UNSUPPORTED_LITERAL,
                         false ->
-                            match status == |cs|::CS_ERR_OVERFLOW {
+                            match status == |condition_state|::CS_ERR_OVERFLOW {
                                 true -> CBR_ERR_IDENTITY_OVERFLOW,
                                 false -> CBR_ERR_WORK_BUDGET_EXCEEDED
                             }
@@ -64,7 +64,7 @@ machine map_cs_error(
 public machine is_declared_branch_consumer(
     kind: u8
 ) -> bool8 {
-    kind == |cs|::INST_BRANCH_NZ || kind == |cs|::INST_BRANCH_Z || kind == |cs|::INST_BRANCH_U64_LT || kind == |cs|::INST_BRANCH_I64_LT
+    kind == |condition_state|::INST_BRANCH_NZ || kind == |condition_state|::INST_BRANCH_Z || kind == |condition_state|::INST_BRANCH_U64_LT || kind == |condition_state|::INST_BRANCH_I64_LT
 }
 
 // All 12 `(compare producer, ConditionalBranch* terminator)` pairs from
@@ -76,14 +76,14 @@ public machine branch_pair_resolution(
     let outcome: u8 = match !is_declared_branch_consumer(consumer_kind) {
         true -> 255u8,
         false ->
-            match producer_kind == |cs|::INST_CMP_I64 {
-                true -> |cs|::RES_TWO_REGISTERS,
+            match producer_kind == |condition_state|::INST_CMP_I64 {
+                true -> |condition_state|::RES_TWO_REGISTERS,
                 false ->
-                    match producer_kind == |cs|::INST_CMP_I64_IMM {
-                        true -> |cs|::RES_REG_AND_IMM,
+                    match producer_kind == |condition_state|::INST_CMP_I64_IMM {
+                        true -> |condition_state|::RES_REG_AND_IMM,
                         false ->
-                            match producer_kind == |cs|::INST_CMP_I64_ZERO {
-                                true -> |cs|::RES_REG_AND_ZERO,
+                            match producer_kind == |condition_state|::INST_CMP_I64_ZERO {
+                                true -> |condition_state|::RES_REG_AND_ZERO,
                                 false -> 255u8
                             }
                     }
@@ -98,13 +98,13 @@ public machine branch_picks_primary_successor(
     right: u64
 ) -> bool8 {
     let sign_bit: u64 = 9223372036854775808u64;
-    let outcome: bool8 = match consumer_kind == |cs|::INST_BRANCH_NZ {
+    let outcome: bool8 = match consumer_kind == |condition_state|::INST_BRANCH_NZ {
         true -> left != right,
         false ->
-            match consumer_kind == |cs|::INST_BRANCH_Z {
+            match consumer_kind == |condition_state|::INST_BRANCH_Z {
                 true -> left == right,
                 false ->
-                    match consumer_kind == |cs|::INST_BRANCH_U64_LT {
+                    match consumer_kind == |condition_state|::INST_BRANCH_U64_LT {
                         true -> left < right,
                         false -> (left ^ sign_bit) < (right ^ sign_bit)
                     }
@@ -115,9 +115,9 @@ public machine branch_picks_primary_successor(
 
 // Mirrors `constant_branch/admission.rs::admit` + `constant_branch.rs`.
 public machine admit_and_fold_constant_branch(
-    vregs: @[|cs|::CondVregInfo],
-    blocks: @[|cs|::CondBlock],
-    instructions: @mutable [|cs|::CondInstruction],
+    vregs: @[|condition_state|::CondVregInfo],
+    blocks: @[|condition_state|::CondBlock],
+    instructions: @mutable [|condition_state|::CondInstruction],
     edge_params: @[u32],
     block_index: u64,
     primary_successor: u64,
@@ -126,14 +126,17 @@ public machine admit_and_fold_constant_branch(
     jump_constraint: JumpConstraintSurface,
     jump_key: u32,
     effects: BranchEffectSurface,
-    reaching_compare_site: |cs|::EventSite,
+    reaching_compare_site: |condition_state|::EventSite,
     has_reaching_compare: bool8,
     unique_flag_match: bool8,
-    work: |cs|::ConditionWork
+    work: |condition_state|::ConditionWork
 ) -> ConstantBranchResult {
-    let none_site: |cs|::EventSite = |cs|::EventSite { block_index: |cs|::NO_SITE, position: |cs|::NO_SITE };
-    let charged: |cs|::ChargeResult = |cs|::work_charge(work, 1u64);
-    let outcome: ConstantBranchResult = match charged.status != |cs|::CS_OK {
+    let none_site: |condition_state|::EventSite = |condition_state|::EventSite {
+        block_index: |condition_state|::NO_SITE,
+        position: |condition_state|::NO_SITE
+    };
+    let charged: |condition_state|::ChargeResult = |condition_state|::work_charge(work, 1u64);
+    let outcome: ConstantBranchResult = match charged.status != |condition_state|::CS_OK {
         true -> ConstantBranchResult {
                 status: map_cs_error(charged.status),
                 taken_target_block: 0u64,
@@ -141,13 +144,13 @@ public machine admit_and_fold_constant_branch(
                 work: charged.work
             },
         false -> {
-            let cur_work: |cs|::ConditionWork = charged.work;
+            let current_work: |condition_state|::ConditionWork = charged.work;
             match !effects.target_matches || block_index >= blocks.length {
                 true -> ConstantBranchResult {
                         status: CBR_ERR_SOURCE_MISMATCH,
                         taken_target_block: 0u64,
                         compare_site: none_site,
-                        work: cur_work
+                        work: current_work
                     },
                 false -> {
                     match !effects.constraints_match || !effects.keys_match {
@@ -156,17 +159,17 @@ public machine admit_and_fold_constant_branch(
                                 status: CBR_ERR_EFFECT_SURFACE_MISMATCH,
                                 taken_target_block: 0u64,
                                 compare_site: none_site,
-                                work: cur_work
+                                work: current_work
                             },
                         false -> {
-                            let blk: |cs|::CondBlock = blocks[block_index];
-                            match blk.terminator_index >= instructions.length {
+                            let block: |condition_state|::CondBlock = blocks[block_index];
+                            match block.terminator_index >= instructions.length {
                                 true ->
                                     ConstantBranchResult {
                                         status: CBR_ERR_SOURCE_MISMATCH,
                                         taken_target_block: 0u64,
                                         compare_site: none_site,
-                                        work: cur_work
+                                        work: current_work
                                     },
                                 false ->
                                     continue_branch(
@@ -174,7 +177,7 @@ public machine admit_and_fold_constant_branch(
                                         blocks,
                                         instructions,
                                         edge_params,
-                                        blk.terminator_index,
+                                        block.terminator_index,
                                         primary_successor,
                                         secondary_successor,
                                         flag_universe_mask,
@@ -184,7 +187,7 @@ public machine admit_and_fold_constant_branch(
                                         reaching_compare_site,
                                         has_reaching_compare,
                                         unique_flag_match,
-                                        cur_work,
+                                        current_work,
                                         none_site
                                     )
                             }
@@ -197,52 +200,52 @@ public machine admit_and_fold_constant_branch(
     outcome
 
     machine continue_branch(
-        vregs: @[|cs|::CondVregInfo],
-        blocks: @[|cs|::CondBlock],
-        instructions: @mutable [|cs|::CondInstruction],
-        edge_params: @[u32],
-        term_pos: u64,
+        virtual_registers: @[|condition_state|::CondVregInfo],
+        blocks: @[|condition_state|::CondBlock],
+        instructions: @mutable [|condition_state|::CondInstruction],
+        edge_parameters: @[u32],
+        term_position: u64,
         primary_successor: u64,
         secondary_successor: u64,
         flag_universe_mask: u64,
         jump_constraint: JumpConstraintSurface,
         jump_key: u32,
         effects: BranchEffectSurface,
-        compare_site: |cs|::EventSite,
+        compare_site: |condition_state|::EventSite,
         has_reaching_compare: bool8,
         unique_flag_match: bool8,
-        cur_work: |cs|::ConditionWork,
-        none_site: |cs|::EventSite
+        current_work: |condition_state|::ConditionWork,
+        none_site: |condition_state|::EventSite
     ) -> ConstantBranchResult
-        requires term_pos < instructions.length
+        requires term_position < instructions.length
     {
-        let branch_inst: |cs|::CondInstruction = instructions[term_pos];
-        let shape_ok: bool8 = is_declared_branch_consumer(branch_inst.kind) && branch_inst.operand_count == 0u8 && branch_inst.implicit_uses_mask != 0u64;
+        let branch_instruction: |condition_state|::CondInstruction = instructions[term_position];
+        let shape_ok: bool8 = is_declared_branch_consumer(branch_instruction.kind) && branch_instruction.operand_count == 0u8 && branch_instruction.implicit_uses_mask != 0u64;
         let outcome: ConstantBranchResult = match !shape_ok {
             true -> ConstantBranchResult {
                     status: CBR_ERR_UNSUPPORTED_INSTRUCTION,
                     taken_target_block: 0u64,
                     compare_site: none_site,
-                    work: cur_work
+                    work: current_work
                 },
             false -> {
-                let jump_row_ok: bool8 = jump_constraint.present && jump_constraint.operand_count == 0u8 && jump_constraint.implicit_defs_mask == branch_inst.implicit_defs_mask
-                    && jump_constraint.clobbers_mask == branch_inst.clobbers_mask;
+                let jump_row_ok: bool8 = jump_constraint.present && jump_constraint.operand_count == 0u8 && jump_constraint.implicit_defs_mask == branch_instruction.implicit_defs_mask
+                    && jump_constraint.clobbers_mask == branch_instruction.clobbers_mask;
                 match !jump_row_ok {
                     true -> ConstantBranchResult {
                             status: CBR_ERR_CONSTRAINT_MISMATCH,
                             taken_target_block: 0u64,
                             compare_site: none_site,
-                            work: cur_work
+                            work: current_work
                         },
                     false ->
                         check_branch_flags(
-                            vregs,
+                            virtual_registers,
                             blocks,
                             instructions,
-                            edge_params,
-                            term_pos,
-                            branch_inst,
+                            edge_parameters,
+                            term_position,
+                            branch_instruction,
                             primary_successor,
                             secondary_successor,
                             flag_universe_mask,
@@ -252,7 +255,7 @@ public machine admit_and_fold_constant_branch(
                             compare_site,
                             has_reaching_compare,
                             unique_flag_match,
-                            cur_work,
+                            current_work,
                             none_site
                         )
                 }
@@ -262,60 +265,62 @@ public machine admit_and_fold_constant_branch(
     }
 
     machine check_branch_flags(
-        vregs: @[|cs|::CondVregInfo],
-        blocks: @[|cs|::CondBlock],
-        instructions: @mutable [|cs|::CondInstruction],
-        edge_params: @[u32],
-        term_pos: u64,
-        branch_inst: |cs|::CondInstruction,
+        virtual_registers: @[|condition_state|::CondVregInfo],
+        blocks: @[|condition_state|::CondBlock],
+        instructions: @mutable [|condition_state|::CondInstruction],
+        edge_parameters: @[u32],
+        term_position: u64,
+        branch_instruction: |condition_state|::CondInstruction,
         primary_successor: u64,
         secondary_successor: u64,
         flag_universe_mask: u64,
         jump_constraint: JumpConstraintSurface,
         jump_key: u32,
         effects: BranchEffectSurface,
-        compare_site: |cs|::EventSite,
+        compare_site: |condition_state|::EventSite,
         has_reaching_compare: bool8,
         unique_flag_match: bool8,
-        cur_work: |cs|::ConditionWork,
-        none_site: |cs|::EventSite
+        current_work: |condition_state|::ConditionWork,
+        none_site: |condition_state|::EventSite
     ) -> ConstantBranchResult
-        requires term_pos < instructions.length
+        requires term_position < instructions.length
     {
         let jump_surface: u64 = jump_constraint.implicit_uses_mask | jump_constraint.implicit_defs_mask | jump_constraint.clobbers_mask;
-        let flag_uses: u64 = branch_inst.implicit_uses_mask & flag_universe_mask;
-        let plain_uses: u64 = branch_inst.implicit_uses_mask & (flag_universe_mask ^ |cs|::MAX_U64);
+        let flag_uses: u64 = branch_instruction.implicit_uses_mask & flag_universe_mask;
+        let plain_uses: u64 = branch_instruction.implicit_uses_mask & (flag_universe_mask ^ |condition_state|::MAX_U64);
         let outcome: ConstantBranchResult = match (plain_uses & jump_surface) != plain_uses {
             true -> ConstantBranchResult {
                     status: CBR_ERR_UNSUPPORTED_USE,
                     taken_target_block: 0u64,
                     compare_site: none_site,
-                    work: cur_work
+                    work: current_work
                 },
             false -> {
                 match flag_uses == 0u64 {
-                    true -> ConstantBranchResult {
+                    true ->
+                        ConstantBranchResult {
                             status: CBR_ERR_UNSUPPORTED_INSTRUCTION,
                             taken_target_block: 0u64,
                             compare_site: none_site,
-                            work: cur_work
+                            work: current_work
                         },
                     false -> {
                         match !has_reaching_compare || !unique_flag_match || compare_site.block_index >= blocks.length {
-                            true -> ConstantBranchResult {
+                            true ->
+                                ConstantBranchResult {
                                     status: CBR_ERR_UNSUPPORTED_USE,
                                     taken_target_block: 0u64,
                                     compare_site: none_site,
-                                    work: cur_work
+                                    work: current_work
                                 },
                             false ->
                                 finish_branch(
-                                    vregs,
+                                    virtual_registers,
                                     blocks,
                                     instructions,
-                                    edge_params,
-                                    term_pos,
-                                    branch_inst,
+                                    edge_parameters,
+                                    term_position,
+                                    branch_instruction,
                                     primary_successor,
                                     secondary_successor,
                                     flag_uses,
@@ -324,7 +329,7 @@ public machine admit_and_fold_constant_branch(
                                     jump_key,
                                     effects,
                                     compare_site,
-                                    cur_work,
+                                    current_work,
                                     none_site
                                 )
                         }
@@ -336,12 +341,12 @@ public machine admit_and_fold_constant_branch(
     }
 
     machine finish_branch(
-        vregs: @[|cs|::CondVregInfo],
-        blocks: @[|cs|::CondBlock],
-        instructions: @mutable [|cs|::CondInstruction],
-        edge_params: @[u32],
-        term_pos: u64,
-        branch_inst: |cs|::CondInstruction,
+        virtual_registers: @[|condition_state|::CondVregInfo],
+        blocks: @[|condition_state|::CondBlock],
+        instructions: @mutable [|condition_state|::CondInstruction],
+        edge_parameters: @[u32],
+        term_position: u64,
+        branch_instruction: |condition_state|::CondInstruction,
         primary_successor: u64,
         secondary_successor: u64,
         flag_uses: u64,
@@ -349,31 +354,31 @@ public machine admit_and_fold_constant_branch(
         jump_constraint: JumpConstraintSurface,
         jump_key: u32,
         effects: BranchEffectSurface,
-        compare_site: |cs|::EventSite,
-        cur_work: |cs|::ConditionWork,
-        none_site: |cs|::EventSite
+        compare_site: |condition_state|::EventSite,
+        current_work: |condition_state|::ConditionWork,
+        none_site: |condition_state|::EventSite
     ) -> ConstantBranchResult
-        requires term_pos < instructions.length && compare_site.block_index <
+        requires term_position < instructions.length && compare_site.block_index <
         blocks.length
     {
-        let cmp_block: |cs|::CondBlock = blocks[compare_site.block_index];
-        let cmp_pos: u64 = cmp_block.inst_start +| compare_site.position;
-        let outcome: ConstantBranchResult = match compare_site.position > cmp_block.inst_count || cmp_pos >= instructions.length {
+        let cmp_block: |condition_state|::CondBlock = blocks[compare_site.block_index];
+        let comparison_position: u64 = cmp_block.inst_start +| compare_site.position;
+        let outcome: ConstantBranchResult = match compare_site.position > cmp_block.inst_count || comparison_position >= instructions.length {
             true -> ConstantBranchResult {
                     status: CBR_ERR_UNSUPPORTED_USE,
                     taken_target_block: 0u64,
                     compare_site: none_site,
-                    work: cur_work
+                    work: current_work
                 },
             false -> {
-                let cmp_inst: |cs|::CondInstruction = instructions[cmp_pos];
-                let resolution: u8 = branch_pair_resolution(cmp_inst.kind, branch_inst.kind);
-                match (cmp_inst.implicit_defs_mask & flag_uses) != flag_uses {
+                let comparison_instruction: |condition_state|::CondInstruction = instructions[comparison_position];
+                let resolution: u8 = branch_pair_resolution(comparison_instruction.kind, branch_instruction.kind);
+                match (comparison_instruction.implicit_defs_mask & flag_uses) != flag_uses {
                     true -> ConstantBranchResult {
                             status: CBR_ERR_UNSUPPORTED_USE,
                             taken_target_block: 0u64,
                             compare_site: none_site,
-                            work: cur_work
+                            work: current_work
                         },
                     false -> {
                         match resolution == 255u8 {
@@ -382,17 +387,17 @@ public machine admit_and_fold_constant_branch(
                                     status: CBR_ERR_UNSUPPORTED_PRODUCER,
                                     taken_target_block: 0u64,
                                     compare_site: none_site,
-                                    work: cur_work
+                                    work: current_work
                                 },
                             false ->
                                 check_and_rewrite_branch(
-                                    vregs,
+                                    virtual_registers,
                                     blocks,
                                     instructions,
-                                    edge_params,
-                                    cmp_inst,
-                                    branch_inst,
-                                    term_pos,
+                                    edge_parameters,
+                                    comparison_instruction,
+                                    branch_instruction,
+                                    term_position,
                                     primary_successor,
                                     secondary_successor,
                                     resolution,
@@ -402,7 +407,7 @@ public machine admit_and_fold_constant_branch(
                                     jump_constraint,
                                     effects,
                                     compare_site,
-                                    cur_work,
+                                    current_work,
                                     none_site
                                 )
                         }
@@ -414,13 +419,13 @@ public machine admit_and_fold_constant_branch(
     }
 
     machine check_and_rewrite_branch(
-        vregs: @[|cs|::CondVregInfo],
-        blocks: @[|cs|::CondBlock],
-        instructions: @mutable [|cs|::CondInstruction],
-        edge_params: @[u32],
-        cmp_inst: |cs|::CondInstruction,
-        branch_inst: |cs|::CondInstruction,
-        term_pos: u64,
+        virtual_registers: @[|condition_state|::CondVregInfo],
+        blocks: @[|condition_state|::CondBlock],
+        instructions: @mutable [|condition_state|::CondInstruction],
+        edge_parameters: @[u32],
+        comparison_instruction: |condition_state|::CondInstruction,
+        branch_instruction: |condition_state|::CondInstruction,
+        term_position: u64,
         primary_successor: u64,
         secondary_successor: u64,
         resolution: u8,
@@ -429,18 +434,18 @@ public machine admit_and_fold_constant_branch(
         jump_key: u32,
         jump_constraint: JumpConstraintSurface,
         effects: BranchEffectSurface,
-        compare_site: |cs|::EventSite,
-        cur_work: |cs|::ConditionWork,
-        none_site: |cs|::EventSite
+        compare_site: |condition_state|::EventSite,
+        current_work: |condition_state|::ConditionWork,
+        none_site: |condition_state|::EventSite
     ) -> ConstantBranchResult
-        requires term_pos < instructions.length
+        requires term_position < instructions.length
     {
-        let flow_ok: bool8 = |cs|::resolved_unit_surface(
+        let flow_ok: bool8 = |condition_state|::resolved_unit_surface(
             flag_uses,
             plain_uses,
-            branch_inst.implicit_uses_mask,
-            branch_inst.implicit_defs_mask,
-            branch_inst.clobbers_mask,
+            branch_instruction.implicit_uses_mask,
+            branch_instruction.implicit_defs_mask,
+            branch_instruction.clobbers_mask,
             jump_constraint.implicit_uses_mask,
             jump_constraint.implicit_defs_mask,
             jump_constraint.clobbers_mask
@@ -450,16 +455,25 @@ public machine admit_and_fold_constant_branch(
                     status: CBR_ERR_UNSUPPORTED_USE,
                     taken_target_block: 0u64,
                     compare_site: none_site,
-                    work: cur_work
+                    work: current_work
                 },
             false -> {
-                let ops: |cs|::OperandsResult = |cs|::resolved_compare_operands(vregs, blocks, @instructions[..], edge_params, cmp_inst, resolution, cur_work);
-                match ops.status != |cs|::CS_OK {
-                    true -> ConstantBranchResult {
-                            status: map_cs_error(ops.status),
+                let operands: |condition_state|::OperandsResult = |condition_state|::resolved_compare_operands(
+                    virtual_registers,
+                    blocks,
+                    @instructions[..],
+                    edge_parameters,
+                    comparison_instruction,
+                    resolution,
+                    current_work
+                );
+                match operands.status != |condition_state|::CS_OK {
+                    true ->
+                        ConstantBranchResult {
+                            status: map_cs_error(operands.status),
                             taken_target_block: 0u64,
                             compare_site: none_site,
-                            work: ops.work
+                            work: operands.work
                         },
                     false -> {
                         match !effects.consumer_isolated_branch || !effects.rewritten_isolated_jump {
@@ -468,38 +482,38 @@ public machine admit_and_fold_constant_branch(
                                     status: CBR_ERR_EFFECT_SURFACE_MISMATCH,
                                     taken_target_block: 0u64,
                                     compare_site: none_site,
-                                    work: ops.work
+                                    work: operands.work
                                 },
                             false -> {
-                                let chosen: u64 = match branch_picks_primary_successor(branch_inst.kind, ops.left, ops.right) {
+                                let chosen: u64 = match branch_picks_primary_successor(branch_instruction.kind, operands.left, operands.right) {
                                     true -> primary_successor,
                                     false -> secondary_successor
                                 };
-                                instructions[term_pos] = |cs|::CondInstruction {
-                                    inst_id: branch_inst.inst_id,
-                                    kind: |cs|::INST_JUMP,
+                                instructions[term_position] = |condition_state|::CondInstruction {
+                                    inst_id: branch_instruction.inst_id,
+                                    kind: |condition_state|::INST_JUMP,
                                     constraint_key: jump_key,
                                     imm_is_signed: false,
                                     imm_signed: 0i64,
                                     imm_unsigned: 0u64,
                                     imm_in_range: false,
                                     operand_count: 0u8,
-                                    op0: branch_inst.op0,
-                                    op1: branch_inst.op1,
+                                    op0: branch_instruction.op0,
+                                    op1: branch_instruction.op1,
                                     implicit_uses_mask: jump_constraint.implicit_uses_mask,
                                     implicit_defs_mask: jump_constraint.implicit_defs_mask,
                                     clobbers_mask: jump_constraint.clobbers_mask,
                                     is_call: false,
                                     is_memory_access: false,
-                                    has_any_obligations: branch_inst.has_any_obligations,
-                                    has_edge_provenance: branch_inst.has_edge_provenance,
-                                    has_edge_work: branch_inst.has_edge_work
+                                    has_any_obligations: branch_instruction.has_any_obligations,
+                                    has_edge_provenance: branch_instruction.has_edge_provenance,
+                                    has_edge_work: branch_instruction.has_edge_work
                                 };
                                 ConstantBranchResult {
                                     status: CBR_OK,
                                     taken_target_block: chosen,
                                     compare_site: compare_site,
-                                    work: ops.work
+                                    work: operands.work
                                 }
                             }
                         }

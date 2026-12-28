@@ -458,16 +458,16 @@ public machine validate_reviewed_service_declaration(
     has_owner_symbol: bool8,
     unique_trait_match: bool8,
     is_boundary: bool8,
-    lifetime_param_count: u32,
+    lifetime_parameter_count: u32,
     is_public: bool8,
-    type_param_count: u32,
+    type_parameter_count: u32,
     source_is_selected: bool8
 ) -> u8 {
     let outcome: u8 = match parent_count != 0u32 {
         true -> PROVIDER_PLAN_ERR_SERVICE_INHERITANCE,
         false -> {
-            let invalid_service: bool8 = !has_owner_symbol || !unique_trait_match || !is_boundary || lifetime_param_count != 0u32 || (is_public
-                && type_param_count != 0u32) || !source_is_selected;
+            let invalid_service: bool8 = !has_owner_symbol || !unique_trait_match || !is_boundary || lifetime_parameter_count != 0u32 || (is_public
+                && type_parameter_count != 0u32) || !source_is_selected;
             match invalid_service {
                 true -> PROVIDER_PLAN_ERR_INVALID_SERVICE,
                 false -> PROVIDER_PLAN_OK
@@ -488,19 +488,20 @@ public machine validate_checked_adapter_provider_plan_header(
     unique_trait_match: bool8,
     unique_conformance_match: bool8,
     trait_is_boundary: bool8,
-    trait_lifetime_param_count: u32,
+    trait_lifetime_parameter_count: u32,
     trait_parent_count: u32,
-    conf_lifetime_param_count: u32,
-    conf_type_param_count: u32,
-    conf_trait_lifetime_arg_count: u32,
+    conf_lifetime_parameter_count: u32,
+    conf_type_parameter_count: u32,
+    conf_trait_lifetime_argument_count: u32,
     static_conformance_matches_selection: bool8,
     trait_source_selected: bool8,
     conf_has_alias: bool8,
     conf_source_selected: bool8
 ) -> u8 {
     let invalid_header: bool8 = !target_matches || row_count == 0u64 || !unique_active_selection || !unique_trait_match || !unique_conformance_match
-        || !trait_is_boundary || trait_lifetime_param_count != 0u32 || trait_parent_count != 0u32 || conf_lifetime_param_count != 0u32 || conf_type_param_count != 0u32
-        || conf_trait_lifetime_arg_count != 0u32 || !static_conformance_matches_selection || !trait_source_selected || !conf_has_alias || !conf_source_selected;
+        || !trait_is_boundary || trait_lifetime_parameter_count != 0u32 || trait_parent_count != 0u32 || conf_lifetime_parameter_count != 0u32
+        || conf_type_parameter_count != 0u32 || conf_trait_lifetime_argument_count != 0u32 || !static_conformance_matches_selection || !trait_source_selected
+        || !conf_has_alias || !conf_source_selected;
     transition invalid_header {
         true -> PROVIDER_PLAN_ERR_INVALID_PLAN_HEADER,
         false -> PROVIDER_PLAN_OK
@@ -522,9 +523,9 @@ public machine validate_checked_adapter_provider_row(
     result_claim_count: u32,
     domain_membership_count: u32,
     unique_trait_signature: bool8,
-    all_static_params_type_or_const: bool8,
-    source_param_count: u64,
-    surface_param_count: u64,
+    all_static_parameters_type_or_const: bool8,
+    source_parameter_count: u64,
+    surface_parameter_count: u64,
     has_result: bool8,
     result_type_valid: bool8,
     all_reach_services_reviewed: bool8
@@ -537,8 +538,8 @@ public machine validate_checked_adapter_provider_row(
             match has_claims {
                 true -> PROVIDER_PLAN_ERR_METHOD_CLAIMS,
                 false -> {
-                    let invalid_row: bool8 = !has_nonempty_machine_identity || !has_surface_method || !unique_trait_signature || !all_static_params_type_or_const
-                        || source_param_count != surface_param_count || (has_result && !result_type_valid) || !all_reach_services_reviewed;
+                    let invalid_row: bool8 = !has_nonempty_machine_identity || !has_surface_method || !unique_trait_signature || !all_static_parameters_type_or_const
+                        || source_parameter_count != surface_parameter_count || (has_result && !result_type_valid) || !all_reach_services_reviewed;
                     match invalid_row {
                         true -> PROVIDER_PLAN_ERR_INVALID_ROW,
                         false -> PROVIDER_PLAN_OK

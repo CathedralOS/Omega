@@ -234,10 +234,10 @@ pub fn verify_per_step_progress(
                 }
             }
             if let Terminator::ExternalCompletion { boundary, .. } = &block.terminator {
-                let decl = module
+                let declaration = module
                     .boundary_machine(*boundary)
                     .ok_or("worker transfers to an absent boundary machine")?;
-                if !decl.unconditional_termination {
+                if !declaration.unconditional_termination {
                     return Err(
                         "worker transfers to a non-terminating boundary operation; per-step progress is not proved",
                     );

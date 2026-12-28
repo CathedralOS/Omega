@@ -6,8 +6,8 @@ use host/native/native_requests.omg as adapter;
 use host/native/native_imports.omg as text;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/native_selections.omg as native;
@@ -39,9 +39,9 @@ public data Bindings {
 }
 
 public data BindingsBuffers [linear] {
-    selections: |db|::DynamicBuffer<Selection>;
-    locators: |db|::DynamicBuffer<|adapter|::Locator>;
-    pool_bytes: |db|::DynamicBuffer<u8>;
+    selections: |dynamic_buffer|::DynamicBuffer<Selection>;
+    locators: |dynamic_buffer|::DynamicBuffer<|adapter|::Locator>;
+    pool_bytes: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data BindingsBuffersOutcome {
@@ -51,24 +51,24 @@ public data BindingsBuffersOutcome {
 
 public machine allocate_buffers(
 ) -> BindingsBuffersOutcome
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: BindingsBuffersOutcome = match |db|::allocate::<Selection>(0u64) {
-        |db|::CreateOutcome::<Selection>::Failed -> BindingsBuffersOutcome::Failed,
-        |db|::CreateOutcome::<Selection>::Ok { buffer as selections } ->
-            match |db|::allocate::<|adapter|::Locator>(0u64) {
-                |db|::CreateOutcome::<|adapter|::Locator>::Failed -> {
-                    |db|::release::<Selection>(move selections);
+    let outcome: BindingsBuffersOutcome = match |dynamic_buffer|::allocate::<Selection>(0u64) {
+        |dynamic_buffer|::CreateOutcome::<Selection>::Failed -> BindingsBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::<Selection>::Ok { buffer as selections } ->
+            match |dynamic_buffer|::allocate::<|adapter|::Locator>(0u64) {
+                |dynamic_buffer|::CreateOutcome::<|adapter|::Locator>::Failed -> {
+                    |dynamic_buffer|::release::<Selection>(move selections);
                     BindingsBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::<|adapter|::Locator>::Ok { buffer as locators } ->
-                    match |db|::allocate::<u8>(0u64) {
-                        |db|::CreateOutcome::<u8>::Failed -> {
-                            |db|::release::<|adapter|::Locator>(move locators);
-                            |db|::release::<Selection>(move selections);
+                |dynamic_buffer|::CreateOutcome::<|adapter|::Locator>::Ok { buffer as locators } ->
+                    match |dynamic_buffer|::allocate::<u8>(0u64) {
+                        |dynamic_buffer|::CreateOutcome::<u8>::Failed -> {
+                            |dynamic_buffer|::release::<|adapter|::Locator>(move locators);
+                            |dynamic_buffer|::release::<Selection>(move selections);
                             BindingsBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::<u8>::Ok { buffer as pool_bytes } ->
+                        |dynamic_buffer|::CreateOutcome::<u8>::Ok { buffer as pool_bytes } ->
                             BindingsBuffersOutcome::Ok {
                                 buffers: BindingsBuffers {
                                     selections: move selections,
@@ -85,48 +85,48 @@ public machine allocate_buffers(
 public machine release_buffers(
     buffers: BindingsBuffers
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { selections, locators, pool_bytes } = move buffers;
-    |db|::release::<u8>(move pool_bytes);
-    |db|::release::<|adapter|::Locator>(move locators);
-    |db|::release::<Selection>(move selections);
+    |dynamic_buffer|::release::<u8>(move pool_bytes);
+    |dynamic_buffer|::release::<|adapter|::Locator>(move locators);
+    |dynamic_buffer|::release::<Selection>(move selections);
 }
 
 public machine selections_slice<'view>(
     buffers: @'view BindingsBuffers
 ) -> @'view [Selection] {
-    |db|::as_slice::<Selection>(@buffers.selections)
+    |dynamic_buffer|::as_slice::<Selection>(@buffers.selections)
 }
 
 public machine selections_mut_slice<'view>(
     buffers: @'view mutable BindingsBuffers
 ) -> @'view mutable [Selection] {
-    |db|::as_mut_slice::<Selection>(@mutable buffers.selections)
+    |dynamic_buffer|::as_mut_slice::<Selection>(@mutable buffers.selections)
 }
 
 public machine locators_slice<'view>(
     buffers: @'view BindingsBuffers
 ) -> @'view [|adapter|::Locator] {
-    |db|::as_slice::<|adapter|::Locator>(@buffers.locators)
+    |dynamic_buffer|::as_slice::<|adapter|::Locator>(@buffers.locators)
 }
 
 public machine locators_mut_slice<'view>(
     buffers: @'view mutable BindingsBuffers
 ) -> @'view mutable [|adapter|::Locator] {
-    |db|::as_mut_slice::<|adapter|::Locator>(@mutable buffers.locators)
+    |dynamic_buffer|::as_mut_slice::<|adapter|::Locator>(@mutable buffers.locators)
 }
 
 public machine pool_bytes_slice<'view>(
     buffers: @'view BindingsBuffers
 ) -> @'view [u8] {
-    |db|::as_slice::<u8>(@buffers.pool_bytes)
+    |dynamic_buffer|::as_slice::<u8>(@buffers.pool_bytes)
 }
 
 public machine pool_bytes_mut_slice<'view>(
     buffers: @'view mutable BindingsBuffers
 ) -> @'view mutable [u8] {
-    |db|::as_mut_slice::<u8>(@mutable buffers.pool_bytes)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffers.pool_bytes)
 }
 
 public machine clear(
@@ -140,9 +140,9 @@ public machine clear(
     bindings.owner = |tickets|::Owner { .. };
     |companion_names|::companion_names_clear(names);
     bindings.pool.used = 0;
-    |db|::clear::<Selection>(@mutable site_bufs.selections);
-    |db|::clear::<|adapter|::Locator>(@mutable site_bufs.locators);
-    |db|::clear::<u8>(@mutable site_bufs.pool_bytes);
+    |dynamic_buffer|::clear::<Selection>(@mutable site_bufs.selections);
+    |dynamic_buffer|::clear::<|adapter|::Locator>(@mutable site_bufs.locators);
+    |dynamic_buffer|::clear::<u8>(@mutable site_bufs.pool_bytes);
 }
 
 machine retain(
@@ -191,7 +191,7 @@ public machine dormant(
     root: u64,
     receiver: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = companion.count;
     let outcome: bool8 = match {
@@ -234,7 +234,7 @@ public machine install(
     companion: @|source|::Companions,
     companion_native_names: @|companion_names|::CompanionNames
 ) -> bool8
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let prior: u64 = host.count;
     let outcome: bool8 = match {
@@ -263,7 +263,7 @@ public machine install(
     machine collect(
         bindings: @mutable Bindings,
         bindings_names: @mutable |companion_names|::CompanionNames,
-        site_bufs: @mutable BindingsBuffers,
+        site_buffers: @mutable BindingsBuffers,
         host: @mutable |tickets|::Activation,
         buffers: @mutable |tickets|::ActivationBuffers,
         companion: @|source|::Companions,
@@ -272,7 +272,7 @@ public machine install(
         prepared: u64
     ) -> bool8
         requires index <= companion.count && prepared <= index
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by companion.count - index
     {
         let outcome: bool8 = match {
@@ -290,7 +290,7 @@ public machine install(
                             operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
                                 false,
                             |companion_names|::path(companion_native_names, operand.subject.name).length == 0 -> false,
-                            _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared + 1)
+                            _ -> collect(bindings, bindings_names, site_buffers, host, buffers, companion, companion_native_names, index + 1, prepared + 1)
                         }
                     },
                     |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
@@ -315,15 +315,15 @@ public machine install(
                                 };
                                 match {
                                     declaration.occurrence == 0 || declaration.occurrence != occurrence || declaration.operand.subject.name == 0 -> false,
-                                    slot != site_bufs.selections.length -> false,
+                                    slot != site_buffers.selections.length -> false,
                                     !|tickets|::install_native(host, buffers, site(earlier), site(row), slot, kind) -> false,
-                                    !|db|::push_in_place::<Selection>(@mutable site_bufs.selections, selection_row) -> false,
-                                    _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared)
+                                    !|dynamic_buffer|::push_in_place::<Selection>(@mutable site_buffers.selections, selection_row) -> false,
+                                    _ -> collect(bindings, bindings_names, site_buffers, host, buffers, companion, companion_native_names, index + 1, prepared)
                                 }
                             }
                         }
                     },
-                    _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared)
+                    _ -> collect(bindings, bindings_names, site_buffers, host, buffers, companion, companion_native_names, index + 1, prepared)
                 }
             }
         };
@@ -350,10 +350,10 @@ public machine commit(
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> Outcome
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = bindings.count;
-    let selections_view: @[Selection] = |db|::as_slice::<Selection>(@site_bufs.selections);
+    let selections_view: @[Selection] = |dynamic_buffer|::as_slice::<Selection>(@site_bufs.selections);
     let outcome: Outcome = match {
         count > selections_view.length || count != host.native_sites -> Outcome::Refused,
         count != 0 && (invocation != bindings.owner.invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @host.owner.fingerprint)) ->

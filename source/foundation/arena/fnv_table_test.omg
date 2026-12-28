@@ -26,8 +26,8 @@ public data FnvTableTestFn = machine(bufs: @mutable FnvTableTestBufs) crashes? T
 public machine with_fnv_table_bufs<const Test: FnvTableTestFn>()
     crashes? Trap
 {
-    mutable bufs: FnvTableTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: FnvTableTestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
@@ -150,8 +150,8 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
             crashes? Trap
             requires index < 200u32
         {
-            let out: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_pair_u32_insert(header, entries, buckets, index, index * 3u32, (index as u64) + 10u64);
-            require_true(out.status == |fnv|::FNV_INSERT_OK && !out.replaced);
+            let output: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_pair_u32_insert(header, entries, buckets, index, index * 3u32, (index as u64) + 10u64);
+            require_true(output.status == |fnv|::FNV_INSERT_OK && !output.replaced);
             insert_200(header, entries, buckets, index + 1u32)
         }
     }
@@ -222,14 +222,14 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     require_true(|fnv|::flat_fnv_u64_rehash(@header, @bufs.u64_entries[..], @mutable bufs.small_buckets[..]) == |fnv|::FNV_INSERT_CAPACITY);
 
     // Negative twin 3: inserting past caller entry slice capacity fails closed.
-    let cap_fail: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_u64_insert(
+    let capacity_fail: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_u64_insert(
         @mutable header,
         @mutable bufs.u64_entries[..24],
         @mutable bufs.medium_buckets[..],
         9999u64,
         1u64
     );
-    require_true(cap_fail.status == |fnv|::FNV_INSERT_CAPACITY && header.entry_count == 24u64);
+    require_true(capacity_fail.status == |fnv|::FNV_INSERT_CAPACITY && header.entry_count == 24u64);
 
     machine insert_range(
         header: @mutable |fnv|::FlatFnvMapHeader,
@@ -259,8 +259,8 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
             crashes? Trap
             requires cursor < limit
         {
-            let out: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_u64_insert(header, entries, buckets, cursor * 13u64 + 1u64, cursor + 100u64);
-            require_true(out.status == |fnv|::FNV_INSERT_OK && !out.replaced);
+            let output: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_u64_insert(header, entries, buckets, cursor * 13u64 + 1u64, cursor + 100u64);
+            require_true(output.status == |fnv|::FNV_INSERT_OK && !output.replaced);
             insert_range(header, entries, buckets, cursor + 1u64, limit)
         }
     }

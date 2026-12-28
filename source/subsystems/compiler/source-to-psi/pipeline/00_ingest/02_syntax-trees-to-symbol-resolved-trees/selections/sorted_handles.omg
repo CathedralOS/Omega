@@ -9,8 +9,8 @@ Maintains a growable sorted, deduplicated `DynamicBuffer` of valid
 O(log N) binary-search membership.
 */
 
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 const SEH_INITIAL_CAPACITY: u64 = 16u64;
 
@@ -20,7 +20,7 @@ public data ExprHandleKey [copy] {
 }
 
 public data SortedExpressionHandles [linear] {
-    keys: |dyn|::DynamicBuffer<ExprHandleKey>;
+    keys: |dynamic_buffer|::DynamicBuffer<ExprHandleKey>;
     len: u64;
 }
 
@@ -31,11 +31,11 @@ public data SehCreateOutcome {
 
 public machine seh_create(
 ) -> SehCreateOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: SehCreateOutcome = match |dyn|::allocate_zeroed::<ExprHandleKey>(SEH_INITIAL_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> SehCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } -> SehCreateOutcome::Ok {
+    let outcome: SehCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<ExprHandleKey>(SEH_INITIAL_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> SehCreateOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> SehCreateOutcome::Ok {
                 set: SortedExpressionHandles { keys: move buffer, len: 0u64 }
             }
     };
@@ -45,10 +45,10 @@ public machine seh_create(
 public machine seh_release(
     set: SortedExpressionHandles
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let SortedExpressionHandles { keys, len as _ } = move set;
-    |dyn|::release::<ExprHandleKey>(move keys);
+    |dynamic_buffer|::release::<ExprHandleKey>(move keys);
 }
 
 public machine ehk_is_valid(
@@ -82,7 +82,7 @@ public machine seh_reset(
 )
     reaches none
 {
-    |dyn|::clear::<ExprHandleKey>(@mutable set.keys);
+    |dynamic_buffer|::clear::<ExprHandleKey>(@mutable set.keys);
     set.len = 0u64;
 }
 
@@ -90,16 +90,16 @@ public machine seh_push_raw(
     set: @mutable SortedExpressionHandles,
     key: ExprHandleKey
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match ehk_is_valid(key) {
         false -> true,
         true -> {
-            let ok: bool8 = |dyn|::push_in_place::<ExprHandleKey>(@mutable set.keys, key);
-            match ok {
+            let push_in_place_succeeded: bool8 = |dynamic_buffer|::push_in_place::<ExprHandleKey>(@mutable set.keys, key);
+            match push_in_place_succeeded {
                 false -> false,
                 true -> {
-                    set.len = |dyn|::len::<ExprHandleKey>(@set.keys);
+                    set.len = |dynamic_buffer|::len::<ExprHandleKey>(@set.keys);
                     true
                 }
             }
@@ -114,7 +114,7 @@ public machine seh_key_at(
 ) -> ExprHandleKey
     reaches none
 {
-    let keys: @[ExprHandleKey] = |dyn|::as_slice::<ExprHandleKey>(@set.keys);
+    let keys: @[ExprHandleKey] = |dynamic_buffer|::as_slice::<ExprHandleKey>(@set.keys);
     transition index < keys.length {
         true -> keys[index],
         false -> ExprHandleKey { arena_index: 0u32, generation: 0u32 }
@@ -257,8 +257,8 @@ machine seh_dedup_sorted(
     let outcome: u64 = match read_idx < length {
         true -> {
             let current: ExprHandleKey = keys[read_idx];
-            let prev: ExprHandleKey = keys[write_idx - 1u64];
-            match ehk_eq(prev, current) {
+            let previous: ExprHandleKey = keys[write_idx - 1u64];
+            match ehk_eq(previous, current) {
                 true -> seh_dedup_sorted(keys, read_idx + 1u64, write_idx, length),
                 _ -> {
                     keys[write_idx] = current;
@@ -278,7 +278,7 @@ public machine seh_finalize(
 )
     reaches none
 {
-    let keys: @mutable [ExprHandleKey] = |dyn|::as_mut_slice::<ExprHandleKey>(@mutable set.keys);
+    let keys: @mutable [ExprHandleKey] = |dynamic_buffer|::as_mut_slice::<ExprHandleKey>(@mutable set.keys);
     let length: u64 = set.len;
     match length > 1u64 && length <= keys.length {
         true -> {
@@ -286,9 +286,9 @@ public machine seh_finalize(
                 true -> {},
                 _ -> {
                     seh_heapsort(keys, length);
-                    let unique_len: u64 = seh_dedup_sorted(keys, 1u64, 1u64, length);
-                    |dyn|::truncate::<ExprHandleKey>(@mutable set.keys, unique_len);
-                    set.len = unique_len;
+                    let unique_length: u64 = seh_dedup_sorted(keys, 1u64, 1u64, length);
+                    |dynamic_buffer|::truncate::<ExprHandleKey>(@mutable set.keys, unique_length);
+                    set.len = unique_length;
                 }
             }
         },
@@ -338,7 +338,7 @@ public machine seh_contains(
 ) -> bool8
     reaches none
 {
-    let keys: @[ExprHandleKey] = |dyn|::as_slice::<ExprHandleKey>(@set.keys);
+    let keys: @[ExprHandleKey] = |dynamic_buffer|::as_slice::<ExprHandleKey>(@set.keys);
     let length: u64 = set.len;
     let outcome: bool8 = match length > 0u64 && length <= keys.length && ehk_is_valid(key) {
         true -> seh_bsearch(keys, length, 0u64, length, key),

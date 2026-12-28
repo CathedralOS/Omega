@@ -130,7 +130,7 @@ fn validate_signature(
     let u32_t = int_type(IntegerSign::Unsigned, 32)?;
     let i32_t = int_type(IntegerSign::Signed, 32)?;
 
-    let expected_params: &[ScalarType] = match operation {
+    let expected_parameters: &[ScalarType] = match operation {
         VirtualMemoryOperation::LinuxMmap => &[u64_t, u64_t, u64_t, u64_t, i64_t, u64_t],
         VirtualMemoryOperation::LinuxMadvise => &[u64_t, u64_t, i32_t],
         VirtualMemoryOperation::LinuxMunmap => &[u64_t, u64_t],
@@ -147,9 +147,9 @@ fn validate_signature(
         VirtualMemoryOperation::DarwinMunmap | VirtualMemoryOperation::WindowsVirtualFree => i32_t,
     };
 
-    if signature.scalar_parameters.as_slice() != expected_params
+    if signature.scalar_parameters.as_slice() != expected_parameters
         || !signature.structural_parameters.is_empty()
-        || declaration.parameter_order.len() != expected_params.len()
+        || declaration.parameter_order.len() != expected_parameters.len()
         || declaration
             .parameter_order
             .iter()

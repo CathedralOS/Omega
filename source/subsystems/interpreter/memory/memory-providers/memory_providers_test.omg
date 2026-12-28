@@ -4,11 +4,11 @@
 
 use lifecycle/entry_supply.omg as supply;
 use lifecycle/runs.omg as run_ops;
-use lifecycle/profiles.omg as prof;
-use lifecycle/resident_fields.omg as rf;
-use backing/provider_backing.omg as pb;
-use backing/provider_storage.omg as ps;
-use backing/value_image_codec.omg as vi;
+use lifecycle/profiles.omg;
+use lifecycle/resident_fields.omg;
+use backing/provider_backing.omg;
+use backing/provider_storage.omg;
+use backing/value_image_codec.omg;
 
 public trait InterpreterMemoryProvidersTests {
     machine run()
@@ -34,62 +34,110 @@ public machine test_provider_backing_rw_and_retire()
 {
     mutable buffer: [u8; 3] = [7u8, 11u8, 13u8];
     let patch: [u8; 1] = [23u8];
-    mutable out: [u8; 3] = [0u8, 0u8, 0u8];
-    let header: |pb|::BackingHeader = |pb|::new_backing_header(1u64, buffer.length);
-    let wr: |pb|::BackingHeaderResult = |pb|::write_backing_bytes_from(header, @mutable buffer[..], 1u64, @patch[..], 1u64);
+    mutable output: [u8; 3] = [0u8, 0u8, 0u8];
+    let header: |provider_backing|::BackingHeader = |provider_backing|::new_backing_header(1u64, buffer.length);
+    let wr: |provider_backing|::BackingHeaderResult = |provider_backing|::write_backing_bytes_from(header, @mutable buffer[..], 1u64, @patch[..], 1u64);
     assert_true(wr.ok);
-    let rd: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(wr.header, @buffer[..], 0u64, 3u64, @mutable out[..]);
-    assert_true(rd.ok && rd.count == 3u64 && out[0u64] == 7u8 && out[1u64] == 23u8 && out[2u64] == 13u8);
-    assert_true(!|pb|::read_backing_bytes_into(header, @buffer[..], 2u64, 2u64, @mutable out[..]).ok);
-    let retired: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(header, @mutable buffer[..]);
+    let rd: |provider_backing|::BackingSliceReadResult = |provider_backing|::read_backing_bytes_into(wr.header, @buffer[..], 0u64, 3u64, @mutable output[..]);
+    assert_true(rd.ok && rd.count == 3u64 && output[0u64] == 7u8 && output[1u64] == 23u8 && output[2u64] == 13u8);
+    assert_true(!|provider_backing|::read_backing_bytes_into(header, @buffer[..], 2u64, 2u64, @mutable output[..]).ok);
+    let retired: |provider_backing|::BackingHeaderResult = |provider_backing|::retire_backing_bytes_slice(header, @mutable buffer[..]);
     assert_true(retired.ok && buffer[0u64] == 0u8 && buffer[1u64] == 0u8 && buffer[2u64] == 0u8);
-    assert_true(!|pb|::retire_backing_bytes_slice(retired.header, @mutable buffer[..]).ok);
-    assert_true(!|pb|::read_backing_bytes_into(retired.header, @buffer[..], 0u64, 1u64, @mutable out[..]).ok);
+    assert_true(!|provider_backing|::retire_backing_bytes_slice(retired.header, @mutable buffer[..]).ok);
+    assert_true(!|provider_backing|::read_backing_bytes_into(retired.header, @buffer[..], 0u64, 1u64, @mutable output[..]).ok);
 }
 
 public machine test_provider_storage_liveness_and_prepare_view()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {
-    let first_arg: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
-    let ea: |ps|::AllocationSlotMeta = |ps|::empty_alloc_slot();
-    let allocs: [|ps|::AllocationSlotMeta; 8] = [first_arg, ea, ea, ea, ea, ea, ea, ea];
+    let first_argument: |provider_storage|::AllocationSlotMeta = |provider_storage|::AllocationSlotMeta {
+        live: true,
+        extent_base: 4096u64,
+        extent_length: 256u64
+    };
+    let ea: |provider_storage|::AllocationSlotMeta = |provider_storage|::empty_alloc_slot();
+    let allocs: [|provider_storage|::AllocationSlotMeta; 8] = [first_argument, ea, ea, ea, ea, ea, ea, ea];
 
-    let first_value: |ps|::ResidentSlotMeta = |ps|::ResidentSlotMeta {
+    let first_value: |provider_storage|::ResidentSlotMeta = |provider_storage|::ResidentSlotMeta {
         live: true,
         window_offset: 16u64,
         window_length: 64u64,
         cell_count: 1u64,
         ..
     };
-    let er: |ps|::ResidentSlotMeta = |ps|::empty_resident_slot();
-    let residents: [|ps|::ResidentSlotMeta; 8] = [first_value, er, er, er, er, er, er, er];
+    let er: |provider_storage|::ResidentSlotMeta = |provider_storage|::empty_resident_slot();
+    let residents: [|provider_storage|::ResidentSlotMeta; 8] = [first_value, er, er, er, er, er, er, er];
 
-    let good_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 16u64, length: 64u64, has_resident: true, .. };
-    let bad_b: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 32u64, length: 64u64, has_resident: true, .. };
+    let good_b: |provider_storage|::ProviderStorageBinding = |provider_storage|::ProviderStorageBinding { offset: 16u64, length: 64u64, has_resident: true, .. };
+    let bad_b: |provider_storage|::ProviderStorageBinding = |provider_storage|::ProviderStorageBinding { offset: 32u64, length: 64u64, has_resident: true, .. };
 
-    let ok_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
-    let too_small: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 128u64, true, 16u64, 0u64, true, 8u64, 0u64);
-    let misalign: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 32u64, true, 32u64, 0u64, true, 8u64, 0u64);
-    let stale: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], bad_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
+    let ok_view: |provider_storage|::PrepareViewResult = |provider_storage|::prepare_view_admission(
+        @allocs[..],
+        @residents[..],
+        good_b,
+        32u64,
+        true,
+        16u64,
+        0u64,
+        true,
+        8u64,
+        0u64
+    );
+    let too_small: |provider_storage|::PrepareViewResult = |provider_storage|::prepare_view_admission(
+        @allocs[..],
+        @residents[..],
+        good_b,
+        128u64,
+        true,
+        16u64,
+        0u64,
+        true,
+        8u64,
+        0u64
+    );
+    let misalign: |provider_storage|::PrepareViewResult = |provider_storage|::prepare_view_admission(
+        @allocs[..],
+        @residents[..],
+        good_b,
+        32u64,
+        true,
+        32u64,
+        0u64,
+        true,
+        8u64,
+        0u64
+    );
+    let stale: |provider_storage|::PrepareViewResult = |provider_storage|::prepare_view_admission(
+        @allocs[..],
+        @residents[..],
+        bad_b,
+        32u64,
+        true,
+        16u64,
+        0u64,
+        true,
+        8u64,
+        0u64
+    );
 
-    assert_true(ok_view.status == |ps|::VIEW_OK && ok_view.base_address == 4112u64);
-    assert_true(too_small.status == |ps|::VIEW_ERR_RANGE_TOO_SMALL);
-    assert_true(misalign.status == |ps|::VIEW_ERR_MISALIGNED);
-    assert_true(stale.status == |ps|::VIEW_ERR_NOT_LIVE);
+    assert_true(ok_view.status == |provider_storage|::VIEW_OK && ok_view.base_address == 4112u64);
+    assert_true(too_small.status == |provider_storage|::VIEW_ERR_RANGE_TOO_SMALL);
+    assert_true(misalign.status == |provider_storage|::VIEW_ERR_MISALIGNED);
+    assert_true(stale.status == |provider_storage|::VIEW_ERR_NOT_LIVE);
 
     // Wrapping allocation extent (`extent_base + extent_length` overflow) must fail closed even when
     // `extent_base + window_offset` itself does not overflow.
-    let wrap_alloc: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta {
+    let wrap_allocation: |provider_storage|::AllocationSlotMeta = |provider_storage|::AllocationSlotMeta {
         live: true,
-        extent_base: |ps|::U64_MAX_PS - 10u64,
+        extent_base: |provider_storage|::U64_MAX_PS - 10u64,
         extent_length: 100u64
     };
-    let wrap_allocs: [|ps|::AllocationSlotMeta; 8] = [wrap_alloc, ea, ea, ea, ea, ea, ea, ea];
-    let wrap_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 4u64, length: 20u64, .. };
-    let wrap_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(@wrap_allocs[..], @residents[..], wrap_binding);
+    let wrap_allocs: [|provider_storage|::AllocationSlotMeta; 8] = [wrap_allocation, ea, ea, ea, ea, ea, ea, ea];
+    let wrap_binding: |provider_storage|::ProviderStorageBinding = |provider_storage|::ProviderStorageBinding { offset: 4u64, length: 20u64, .. };
+    let wrap_check: |provider_storage|::LiveBindingCheck = |provider_storage|::live_binding_and_base(@wrap_allocs[..], @residents[..], wrap_binding);
     assert_true(!wrap_check.live && wrap_check.base_address == 0u64);
-    let wrap_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(
+    let wrap_view: |provider_storage|::PrepareViewResult = |provider_storage|::prepare_view_admission(
         @wrap_allocs[..],
         @residents[..],
         wrap_binding,
@@ -101,48 +149,64 @@ public machine test_provider_storage_liveness_and_prepare_view()
         1u64,
         0u64
     );
-    assert_true(wrap_view.status == |ps|::VIEW_ERR_NOT_LIVE);
+    assert_true(wrap_view.status == |provider_storage|::VIEW_ERR_NOT_LIVE);
 
     // Non-wrapping extent right up to `U64_MAX_PS` remains valid.
-    let max_alloc: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta {
+    let maximum_allocation: |provider_storage|::AllocationSlotMeta = |provider_storage|::AllocationSlotMeta {
         live: true,
-        extent_base: |ps|::U64_MAX_PS - 63u64,
+        extent_base: |provider_storage|::U64_MAX_PS - 63u64,
         extent_length: 63u64
     };
-    let max_allocs: [|ps|::AllocationSlotMeta; 8] = [max_alloc, ea, ea, ea, ea, ea, ea, ea];
-    let max_binding: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { offset: 8u64, length: 16u64, .. };
-    let max_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(@max_allocs[..], @residents[..], max_binding);
-    assert_true(max_check.live && max_check.base_address == |ps|::U64_MAX_PS - 55u64);
+    let maximum_allocs: [|provider_storage|::AllocationSlotMeta; 8] = [maximum_allocation, ea, ea, ea, ea, ea, ea, ea];
+    let maximum_binding: |provider_storage|::ProviderStorageBinding = |provider_storage|::ProviderStorageBinding { offset: 8u64, length: 16u64, .. };
+    let maximum_check: |provider_storage|::LiveBindingCheck = |provider_storage|::live_binding_and_base(@maximum_allocs[..], @residents[..], maximum_binding);
+    assert_true(maximum_check.live && maximum_check.base_address == |provider_storage|::U64_MAX_PS - 55u64);
 }
 
 public machine test_value_image_carrier_and_endian_codecs()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {
-    let layout: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(8u64, 8u64, 4u64, 4u64);
-    let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);
+    let layout: |value_image_codec|::TargetCarrierLayout = |value_image_codec|::build_carrier_layout(8u64, 8u64, 4u64, 4u64);
+    let overflow: |value_image_codec|::TargetCarrierLayout = |value_image_codec|::build_carrier_layout(|value_image_codec|::U64_MAX_VI, 8u64, 4u64, 4u64);
     assert_true(layout.ok && layout.descriptor_byte_size == 16u64 && !overflow.ok);
 
     let value: u128 = 305419896u128;
     mutable buffer: [u8; 18] = [
         7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 9u8
     ];
-    assert_true(|vi|::encode_scalar_bytes(value, 4u64, true, @mutable buffer[1u64..5u64]));
-    assert_true(buffer[1u64] == 120u8 && buffer[4u64] == 18u8 && |vi|::decode_scalar_bytes(@buffer[1u64..5u64], 4u64, true).bits == value);
-    assert_true(|vi|::encode_scalar_bytes(value, 4u64, false, @mutable buffer[1u64..5u64]));
-    assert_true(buffer[1u64] == 18u8 && buffer[4u64] == 120u8 && |vi|::decode_scalar_bytes(@buffer[1u64..5u64], 4u64, false).bits == value);
+    assert_true(|value_image_codec|::encode_scalar_bytes(value, 4u64, true, @mutable buffer[1u64..5u64]));
+    assert_true(buffer[1u64] == 120u8 && buffer[4u64] == 18u8 && |value_image_codec|::decode_scalar_bytes(@buffer[1u64..5u64], 4u64, true).bits == value);
+    assert_true(|value_image_codec|::encode_scalar_bytes(value, 4u64, false, @mutable buffer[1u64..5u64]));
+    assert_true(buffer[1u64] == 18u8 && buffer[4u64] == 120u8 && |value_image_codec|::decode_scalar_bytes(@buffer[1u64..5u64], 4u64, false).bits == value);
     let odd: u128 = (171u128 << 64u128) | 4660u128;
-    assert_true(|vi|::encode_scalar_bytes(odd, 9u64, false, @mutable buffer[1u64..10u64]));
-    assert_true(buffer[1u64] == 171u8 && buffer[8u64] == 18u8 && buffer[9u64] == 52u8 && |vi|::decode_scalar_bytes(@buffer[1u64..10u64], 9u64, false).bits == odd);
+    assert_true(|value_image_codec|::encode_scalar_bytes(odd, 9u64, false, @mutable buffer[1u64..10u64]));
+    assert_true(buffer[1u64] == 171u8 && buffer[8u64] == 18u8 && buffer[9u64] == 52u8 && |value_image_codec|::decode_scalar_bytes(
+        @buffer[1u64..10u64],
+        9u64,
+        false
+    ).bits == odd);
     let wide: u128 = (254u128 << 120u128) | odd;
-    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, true, @mutable buffer[1u64..17u64]));
-    assert_true(buffer[1u64] == 52u8 && buffer[9u64] == 171u8 && buffer[16u64] == 254u8 && |vi|::decode_scalar_bytes(@buffer[1u64..17u64], 16u64, true).bits == wide);
-    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, false, @mutable buffer[1u64..17u64]));
-    assert_true(buffer[1u64] == 254u8 && buffer[8u64] == 171u8 && buffer[16u64] == 52u8 && |vi|::decode_scalar_bytes(@buffer[1u64..17u64], 16u64, false).bits == wide);
-    assert_true(!|vi|::encode_scalar_bytes(0u128, 0u64, true, @mutable buffer[0u64..0u64]));
-    assert_true(!|vi|::encode_scalar_bytes(0u128, 17u64, true, @mutable buffer[0u64..17u64]));
-    assert_true(!|vi|::encode_scalar_bytes(0u128, 16u64, true, @mutable buffer[1u64..16u64]));
-    assert_true(!|vi|::decode_scalar_bytes(@buffer[1u64..17u64], 8u64, false).ok && !|vi|::decode_scalar_bytes(@buffer[..], 18u64, true).ok);
+    assert_true(|value_image_codec|::encode_scalar_bytes(wide, 16u64, true, @mutable buffer[1u64..17u64]));
+    assert_true(buffer[1u64] == 52u8 && buffer[9u64] == 171u8 && buffer[16u64] == 254u8 && |value_image_codec|::decode_scalar_bytes(
+        @buffer[1u64..17u64],
+        16u64,
+        true
+    ).bits == wide);
+    assert_true(|value_image_codec|::encode_scalar_bytes(wide, 16u64, false, @mutable buffer[1u64..17u64]));
+    assert_true(buffer[1u64] == 254u8 && buffer[8u64] == 171u8 && buffer[16u64] == 52u8 && |value_image_codec|::decode_scalar_bytes(
+        @buffer[1u64..17u64],
+        16u64,
+        false
+    ).bits == wide);
+    assert_true(!|value_image_codec|::encode_scalar_bytes(0u128, 0u64, true, @mutable buffer[0u64..0u64]));
+    assert_true(!|value_image_codec|::encode_scalar_bytes(0u128, 17u64, true, @mutable buffer[0u64..17u64]));
+    assert_true(!|value_image_codec|::encode_scalar_bytes(0u128, 16u64, true, @mutable buffer[1u64..16u64]));
+    assert_true(!|value_image_codec|::decode_scalar_bytes(@buffer[1u64..17u64], 8u64, false).ok && !|value_image_codec|::decode_scalar_bytes(
+        @buffer[..],
+        18u64,
+        true
+    ).ok);
     assert_true(buffer[0u64] == 7u8 && buffer[1u64] == 254u8 && buffer[16u64] == 52u8 && buffer[17u64] == 9u8);
 }
 
@@ -150,48 +214,48 @@ public machine test_replacement_receipt_sorted_validation()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
 {
-    let projected: [|ps|::ProjectedClaimRow; 2] = [
-        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
-        |ps|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 }
+    let projected: [|provider_storage|::ProjectedClaimRow; 2] = [
+        |provider_storage|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
+        |provider_storage|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 }
     ];
-    let matching_receipts: [|ps|::CompletionReceiptRow; 2] = [
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 }
+    let matching_receipts: [|provider_storage|::CompletionReceiptRow; 2] = [
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 }
     ];
-    let wrong_argument_receipts: [|ps|::CompletionReceiptRow; 2] = [
-        |ps|::CompletionReceiptRow { argument_index: 0u32, claim_id: 10u64, path_tag: 100u64 },
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 }
+    let wrong_argument_receipts: [|provider_storage|::CompletionReceiptRow; 2] = [
+        |provider_storage|::CompletionReceiptRow { argument_index: 0u32, claim_id: 10u64, path_tag: 100u64 },
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 }
     ];
-    let wrong_path_receipts: [|ps|::CompletionReceiptRow; 2] = [
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 999u64 }
+    let wrong_path_receipts: [|provider_storage|::CompletionReceiptRow; 2] = [
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 999u64 }
     ];
 
-    assert_true(|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 2u64));
-    assert_true(|ps|::validate_replacement_receipts_sorted(@projected[..], 0u64, @matching_receipts[..], 0u64));
-    assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 1u64));
-    assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_argument_receipts[..], 2u64));
-    assert_true(!|ps|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_path_receipts[..], 2u64));
+    assert_true(|provider_storage|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 2u64));
+    assert_true(|provider_storage|::validate_replacement_receipts_sorted(@projected[..], 0u64, @matching_receipts[..], 0u64));
+    assert_true(!|provider_storage|::validate_replacement_receipts_sorted(@projected[..], 2u64, @matching_receipts[..], 1u64));
+    assert_true(!|provider_storage|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_argument_receipts[..], 2u64));
+    assert_true(!|provider_storage|::validate_replacement_receipts_sorted(@projected[..], 2u64, @wrong_path_receipts[..], 2u64));
 
     // Duplicate and out-of-order claim identifiers must fail closed.
-    let duplicate_projected: [|ps|::ProjectedClaimRow; 2] = [
-        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
-        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 200u64 }
+    let duplicate_projected: [|provider_storage|::ProjectedClaimRow; 2] = [
+        |provider_storage|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
+        |provider_storage|::ProjectedClaimRow { claim_id: 10u64, path_tag: 200u64 }
     ];
-    let duplicate_receipts: [|ps|::CompletionReceiptRow; 2] = [
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 200u64 }
+    let duplicate_receipts: [|provider_storage|::CompletionReceiptRow; 2] = [
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 },
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 200u64 }
     ];
-    let unsorted_projected: [|ps|::ProjectedClaimRow; 2] = [
-        |ps|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 },
-        |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 }
+    let unsorted_projected: [|provider_storage|::ProjectedClaimRow; 2] = [
+        |provider_storage|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 },
+        |provider_storage|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 }
     ];
-    let unsorted_receipts: [|ps|::CompletionReceiptRow; 2] = [
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 },
-        |ps|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 }
+    let unsorted_receipts: [|provider_storage|::CompletionReceiptRow; 2] = [
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 20u64, path_tag: 200u64 },
+        |provider_storage|::CompletionReceiptRow { argument_index: 1u32, claim_id: 10u64, path_tag: 100u64 }
     ];
-    assert_true(!|ps|::validate_replacement_receipts_sorted(@duplicate_projected[..], 2u64, @duplicate_receipts[..], 2u64));
-    assert_true(!|ps|::validate_replacement_receipts_sorted(@unsorted_projected[..], 2u64, @unsorted_receipts[..], 2u64));
+    assert_true(!|provider_storage|::validate_replacement_receipts_sorted(@duplicate_projected[..], 2u64, @duplicate_receipts[..], 2u64));
+    assert_true(!|provider_storage|::validate_replacement_receipts_sorted(@unsorted_projected[..], 2u64, @unsorted_receipts[..], 2u64));
 }
 
 public machine test_provider_ranges_bindings_and_empty_tables()
@@ -201,18 +265,18 @@ public machine test_provider_ranges_bindings_and_empty_tables()
     assert_true(|supply|::ranges_overlap(0u64, 8u64, 4u64, 12u64));
     assert_true(!|supply|::ranges_overlap(0u64, 4u64, 4u64, 8u64));
 
-    let b1: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { allocation_slot: 1u64, length: 16u64, .. };
-    let b2: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding { allocation_slot: 1u64, length: 32u64, .. };
-    assert_true(|prof|::bindings_equal(b1, b1));
-    assert_true(!|prof|::bindings_equal(b1, b2));
+    let b1: |provider_storage|::ProviderStorageBinding = |provider_storage|::ProviderStorageBinding { allocation_slot: 1u64, length: 16u64, .. };
+    let b2: |provider_storage|::ProviderStorageBinding = |provider_storage|::ProviderStorageBinding { allocation_slot: 1u64, length: 32u64, .. };
+    assert_true(|profiles|::bindings_equal(b1, b1));
+    assert_true(!|profiles|::bindings_equal(b1, b2));
 
-    let no_proj: [|ps|::ProjectedClaimRow; 0] = [];
-    let no_rcpt: [|ps|::CompletionReceiptRow; 0] = [];
-    assert_true(|ps|::validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
+    let no_proj: [|provider_storage|::ProjectedClaimRow; 0] = [];
+    let no_rcpt: [|provider_storage|::CompletionReceiptRow; 0] = [];
+    assert_true(|provider_storage|::validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
 
-    let registers: [|prof|::ResourceRegion; 0] = [];
-    assert_true(|rf|::check_complete_stable_read_supply(@registers[..], 0u64));
-    assert_true(!|rf|::check_complete_stable_read_supply(@registers[..], 8u64));
+    let registers: [|profiles|::ResourceRegion; 0] = [];
+    assert_true(|resident_fields|::check_complete_stable_read_supply(@registers[..], 0u64));
+    assert_true(!|resident_fields|::check_complete_stable_read_supply(@registers[..], 8u64));
 
     assert_true(|run_ops|::empty_run_descriptor().length == 0u64);
 }
@@ -236,17 +300,23 @@ public machine test_provider_backing_unbounded_slices()
         10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8
     ];
 
-    let primary_header: |pb|::BackingHeader = |pb|::new_backing_header(101u64, 30u64);
-    let secondary_header: |pb|::BackingHeader = |pb|::new_backing_header(202u64, 30u64);
-    assert_true(|pb|::same_backing_header_allocation(primary_header, primary_header));
-    assert_true(!|pb|::same_backing_header_allocation(primary_header, secondary_header));
+    let primary_header: |provider_backing|::BackingHeader = |provider_backing|::new_backing_header(101u64, 30u64);
+    let secondary_header: |provider_backing|::BackingHeader = |provider_backing|::new_backing_header(202u64, 30u64);
+    assert_true(|provider_backing|::same_backing_header_allocation(primary_header, primary_header));
+    assert_true(!|provider_backing|::same_backing_header_allocation(primary_header, secondary_header));
 
     // Write 20 bytes (> MAX_BACKING_BYTES = 16) at offset 5.
-    let write_outcome: |pb|::BackingHeaderResult = |pb|::write_backing_bytes_from(primary_header, @mutable primary_bytes[..], 5u64, @payload[..], 20u64);
+    let write_outcome: |provider_backing|::BackingHeaderResult = |provider_backing|::write_backing_bytes_from(
+        primary_header,
+        @mutable primary_bytes[..],
+        5u64,
+        @payload[..],
+        20u64
+    );
     assert_true(write_outcome.ok);
 
     // Read 20 bytes back from offset 5 into read_buffer.
-    let read_outcome: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(
+    let read_outcome: |provider_backing|::BackingSliceReadResult = |provider_backing|::read_backing_bytes_into(
         write_outcome.header,
         @primary_bytes[..],
         5u64,
@@ -256,7 +326,7 @@ public machine test_provider_backing_unbounded_slices()
     assert_true(read_outcome.ok && read_outcome.count == 20u64 && read_buffer[0u64] == 10u8 && read_buffer[15u64] == 25u8 && read_buffer[19u64] == 29u8);
 
     // Copy 20 bytes directly across backing slices into secondary_bytes at offset 8.
-    let copy_outcome: |pb|::BackingHeaderResult = |pb|::copy_backing_bytes_between(
+    let copy_outcome: |provider_backing|::BackingHeaderResult = |provider_backing|::copy_backing_bytes_between(
         write_outcome.header,
         @primary_bytes[..],
         5u64,
@@ -268,17 +338,28 @@ public machine test_provider_backing_unbounded_slices()
     assert_true(copy_outcome.ok && secondary_bytes[8u64] == 10u8 && secondary_bytes[23u64] == 25u8 && secondary_bytes[27u64] == 29u8);
 
     // Zero a middle sub-range of secondary_bytes.
-    let zero_outcome: |pb|::BackingHeaderResult = |pb|::zero_backing_bytes_slice(copy_outcome.header, @mutable secondary_bytes[..], 10u64, 4u64);
+    let zero_outcome: |provider_backing|::BackingHeaderResult = |provider_backing|::zero_backing_bytes_slice(
+        copy_outcome.header,
+        @mutable secondary_bytes[..],
+        10u64,
+        4u64
+    );
     assert_true(zero_outcome.ok && secondary_bytes[9u64] == 11u8 && secondary_bytes[10u64] == 0u8 && secondary_bytes[13u64] == 0u8 && secondary_bytes[14u64] == 16u8);
 
     // Reject out-of-bounds read past live header length (30).
-    let oob_read: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(write_outcome.header, @primary_bytes[..], 20u64, 11u64, @mutable read_buffer[..]);
+    let oob_read: |provider_backing|::BackingSliceReadResult = |provider_backing|::read_backing_bytes_into(
+        write_outcome.header,
+        @primary_bytes[..],
+        20u64,
+        11u64,
+        @mutable read_buffer[..]
+    );
     assert_true(!oob_read.ok);
 
     // Retire primary backing: clears all live bytes and rejects subsequent retire/read.
-    let first_retire: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(write_outcome.header, @mutable primary_bytes[..]);
-    let second_retire: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(first_retire.header, @mutable primary_bytes[..]);
-    let post_retire_read: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(
+    let first_retire: |provider_backing|::BackingHeaderResult = |provider_backing|::retire_backing_bytes_slice(write_outcome.header, @mutable primary_bytes[..]);
+    let second_retire: |provider_backing|::BackingHeaderResult = |provider_backing|::retire_backing_bytes_slice(first_retire.header, @mutable primary_bytes[..]);
+    let post_retire_read: |provider_backing|::BackingSliceReadResult = |provider_backing|::read_backing_bytes_into(
         first_retire.header,
         @primary_bytes[..],
         5u64,
@@ -290,8 +371,8 @@ public machine test_provider_backing_unbounded_slices()
 }
 
 machine fill_profile_decode_inputs_loop(
-    raw_ext: @mutable [|prof|::RawTransferInput],
-    raw_atom: @mutable [|prof|::RawAtomicEntryInput],
+    raw_ext: @mutable [|profiles|::RawTransferInput],
+    raw_atom: @mutable [|profiles|::RawAtomicEntryInput],
     index: u64
 )
     requires raw_ext.length == 24u64 && raw_atom.length == 24u64 && index <= 24u64
@@ -300,17 +381,17 @@ machine fill_profile_decode_inputs_loop(
     match index < 24u64 {
         false -> {},
         true -> {
-            let rule_in: |prof|::RawTransferInput = |prof|::RawTransferInput {
+            let rule_in: |profiles|::RawTransferInput = |profiles|::RawTransferInput {
                 field_count: 2u64,
                 width_bits: 8u64 + index * 8u64,
                 alignment_bytes: 1u64 + index,
                 ..
             };
             raw_ext[index] = rule_in;
-            mutable perms: |prof|::AtomicPermissions = |prof|::empty_atomic_permissions();
+            mutable perms: |profiles|::AtomicPermissions = |profiles|::empty_atomic_permissions();
             perms.load = true;
             perms.store = index >= 12u64;
-            raw_atom[index] = |prof|::RawAtomicEntryInput {
+            raw_atom[index] = |profiles|::RawAtomicEntryInput {
                 entry_field_count: 2u64,
                 ops_field_count: 12u64,
                 transfer: rule_in,
@@ -348,46 +429,46 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
     crashes? Trap
 {
     // 1. 24 external & atomic transfer rules (> legacy MAX_PROFILE_TRANSFERS = 16).
-    mutable raw_ext: [|prof|::RawTransferInput; 24] = zero_value::<[|prof|::RawTransferInput; 24]>();
-    mutable raw_atom: [|prof|::RawAtomicEntryInput; 24] = zero_value::<[|prof|::RawAtomicEntryInput; 24]>();
+    mutable raw_ext: [|profiles|::RawTransferInput; 24] = zero_value::<[|profiles|::RawTransferInput; 24]>();
+    mutable raw_atom: [|profiles|::RawAtomicEntryInput; 24] = zero_value::<[|profiles|::RawAtomicEntryInput; 24]>();
     fill_profile_decode_inputs_loop(@mutable raw_ext[..], @mutable raw_atom[..], 0u64);
 
-    mutable out_ext: [|prof|::TransferRule; 24] = zero_value::<[|prof|::TransferRule; 24]>();
-    let ext_ok: |prof|::DecodeExternalHeaderOutcome = |prof|::decode_external_capability_into(
+    mutable output_ext: [|profiles|::TransferRule; 24] = zero_value::<[|profiles|::TransferRule; 24]>();
+    let ext_ok: |profiles|::DecodeExternalHeaderOutcome = |profiles|::decode_external_capability_into(
         2u64,
         1u64,
         3u64,
         false,
         3u64,
-        |prof|::EXTERNAL_READ_REPEATABLE as u64,
+        |profiles|::EXTERNAL_READ_REPEATABLE as u64,
         true,
         24u64,
         @raw_ext[..],
         24u64,
-        @mutable out_ext[..]
+        @mutable output_ext[..]
     );
-    assert_true(ext_ok.status == |prof|::PROFILE_OK && ext_ok.header.enabled && ext_ok.header.write && ext_ok.header.transfer_count == 24u64);
-    assert_true(out_ext[0u64].width_bits == 8u16 && out_ext[23u64].width_bits == 192u16 && out_ext[23u64].alignment_bytes == 24u64);
+    assert_true(ext_ok.status == |profiles|::PROFILE_OK && ext_ok.header.enabled && ext_ok.header.write && ext_ok.header.transfer_count == 24u64);
+    assert_true(output_ext[0u64].width_bits == 8u16 && output_ext[23u64].width_bits == 192u16 && output_ext[23u64].alignment_bytes == 24u64);
 
     // Negative twin: undersized 16-entry output slice returns PROFILE_ERR_CAPACITY.
-    mutable small_ext: [|prof|::TransferRule; 16] = zero_value::<[|prof|::TransferRule; 16]>();
-    let ext_cap: |prof|::DecodeExternalHeaderOutcome = |prof|::decode_external_capability_into(
+    mutable small_ext: [|profiles|::TransferRule; 16] = zero_value::<[|profiles|::TransferRule; 16]>();
+    let ext_capacity: |profiles|::DecodeExternalHeaderOutcome = |profiles|::decode_external_capability_into(
         2u64,
         1u64,
         3u64,
         false,
         3u64,
-        |prof|::EXTERNAL_READ_REPEATABLE as u64,
+        |profiles|::EXTERNAL_READ_REPEATABLE as u64,
         true,
         24u64,
         @raw_ext[..],
         24u64,
         @mutable small_ext[..]
     );
-    assert_true(ext_cap.status == |prof|::PROFILE_ERR_CAPACITY);
+    assert_true(ext_capacity.status == |profiles|::PROFILE_ERR_CAPACITY);
 
-    mutable out_atom: [|prof|::AtomicTransferRule; 24] = zero_value::<[|prof|::AtomicTransferRule; 24]>();
-    let atom_ok: |prof|::DecodeAtomicHeaderOutcome = |prof|::decode_atomic_capability_into(
+    mutable output_atom: [|profiles|::AtomicTransferRule; 24] = zero_value::<[|profiles|::AtomicTransferRule; 24]>();
+    let atom_ok: |profiles|::DecodeAtomicHeaderOutcome = |profiles|::decode_atomic_capability_into(
         2u64,
         1u64,
         1u64,
@@ -395,14 +476,14 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
         24u64,
         @raw_atom[..],
         24u64,
-        @mutable out_atom[..]
+        @mutable output_atom[..]
     );
-    assert_true(atom_ok.status == |prof|::PROFILE_OK && atom_ok.header.enabled && atom_ok.header.transfer_count == 24u64);
-    assert_true(out_atom[0u64].operations.load && !out_atom[0u64].operations.store && out_atom[23u64].operations.store && out_atom[23u64].transfer.width_bits == 192u16);
+    assert_true(atom_ok.status == |profiles|::PROFILE_OK && atom_ok.header.enabled && atom_ok.header.transfer_count == 24u64);
+    assert_true(output_atom[0u64].operations.load && !output_atom[0u64].operations.store && output_atom[23u64].operations.store && output_atom[23u64].transfer.width_bits == 192u16);
 
     // Negative twin: undersized 16-entry atomic output slice returns PROFILE_ERR_CAPACITY.
-    mutable small_atom: [|prof|::AtomicTransferRule; 16] = zero_value::<[|prof|::AtomicTransferRule; 16]>();
-    let atom_cap: |prof|::DecodeAtomicHeaderOutcome = |prof|::decode_atomic_capability_into(
+    mutable small_atom: [|profiles|::AtomicTransferRule; 16] = zero_value::<[|profiles|::AtomicTransferRule; 16]>();
+    let atom_capacity: |profiles|::DecodeAtomicHeaderOutcome = |profiles|::decode_atomic_capability_into(
         2u64,
         1u64,
         1u64,
@@ -412,25 +493,25 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
         24u64,
         @mutable small_atom[..]
     );
-    assert_true(atom_cap.status == |prof|::PROFILE_ERR_CAPACITY);
+    assert_true(atom_capacity.status == |profiles|::PROFILE_ERR_CAPACITY);
 
     // 2. 48 unsorted reach services with 8 duplicates (> legacy MAX_REACH_SERVICES = 32) -> 40 sorted unique via O(N log N) heapsort.
     mutable raw_reach: [u64; 48] = zero_value::<[u64; 48]>();
     fill_unsorted_reach_48_loop(@mutable raw_reach[..], 0u64);
-    mutable out_reach: [u64; 48] = zero_value::<[u64; 48]>();
-    let reach_ok: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
-    assert_true(reach_ok.status == |prof|::PROFILE_OK && reach_ok.service_count == 40u64);
-    assert_true(out_reach[0u64] == 1u64 && out_reach[19u64] == 20u64 && out_reach[39u64] == 40u64);
+    mutable output_reach: [u64; 48] = zero_value::<[u64; 48]>();
+    let reach_ok: |profiles|::DecodeReachHeaderOutcome = |profiles|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable output_reach[..]);
+    assert_true(reach_ok.status == |profiles|::PROFILE_OK && reach_ok.service_count == 40u64);
+    assert_true(output_reach[0u64] == 1u64 && output_reach[19u64] == 20u64 && output_reach[39u64] == 40u64);
 
     // Negative twin: undersized 32-entry output slice returns PROFILE_ERR_CAPACITY.
     mutable small_reach: [u64; 32] = zero_value::<[u64; 32]>();
-    let reach_cap: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable small_reach[..]);
-    assert_true(reach_cap.status == |prof|::PROFILE_ERR_CAPACITY);
+    let reach_capacity: |profiles|::DecodeReachHeaderOutcome = |profiles|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable small_reach[..]);
+    assert_true(reach_capacity.status == |profiles|::PROFILE_ERR_CAPACITY);
 
     // Negative twin: zero service id at slot 47 fails closed with PROFILE_ERR_CONTENT_MISMATCH.
     raw_reach[47u64] = 0u64;
-    let reach_zero: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
-    assert_true(reach_zero.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
+    let reach_zero: |profiles|::DecodeReachHeaderOutcome = |profiles|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable output_reach[..]);
+    assert_true(reach_zero.status == |profiles|::PROFILE_ERR_CONTENT_MISMATCH);
 }
 
 public machine test_flat_segment_spans_csr_vacancies_and_compaction()
@@ -438,29 +519,29 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     crashes? Trap
 {
     // 1. Deep 12-segment path (> legacy MAX_PATH_SEGMENTS = 8) via push_joined + occupancy Take/Refill.
-    mutable spans: [|rf|::SegmentSpan; 32] = zero_value::<[|rf|::SegmentSpan; 32]>();
-    mutable segments: [|rf|::PathSegment; 320] = zero_value::<[|rf|::PathSegment; 320]>();
-    mutable scratch: [|rf|::PathSegment; 320] = zero_value::<[|rf|::PathSegment; 320]>();
-    mutable state: |rf|::FlatSegmentSpansState = |rf|::flat_spans_empty();
-    assert_true(|rf|::flat_spans_is_empty(state));
+    mutable spans: [|resident_fields|::SegmentSpan; 32] = zero_value::<[|resident_fields|::SegmentSpan; 32]>();
+    mutable segments: [|resident_fields|::PathSegment; 320] = zero_value::<[|resident_fields|::PathSegment; 320]>();
+    mutable scratch: [|resident_fields|::PathSegment; 320] = zero_value::<[|resident_fields|::PathSegment; 320]>();
+    mutable state: |resident_fields|::FlatSegmentSpansState = |resident_fields|::flat_spans_empty();
+    assert_true(|resident_fields|::flat_spans_is_empty(state));
 
-    let prefix_6: [|rf|::PathSegment; 6] = [
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 1u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 2u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 3u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 4u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 5u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 6u64 }
+    let prefix_6: [|resident_fields|::PathSegment; 6] = [
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_FIELD, identity: 1u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_INDEX, identity: 2u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_FIELD, identity: 3u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_INDEX, identity: 4u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_FIELD, identity: 5u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_INDEX, identity: 6u64 }
     ];
-    let suffix_6: [|rf|::PathSegment; 6] = [
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 7u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 8u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 9u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 10u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_FIELD, identity: 11u64 },
-        |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 12u64 }
+    let suffix_6: [|resident_fields|::PathSegment; 6] = [
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_FIELD, identity: 7u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_INDEX, identity: 8u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_FIELD, identity: 9u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_INDEX, identity: 10u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_FIELD, identity: 11u64 },
+        |resident_fields|::PathSegment { kind: |resident_fields|::PATH_SEGMENT_INDEX, identity: 12u64 }
     ];
-    let deep_12: [|rf|::PathSegment; 12] = [
+    let deep_12: [|resident_fields|::PathSegment; 12] = [
         prefix_6[0u64],
         prefix_6[1u64],
         prefix_6[2u64],
@@ -474,20 +555,44 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         suffix_6[4u64],
         suffix_6[5u64]
     ];
-    let joined: |rf|::FlatSpanMutationResult = |rf|::flat_spans_push_joined(state, @mutable spans[..], @mutable segments[..], @prefix_6[..], @suffix_6[..]);
-    assert_true(joined.status == |rf|::RESIDENT_OK && joined.state.span_count == 1u64 && joined.state.segment_count == 12u64);
+    let joined: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_push_joined(
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @prefix_6[..],
+        @suffix_6[..]
+    );
+    assert_true(joined.status == |resident_fields|::RESIDENT_OK && joined.state.span_count == 1u64 && joined.state.segment_count == 12u64);
     state = joined.state;
 
     // Ancestor / descendant / read / swap against the deep 12-segment hole are rejected; exact Write refills it.
-    let ancestor_write: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(state, @spans[..], @segments[..], @prefix_6[..], |rf|::ACCESSOR_WRITE);
-    assert_true(ancestor_write.status == |rf|::RESIDENT_ERR_CONTENT_MISMATCH);
-    let exact_read: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(state, @spans[..], @segments[..], @deep_12[..], |rf|::ACCESSOR_READ);
-    assert_true(exact_read.status == |rf|::RESIDENT_ERR_CONTENT_MISMATCH);
-    let exact_write: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(state, @spans[..], @segments[..], @deep_12[..], |rf|::ACCESSOR_WRITE);
-    assert_true(exact_write.status == |rf|::RESIDENT_OK && exact_write.change.kind == |rf|::OCCUPANCY_REFILL && exact_write.change.refill_index == 0u64);
+    let ancestor_write: |resident_fields|::OccupancyPrepareResult = |resident_fields|::prepare_occupancy_change(
+        state,
+        @spans[..],
+        @segments[..],
+        @prefix_6[..],
+        |resident_fields|::ACCESSOR_WRITE
+    );
+    assert_true(ancestor_write.status == |resident_fields|::RESIDENT_ERR_CONTENT_MISMATCH);
+    let exact_read: |resident_fields|::OccupancyPrepareResult = |resident_fields|::prepare_occupancy_change(
+        state,
+        @spans[..],
+        @segments[..],
+        @deep_12[..],
+        |resident_fields|::ACCESSOR_READ
+    );
+    assert_true(exact_read.status == |resident_fields|::RESIDENT_ERR_CONTENT_MISMATCH);
+    let exact_write: |resident_fields|::OccupancyPrepareResult = |resident_fields|::prepare_occupancy_change(
+        state,
+        @spans[..],
+        @segments[..],
+        @deep_12[..],
+        |resident_fields|::ACCESSOR_WRITE
+    );
+    assert_true(exact_write.status == |resident_fields|::RESIDENT_OK && exact_write.change.kind == |resident_fields|::OCCUPANCY_REFILL && exact_write.change.refill_index == 0u64);
 
     // Negative twin: committing Refill with a mismatched path fails closed.
-    let bad_commit: |rf|::FlatSpanMutationResult = |rf|::commit_occupancy_change(
+    let bad_commit: |resident_fields|::FlatSpanMutationResult = |resident_fields|::commit_occupancy_change(
         exact_write.change,
         state,
         @mutable spans[..],
@@ -495,9 +600,9 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         @mutable scratch[..],
         @prefix_6[..]
     );
-    assert_true(bad_commit.status == |rf|::RESIDENT_ERR_MALFORMED);
+    assert_true(bad_commit.status == |resident_fields|::RESIDENT_ERR_MALFORMED);
 
-    let refill_ok: |rf|::FlatSpanMutationResult = |rf|::commit_occupancy_change(
+    let refill_ok: |resident_fields|::FlatSpanMutationResult = |resident_fields|::commit_occupancy_change(
         exact_write.change,
         state,
         @mutable spans[..],
@@ -505,7 +610,7 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         @mutable scratch[..],
         @deep_12[..]
     );
-    assert_true(refill_ok.status == |rf|::RESIDENT_OK && refill_ok.state.span_count == 0u64 && refill_ok.state.segment_count == 0u64);
+    assert_true(refill_ok.status == |resident_fields|::RESIDENT_OK && refill_ok.state.span_count == 0u64 && refill_ok.state.segment_count == 0u64);
     state = refill_ok.state;
 
     // 2. Push 12 distinct 24-segment vacancies (> legacy MAX_VACANCIES = 8, total 288 > 256 threshold),
@@ -514,59 +619,80 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     assert_true(state.span_count == 12u64 && state.segment_count == 288u64);
 
     // Tail swap_remove truncates segment_count in O(1) from 288 to 264.
-    let tail_rm: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 11u64);
-    assert_true(tail_rm.status == |rf|::RESIDENT_OK && tail_rm.state.span_count == 11u64 && tail_rm.state.segment_count == 264u64);
+    let tail_rm: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_swap_remove(
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        11u64
+    );
+    assert_true(tail_rm.status == |resident_fields|::RESIDENT_OK && tail_rm.state.span_count == 11u64 && tail_rm.state.segment_count == 264u64);
     state = tail_rm.state;
 
     // Remove index 0 once (parking the tail span [240..264] at index 0), then remove
     // 5 more interior spans at index 1 so segment_count stays 264 (> 256) until
     // 5 live spans (120 segments, 120 * 2 < 264) trigger lazy compaction!
-    let pin_tail: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 0u64);
-    assert_true(pin_tail.status == |rf|::RESIDENT_OK && pin_tail.state.span_count == 10u64 && pin_tail.state.segment_count == 264u64);
+    let pin_tail: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_swap_remove(
+        state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        0u64
+    );
+    assert_true(pin_tail.status == |resident_fields|::RESIDENT_OK && pin_tail.state.span_count == 10u64 && pin_tail.state.segment_count == 264u64);
     state = remove_interior_loop(pin_tail.state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 5u64);
     assert_true(state.span_count == 5u64 && state.segment_count == 120u64);
 
     machine push_twelve_vacancies(
-        current: |rf|::FlatSegmentSpansState,
-        sp: @mutable [|rf|::SegmentSpan],
-        segs: @mutable [|rf|::PathSegment],
+        current: |resident_fields|::FlatSegmentSpansState,
+        path_span: @mutable [|resident_fields|::SegmentSpan],
+        segs: @mutable [|resident_fields|::PathSegment],
         index: u64
-    ) -> |rf|::FlatSegmentSpansState
+    ) -> |resident_fields|::FlatSegmentSpansState
         requires index <= 12u64
         terminates by 12u64 - index
         crashes? Trap
     {
-        let outcome: |rf|::FlatSegmentSpansState = match index < 12u64 {
+        let outcome: |resident_fields|::FlatSegmentSpansState = match index < 12u64 {
             false -> current,
             true -> {
-                mutable path_24: [|rf|::PathSegment; 24] = zero_value::<[|rf|::PathSegment; 24]>();
-                path_24[0u64] = |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 100u64 + index };
-                let prep: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(current, @sp[..], @segs[..], @path_24[..], |rf|::ACCESSOR_TAKE);
-                assert_true(prep.status == |rf|::RESIDENT_OK && prep.change.kind == |rf|::OCCUPANCY_TAKE);
-                let pushed: |rf|::FlatSpanMutationResult = |rf|::flat_spans_push(current, sp, segs, @path_24[..]);
-                assert_true(pushed.status == |rf|::RESIDENT_OK);
-                push_twelve_vacancies(pushed.state, sp, segs, index + 1u64)
+                mutable path_24: [|resident_fields|::PathSegment; 24] = zero_value::<[|resident_fields|::PathSegment; 24]>();
+                path_24[0u64] = |resident_fields|::PathSegment {
+                    kind: |resident_fields|::PATH_SEGMENT_INDEX,
+                    identity: 100u64 + index
+                };
+                let prep: |resident_fields|::OccupancyPrepareResult = |resident_fields|::prepare_occupancy_change(
+                    current,
+                    @path_span[..],
+                    @segs[..],
+                    @path_24[..],
+                    |resident_fields|::ACCESSOR_TAKE
+                );
+                assert_true(prep.status == |resident_fields|::RESIDENT_OK && prep.change.kind == |resident_fields|::OCCUPANCY_TAKE);
+                let pushed: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_push(current, path_span, segs, @path_24[..]);
+                assert_true(pushed.status == |resident_fields|::RESIDENT_OK);
+                push_twelve_vacancies(pushed.state, path_span, segs, index + 1u64)
             }
         };
         outcome
     }
 
     machine remove_interior_loop(
-        current: |rf|::FlatSegmentSpansState,
-        sp: @mutable [|rf|::SegmentSpan],
-        segs: @mutable [|rf|::PathSegment],
-        scr: @mutable [|rf|::PathSegment],
+        current: |resident_fields|::FlatSegmentSpansState,
+        path_span: @mutable [|resident_fields|::SegmentSpan],
+        segs: @mutable [|resident_fields|::PathSegment],
+        scr: @mutable [|resident_fields|::PathSegment],
         remaining: u64
-    ) -> |rf|::FlatSegmentSpansState
+    ) -> |resident_fields|::FlatSegmentSpansState
         terminates by remaining
         crashes? Trap
     {
-        let selected_outcome: |rf|::FlatSegmentSpansState = match remaining > 0u64 {
+        let selected_outcome: |resident_fields|::FlatSegmentSpansState = match remaining > 0u64 {
             false -> current,
             true -> {
-                let outcome: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(current, sp, segs, scr, 1u64);
-                assert_true(outcome.status == |rf|::RESIDENT_OK);
-                remove_interior_loop(outcome.state, sp, segs, scr, remaining - 1u64)
+                let outcome: |resident_fields|::FlatSpanMutationResult = |resident_fields|::flat_spans_swap_remove(current, path_span, segs, scr, 1u64);
+                assert_true(outcome.status == |resident_fields|::RESIDENT_OK);
+                remove_interior_loop(outcome.state, path_span, segs, scr, remaining - 1u64)
             }
         };
         selected_outcome

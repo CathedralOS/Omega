@@ -1,5 +1,5 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use workspace_catalogs.omg as wc;
+use workspace_catalogs.omg;
 
 public const SERVICE_BASE: u64 = 1152921504606846976u64;
 public const DEFERRED_SERVICE_BASE: u64 = 1152922604118474752u64;
@@ -28,7 +28,7 @@ public data IssuedServiceRow [copy] {
 }
 
 public data DeferredServiceRow [copy] {
-    path: |wc|::PathSpan;
+    path: |workspace_catalogs|::PathSpan;
     opaque_identity: u64;
     structural_type: u64;
 }
@@ -45,13 +45,13 @@ public data IssuedOptionRow [copy] {
     prior: u64;
     kind: u8;
     service_slot: u64;
-    span_a: |wc|::PathSpan;
-    span_b: |wc|::PathSpan;
+    span_a: |workspace_catalogs|::PathSpan;
+    span_b: |workspace_catalogs|::PathSpan;
 }
 
 public data DirectoryRemapSpan [copy] {
-    from_span: |wc|::PathSpan;
-    to_span: |wc|::PathSpan;
+    from_span: |workspace_catalogs|::PathSpan;
+    to_span: |workspace_catalogs|::PathSpan;
 }
 
 public data OptionIssueResult [copy] {
@@ -105,30 +105,30 @@ machine slices_eq_loop(
 
 machine span_in_bounds(
     pool: @[u8],
-    sp: |wc|::PathSpan
+    path_span: |workspace_catalogs|::PathSpan
 ) -> bool8 {
-    sp.offset <= pool.length && sp.len <= pool.length - sp.offset
+    path_span.offset <= pool.length && path_span.len <= pool.length - path_span.offset
 }
 
 machine span_eq(
     pool: @[u8],
-    left: |wc|::PathSpan,
-    right: |wc|::PathSpan
+    left: |workspace_catalogs|::PathSpan,
+    right: |workspace_catalogs|::PathSpan
 ) -> bool8 {
     let outcome: bool8 = match left.len == right.len {
         true -> {
             let a_off: u64 = left.offset;
-            let a_len: u64 = left.len;
+            let left_length: u64 = left.len;
             let b_off: u64 = right.offset;
-            let b_len: u64 = right.len;
+            let right_length: u64 = right.len;
             match a_off <= pool.length {
                 true ->
-                    match a_len <= pool.length - a_off {
+                    match left_length <= pool.length - a_off {
                         true ->
                             match b_off <= pool.length {
                                 true ->
-                                    match b_len <= pool.length - b_off {
-                                        true -> slices_eq_loop(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64),
+                                    match right_length <= pool.length - b_off {
+                                        true -> slices_eq_loop(@pool[a_off..a_off + left_length], @pool[b_off..b_off + right_length], 0u64),
                                         false -> false
                                     },
                                 false -> false
@@ -485,7 +485,7 @@ machine find_deferred_by_path_loop(
     pool: @[u8],
     deferred: @[DeferredServiceRow],
     count: u64,
-    path: |wc|::PathSpan,
+    path: |workspace_catalogs|::PathSpan,
     deferred_index: u64
 ) -> u64
     requires count <= deferred.length
@@ -507,7 +507,7 @@ public machine issue_deferred_service(
     pool: @[u8],
     deferred: @mutable [DeferredServiceRow],
     deferred_count: @mutable u64,
-    path: |wc|::PathSpan,
+    path: |workspace_catalogs|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
     let outcome: OptionIssueResult = match span_in_bounds(pool, path) {
@@ -657,8 +657,8 @@ machine append_option_node(
     prior: u64,
     kind: u8,
     service_slot: u64,
-    span_a: |wc|::PathSpan,
-    span_b: |wc|::PathSpan,
+    span_a: |workspace_catalogs|::PathSpan,
+    span_b: |workspace_catalogs|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
     let count: u64 = $set_count;
@@ -727,7 +727,7 @@ public machine inherit_network_option(
     set_count: @mutable u64,
     structural_type: u64
 ) -> OptionIssueResult {
-    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+    let empty: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 0u64 };
     append_option_node(sets, set_count, NO_PRIOR_SET, OPTION_NETWORK, 0u64, empty, empty, structural_type)
 }
 
@@ -736,19 +736,19 @@ public machine delegate_program_option(
     set_count: @mutable u64,
     prior_identity: u64,
     prior_type: u64,
-    program_path: |wc|::PathSpan,
+    program_path: |workspace_catalogs|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
-    let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
-    let outcome: OptionIssueResult = match prior_res.ok {
+    let prior_result: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
+    let outcome: OptionIssueResult = match prior_result.ok {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_OPTION,
                 opaque_identity: 0u64,
                 structural_type: 0u64
             },
         true -> {
-            let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
-            append_option_node(sets, set_count, prior_res.index, OPTION_PROGRAM, 0u64, program_path, empty, structural_type)
+            let empty: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 0u64 };
+            append_option_node(sets, set_count, prior_result.index, OPTION_PROGRAM, 0u64, program_path, empty, structural_type)
         }
     };
     outcome
@@ -759,18 +759,18 @@ public machine remap_directory_option(
     set_count: @mutable u64,
     prior_identity: u64,
     prior_type: u64,
-    from_span: |wc|::PathSpan,
-    to_span: |wc|::PathSpan,
+    from_span: |workspace_catalogs|::PathSpan,
+    to_span: |workspace_catalogs|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
-    let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
-    transition prior_res.ok {
+    let prior_result: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
+    transition prior_result.ok {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_OPTION,
                 opaque_identity: 0u64,
                 structural_type: 0u64
             },
-        true -> append_option_node(sets, set_count, prior_res.index, OPTION_DIRECTORY_REMAP, 0u64, from_span, to_span, structural_type)
+        true -> append_option_node(sets, set_count, prior_result.index, OPTION_DIRECTORY_REMAP, 0u64, from_span, to_span, structural_type)
     }
 }
 
@@ -789,21 +789,21 @@ public machine extend_service_option(
     marker_type: u64,
     structural_type: u64
 ) -> OptionIssueResult {
-    let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
-    let outcome: OptionIssueResult = match prior_res.ok {
+    let prior_result: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
+    let outcome: OptionIssueResult = match prior_result.ok {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_OPTION,
                 opaque_identity: 0u64,
                 structural_type: 0u64
             },
         true -> {
-            let prior: u64 = prior_res.index;
-            let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
-            let def_idx: u64 = lookup_deferred_index(deferred, deferred_count, marker_identity, marker_type);
-            match def_idx != NO_PRIOR_SET {
+            let prior: u64 = prior_result.index;
+            let empty: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 0u64 };
+            let def_index: u64 = lookup_deferred_index(deferred, deferred_count, marker_identity, marker_type);
+            match def_index != NO_PRIOR_SET {
                 true ->
-                    match def_idx < deferred.length {
-                        true -> append_option_node(sets, set_count, prior, OPTION_DEFERRED_SERVICE, 0u64, deferred[def_idx].path, empty, structural_type),
+                    match def_index < deferred.length {
+                        true -> append_option_node(sets, set_count, prior, OPTION_DEFERRED_SERVICE, 0u64, deferred[def_index].path, empty, structural_type),
                         false -> OptionIssueResult {
                                 status: OPT_ERR_UNISSUED_SERVICE,
                                 opaque_identity: 0u64,
@@ -883,9 +883,9 @@ public machine extend_service_option(
 
 machine program_in_list_loop(
     pool: @[u8],
-    programs: @[|wc|::PathSpan],
+    programs: @[|workspace_catalogs|::PathSpan],
     count: u64,
-    needle: |wc|::PathSpan,
+    needle: |workspace_catalogs|::PathSpan,
     program_index: u64
 ) -> bool8
     requires count <= programs.length
@@ -907,7 +907,7 @@ machine remap_from_in_list_loop(
     pool: @[u8],
     remaps: @[DirectoryRemapSpan],
     count: u64,
-    needle: |wc|::PathSpan,
+    needle: |workspace_catalogs|::PathSpan,
     remap_index: u64
 ) -> bool8
     requires count <= remaps.length
@@ -926,7 +926,7 @@ machine remap_from_in_list_loop(
 }
 
 machine reverse_programs_loop(
-    programs: @mutable [|wc|::PathSpan],
+    programs: @mutable [|workspace_catalogs|::PathSpan],
     left: u64,
     right: u64
 )
@@ -935,7 +935,7 @@ machine reverse_programs_loop(
 {
     match left < right {
         true -> {
-            let temporary: |wc|::PathSpan = programs[left];
+            let temporary: |workspace_catalogs|::PathSpan = programs[left];
             programs[left] = programs[right];
             programs[right] = temporary;
             reverse_programs_loop(programs, left + 1u64, right - 1u64)
@@ -998,12 +998,12 @@ machine push_parents_loop(
     visited: @mutable [u8],
     work: @mutable [u64],
     sp: u64,
-    rem_unvisited: u64,
+    remaining_unvisited: u64,
     pushed: u64,
     start: u64,
     remaining: u64
 ) -> PushParentsOutcome
-    requires pushed <= rem_unvisited
+    requires pushed <= remaining_unvisited
     terminates by remaining
 {
     let outcome: PushParentsOutcome = match remaining > 0u64 {
@@ -1017,7 +1017,7 @@ machine push_parents_loop(
                                 true ->
                                     match visited[p_slot] == 0u8 {
                                         true ->
-                                            match sp < work.length && pushed < rem_unvisited {
+                                            match sp < work.length && pushed < remaining_unvisited {
                                                 true -> {
                                                     visited[p_slot] = 1u8;
                                                     work[sp] = p_slot;
@@ -1027,7 +1027,7 @@ machine push_parents_loop(
                                                         visited,
                                                         work,
                                                         sp + 1u64,
-                                                        rem_unvisited,
+                                                        remaining_unvisited,
                                                         pushed + 1u64,
                                                         start + 1u64,
                                                         remaining - 1u64
@@ -1042,7 +1042,7 @@ machine push_parents_loop(
                                                 visited,
                                                 work,
                                                 sp,
-                                                rem_unvisited,
+                                                remaining_unvisited,
                                                 pushed,
                                                 start + 1u64,
                                                 remaining - 1u64
@@ -1068,20 +1068,20 @@ machine service_closure_dfs_loop(
     work: @mutable [u64],
     out_services: @mutable [u32],
     out_count: u64,
-    rem_unvisited: u64,
+    remaining_unvisited: u64,
     sp: u64
 ) -> ServiceDfsOutcome
-    requires rem_unvisited <= 1000000u64
+    requires remaining_unvisited <= 1000000u64
     requires sp <= 1000000u64
-    terminates by 2u64 * rem_unvisited + sp
+    terminates by 2u64 * remaining_unvisited + sp
 {
     let selected_outcome: ServiceDfsOutcome = match sp == 0u64 {
         true -> ServiceDfsOutcome { ok: true, count: out_count },
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            match top_idx < work.length {
+            let top_index: u64 = sp - 1u64;
+            match top_index < work.length {
                 true -> {
-                    let slot: u64 = work[top_idx];
+                    let slot: u64 = work[top_index];
                     match slot < service_count && slot < services.length && out_count < out_services.length {
                         true -> {
                             let node: ServiceNode = services[slot];
@@ -1092,13 +1092,13 @@ machine service_closure_dfs_loop(
                                 service_count,
                                 visited,
                                 work,
-                                top_idx,
-                                rem_unvisited,
+                                top_index,
+                                remaining_unvisited,
                                 0u64,
                                 node.parent_start,
                                 node.parent_count
                             );
-                            match outcome.ok && outcome.pushed <= rem_unvisited && outcome.sp <= 1000000u64 && 2u64 * (rem_unvisited - outcome.pushed) + outcome.sp < 2u64 * rem_unvisited + sp {
+                            match outcome.ok && outcome.pushed <= remaining_unvisited && outcome.sp <= 1000000u64 && 2u64 * (remaining_unvisited - outcome.pushed) + outcome.sp < 2u64 * remaining_unvisited + sp {
                                 true ->
                                     service_closure_dfs_loop(
                                         services,
@@ -1108,7 +1108,7 @@ machine service_closure_dfs_loop(
                                         work,
                                         out_services,
                                         next_out,
-                                        rem_unvisited - outcome.pushed,
+                                        remaining_unvisited - outcome.pushed,
                                         outcome.sp
                                     ),
                                 false -> ServiceDfsOutcome { ok: false, count: next_out }
@@ -1131,11 +1131,11 @@ machine walk_options_chain_loop(
     service_count: u64,
     visited: @mutable [u8],
     work: @mutable [u64],
-    work_len: @mutable u64,
-    out_deferred: @mutable [|wc|::PathSpan],
-    out_programs: @mutable [|wc|::PathSpan],
+    work_length: @mutable u64,
+    out_deferred: @mutable [|workspace_catalogs|::PathSpan],
+    out_programs: @mutable [|workspace_catalogs|::PathSpan],
     out_remaps: @mutable [DirectoryRemapSpan],
-    cur_idx: u64,
+    current_index: u64,
     def_count: u64,
     prog_count: u64,
     remap_count: u64,
@@ -1143,9 +1143,9 @@ machine walk_options_chain_loop(
 ) -> ResolvedOptionsSummary
     requires prog_count <= out_programs.length
     requires remap_count <= out_remaps.length
-    terminates by cur_idx
+    terminates by current_index
 {
-    let outcome: ResolvedOptionsSummary = match cur_idx < set_count && cur_idx < sets.length {
+    let outcome: ResolvedOptionsSummary = match current_index < set_count && current_index < sets.length {
         false ->
             ResolvedOptionsSummary {
                 status: OPT_ERR_CAPACITY,
@@ -1156,11 +1156,11 @@ machine walk_options_chain_loop(
                 inherit_network: false
             },
         true -> {
-            let row: IssuedOptionRow = sets[cur_idx];
+            let row: IssuedOptionRow = sets[current_index];
             match row.kind == OPTION_SERVICE {
                 true -> {
                     let slot: u64 = row.service_slot;
-                    let wlen: u64 = $work_len;
+                    let wlen: u64 = $work_length;
                     let svc_ok: bool8 = match slot < service_count && slot < visited.length {
                         false -> false,
                         true ->
@@ -1171,7 +1171,7 @@ machine walk_options_chain_loop(
                                         true -> {
                                             visited[slot] = 1u8;
                                             work[wlen] = slot;
-                                            $work_len = wlen + 1u64;
+                                            $work_length = wlen + 1u64;
                                             true
                                         },
                                         false -> false
@@ -1200,7 +1200,7 @@ machine walk_options_chain_loop(
                                         inherit_network: inherit_net
                                     },
                                 false ->
-                                    match row.prior < cur_idx {
+                                    match row.prior < current_index {
                                         true ->
                                             walk_options_chain_loop(
                                                 pool,
@@ -1209,7 +1209,7 @@ machine walk_options_chain_loop(
                                                 service_count,
                                                 visited,
                                                 work,
-                                                work_len,
+                                                work_length,
                                                 out_deferred,
                                                 out_programs,
                                                 out_remaps,
@@ -1261,7 +1261,7 @@ machine walk_options_chain_loop(
                                                         inherit_network: inherit_net
                                                     },
                                                 false ->
-                                                    match row.prior < cur_idx {
+                                                    match row.prior < current_index {
                                                         true ->
                                                             walk_options_chain_loop(
                                                                 pool,
@@ -1270,7 +1270,7 @@ machine walk_options_chain_loop(
                                                                 service_count,
                                                                 visited,
                                                                 work,
-                                                                work_len,
+                                                                work_length,
                                                                 out_deferred,
                                                                 out_programs,
                                                                 out_remaps,
@@ -1343,7 +1343,7 @@ machine walk_options_chain_loop(
                                                                         inherit_network: inherit_net
                                                                     },
                                                                 false ->
-                                                                    match row.prior < cur_idx {
+                                                                    match row.prior < current_index {
                                                                         true ->
                                                                             walk_options_chain_loop(
                                                                                 pool,
@@ -1352,7 +1352,7 @@ machine walk_options_chain_loop(
                                                                                 service_count,
                                                                                 visited,
                                                                                 work,
-                                                                                work_len,
+                                                                                work_length,
                                                                                 out_deferred,
                                                                                 out_programs,
                                                                                 out_remaps,
@@ -1426,7 +1426,7 @@ machine walk_options_chain_loop(
                                                                                 inherit_network: inherit_net
                                                                             },
                                                                         false ->
-                                                                            match row.prior < cur_idx {
+                                                                            match row.prior < current_index {
                                                                                 true ->
                                                                                     walk_options_chain_loop(
                                                                                         pool,
@@ -1435,7 +1435,7 @@ machine walk_options_chain_loop(
                                                                                         service_count,
                                                                                         visited,
                                                                                         work,
-                                                                                        work_len,
+                                                                                        work_length,
                                                                                         out_deferred,
                                                                                         out_programs,
                                                                                         out_remaps,
@@ -1492,7 +1492,7 @@ machine walk_options_chain_loop(
                                                                 inherit_network: true
                                                             },
                                                         false ->
-                                                            match row.prior < cur_idx {
+                                                            match row.prior < current_index {
                                                                 true ->
                                                                     walk_options_chain_loop(
                                                                         pool,
@@ -1501,7 +1501,7 @@ machine walk_options_chain_loop(
                                                                         service_count,
                                                                         visited,
                                                                         work,
-                                                                        work_len,
+                                                                        work_length,
                                                                         out_deferred,
                                                                         out_programs,
                                                                         out_remaps,
@@ -1536,24 +1536,24 @@ machine program_in_chain_prefix_loop(
     pool: @[u8],
     sets: @[IssuedOptionRow],
     set_count: u64,
-    scan_idx: u64,
-    stop_idx: u64,
-    needle: |wc|::PathSpan
+    scan_index: u64,
+    stop_index: u64,
+    needle: |workspace_catalogs|::PathSpan
 ) -> bool8
-    terminates by scan_idx
+    terminates by scan_index
 {
-    let outcome: bool8 = match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
+    let outcome: bool8 = match scan_index == stop_index || scan_index == NO_PRIOR_SET {
         true -> false,
         false ->
-            match scan_idx < set_count && scan_idx < sets.length {
+            match scan_index < set_count && scan_index < sets.length {
                 false -> false,
                 true -> {
-                    let row: IssuedOptionRow = sets[scan_idx];
+                    let row: IssuedOptionRow = sets[scan_index];
                     match row.kind == OPTION_PROGRAM && span_eq(pool, row.span_a, needle) {
                         true -> true,
                         false ->
-                            match row.prior != NO_PRIOR_SET && row.prior < scan_idx {
-                                true -> program_in_chain_prefix_loop(pool, sets, set_count, row.prior, stop_idx, needle),
+                            match row.prior != NO_PRIOR_SET && row.prior < scan_index {
+                                true -> program_in_chain_prefix_loop(pool, sets, set_count, row.prior, stop_index, needle),
                                 false -> false
                             }
                     }
@@ -1567,24 +1567,24 @@ machine remap_from_in_chain_prefix_loop(
     pool: @[u8],
     sets: @[IssuedOptionRow],
     set_count: u64,
-    scan_idx: u64,
-    stop_idx: u64,
-    needle: |wc|::PathSpan
+    scan_index: u64,
+    stop_index: u64,
+    needle: |workspace_catalogs|::PathSpan
 ) -> bool8
-    terminates by scan_idx
+    terminates by scan_index
 {
-    let outcome: bool8 = match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
+    let outcome: bool8 = match scan_index == stop_index || scan_index == NO_PRIOR_SET {
         true -> false,
         false ->
-            match scan_idx < set_count && scan_idx < sets.length {
+            match scan_index < set_count && scan_index < sets.length {
                 false -> false,
                 true -> {
-                    let row: IssuedOptionRow = sets[scan_idx];
+                    let row: IssuedOptionRow = sets[scan_index];
                     match row.kind == OPTION_DIRECTORY_REMAP && span_eq(pool, row.span_a, needle) {
                         true -> true,
                         false ->
-                            match row.prior != NO_PRIOR_SET && row.prior < scan_idx {
-                                true -> remap_from_in_chain_prefix_loop(pool, sets, set_count, row.prior, stop_idx, needle),
+                            match row.prior != NO_PRIOR_SET && row.prior < scan_index {
+                                true -> remap_from_in_chain_prefix_loop(pool, sets, set_count, row.prior, stop_index, needle),
                                 false -> false
                             }
                     }
@@ -1602,20 +1602,20 @@ machine count_service_closure_dfs_loop(
     work: @mutable [u64],
     max_out_services: u64,
     out_count: u64,
-    rem_unvisited: u64,
+    remaining_unvisited: u64,
     sp: u64
 ) -> ServiceDfsOutcome
-    requires rem_unvisited <= 1000000u64
+    requires remaining_unvisited <= 1000000u64
     requires sp <= 1000000u64
-    terminates by 2u64 * rem_unvisited + sp
+    terminates by 2u64 * remaining_unvisited + sp
 {
     let selected_outcome: ServiceDfsOutcome = match sp == 0u64 {
         true -> ServiceDfsOutcome { ok: true, count: out_count },
         false -> {
-            let top_idx: u64 = sp - 1u64;
-            match top_idx < work.length {
+            let top_index: u64 = sp - 1u64;
+            match top_index < work.length {
                 true -> {
-                    let slot: u64 = work[top_idx];
+                    let slot: u64 = work[top_index];
                     match slot < service_count && slot < services.length && out_count < max_out_services {
                         true -> {
                             let node: ServiceNode = services[slot];
@@ -1625,13 +1625,13 @@ machine count_service_closure_dfs_loop(
                                 service_count,
                                 visited,
                                 work,
-                                top_idx,
-                                rem_unvisited,
+                                top_index,
+                                remaining_unvisited,
                                 0u64,
                                 node.parent_start,
                                 node.parent_count
                             );
-                            match outcome.ok && outcome.pushed <= rem_unvisited && outcome.sp <= 1000000u64 && 2u64 * (rem_unvisited - outcome.pushed) + outcome.sp < 2u64 * rem_unvisited + sp {
+                            match outcome.ok && outcome.pushed <= remaining_unvisited && outcome.sp <= 1000000u64 && 2u64 * (remaining_unvisited - outcome.pushed) + outcome.sp < 2u64 * remaining_unvisited + sp {
                                 true ->
                                     count_service_closure_dfs_loop(
                                         services,
@@ -1641,7 +1641,7 @@ machine count_service_closure_dfs_loop(
                                         work,
                                         max_out_services,
                                         next_out,
-                                        rem_unvisited - outcome.pushed,
+                                        remaining_unvisited - outcome.pushed,
                                         outcome.sp
                                     ),
                                 false -> ServiceDfsOutcome { ok: false, count: next_out }
@@ -1664,26 +1664,26 @@ machine validate_options_chain_loop(
     service_count: u64,
     visited: @mutable [u8],
     work: @mutable [u64],
-    work_len: @mutable u64,
+    work_length: @mutable u64,
     max_deferred: u64,
     max_programs: u64,
     max_remaps: u64,
-    head_idx: u64,
-    cur_idx: u64,
+    head_index: u64,
+    current_index: u64,
     def_count: u64,
     prog_count: u64,
     remap_count: u64
 ) -> u8
-    terminates by cur_idx
+    terminates by current_index
 {
-    let outcome: u8 = match cur_idx < set_count && cur_idx < sets.length {
+    let outcome: u8 = match current_index < set_count && current_index < sets.length {
         false -> OPT_ERR_CAPACITY,
         true -> {
-            let row: IssuedOptionRow = sets[cur_idx];
+            let row: IssuedOptionRow = sets[current_index];
             match row.kind == OPTION_SERVICE {
                 true -> {
                     let slot: u64 = row.service_slot;
-                    let wlen: u64 = $work_len;
+                    let wlen: u64 = $work_length;
                     let svc_ok: bool8 = match slot < service_count && slot < visited.length {
                         false -> false,
                         true ->
@@ -1694,7 +1694,7 @@ machine validate_options_chain_loop(
                                         true -> {
                                             visited[slot] = 1u8;
                                             work[wlen] = slot;
-                                            $work_len = wlen + 1u64;
+                                            $work_length = wlen + 1u64;
                                             true
                                         },
                                         false -> false
@@ -1707,7 +1707,7 @@ machine validate_options_chain_loop(
                             match row.prior == NO_PRIOR_SET {
                                 true -> OPT_OK,
                                 false ->
-                                    match row.prior < cur_idx {
+                                    match row.prior < current_index {
                                         true ->
                                             validate_options_chain_loop(
                                                 pool,
@@ -1716,11 +1716,11 @@ machine validate_options_chain_loop(
                                                 service_count,
                                                 visited,
                                                 work,
-                                                work_len,
+                                                work_length,
                                                 max_deferred,
                                                 max_programs,
                                                 max_remaps,
-                                                head_idx,
+                                                head_index,
                                                 row.prior,
                                                 def_count,
                                                 prog_count,
@@ -1743,7 +1743,7 @@ machine validate_options_chain_loop(
                                             match row.prior == NO_PRIOR_SET {
                                                 true -> OPT_OK,
                                                 false ->
-                                                    match row.prior < cur_idx {
+                                                    match row.prior < current_index {
                                                         true ->
                                                             validate_options_chain_loop(
                                                                 pool,
@@ -1752,11 +1752,11 @@ machine validate_options_chain_loop(
                                                                 service_count,
                                                                 visited,
                                                                 work,
-                                                                work_len,
+                                                                work_length,
                                                                 max_deferred,
                                                                 max_programs,
                                                                 max_remaps,
-                                                                head_idx,
+                                                                head_index,
                                                                 row.prior,
                                                                 def_count + 1u64,
                                                                 prog_count,
@@ -1773,7 +1773,7 @@ machine validate_options_chain_loop(
                                     match span_in_bounds(pool, row.span_a) {
                                         false -> OPT_ERR_INVALID_PATH,
                                         true ->
-                                            match program_in_chain_prefix_loop(pool, sets, set_count, head_idx, cur_idx, row.span_a) {
+                                            match program_in_chain_prefix_loop(pool, sets, set_count, head_index, current_index, row.span_a) {
                                                 true -> OPT_ERR_DUPLICATE_PROGRAM,
                                                 false ->
                                                     match prog_count < max_programs {
@@ -1782,7 +1782,7 @@ machine validate_options_chain_loop(
                                                             match row.prior == NO_PRIOR_SET {
                                                                 true -> OPT_OK,
                                                                 false ->
-                                                                    match row.prior < cur_idx {
+                                                                    match row.prior < current_index {
                                                                         true ->
                                                                             validate_options_chain_loop(
                                                                                 pool,
@@ -1791,11 +1791,11 @@ machine validate_options_chain_loop(
                                                                                 service_count,
                                                                                 visited,
                                                                                 work,
-                                                                                work_len,
+                                                                                work_length,
                                                                                 max_deferred,
                                                                                 max_programs,
                                                                                 max_remaps,
-                                                                                head_idx,
+                                                                                head_index,
                                                                                 row.prior,
                                                                                 def_count,
                                                                                 prog_count + 1u64,
@@ -1813,7 +1813,7 @@ machine validate_options_chain_loop(
                                             match span_in_bounds(pool, row.span_a) && span_in_bounds(pool, row.span_b) {
                                                 false -> OPT_ERR_INVALID_PATH,
                                                 true ->
-                                                    match remap_from_in_chain_prefix_loop(pool, sets, set_count, head_idx, cur_idx, row.span_a) {
+                                                    match remap_from_in_chain_prefix_loop(pool, sets, set_count, head_index, current_index, row.span_a) {
                                                         true -> OPT_ERR_DUPLICATE_REMAP,
                                                         false ->
                                                             match remap_count < max_remaps {
@@ -1822,7 +1822,7 @@ machine validate_options_chain_loop(
                                                                     match row.prior == NO_PRIOR_SET {
                                                                         true -> OPT_OK,
                                                                         false ->
-                                                                            match row.prior < cur_idx {
+                                                                            match row.prior < current_index {
                                                                                 true ->
                                                                                     validate_options_chain_loop(
                                                                                         pool,
@@ -1831,11 +1831,11 @@ machine validate_options_chain_loop(
                                                                                         service_count,
                                                                                         visited,
                                                                                         work,
-                                                                                        work_len,
+                                                                                        work_length,
                                                                                         max_deferred,
                                                                                         max_programs,
                                                                                         max_remaps,
-                                                                                        head_idx,
+                                                                                        head_index,
                                                                                         row.prior,
                                                                                         def_count,
                                                                                         prog_count,
@@ -1854,7 +1854,7 @@ machine validate_options_chain_loop(
                                                     match row.prior == NO_PRIOR_SET {
                                                         true -> OPT_OK,
                                                         false ->
-                                                            match row.prior < cur_idx {
+                                                            match row.prior < current_index {
                                                                 true ->
                                                                     validate_options_chain_loop(
                                                                         pool,
@@ -1863,11 +1863,11 @@ machine validate_options_chain_loop(
                                                                         service_count,
                                                                         visited,
                                                                         work,
-                                                                        work_len,
+                                                                        work_length,
                                                                         max_deferred,
                                                                         max_programs,
                                                                         max_remaps,
-                                                                        head_idx,
+                                                                        head_index,
                                                                         row.prior,
                                                                         def_count,
                                                                         prog_count,
@@ -1898,12 +1898,12 @@ public machine resolve_registration_options(
     visited: @mutable [u8],
     work: @mutable [u64],
     out_services: @mutable [u32],
-    out_deferred: @mutable [|wc|::PathSpan],
-    out_programs: @mutable [|wc|::PathSpan],
+    out_deferred: @mutable [|workspace_catalogs|::PathSpan],
+    out_programs: @mutable [|workspace_catalogs|::PathSpan],
     out_remaps: @mutable [DirectoryRemapSpan]
 ) -> ResolvedOptionsSummary {
-    let head_res: PriorSetLookup = resolve_prior_set(sets, set_count, marker_identity, marker_type);
-    let outcome: ResolvedOptionsSummary = match head_res.ok {
+    let head_result: PriorSetLookup = resolve_prior_set(sets, set_count, marker_identity, marker_type);
+    let outcome: ResolvedOptionsSummary = match head_result.ok {
         false ->
             ResolvedOptionsSummary {
                 status: OPT_ERR_INVALID_OPTION,
@@ -1914,7 +1914,7 @@ public machine resolve_registration_options(
                 inherit_network: false
             },
         true ->
-            match head_res.index == NO_PRIOR_SET {
+            match head_result.index == NO_PRIOR_SET {
                 true ->
                     ResolvedOptionsSummary {
                         status: OPT_OK,
@@ -1925,7 +1925,7 @@ public machine resolve_registration_options(
                         inherit_network: false
                     },
                 false -> {
-                    let head: u64 = head_res.index;
+                    let head: u64 = head_result.index;
                     match service_count > visited.length {
                         true ->
                             ResolvedOptionsSummary {
@@ -1938,7 +1938,7 @@ public machine resolve_registration_options(
                             },
                         false -> {
                             clear_visited_loop(visited, service_count, 0u64);
-                            mutable dry_work_len: u64 = 0u64;
+                            mutable dry_work_length: u64 = 0u64;
                             let check_status: u8 = validate_options_chain_loop(
                                 pool,
                                 sets,
@@ -1946,7 +1946,7 @@ public machine resolve_registration_options(
                                 service_count,
                                 visited,
                                 work,
-                                @mutable dry_work_len,
+                                @mutable dry_work_length,
                                 out_deferred.length,
                                 out_programs.length,
                                 out_remaps.length,
@@ -1967,7 +1967,7 @@ public machine resolve_registration_options(
                                         inherit_network: false
                                     },
                                 true -> {
-                                    let dry_sp: u64 = dry_work_len;
+                                    let dry_sp: u64 = dry_work_length;
                                     let dry_dfs: ServiceDfsOutcome = match service_count <= 1000000u64 && dry_sp <= service_count {
                                         true ->
                                             count_service_closure_dfs_loop(
@@ -1995,7 +1995,7 @@ public machine resolve_registration_options(
                                             },
                                         true -> {
                                             clear_visited_loop(visited, service_count, 0u64);
-                                            mutable work_len: u64 = 0u64;
+                                            mutable work_length: u64 = 0u64;
                                             let walked: ResolvedOptionsSummary = walk_options_chain_loop(
                                                 pool,
                                                 sets,
@@ -2003,7 +2003,7 @@ public machine resolve_registration_options(
                                                 service_count,
                                                 visited,
                                                 work,
-                                                @mutable work_len,
+                                                @mutable work_length,
                                                 out_deferred,
                                                 out_programs,
                                                 out_remaps,
@@ -2031,7 +2031,7 @@ public machine resolve_registration_options(
                                                             },
                                                         false -> {}
                                                     };
-                                                    let init_sp: u64 = work_len;
+                                                    let init_sp: u64 = work_length;
                                                     let dfs: ServiceDfsOutcome = match service_count <= 1000000u64 && init_sp <= service_count {
                                                         true ->
                                                             service_closure_dfs_loop(
@@ -2105,7 +2105,7 @@ public const FS_DELEG_ERR_ESCAPES_PARENT_ROOT: u8 = 3u8;
 public const FS_DELEG_ERR_SNAPSHOT_CLAIMS_HOST: u8 = 4u8;
 
 public data DelegatedProgramGrant [copy] {
-    logical_path: |wc|::PathSpan;
+    logical_path: |workspace_catalogs|::PathSpan;
     executable_digest_lo: u64;
     executable_digest_hi: u64;
     max_timeout_ms: u64;
@@ -2113,9 +2113,9 @@ public data DelegatedProgramGrant [copy] {
 }
 
 public data RemappedProgramGrant [copy] {
-    source_path: |wc|::PathSpan;
-    remap_from: |wc|::PathSpan;
-    remap_to: |wc|::PathSpan;
+    source_path: |workspace_catalogs|::PathSpan;
+    remap_from: |workspace_catalogs|::PathSpan;
+    remap_to: |workspace_catalogs|::PathSpan;
     executable_digest_lo: u64;
     executable_digest_hi: u64;
     max_timeout_ms: u64;
@@ -2129,26 +2129,26 @@ public data DelegatedProgramValidationResult [copy] {
 
 machine path_matches_dir_prefix(
     pool: @[u8],
-    path: |wc|::PathSpan,
-    prefix: |wc|::PathSpan
+    path: |workspace_catalogs|::PathSpan,
+    prefix: |workspace_catalogs|::PathSpan
 ) -> bool8 {
     let p_off: u64 = path.offset;
-    let p_len: u64 = path.len;
+    let path_length: u64 = path.len;
     let pr_off: u64 = prefix.offset;
-    let pr_len: u64 = prefix.len;
-    let outcome: bool8 = match pr_len == 0u64 || p_len < pr_len || p_off > pool.length || pr_len > pool.length - p_off || pr_off > pool.length
-            || pr_len > pool.length - pr_off {
+    let prefix_length: u64 = prefix.len;
+    let outcome: bool8 = match prefix_length == 0u64 || path_length < prefix_length || p_off > pool.length || prefix_length > pool.length - p_off
+            || pr_off > pool.length || prefix_length > pool.length - pr_off {
         true -> false,
         false ->
-            match slices_eq_loop(@pool[p_off..p_off + pr_len], @pool[pr_off..pr_off + pr_len], 0u64) {
+            match slices_eq_loop(@pool[p_off..p_off + prefix_length], @pool[pr_off..pr_off + prefix_length], 0u64) {
                 false -> false,
                 true ->
                     match path.len == prefix.len {
                         true -> true,
                         false -> {
-                            let sep_pos: u64 = path.offset + prefix.len;
-                            match sep_pos < pool.length {
-                                true -> pool[sep_pos] == 47u8,
+                            let separator_position: u64 = path.offset + prefix.len;
+                            match separator_position < pool.length {
+                                true -> pool[separator_position] == 47u8,
                                 false -> false
                             }
                         }
@@ -2161,7 +2161,7 @@ machine path_matches_dir_prefix(
 machine find_parent_grant(
     pool: @[u8],
     parent_grants: @[DelegatedProgramGrant],
-    target: |wc|::PathSpan,
+    target: |workspace_catalogs|::PathSpan,
     index: u64
 ) -> u64
     requires index <= parent_grants.length
@@ -2181,7 +2181,7 @@ machine find_parent_grant(
 machine find_matching_remap(
     pool: @[u8],
     remaps: @[DirectoryRemapSpan],
-    path: |wc|::PathSpan,
+    path: |workspace_catalogs|::PathSpan,
     index: u64
 ) -> u64
     requires index <= remaps.length
@@ -2214,15 +2214,20 @@ machine remapped_path_eq(
                     && right.source_path.len >= r_from && left.source_path.len - l_from == right.source_path.len - r_from {
                 false -> false,
                 true -> {
-                    let tail_len: u64 = left.source_path.len - l_from;
-                    let l_src_off: u64 = left.source_path.offset;
-                    let r_src_off: u64 = right.source_path.offset;
-                    match l_src_off <= pool.length && l_from <= pool.length - l_src_off && r_src_off <= pool.length && r_from <= pool.length - r_src_off {
+                    let tail_length: u64 = left.source_path.len - l_from;
+                    let left_source_offset: u64 = left.source_path.offset;
+                    let right_source_offset: u64 = right.source_path.offset;
+                    match left_source_offset <= pool.length && l_from <= pool.length - left_source_offset && right_source_offset <= pool.length
+                            && r_from <= pool.length - right_source_offset {
                         false -> false,
                         true -> {
-                            let l_off: u64 = l_src_off + l_from;
-                            let r_off: u64 = r_src_off + r_from;
-                            span_eq(pool, |wc|::PathSpan { offset: l_off, len: tail_len }, |wc|::PathSpan { offset: r_off, len: tail_len })
+                            let l_off: u64 = left_source_offset + l_from;
+                            let r_off: u64 = right_source_offset + r_from;
+                            span_eq(
+                                pool,
+                                |workspace_catalogs|::PathSpan { offset: l_off, len: tail_length },
+                                |workspace_catalogs|::PathSpan { offset: r_off, len: tail_length }
+                            )
                         }
                     }
                 }
@@ -2233,20 +2238,20 @@ machine remapped_path_eq(
 
 machine dup_remapped_grant(
     pool: @[u8],
-    out: @[RemappedProgramGrant],
+    output: @[RemappedProgramGrant],
     count: u64,
     candidate: @RemappedProgramGrant,
     index: u64
 ) -> bool8
-    requires count <= out.length && index <= count
+    requires count <= output.length && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         false -> false,
         true ->
-            match remapped_path_eq(pool, @out[index], candidate) {
+            match remapped_path_eq(pool, @output[index], candidate) {
                 true -> true,
-                false -> dup_remapped_grant(pool, out, count, candidate, index + 1u64)
+                false -> dup_remapped_grant(pool, output, count, candidate, index + 1u64)
             }
     };
     outcome
@@ -2254,7 +2259,7 @@ machine dup_remapped_grant(
 
 machine validate_delegated_loop(
     pool: @[u8],
-    delegated_paths: @[|wc|::PathSpan],
+    delegated_paths: @[|workspace_catalogs|::PathSpan],
     requested_timeout_ms: @[u64],
     parent_grants: @[DelegatedProgramGrant],
     remaps: @[DirectoryRemapSpan],
@@ -2271,7 +2276,7 @@ machine validate_delegated_loop(
                 failing_index: 0u64
             },
         true -> {
-            let path: |wc|::PathSpan = delegated_paths[index];
+            let path: |workspace_catalogs|::PathSpan = delegated_paths[index];
             match path.len == 0u64 || !span_in_bounds(pool, path) {
                 true -> DelegatedProgramValidationResult {
                         status: DELEG_ERR_INVALID_PATH,
@@ -2279,15 +2284,15 @@ machine validate_delegated_loop(
                         failing_index: index
                     },
                 false -> {
-                    let parent_idx: u64 = find_parent_grant(pool, parent_grants, path, 0u64);
-                    match parent_idx >= parent_grants.length {
+                    let parent_index: u64 = find_parent_grant(pool, parent_grants, path, 0u64);
+                    match parent_index >= parent_grants.length {
                         true -> DelegatedProgramValidationResult {
                                 status: DELEG_ERR_PARENT_MISSING_GRANT,
                                 count: 0u64,
                                 failing_index: index
                             },
                         false -> {
-                            let parent: DelegatedProgramGrant = parent_grants[parent_idx];
+                            let parent: DelegatedProgramGrant = parent_grants[parent_index];
                             match parent.read_only_mapping {
                                 true -> DelegatedProgramValidationResult {
                                         status: DELEG_ERR_READ_ONLY_NOT_EXECUTABLE,
@@ -2309,14 +2314,14 @@ machine validate_delegated_loop(
                                                         failing_index: index
                                                     },
                                                 false -> {
-                                                    let remap_idx: u64 = find_matching_remap(pool, remaps, path, 0u64);
-                                                    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
-                                                    let entry: RemappedProgramGrant = match remap_idx < remaps.length {
+                                                    let remap_index: u64 = find_matching_remap(pool, remaps, path, 0u64);
+                                                    let empty: |workspace_catalogs|::PathSpan = |workspace_catalogs|::PathSpan { offset: 0u64, len: 0u64 };
+                                                    let entry: RemappedProgramGrant = match remap_index < remaps.length {
                                                         true ->
                                                             RemappedProgramGrant {
                                                                 source_path: path,
-                                                                remap_from: remaps[remap_idx].from_span,
-                                                                remap_to: remaps[remap_idx].to_span,
+                                                                remap_from: remaps[remap_index].from_span,
+                                                                remap_to: remaps[remap_index].to_span,
                                                                 executable_digest_lo: parent.executable_digest_lo,
                                                                 executable_digest_hi: parent.executable_digest_hi,
                                                                 max_timeout_ms: requested_timeout_ms[index]
@@ -2370,7 +2375,7 @@ machine validate_delegated_loop(
 /// duplicate child paths after remapping.
 public machine validate_and_remap_delegated_programs(
     pool: @[u8],
-    delegated_paths: @[|wc|::PathSpan],
+    delegated_paths: @[|workspace_catalogs|::PathSpan],
     requested_timeout_ms: @[u64],
     parent_grants: @[DelegatedProgramGrant],
     remaps: @[DirectoryRemapSpan],

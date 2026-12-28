@@ -125,14 +125,14 @@ machine main() crashes? Trap {
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("reaches `none`"), "{report}");
 
-    let unknown_param = reach_source
+    let unknown_parameter = reach_source
         .replace(
             "public machine observe(pick_steady: bool8, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    mutable selected: SourceGet = QuietSource::get;\n    match pick_steady {\n        true -> { selected = SteadySource::get; },\n        false -> {}\n    };\n    invoke selected(value)\n}",
             "public machine observe(selected: SourceGet, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    invoke selected(value)\n}",
         )
         .replace("observe(false, 100u64)", "observe(QuietSource::get, 100u64)")
         .replace("observe(true, 100u64)", "observe(SteadySource::get, 100u64)");
-    let (output, report) = invoke(&unknown_param, &["--check"]);
+    let (output, report) = invoke(&unknown_parameter, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(report.contains("reaches `none`"), "{report}");
 

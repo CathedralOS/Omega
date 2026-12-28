@@ -141,8 +141,8 @@ public machine prove_under(
     let outcome: bool8 = match request.extra != |graph|::INVALID || request.cases > CASE_COMBINATION_BUDGET || slot >= rows.length || rows.length > 4294967295u64 {
         true -> false,
         false -> {
-            let ok: bool8 = walk(rows, request, 0u64, false, false, fuel);
-            match ok {
+            let walk_succeeded: bool8 = walk(rows, request, 0u64, false, false, fuel);
+            match walk_succeeded {
                 true -> true,
                 false -> {
                     // Even a budget exit in a child must discard its assumptions.

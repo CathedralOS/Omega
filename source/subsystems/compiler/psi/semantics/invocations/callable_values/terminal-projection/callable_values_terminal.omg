@@ -197,8 +197,8 @@ public machine verify_retained_cleanup_call(
     retained_found: bool8,
     callee_matches: bool8,
     scalars_empty: bool8,
-    struct_args_match: bool8,
+    struct_arguments_match: bool8,
     single_owned_type_matches: bool8
 ) -> bool8 {
-    retained_found && callee_matches && scalars_empty && struct_args_match && single_owned_type_matches
+    retained_found && callee_matches && scalars_empty && struct_arguments_match && single_owned_type_matches
 }

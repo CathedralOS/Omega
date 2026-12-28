@@ -1,5 +1,5 @@
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
-use {function_identity}/function_identity.omg as fi;
+use {function_identity}/function_identity.omg;
 
 // Every admitted function owns at least its entry block. Keep the function
 // directory large enough for a program of single-block functions, including
@@ -13,7 +13,7 @@ public const MAX_PROGRAM_OPERATIONS: u64 = 49152u64;
 // installed calling policy against its own schema and ABI signatures.
 // A portable program has no target contract (contract_entry is zero).
 public data PublishedEntry [copy] {
-    terminal: |fi|::TerminalPsiIdentity;
+    terminal: |function_identity|::TerminalPsiIdentity;
     target_profile: u8;
     contract_entry: u64;
     schema_declaration: u32;
@@ -99,10 +99,10 @@ public machine digest32_eq(
 }
 
 public machine terminal_id_eq(
-    left: |fi|::TerminalPsiIdentity,
-    right: |fi|::TerminalPsiIdentity
+    left: |function_identity|::TerminalPsiIdentity,
+    right: |function_identity|::TerminalPsiIdentity
 ) -> bool8 {
-    |fi|::terminal_identity_equals(left, right)
+    |function_identity|::terminal_identity_equals(left, right)
 }
 
 public const EXTERNAL_PARAM_SCALAR: u8 = 1u8;
@@ -141,18 +141,18 @@ public machine copy_external_imports(
     source: @ExternalImportTable
 ) {
     let entry_count: u64 = source.count;
-    let pool_len: u64 = source.name_len;
+    let pool_length: u64 = source.name_len;
     destination.darwin = source.darwin;
     destination.count = entry_count;
-    destination.name_len = pool_len;
+    destination.name_len = pool_length;
     destination.has_process_exit = source.has_process_exit;
     destination.process_exit_import_index = source.process_exit_import_index;
     match entry_count <= source.entries.length && entry_count <= destination.entries.length {
         true -> copy_entries(@mutable destination.entries[..entry_count], @source.entries[..entry_count], 0u64),
         false -> {}
     };
-    match pool_len <= source.name_pool.length && pool_len <= destination.name_pool.length {
-        true -> copy_names(@mutable destination.name_pool[..pool_len], @source.name_pool[..pool_len], 0u64),
+    match pool_length <= source.name_pool.length && pool_length <= destination.name_pool.length {
+        true -> copy_names(@mutable destination.name_pool[..pool_length], @source.name_pool[..pool_length], 0u64),
         false -> {}
     };
 

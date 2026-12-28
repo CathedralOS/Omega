@@ -109,11 +109,11 @@ machine qualified_slice(
         _ ->
             match |types|::tref_nodes_get(table, slice) {
                 |types|::TypeReferenceNode::Slice { element_type } -> {
-                    let at: u64 = (element_type.arena_index as u64) -| 1;
+                    let entry_slot: u64 = (element_type.arena_index as u64) -| 1;
                     match {
-                        element_type.generation != generation || element_type.arena_index == 0 || at >= table.count -> false,
-                        at >= table.nodes.length -> false,
-                        _ -> |types|::tref_nodes_get(table, at) in |types|::TypeReferenceNode::Named
+                        element_type.generation != generation || element_type.arena_index == 0 || entry_slot >= table.count -> false,
+                        entry_slot >= table.nodes.length -> false,
+                        _ -> |types|::tref_nodes_get(table, entry_slot) in |types|::TypeReferenceNode::Named
                     }
                 },
                 _ -> false

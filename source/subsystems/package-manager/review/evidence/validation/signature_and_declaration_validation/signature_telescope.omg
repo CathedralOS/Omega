@@ -63,11 +63,11 @@ public machine matches_normalized_lifetime_partition(
                 let class: u64 = partition[index] as u64;
                 match class == next_fresh {
                     true -> {
-                        let dup: bool8 = match next_fresh <= 32u64 {
+                        let duplicate: bool8 = match next_fresh <= 32u64 {
                             true -> contains_u32(first_seen, arg, next_fresh),
                             false -> contains_prefix_u32(arguments, arg, index)
                         };
-                        match dup {
+                        match duplicate {
                             true -> false,
                             false -> {
                                 match next_fresh < 32u64 {
@@ -191,12 +191,12 @@ public machine matches_normalized_lifetime_partition(
 public machine lookup_static_kind(
     scopes: @[ScopeFrame],
     binders: @[u8],
-    scope_idx: u64,
+    scope_index: u64,
     ordinal: u64
 ) -> u8 {
-    transition scope_idx >= scopes.length {
+    transition scope_index >= scopes.length {
         true -> 0u8,
-        false -> walk(scopes, binders, scope_idx, ordinal)
+        false -> walk(scopes, binders, scope_index, ordinal)
     }
 
     machine walk(
@@ -312,17 +312,17 @@ public machine validate_native_callback_parameters(
         let outcome: u8 = match index < callbacks.length {
             false -> 0u8,
             true -> {
-                let cb: NativeCallbackParam = callbacks[index];
-                match cb.name_id == 0u32 || cb.binder_id == 0u32 {
+                let native_callback_parameter: NativeCallbackParam = callbacks[index];
+                match native_callback_parameter.name_id == 0u32 || native_callback_parameter.binder_id == 0u32 {
                     true -> 2u8,
                     false ->
-                        match (cb.native_ordinal as u64) >= total {
+                        match (native_callback_parameter.native_ordinal as u64) >= total {
                             true -> 3u8,
                             false ->
-                                match has_formal_name(formal_name_ids, cb.name_id, formal_name_ids.length) || has_prior_callback(
+                                match has_formal_name(formal_name_ids, native_callback_parameter.name_id, formal_name_ids.length) || has_prior_callback(
                                         callbacks,
-                                        cb.name_id,
-                                        cb.native_ordinal,
+                                        native_callback_parameter.name_id,
+                                        native_callback_parameter.native_ordinal,
                                         index
                                     ) {
                                     true -> 4u8,
@@ -405,11 +405,11 @@ public machine validate_evidence_parameters(
         let outcome: u64 = match position < binder_kinds.length {
             false -> accumulator,
             true -> {
-                let next_acc: u64 = match binder_kinds[position] == 2u8 && accumulator < 18446744073709551615u64 {
+                let next_accumulator: u64 = match binder_kinds[position] == 2u8 && accumulator < 18446744073709551615u64 {
                     true -> accumulator + 1u64,
                     false -> accumulator
                 };
-                count_impl_slots(binder_kinds, next_acc, position + 1u64)
+                count_impl_slots(binder_kinds, next_accumulator, position + 1u64)
             }
         };
         outcome

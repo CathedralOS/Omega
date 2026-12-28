@@ -122,17 +122,17 @@ const fn build_compact_class_tables() -> ([u8; 64], [u8; 64]) {
 }
 
 const fn repeat16x4(row: [u8; 16]) -> [u8; 64] {
-    let mut out = [0u8; 64];
+    let mut output_bytes = [0u8; 64];
     let mut lane = 0usize;
     while lane < 4 {
-        let mut col = 0usize;
-        while col < 16 {
-            out[lane * 16 + col] = row[col];
-            col += 1;
+        let mut column = 0usize;
+        while column < 16 {
+            output_bytes[lane * 16 + column] = row[column];
+            column += 1;
         }
         lane += 1;
     }
-    out
+    output_bytes
 }
 
 static COMPACT_CLASS_LO: AlignedTable64 = AlignedTable64(build_compact_class_tables().0);
@@ -244,8 +244,8 @@ pub(super) unsafe fn scan_run<const WITH_NON_TRIVIA: bool>(
     tier: super::X86SimdTier,
     source: &str,
     full_chunks: usize,
-    out_ptr: *mut u64,
-    non_trivia_ptr: *mut u64,
+    out_pointer: *mut u64,
+    non_trivia_pointer: *mut u64,
     state: &mut FastScanState,
 ) -> bool {
     match tier {
@@ -255,8 +255,8 @@ pub(super) unsafe fn scan_run<const WITH_NON_TRIVIA: bool>(
                 scan_run_avx512::<WITH_NON_TRIVIA>(
                     source,
                     full_chunks,
-                    out_ptr,
-                    non_trivia_ptr,
+                    out_pointer,
+                    non_trivia_pointer,
                     state,
                 )
             }
@@ -267,8 +267,8 @@ pub(super) unsafe fn scan_run<const WITH_NON_TRIVIA: bool>(
                 scan_run_avx2::<WITH_NON_TRIVIA>(
                     source,
                     full_chunks,
-                    out_ptr,
-                    non_trivia_ptr,
+                    out_pointer,
+                    non_trivia_pointer,
                     state,
                 )
             }
@@ -287,7 +287,7 @@ unsafe fn prefix_xor_pclmul(mask: u64) -> u64 {
 #[cold]
 #[inline(never)]
 unsafe fn has_short_radix_prefix_scalar(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     chunk_start: usize,
     mut candidate_zeros: u64,
@@ -300,7 +300,7 @@ unsafe fn has_short_radix_prefix_scalar(
             if abs + 1 >= source_len {
                 return true;
             }
-            let next = *bytes_ptr.add(abs + 1) | 0x20;
+            let next = *bytes_pointer.add(abs + 1) | 0x20;
             if next == b'b' || next == b'o' {
                 return true;
             }
@@ -312,7 +312,7 @@ unsafe fn has_short_radix_prefix_scalar(
 #[cold]
 #[inline(never)]
 unsafe fn resolve_triple_op_scalar(
-    bytes_ptr: *const u8,
+    bytes_pointer: *const u8,
     source_len: usize,
     chunk_start: usize,
     pair_mask: u64,
@@ -328,9 +328,9 @@ unsafe fn resolve_triple_op_scalar(
             if abs + 2 >= source_len {
                 continue;
             }
-            let first = *bytes_ptr.add(abs);
-            let second = *bytes_ptr.add(abs + 1);
-            let third = *bytes_ptr.add(abs + 2);
+            let first = *bytes_pointer.add(abs);
+            let second = *bytes_pointer.add(abs + 1);
+            let third = *bytes_pointer.add(abs + 2);
             let is_triple = (first == b'.' && second == b'.' && third == b'=')
                 || (first == b'<'
                     && second == b'<'
@@ -363,7 +363,7 @@ pub(super) fn classify_chunk64_sol(chunk: &[u8; 64]) -> SolChunkMasks {
 #[target_feature(enable = "avx2")]
 unsafe fn classify_chunk64_sol_avx2(chunk: &[u8; 64]) -> SolChunkMasks {
     unsafe {
-        let chunk_ptr = chunk.as_ptr();
+        let chunk_pointer = chunk.as_ptr();
         let lo_tbl =
             _mm256_broadcastsi128_si256(_mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>()));
         let hi_tbl =
@@ -380,8 +380,8 @@ unsafe fn classify_chunk64_sol_avx2(chunk: &[u8; 64]) -> SolChunkMasks {
         let col_bits = _mm256_set1_epi8(COLON_BITS as i8);
         let zero = _mm256_setzero_si256();
 
-        let v0 = _mm256_loadu_si256(chunk_ptr.cast::<__m256i>());
-        let v1 = _mm256_loadu_si256(chunk_ptr.add(32).cast::<__m256i>());
+        let v0 = _mm256_loadu_si256(chunk_pointer.cast::<__m256i>());
+        let v1 = _mm256_loadu_si256(chunk_pointer.add(32).cast::<__m256i>());
 
         let lo0 = _mm256_and_si256(v0, nibble_mask);
         let lo1 = _mm256_and_si256(v1, nibble_mask);
@@ -446,7 +446,7 @@ pub(super) fn complex_mask64(chunk: &[u8; 64]) -> u64 {
 #[target_feature(enable = "avx2")]
 unsafe fn complex_mask64_avx2(chunk: &[u8; 64]) -> u64 {
     unsafe {
-        let chunk_ptr = chunk.as_ptr();
+        let chunk_pointer = chunk.as_ptr();
         let lo_tbl =
             _mm256_broadcastsi128_si256(_mm_loadu_si128(LO_TABLE.as_ptr().cast::<__m128i>()));
         let hi_tbl =
@@ -457,8 +457,8 @@ unsafe fn complex_mask64_avx2(chunk: &[u8; 64]) -> u64 {
             _mm256_broadcastsi128_si256(_mm_loadu_si128(HI2_TABLE.as_ptr().cast::<__m128i>()));
         let nibble_mask = _mm256_set1_epi8(0x0F);
         let zero = _mm256_setzero_si256();
-        let v0 = _mm256_loadu_si256(chunk_ptr.cast::<__m256i>());
-        let v1 = _mm256_loadu_si256(chunk_ptr.add(32).cast::<__m256i>());
+        let v0 = _mm256_loadu_si256(chunk_pointer.cast::<__m256i>());
+        let v1 = _mm256_loadu_si256(chunk_pointer.add(32).cast::<__m256i>());
         let lo0 = _mm256_and_si256(v0, nibble_mask);
         let lo1 = _mm256_and_si256(v1, nibble_mask);
         let hi0 = _mm256_and_si256(_mm256_srli_epi16::<4>(v0), nibble_mask);
@@ -506,14 +506,17 @@ pub(super) fn short_radix_prefix_mask(bytes: &[u8; 65]) -> u64 {
 #[target_feature(enable = "avx2")]
 unsafe fn short_radix_prefix_mask_avx2(bytes: &[u8; 65]) -> u64 {
     unsafe {
-        let bytes_ptr = bytes.as_ptr();
+        let bytes_pointer = bytes.as_ptr();
         let zero = _mm256_set1_epi8(b'0' as i8);
         let case = _mm256_set1_epi8(0x20);
         let binary = _mm256_set1_epi8(b'b' as i8);
         let octal = _mm256_set1_epi8(b'o' as i8);
         let pair = |offset| {
-            let first = _mm256_loadu_si256(bytes_ptr.add(offset).cast());
-            let next = _mm256_or_si256(_mm256_loadu_si256(bytes_ptr.add(offset + 1).cast()), case);
+            let first = _mm256_loadu_si256(bytes_pointer.add(offset).cast());
+            let next = _mm256_or_si256(
+                _mm256_loadu_si256(bytes_pointer.add(offset + 1).cast()),
+                case,
+            );
             let starts = _mm256_and_si256(
                 _mm256_cmpeq_epi8(first, zero),
                 _mm256_or_si256(
@@ -531,19 +534,19 @@ unsafe fn short_radix_prefix_mask_avx2(bytes: &[u8; 65]) -> u64 {
 pub(super) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
     // SAFETY: SSE2 is mandatory on x86_64.
     unsafe {
-        let len = bytes.len();
-        let bytes_ptr = bytes.as_ptr();
+        let byte_count = bytes.len();
+        let bytes_pointer = bytes.as_ptr();
         let vn = _mm_set1_epi8(needle as i8);
         let mut offset = 0usize;
-        while offset + 16 <= len {
-            let lanes = _mm_loadu_si128(bytes_ptr.add(offset).cast::<__m128i>());
+        while offset + 16 <= byte_count {
+            let lanes = _mm_loadu_si128(bytes_pointer.add(offset).cast::<__m128i>());
             let mask = _mm_movemask_epi8(_mm_cmpeq_epi8(lanes, vn)) as u32;
             if mask != 0 {
                 return Some(offset + mask.trailing_zeros() as usize);
             }
             offset += 16;
         }
-        while offset < len {
+        while offset < byte_count {
             if *bytes.get_unchecked(offset) == needle {
                 return Some(offset);
             }
@@ -557,13 +560,13 @@ pub(super) fn find_byte(needle: u8, bytes: &[u8]) -> Option<usize> {
 pub(super) fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Option<usize> {
     // SAFETY: SSE2 is mandatory on x86_64.
     unsafe {
-        let len = bytes.len();
-        let bytes_ptr = bytes.as_ptr();
+        let byte_count = bytes.len();
+        let bytes_pointer = bytes.as_ptr();
         let va = _mm_set1_epi8(first_byte as i8);
         let vb = _mm_set1_epi8(second_byte as i8);
         let mut offset = 0usize;
-        while offset + 16 <= len {
-            let lanes = _mm_loadu_si128(bytes_ptr.add(offset).cast::<__m128i>());
+        while offset + 16 <= byte_count {
+            let lanes = _mm_loadu_si128(bytes_pointer.add(offset).cast::<__m128i>());
             let matched = _mm_or_si128(_mm_cmpeq_epi8(lanes, va), _mm_cmpeq_epi8(lanes, vb));
             let mask = _mm_movemask_epi8(matched) as u32;
             if mask != 0 {
@@ -571,7 +574,7 @@ pub(super) fn find_byte2(first_byte: u8, second_byte: u8, bytes: &[u8]) -> Optio
             }
             offset += 16;
         }
-        while offset < len {
+        while offset < byte_count {
             let byte = *bytes.get_unchecked(offset);
             if byte == first_byte || byte == second_byte {
                 return Some(offset);
@@ -592,15 +595,15 @@ pub(super) fn find_byte4(
 ) -> Option<usize> {
     // SAFETY: SSE2 is mandatory on x86_64.
     unsafe {
-        let len = bytes.len();
-        let bytes_ptr = bytes.as_ptr();
+        let byte_count = bytes.len();
+        let bytes_pointer = bytes.as_ptr();
         let va = _mm_set1_epi8(first_byte as i8);
         let vb = _mm_set1_epi8(second_byte as i8);
         let vc = _mm_set1_epi8(third_byte as i8);
         let vd = _mm_set1_epi8(fourth_byte as i8);
         let mut offset = 0usize;
-        while offset + 16 <= len {
-            let lanes = _mm_loadu_si128(bytes_ptr.add(offset).cast::<__m128i>());
+        while offset + 16 <= byte_count {
+            let lanes = _mm_loadu_si128(bytes_pointer.add(offset).cast::<__m128i>());
             let matched = _mm_or_si128(
                 _mm_or_si128(_mm_cmpeq_epi8(lanes, va), _mm_cmpeq_epi8(lanes, vb)),
                 _mm_or_si128(_mm_cmpeq_epi8(lanes, vc), _mm_cmpeq_epi8(lanes, vd)),
@@ -611,7 +614,7 @@ pub(super) fn find_byte4(
             }
             offset += 16;
         }
-        while offset < len {
+        while offset < byte_count {
             let byte = *bytes.get_unchecked(offset);
             if byte == first_byte
                 || byte == second_byte

@@ -5,7 +5,7 @@
 // element stores for `f32` auto-vectorization).
 
 use auto_vectorize/model.omg as avmod;
-use auto_vectorize/legality/disjointness.omg as avd;
+use auto_vectorize/legality/disjointness.omg;
 use auto_vectorize/x86.omg;
 
 // ValueExtension tags.
@@ -356,8 +356,8 @@ machine try_min_max_select(
     swapped_order: bool8,
     both_zero: bool8,
     both_sign: bool8,
-    cmp_lhs_node: u64,
-    cmp_rhs_node: u64,
+    cmp_left_operand_node: u64,
+    cmp_right_operand_node: u64,
     lane_bytes: u8
 ) -> AvSelectNodeResult {
     let is_i_lt_le: bool8 = condition == SEL_COND_I64_LT || condition == SEL_COND_I64_LE;
@@ -386,10 +386,10 @@ machine try_min_max_select(
                         dag_kind: |avmod|::DAG_NODE_BINARY,
                         vector_op: op,
                         compare_op: |x86|::X86_CMP_NONE,
-                        cmp_lhs: cmp_lhs_node,
-                        cmp_rhs: cmp_rhs_node,
-                        when_true: cmp_lhs_node,
-                        when_false: cmp_rhs_node
+                        cmp_lhs: cmp_left_operand_node,
+                        cmp_rhs: cmp_right_operand_node,
+                        when_true: cmp_left_operand_node,
+                        when_false: cmp_right_operand_node
                     }
             }
         }
@@ -430,13 +430,13 @@ public machine build_select_dag_node(
 machine build_general_select_node(
     condition: u8,
     both_sign: bool8,
-    cmp_lhs_node: u64,
-    cmp_rhs_node: u64,
+    cmp_left_operand_node: u64,
+    cmp_right_operand_node: u64,
     when_true_node: u64,
     when_false_node: u64,
     lane_bytes: u8
 ) -> AvSelectNodeResult {
-    let eq_op: u8 = match lane_bytes == 1u8 {
+    let eq_operation: u8 = match lane_bytes == 1u8 {
         true -> |x86|::X86_CMP_EQ_U8,
         false ->
             match lane_bytes == 2u8 {
@@ -448,7 +448,7 @@ machine build_general_select_node(
                     }
             }
     };
-    let gt_op: u8 = match lane_bytes == 1u8 {
+    let gt_operation: u8 = match lane_bytes == 1u8 {
         true -> |x86|::X86_CMP_GT_I8,
         false ->
             match lane_bytes == 2u8 {
@@ -460,7 +460,7 @@ machine build_general_select_node(
                     }
             }
     };
-    let outcome: AvSelectNodeResult = match eq_op == |x86|::X86_CMP_NONE || gt_op == |x86|::X86_CMP_NONE {
+    let outcome: AvSelectNodeResult = match eq_operation == |x86|::X86_CMP_NONE || gt_operation == |x86|::X86_CMP_NONE {
         true -> bad_select_node(),
         false -> {
             match {
@@ -469,9 +469,9 @@ machine build_general_select_node(
                         valid: true,
                         dag_kind: |x86|::X86_DAG_SELECT,
                         vector_op: |avmod|::VEC_BINOP_NONE,
-                        compare_op: eq_op,
-                        cmp_lhs: cmp_lhs_node,
-                        cmp_rhs: cmp_rhs_node,
+                        compare_op: eq_operation,
+                        cmp_lhs: cmp_left_operand_node,
+                        cmp_rhs: cmp_right_operand_node,
                         when_true: when_true_node,
                         when_false: when_false_node
                     },
@@ -480,9 +480,9 @@ machine build_general_select_node(
                         valid: true,
                         dag_kind: |x86|::X86_DAG_SELECT,
                         vector_op: |avmod|::VEC_BINOP_NONE,
-                        compare_op: eq_op,
-                        cmp_lhs: cmp_lhs_node,
-                        cmp_rhs: cmp_rhs_node,
+                        compare_op: eq_operation,
+                        cmp_lhs: cmp_left_operand_node,
+                        cmp_rhs: cmp_right_operand_node,
                         when_true: when_false_node,
                         when_false: when_true_node
                     },
@@ -491,9 +491,9 @@ machine build_general_select_node(
                         valid: true,
                         dag_kind: |x86|::X86_DAG_SELECT,
                         vector_op: |avmod|::VEC_BINOP_NONE,
-                        compare_op: gt_op,
-                        cmp_lhs: cmp_lhs_node,
-                        cmp_rhs: cmp_rhs_node,
+                        compare_op: gt_operation,
+                        cmp_lhs: cmp_left_operand_node,
+                        cmp_rhs: cmp_right_operand_node,
                         when_true: when_true_node,
                         when_false: when_false_node
                     },
@@ -502,9 +502,9 @@ machine build_general_select_node(
                         valid: true,
                         dag_kind: |x86|::X86_DAG_SELECT,
                         vector_op: |avmod|::VEC_BINOP_NONE,
-                        compare_op: gt_op,
-                        cmp_lhs: cmp_rhs_node,
-                        cmp_rhs: cmp_lhs_node,
+                        compare_op: gt_operation,
+                        cmp_lhs: cmp_right_operand_node,
+                        cmp_rhs: cmp_left_operand_node,
                         when_true: when_true_node,
                         when_false: when_false_node
                     },
@@ -513,9 +513,9 @@ machine build_general_select_node(
                         valid: true,
                         dag_kind: |x86|::X86_DAG_SELECT,
                         vector_op: |avmod|::VEC_BINOP_NONE,
-                        compare_op: gt_op,
-                        cmp_lhs: cmp_lhs_node,
-                        cmp_rhs: cmp_rhs_node,
+                        compare_op: gt_operation,
+                        cmp_lhs: cmp_left_operand_node,
+                        cmp_rhs: cmp_right_operand_node,
                         when_true: when_false_node,
                         when_false: when_true_node
                     },
@@ -524,9 +524,9 @@ machine build_general_select_node(
                         valid: true,
                         dag_kind: |x86|::X86_DAG_SELECT,
                         vector_op: |avmod|::VEC_BINOP_NONE,
-                        compare_op: gt_op,
-                        cmp_lhs: cmp_rhs_node,
-                        cmp_rhs: cmp_lhs_node,
+                        compare_op: gt_operation,
+                        cmp_lhs: cmp_right_operand_node,
+                        cmp_rhs: cmp_left_operand_node,
                         when_true: when_false_node,
                         when_false: when_true_node
                     },
@@ -589,20 +589,20 @@ machine contains_u32(
 
 machine find_dag_node(
     dag_map: @[AvDagMapEntry],
-    map_len: u64,
-    vreg: u32,
+    map_length: u64,
+    virtual_register: u32,
     offset: u64
 ) -> AvU64Result
-    requires map_len <= dag_map.length && offset <= map_len
-    terminates by map_len - offset
+    requires map_length <= dag_map.length && offset <= map_length
+    terminates by map_length - offset
 {
-    let outcome: AvU64Result = match offset < map_len {
+    let outcome: AvU64Result = match offset < map_length {
         false -> AvU64Result { valid: false, value: 0u64 },
         true -> {
             let entry: AvDagMapEntry = dag_map[offset];
-            match entry.vreg == vreg {
+            match entry.vreg == virtual_register {
                 true -> AvU64Result { valid: true, value: entry.dag_node },
-                false -> find_dag_node(dag_map, map_len, vreg, offset + 1u64)
+                false -> find_dag_node(dag_map, map_length, virtual_register, offset + 1u64)
             }
         }
     };
@@ -612,7 +612,7 @@ machine find_dag_node(
 machine find_indexed_addr(
     addrs: @[AvIndexedAddrEntry],
     count: u64,
-    addr_vreg: u32,
+    address_virtual_register: u32,
     offset: u64
 ) -> AvU64Result
     requires count <= addrs.length && offset <= count
@@ -621,9 +621,9 @@ machine find_indexed_addr(
     let outcome: AvU64Result = match offset < count {
         false -> AvU64Result { valid: false, value: 0u64 },
         true ->
-            match addrs[offset].addr_vreg == addr_vreg {
+            match addrs[offset].addr_vreg == address_virtual_register {
                 true -> AvU64Result { valid: true, value: offset },
-                false -> find_indexed_addr(addrs, count, addr_vreg, offset + 1u64)
+                false -> find_indexed_addr(addrs, count, address_virtual_register, offset + 1u64)
             }
     };
     outcome
@@ -632,7 +632,7 @@ machine find_indexed_addr(
 machine find_base_load(
     bases: @[AvBaseLoadEntry],
     count: u64,
-    base_vreg: u32,
+    base_virtual_register: u32,
     offset: u64
 ) -> AvU64Result
     requires count <= bases.length && offset <= count
@@ -641,9 +641,9 @@ machine find_base_load(
     let outcome: AvU64Result = match offset < count {
         false -> AvU64Result { valid: false, value: 0u64 },
         true ->
-            match bases[offset].base_vreg == base_vreg {
+            match bases[offset].base_vreg == base_virtual_register {
                 true -> AvU64Result { valid: true, value: offset },
-                false -> find_base_load(bases, count, base_vreg, offset + 1u64)
+                false -> find_base_load(bases, count, base_virtual_register, offset + 1u64)
             }
     };
     outcome
@@ -661,24 +661,24 @@ public machine analyze_store_width_prescan(
     scan(insts, inst_count, promoted, 0u64, 0u8, false)
 
     machine scan(
-        insts: @[AvBodyInstRow],
-        inst_count: u64,
+        instructions: @[AvBodyInstRow],
+        instruction_count: u64,
         promoted: bool8,
         offset: u64,
-        dst_bytes: u8,
+        destination_bytes: u8,
         has_uniform: bool8
     ) -> AvPrescanResult
-        requires inst_count <= insts.length && offset <= inst_count
-        terminates by inst_count - offset
+        requires instruction_count <= instructions.length && offset <= instruction_count
+        terminates by instruction_count - offset
     {
-        let outcome: AvPrescanResult = match offset < inst_count {
+        let outcome: AvPrescanResult = match offset < instruction_count {
             false -> AvPrescanResult {
-                    destination_bytes: dst_bytes,
+                    destination_bytes: destination_bytes,
                     has_uniform_definition: has_uniform
                 },
             true -> {
-                let row: AvBodyInstRow = insts[offset];
-                let next_dst: u8 = match row.op_tag == AV_OP_STORE_INDEXED && row.byte_offset == 0u32 && row.byte_size == row.scale && (row.byte_size == 1u8
+                let row: AvBodyInstRow = instructions[offset];
+                let next_destination: u8 = match row.op_tag == AV_OP_STORE_INDEXED && row.byte_offset == 0u32 && row.byte_size == row.scale && (row.byte_size == 1u8
                         || row.byte_size == 2u8 || row.byte_size == 4u8) {
                     true -> row.byte_size,
                     false ->
@@ -688,12 +688,12 @@ public machine analyze_store_width_prescan(
                             false ->
                                 match (row.op_tag == AV_OP_PACKED_STORE_32 && (row.byte_offset == 0u32 || promoted)) || row.op_tag == AV_OP_PACKED_STORE_32_INDEXED {
                                     true -> 4u8,
-                                    false -> dst_bytes
+                                    false -> destination_bytes
                                 }
                         }
                 };
                 let next_uni: bool8 = has_uniform || row.op_tag == AV_OP_MATERIALIZE_I64;
-                scan(insts, inst_count, promoted, offset + 1u64, next_dst, next_uni)
+                scan(instructions, instruction_count, promoted, offset + 1u64, next_destination, next_uni)
             }
         };
         outcome
@@ -737,25 +737,25 @@ machine handle_store_row(
     base_loads: @[AvBaseLoadEntry],
     base_load_count: u64,
     indexed_addrs: @[AvIndexedAddrEntry],
-    indexed_addr_count: u64,
+    indexed_address_count: u64,
     iv_aliases: @[u32],
     iv_alias_count: u64,
     dag_map: @[AvDagMapEntry],
     dag_map_count: u64,
-    prev_store: AvStoreInfo,
-    inferred_elem_size: u8
+    previous_store: AvStoreInfo,
+    inferred_element_size: u8
 ) -> AvStoreStepResult
     requires base_load_count <= base_loads.length
-        && indexed_addr_count <= indexed_addrs.length
+        && indexed_address_count <= indexed_addrs.length
         && iv_alias_count <= iv_aliases.length
         && dag_map_count <= dag_map.length
 {
-    let outcome: AvStoreStepResult = match prev_store.present {
+    let outcome: AvStoreStepResult = match previous_store.present {
         true -> AvStoreStepResult {
                 ok: false,
                 error_code: AV_ERR_MULTIPLE_STORES,
-                store: prev_store,
-                elem_size: inferred_elem_size
+                store: previous_store,
+                elem_size: inferred_element_size
             },
         false ->
             match row.op_tag == AV_OP_PACKED_STORE_32_INDEXED {
@@ -768,13 +768,22 @@ machine handle_store_row(
                         iv_alias_count,
                         dag_map,
                         dag_map_count,
-                        prev_store,
-                        inferred_elem_size
+                        previous_store,
+                        inferred_element_size
                     ),
                 false ->
                     match row.op_tag == AV_OP_PACKED_STORE_32 && (row.byte_offset == 0u32 || promoted) {
                         true ->
-                            handle_packed_store32_direct(input, row, indexed_addrs, indexed_addr_count, dag_map, dag_map_count, prev_store, inferred_elem_size),
+                            handle_packed_store32_direct(
+                                input,
+                                row,
+                                indexed_addrs,
+                                indexed_address_count,
+                                dag_map,
+                                dag_map_count,
+                                previous_store,
+                                inferred_element_size
+                            ),
                         false ->
                             handle_scalar_store(
                                 input,
@@ -783,13 +792,13 @@ machine handle_store_row(
                                 base_loads,
                                 base_load_count,
                                 indexed_addrs,
-                                indexed_addr_count,
+                                indexed_address_count,
                                 iv_aliases,
                                 iv_alias_count,
                                 dag_map,
                                 dag_map_count,
-                                prev_store,
-                                inferred_elem_size
+                                previous_store,
+                                inferred_element_size
                             )
                     }
             }
@@ -806,14 +815,14 @@ data AvStoreStepResult [copy] {
 
 machine fail_store_step(
     code: u8,
-    prev_store: AvStoreInfo,
-    elem_size: u8
+    previous_store: AvStoreInfo,
+    element_size: u8
 ) -> AvStoreStepResult {
     AvStoreStepResult {
         ok: false,
         error_code: code,
-        store: prev_store,
-        elem_size: elem_size
+        store: previous_store,
+        elem_size: element_size
     }
 }
 
@@ -826,19 +835,19 @@ machine handle_packed_store32_indexed(
     iv_alias_count: u64,
     dag_map: @[AvDagMapEntry],
     dag_map_count: u64,
-    prev_store: AvStoreInfo,
-    inferred_elem_size: u8
+    previous_store: AvStoreInfo,
+    inferred_element_size: u8
 ) -> AvStoreStepResult
     requires base_load_count <= base_loads.length && iv_alias_count <= iv_aliases.length && dag_map_count <= dag_map.length
 {
-    let next_elem: u8 = check_elem_size(inferred_elem_size, 4u8);
-    let outcome: AvStoreStepResult = match row.operand_count != 3u8 || next_elem == 255u8 || !contains_u32(iv_aliases, iv_alias_count, row.op1, 0u64) {
-        true -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, prev_store, inferred_elem_size),
+    let next_element: u8 = check_elem_size(inferred_element_size, 4u8);
+    let outcome: AvStoreStepResult = match row.operand_count != 3u8 || next_element == 255u8 || !contains_u32(iv_aliases, iv_alias_count, row.op1, 0u64) {
+        true -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, previous_store, inferred_element_size),
         false -> {
             let bl: AvU64Result = find_base_load(base_loads, base_load_count, row.op0, 0u64);
             let vn: AvU64Result = find_dag_node(dag_map, dag_map_count, row.op2, 0u64);
             match bl.valid && bl.value < base_loads.length && vn.valid && row.has_place {
-                false -> fail_store_step(AV_ERR_BAD_BASE_INDEX, prev_store, inferred_elem_size),
+                false -> fail_store_step(AV_ERR_BAD_BASE_INDEX, previous_store, inferred_element_size),
                 true ->
                     AvStoreStepResult {
                         ok: true,
@@ -851,7 +860,7 @@ machine handle_packed_store32_indexed(
                             byte_size: 4u8,
                             inst_id: row.inst_id
                         },
-                        elem_size: next_elem
+                        elem_size: next_element
                     }
             }
         }
@@ -864,34 +873,34 @@ machine handle_packed_store32_direct(
     input: @AvLoopAnalyzeInput,
     row: AvBodyInstRow,
     indexed_addrs: @[AvIndexedAddrEntry],
-    indexed_addr_count: u64,
+    indexed_address_count: u64,
     dag_map: @[AvDagMapEntry],
     dag_map_count: u64,
-    prev_store: AvStoreInfo,
-    inferred_elem_size: u8
+    previous_store: AvStoreInfo,
+    inferred_element_size: u8
 ) -> AvStoreStepResult
-    requires indexed_addr_count <= indexed_addrs.length && dag_map_count <= dag_map.length
+    requires indexed_address_count <= indexed_addrs.length && dag_map_count <= dag_map.length
 {
-    let next_elem: u8 = check_elem_size(inferred_elem_size, 4u8);
-    let addr_hit: AvU64Result = find_indexed_addr(indexed_addrs, indexed_addr_count, row.op0, 0u64);
+    let next_element: u8 = check_elem_size(inferred_element_size, 4u8);
+    let address_hit: AvU64Result = find_indexed_addr(indexed_addrs, indexed_address_count, row.op0, 0u64);
     let vn: AvU64Result = find_dag_node(dag_map, dag_map_count, row.op1, 0u64);
-    let outcome: AvStoreStepResult = match row.operand_count != 2u8 || next_elem == 255u8 || !addr_hit.valid || addr_hit.value >= indexed_addrs.length
+    let outcome: AvStoreStepResult = match row.operand_count != 2u8 || next_element == 255u8 || !address_hit.valid || address_hit.value >= indexed_addrs.length
             || !vn.valid || !row.has_place {
-        true -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, prev_store, inferred_elem_size),
+        true -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, previous_store, inferred_element_size),
         false -> {
-            let addr: AvIndexedAddrEntry = indexed_addrs[addr_hit.value];
-            let shift_res: AvShiftResult = shift_for_elem_size(4u8);
-            match addr.tap_elements != 0u32 || !shift_res.valid || addr.shift != shift_res.shift {
-                true -> fail_store_step(AV_ERR_BAD_SHIFT, prev_store, inferred_elem_size),
+            let address: AvIndexedAddrEntry = indexed_addrs[address_hit.value];
+            let shift_result: AvShiftResult = shift_for_elem_size(4u8);
+            match address.tap_elements != 0u32 || !shift_result.valid || address.shift != shift_result.shift {
+                true -> fail_store_step(AV_ERR_BAD_SHIFT, previous_store, inferred_element_size),
                 false -> {
                     let field_base: |avmod|::BasePointerSourceSpec = |avmod|::BasePointerSourceSpec {
-                        root_vreg: addr.base.root_vreg,
+                        root_vreg: address.base.root_vreg,
                         byte_offset: row.byte_offset,
                         kind: |avmod|::BASE_PTR_FIELD
                     };
-                    let offset_ok: bool8 = row.byte_offset == 0u32 || (input.has_address_offset_key && addr.base.kind == |avmod|::BASE_PTR_DIRECT);
+                    let offset_ok: bool8 = row.byte_offset == 0u32 || (input.has_address_offset_key && address.base.kind == |avmod|::BASE_PTR_DIRECT);
                     match offset_ok {
-                        false -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, prev_store, inferred_elem_size),
+                        false -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, previous_store, inferred_element_size),
                         true ->
                             AvStoreStepResult {
                                 ok: true,
@@ -899,7 +908,7 @@ machine handle_packed_store32_direct(
                                 store: AvStoreInfo {
                                     present: true,
                                     base: match row.byte_offset == 0u32 {
-                                        true -> addr.base,
+                                        true -> address.base,
                                         false -> field_base
                                     },
                                     place_id: row.place_id,
@@ -907,7 +916,7 @@ machine handle_packed_store32_direct(
                                     byte_size: 4u8,
                                     inst_id: row.inst_id
                                 },
-                                elem_size: next_elem
+                                elem_size: next_element
                             }
                     }
                 }
@@ -924,29 +933,29 @@ machine handle_scalar_store(
     base_loads: @[AvBaseLoadEntry],
     base_load_count: u64,
     indexed_addrs: @[AvIndexedAddrEntry],
-    indexed_addr_count: u64,
+    indexed_address_count: u64,
     iv_aliases: @[u32],
     iv_alias_count: u64,
     dag_map: @[AvDagMapEntry],
     dag_map_count: u64,
-    prev_store: AvStoreInfo,
-    inferred_elem_size: u8
+    previous_store: AvStoreInfo,
+    inferred_element_size: u8
 ) -> AvStoreStepResult
     requires base_load_count <= base_loads.length
-        && indexed_addr_count <= indexed_addrs.length
+        && indexed_address_count <= indexed_addrs.length
         && iv_alias_count <= iv_aliases.length
         && dag_map_count <= dag_map.length
 {
     let valid_size: bool8 = row.byte_size == 1u8 || row.byte_size == 2u8 || row.byte_size == 4u8;
-    let next_elem: u8 = check_elem_size(inferred_elem_size, row.byte_size);
+    let next_element: u8 = check_elem_size(inferred_element_size, row.byte_size);
     let outcome: AvStoreStepResult = match row.op_tag == AV_OP_STORE_INDEXED && row.byte_offset == 0u32 && row.byte_size == row.scale && valid_size
-            && next_elem != 255u8 {
+            && next_element != 255u8 {
         true -> {
             let bl: AvU64Result = find_base_load(base_loads, base_load_count, row.op0, 0u64);
             let vn: AvU64Result = find_dag_node(dag_map, dag_map_count, row.op2, 0u64);
             match row.operand_count == 3u8 && contains_u32(iv_aliases, iv_alias_count, row.op1, 0u64) && bl.valid && bl.value < base_loads.length
                     && vn.valid && row.has_place {
-                false -> fail_store_step(AV_ERR_BAD_BASE_INDEX, prev_store, inferred_elem_size),
+                false -> fail_store_step(AV_ERR_BAD_BASE_INDEX, previous_store, inferred_element_size),
                 true ->
                     AvStoreStepResult {
                         ok: true,
@@ -959,30 +968,31 @@ machine handle_scalar_store(
                             byte_size: row.byte_size,
                             inst_id: row.inst_id
                         },
-                        elem_size: next_elem
+                        elem_size: next_element
                     }
             }
         },
         false ->
-            match row.op_tag == AV_OP_STORE && (row.byte_offset == 0u32 || promoted) && valid_size && next_elem != 255u8 {
-                false -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, prev_store, inferred_elem_size),
+            match row.op_tag == AV_OP_STORE && (row.byte_offset == 0u32 || promoted) && valid_size && next_element != 255u8 {
+                false -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, previous_store, inferred_element_size),
                 true -> {
-                    let addr_hit: AvU64Result = find_indexed_addr(indexed_addrs, indexed_addr_count, row.op0, 0u64);
+                    let address_hit: AvU64Result = find_indexed_addr(indexed_addrs, indexed_address_count, row.op0, 0u64);
                     let vn: AvU64Result = find_dag_node(dag_map, dag_map_count, row.op1, 0u64);
-                    let shift_res: AvShiftResult = shift_for_elem_size(row.byte_size);
-                    match row.operand_count == 2u8 && addr_hit.valid && addr_hit.value < indexed_addrs.length && vn.valid && row.has_place && shift_res.valid {
-                        false -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, prev_store, inferred_elem_size),
+                    let shift_result: AvShiftResult = shift_for_elem_size(row.byte_size);
+                    match row.operand_count == 2u8 && address_hit.valid && address_hit.value < indexed_addrs.length && vn.valid && row.has_place
+                            && shift_result.valid {
+                        false -> fail_store_step(AV_ERR_BAD_STORE_SHAPE, previous_store, inferred_element_size),
                         true -> {
-                            let addr: AvIndexedAddrEntry = indexed_addrs[addr_hit.value];
-                            let off_ok: bool8 = row.byte_offset == 0u32 || (input.has_address_offset_key && addr.base.kind == |avmod|::BASE_PTR_DIRECT);
-                            match addr.tap_elements == 0u32 && addr.shift == shift_res.shift && off_ok {
-                                false -> fail_store_step(AV_ERR_BAD_SHIFT, prev_store, inferred_elem_size),
+                            let address: AvIndexedAddrEntry = indexed_addrs[address_hit.value];
+                            let offset_ok: bool8 = row.byte_offset == 0u32 || (input.has_address_offset_key && address.base.kind == |avmod|::BASE_PTR_DIRECT);
+                            match address.tap_elements == 0u32 && address.shift == shift_result.shift && offset_ok {
+                                false -> fail_store_step(AV_ERR_BAD_SHIFT, previous_store, inferred_element_size),
                                 true -> {
                                     let resolved_base: |avmod|::BasePointerSourceSpec = match row.byte_offset == 0u32 {
-                                        true -> addr.base,
+                                        true -> address.base,
                                         false ->
                                             |avmod|::BasePointerSourceSpec {
-                                                root_vreg: addr.base.root_vreg,
+                                                root_vreg: address.base.root_vreg,
                                                 byte_offset: row.byte_offset,
                                                 kind: |avmod|::BASE_PTR_FIELD
                                             }
@@ -998,7 +1008,7 @@ machine handle_scalar_store(
                                             byte_size: row.byte_size,
                                             inst_id: row.inst_id
                                         },
-                                        elem_size: next_elem
+                                        elem_size: next_element
                                     }
                                 }
                             }
@@ -1022,7 +1032,7 @@ public machine analyze_loop_body_stores(
     iv_alias_count: u64,
     dag_map: @[AvDagMapEntry],
     dag_map_count: u64,
-    structural_params: @[|avd|::StructuralParamContract],
+    structural_params: @[|disjointness|::StructuralParamContract],
     local_places: @[u32],
     src_places: @[u32]
 ) -> AvLoopAnalyzeResult
@@ -1075,7 +1085,7 @@ public machine analyze_loop_body_stores(
                     match !scanned.store.present {
                         true -> reject_analyze(AV_ERR_NO_STORE),
                         false ->
-                            match !|avd|::proves_stage03_disjointness(
+                            match !|disjointness|::proves_stage03_disjointness(
                                     input.has_structural_contract,
                                     structural_params,
                                     local_places,
@@ -1118,88 +1128,88 @@ data AvBodyScanState [copy] {
 
 machine scan_body_ops(
     input: @AvLoopAnalyzeInput,
-    insts: @[AvBodyInstRow],
-    inst_count: u64,
+    instructions: @[AvBodyInstRow],
+    instruction_count: u64,
     promoted: bool8,
     base_loads: @[AvBaseLoadEntry],
     base_load_count: u64,
     indexed_addrs: @[AvIndexedAddrEntry],
-    indexed_addr_count: u64,
+    indexed_address_count: u64,
     iv_aliases: @[u32],
     iv_alias_count: u64,
     dag_map: @[AvDagMapEntry],
     dag_map_count: u64,
     offset: u64,
     store: AvStoreInfo,
-    elem_size: u8,
-    saw_int: bool8,
+    element_size: u8,
+    saw_integer: bool8,
     saw_float: bool8
 ) -> AvBodyScanState
-    requires inst_count <= insts.length
+    requires instruction_count <= instructions.length
         && base_load_count <= base_loads.length
-        && indexed_addr_count <= indexed_addrs.length
+        && indexed_address_count <= indexed_addrs.length
         && iv_alias_count <= iv_aliases.length
         && dag_map_count <= dag_map.length
-        && offset <= inst_count
-    terminates by inst_count - offset
+        && offset <= instruction_count
+    terminates by instruction_count - offset
 {
-    let outcome: AvBodyScanState = match offset < inst_count {
+    let outcome: AvBodyScanState = match offset < instruction_count {
         false -> AvBodyScanState {
                 ok: true,
                 error_code: AV_ERR_NONE,
                 store: store,
-                elem_size: elem_size,
-                saw_int: saw_int,
+                elem_size: element_size,
+                saw_int: saw_integer,
                 saw_float: saw_float
             },
         true -> {
-            let row: AvBodyInstRow = insts[offset];
+            let row: AvBodyInstRow = instructions[offset];
             let is_store: bool8 = row.op_tag == AV_OP_STORE_INDEXED || row.op_tag == AV_OP_STORE || row.op_tag == AV_OP_PACKED_STORE_32 || row.op_tag == AV_OP_PACKED_STORE_32_INDEXED;
             match is_store {
                 true -> {
-                    let st_res: AvStoreStepResult = handle_store_row(
+                    let st_result: AvStoreStepResult = handle_store_row(
                         input,
                         row,
                         promoted,
                         base_loads,
                         base_load_count,
                         indexed_addrs,
-                        indexed_addr_count,
+                        indexed_address_count,
                         iv_aliases,
                         iv_alias_count,
                         dag_map,
                         dag_map_count,
                         store,
-                        elem_size
+                        element_size
                     );
-                    match st_res.ok {
+                    match st_result.ok {
                         false ->
                             AvBodyScanState {
                                 ok: false,
-                                error_code: st_res.error_code,
+                                error_code: st_result.error_code,
                                 store: store,
-                                elem_size: elem_size,
-                                saw_int: saw_int,
+                                elem_size: element_size,
+                                saw_int: saw_integer,
                                 saw_float: saw_float
                             },
                         true ->
                             scan_body_ops(
                                 input,
-                                insts,
-                                inst_count,
+                                instructions,
+                                instruction_count,
                                 promoted,
                                 base_loads,
                                 base_load_count,
                                 indexed_addrs,
-                                indexed_addr_count,
+                                indexed_address_count,
                                 iv_aliases,
                                 iv_alias_count,
                                 dag_map,
                                 dag_map_count,
                                 offset + 1u64,
-                                st_res.store,
-                                st_res.elem_size,
-                                saw_int,
+                                st_result.store,
+                                st_result.elem_size,
+                                saw_integer,
                                 saw_float
                             )
                     }
@@ -1207,38 +1217,38 @@ machine scan_body_ops(
                 false -> {
                     let is_float: bool8 = row.op_tag == AV_OP_F32_ADD || row.op_tag == AV_OP_F32_SUB || row.op_tag == AV_OP_F32_MUL || row.op_tag == AV_OP_BITS_TO_F32
                         || row.op_tag == AV_OP_F64_TO_VEC128;
-                    let is_int: bool8 = row.op_tag == AV_OP_WRAPPING_ADD_I64 || row.op_tag == AV_OP_WRAPPING_SUB_I64 || row.op_tag == AV_OP_WRAPPING_MUL_I64
+                    let is_integer: bool8 = row.op_tag == AV_OP_WRAPPING_ADD_I64 || row.op_tag == AV_OP_WRAPPING_SUB_I64 || row.op_tag == AV_OP_WRAPPING_MUL_I64
                         || row.op_tag == AV_OP_BITWISE_AND_I64 || row.op_tag == AV_OP_BITWISE_OR_I64 || row.op_tag == AV_OP_BITWISE_XOR_I64;
                     let is_safe_other: bool8 = row.op_tag == AV_OP_LOAD_INDEXED || row.op_tag == AV_OP_LOAD || row.op_tag == AV_OP_MATERIALIZE_I64
                         || row.op_tag == AV_OP_COPY_I64 || row.op_tag == AV_OP_SHIFT_LEFT_IMM || row.op_tag == AV_OP_WRAPPING_ADD_IMM;
-                    match !is_float && !is_int && !is_safe_other {
+                    match !is_float && !is_integer && !is_safe_other {
                         true ->
                             AvBodyScanState {
                                 ok: false,
                                 error_code: AV_ERR_UNKNOWN_OP,
                                 store: store,
-                                elem_size: elem_size,
-                                saw_int: saw_int,
+                                elem_size: element_size,
+                                saw_int: saw_integer,
                                 saw_float: saw_float
                             },
                         false ->
                             scan_body_ops(
                                 input,
-                                insts,
-                                inst_count,
+                                instructions,
+                                instruction_count,
                                 promoted,
                                 base_loads,
                                 base_load_count,
                                 indexed_addrs,
-                                indexed_addr_count,
+                                indexed_address_count,
                                 iv_aliases,
                                 iv_alias_count,
                                 dag_map,
                                 dag_map_count,
                                 offset + 1u64,
                                 store,
-                                elem_size,
-                                saw_int || is_int,
+                                element_size,
+                                saw_integer || is_integer,
                                 saw_float || is_float
                             )
                     }

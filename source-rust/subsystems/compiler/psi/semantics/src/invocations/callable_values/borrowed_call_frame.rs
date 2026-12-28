@@ -403,7 +403,7 @@ impl CallableValueProgram<'_> {
                 {
                     continue;
                 }
-                let args: Option<Vec<_>> = call
+                let arguments: Option<Vec<_>> = call
                     .structural_arguments
                     .iter()
                     .zip(&call.structural_actual_types)
@@ -416,7 +416,7 @@ impl CallableValueProgram<'_> {
                         })
                     })
                     .collect();
-                let Some(args) = args else { continue };
+                let Some(arguments) = arguments else { continue };
                 let package_records = package_records.get_or_insert_with(|| {
                     let mut set = arena::IdSet::new();
                     for init in fields {
@@ -435,7 +435,7 @@ impl CallableValueProgram<'_> {
                 };
                 if let Some(writes) = frame.argument_writes(
                     callee,
-                    &args,
+                    &arguments,
                     &mut references,
                     |ty| package_records.contains(ty),
                     |refs, place, path, record, field| {

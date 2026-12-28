@@ -255,7 +255,7 @@ public machine build_quotient_law_application(
                         0u32
                     ];
                     copy_extra_args(extra_args, @mutable packed[..], 2u64, 0u64);
-                    let l2: u32 = match has_motive_level {
+                    let effective_motive_level: u32 = match has_motive_level {
                         true -> motive_level,
                         false -> 0u32
                     };
@@ -264,7 +264,7 @@ public machine build_quotient_law_application(
                         ok: true,
                         declaration: declaration,
                         level_count: spec.level_arity,
-                        levels: [family.level_u, family.level_v, l2],
+                        levels: [family.level_u, family.level_v, effective_motive_level],
                         arg_count: total_args,
                         args: packed
                     }

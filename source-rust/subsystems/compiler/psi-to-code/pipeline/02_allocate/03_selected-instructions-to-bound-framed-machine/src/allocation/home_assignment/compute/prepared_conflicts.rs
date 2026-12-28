@@ -1408,7 +1408,7 @@ mod tests {
         .unwrap();
 
         // Domain 0 defines against domain 1 (early clobber) and interferes with both 1 and 2.
-        let d0: Vec<_> = conflicts
+        let first_domain_conflicts: Vec<_> = conflicts
             .get_constrained_neighbors_with_pair(0)
             .map(|(neighbor, pair)| {
                 (
@@ -1419,11 +1419,14 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(d0, vec![(1, true, true, false), (2, true, false, false)]);
+        assert_eq!(
+            first_domain_conflicts,
+            vec![(1, true, true, false), (2, true, false, false)]
+        );
 
         // Domain 1 sees domain 0 as right_defines + interferes, and neither 0 nor 2 has an
         // affinity edge back to domain 1 except domain 2 is not constrained with domain 1.
-        let d1: Vec<_> = conflicts
+        let second_domain_conflicts: Vec<_> = conflicts
             .get_constrained_neighbors_with_pair(1)
             .map(|(neighbor, pair)| {
                 (
@@ -1434,7 +1437,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(d1, vec![(0, true, false, true)]);
+        assert_eq!(second_domain_conflicts, vec![(0, true, false, true)]);
 
         // Affinity neighbors of domain 0 must match domains 1 and 2 with exact directed flags.
         let aff0: Vec<_> = conflicts

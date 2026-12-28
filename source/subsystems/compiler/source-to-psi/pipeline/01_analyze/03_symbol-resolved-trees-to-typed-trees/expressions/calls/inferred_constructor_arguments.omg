@@ -1,18 +1,18 @@
 // Collect value arguments from the selected fields of one record literal.
 // The external binding defaults mirror SideTableTyper::infer_locator_literal.
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/dynamic_buffer.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {stage03_constructor_applications}/constructor_inference.omg as inference;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg as expressions;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg;
 use types/type_declarations.omg;
 
 public data Arguments {
     owner: u32;
-    parameters: |rel|::PageHandleSpan;
+    parameters: |relocation|::PageHandleSpan;
     // bind indexes by declaration offset. Only finish appends to the shared pool.
     selected: [u32; |declarations|::TYPE_PARAMETER_CAPACITY];
     inferred: bool8;
@@ -42,7 +42,7 @@ public machine pair(
     typed: @mutable |types|::TypedSyntaxSideTable,
     arguments: @mutable Arguments,
     field: u32,
-    value: |rel|::PageHandle
+    value: |relocation|::PageHandle
 ) {
     let index: u64 = value.arena_index as u64;
     match {
@@ -62,8 +62,8 @@ public machine pair(
                     };
                     match extent {
                         |types|::FixedArrayLength::Literal { value as width } -> {
-                            let id: u32 = |types|::intern_u64_argument(@mutable typed.pool, width);
-                            bind(resolved, typed, arguments, symbol, id)
+                            let interned_id: u32 = |types|::intern_u64_argument(@mutable typed.pool, width);
+                            bind(resolved, typed, arguments, symbol, interned_id)
                         },
                         |types|::FixedArrayLength::Missing -> {},
                         |types|::FixedArrayLength::ConstParameter { .. } -> {},
@@ -86,24 +86,24 @@ machine bind(
     argument: u32
 ) {
     let first: u64 = arguments.parameters.start.arena_index as u64;
-    let id: u64 = symbol as u64;
+    let symbol_id: u64 = symbol as u64;
     match {
-        first == 0 || id == 0 || id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
-        |symbols|::symbol_parent_get(resolved, id - 1) != arguments.owner || |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_GENERIC_PARAM -> {},
+        first == 0 || symbol_id == 0 || symbol_id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
+        |symbols|::symbol_parent_get(resolved, symbol_id - 1) != arguments.owner || |symbols|::symbol_kind_get(resolved, symbol_id - 1) != |symbols|::KIND_GENERIC_PARAM -> {},
         _ -> {
-            let param_carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
-            let is_plain_type_param: bool8 = |types|::type_kind(@typed.pool, param_carrier) == |types|::TY_KIND_GENERIC_PARAM;
-            let arg_kind: u8 = |types|::type_kind(@typed.pool, argument);
-            let valid_arg: bool8 = match is_plain_type_param {
-                true -> arg_kind != |types|::TY_KIND_UNTYPED_INT && arg_kind != |types|::TY_KIND_UNTYPED_FLOAT,
+            let parameter_carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
+            let is_plain_type_parameter: bool8 = |types|::type_kind(@typed.pool, parameter_carrier) == |types|::TY_KIND_GENERIC_PARAM;
+            let argument_kind: u8 = |types|::type_kind(@typed.pool, argument);
+            let valid_argument: bool8 = match is_plain_type_parameter {
+                true -> argument_kind != |types|::TY_KIND_UNTYPED_INT && argument_kind != |types|::TY_KIND_UNTYPED_FLOAT,
                 false ->
-                    |types|::is_int_type(@typed.pool, param_carrier) && (|types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal
-                        || arg_kind == |types|::TY_KIND_INPUT_INDEX)
+                    |types|::is_int_type(@typed.pool, parameter_carrier) && (|types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal
+                        || argument_kind == |types|::TY_KIND_INPUT_INDEX)
             };
-            match valid_arg {
+            match valid_argument {
                 false -> {},
                 true -> {
-                    let slot: u64 = (|symbols|::symbol_decl_index_get(resolved, id - 1) as u64) + 1;
+                    let slot: u64 = (|symbols|::symbol_decl_index_get(resolved, symbol_id - 1) as u64) + 1;
                     match slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {
                         true -> {
                             let offset: u64 = slot - first;
@@ -145,13 +145,13 @@ machine pair_type_pattern(
             drain(resolved, typed, arguments, @mutable pending[..], 1u64, 128u64);
         },
         false ->
-            match |dyn|::allocate_zeroed::<PatternPair>(need) {
-                |dyn|::CreateOutcome::Failed -> {},
-                |dyn|::CreateOutcome::Ok { buffer as raw } -> {
-                    mutable work_buf: |dyn|::DynamicBuffer<PatternPair> = move raw;
-                    let slice: @mutable [PatternPair] = |dyn|::as_mut_slice::<PatternPair>(@mutable work_buf);
+            match |dynamic_buffer|::allocate_zeroed::<PatternPair>(need) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {},
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as raw } -> {
+                    mutable work_buffer: |dynamic_buffer|::DynamicBuffer<PatternPair> = move raw;
+                    let slice: @mutable [PatternPair] = |dynamic_buffer|::as_mut_slice::<PatternPair>(@mutable work_buffer);
                     drain_seeded(resolved, typed, arguments, slice, pattern, concrete, need +| need);
-                    |dyn|::release::<PatternPair>(move work_buf);
+                    |dynamic_buffer|::release::<PatternPair>(move work_buffer);
                 }
             }
     };
@@ -259,11 +259,11 @@ public machine finish(
     end: u64
 ) -> u32 {
     let count: u64 = arguments.parameters.count as u64;
-    let id: u64 = arguments.owner as u64;
+    let owner_id: u64 = arguments.owner as u64;
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, arguments.owner);
     let locator: bool8 = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
     let outcome: u32 = match {
-        id == 0 || id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
+        owner_id == 0 || owner_id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
         count > arguments.selected.length -> {
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
             |types|::TYPE_NONE

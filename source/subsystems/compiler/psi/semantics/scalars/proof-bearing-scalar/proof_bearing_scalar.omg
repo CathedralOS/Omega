@@ -1,6 +1,6 @@
 // The proof-bearing scalar rows use the operation tags of Terminal Psi.
 // Trapping primitives 1..8 select the Exact row that defines normal return.
-use canonical_goal.omg as cg;
+use canonical_goal.omg;
 use {compiler_foundation}/numerics/integer_policy.omg as policy;
 use {compiler_foundation}/numerics/arithmetic.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -81,11 +81,11 @@ machine formation_goal(
     formation: u8
 ) -> u8 {
     transition {
-        formation == |policy|::FORM_RESULT_REPRESENTABLE -> |cg|::GOAL_EXACT_ARITH,
-        formation == |policy|::FORM_EXACT_DIVIDE -> |cg|::GOAL_EXACT_DIVISION,
-        formation == |policy|::FORM_NONZERO_DIVISOR -> |cg|::GOAL_NONZERO_DIVISOR,
-        formation == |policy|::FORM_EXACT_SHIFT -> |cg|::GOAL_EXACT_SHIFT_LEFT,
-        formation == |policy|::FORM_SHIFT_COUNT_WITHIN_WIDTH -> |cg|::GOAL_EXACT_SHIFT_COUNT,
+        formation == |policy|::FORM_RESULT_REPRESENTABLE -> |canonical_goal|::GOAL_EXACT_ARITH,
+        formation == |policy|::FORM_EXACT_DIVIDE -> |canonical_goal|::GOAL_EXACT_DIVISION,
+        formation == |policy|::FORM_NONZERO_DIVISOR -> |canonical_goal|::GOAL_NONZERO_DIVISOR,
+        formation == |policy|::FORM_EXACT_SHIFT -> |canonical_goal|::GOAL_EXACT_SHIFT_LEFT,
+        formation == |policy|::FORM_SHIFT_COUNT_WITHIN_WIDTH -> |canonical_goal|::GOAL_EXACT_SHIFT_COUNT,
         _ -> NO_GOAL
     }
 }
@@ -148,7 +148,7 @@ public machine row_for_tag(
                 tag: tag,
                 operands: OPERANDS_EXACT_CAST,
                 goal_shape: match tag == TAG_INTEGER_EXACT_CAST {
-                    true -> |cg|::GOAL_EXACT_CAST,
+                    true -> |canonical_goal|::GOAL_EXACT_CAST,
                     false -> NO_GOAL
                 },
                 binding: PolicyBinding {

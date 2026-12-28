@@ -156,9 +156,9 @@ public machine lookup_declaration(
     let outcome: TypeDeclLookup = match type_id > 0u64 && type_id - 1u64 < types.length {
         false -> TypeDeclLookup { found: false, decl: empty_type_decl() },
         true -> {
-            let td: StructuralTypeDecl = types[type_id - 1u64];
-            match td.type_id == type_id {
-                true -> TypeDeclLookup { found: true, decl: td },
+            let structural_type_declaration: StructuralTypeDecl = types[type_id - 1u64];
+            match structural_type_declaration.type_id == type_id {
+                true -> TypeDeclLookup { found: true, decl: structural_type_declaration },
                 false -> TypeDeclLookup { found: false, decl: empty_type_decl() }
             }
         }
@@ -207,24 +207,25 @@ public machine resolve_root_type(
     let outcome: RootTypeResult = match root_place > 0u64 && root_place - 1u64 < places.length {
         false -> root_type_err(),
         true -> {
-            let decl: StructuralPlaceDecl = places[root_place - 1u64];
+            let declaration: StructuralPlaceDecl = places[root_place - 1u64];
             match {
-                decl.place_id != root_place -> root_type_err(),
-                decl.kind == ROOT_OP_RESULT || decl.kind == ROOT_BYTE_LITERAL || decl.kind == ROOT_TRIVIAL_AFFINE_LOCAL -> root_type_ok(decl.structural_type),
-                decl.kind == ROOT_PARAMETER -> {
-                    let param_index: u64 = find_param_step(params, 0u64, decl.position, root_place, 0u64);
-                    match param_index < params.length {
-                        true -> root_type_ok(params[param_index].structural_type),
+                declaration.place_id != root_place -> root_type_err(),
+                declaration.kind == ROOT_OP_RESULT || declaration.kind == ROOT_BYTE_LITERAL || declaration.kind == ROOT_TRIVIAL_AFFINE_LOCAL ->
+                    root_type_ok(declaration.structural_type),
+                declaration.kind == ROOT_PARAMETER -> {
+                    let parameter_index: u64 = find_param_step(params, 0u64, declaration.position, root_place, 0u64);
+                    match parameter_index < params.length {
+                        true -> root_type_ok(params[parameter_index].structural_type),
                         false -> root_type_err()
                     }
                 },
-                decl.kind == ROOT_RESULT ->
+                declaration.kind == ROOT_RESULT ->
                     match has_result && result_place == root_place {
                         true -> root_type_ok(result_type),
                         false -> root_type_err()
                     },
-                decl.kind == ROOT_BLOCK_PARAMETER -> {
-                    let entry_index: u64 = find_param_step(params, decl.producer_or_block, decl.position, root_place, 0u64);
+                declaration.kind == ROOT_BLOCK_PARAMETER -> {
+                    let entry_index: u64 = find_param_step(params, declaration.producer_or_block, declaration.position, root_place, 0u64);
                     match entry_index < params.length {
                         true -> root_type_ok(params[entry_index].structural_type),
                         false -> root_type_err()
@@ -241,28 +242,28 @@ machine shape_for_type(
     types: @[StructuralTypeDecl],
     type_id: u64
 ) -> ShapeValue {
-    let lk: TypeDeclLookup = lookup_declaration(types, type_id);
-    let outcome: ShapeValue = match lk.found {
+    let type_declaration_lookup: TypeDeclLookup = lookup_declaration(types, type_id);
+    let outcome: ShapeValue = match type_declaration_lookup.found {
         false -> shape_err(),
         true -> {
-            let td: StructuralTypeDecl = lk.decl;
-            match td.shape_kind <= TYPE_BYTE_VIEW {
+            let structural_type_declaration: StructuralTypeDecl = type_declaration_lookup.decl;
+            match structural_type_declaration.shape_kind <= TYPE_BYTE_VIEW {
                 false -> shape_err(),
                 true ->
-                    match td.shape_kind == TYPE_ATOMIC_CELL {
+                    match structural_type_declaration.shape_kind == TYPE_ATOMIC_CELL {
                         true -> ShapeValue {
                                 valid: true,
                                 refusal_code: REFUSAL_NONE,
                                 kind: SHAPE_ATOMIC,
-                                id: td.target_id
+                                id: structural_type_declaration.target_id
                             },
                         false ->
-                            match td.shape_kind == TYPE_PRIMITIVE_SCALAR {
+                            match structural_type_declaration.shape_kind == TYPE_PRIMITIVE_SCALAR {
                                 true -> ShapeValue {
                                         valid: true,
                                         refusal_code: REFUSAL_NONE,
                                         kind: SHAPE_SCALAR,
-                                        id: td.target_id
+                                        id: structural_type_declaration.target_id
                                     },
                                 false -> ShapeValue {
                                         valid: true,
@@ -416,8 +417,8 @@ machine step_segment(
         current.kind == SHAPE_PAYLOAD ->
             match seg.kind == SEG_FIELD && current.id < cases.length {
                 true -> {
-                    let case_decl: StructuralCaseDecl = cases[current.id];
-                    resolve_field_decl_shape(fields, case_decl.fields_off, case_decl.fields_len, seg.primary)
+                    let case_declaration: StructuralCaseDecl = cases[current.id];
+                    resolve_field_decl_shape(fields, case_declaration.fields_off, case_declaration.fields_len, seg.primary)
                 },
                 false -> shape_err()
             },
@@ -479,12 +480,12 @@ public machine resolve_shape(
     let outcome: ShapeValue = match seg_off <= segments.length && seg_len <= segments.length - seg_off {
         false -> shape_err(),
         true -> {
-            let rt: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
-            match rt.valid {
+            let root_type_result: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
+            match root_type_result.valid {
                 false -> shape_err(),
                 true -> {
-                    let init: ShapeValue = shape_for_type(types, rt.type_id);
-                    resolve_shape_step(types, fields, cases, init, segments, seg_off, seg_len, 0u64)
+                    let shape_value: ShapeValue = shape_for_type(types, root_type_result.type_id);
+                    resolve_shape_step(types, fields, cases, shape_value, segments, seg_off, seg_len, 0u64)
                 }
             }
         }

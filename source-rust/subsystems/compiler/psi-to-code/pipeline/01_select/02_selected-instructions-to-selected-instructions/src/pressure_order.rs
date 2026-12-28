@@ -483,11 +483,11 @@ fn plan_with_scratch(
             if uses[source.0 as usize] != 1 {
                 return None;
             }
-            let src_pos = definitions[source.0 as usize];
-            if src_pos == NO_DEFINITION {
+            let source_position = definitions[source.0 as usize];
+            if source_position == NO_DEFINITION {
                 return None;
             }
-            producer = &rows[src_pos as usize];
+            producer = &rows[source_position as usize];
         }
         if !matches!(producer.kind, Kind::CallScalar { .. }) {
             return None;

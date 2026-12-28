@@ -9,41 +9,42 @@
 // - `values_and_outputs.omg` — proof value and output evidence records
 // - `content_and_recursion_test.omg`, `evidence_test.omg` — package tests
 
-use declarations.omg as decl;
-use contracts.omg as ct;
-use content_and_recursion.omg as cr;
-use values_and_outputs.omg as vo;
+use declarations.omg;
+use contracts.omg;
+use content_and_recursion.omg;
+use values_and_outputs.omg;
 
 // 1. declarations.omg
 public machine pe_proof_declaration_slot(
     raw_id: u32,
-    decl_len: u64
+    declaration_length: u64
 ) -> u64 {
-    |decl|::proof_declaration_slot(raw_id, decl_len)
+    |declarations|::proof_declaration_slot(raw_id, declaration_length)
 }
 
 // 2. contracts.omg
 public machine pe_resolve_write_formal(
-    structural_len: u64,
+    structural_length: u64,
     scalar_types: @[u8],
-    scalar_len: u64,
+    scalar_length: u64,
     ordinal: u64
-) -> |ct|::WriteFormalResult
-    requires scalar_len <= scalar_types.length {
-    |ct|::resolve_write_formal(structural_len, scalar_types, scalar_len, ordinal)
+) -> |contracts|::WriteFormalResult
+    requires scalar_length <= scalar_types.length
+{
+    |contracts|::resolve_write_formal(structural_length, scalar_types, scalar_length, ordinal)
 }
 
 // 3. content_and_recursion.omg
 public machine pe_claim_projection_cmp(
-    left: |cr|::ContentClaimProjection,
-    right: |cr|::ContentClaimProjection
+    left: |content_and_recursion|::ContentClaimProjection,
+    right: |content_and_recursion|::ContentClaimProjection
 ) -> i8 {
-    |cr|::claim_projection_cmp(left, right)
+    |content_and_recursion|::claim_projection_cmp(left, right)
 }
 
 // 4. values_and_outputs.omg
 public machine pe_target_has_machine(
-    target: |vo|::EvidenceCallableTarget
+    target: |values_and_outputs|::EvidenceCallableTarget
 ) -> bool8 {
-    |vo|::target_has_machine(target)
+    |values_and_outputs|::target_has_machine(target)
 }

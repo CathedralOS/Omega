@@ -1,8 +1,8 @@
 // Strong BLAKE3 symbol-table digest and dense FinalImage builder passes.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/{final_image/symbols.rs,builder/{builder.rs,copies.rs,sections.rs}}` 1:1.
 
-use {wire}/hashes/digest_encoder.omg as de;
-use imports_and_thunks.omg as it;
+use {wire}/hashes/digest_encoder.omg;
+use imports_and_thunks.omg;
 
 public const BUILD_SEC_NONE: u8 = 0u8;
 public const BUILD_SEC_TEXT: u8 = 1u8;
@@ -16,7 +16,7 @@ public const BUILD_SYM_OBJECT: u8 = 3u8;
 public const NORM_UNSET: u32 = 4294967295u32;
 
 public data DigestSymbolRow [copy] {
-    handle: |it|::ImportSymbolHandle;
+    handle: |imports_and_thunks|::ImportSymbolHandle;
     name_start: u64;
     name_len: u64;
     section: u8;
@@ -37,7 +37,7 @@ public data SectionStats [copy] {
 }
 
 public data NormalizedImportEntry [copy] {
-    symbol_handle: |it|::ImportSymbolHandle;
+    symbol_handle: |imports_and_thunks|::ImportSymbolHandle;
     locator_id: u64;
 }
 
@@ -45,7 +45,7 @@ public data ObjectRelocInput [copy] {
     section: u8;
     offset: u64;
     byte_width: u64;
-    symbol_handle: |it|::ImportSymbolHandle;
+    symbol_handle: |imports_and_thunks|::ImportSymbolHandle;
     addend: i64;
     kind: u8;
 }
@@ -54,12 +54,12 @@ public data ObjectRelocInput [copy] {
 // table (`omega.final-image-symbol-table.blake3.v1\0`), mirroring
 // `final_image_symbol_digest` in `final_image/symbols.rs` byte-for-byte.
 public machine final_image_symbol_digest(
-    enc: @mutable |de|::DomainDigestEncoder,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
     arch_tag: u8,
     object_format_tag: u8,
     pointer_size: u64,
     pointer_alignment: u64,
-    entry_symbol: |it|::ImportSymbolHandle,
+    entry_symbol: |imports_and_thunks|::ImportSymbolHandle,
     symbols: @[DigestSymbolRow],
     name_pool: @[u8],
     out_digest: @mutable [u8]
@@ -68,17 +68,17 @@ public machine final_image_symbol_digest(
     reaches none
 {
     let domain: [u8; 41] = "omega.final-image-symbol-table.blake3.v1\0";
-    |de|::dde_init(enc, @domain[..]);
-    |de|::dde_byte(enc, arch_tag);
-    |de|::dde_byte(enc, object_format_tag);
-    |de|::dde_u64(enc, pointer_size);
-    |de|::dde_u64(enc, pointer_alignment);
+    |digest_encoder|::dde_init(enc, @domain[..]);
+    |digest_encoder|::dde_byte(enc, arch_tag);
+    |digest_encoder|::dde_byte(enc, object_format_tag);
+    |digest_encoder|::dde_u64(enc, pointer_size);
+    |digest_encoder|::dde_u64(enc, pointer_alignment);
     digest_handle(enc, entry_symbol);
-    |de|::dde_u64(enc, symbols.length);
+    |digest_encoder|::dde_u64(enc, symbols.length);
     let outcome: bool8 = match feed_symbols(enc, symbols, name_pool, 0u64) {
         false -> false,
         true -> {
-            let depth: [u8; 32] = |de|::dde_finish(enc);
+            let depth: [u8; 32] = |digest_encoder|::dde_finish(enc);
             let _c: u64 = copy32(@depth[..], out_digest, 0u64);
             true
         }
@@ -86,8 +86,8 @@ public machine final_image_symbol_digest(
     outcome
 
     machine digest_handle(
-        entry: @mutable |de|::DomainDigestEncoder,
-        handle: |it|::ImportSymbolHandle
+        entry: @mutable |digest_encoder|::DomainDigestEncoder,
+        handle: |imports_and_thunks|::ImportSymbolHandle
     )
         reaches none
     {
@@ -95,13 +95,13 @@ public machine final_image_symbol_digest(
             true -> 1u8,
             false -> 0u8
         };
-        |de|::dde_byte(entry, valid_b);
-        |de|::dde_u64(entry, handle.slot as u64);
-        |de|::dde_u64(entry, handle.generation as u64);
+        |digest_encoder|::dde_byte(entry, valid_b);
+        |digest_encoder|::dde_u64(entry, handle.slot as u64);
+        |digest_encoder|::dde_u64(entry, handle.generation as u64);
     }
 
     machine feed_symbols(
-        entry: @mutable |de|::DomainDigestEncoder,
+        entry: @mutable |digest_encoder|::DomainDigestEncoder,
         syms: @[DigestSymbolRow],
         pool: @[u8],
         symbol_index: u64
@@ -118,12 +118,12 @@ public machine final_image_symbol_digest(
                     false -> false,
                     true -> {
                         digest_handle(entry, state.handle);
-                        |de|::dde_u64(entry, state.name_len);
-                        |de|::dde_raw(entry, @pool[state.name_start..state.name_start + state.name_len]);
-                        |de|::dde_byte(entry, state.section);
-                        |de|::dde_u64(entry, state.offset);
-                        |de|::dde_u64(entry, state.size);
-                        |de|::dde_byte(entry, state.kind);
+                        |digest_encoder|::dde_u64(entry, state.name_len);
+                        |digest_encoder|::dde_raw(entry, @pool[state.name_start..state.name_start + state.name_len]);
+                        |digest_encoder|::dde_byte(entry, state.section);
+                        |digest_encoder|::dde_u64(entry, state.offset);
+                        |digest_encoder|::dde_u64(entry, state.size);
+                        |digest_encoder|::dde_byte(entry, state.kind);
                         feed_symbols(entry, syms, pool, symbol_index + 1u64)
                     }
                 }
@@ -199,7 +199,7 @@ public machine copy_object_imports_dense(
     symbols: @[DigestSymbolRow],
     normalized_imports: @[NormalizedImportEntry],
     norm_by_slot: @mutable [u32],
-    out_imports: @mutable [|it|::ImageImportRecord]
+    out_imports: @mutable [|imports_and_thunks|::ImageImportRecord]
 ) -> CopyCountResult
     ensures result.count <= out_imports.length
     reaches none
@@ -211,8 +211,8 @@ public machine copy_object_imports_dense(
                 true -> collect_unplanned(symbols, out_imports, 0u64, 0u64),
                 false -> {
                     let _z: u64 = clear_u32(norm_by_slot, 0u64, symbols.length);
-                    let idx_res: IndexNormalizedOutcome = index_normalized(normalized_imports, @mutable norm_by_slot[0..symbols.length], 0u64, false);
-                    collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], idx_res.has_collision, out_imports, 0u64, 0u64)
+                    let index_result: IndexNormalizedOutcome = index_normalized(normalized_imports, @mutable norm_by_slot[0..symbols.length], 0u64, false);
+                    collect(symbols, normalized_imports, @norm_by_slot[0..symbols.length], index_result.has_collision, out_imports, 0u64, 0u64)
                 }
             }
     };
@@ -220,31 +220,31 @@ public machine copy_object_imports_dense(
 
     machine collect_unplanned(
         syms: @[DigestSymbolRow],
-        out: @mutable [|it|::ImageImportRecord],
+        output: @mutable [|imports_and_thunks|::ImageImportRecord],
         index: u64,
-        out_idx: u64
+        output_index: u64
     ) -> CopyCountResult
-        requires index <= syms.length && out_idx <= out.length
-        ensures result.count <= out.length
+        requires index <= syms.length && output_index <= output.length
+        ensures result.count <= output.length
         reaches none
         terminates by syms.length - index
     {
         let outcome: CopyCountResult = match index < syms.length {
-            false -> CopyCountResult { ok: true, count: out_idx },
+            false -> CopyCountResult { ok: true, count: output_index },
             true -> {
                 let state: DigestSymbolRow = syms[index];
                 match state.kind != BUILD_SYM_IMPORT {
-                    true -> collect_unplanned(syms, out, index + 1u64, out_idx),
+                    true -> collect_unplanned(syms, output, index + 1u64, output_index),
                     false ->
-                        match out_idx < out.length {
+                        match output_index < output.length {
                             false -> CopyCountResult { ok: false, count: 0u64 },
                             true -> {
-                                out[out_idx] = |it|::ImageImportRecord {
+                                output[output_index] = |imports_and_thunks|::ImageImportRecord {
                                     symbol_handle: state.handle,
                                     has_plan: false,
                                     locator_id: 0u64
                                 };
-                                collect_unplanned(syms, out, index + 1u64, out_idx + 1u64)
+                                collect_unplanned(syms, output, index + 1u64, output_index + 1u64)
                             }
                         }
                 }
@@ -305,7 +305,7 @@ public machine copy_object_imports_dense(
 
     machine find_normalized_linear(
         norms: @[NormalizedImportEntry],
-        handle: |it|::ImportSymbolHandle,
+        handle: |imports_and_thunks|::ImportSymbolHandle,
         index: u64
     ) -> u64
         requires index <= norms.length
@@ -316,7 +316,7 @@ public machine copy_object_imports_dense(
         let outcome: u64 = match index < norms.length {
             false -> norms.length,
             true -> {
-                let nh: |it|::ImportSymbolHandle = norms[index].symbol_handle;
+                let nh: |imports_and_thunks|::ImportSymbolHandle = norms[index].symbol_handle;
                 match nh.valid && nh.slot == handle.slot && nh.generation == handle.generation {
                     true -> index,
                     false -> find_normalized_linear(norms, handle, index + 1u64)
@@ -331,23 +331,23 @@ public machine copy_object_imports_dense(
         norms: @[NormalizedImportEntry],
         table: @[u32],
         has_collision: bool8,
-        out: @mutable [|it|::ImageImportRecord],
+        output: @mutable [|imports_and_thunks|::ImageImportRecord],
         index: u64,
-        out_idx: u64
+        output_index: u64
     ) -> CopyCountResult
-        requires table.length == syms.length && index <= syms.length && out_idx <= out.length
-        ensures result.count <= out.length
+        requires table.length == syms.length && index <= syms.length && output_index <= output.length
+        ensures result.count <= output.length
         reaches none
         terminates by syms.length - index
     {
         let outcome: CopyCountResult = match index < syms.length {
-            false -> CopyCountResult { ok: true, count: out_idx },
+            false -> CopyCountResult { ok: true, count: output_index },
             true -> {
                 let state: DigestSymbolRow = syms[index];
                 match state.kind != BUILD_SYM_IMPORT {
-                    true -> collect(syms, norms, table, has_collision, out, index + 1u64, out_idx),
+                    true -> collect(syms, norms, table, has_collision, output, index + 1u64, output_index),
                     false ->
-                        match out_idx < out.length {
+                        match output_index < output.length {
                             false -> CopyCountResult { ok: false, count: 0u64 },
                             true -> {
                                 let slot: u64 = state.handle.slot as u64;
@@ -357,12 +357,12 @@ public machine copy_object_imports_dense(
                                 match dense_hit {
                                     true -> {
                                         let ni: u64 = table[slot] as u64;
-                                        out[out_idx] = |it|::ImageImportRecord {
+                                        output[output_index] = |imports_and_thunks|::ImageImportRecord {
                                             symbol_handle: state.handle,
                                             has_plan: true,
                                             locator_id: norms[ni].locator_id
                                         };
-                                        collect(syms, norms, table, has_collision, out, index + 1u64, out_idx + 1u64)
+                                        collect(syms, norms, table, has_collision, output, index + 1u64, output_index + 1u64)
                                     },
                                     false ->
                                         match has_collision && state.handle.valid {
@@ -370,30 +370,30 @@ public machine copy_object_imports_dense(
                                                 let li: u64 = find_normalized_linear(norms, state.handle, 0u64);
                                                 match li < norms.length {
                                                     true -> {
-                                                        out[out_idx] = |it|::ImageImportRecord {
+                                                        output[output_index] = |imports_and_thunks|::ImageImportRecord {
                                                             symbol_handle: state.handle,
                                                             has_plan: true,
                                                             locator_id: norms[li].locator_id
                                                         };
-                                                        collect(syms, norms, table, has_collision, out, index + 1u64, out_idx + 1u64)
+                                                        collect(syms, norms, table, has_collision, output, index + 1u64, output_index + 1u64)
                                                     },
                                                     false -> {
-                                                        out[out_idx] = |it|::ImageImportRecord {
+                                                        output[output_index] = |imports_and_thunks|::ImageImportRecord {
                                                             symbol_handle: state.handle,
                                                             has_plan: false,
                                                             locator_id: 0u64
                                                         };
-                                                        collect(syms, norms, table, has_collision, out, index + 1u64, out_idx + 1u64)
+                                                        collect(syms, norms, table, has_collision, output, index + 1u64, output_index + 1u64)
                                                     }
                                                 }
                                             },
                                             false -> {
-                                                out[out_idx] = |it|::ImageImportRecord {
+                                                output[output_index] = |imports_and_thunks|::ImageImportRecord {
                                                     symbol_handle: state.handle,
                                                     has_plan: false,
                                                     locator_id: 0u64
                                                 };
-                                                collect(syms, norms, table, has_collision, out, index + 1u64, out_idx + 1u64)
+                                                collect(syms, norms, table, has_collision, output, index + 1u64, output_index + 1u64)
                                             }
                                         }
                                 }
@@ -409,7 +409,7 @@ public machine copy_object_imports_dense(
 // Copies object relocations while replacing stale or invalid symbol handles
 // with an invalid handle (mirrors `builder/copies.rs::copy_object_relocations`).
 public machine copy_object_relocations_validated(
-    symbols: @[|it|::ImportSymbolEntry],
+    symbols: @[|imports_and_thunks|::ImportSymbolEntry],
     relocations: @[ObjectRelocInput],
     out_relocs: @mutable [ObjectRelocInput]
 ) -> CopyCountResult
@@ -426,13 +426,13 @@ public machine copy_object_relocations_validated(
     outcome
 
     machine loop(
-        syms: @[|it|::ImportSymbolEntry],
+        syms: @[|imports_and_thunks|::ImportSymbolEntry],
         rels: @[ObjectRelocInput],
-        out: @mutable [ObjectRelocInput],
+        output: @mutable [ObjectRelocInput],
         index: u64
     ) -> u64
-        requires rels.length <= out.length && index <= rels.length
-        ensures result <= out.length
+        requires rels.length <= output.length && index <= rels.length
+        ensures result <= output.length
         reaches none
         terminates by rels.length - index
     {
@@ -442,11 +442,11 @@ public machine copy_object_relocations_validated(
                 let range_value: ObjectRelocInput = rels[index];
                 let slot: u64 = range_value.symbol_handle.slot as u64;
                 let live: bool8 = range_value.symbol_handle.valid && slot < syms.length && syms[slot].alive && syms[slot].generation == range_value.symbol_handle.generation;
-                let clean_handle: |it|::ImportSymbolHandle = match live {
+                let clean_handle: |imports_and_thunks|::ImportSymbolHandle = match live {
                     true -> range_value.symbol_handle,
-                    false -> |it|::ImportSymbolHandle { valid: false, slot: 0u32, generation: 0u32 }
+                    false -> |imports_and_thunks|::ImportSymbolHandle { valid: false, slot: 0u32, generation: 0u32 }
                 };
-                out[index] = ObjectRelocInput {
+                output[index] = ObjectRelocInput {
                     section: range_value.section,
                     offset: range_value.offset,
                     byte_width: range_value.byte_width,
@@ -454,7 +454,7 @@ public machine copy_object_relocations_validated(
                     addend: range_value.addend,
                     kind: range_value.kind
                 };
-                loop (syms, rels, out, index + 1u64)
+                loop (syms, rels, output, index + 1u64)
             }
         };
         outcome

@@ -353,7 +353,10 @@ mod tests {
     #[test]
     fn indexed_place_and_records_preserve_order_dedup_and_reject_competing_layouts() {
         // 12 sparse MachineIds (> LINEAR_LOOKUP_LIMIT = 8) in reverse order to exercise sorted indices.
-        let ids: Vec<u64> = (1..=12).map(|k| k * 37).rev().collect();
+        let ids: Vec<u64> = (1..=12)
+            .map(|machine_index| machine_index * 37)
+            .rev()
+            .collect();
         let native_layouts: Vec<NativeCodeLayout> = ids
             .iter()
             .enumerate()
@@ -397,7 +400,7 @@ mod tests {
         let placed_ids: Vec<u64> = pool
             .layouts
             .iter()
-            .map(|r| r.layout.machine.get())
+            .map(|layout_row| layout_row.layout.machine.get())
             .collect();
         assert_eq!(placed_ids, ids);
 
@@ -435,7 +438,7 @@ mod tests {
 
     #[test]
     fn sorted_place_and_records_use_direct_binary_search_and_reject_duplicates() {
-        let ids: Vec<u64> = (1..=12).map(|k| k * 29).collect();
+        let ids: Vec<u64> = (1..=12).map(|machine_index| machine_index * 29).collect();
         let native_layouts: Vec<NativeCodeLayout> = ids
             .iter()
             .enumerate()

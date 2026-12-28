@@ -1,7 +1,7 @@
 use product/dependency_reach_test.omg as reach;
 use product/build_policy_test.omg as build_policy;
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory/virtual_memory.omg as vmem;
+use {system}/virtual_memory/virtual_memory.omg;
 use product/declarations/imported_member_test.omg as imported;
 use product/queries/query_answers_test.omg as query_answers;
 use product/local_product_test.omg as local;
@@ -41,7 +41,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_entry" };
-    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
+    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
     _ = |dependency|::add(
         builder,

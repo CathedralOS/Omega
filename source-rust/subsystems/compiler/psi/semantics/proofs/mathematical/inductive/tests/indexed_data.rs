@@ -9,10 +9,10 @@ use crate::{
 fn assume(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    ty: TermHandle,
+    type_term: TermHandle,
 ) -> TermHandle {
     let declaration = declarations.len() as u32;
-    declarations.push(Declaration::assumption(0, ty));
+    declarations.push(Declaration::assumption(0, type_term));
     arena.insert(Term::Constant {
         declaration,
         levels: Vec::new(),
@@ -68,9 +68,15 @@ fn checked_context(
 
 /// Check `term : ty` within the default conversion budget and print the
 /// steps the kernel spent.
-fn checked(arena: &mut TermArena, context: &Context, term: TermHandle, ty: TermHandle, role: &str) {
+fn checked(
+    arena: &mut TermArena,
+    context: &Context,
+    term: TermHandle,
+    type_term: TermHandle,
+    role: &str,
+) {
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
-    let result = check_type(arena, context, term, ty, &mut budget);
+    let result = check_type(arena, context, term, type_term, &mut budget);
     eprintln!(
         "{role}: {} kernel steps",
         DEFAULT_CONVERSION_STEPS - budget.remaining()
@@ -179,12 +185,12 @@ fn shared_high_universe_constraint_is_lifted_without_assuming_its_truth() {
             },
         )
         .unwrap();
-    let family_ty = instance.family_type(&mut arena, low_val.index);
+    let family_type = instance.family_type(&mut arena, low_val.index);
     checked(
         &mut arena,
         &Context::empty().with_signature(signature.clone()),
         low_val.value,
-        family_ty,
+        family_type,
         "low case value in high-universe family",
     );
     // The other case's Id Two zero one is uninhabited; supplying unit_value
@@ -206,7 +212,7 @@ fn shared_high_universe_constraint_is_lifted_without_assuming_its_truth() {
             &mut arena,
             &Context::empty().with_signature(signature),
             bad_high.value,
-            family_ty,
+            family_type,
             &mut Budget::default()
         )
         .is_err()
@@ -421,7 +427,7 @@ fn lifted_constructor_projection_and_induction_compute_at_a_generalized_level() 
         };
         let body = terms.schemes.lower_closed(body_node, &mut arena).unwrap();
         let context = context(&declarations, 1);
-        let ty = infer_type(&mut arena, &context, body, &mut Budget::default()).unwrap();
+        let type_term = infer_type(&mut arena, &context, body, &mut Budget::default()).unwrap();
         let expected = instance.lemma_type(&mut arena, invariant, ordinal).unwrap();
         checked(
             &mut arena,
@@ -431,7 +437,7 @@ fn lifted_constructor_projection_and_induction_compute_at_a_generalized_level() 
             "lifted lemma against lemma_type",
         );
         let declaration = declarations.len() as u32;
-        declarations.push(Declaration::definition(1, ty, body));
+        declarations.push(Declaration::definition(1, type_term, body));
         lemmas.push(arena.insert(Term::Constant {
             declaration,
             levels: vec![Level::Parameter(0)],
@@ -442,11 +448,11 @@ fn lifted_constructor_projection_and_induction_compute_at_a_generalized_level() 
         .unwrap();
     let signature = checked_signature(&mut arena, &declarations, "lifted");
     let context = Context::with_level_arity(1).with_signature(signature.clone());
-    for (term, ty, role) in [
+    for (term, type_term, role) in [
         (built.value, constructor_type, "lifted constructor"),
         (induction.theorem, induction.theorem_type, "lifted theorem"),
     ] {
-        checked(&mut arena, &context, term, ty, role);
+        checked(&mut arena, &context, term, type_term, role);
     }
     let computed = arena.apply_arguments(induction.theorem, &[built.index, built.value]);
     let expected = arena.insert(Term::Pair {
@@ -961,8 +967,8 @@ impl Vector {
         values: [TermHandle; 5],
     ) -> TermHandle {
         let constraints = declared.data.cases[1].constraints;
-        let ty = self.arena.apply_arguments(constraints, &values);
-        assume(&mut self.arena, &mut self.declarations, ty)
+        let type_term = self.arena.apply_arguments(constraints, &values);
+        assume(&mut self.arena, &mut self.declarations, type_term)
     }
 }
 
@@ -1212,11 +1218,11 @@ fn constructor_with_a_child_at_the_wrong_index_is_rejected() {
     };
     let right = cons(&mut vector, zero);
     let wrong = cons(&mut vector, one);
-    let ctx = checked_context(&mut vector.arena, &vector.declarations, 0);
+    let context = checked_context(&mut vector.arena, &vector.declarations, 0);
     let right_type = instance.family_type(&mut vector.arena, right.index);
     checked(
         &mut vector.arena,
-        &ctx,
+        &context,
         right.value,
         right_type,
         "Cons with its tail at (0, 0)",
@@ -1225,7 +1231,7 @@ fn constructor_with_a_child_at_the_wrong_index_is_rejected() {
     let mut budget = Budget::new(DEFAULT_CONVERSION_STEPS);
     let refused = check_type(
         &mut vector.arena,
-        &ctx,
+        &context,
         wrong.value,
         wrong_type,
         &mut budget,

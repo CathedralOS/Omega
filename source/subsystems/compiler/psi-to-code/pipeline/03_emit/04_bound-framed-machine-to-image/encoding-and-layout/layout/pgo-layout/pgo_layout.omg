@@ -64,8 +64,8 @@ public data LayoutResult [copy] {
 machine lookup_empirical_loop(
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    src_id: u32,
-    dst_id: u32,
+    source_id: u32,
+    destination_id: u32,
     index: u64
 ) -> u64
     requires profile_count <= profile.length && index <= profile_count
@@ -75,9 +75,9 @@ machine lookup_empirical_loop(
         false -> NONE_IDX,
         true -> {
             let edge: EmpiricalEdge = profile[index];
-            match edge.src_block_id == src_id && edge.dst_block_id == dst_id {
+            match edge.src_block_id == source_id && edge.dst_block_id == destination_id {
                 true -> index,
-                false -> lookup_empirical_loop(profile, profile_count, src_id, dst_id, index + 1u64)
+                false -> lookup_empirical_loop(profile, profile_count, source_id, destination_id, index + 1u64)
             }
         }
     };
@@ -195,7 +195,7 @@ machine dfs_back_edges_loop(
     state: @mutable [u8],
     stack_node: @mutable [u64],
     stack_edge: @mutable [u8],
-    stack_len: u64,
+    stack_length: u64,
     back_tails: @mutable [u64],
     back_headers: @mutable [u64],
     back_count: u64,
@@ -204,17 +204,17 @@ machine dfs_back_edges_loop(
     requires block_count <=
     blocks.length
         && block_count <= state.length
-        && stack_len <= stack_node.length
-        && stack_len <= stack_edge.length
+        && stack_length <= stack_node.length
+        && stack_length <= stack_edge.length
         && back_count <= back_tails.length
         && back_count <= back_headers.length
     ensures result <= back_tails.length
     terminates by budget
 {
-    let outcome: u64 = match (stack_len == 0u64 || budget == 0u64) {
+    let outcome: u64 = match (stack_length == 0u64 || budget == 0u64) {
         true -> back_count,
         false -> {
-            let top: u64 = stack_len - 1u64;
+            let top: u64 = stack_length - 1u64;
             let unit_value: u64 = stack_node[top];
             let e_idx: u8 = stack_edge[top];
             match unit_value >= block_count {
@@ -231,7 +231,7 @@ machine dfs_back_edges_loop(
                     };
                     match !has_edge {
                         true -> {
-                            state[unit_value] = 2u8;
+                            state [unit_value] = 2u8;
                             dfs_back_edges_loop(blocks, block_count, state, stack_node, stack_edge, top, back_tails, back_headers, back_count, budget - 1u64)
                         },
                         false -> {
@@ -252,28 +252,28 @@ machine dfs_back_edges_loop(
                                         state,
                                         stack_node,
                                         stack_edge,
-                                        stack_len,
+                                        stack_length,
                                         back_tails,
                                         back_headers,
                                         back_count,
                                         budget - 1u64
                                     ),
                                 false -> {
-                                    let st: u8 = state[value];
+                                    let st: u8 = state [value];
                                     match st == 0u8 {
                                         true -> {
-                                            match stack_len < stack_node.length && stack_len < stack_edge.length {
+                                            match stack_length < stack_node.length && stack_length < stack_edge.length {
                                                 true -> {
-                                                    state[value] = 1u8;
-                                                    stack_node[stack_len] = value;
-                                                    stack_edge[stack_len] = 0u8;
+                                                    state [value] = 1u8;
+                                                    stack_node[stack_length] = value;
+                                                    stack_edge[stack_length] = 0u8;
                                                     dfs_back_edges_loop(
                                                         blocks,
                                                         block_count,
                                                         state,
                                                         stack_node,
                                                         stack_edge,
-                                                        stack_len + 1u64,
+                                                        stack_length + 1u64,
                                                         back_tails,
                                                         back_headers,
                                                         back_count,
@@ -287,7 +287,7 @@ machine dfs_back_edges_loop(
                                                         state,
                                                         stack_node,
                                                         stack_edge,
-                                                        stack_len,
+                                                        stack_length,
                                                         back_tails,
                                                         back_headers,
                                                         back_count,
@@ -306,7 +306,7 @@ machine dfs_back_edges_loop(
                                                         state,
                                                         stack_node,
                                                         stack_edge,
-                                                        stack_len,
+                                                        stack_length,
                                                         back_tails,
                                                         back_headers,
                                                         back_count + 1u64,
@@ -320,7 +320,7 @@ machine dfs_back_edges_loop(
                                                         state,
                                                         stack_node,
                                                         stack_edge,
-                                                        stack_len,
+                                                        stack_length,
                                                         back_tails,
                                                         back_headers,
                                                         back_count,
@@ -359,7 +359,7 @@ machine mark_loop_preds_loop(
         false -> q_tail,
         true -> {
             let pb: BlockSummary = blocks[position];
-            let goes_to_curr: bool8 = match pb.term_kind == TERM_JUMP {
+            let goes_to_current: bool8 = match pb.term_kind == TERM_JUMP {
                 true -> pb.taken_or_jump == curr,
                 false ->
                     match pb.term_kind == TERM_COND {
@@ -367,7 +367,7 @@ machine mark_loop_preds_loop(
                         false -> pb.term_kind == TERM_FALLTHROUGH && pb.fallthrough == curr
                     }
             };
-            match goes_to_curr && !in_loop[position] && position != header && q_tail < queue.length {
+            match goes_to_current && !in_loop[position] && position != header && q_tail < queue.length {
                 true -> {
                     in_loop[position] = true;
                     queue[q_tail] = position;
@@ -465,12 +465,12 @@ machine resolve_edge_weight(
     let outcome: u64 = match source < block_count && destination < block_count {
         false -> WEIGHT_WARM,
         true -> {
-            let emp_idx: u64 = match profile_count == 0u64 {
+            let emp_index: u64 = match profile_count == 0u64 {
                 true -> NONE_IDX,
                 false -> lookup_empirical_loop(profile, profile_count, blocks[source].block_id, blocks[destination].block_id, 0u64)
             };
-            match emp_idx < profile_count {
-                true -> profile[emp_idx].count,
+            match emp_index < profile_count {
+                true -> profile[emp_index].count,
                 false ->
                     match is_cold[destination] {
                         true -> WEIGHT_COLD,
@@ -526,7 +526,7 @@ machine sum_empirical_in_loop(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    dst_id: u32,
+    destination_id: u32,
     position: u64,
     accumulator: u64,
     found: bool8
@@ -544,27 +544,28 @@ machine sum_empirical_in_loop(
         true -> {
             let pb: BlockSummary = blocks[position];
             let has_edge: bool8 = match pb.term_kind == TERM_JUMP {
-                true -> pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == dst_id,
+                true -> pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == destination_id,
                 false ->
                     match pb.term_kind == TERM_COND {
                         true ->
-                            (pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == dst_id) || (pb.fallthrough < block_count && blocks[pb.fallthrough].block_id == dst_id),
-                        false -> pb.term_kind == TERM_FALLTHROUGH && pb.fallthrough < block_count && blocks[pb.fallthrough].block_id == dst_id
+                            (pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == destination_id) || (pb.fallthrough < block_count
+                                && blocks[pb.fallthrough].block_id == destination_id),
+                        false -> pb.term_kind == TERM_FALLTHROUGH && pb.fallthrough < block_count && blocks[pb.fallthrough].block_id == destination_id
                     }
             };
             match !has_edge {
-                true -> sum_empirical_in_loop(blocks, block_count, profile, profile_count, dst_id, position + 1u64, accumulator, found),
+                true -> sum_empirical_in_loop(blocks, block_count, profile, profile_count, destination_id, position + 1u64, accumulator, found),
                 false -> {
-                    let emp_idx: u64 = lookup_empirical_loop(profile, profile_count, pb.block_id, dst_id, 0u64);
-                    match emp_idx < profile_count {
-                        false -> sum_empirical_in_loop(blocks, block_count, profile, profile_count, dst_id, position + 1u64, accumulator, found),
+                    let emp_index: u64 = lookup_empirical_loop(profile, profile_count, pb.block_id, destination_id, 0u64);
+                    match emp_index < profile_count {
+                        false -> sum_empirical_in_loop(blocks, block_count, profile, profile_count, destination_id, position + 1u64, accumulator, found),
                         true -> {
-                            let third: u64 = profile[emp_idx].count;
+                            let third: u64 = profile[emp_index].count;
                             let next_acc: u64 = match third <= 1000000000000u64 && accumulator <= 1000000000000u64 {
                                 true -> accumulator + third,
                                 false -> 1000000000000u64
                             };
-                            sum_empirical_in_loop(blocks, block_count, profile, profile_count, dst_id, position + 1u64, next_acc, true)
+                            sum_empirical_in_loop(blocks, block_count, profile, profile_count, destination_id, position + 1u64, next_acc, true)
                         }
                     }
                 }
@@ -584,10 +585,10 @@ machine chain_head_loop(
     let outcome: u64 = match (budget == 0u64 || node >= preceding.length) {
         true -> node,
         false -> {
-            let prev: u64 = preceding[node];
-            match prev == NONE_IDX {
+            let previous: u64 = preceding[node];
+            match previous == NONE_IDX {
                 true -> node,
-                false -> chain_head_loop(preceding, prev, budget - 1u64)
+                false -> chain_head_loop(preceding, previous, budget - 1u64)
             }
         }
     };
@@ -880,8 +881,8 @@ machine collect_flip_cands_loop(
     is_cold: @[bool8],
     in_loop: @[bool8],
     index: u64,
-    out: @mutable [FlipCandidate],
-    out_len: u64
+    output: @mutable [FlipCandidate],
+    output_length: u64
 ) -> u64
     requires block_count <=
     blocks.length
@@ -889,25 +890,25 @@ machine collect_flip_cands_loop(
         && block_count <= in_loop.length
         && profile_count <= profile.length
         && index <= block_count
-        && out_len <= out.length
-    ensures result <= out.length
+        && output_length <= output.length
+    ensures result <= output.length
     terminates by block_count - index
 {
     let outcome: u64 = match (index < block_count) {
-        false -> out_len,
+        false -> output_length,
         true -> {
             let block: BlockSummary = blocks[index];
             match block.term_kind == TERM_COND && block.can_flip && block.taken_or_jump < block_count && block.fallthrough < block_count {
-                false -> collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, out, out_len),
+                false -> collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, output, output_length),
                 true -> {
                     let w_taken: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, index, block.taken_or_jump);
                     let w_fall: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, index, block.fallthrough);
                     let cold_fall_hot_taken: bool8 = is_cold[block.fallthrough] && !is_cold[block.taken_or_jump];
                     let wants_flip: bool8 = w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall);
-                    match wants_flip && out_len < out.length {
+                    match wants_flip && output_length < output.length {
                         true -> {
                             let delta: u64 = w_taken - w_fall;
-                            out[out_len] = FlipCandidate {
+                            output[output_length] = FlipCandidate {
                                 src: index,
                                 taken: block.taken_or_jump,
                                 fall: block.fallthrough,
@@ -915,9 +916,9 @@ machine collect_flip_cands_loop(
                                 delta: delta,
                                 w_taken: w_taken
                             };
-                            collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, out, out_len + 1u64)
+                            collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, output, output_length + 1u64)
                         },
-                        false -> collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, out, out_len)
+                        false -> collect_flip_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, output, output_length)
                     }
                 }
             }
@@ -928,7 +929,7 @@ machine collect_flip_cands_loop(
 
 machine apply_flips_loop(
     cands: @[FlipCandidate],
-    cand_len: u64,
+    candidate_length: u64,
     index: u64,
     block_count: u64,
     following: @mutable [u64],
@@ -936,14 +937,14 @@ machine apply_flips_loop(
     flipped: @mutable [bool8],
     flip_count: u64
 ) -> u64
-    requires cand_len <= cands.length
-        && index <= cand_len
+    requires candidate_length <= cands.length
+        && index <= candidate_length
         && block_count <= following.length
         && block_count <= preceding.length
         && block_count <= flipped.length
-    terminates by cand_len - index
+    terminates by candidate_length - index
 {
-    let outcome: u64 = match (index < cand_len) {
+    let outcome: u64 = match (index < candidate_length) {
         false -> flip_count,
         true -> {
             let count: FlipCandidate = cands[index];
@@ -954,13 +955,13 @@ machine apply_flips_loop(
                     preceding[count.fall] = NONE_IDX;
                     preceding[count.taken] = count.src;
                     flipped[count.src] = true;
-                    let next_cnt: u64 = match flip_count < 1000000000u64 {
+                    let next_count: u64 = match flip_count < 1000000000u64 {
                         true -> flip_count + 1u64,
                         false -> flip_count
                     };
-                    apply_flips_loop(cands, cand_len, index + 1u64, block_count, following, preceding, flipped, next_cnt)
+                    apply_flips_loop(cands, candidate_length, index + 1u64, block_count, following, preceding, flipped, next_count)
                 },
-                false -> apply_flips_loop(cands, cand_len, index + 1u64, block_count, following, preceding, flipped, flip_count)
+                false -> apply_flips_loop(cands, candidate_length, index + 1u64, block_count, following, preceding, flipped, flip_count)
             }
         }
     };
@@ -975,8 +976,8 @@ machine collect_jump_cands_loop(
     is_cold: @[bool8],
     in_loop: @[bool8],
     index: u64,
-    out: @mutable [JumpCandidate],
-    out_len: u64
+    output: @mutable [JumpCandidate],
+    output_length: u64
 ) -> u64
     requires block_count <=
     blocks.length
@@ -984,26 +985,26 @@ machine collect_jump_cands_loop(
         && block_count <= in_loop.length
         && profile_count <= profile.length
         && index <= block_count
-        && out_len <= out.length
-    ensures result <= out.length
+        && output_length <= output.length
+    ensures result <= output.length
     terminates by block_count - index
 {
     let outcome: u64 = match (index < block_count) {
-        false -> out_len,
+        false -> output_length,
         true -> {
             let block: BlockSummary = blocks[index];
-            match block.term_kind == TERM_JUMP && block.taken_or_jump < block_count && out_len < out.length {
+            match block.term_kind == TERM_JUMP && block.taken_or_jump < block_count && output_length < output.length {
                 true -> {
                     let width: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, index, block.taken_or_jump);
-                    out[out_len] = JumpCandidate {
+                    output[output_length] = JumpCandidate {
                         src: index,
                         dst: block.taken_or_jump,
                         weight: width,
                         dst_warm: !is_cold[block.taken_or_jump]
                     };
-                    collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, out, out_len + 1u64)
+                    collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, output, output_length + 1u64)
                 },
-                false -> collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, out, out_len)
+                false -> collect_jump_cands_loop(blocks, block_count, profile, profile_count, is_cold, in_loop, index + 1u64, output, output_length)
             }
         }
     };
@@ -1012,21 +1013,21 @@ machine collect_jump_cands_loop(
 
 machine apply_jumps_loop(
     cands: @[JumpCandidate],
-    cand_len: u64,
+    candidate_length: u64,
     index: u64,
     block_count: u64,
     is_cold: @[bool8],
     following: @mutable [u64],
     preceding: @mutable [u64]
 )
-    requires cand_len <= cands.length
-        && index <= cand_len
+    requires candidate_length <= cands.length
+        && index <= candidate_length
         && block_count <= is_cold.length
         && block_count <= following.length
         && block_count <= preceding.length
-    terminates by cand_len - index
+    terminates by candidate_length - index
 {
-    match (index < cand_len) {
+    match (index < candidate_length) {
         false -> {},
         true -> {
             let count: JumpCandidate = cands[index];
@@ -1038,7 +1039,7 @@ machine apply_jumps_loop(
                 },
                 false -> {}
             };
-            apply_jumps_loop(cands, cand_len, index + 1u64, block_count, is_cold, following, preceding)
+            apply_jumps_loop(cands, candidate_length, index + 1u64, block_count, is_cold, following, preceding)
         }
     };
 }
@@ -1047,19 +1048,19 @@ machine emit_chain_loop(
     following: @[u64],
     current: u64,
     order: @mutable [u64],
-    order_len: u64,
+    order_length: u64,
     placed: @mutable [bool8]
 ) -> u64
-    requires order_len <= order.length
-    ensures result >= order_len && result <= order.length
-    terminates by order.length - order_len
+    requires order_length <= order.length
+    ensures result >= order_length && result <= order.length
+    terminates by order.length - order_length
 {
-    let outcome: u64 = match (current == NONE_IDX || current >= following.length || current >= placed.length || order_len >= order.length || placed[current]) {
-        true -> order_len,
+    let outcome: u64 = match (current == NONE_IDX || current >= following.length || current >= placed.length || order_length >= order.length || placed[current]) {
+        true -> order_length,
         false -> {
-            order[order_len] = current;
+            order[order_length] = current;
             placed[current] = true;
-            emit_chain_loop(following, following[current], order, order_len + 1u64, placed)
+            emit_chain_loop(following, following[current], order, order_length + 1u64, placed)
         }
     };
     outcome
@@ -1265,7 +1266,7 @@ machine emit_warm_chains_loop(
     following: @[u64],
     preceding: @[u64],
     order: @mutable [u64],
-    order_len: u64,
+    order_length: u64,
     remaining: u64,
     placed: @mutable [bool8]
 ) -> u64
@@ -1277,15 +1278,15 @@ machine emit_warm_chains_loop(
         && block_count <= preceding.length
         && block_count <= placed.length
         && profile_count <= profile.length
-        && order_len <= order.length
+        && order_length <= order.length
     ensures result <= order.length
     terminates by remaining
 {
-    let outcome: u64 = match (remaining == 0u64 || order_len >= order.length) {
-        true -> order_len,
+    let outcome: u64 = match (remaining == 0u64 || order_length >= order.length) {
+        true -> order_length,
         false -> {
-            let last_placed: u64 = match order_len > 0u64 {
-                true -> order[order_len - 1u64],
+            let last_placed: u64 = match order_length > 0u64 {
+                true -> order[order_length - 1u64],
                 false -> 0u64
             };
             let head: u64 = pick_best_warm_head_loop(
@@ -1303,15 +1304,15 @@ machine emit_warm_chains_loop(
                 0u64
             );
             match head == NONE_IDX {
-                true -> order_len,
+                true -> order_length,
                 false -> {
-                    let next_len: u64 = emit_chain_loop(following, head, order, order_len, placed);
-                    match next_len > order_len {
-                        false -> next_len,
+                    let next_length: u64 = emit_chain_loop(following, head, order, order_length, placed);
+                    match next_length > order_length {
+                        false -> next_length,
                         true -> {
-                            let step: u64 = next_len - order_len;
+                            let step: u64 = next_length - order_length;
                             match step <= remaining {
-                                false -> next_len,
+                                false -> next_length,
                                 true ->
                                     emit_warm_chains_loop(
                                         blocks,
@@ -1323,7 +1324,7 @@ machine emit_warm_chains_loop(
                                         following,
                                         preceding,
                                         order,
-                                        next_len,
+                                        next_length,
                                         remaining - step,
                                         placed
                                     )
@@ -1344,7 +1345,7 @@ machine emit_cold_chains_loop(
     preceding: @[u64],
     index: u64,
     order: @mutable [u64],
-    order_len: u64,
+    order_length: u64,
     placed: @mutable [bool8]
 ) -> u64
     requires block_count <= is_cold.length
@@ -1352,19 +1353,19 @@ machine emit_cold_chains_loop(
         && block_count <= preceding.length
         && block_count <= placed.length
         && index <= block_count
-        && order_len <= order.length
+        && order_length <= order.length
     ensures result <= order.length
     terminates by block_count - index
 {
     let outcome: u64 = match (index < block_count) {
-        false -> order_len,
+        false -> order_length,
         true -> {
             match index > 0u64 && !placed[index] && is_cold[index] && preceding[index] == NONE_IDX {
                 true -> {
-                    let next_len: u64 = emit_chain_loop(following, index, order, order_len, placed);
-                    emit_cold_chains_loop(block_count, is_cold, following, preceding, index + 1u64, order, next_len, placed)
+                    let next_length: u64 = emit_chain_loop(following, index, order, order_length, placed);
+                    emit_cold_chains_loop(block_count, is_cold, following, preceding, index + 1u64, order, next_length, placed)
                 },
-                false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, index + 1u64, order, order_len, placed)
+                false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, index + 1u64, order, order_length, placed)
             }
         }
     };
@@ -1595,12 +1596,12 @@ public machine compute_pgo_block_layout(
                                         placed_scratch
                                     )
                             };
-                            let final_len: u64 = match after_warm >= block_count {
+                            let final_length: u64 = match after_warm >= block_count {
                                 true -> after_warm,
                                 false -> emit_cold_chains_loop(block_count, is_cold, following, preceding, 1u64, order_out, after_warm, placed_scratch)
                             };
                             LayoutResult {
-                                order_len: final_len,
+                                order_len: final_length,
                                 flipped_count: flips,
                                 cold_count: count_true_loop(is_cold, block_count, 0u64, 0u64),
                                 loop_block_count: count_true_loop(in_loop, block_count, 0u64, 0u64)
@@ -1657,18 +1658,18 @@ public machine propagate_cold_blocks_kahn_in_place(
         p_offsets: @mutable [u64],
         worklist: @mutable [u64],
         block: u64,
-        seed_len: u64
+        seed_length: u64
     ) -> u64
         requires count <= 1048576u64 && count <=
         blocks.length && count <= is_cold.length && count <= rem_warm.length
-        requires p_offsets.length >= count + 1u64 && seed_len <= worklist.length && block <= count
+        requires p_offsets.length >= count + 1u64 && seed_length <= worklist.length && block <= count
         ensures result <= worklist.length
         terminates by count - block
     {
         let outcome: u64 = match block < count {
             false -> {
                 p_offsets[count] = 0u64;
-                seed_len
+                seed_length
             },
             true -> {
                 p_offsets[block] = 0u64;
@@ -1699,12 +1700,12 @@ public machine propagate_cold_blocks_kahn_in_place(
                     false -> summary.directly_cold
                 };
                 is_cold[block] = cold;
-                match cold && seed_len < worklist.length {
+                match cold && seed_length < worklist.length {
                     true -> {
-                        worklist[seed_len] = block;
-                        init_state_and_seed(blocks, count, is_cold, rem_warm, p_offsets, worklist, block + 1u64, seed_len + 1u64)
+                        worklist[seed_length] = block;
+                        init_state_and_seed(blocks, count, is_cold, rem_warm, p_offsets, worklist, block + 1u64, seed_length + 1u64)
                     },
-                    false -> init_state_and_seed(blocks, count, is_cold, rem_warm, p_offsets, worklist, block + 1u64, seed_len)
+                    false -> init_state_and_seed(blocks, count, is_cold, rem_warm, p_offsets, worklist, block + 1u64, seed_length)
                 }
             }
         };
@@ -1869,36 +1870,36 @@ public machine propagate_cold_blocks_kahn_in_place(
         count: u64,
         p_targets: @[u64],
         cursor: u64,
-        end_pos: u64,
+        end_position: u64,
         is_cold: @mutable [bool8],
         rem_warm: @mutable [u64],
         worklist: @mutable [u64],
-        stack_len: u64
+        stack_length: u64
     ) -> u64
         requires count <= is_cold.length && count <= rem_warm.length
-        requires cursor <= end_pos && end_pos <= p_targets.length && stack_len <= worklist.length
-        terminates by end_pos - cursor
+        requires cursor <= end_position && end_position <= p_targets.length && stack_length <= worklist.length
+        terminates by end_position - cursor
     {
-        let outcome: u64 = match cursor < end_pos {
-            false -> stack_len,
+        let outcome: u64 = match cursor < end_position {
+            false -> stack_length,
             true -> {
-                let pred_blk: u64 = p_targets[cursor];
-                match pred_blk < count && pred_blk < is_cold.length && pred_blk < rem_warm.length {
-                    false -> relax_preds_for_cold(count, p_targets, cursor + 1u64, end_pos, is_cold, rem_warm, worklist, stack_len),
+                let pred_block: u64 = p_targets[cursor];
+                match pred_block < count && pred_block < is_cold.length && pred_block < rem_warm.length {
+                    false -> relax_preds_for_cold(count, p_targets, cursor + 1u64, end_position, is_cold, rem_warm, worklist, stack_length),
                     true -> {
-                        let remaining: u64 = rem_warm[pred_blk];
+                        let remaining: u64 = rem_warm[pred_block];
                         match remaining > 0u64 {
-                            false -> relax_preds_for_cold(count, p_targets, cursor + 1u64, end_pos, is_cold, rem_warm, worklist, stack_len),
+                            false -> relax_preds_for_cold(count, p_targets, cursor + 1u64, end_position, is_cold, rem_warm, worklist, stack_length),
                             true -> {
-                                let next_rem: u64 = remaining - 1u64;
-                                rem_warm[pred_blk] = next_rem;
-                                match pred_blk > 0u64 && !is_cold[pred_blk] && next_rem == 0u64 && stack_len < worklist.length {
+                                let next_remaining: u64 = remaining - 1u64;
+                                rem_warm[pred_block] = next_remaining;
+                                match pred_block > 0u64 && !is_cold[pred_block] && next_remaining == 0u64 && stack_length < worklist.length {
                                     true -> {
-                                        is_cold[pred_blk] = true;
-                                        worklist[stack_len] = pred_blk;
-                                        relax_preds_for_cold(count, p_targets, cursor + 1u64, end_pos, is_cold, rem_warm, worklist, stack_len + 1u64)
+                                        is_cold[pred_block] = true;
+                                        worklist[stack_length] = pred_block;
+                                        relax_preds_for_cold(count, p_targets, cursor + 1u64, end_position, is_cold, rem_warm, worklist, stack_length + 1u64)
                                     },
-                                    false -> relax_preds_for_cold(count, p_targets, cursor + 1u64, end_pos, is_cold, rem_warm, worklist, stack_len)
+                                    false -> relax_preds_for_cold(count, p_targets, cursor + 1u64, end_position, is_cold, rem_warm, worklist, stack_length)
                                 }
                             }
                         }
@@ -1916,30 +1917,30 @@ public machine propagate_cold_blocks_kahn_in_place(
         is_cold: @mutable [bool8],
         rem_warm: @mutable [u64],
         worklist: @mutable [u64],
-        stack_len: u64,
+        stack_length: u64,
         budget: u64
     ) -> u64
         requires count <= 1048576u64 && count <= is_cold.length && count <= rem_warm.length
-        requires p_offsets.length >= count + 1u64 && stack_len <= worklist.length
+        requires p_offsets.length >= count + 1u64 && stack_length <= worklist.length
         terminates by budget
     {
-        let outcome: u64 = match stack_len == 0u64 || budget == 0u64 {
-            true -> stack_len,
+        let outcome: u64 = match stack_length == 0u64 || budget == 0u64 {
+            true -> stack_length,
             false -> {
-                let top: u64 = stack_len - 1u64;
-                let cold_blk: u64 = worklist[top];
-                match cold_blk < count {
+                let top: u64 = stack_length - 1u64;
+                let cold_block: u64 = worklist[top];
+                match cold_block < count {
                     false -> drain_cold_worklist(count, p_offsets, p_targets, is_cold, rem_warm, worklist, top, budget - 1u64),
                     true -> {
-                        let start_off: u64 = p_offsets[cold_blk];
-                        let end_off: u64 = p_offsets[cold_blk + 1u64];
-                        let grown_len: u64 = match start_off <= end_off && end_off <= p_targets.length {
-                            true -> relax_preds_for_cold(count, p_targets, start_off, end_off, is_cold, rem_warm, worklist, top),
+                        let start_offset: u64 = p_offsets[cold_block];
+                        let end_offset: u64 = p_offsets[cold_block + 1u64];
+                        let grown_length: u64 = match start_offset <= end_offset && end_offset <= p_targets.length {
+                            true -> relax_preds_for_cold(count, p_targets, start_offset, end_offset, is_cold, rem_warm, worklist, top),
                             false -> top
                         };
-                        match grown_len <= worklist.length {
-                            true -> drain_cold_worklist(count, p_offsets, p_targets, is_cold, rem_warm, worklist, grown_len, budget - 1u64),
-                            false -> grown_len
+                        match grown_length <= worklist.length {
+                            true -> drain_cold_worklist(count, p_offsets, p_targets, is_cold, rem_warm, worklist, grown_length, budget - 1u64),
+                            false -> grown_length
                         }
                     }
                 }
@@ -2069,16 +2070,16 @@ public machine compute_block_frequencies(
         match destination < total_count {
             false -> {},
             true -> {
-                let emp_idx: u64 = lookup_empirical_loop(prof, p_count, blks[source].block_id, blks[destination].block_id, 0u64);
-                match emp_idx < p_count {
+                let emp_index: u64 = lookup_empirical_loop(prof, p_count, blks[source].block_id, blks[destination].block_id, 0u64);
+                match emp_index < p_count {
                     false -> {},
                     true -> {
-                        let prev: u64 = match has_s[destination] {
+                        let previous: u64 = match has_s[destination] {
                             true -> sum_s[destination],
                             false -> 0u64
                         };
                         has_s[destination] = true;
-                        sum_s[destination] = freq_saturating_add(prev, prof[emp_idx].count);
+                        sum_s[destination] = freq_saturating_add(previous, prof[emp_index].count);
                     }
                 }
             }
@@ -2444,19 +2445,19 @@ public machine summarize_fragment_blocks_for_pgo(
 machine write_identity_layout(
     block_count: u64,
     block_index: u64,
-    flipped_out: @mutable [bool8],
-    order_out: @mutable [u64]
+    flipped_output: @mutable [bool8],
+    order_output: @mutable [u64]
 )
     reaches none
-    requires block_count <= flipped_out.length && block_count <= order_out.length && block_index <= block_count
+    requires block_count <= flipped_output.length && block_count <= order_output.length && block_index <= block_count
     terminates by block_count - block_index
 {
     match block_index < block_count {
         false -> {},
         true -> {
-            flipped_out[block_index] = false;
-            order_out[block_index] = block_index;
-            write_identity_layout(block_count, block_index + 1u64, flipped_out, order_out)
+            flipped_output[block_index] = false;
+            order_output[block_index] = block_index;
+            write_identity_layout(block_count, block_index + 1u64, flipped_output, order_output)
         }
     };
 }

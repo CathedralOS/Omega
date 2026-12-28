@@ -1,4 +1,4 @@
-use extent.omg as ext;
+use extent.omg;
 use {omega}/language/core/memory/each.omg;
 use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/resident.omg;
@@ -26,13 +26,13 @@ public data RunParts<T> [linear] {
 }
 
 public data ExtractedElement<T> [linear] {
-    vacated: |ext|::Extent;
+    vacated: |extent|::Extent;
     value: T;
 }
 
 public data RelocatedRun<T> [linear] {
     run: Run<T>;
-    vacated: |ext|::Extent;
+    vacated: |extent|::Extent;
 }
 
 // Page-rounded contiguous run pairing exact occupied `Run<T>` custody with its
@@ -44,7 +44,7 @@ public data PageRun<T> [linear]
         || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<T>())
 {
     run: Run<T>;
-    tail_slack: |ext|::Extent;
+    tail_slack: |extent|::Extent;
 }
 
 machine lemma_no_wrap_eq(
@@ -84,11 +84,11 @@ machine lemma_no_wrap_lt(
 
 machine lemma_mul_succ(
     left: u64,
-    second_arg: u64,
+    second_argument: u64,
     right: u64
 )
-    requires embed(second_arg) == embed(left) + 1
-    ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
+    requires embed(second_argument) == embed(left) + 1
+    ensures embed(second_argument) * embed(right) == embed(left) * embed(right) + embed(right)
     reaches none
 {
 }
@@ -223,7 +223,7 @@ machine lemma_no_wrap_merge(
 }
 
 public machine empty<T>(
-    storage: |ext|::Extent
+    storage: |extent|::Extent
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, storage.length == 0u64, embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == 0u64
@@ -299,7 +299,7 @@ public machine as_mut_slice<'backing, T>(
 }
 
 public machine adopt_zeroed<T>(
-    storage: |ext|::ZeroedExtent,
+    storage: |extent|::ZeroedExtent,
     count: u64
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
@@ -320,7 +320,7 @@ public machine adopt_zeroed<T>(
 }
 
 public machine zero_initialize<T>(
-    storage: |ext|::Extent,
+    storage: |extent|::Extent,
     count: u64
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
@@ -346,7 +346,7 @@ public machine zero_initialize<T>(
 
 public machine retire_plain<T>(
     run: Run<T>
-) -> |ext|::Extent
+) -> |extent|::Extent
     ensures result.base == run.base, embed(result.length) == embed(run.count) * embed(size_of::<T>())
     reaches none
 {
@@ -354,11 +354,11 @@ public machine retire_plain<T>(
     let stride: u64 = size_of::<T>();
     let byte_length: u64 = count * size_of::<T>();
     let vacated: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant = |resident|::retire_plain::<|region|::ActiveVirtual, |region|::ReadWrite, |resident|::Movable, T, base, stride, count, byte_length>(move live);
-    |ext|::Extent { base: base, length: byte_length, region: move vacated }
+    |extent|::Extent { base: base, length: byte_length, region: move vacated }
 }
 
 public machine initialize_one<T>(
-    storage: |ext|::Extent,
+    storage: |extent|::Extent,
     value: T
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
@@ -396,7 +396,7 @@ public machine extract_one<T>(
     let moved: |resident|::MovedOut<|region|::ActiveVirtual, T, base, stride> = |resident|::move_out::<T, base, stride>(base, move item);
     let { value, vacated } = move moved;
     ExtractedElement {
-        vacated: |ext|::Extent { base: base, length: stride, region: move vacated },
+        vacated: |extent|::Extent { base: base, length: stride, region: move vacated },
         value: move value
     }
 }
@@ -534,7 +534,7 @@ public machine merge<T>(
 
 public machine relocate<T>(
     run: Run<T>,
-    destination: |ext|::Extent
+    destination: |extent|::Extent
 ) -> RelocatedRun<T>
     requires embed(destination.length) == embed(run.count) * embed(size_of::<T>()), embed(destination.base) % embed(align_of::<T>()) == 0
     ensures result.run.base == destination.base, result.run.count == run.count, result.vacated.base == run.base, embed(result.vacated.length) == embed(run.count) * embed(size_of::<T>())
@@ -564,7 +564,7 @@ public machine relocate<T>(
             byte_length: byte_length,
             live: move new_live
         },
-        vacated: |ext|::Extent {
+        vacated: |extent|::Extent {
             base: src_base,
             length: byte_length,
             region: move vacated_source
@@ -575,7 +575,7 @@ public machine relocate<T>(
 // Adopt `count` zero-valid elements from a page-rounded `ZeroedExtent` in zero
 // runtime instructions, conserving the trailing unused bytes explicitly.
 public machine adopt_zeroed_page<T>(
-    storage: |ext|::ZeroedExtent,
+    storage: |extent|::ZeroedExtent,
     count: u64
 ) -> PageRun<T>
     requires embed(size_of::<T>()) > 0, embed(count) * embed(size_of::<T>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<T>()) == 0
@@ -585,15 +585,15 @@ public machine adopt_zeroed_page<T>(
     let outcome: PageRun<T> = match count == 0u64 {
         true -> {
             let empty_run: Run<T> = empty_at_address::<T>(storage.base);
-            let tail_extent: |ext|::Extent = |ext|::forget_zeroed(move storage);
+            let tail_extent: |extent|::Extent = |extent|::forget_zeroed(move storage);
             PageRun { run: move empty_run, tail_slack: move tail_extent }
         },
         false -> {
             let occupied_bytes: u64 = count * size_of::<T>();
-            let parts: |ext|::ZeroedExtentParts = |ext|::split_zeroed_extent(move storage, occupied_bytes);
+            let parts: |extent|::ZeroedExtentParts = |extent|::split_zeroed_extent(move storage, occupied_bytes);
             let { taken, rest } = move parts;
             let live_run: Run<T> = adopt_zeroed::<T>(move taken, count);
-            let tail_extent: |ext|::Extent = |ext|::forget_zeroed(move rest);
+            let tail_extent: |extent|::Extent = |extent|::forget_zeroed(move rest);
             PageRun { run: move live_run, tail_slack: move tail_extent }
         }
     };
@@ -604,19 +604,19 @@ public machine adopt_zeroed_page<T>(
 // and recompose the exact original page-rounded `Extent` (including tail slack).
 public machine retire_plain_page<T>(
     page_run: PageRun<T>
-) -> |ext|::Extent
+) -> |extent|::Extent
     ensures result.base == page_run.run.base, embed(result.length) == embed(page_run.run.count) * embed(size_of::<T>()) + embed(page_run.tail_slack.length)
     reaches none
 {
     let { run, tail_slack } = move page_run;
-    let outcome: |ext|::Extent = match run.count == 0u64 {
+    let outcome: |extent|::Extent = match run.count == 0u64 {
         true -> {
             retire_empty::<T>(move run);
             move tail_slack
         },
         false -> {
-            let vacated_prefix: |ext|::Extent = retire_plain::<T>(move run);
-            |ext|::merge_extents(move vacated_prefix, move tail_slack)
+            let vacated_prefix: |extent|::Extent = retire_plain::<T>(move run);
+            |extent|::merge_extents(move vacated_prefix, move tail_slack)
         }
     };
     outcome

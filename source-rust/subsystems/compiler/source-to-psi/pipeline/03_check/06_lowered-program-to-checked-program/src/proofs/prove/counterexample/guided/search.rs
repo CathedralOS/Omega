@@ -235,7 +235,7 @@ impl Prover<'_> {
                 Ok(false) => None,
                 Err(fail) => Some(fail),
             };
-            let seed_idx = relevant_disj
+            let seed_index = relevant_disj
                 .or_else(|| {
                     fail.and_then(|failure| {
                         self.find_disjunction_for_failure(
@@ -256,10 +256,10 @@ impl Prover<'_> {
                         )
                     })
                 });
-            let Some(seed_idx) = seed_idx else {
+            let Some(seed_index) = seed_index else {
                 continue;
             };
-            let Some(seed_arms) = assumption_at(seed_idx)
+            let Some(seed_arms) = assumption_at(seed_index)
                 .and_then(|proposition| first_conjunctive_disjunction(proposition, 6))
             else {
                 continue;
@@ -505,7 +505,7 @@ impl Prover<'_> {
                 ) {
                     Ok(_) => return true,
                     Err(fail) => {
-                        let next_idx = match fail {
+                        let next_index = match fail {
                             GuidedFail::Assumption(assumption_index)
                                 if assumption_at(assumption_index).is_some_and(|proposition| {
                                     first_conjunctive_disjunction(proposition, 6).is_some()
@@ -537,7 +537,7 @@ impl Prover<'_> {
                             }
                             tried_implications.push(failed_idx);
                         }
-                        let Some(next_idx) = next_idx else {
+                        let Some(next_index) = next_index else {
                             if budget > 0 {
                                 budget -= 1;
                                 if self
@@ -558,14 +558,14 @@ impl Prover<'_> {
                             }
                             break;
                         };
-                        let Some(next_arms) = assumption_at(next_idx)
+                        let Some(next_arms) = assumption_at(next_index)
                             .and_then(|proposition| first_conjunctive_disjunction(proposition, 6))
                         else {
                             break;
                         };
                         let mut merged = false;
-                        for (arm_idx, next_arm) in next_arms.iter().enumerate() {
-                            if tried_repair_arms.contains(&(next_idx, arm_idx)) {
+                        for (arm_index, next_arm) in next_arms.iter().enumerate() {
+                            if tried_repair_arms.contains(&(next_index, arm_index)) {
                                 continue;
                             }
                             if eval_prop_fast(
@@ -580,9 +580,9 @@ impl Prover<'_> {
                             }
                             let mut candidate = hints.clone();
                             if self.collect_proposition_hints(next_arm, &mut candidate, true, 16) {
-                                tried_repair_arms.push((next_idx, arm_idx));
-                                if !committed_disjs.contains(&next_idx) {
-                                    committed_disjs.push(next_idx);
+                                tried_repair_arms.push((next_index, arm_index));
+                                if !committed_disjs.contains(&next_index) {
+                                    committed_disjs.push(next_index);
                                 }
                                 hints = candidate;
                                 merged = true;
@@ -753,9 +753,9 @@ pub(super) fn arm_compatible_with_intervals(
             .iter()
             .all(|part| arm_compatible_with_intervals(part, intervals, depth - 1)),
         Proposition::Equal(left, right) => {
-            for (lhs, rhs) in [(left, right), (right, left)] {
-                if let ScalarTerm::Value { id, .. } = lhs
-                    && let Some((_, lit)) = rhs.integer_value()
+            for (left_operand, right_operand) in [(left, right), (right, left)] {
+                if let ScalarTerm::Value { id, .. } = left_operand
+                    && let Some((_, lit)) = right_operand.integer_value()
                     && let Some(Some(range)) = intervals.get(*id)
                     && !range.contains_integer(lit)
                 {
@@ -860,8 +860,8 @@ pub(super) fn arm_compatible_with_intervals(
     }
 }
 
-pub(super) fn scalar_type_extremal(ty: ScalarType, upper: bool) -> Option<ScalarTerm> {
-    match ty {
+pub(super) fn scalar_type_extremal(value_type: ScalarType, upper: bool) -> Option<ScalarTerm> {
+    match value_type {
         ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
         ScalarType::Integer(integer) if integer.bits().is_some() => {
             Interval::carrier_endpoint(integer, upper)?.scalar(integer)

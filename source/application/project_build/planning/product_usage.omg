@@ -8,12 +8,12 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/storage/relocation.omg as rel;
-use {omega_source}/source.omg as src;
+use {syntax_trees_text}/storage/relocation.omg;
+use {omega_source}/source.omg as source_tools;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {system}/console/stderr.omg as err;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/console/stderr.omg;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 data Declaration [copy] {
     symbol: u32;
@@ -25,8 +25,8 @@ data Declaration [copy] {
 }
 
 data UsageBuffers [linear] {
-    rows: |db|::DynamicBuffer<Declaration>;
-    queue: |db|::DynamicBuffer<u64>;
+    rows: |dynamic_buffer|::DynamicBuffer<Declaration>;
+    queue: |dynamic_buffer|::DynamicBuffer<u64>;
 }
 
 data UsageBuffersOutcome {
@@ -37,40 +37,40 @@ data UsageBuffersOutcome {
 machine release_usage_buffers(
     buffers: UsageBuffers
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { rows, queue } = move buffers;
-    |db|::release::<u64>(move queue);
-    |db|::release::<Declaration>(move rows);
+    |dynamic_buffer|::release::<u64>(move queue);
+    |dynamic_buffer|::release::<Declaration>(move rows);
 }
 
 machine allocate_usage_buffers(
     limit: u64
 ) -> UsageBuffersOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: UsageBuffersOutcome = match |db|::allocate::<Declaration>(limit) {
-        |db|::CreateOutcome::Failed -> UsageBuffersOutcome::Failed,
-        |db|::CreateOutcome::Ok { buffer as raw_rows } ->
-            match |db|::resize_zeroed::<Declaration>(move raw_rows, limit) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<Declaration>(move unchanged);
+    let outcome: UsageBuffersOutcome = match |dynamic_buffer|::allocate::<Declaration>(limit) {
+        |dynamic_buffer|::CreateOutcome::Failed -> UsageBuffersOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_rows } ->
+            match |dynamic_buffer|::resize_zeroed::<Declaration>(move raw_rows, limit) {
+                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |dynamic_buffer|::release::<Declaration>(move unchanged);
                     UsageBuffersOutcome::Failed
                 },
-                |db|::GrowOutcome::Ok { buffer as rows } ->
-                    match |db|::allocate::<u64>(limit) {
-                        |db|::CreateOutcome::Failed -> {
-                            |db|::release::<Declaration>(move rows);
+                |dynamic_buffer|::GrowOutcome::Ok { buffer as rows } ->
+                    match |dynamic_buffer|::allocate::<u64>(limit) {
+                        |dynamic_buffer|::CreateOutcome::Failed -> {
+                            |dynamic_buffer|::release::<Declaration>(move rows);
                             UsageBuffersOutcome::Failed
                         },
-                        |db|::CreateOutcome::Ok { buffer as raw_queue } ->
-                            match |db|::resize_zeroed::<u64>(move raw_queue, limit) {
-                                |db|::GrowOutcome::Failed { buffer as unchanged_q } -> {
-                                    |db|::release::<u64>(move unchanged_q);
-                                    |db|::release::<Declaration>(move rows);
+                        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_queue } ->
+                            match |dynamic_buffer|::resize_zeroed::<u64>(move raw_queue, limit) {
+                                |dynamic_buffer|::GrowOutcome::Failed { buffer as unchanged_q } -> {
+                                    |dynamic_buffer|::release::<u64>(move unchanged_q);
+                                    |dynamic_buffer|::release::<Declaration>(move rows);
                                     UsageBuffersOutcome::Failed
                                 },
-                                |db|::GrowOutcome::Ok { buffer as queue } ->
+                                |dynamic_buffer|::GrowOutcome::Ok { buffer as queue } ->
                                     UsageBuffersOutcome::Ok { buffers: UsageBuffers { rows: move rows, queue: move queue } }
                             }
                     }
@@ -214,7 +214,7 @@ machine follow(
         index >= checked.parsed.roots.tables.expressions.spans.length || index >= checked.resolved.expr_syms.length || index >= checked.typed.call_targets.length ->
             false,
         _ -> {
-            let span_row: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(@checked.parsed.roots.tables.expressions, index);
+            let span_row: |relocation|::SyntaxSourceSpan = |values|::expr_spans_get(@checked.parsed.roots.tables.expressions, index);
             let start: u64 = span_row.span.start as u64;
             let end: u64 = span_row.span.end as u64;
             match {
@@ -278,14 +278,14 @@ machine report(
             match !row.live && row.first < row.last && row.last <= source.length {
                 true -> {
                     mutable position: [u8; 42];
-                    let length: u64 = |src|::format_source_position(source, row.first, @mutable position[..]);
-                    |err|::ErrorConsole::write("warning: unused machine `");
-                    |err|::ErrorConsole::write(@source[row.first..row.last]);
-                    |err|::ErrorConsole::write_line("`");
-                    |err|::ErrorConsole::write("    at ");
-                    |err|::ErrorConsole::write(prefix);
-                    |err|::ErrorConsole::write(member);
-                    |err|::ErrorConsole::write_line(@position[..length]);
+                    let length: u64 = |source_tools|::format_source_position(source, row.first, @mutable position[..]);
+                    |stderr|::ErrorConsole::write("warning: unused machine `");
+                    |stderr|::ErrorConsole::write(@source[row.first..row.last]);
+                    |stderr|::ErrorConsole::write_line("`");
+                    |stderr|::ErrorConsole::write("    at ");
+                    |stderr|::ErrorConsole::write(prefix);
+                    |stderr|::ErrorConsole::write(member);
+                    |stderr|::ErrorConsole::write_line(@position[..length]);
                 },
                 false -> {}
             };
@@ -321,7 +321,7 @@ public machine warn(
     bound_pool: @[u8],
     checked: @|frontend|::Stage06Workspace
 )
-    reaches |process|::StandardError + |vm|::OsPageMemory
+    reaches |process|::StandardError + |virtual_memory|::OsPageMemory
 {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let path: u64 = captured.path.start;
@@ -348,8 +348,8 @@ public machine warn(
                         @bound_pool[first..first + captured.source.len],
                         |ir|::machines_at(@checked.lowered, id - 1).sym_id,
                         limit,
-                        |db|::as_mut_slice::<Declaration>(@mutable buffers.rows),
-                        |db|::as_mut_slice::<u64>(@mutable buffers.queue)
+                        |dynamic_buffer|::as_mut_slice::<Declaration>(@mutable buffers.rows),
+                        |dynamic_buffer|::as_mut_slice::<u64>(@mutable buffers.queue)
                     );
                     release_usage_buffers(move buffers);
                 }

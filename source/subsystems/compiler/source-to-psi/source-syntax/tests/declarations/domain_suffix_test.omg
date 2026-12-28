@@ -1,14 +1,14 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/domains.omg;
 use {source_parser_token_input}/token_input.omg as input;
-use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/references.omg;
 use {psi_tokens}/keywords.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as clauses;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/types/types.omg;
-use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/expressions/values.omg;
 
 public trait DomainSuffixTests {
@@ -166,8 +166,8 @@ public machine test_domain_refinement_keeps_parent_before_written_facts()
             };
             match |values|::expr_nodes_get(@file.roots.tables.expressions, 0) {
                 |values|::ExpressionNode::Name { members, extra } -> {
-                    let name: |ids|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
-                    check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4);
+                    let name: |identifiers|::Identifier = |values|::name_identifier(@file.roots.tables.expressions, members, extra);
+                    check(name.kind == |identifiers|::IDENT_KIND_OWNED && name.owned_len == 4);
                     check(members.start.arena_index == 4 && members.count == 1);
                     check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[..4], "self"));
                 },
@@ -320,7 +320,7 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
             check(file.roots.count == 2);
             match |parser|::root_items_get(@file.roots, 0) {
                 |parser|::Root::Domain { declaration } -> {
-                    check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.target_type.arena_index == 5u32);
+                    check(declaration.carrier.kind == |identifiers|::IDENT_KIND_MISSING && declaration.target_type.arena_index == 5u32);
                     check(declaration.requires_facts.count == 1u32 && declaration.name.owned_len == 22);
                     check(declaration.name.source_span.span.start == 26 && declaration.name.source_span.span.end == 30);
                     check(file.roots.tables.type_references.generated_names.owned_len == 22);
@@ -347,7 +347,7 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
                 _ -> check(false)
             };
             match |parser|::root_items_get(@file.roots, 1) {
-                |parser|::Root::Domain { declaration } -> check(declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED),
+                |parser|::Root::Domain { declaration } -> check(declaration.name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED),
                 _ -> check(false)
             };
             |syntax|::parsed_text_release(move file);
@@ -370,14 +370,14 @@ public machine test_domain_target_label_commits_only_when_the_member_fits()
             let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
             check(scan.status == |lexer|::OK);
             let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
-            let base: u64 = |ids|::IDENT_TEXT_CAP - expected.length;
+            let base: u64 = |identifiers|::IDENT_TEXT_CAP - expected.length;
             file.roots.tables.type_references.generated_names.owned_len = base + 1;
-            match |refs|::stack_create() {
-                |refs|::StackCreateOutcome::Failed -> {
+            match |references|::stack_create() {
+                |references|::StackCreateOutcome::Failed -> {
                     crash Trap;
                 },
-                |refs|::StackCreateOutcome::Ok { stack as created } -> {
-                    mutable reference_stack: |refs|::Stack = move created;
+                |references|::StackCreateOutcome::Ok { stack as created } -> {
+                    mutable reference_stack: |references|::Stack = move created;
                     check(|domains|::parse_domain_definition(
                         source,
                         @file.tokens,
@@ -400,10 +400,10 @@ public machine test_domain_target_label_commits_only_when_the_member_fits()
                         @mutable file.roots.tables,
                         @mutable reference_stack
                     ) in |domains|::Result::Parsed);
-                    |refs|::stack_release(move reference_stack);
+                    |references|::stack_release(move reference_stack);
                 }
             };
-            check(file.roots.tables.type_references.generated_names.owned_len == |ids|::IDENT_TEXT_CAP);
+            check(file.roots.tables.type_references.generated_names.owned_len == |identifiers|::IDENT_TEXT_CAP);
             check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[base..], expected));
             |syntax|::parsed_text_release(move file);
         }
@@ -447,7 +447,7 @@ public machine test_domain_selections_retain_arguments_alongside_predicates()
             match |parser|::root_items_get(@file.roots, 0) {
                 |parser|::Root::Domain { declaration } -> {
                     check(declaration.requires_facts.count == 1u32);
-                    check(declaration.classification in |decl|::DomainClassification::ProgressProfile);
+                    check(declaration.classification in |declarations|::DomainClassification::ProgressProfile);
                     check(declaration.access_policy.arena_index == 3);
                 },
                 _ -> check(false)
@@ -507,7 +507,7 @@ public machine test_domain_clauses_follow_the_declaration_head()
             check(|syntax|::parse_text("domain T::D;", @mutable file) in |syntax|::ParseResult::Complete);
             match |parser|::root_items_get(@file.roots, 0) {
                 |parser|::Root::Domain { declaration } -> {
-                    check(declaration.classification in |decl|::DomainClassification::Absent);
+                    check(declaration.classification in |declarations|::DomainClassification::Absent);
                     check(declaration.access_policy.arena_index == 0);
                 },
                 _ -> check(false)

@@ -73,10 +73,10 @@ pub(in crate::descriptors::descriptor_results) fn erased_argument_runtime_prefix
     let mut current_type = root;
     let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
     for (index, segment) in path.iter().enumerate() {
-        let decl = types.find(current_type)?;
+        let declaration = types.find(current_type)?;
         match segment {
             StructuralPathSegment::Referent if case_fields.is_none() => {
-                let StructuralTypeShape::Reference { referent, .. } = decl.shape else {
+                let StructuralTypeShape::Reference { referent, .. } = declaration.shape else {
                     return None;
                 };
                 current_type = referent;
@@ -84,21 +84,21 @@ pub(in crate::descriptors::descriptor_results) fn erased_argument_runtime_prefix
             StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. }
                 if case_fields.is_none() =>
             {
-                current_type = match decl.shape {
+                current_type = match declaration.shape {
                     StructuralTypeShape::FixedArray { element, .. }
                     | StructuralTypeShape::ElementView { element, .. } => element,
                     _ => return None,
                 };
             }
             StructuralPathSegment::Case(case_id) if case_fields.is_none() => {
-                let cases = decl.shape.sum_cases()?;
+                let cases = declaration.shape.sum_cases()?;
                 let case = exactly_one(cases.iter(), |candidate| candidate.id == *case_id)?;
                 case_fields = Some(case.fields.as_slice());
             }
             StructuralPathSegment::Field(field_identity) => {
                 let fields: &[terminal_psi::StructuralFieldDeclaration] = match case_fields.take() {
                     Some(fields) => fields,
-                    None => match &decl.shape {
+                    None => match &declaration.shape {
                         terminal_psi::record_or_mixed_shape_pattern!(fields) => fields.as_slice(),
                         _ => return None,
                     },
@@ -116,8 +116,8 @@ pub(in crate::descriptors::descriptor_results) fn erased_argument_runtime_prefix
                         let StructuralPathSegment::Field(next_identity) = tail_segment else {
                             return None;
                         };
-                        let next_decl = types.find(tail_type?)?;
-                        let next_fields = match &next_decl.shape {
+                        let next_declaration = types.find(tail_type?)?;
+                        let next_fields = match &next_declaration.shape {
                             terminal_psi::record_or_mixed_shape_pattern!(fields) => {
                                 fields.as_slice()
                             }
@@ -805,9 +805,9 @@ pub fn writable_descriptor_slots_indexed(
     actual: &terminal_psi::StructuralArgument,
     slot_kind: DescriptorSlotKind,
 ) -> Option<Vec<DescriptorLocation>> {
-    let ty = *place_types.get(&actual.place)?;
-    let selected = types.descriptor_location(actual.place, ty, &actual.path, None);
-    let inventory = slot_kind.inventory_indexed(types, actual.place, ty)?;
+    let value_type = *place_types.get(&actual.place)?;
+    let selected = types.descriptor_location(actual.place, value_type, &actual.path, None);
+    let inventory = slot_kind.inventory_indexed(types, actual.place, value_type)?;
     // A whole owned argument moves its hidden loans with it. A borrowed
     // argument or an unknown referent cannot establish that transfer.
     if !inventory.unknown_contents.is_empty() {
@@ -820,7 +820,7 @@ pub fn writable_descriptor_slots_indexed(
         {
             return None;
         }
-        let argument_type = crate::runtime_structural_path_tip(types, ty, &actual.path)?;
+        let argument_type = crate::runtime_structural_path_tip(types, value_type, &actual.path)?;
         if argument_type.is_copyable() {
             return None;
         }
@@ -841,13 +841,13 @@ pub fn writable_descriptor_slots_indexed(
 #[cfg(test)]
 #[test]
 fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {
-    let ty = StructuralTypeId::new(1).unwrap();
+    let structural_type_id = StructuralTypeId::new(1).unwrap();
     let home = PlaceId::new(1).unwrap();
     let mut types = [StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
-        id: ty,
+        id: structural_type_id,
         identity: terminal_psi::TerminalIdentityIndex::ABSENT,
         owns_linear_claim: true,
         no_code_affine_cleanup: false,
@@ -860,7 +860,7 @@ fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {
         },
         scalar_restriction: None,
     }];
-    let places = FlatIdMap::from([(home, ty)]);
+    let places = FlatIdMap::from([(home, structural_type_id)]);
     let mut argument = StructuralArgument {
         place: home,
         path: Vec::new(),

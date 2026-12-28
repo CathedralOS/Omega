@@ -2,8 +2,8 @@
 // and Product scopes have independent guest namespaces and lifetimes.
 use {cli_options}/directories.omg;
 use {platform_custody}/directories/directory_mappings.omg as mounts;
-use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data Scope {
     windows: bool8;
@@ -13,13 +13,13 @@ public data Scope {
 
 public data Storage {
     case Empty;
-    case Mapped(entries: |db|::DynamicBuffer<|mounts|::MountEntry>, names: |db|::DynamicBuffer<u8>);
+    case Mapped(entries: |dynamic_buffer|::DynamicBuffer<|mounts|::MountEntry>, names: |dynamic_buffer|::DynamicBuffer<u8>);
 }
 
 public machine release(
     scope: Scope
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { windows as _, header as _, storage } = move scope;
     release_storage(move storage);
@@ -28,13 +28,13 @@ public machine release(
 machine release_storage(
     storage: Storage
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     match move storage {
         Storage::Empty -> {},
         Storage::Mapped { entries, names } -> {
-            |db|::release::<u8>(move names);
-            |db|::release::<|mounts|::MountEntry>(move entries);
+            |dynamic_buffer|::release::<u8>(move names);
+            |dynamic_buffer|::release::<|mounts|::MountEntry>(move entries);
         }
     };
 }
@@ -53,17 +53,17 @@ machine allocate(
     scope: @mutable Scope,
     bytes: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: bool8 = match |db|::allocate::<|mounts|::MountEntry>(1) {
-        |db|::CreateOutcome::Failed -> false,
-        |db|::CreateOutcome::Ok { buffer as entries } -> {
-            match |db|::allocate::<u8>(bytes) {
-                |db|::CreateOutcome::Failed -> {
-                    |db|::release::<|mounts|::MountEntry>(move entries);
+    let outcome: bool8 = match |dynamic_buffer|::allocate::<|mounts|::MountEntry>(1) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as entries } -> {
+            match |dynamic_buffer|::allocate::<u8>(bytes) {
+                |dynamic_buffer|::CreateOutcome::Failed -> {
+                    |dynamic_buffer|::release::<|mounts|::MountEntry>(move entries);
                     false
                 },
-                |db|::CreateOutcome::Ok { buffer as names } -> {
+                |dynamic_buffer|::CreateOutcome::Ok { buffer as names } -> {
                     let windows: bool8 = scope.windows;
                     let old: Scope = move $scope;
                     $scope = Scope {
@@ -85,7 +85,7 @@ public machine retain(
     mapping: @[u8],
     writable: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let ready: bool8 = match scope.header.count == 0 {
         true -> allocate(scope, mapping.length),
@@ -104,7 +104,7 @@ machine append(
     writable: bool8,
     windows: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     transition storage {
         Storage::Empty -> false,
@@ -114,22 +114,29 @@ machine append(
 
 machine insert(
     header: @mutable |mounts|::DirectoryMappingsHeader,
-    entries: @mutable |db|::DynamicBuffer<|mounts|::MountEntry>,
-    names: @mutable |db|::DynamicBuffer<u8>,
+    entries: @mutable |dynamic_buffer|::DynamicBuffer<|mounts|::MountEntry>,
+    names: @mutable |dynamic_buffer|::DynamicBuffer<u8>,
     mapping: @[u8],
     writable: bool8,
     windows: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let size: u64 = header.pool_used;
     let used: u64 = header.count;
     let outcome: bool8 = match {
         used == 18446744073709551615 || mapping.length > 18446744073709551615 - size -> false,
-        !|db|::ensure_len_zeroed_in_place::<|mounts|::MountEntry>(entries, used + 1) -> false,
-        !|db|::ensure_len_zeroed_in_place::<u8>(names, size + mapping.length) -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<|mounts|::MountEntry>(entries, used + 1) -> false,
+        !|dynamic_buffer|::ensure_len_zeroed_in_place::<u8>(names, size + mapping.length) -> false,
         _ ->
-            |directories|::insert(header, |db|::as_mut_slice::<|mounts|::MountEntry>(entries), |db|::as_mut_slice::<u8>(names), mapping, writable, windows) == |mounts|::MAP_OK
+            |directories|::insert(
+                header,
+                |dynamic_buffer|::as_mut_slice::<|mounts|::MountEntry>(entries),
+                |dynamic_buffer|::as_mut_slice::<u8>(names),
+                mapping,
+                writable,
+                windows
+            ) == |mounts|::MAP_OK
     };
     outcome
 }

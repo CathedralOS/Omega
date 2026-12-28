@@ -326,8 +326,8 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
     // admitted installation authority may authorize it, not that geometry.
     {
         let mut blocks = target.functions[0].graph.blocks.to_vec();
-        let mut ops = blocks[0].operations.to_vec();
-        ops[0].kind = TargetUnitOperation::StaticInterrupt {
+        let mut operations = blocks[0].operations.to_vec();
+        operations[0].kind = TargetUnitOperation::StaticInterrupt {
             psi_operation: op(1),
             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
             operation: language_core::static_interrupts::StaticInterruptOperation::FinishCompletion,
@@ -339,7 +339,7 @@ fn retained_interrupt_geometry_does_not_authorize_an_unassociated_helper() {
             indices: Vec::new().into(),
             result_home: None,
         };
-        blocks[0].operations = ops.into();
+        blocks[0].operations = operations.into();
         target.functions[0].graph.blocks = blocks.into();
     }
     let geometry =
@@ -634,9 +634,9 @@ fn selection_honors_the_stored_call_plan_without_recomputing_it() {
     moved.arguments = moved_args.into();
     assert!(moved.stored_plan_placements(policy).is_none());
     let mut missing = call.clone();
-    let mut missing_args = missing.arguments.to_vec();
-    missing_args.pop();
-    missing.arguments = missing_args.into();
+    let mut missing_arguments = missing.arguments.to_vec();
+    missing_arguments.pop();
+    missing.arguments = missing_arguments.into();
     assert!(missing.stored_plan_placements(policy).is_none());
     let foreign = CallingPolicy::native_for_target(NativeTarget::linux_arm64());
     assert!(call.stored_plan_placements(foreign).is_none());

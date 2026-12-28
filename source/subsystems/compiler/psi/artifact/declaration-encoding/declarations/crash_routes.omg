@@ -78,27 +78,27 @@ public machine write(
 
 machine write_alternatives(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     alternatives: Alternatives,
     reader: @mutable |wire|::WireReader,
     predicates: @[u8]
 ) -> u8 {
     let outcome: u8 = match alternatives {
         Alternatives::Truth -> {
-            let status: u8 = |wire|::write_u32(writer, out, 1);
+            let status: u8 = |wire|::write_u32(writer, output_bytes, 1);
             match status == |codec|::CODEC_OK {
                 false -> status,
-                true -> |wire|::write_u8(writer, out, |tags|::CRASH_GUARD_TRUTH)
+                true -> |wire|::write_u8(writer, output_bytes, |tags|::CRASH_GUARD_TRUTH)
             }
         },
         Alternatives::Predicates { count } ->
             match count == 0 {
                 true -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 false -> {
-                    let status: u8 = |wire|::write_u32(writer, out, count);
+                    let status: u8 = |wire|::write_u32(writer, output_bytes, count);
                     match status == |codec|::CODEC_OK {
                         false -> status,
-                        true -> write_predicates(writer, out, reader, predicates, count, |propositions|::Statement { .. })
+                        true -> write_predicates(writer, output_bytes, reader, predicates, count, |propositions|::Statement { .. })
                     }
                 }
             }
@@ -108,7 +108,7 @@ machine write_alternatives(
 
 machine write_predicates(
     writer: @mutable |wire|::WireWriter,
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     reader: @mutable |wire|::WireReader,
     predicates: @[u8],
     remaining: u32,
@@ -126,14 +126,14 @@ machine write_predicates(
                 current.status != |codec|::CODEC_OK -> current.status,
                 end <= start || end > predicates.length -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
-                    let tag: u8 = |wire|::write_u8(writer, out, |tags|::CRASH_GUARD_PREDICATE);
+                    let tag: u8 = |wire|::write_u8(writer, output_bytes, |tags|::CRASH_GUARD_PREDICATE);
                     let status: u8 = match tag == |codec|::CODEC_OK {
                         false -> tag,
-                        true -> |wire|::write_bytes(writer, out, @predicates[start..end])
+                        true -> |wire|::write_bytes(writer, output_bytes, @predicates[start..end])
                     };
                     match status == |codec|::CODEC_OK {
                         false -> status,
-                        true -> write_predicates(writer, out, reader, predicates, remaining - 1, current)
+                        true -> write_predicates(writer, output_bytes, reader, predicates, remaining - 1, current)
                     }
                 }
             }

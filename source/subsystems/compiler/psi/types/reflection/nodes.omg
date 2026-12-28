@@ -146,17 +146,17 @@ public machine node_invalid(
 }
 
 public machine schema_push_node_slice(
-    hdr: @mutable SchemaGraphHeader,
+    schema_graph_header: @mutable SchemaGraphHeader,
     nodes: @mutable [SchemaNode],
     node: SchemaNode
 ) -> u32
     reaches none
 {
-    let outcome: u32 = match hdr.node_count < nodes.length && hdr.node_count <= 4294967295u64 {
+    let outcome: u32 = match schema_graph_header.node_count < nodes.length && schema_graph_header.node_count <= 4294967295u64 {
         true -> {
-            let node_index: u64 = hdr.node_count;
+            let node_index: u64 = schema_graph_header.node_count;
             nodes[node_index] = node;
-            hdr.node_count = node_index + 1u64;
+            schema_graph_header.node_count = node_index + 1u64;
             node_index as u32
         },
         false -> 0u32
@@ -165,27 +165,27 @@ public machine schema_push_node_slice(
 }
 
 public machine schema_init_slice(
-    hdr: @mutable SchemaGraphHeader,
+    schema_graph_header: @mutable SchemaGraphHeader,
     nodes: @mutable [SchemaNode],
     authority_kind: u8
 ) -> bool8
     reaches none
 {
-    hdr.node_count = 0u64;
-    hdr.root = 0u32;
-    hdr.authority_kind = authority_kind;
-    hdr.requester = text_none();
-    hdr.source_revision = text_none();
-    hdr.revision = 0u64;
-    hdr.bytes_len = 0u64;
-    hdr.handles_len = 0u64;
-    hdr.u64s_len = 0u64;
-    hdr.tparams_len = 0u64;
-    hdr.lifetimes_len = 0u64;
+    schema_graph_header.node_count = 0u64;
+    schema_graph_header.root = 0u32;
+    schema_graph_header.authority_kind = authority_kind;
+    schema_graph_header.requester = text_none();
+    schema_graph_header.source_revision = text_none();
+    schema_graph_header.revision = 0u64;
+    schema_graph_header.bytes_len = 0u64;
+    schema_graph_header.handles_len = 0u64;
+    schema_graph_header.u64s_len = 0u64;
+    schema_graph_header.tparams_len = 0u64;
+    schema_graph_header.lifetimes_len = 0u64;
     let outcome: bool8 = match nodes.length > 0u64 {
         true -> {
             // Slot 0 is always NODE_INVALID (matches SchemaNodeHandle::INVALID).
-            _ = schema_push_node_slice(hdr, nodes, node_invalid());
+            _ = schema_push_node_slice(schema_graph_header, nodes, node_invalid());
             true
         },
         false -> false
@@ -194,18 +194,18 @@ public machine schema_init_slice(
 }
 
 public machine schema_push_bytes_slice(
-    hdr: @mutable SchemaGraphHeader,
+    schema_graph_header: @mutable SchemaGraphHeader,
     bytes: @mutable [u8],
     source: @[u8]
 ) -> TextSpan
     reaches none
 {
-    let outcome: TextSpan = match hdr.bytes_len <= bytes.length && source.length <= bytes.length - hdr.bytes_len && hdr.bytes_len <= 4294967295u64
-            && source.length <= 4294967295u64 {
+    let outcome: TextSpan = match schema_graph_header.bytes_len <= bytes.length && source.length <= bytes.length - schema_graph_header.bytes_len
+            && schema_graph_header.bytes_len <= 4294967295u64 && source.length <= 4294967295u64 {
         true -> {
-            let start: u64 = hdr.bytes_len;
+            let start: u64 = schema_graph_header.bytes_len;
             copy(bytes, source, start, 0u64);
-            hdr.bytes_len = start + source.length;
+            schema_graph_header.bytes_len = start + source.length;
             TextSpan { start: start as u32, len: source.length as u32, some: true }
         },
         false -> text_none()
@@ -233,18 +233,18 @@ public machine schema_push_bytes_slice(
 }
 
 public machine schema_push_handles_slice(
-    hdr: @mutable SchemaGraphHeader,
+    schema_graph_header: @mutable SchemaGraphHeader,
     handles: @mutable [u32],
     source: @[u32]
 ) -> RangeSpan
     reaches none
 {
-    let outcome: RangeSpan = match hdr.handles_len <= handles.length && source.length <= handles.length - hdr.handles_len && hdr.handles_len <= 4294967295u64
-            && source.length <= 4294967295u64 {
+    let outcome: RangeSpan = match schema_graph_header.handles_len <= handles.length && source.length <= handles.length - schema_graph_header.handles_len
+            && schema_graph_header.handles_len <= 4294967295u64 && source.length <= 4294967295u64 {
         true -> {
-            let start: u64 = hdr.handles_len;
+            let start: u64 = schema_graph_header.handles_len;
             copy_h(handles, source, start, 0u64);
-            hdr.handles_len = start + source.length;
+            schema_graph_header.handles_len = start + source.length;
             RangeSpan { start: start as u32, len: source.length as u32 }
         },
         false -> range_empty()
@@ -272,18 +272,18 @@ public machine schema_push_handles_slice(
 }
 
 public machine schema_push_u64s_slice(
-    hdr: @mutable SchemaGraphHeader,
+    schema_graph_header: @mutable SchemaGraphHeader,
     u64s: @mutable [u64],
     source: @[u64]
 ) -> RangeSpan
     reaches none
 {
-    let outcome: RangeSpan = match hdr.u64s_len <= u64s.length && source.length <= u64s.length - hdr.u64s_len && hdr.u64s_len <= 4294967295u64
-            && source.length <= 4294967295u64 {
+    let outcome: RangeSpan = match schema_graph_header.u64s_len <= u64s.length && source.length <= u64s.length - schema_graph_header.u64s_len
+            && schema_graph_header.u64s_len <= 4294967295u64 && source.length <= 4294967295u64 {
         true -> {
-            let start: u64 = hdr.u64s_len;
+            let start: u64 = schema_graph_header.u64s_len;
             copy_u(u64s, source, start, 0u64);
-            hdr.u64s_len = start + source.length;
+            schema_graph_header.u64s_len = start + source.length;
             RangeSpan { start: start as u32, len: source.length as u32 }
         },
         false -> range_empty()
@@ -312,19 +312,19 @@ public machine schema_push_u64s_slice(
 
 machine span_in_bounds_slice(
     bytes: @[u8],
-    bytes_len: u64,
+    bytes_length: u64,
     span: TextSpan
 ) -> bool8
     reaches none
 {
     let start: u64 = span.start as u64;
     let length: u64 = span.len as u64;
-    bytes_len <= bytes.length && start <= bytes_len && length <= bytes_len - start
+    bytes_length <= bytes.length && start <= bytes_length && length <= bytes_length - start
 }
 
 machine span_bytes_eq_slice(
     bytes: @[u8],
-    bytes_len: u64,
+    bytes_length: u64,
     left: TextSpan,
     right: TextSpan
 ) -> bool8
@@ -334,8 +334,11 @@ machine span_bytes_eq_slice(
     let left_length: u64 = left.len as u64;
     let right_start: u64 = right.start as u64;
     let right_length: u64 = right.len as u64;
-    let outcome: bool8 = match left_length == right_length && span_in_bounds_slice(bytes, bytes_len, left) && span_in_bounds_slice(bytes, bytes_len, right)
-            && left_start <= bytes.length && left_length <= bytes.length - left_start && right_start <= bytes.length && left_length <= bytes.length - right_start {
+    let outcome: bool8 = match left_length == right_length && span_in_bounds_slice(bytes, bytes_length, left) && span_in_bounds_slice(
+            bytes,
+            bytes_length,
+            right
+        ) && left_start <= bytes.length && left_length <= bytes.length - left_start && right_start <= bytes.length && left_length <= bytes.length - right_start {
         true ->
             match left_start == right_start {
                 true -> true,
@@ -375,7 +378,7 @@ machine span_bytes_eq_slice(
 // Lexicographic byte-span comparison: 0 = less, 1 = equal, 2 = greater, 3 = invalid span.
 machine span_bytes_cmp_slice(
     bytes: @[u8],
-    bytes_len: u64,
+    bytes_length: u64,
     left: TextSpan,
     right: TextSpan
 ) -> u8
@@ -385,7 +388,7 @@ machine span_bytes_cmp_slice(
     let left_length: u64 = left.len as u64;
     let right_start: u64 = right.start as u64;
     let right_length: u64 = right.len as u64;
-    let outcome: u8 = match span_in_bounds_slice(bytes, bytes_len, left) && span_in_bounds_slice(bytes, bytes_len, right) && left_start <= bytes.length
+    let outcome: u8 = match span_in_bounds_slice(bytes, bytes_length, left) && span_in_bounds_slice(bytes, bytes_length, right) && left_start <= bytes.length
             && left_length <= bytes.length - left_start && right_start <= bytes.length && right_length <= bytes.length - right_start {
         true -> {
             match left_start == right_start && left_length == right_length {
@@ -451,22 +454,22 @@ machine span_bytes_cmp_slice(
 
 machine param_position_cmp_slice(
     bytes: @[u8],
-    bytes_len: u64,
+    bytes_length: u64,
     left_owner: TextSpan,
-    left_pos: u32,
+    left_position: u32,
     right_owner: TextSpan,
-    right_pos: u32
+    right_position: u32
 ) -> u8
     reaches none
 {
-    let owner_order: u8 = span_bytes_cmp_slice(bytes, bytes_len, left_owner, right_owner);
+    let owner_order: u8 = span_bytes_cmp_slice(bytes, bytes_length, left_owner, right_owner);
     let outcome: u8 = match owner_order != 1u8 {
         true -> owner_order,
         false ->
-            match left_pos == right_pos {
+            match left_position == right_position {
                 true -> 1u8,
                 false ->
-                    match left_pos < right_pos {
+                    match left_position < right_position {
                         true -> 0u8,
                         false -> 2u8
                     }
@@ -478,7 +481,7 @@ machine param_position_cmp_slice(
 // Validates `SemanticSchemaGraph::from_nodes` structural invariants over caller-owned slices:
 // root declaration, dependent identity/revision, parameter binders, and coverage.
 public machine schema_validate_slice(
-    hdr: SchemaGraphHeader,
+    schema_graph_header: SchemaGraphHeader,
     nodes: @[SchemaNode],
     bytes: @[u8],
     handles: @[u32],
@@ -486,20 +489,32 @@ public machine schema_validate_slice(
 ) -> u8
     reaches none
 {
-    let root_index: u64 = hdr.root as u64;
-    let outcome: u8 = match hdr.node_count > nodes.length || hdr.bytes_len > bytes.length || hdr.handles_len > handles.length || hdr.u64s_len > u64s_cap {
+    let root_index: u64 = schema_graph_header.root as u64;
+    let outcome: u8 = match schema_graph_header.node_count > nodes.length || schema_graph_header.bytes_len > bytes.length || schema_graph_header.handles_len > handles.length
+            || schema_graph_header.u64s_len > u64s_cap {
         true -> SCHEMA_ERR_BAD_ROOT,
         false -> {
-            let node_count: u64 = hdr.node_count;
+            let node_count: u64 = schema_graph_header.node_count;
             match root_index == 0u64 || root_index >= node_count || nodes[root_index].kind != NODE_DECLARATION {
                 true -> SCHEMA_ERR_BAD_ROOT,
                 false -> {
                     let subj: SchemaNode = nodes[root_index];
                     let dep_bad: bool8 = subj.handles_b.len > 0u32 && (!subj.identity_is_hermetic || subj.text_a.len == 0u32 || !subj.text_f.some
-                        || subj.text_f.len == 0u32 || hdr.source_revision.len == 0u32);
+                        || subj.text_f.len == 0u32 || schema_graph_header.source_revision.len == 0u32);
                     match dep_bad {
                         true -> SCHEMA_ERR_DEPENDENT_IDENTITY,
-                        false -> check_nodes(nodes, bytes, hdr.bytes_len, handles, hdr.handles_len, node_count, 0u64, 0u64, subj.handles_b.len as u64)
+                        false ->
+                            check_nodes(
+                                nodes,
+                                bytes,
+                                schema_graph_header.bytes_len,
+                                handles,
+                                schema_graph_header.handles_len,
+                                node_count,
+                                0u64,
+                                0u64,
+                                subj.handles_b.len as u64
+                            )
                     }
                 }
             }
@@ -538,9 +553,17 @@ public machine schema_validate_slice(
                         };
                         match nd.kind == NODE_DECLARATION {
                             true -> {
-                                let st: u8 = check_decl_params(nodes, bytes, bytes_len, handles, handles_len, node_count, nd.handles_b);
-                                match st != SCHEMA_OK {
-                                    true -> st,
+                                let check_declaration_parameters_status: u8 = check_decl_params(
+                                    nodes,
+                                    bytes,
+                                    bytes_len,
+                                    handles,
+                                    handles_len,
+                                    node_count,
+                                    nd.handles_b
+                                );
+                                match check_declaration_parameters_status != SCHEMA_OK {
+                                    true -> check_declaration_parameters_status,
                                     false -> check_nodes(nodes, bytes, bytes_len, handles, handles_len, node_count, node_index + 1u64, next_pc, expected_params)
                                 }
                             },
@@ -717,10 +740,15 @@ public machine schema_validate_slice(
         {
             let outcome: bool8 = match prior_index < limit {
                 true -> {
-                    let prev_h: u64 = handles[start + prior_index] as u64;
-                    match prev_h < node_count {
+                    let previous_handle: u64 = handles[start + prior_index] as u64;
+                    match previous_handle < node_count {
                         true ->
-                            match nodes[prev_h].declaration_position == position && span_bytes_eq_slice(bytes, bytes_len, nodes[prev_h].text_d, owner) {
+                            match nodes[previous_handle].declaration_position == position && span_bytes_eq_slice(
+                                    bytes,
+                                    bytes_len,
+                                    nodes[previous_handle].text_d,
+                                    owner
+                                ) {
                                 true -> true,
                                 false -> has_dup_param(nodes, bytes, bytes_len, handles, node_count, start, limit, owner, position, prior_index + 1u64)
                             },
@@ -756,7 +784,7 @@ machine clear_seen_slice(
 // (direct fields with `owner_case == 0` plus case payload fields whose `owner_case` matches
 // the owning case handle, with zero duplicates via `seen: @mutable [bool]`).
 public machine schema_governed_fields_slice(
-    hdr: SchemaGraphHeader,
+    schema_graph_header: SchemaGraphHeader,
     nodes: @[SchemaNode],
     handles: @[u32],
     seen: @mutable [bool8],
@@ -765,11 +793,12 @@ public machine schema_governed_fields_slice(
     reaches none
 {
     mutable count: u64 = 0u64;
-    let root_index: u64 = hdr.root as u64;
-    let outcome: GovernedFieldsSliceResult = match hdr.node_count > nodes.length || hdr.handles_len > handles.length || hdr.node_count > seen.length {
+    let root_index: u64 = schema_graph_header.root as u64;
+    let outcome: GovernedFieldsSliceResult = match schema_graph_header.node_count > nodes.length || schema_graph_header.handles_len > handles.length
+            || schema_graph_header.node_count > seen.length {
         true -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_ROOT, count: 0u64 },
         false -> {
-            let node_count: u64 = hdr.node_count;
+            let node_count: u64 = schema_graph_header.node_count;
             match root_index == 0u64 || root_index >= node_count || nodes[root_index].kind != NODE_DECLARATION {
                 true -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_ROOT, count: 0u64 },
                 false -> {
@@ -777,9 +806,21 @@ public machine schema_governed_fields_slice(
                     let mems: RangeSpan = nodes[root_index].handles_a;
                     let start: u64 = mems.start as u64;
                     let byte_length: u64 = mems.len as u64;
-                    match start <= hdr.handles_len && byte_length <= hdr.handles_len - start && start <= handles.length && byte_length <= handles.length - start {
+                    match start <= schema_graph_header.handles_len && byte_length <= schema_graph_header.handles_len - start && start <= handles.length
+                            && byte_length <= handles.length - start {
                         true -> {
-                            let st: u8 = walk_members(nodes, handles, hdr.handles_len, node_count, start, byte_length, 0u64, seen, fields_out, @mutable count);
+                            let st: u8 = walk_members(
+                                nodes,
+                                handles,
+                                schema_graph_header.handles_len,
+                                node_count,
+                                start,
+                                byte_length,
+                                0u64,
+                                seen,
+                                fields_out,
+                                @mutable count
+                            );
                             GovernedFieldsSliceResult { status: st, count: count }
                         },
                         false -> GovernedFieldsSliceResult { status: SCHEMA_ERR_BAD_MEMBER, count: 0u64 }

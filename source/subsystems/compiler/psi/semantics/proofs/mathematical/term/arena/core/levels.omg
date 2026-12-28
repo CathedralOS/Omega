@@ -389,30 +389,30 @@ machine index_root(
 }
 
 machine normal_params_strictly_sorted(
-    params: @[NormalParameter],
+    parameters: @[NormalParameter],
     index: u64,
     count: u64
 ) -> bool8
-    requires count <= params.length && index >= 1u64 && index <= count
+    requires count <= parameters.length && index >= 1u64 && index <= count
     terminates by count - index
 {
     let outcome: bool8 = match index < count {
         false -> true,
         true ->
-            match params[index - 1u64].param < params[index].param {
+            match parameters[index - 1u64].param < parameters[index].param {
                 false -> false,
-                true -> normal_params_strictly_sorted(params, index + 1u64, count)
+                true -> normal_params_strictly_sorted(parameters, index + 1u64, count)
             }
     };
     outcome
 }
 
 machine normal_params_sift_down(
-    params: @mutable [NormalParameter],
+    parameters: @mutable [NormalParameter],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= params.length && root < heap_len
+    requires heap_len <= parameters.length && root < heap_len
     terminates by heap_len - root
 {
     let tail_count: u64 = heap_len - root;
@@ -423,19 +423,19 @@ machine normal_params_sift_down(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match params[left].param < params[right].param {
+                    match parameters[left].param < parameters[right].param {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            match best > root && heap_len - best < heap_len - root && params[root].param < params[best].param {
+            match best > root && heap_len - best < heap_len - root && parameters[root].param < parameters[best].param {
                 true -> {
-                    let temp: NormalParameter = params[root];
-                    params[root] = params[best];
-                    params[best] = temp;
-                    normal_params_sift_down(params, best, heap_len)
+                    let temp: NormalParameter = parameters[root];
+                    parameters[root] = parameters[best];
+                    parameters[best] = temp;
+                    normal_params_sift_down(parameters, best, heap_len)
                 },
                 false -> {}
             }
@@ -445,73 +445,73 @@ machine normal_params_sift_down(
 }
 
 machine normal_params_build_heap(
-    params: @mutable [NormalParameter],
+    parameters: @mutable [NormalParameter],
     count: u64,
     next_root: u64
 )
-    requires count <= params.length && next_root <= count
+    requires count <= parameters.length && next_root <= count
     terminates by next_root
 {
     match next_root > 0u64 {
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
-            normal_params_sift_down(params, root, count);
-            normal_params_build_heap(params, count, root)
+            normal_params_sift_down(parameters, root, count);
+            normal_params_build_heap(parameters, count, root)
         }
     };
 }
 
 machine normal_params_drain_heap(
-    params: @mutable [NormalParameter],
+    parameters: @mutable [NormalParameter],
     end: u64
 )
-    requires end <= params.length
+    requires end <= parameters.length
     terminates by end
 {
     match end > 1u64 {
         false -> {},
         true -> {
             let last: u64 = end - 1u64;
-            let temp: NormalParameter = params[0u64];
-            params[0u64] = params[last];
-            params[last] = temp;
-            normal_params_sift_down(params, 0u64, last);
-            normal_params_drain_heap(params, last)
+            let temp: NormalParameter = parameters[0u64];
+            parameters[0u64] = parameters[last];
+            parameters[last] = temp;
+            normal_params_sift_down(parameters, 0u64, last);
+            normal_params_drain_heap(parameters, last)
         }
     };
 }
 
 machine normal_params_dedup_max(
-    params: @mutable [NormalParameter],
+    parameters: @mutable [NormalParameter],
     read_idx: u64,
     write_idx: u64,
     count: u64
 ) -> u64
-    requires count <= params.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    requires count <= parameters.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
     terminates by count - read_idx
 {
     let outcome: u64 = match read_idx < count {
         false -> write_idx,
         true -> {
-            let cur_p: u32 = params[read_idx].param;
-            let cur_o: u64 = params[read_idx].offset;
+            let cur_p: u32 = parameters[read_idx].param;
+            let cur_o: u64 = parameters[read_idx].offset;
             let prev_idx: u64 = write_idx - 1u64;
-            match cur_p == params[prev_idx].param {
+            match cur_p == parameters[prev_idx].param {
                 true -> {
-                    match cur_o > params[prev_idx].offset {
+                    match cur_o > parameters[prev_idx].offset {
                         true -> {
-                            params[prev_idx].offset = cur_o;
+                            parameters[prev_idx].offset = cur_o;
                         },
                         false -> {}
                     };
-                    normal_params_dedup_max(params, read_idx + 1u64, write_idx, count)
+                    normal_params_dedup_max(parameters, read_idx + 1u64, write_idx, count)
                 },
                 false -> {
-                    params[write_idx].param = cur_p;
-                    params[write_idx].offset = cur_o;
-                    normal_params_dedup_max(params, read_idx + 1u64, write_idx + 1u64, count)
+                    parameters[write_idx].param = cur_p;
+                    parameters[write_idx].offset = cur_o;
+                    normal_params_dedup_max(parameters, read_idx + 1u64, write_idx + 1u64, count)
                 }
             }
         }
@@ -520,21 +520,21 @@ machine normal_params_dedup_max(
 }
 
 machine compact_normal_params(
-    params: @mutable [NormalParameter],
+    parameters: @mutable [NormalParameter],
     count: u64
 ) -> u64
-    requires count <= params.length
+    requires count <= parameters.length
     ensures result <= count
 {
     let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
-            match normal_params_strictly_sorted(@params[..], 1u64, count) {
+            match normal_params_strictly_sorted(@parameters[..], 1u64, count) {
                 true -> count,
                 false -> {
-                    normal_params_build_heap(params, count, count / 2u64);
-                    normal_params_drain_heap(params, count);
-                    normal_params_dedup_max(params, 1u64, 1u64, count)
+                    normal_params_build_heap(parameters, count, count / 2u64);
+                    normal_params_drain_heap(parameters, count);
+                    normal_params_dedup_max(parameters, 1u64, 1u64, count)
                 }
             }
     };
@@ -542,13 +542,13 @@ machine compact_normal_params(
 }
 
 machine lower_bound_param(
-    params: @[NormalParameter],
+    parameters: @[NormalParameter],
     target: u32,
     start: u64,
     span: u64
 ) -> u64
-    requires start <= params.length && span <= params.length - start
-    ensures result <= params.length
+    requires start <= parameters.length && span <= parameters.length - start
+    ensures result <= parameters.length
     terminates by span
 {
     let outcome: u64 = match span > 0u64 {
@@ -556,13 +556,13 @@ machine lower_bound_param(
         true -> {
             let remaining: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= remaining && half < params.length - start {
+            match half <= remaining && half < parameters.length - start {
                 false -> start,
                 true -> {
                     let mid_index: u64 = start + half;
-                    match params[mid_index].param < target {
-                        true -> lower_bound_param(params, target, mid_index + 1u64, remaining - half),
-                        _ -> lower_bound_param(params, target, start, half)
+                    match parameters[mid_index].param < target {
+                        true -> lower_bound_param(parameters, target, mid_index + 1u64, remaining - half),
+                        _ -> lower_bound_param(parameters, target, start, half)
                     }
                 }
             }
@@ -573,11 +573,11 @@ machine lower_bound_param(
 
 machine record_parameter(
     form: @mutable NormalLevel,
-    params: @mutable [NormalParameter],
+    parameters: @mutable [NormalParameter],
     param: u32,
     offset: u64
 )
-    requires form.count <= params.length
+    requires form.count <= parameters.length
 {
     match offset > form.max_param_offset {
         true -> {
@@ -588,23 +588,23 @@ machine record_parameter(
     // Compact on filling the last slot. If the buffer stays full, all
     // subsequent duplicate parameters can be located by binary search.
     let total_count: u64 = form.count;
-    match total_count < params.length {
+    match total_count < parameters.length {
         true -> {
-            params[total_count] = NormalParameter { param: param, offset: offset };
-            form.count = match total_count + 1 == params.length {
-                true -> compact_normal_params(params, total_count + 1),
+            parameters[total_count] = NormalParameter { param: param, offset: offset };
+            form.count = match total_count + 1 == parameters.length {
+                true -> compact_normal_params(parameters, total_count + 1),
                 false -> total_count + 1
             };
         },
         false -> {
-            let position: u64 = lower_bound_param(@params[..], param, 0, total_count);
+            let position: u64 = lower_bound_param(@parameters[..], param, 0, total_count);
             match {
-                position >= params.length || params[position].param != param -> {
+                position >= parameters.length || parameters[position].param != param -> {
                     form.status = LEVEL_ERR_STACK_OVERFLOW;
                 },
                 _ -> {
-                    let old: u64 = params[position].offset;
-                    params[position].offset = match offset > old {
+                    let old: u64 = parameters[position].offset;
+                    parameters[position].offset = match offset > old {
                         true -> offset,
                         false -> old
                     };
@@ -758,7 +758,7 @@ public machine compare_levels(
     right: u32,
     relation: Relation,
     visits: @mutable [LevelVisit],
-    params: @mutable [NormalParameter]
+    parameters: @mutable [NormalParameter]
 ) -> LevelCompareResult {
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
@@ -776,23 +776,23 @@ public machine compare_levels(
                     },
                 first.tag == LEVEL_PARAMETER && second.tag == LEVEL_PARAMETER -> LevelCompareResult { status: LEVEL_OK, holds: first.payload == second.payload },
                 _ -> {
-                    let left_bound: NormalLevel = normalize_level(nodes, byte_length, left, visits, params);
+                    let left_bound: NormalLevel = normalize_level(nodes, byte_length, left, visits, parameters);
                     match {
                         left_bound.status != LEVEL_OK -> LevelCompareResult { status: left_bound.status, .. },
-                        left_bound.count > params.length -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
+                        left_bound.count > parameters.length -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
                         _ -> {
-                            let range_value: NormalLevel = normalize_level(nodes, byte_length, right, visits, @mutable params[left_bound.count..]);
+                            let range_value: NormalLevel = normalize_level(nodes, byte_length, right, visits, @mutable parameters[left_bound.count..]);
                             match {
                                 range_value.status != LEVEL_OK -> LevelCompareResult { status: range_value.status, .. },
-                                range_value.count > params.length - left_bound.count -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
+                                range_value.count > parameters.length - left_bound.count -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
                                 (exact && left_bound.constant != range_value.constant) || floor(left_bound) > floor(range_value) ->
                                     LevelCompareResult { status: LEVEL_OK, holds: false },
                                 _ ->
                                     LevelCompareResult {
                                         status: LEVEL_OK,
                                         holds: compare_parameters(
-                                            @params[..left_bound.count],
-                                            @params[left_bound.count..left_bound.count + range_value.count],
+                                            @parameters[..left_bound.count],
+                                            @parameters[left_bound.count..left_bound.count + range_value.count],
                                             exact,
                                             0,
                                             0
@@ -814,11 +814,11 @@ public machine compare_sorts(
     left: Sort,
     right: Sort,
     visits: @mutable [LevelVisit],
-    params: @mutable [NormalParameter]
+    parameters: @mutable [NormalParameter]
 ) -> LevelCompareResult {
     transition (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind {
         false -> LevelCompareResult { status: LEVEL_OK, holds: false },
-        true -> compare_levels(nodes, length, left.level, right.level, Relation::Equal, visits, params)
+        true -> compare_levels(nodes, length, left.level, right.level, Relation::Equal, visits, parameters)
     }
 }
 
@@ -872,10 +872,10 @@ public machine append_parameters(
 }
 
 public machine valid_arguments(
-    args: Arguments,
+    arguments: Arguments,
     length: u32
 ) -> bool8 {
-    (args.first as u64) + (args.count as u64) <= (length as u64)
+    (arguments.first as u64) + (arguments.count as u64) <= (length as u64)
 }
 
 public machine level_instantiate(
@@ -1000,12 +1000,12 @@ public machine level_instantiate(
 public machine argument_arity(
     nodes: @[LevelNode],
     length: u32,
-    args: Arguments,
+    arguments: Arguments,
     visits: @mutable [LevelVisit]
 ) -> LevelGraph {
-    let status: u8 = index_range(nodes, length, args, visits);
+    let status: u8 = index_range(nodes, length, arguments, visits);
     transition status == LEVEL_OK {
-        true -> indexed_arity(@visits[..], length, status, args),
+        true -> indexed_arity(@visits[..], length, status, arguments),
         false -> LevelGraph { status: status, .. }
     }
 }

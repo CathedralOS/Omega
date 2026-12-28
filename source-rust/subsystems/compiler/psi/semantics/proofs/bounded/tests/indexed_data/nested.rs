@@ -28,18 +28,18 @@ fn nested_declarations(arena: &mut TermArena) -> Vec<Declaration> {
     declarations.push(Declaration::assumption(0, type_sort(arena, 0))); // 3: Elem
     declarations.extend(declare_vector_family(arena, VEC)); // 4..=7
 
-    let nat_ty = nat(arena);
+    let natural_number_type = nat(arena);
     let type0 = type_sort(arena, 0);
-    let rose_ty = pi(arena, nat_ty, type0);
+    let rose_type = pi(arena, natural_number_type, type0);
 
     // `leaf : Rose zeroN`
-    let leaf_ty = {
+    let leaf_type = {
         let zero = nat_zero(arena);
         rose_at(arena, zero)
     };
 
     // `rnode : Π(k : Nat). Π(v : Vec k). Π(g : Π(_ : Nat). Rose (succN k)). Rose k`
-    let rnode_ty = {
+    let rnode_type = {
         let v_ty = {
             let k = variable(arena, 0);
             vec_at(arena, k)
@@ -49,7 +49,7 @@ fn nested_declarations(arena: &mut TermArena) -> Vec<Declaration> {
             let k = variable(arena, 2);
             let succ_k = nat_succ(arena, k);
             let cod = rose_at(arena, succ_k);
-            pi(arena, nat_ty, cod)
+            pi(arena, natural_number_type, cod)
         };
         let ret = {
             let k = variable(arena, 2);
@@ -57,7 +57,7 @@ fn nested_declarations(arena: &mut TermArena) -> Vec<Declaration> {
         };
         let over_g = pi(arena, g_ty, ret);
         let over_v = pi(arena, v_ty, over_g);
-        pi(arena, nat_ty, over_v)
+        pi(arena, natural_number_type, over_v)
     };
 
     declarations.extend(declare_inductive_family(
@@ -65,8 +65,8 @@ fn nested_declarations(arena: &mut TermArena) -> Vec<Declaration> {
         ROSE,
         0,
         0,
-        rose_ty,
-        &[leaf_ty, rnode_ty],
+        rose_type,
+        &[leaf_type, rnode_type],
     ));
     declarations
 }
@@ -84,7 +84,7 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
 
     // Context: `k : Nat, v : Vec k, g : Π(_ : Nat). Rose (succN k), e : Elem`
     // Indices: e = 0, g = 1, v = 2, k = 3.
-    let nat_ty = nat(&mut arena);
+    let natural_number_type = nat(&mut arena);
     let v_ty = {
         let k = variable(&mut arena, 0);
         vec_at(&mut arena, k)
@@ -93,12 +93,12 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
         let k = variable(&mut arena, 2);
         let succ_k = nat_succ(&mut arena, k);
         let cod = rose_at(&mut arena, succ_k);
-        pi(&mut arena, nat_ty, cod)
+        pi(&mut arena, natural_number_type, cod)
     };
     let e_ty = elem(&mut arena);
     let context = Context::empty()
         .with_signature(signature.clone())
-        .extend(nat_ty)
+        .extend(natural_number_type)
         .extend(v_ty)
         .extend(g_ty)
         .extend(e_ty);
@@ -119,8 +119,8 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
     let motive = {
         let idx = variable(&mut arena, 0);
         let r_dom = rose_at(&mut arena, idx);
-        let inner = lambda(&mut arena, r_dom, nat_ty);
-        lambda(&mut arena, nat_ty, inner)
+        let inner = lambda(&mut arena, r_dom, natural_number_type);
+        lambda(&mut arena, natural_number_type, inner)
     };
     let m_leaf = nat_zero(&mut arena);
     let m_rnode = {
@@ -133,25 +133,35 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
             let kv = variable(&mut arena, 2);
             let sk = nat_succ(&mut arena, kv);
             let cod = rose_at(&mut arena, sk);
-            pi(&mut arena, nat_ty, cod)
+            pi(&mut arena, natural_number_type, cod)
         };
-        let ih_d = pi(&mut arena, nat_ty, nat_ty);
+        let ih_d = pi(&mut arena, natural_number_type, natural_number_type);
         let body = variable(&mut arena, 3);
         let l4 = lambda(&mut arena, ih_d, body);
         let l3 = lambda(&mut arena, g_d, l4);
         let l2 = lambda(&mut arena, v_d, l3);
-        lambda(&mut arena, nat_ty, l2)
+        lambda(&mut arena, natural_number_type, l2)
     };
     let rec = constant(&mut arena, ROSE_REC, vec![Level::Constant(0)]);
     let elim = apps(&mut arena, rec, &[motive, m_leaf, m_rnode, k, rnode]);
-    check_type(&mut arena, &context, elim, nat_ty, &mut budget).unwrap();
-    assert!(convertible(&mut arena, &context, elim, k, nat_ty, &mut budget).unwrap());
+    check_type(&mut arena, &context, elim, natural_number_type, &mut budget).unwrap();
+    assert!(
+        convertible(
+            &mut arena,
+            &context,
+            elim,
+            k,
+            natural_number_type,
+            &mut budget
+        )
+        .unwrap()
+    );
 
     // Wrong level: `rnode k v g` inhabits `Rose k`, never `Rose (succN k)`.
     let succ_k = nat_succ(&mut arena, k);
     let wrong_level = rose_at(&mut arena, succ_k);
-    let err = check_type(&mut arena, &context, rnode, wrong_level, &mut budget).unwrap_err();
-    assert!(matches!(err, CoreError::TypeMismatch { .. }));
+    let error = check_type(&mut arena, &context, rnode, wrong_level, &mut budget).unwrap_err();
+    assert!(matches!(error, CoreError::TypeMismatch { .. }));
 
     // Malformed payload: bare `e : Elem` where `Vec k` is required.
     let bad_payload = apps(&mut arena, rnode_head, &[k, e, g]);
@@ -160,7 +170,7 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
     // Wrong child level: a constant child function returning `Rose k` instead of
     // `Rose (succN k)` is refused.
     let leaf_c = constant(&mut arena, LEAF, Vec::new());
-    let bad_g = lambda(&mut arena, nat_ty, leaf_c);
+    let bad_g = lambda(&mut arena, natural_number_type, leaf_c);
     let bad_children = apps(&mut arena, rnode_head, &[k, v, bad_g]);
     assert_check_type_mismatch(&mut arena, &context, bad_children, at_k, &mut budget);
 
@@ -168,13 +178,13 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
     let mut bad_decls = nat_succ_declarations(&mut arena);
     let zero = nat_zero(&mut arena);
     let type0 = type_sort(&mut arena, 0);
-    let bad_ind_ty = pi(&mut arena, zero, type0);
+    let bad_ind_type = pi(&mut arena, zero, type0);
     bad_decls.extend(declare_inductive_family(
         &mut arena,
         3,
         0,
         0,
-        bad_ind_ty,
+        bad_ind_type,
         &[],
     ));
     assert!(check_signature(&mut arena, &bad_decls, &mut budget).is_err());
@@ -182,13 +192,13 @@ fn nested_applications_compute_and_reject_wrong_indices_and_malformed_declaratio
     // Malformed inductive declaration: `Strict 0` codomain for inductive type is refused.
     let mut strict_decls = nat_succ_declarations(&mut arena);
     let strict0 = strict_sort(&mut arena, 0);
-    let strict_ind_ty = pi(&mut arena, nat_ty, strict0);
+    let strict_ind_type = pi(&mut arena, natural_number_type, strict0);
     strict_decls.extend(declare_inductive_family(
         &mut arena,
         3,
         0,
         0,
-        strict_ind_ty,
+        strict_ind_type,
         &[],
     ));
     assert!(check_signature(&mut arena, &strict_decls, &mut budget).is_err());

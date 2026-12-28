@@ -834,12 +834,12 @@ machine has_parameter(
             match half <= rest && half < parameters.length - start {
                 false -> false,
                 true -> {
-                    let mid: u64 = start + half;
-                    let row: PlannedWideParameter = parameters[mid];
+                    let midpoint: u64 = start + half;
+                    let row: PlannedWideParameter = parameters[midpoint];
                     match {
                         row.block_index == block_id && row.chunk_index == chunk -> true,
                         row.block_index < block_id || (row.block_index == block_id && row.chunk_index < chunk) ->
-                            has_parameter(parameters, block_id, chunk, mid + 1, rest - half),
+                            has_parameter(parameters, block_id, chunk, midpoint + 1, rest - half),
                         _ -> has_parameter(parameters, block_id, chunk, start, half)
                     }
                 }

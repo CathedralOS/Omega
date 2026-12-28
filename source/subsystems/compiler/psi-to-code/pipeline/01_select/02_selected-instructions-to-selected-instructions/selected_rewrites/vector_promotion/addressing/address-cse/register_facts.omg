@@ -111,7 +111,7 @@ machine operand(
     facts: @mutable [RegisterFacts],
     value: u64,
     access: u8,
-    block_idx: u64,
+    block_index: u64,
     constrained: bool8,
     may_clobber: bool8
 ) -> bool8 {
@@ -120,10 +120,10 @@ machine operand(
         access == ACCESS_USE -> {
             match facts[value].has_use {
                 true -> {
-                    facts[value].multiple_blocks = facts[value].multiple_blocks || facts[value].use_block != block_idx;
+                    facts[value].multiple_blocks = facts[value].multiple_blocks || facts[value].use_block != block_index;
                 },
                 false -> {
-                    facts[value].use_block = block_idx;
+                    facts[value].use_block = block_index;
                     facts[value].has_use = true;
                 }
             };
@@ -174,12 +174,14 @@ machine instructions(
     let outcome: bool8 = match index < insts.length {
         false -> true,
         true -> {
-            let ins: InstRec = insts[index];
-            let clobbers: bool8 = ins.may_clobber || ins.kind == INST_CALL_LIKE;
+            let instruction: InstRec = insts[index];
+            let clobbers: bool8 = instruction.may_clobber || instruction.kind == INST_CALL_LIKE;
             match {
-                ins.op_count > 2 -> false,
-                ins.op_count >= 1 && !operand(facts, ins.op0, ins.op0_access, ins.block_idx, ins.op0_constrained, clobbers) -> false,
-                ins.op_count == 2 && !operand(facts, ins.op1, ins.op1_access, ins.block_idx, ins.op1_constrained, clobbers) -> false,
+                instruction.op_count > 2 -> false,
+                instruction.op_count >= 1 && !operand(facts, instruction.op0, instruction.op0_access, instruction.block_idx, instruction.op0_constrained, clobbers) ->
+                    false,
+                instruction.op_count == 2 && !operand(facts, instruction.op1, instruction.op1_access, instruction.block_idx, instruction.op1_constrained, clobbers) ->
+                    false,
                 _ -> instructions(insts, facts, index + 1)
             }
         }

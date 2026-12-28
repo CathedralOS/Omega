@@ -254,10 +254,13 @@ fn omega_placements(plan: &CallPlan) -> Placements {
                     value_byte_offset,
                     byte_size,
                 } => {
-                    for b in value_byte_offset..value_byte_offset + byte_size {
-                        let at =
-                            format!("reg:{}@{}", register_name(register), b - value_byte_offset);
-                        map.insert(b, at);
+                    for byte_offset in value_byte_offset..value_byte_offset + byte_size {
+                        let at = format!(
+                            "reg:{}@{}",
+                            register_name(register),
+                            byte_offset - value_byte_offset
+                        );
+                        map.insert(byte_offset, at);
                     }
                 }
                 ValueLocation::Stack {
@@ -266,10 +269,10 @@ fn omega_placements(plan: &CallPlan) -> Placements {
                     byte_size,
                     ..
                 } => {
-                    for b in value_byte_offset..value_byte_offset + byte_size {
+                    for byte_offset in value_byte_offset..value_byte_offset + byte_size {
                         map.insert(
-                            b,
-                            format!("sp+{}", stack_byte_offset + b - value_byte_offset),
+                            byte_offset,
+                            format!("sp+{}", stack_byte_offset + byte_offset - value_byte_offset),
                         );
                     }
                 }
@@ -286,8 +289,8 @@ fn omega_placements(plan: &CallPlan) -> Placements {
                             format!("sp+{stack_byte_offset}")
                         }
                     };
-                    for b in 0..byte_size {
-                        map.insert(b, format!("ind({pointer})@{b}"));
+                    for byte_offset in 0..byte_size {
+                        map.insert(byte_offset, format!("ind({pointer})@{byte_offset}"));
                     }
                 }
             }
@@ -298,12 +301,12 @@ fn omega_placements(plan: &CallPlan) -> Placements {
         parameters: plan
             .parameters
             .iter()
-            .map(|p| bytes(&p.locations))
+            .map(|parameter| bytes(&parameter.locations))
             .collect(),
         result: plan
             .result
             .as_ref()
-            .map(|r| bytes(&r.locations))
+            .map(|result| bytes(&result.locations))
             .unwrap_or_default(),
     }
 }
@@ -339,12 +342,12 @@ fn compared_rows<'a>(
                class,
                clang: &SortedMap<u32, String>,
                omega: &SortedMap<u32, String>| {
-        let first_difference = value.value_bytes().find_map(|b| {
+        let first_difference = value.value_bytes().find_map(|byte_offset| {
             let (c, w) = (
-                clang.get(&b).unwrap_or(&none),
-                omega.get(&b).unwrap_or(&none),
+                clang.get(&byte_offset).unwrap_or(&none),
+                omega.get(&byte_offset).unwrap_or(&none),
             );
-            (comparable(c) != comparable(w)).then(|| (b, c.clone(), w.clone()))
+            (comparable(c) != comparable(w)).then(|| (byte_offset, c.clone(), w.clone()))
         });
         Row {
             name,

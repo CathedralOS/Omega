@@ -7,9 +7,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use target::TargetProfile;
 
-fn omega_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(dir)
+fn omega_command(directory: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -17,11 +18,14 @@ fn omega_cmd(dir: &Path) -> Command {
                 .join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
-fn run_psi_and_native(dir: &Path) {
-    let psi = omega_cmd(dir).args(["run", "build.omg"]).output().unwrap();
+fn run_psi_and_native(directory: &Path) {
+    let psi = omega_command(directory)
+        .args(["run", "build.omg"])
+        .output()
+        .unwrap();
     assert!(
         psi.status.success(),
         "Psi run failed:\nstdout:\n{}\nstderr:\n{}",
@@ -35,13 +39,13 @@ fn run_psi_and_native(dir: &Path) {
         String::from_utf8_lossy(&psi.stderr),
     );
 
-    let out_dir = dir.join("native-out");
-    let report_path = dir.join("native.report");
-    let build = omega_cmd(dir)
+    let output_directory = directory.join("native-out");
+    let report_path = directory.join("native.report");
+    let build = omega_command(directory)
         .args(["build", "--report-file"])
         .arg(&report_path)
         .arg("--build-dir")
-        .arg(&out_dir)
+        .arg(&output_directory)
         .arg("build.omg")
         .output()
         .unwrap();
@@ -52,13 +56,16 @@ fn run_psi_and_native(dir: &Path) {
         String::from_utf8_lossy(&build.stderr),
     );
     let publication = std::fs::read_to_string(report_path).unwrap();
-    let exe = Path::new(
+    let executable_path = Path::new(
         publication
             .lines()
             .find_map(|line| line.strip_prefix("published native output to "))
             .expect("published executable"),
     );
-    let native = Command::new(exe).stdin(Stdio::null()).output().unwrap();
+    let native = Command::new(executable_path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
     assert!(
         native.status.success(),
         "native execution failed (code {:?}):\nstdout:\n{}\nstderr:\n{}",
@@ -81,9 +88,9 @@ fn other_hosted_target(host: TargetProfile) -> &'static str {
 fn target_selection_transports_requirement_and_implementation_identities() {
     let host = TargetProfile::host();
     let host_target = host.target_name();
-    let alt_target = other_hosted_target(host);
+    let alternate_target = other_hosted_target(host);
 
-    let main = r#"boundary trait Compute {
+    let main_source = r#"boundary trait Compute {
     machine answer() -> u64 reaches none;
 }
 
@@ -110,33 +117,33 @@ machine entry() reaches Compute invokes Compute crashes? Trap {
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "id_transport" }};
     Build::select_provider::<|app|::Compute, |app|::ImplAlpha>(builder, {host_target});
-    Build::select_provider::<|app|::Compute, |app|::ImplBeta>(builder, {alt_target});
+    Build::select_provider::<|app|::Compute, |app|::ImplBeta>(builder, {alternate_target});
     Build::bind(builder, {host_target}::ProgramEntry, |app|::entry);
-    Build::bind(builder, {alt_target}::ProgramEntry, |app|::entry);
+    Build::bind(builder, {alternate_target}::ProgramEntry, |app|::entry);
 }}
 "#
     );
 
     // Positive 1: host target runs ImplAlpha (101), while the same project
     // interpreted for `alt_target` runs ImplBeta (202 != 101) and traps.
-    let dir_alpha = program::project::stage(
+    let alpha_directory = program::project::stage(
         "transport-id-alpha",
         &[
             ("build.omg", &build_alpha),
-            ("main.omg", &main.replace("EXPECTED", "101u64")),
+            ("main.omg", &main_source.replace("EXPECTED", "101u64")),
         ],
     );
-    run_psi_and_native(dir_alpha.path());
-    let alt_psi = omega_cmd(dir_alpha.path())
-        .args(["run", "--target", alt_target, "build.omg"])
+    run_psi_and_native(alpha_directory.path());
+    let alternate_psi_output = omega_command(alpha_directory.path())
+        .args(["run", "--target", alternate_target, "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !alt_psi.status.success()
-            && String::from_utf8_lossy(&alt_psi.stderr).contains("Psi crash: Trap"),
+        !alternate_psi_output.status.success()
+            && String::from_utf8_lossy(&alternate_psi_output.stderr).contains("Psi crash: Trap"),
         "alt_target should select ImplBeta (202 != 101) and trap:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&alt_psi.stdout),
-        String::from_utf8_lossy(&alt_psi.stderr),
+        String::from_utf8_lossy(&alternate_psi_output.stdout),
+        String::from_utf8_lossy(&alternate_psi_output.stderr),
     );
 
     // Positive 2: swapping target-keyed rows runs ImplBeta (202) on the same host target.
@@ -145,46 +152,46 @@ machine build(builder: @mutable BuildPlan) {{
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "id_transport" }};
     Build::select_provider::<|app|::Compute, |app|::ImplBeta>(builder, {host_target});
-    Build::select_provider::<|app|::Compute, |app|::ImplAlpha>(builder, {alt_target});
+    Build::select_provider::<|app|::Compute, |app|::ImplAlpha>(builder, {alternate_target});
     Build::bind(builder, {host_target}::ProgramEntry, |app|::entry);
-    Build::bind(builder, {alt_target}::ProgramEntry, |app|::entry);
+    Build::bind(builder, {alternate_target}::ProgramEntry, |app|::entry);
 }}
 "#
     );
-    let dir_beta = program::project::stage(
+    let beta_directory = program::project::stage(
         "transport-id-beta",
         &[
             ("build.omg", &build_beta),
-            ("main.omg", &main.replace("EXPECTED", "202u64")),
+            ("main.omg", &main_source.replace("EXPECTED", "202u64")),
         ],
     );
-    run_psi_and_native(dir_beta.path());
+    run_psi_and_native(beta_directory.path());
 
     // Negative twin A: missing provider for host target must be refused.
     let build_missing = format!(
         r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "id_missing" }};
-    Build::select_provider::<|app|::Compute, |app|::ImplBeta>(builder, {alt_target});
+    Build::select_provider::<|app|::Compute, |app|::ImplBeta>(builder, {alternate_target});
     Build::bind(builder, {host_target}::ProgramEntry, |app|::entry);
 }}
 "#
     );
-    let dir_missing = program::project::stage(
+    let missing_provider_directory = program::project::stage(
         "transport-id-missing",
         &[
             ("build.omg", &build_missing),
-            ("main.omg", &main.replace("EXPECTED", "101u64")),
+            ("main.omg", &main_source.replace("EXPECTED", "101u64")),
         ],
     );
-    let missing = omega_cmd(dir_missing.path())
+    let missing = omega_command(missing_provider_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(!missing.status.success(), "missing provider must reject");
 
     // Negative twin B: duplicate conflicting selection on the same target must be refused.
-    let build_dup = format!(
+    let build_duplicate = format!(
         r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "id_duplicate" }};
@@ -194,25 +201,25 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let dir_dup = program::project::stage(
+    let duplicate_directory = program::project::stage(
         "transport-id-duplicate",
         &[
-            ("build.omg", &build_dup),
-            ("main.omg", &main.replace("EXPECTED", "101u64")),
+            ("build.omg", &build_duplicate),
+            ("main.omg", &main_source.replace("EXPECTED", "101u64")),
         ],
     );
-    let dup = omega_cmd(dir_dup.path())
+    let duplicate_target_output = omega_command(duplicate_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !dup.status.success(),
+        !duplicate_target_output.status.success(),
         "duplicate conflicting selection must reject"
     );
 
     // Negative twin C: an invalid implementation selected only on `alt_target`
     // must still be checked and refused when building for `host_target`.
-    let main_bad_unselected = main
+    let main_bad_unselected = main_source
         .replace("EXPECTED", "101u64")
         .replace(
             "machine answer() -> u64 reaches none;",
@@ -226,19 +233,19 @@ machine build(builder: @mutable BuildPlan) {{
             "machine answer() -> u64 reaches none { 202u64 }",
             "machine answer() -> u64 reaches none ensures result >= 100u64 { 5u64 }",
         );
-    let dir_bad_alt = program::project::stage(
+    let unselected_directory = program::project::stage(
         "transport-id-bad-unselected",
         &[
             ("build.omg", &build_alpha),
             ("main.omg", &main_bad_unselected),
         ],
     );
-    let bad_alt = omega_cmd(dir_bad_alt.path())
+    let unselected_output = omega_command(unselected_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !bad_alt.status.success(),
+        !unselected_output.status.success(),
         "invalid unselected target implementation must still be rejected"
     );
 }
@@ -288,24 +295,24 @@ machine entry() reaches Selector invokes Selector crashes? Trap {
 }
 "#;
 
-    let dir_ok = program::project::stage(
+    let valid_directory = program::project::stage(
         "transport-lifetime-ok",
         &[("build.omg", &build), ("main.omg", main_ok)],
     );
-    run_psi_and_native(dir_ok.path());
+    run_psi_and_native(valid_directory.path());
 
     // Negative twin: returning `@'b u32` when `@'a u32` is promised must reject.
     let main_bad = main_ok.replace("        left\n", "        right\n");
-    let dir_bad = program::project::stage(
+    let invalid_directory = program::project::stage(
         "transport-lifetime-bad",
         &[("build.omg", &build), ("main.omg", &main_bad)],
     );
-    let bad = omega_cmd(dir_bad.path())
+    let invalid_target_output = omega_command(invalid_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !bad.status.success(),
+        !invalid_target_output.status.success(),
         "returning wrong lifetime parameter from selected provider must reject"
     );
 }
@@ -384,64 +391,67 @@ machine entry()
 }
 "#;
 
-    let dir_ok = program::project::stage(
+    let valid_directory = program::project::stage(
         "transport-telescope-ok",
         &[("build.omg", &build), ("main.omg", main_ok)],
     );
-    run_psi_and_native(dir_ok.path());
+    run_psi_and_native(valid_directory.path());
 
     // Negative twin A: mismatched const argument in Build::select_provider rejects.
     let bad_const_build = build.replace(
         "Build::select_provider::<|app|::Scale<7u64>, |app|::MulScale<7u64>>",
         "Build::select_provider::<|app|::Scale<7u64>, |app|::MulScale<3u64>>",
     );
-    let dir_bad_const = program::project::stage(
+    let mismatched_constant_directory = program::project::stage(
         "transport-telescope-bad-const",
         &[("build.omg", &bad_const_build), ("main.omg", main_ok)],
     );
-    let bad_const = omega_cmd(dir_bad_const.path())
+    let constant_mismatch_output = omega_command(mismatched_constant_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !bad_const.status.success(),
+        !constant_mismatch_output.status.success(),
         "const mismatch in select_provider must reject"
     );
 
     // Negative twin B: passing an implementation that does not satisfy `Step` rejects.
-    let bad_ev_main = main_ok.replace(
+    let invalid_evidence_source = main_ok.replace(
         "AddTen satisfies Step",
         "trait Other { machine next(x: u64) -> u64 reaches none; }\nAddTen satisfies Other",
     );
-    let dir_bad_ev = program::project::stage(
+    let invalid_evidence_directory = program::project::stage(
         "transport-telescope-bad-evidence",
-        &[("build.omg", &build), ("main.omg", &bad_ev_main)],
+        &[
+            ("build.omg", &build),
+            ("main.omg", &invalid_evidence_source),
+        ],
     );
-    let bad_ev = omega_cmd(dir_bad_ev.path())
+    let invalid_evidence_output = omega_command(invalid_evidence_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !bad_ev.status.success(),
+        !invalid_evidence_output.status.success(),
         "unsatisfied evidence argument on selected provider must reject"
     );
 
     // Negative twin C: selected provider declaring a different evidence bound
     // on its generic method (`S satisfies Other` vs `S satisfies Step`) rejects.
-    let bad_bound_main = main_ok.replace(
+    let invalid_bound_source = main_ok.replace(
         "TwiceRunner satisfies Runner {\n    machine twice<const S: Step>",
         "trait Other { machine next(x: u64) -> u64 reaches none; }\nTwiceRunner satisfies Runner {\n    machine twice<const S: Other>",
     );
-    let dir_bad_bound = program::project::stage(
+    let invalid_bound_directory = program::project::stage(
         "transport-telescope-bad-bound",
-        &[("build.omg", &build), ("main.omg", &bad_bound_main)],
+        &[("build.omg", &build), ("main.omg", &invalid_bound_source)],
     );
-    let bad_bound = omega_cmd(dir_bad_bound.path())
+    let invalid_bound_output = omega_command(invalid_bound_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
     assert!(
-        !bad_bound.status.success(),
+        !invalid_bound_output.status.success(),
         "provider method with different evidence bound than requirement must reject"
     );
 }
@@ -521,11 +531,11 @@ machine entry()
 }
 "#;
 
-    let dir_ok = program::project::stage(
+    let valid_directory = program::project::stage(
         "transport-callback-invokes-ok",
         &[("build.omg", &build), ("main.omg", main_ok)],
     );
-    run_psi_and_native(dir_ok.path());
+    run_psi_and_native(valid_directory.path());
 
     // Negative twin A: provider exceeding requirement's `invokes` ceiling must reject.
     let main_missing_invokes = r#"use {omega}/language/core/numeric/numeric_policy.omg;
@@ -563,14 +573,14 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let dir_missing_invokes = program::project::stage(
+    let missing_invokes_directory = program::project::stage(
         "transport-invokes-ceiling-neg",
         &[
             ("build.omg", &build_missing_invokes),
             ("main.omg", main_missing_invokes),
         ],
     );
-    let bad_invokes = omega_cmd(dir_missing_invokes.path())
+    let bad_invokes = omega_command(missing_invokes_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();
@@ -614,11 +624,11 @@ machine build(builder: @mutable BuildPlan) {{
 }}
 "#
     );
-    let dir_cycle = program::project::stage(
+    let cycle_directory = program::project::stage(
         "transport-invokes-cycle-neg",
         &[("build.omg", &build_cycle), ("main.omg", main_cycle)],
     );
-    let bad_cycle = omega_cmd(dir_cycle.path())
+    let bad_cycle = omega_command(cycle_directory.path())
         .args(["build", "build.omg"])
         .output()
         .unwrap();

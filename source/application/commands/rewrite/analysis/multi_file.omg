@@ -108,39 +108,39 @@ machine advance_same_source_findings(
 machine group_loop(
     snapshots: @[RewriteSnapshotRow],
     findings: @[RewriteFindingRow],
-    out_groups: @mutable [RewriteFileGroup],
+    output_groups: @mutable [RewriteFileGroup],
     snapshot_cursor: u64,
     finding_cursor: u64,
     group_count: u64
 ) -> GroupOutcome
     requires snapshot_cursor <= snapshots.length
     requires finding_cursor <= findings.length
-    requires group_count <= out_groups.length
+    requires group_count <= output_groups.length
     terminates by findings.length - finding_cursor
 {
     let outcome: GroupOutcome = match finding_cursor == findings.length {
         true -> GroupOutcome { status: GROUP_OK, group_count: group_count },
         false -> {
             let source_id: u64 = findings[finding_cursor].source_id;
-            let matched_pos: u64 = advance_snapshot_cursor(snapshots, snapshot_cursor, source_id);
-            match matched_pos < snapshots.length && snapshots[matched_pos].source_id == source_id {
+            let matched_position: u64 = advance_snapshot_cursor(snapshots, snapshot_cursor, source_id);
+            match matched_position < snapshots.length && snapshots[matched_position].source_id == source_id {
                 false -> GroupOutcome { status: GROUP_ERR_MISSING_SNAPSHOT, group_count: 0u64 },
                 true ->
-                    match group_count < out_groups.length {
+                    match group_count < output_groups.length {
                         false -> GroupOutcome { status: GROUP_ERR_CAPACITY, group_count: 0u64 },
                         true -> {
                             let next_cursor: u64 = advance_same_source_findings(findings, finding_cursor, source_id);
                             match next_cursor <= finding_cursor {
                                 true -> GroupOutcome { status: GROUP_ERR_MISSING_SNAPSHOT, group_count: 0u64 },
                                 false -> {
-                                    let run_len: u64 = next_cursor - finding_cursor;
-                                    out_groups[group_count] = RewriteFileGroup {
+                                    let run_length: u64 = next_cursor - finding_cursor;
+                                    output_groups[group_count] = RewriteFileGroup {
                                         source_id: source_id,
-                                        snapshot_index: snapshots[matched_pos].snapshot_index,
+                                        snapshot_index: snapshots[matched_position].snapshot_index,
                                         finding_start: finding_cursor,
-                                        finding_count: run_len
+                                        finding_count: run_length
                                     };
-                                    group_loop(snapshots, findings, out_groups, matched_pos + 1u64, next_cursor, group_count + 1u64)
+                                    group_loop(snapshots, findings, output_groups, matched_position + 1u64, next_cursor, group_count + 1u64)
                                 }
                             }
                         }

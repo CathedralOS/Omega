@@ -184,9 +184,9 @@ machine match_origins_for_arg(
     let outcome: u32 = match origin_offset < origin_count {
         false -> written,
         true -> {
-            let norm_idx: u64 = origin_start + origin_offset;
-            let next_written: u32 = match norm_idx < norm_origins.length {
-                true -> match_pending_for_origin(pending_origins, selection_start, norm_origins[norm_idx], ordinal, out_matches, written),
+            let normalized_index: u64 = origin_start + origin_offset;
+            let next_written: u32 = match normalized_index < norm_origins.length {
+                true -> match_pending_for_origin(pending_origins, selection_start, norm_origins[normalized_index], ordinal, out_matches, written),
                 false -> written
             };
             match_origins_for_arg(

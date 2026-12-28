@@ -160,14 +160,14 @@ machine record_cabi_loop(
             let size: u32 = wit_prim_size(key);
             let al: u32 = wit_prim_align(key);
             let fl: u32 = wit_prim_flat_len(key);
-            let aligned_off: u32 = align_up_u32(offset, al);
-            let next_off: u32 = aligned_off + size;
+            let aligned_offset: u32 = align_up_u32(offset, al);
+            let next_offset: u32 = aligned_offset + size;
             let next_align: u32 = match al > max_align {
                 true -> al,
                 _ -> max_align
             };
-            match next_off <= MAX_WIT_RECORD_BYTES && flat_total + fl <= MAX_WIT_RECORD_FLAT {
-                true -> record_cabi_loop(field_kinds, index + 1u64, next_off, next_align, flat_total + fl),
+            match next_offset <= MAX_WIT_RECORD_BYTES && flat_total + fl <= MAX_WIT_RECORD_FLAT {
+                true -> record_cabi_loop(field_kinds, index + 1u64, next_offset, next_align, flat_total + fl),
                 _ -> CabiLayout {
                         byte_size: 0u32,
                         alignment: 1u32,
@@ -218,8 +218,8 @@ public machine order_wit_records_topo_csr(
                 true -> {
                     scatter_rev_dependents(dep_offsets, dep_targets, record_count, rev_offsets, rev_dependents, 0u64);
                     restore_rev_offsets(rev_offsets, record_count);
-                    let initial_heap_len: u64 = seed_zero_in_degree(@in_degree[..], record_count, ready_heap, 0u64, 0u64);
-                    kahn_drain(record_count, @rev_offsets[..], @rev_dependents[..], in_degree, ready_heap, initial_heap_len, out_order, 0u64)
+                    let initial_heap_length: u64 = seed_zero_in_degree(@in_degree[..], record_count, ready_heap, 0u64, 0u64);
+                    kahn_drain(record_count, @rev_offsets[..], @rev_dependents[..], in_degree, ready_heap, initial_heap_length, out_order, 0u64)
                 }
             }
         }
@@ -492,23 +492,23 @@ public machine order_wit_records_topo_csr(
         count: u64,
         heap: @mutable [u64],
         record: u64,
-        heap_len: u64
+        heap_length: u64
     ) -> u64
         requires count <= in_degree.length
         requires count <= heap.length
         requires record <= count
-        requires heap_len <= record
+        requires heap_length <= record
         ensures result <= count
         terminates by count - record
     {
         let outcome: u64 = match record < count {
-            false -> heap_len,
+            false -> heap_length,
             true ->
                 match in_degree[record] == 0u64 {
-                    false -> seed_zero_in_degree(in_degree, count, heap, record + 1u64, heap_len),
+                    false -> seed_zero_in_degree(in_degree, count, heap, record + 1u64, heap_length),
                     true -> {
-                        heap[heap_len] = record;
-                        seed_zero_in_degree(in_degree, count, heap, record + 1u64, heap_len + 1u64)
+                        heap[heap_length] = record;
+                        seed_zero_in_degree(in_degree, count, heap, record + 1u64, heap_length + 1u64)
                     }
                 }
         };
@@ -584,34 +584,34 @@ public machine order_wit_records_topo_csr(
         count: u64,
         in_degree: @mutable [u64],
         heap: @mutable [u64],
-        heap_len: u64
+        heap_length: u64
     ) -> u64
         requires e_idx <= e_end && e_end <= rev_dependents.length
         requires count <= in_degree.length
         requires count <= heap.length
-        requires heap_len <= count
+        requires heap_length <= count
         ensures result <= count
         terminates by e_end - e_idx
     {
         let outcome: u64 = match e_idx < e_end {
-            false -> heap_len,
+            false -> heap_length,
             true -> {
                 let dep_rec: u64 = rev_dependents[e_idx];
                 match dep_rec < count {
-                    false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_len),
+                    false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_length),
                     true -> {
-                        let cur_deg: u64 = in_degree[dep_rec];
-                        match cur_deg > 0u64 {
-                            false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_len),
+                        let current_deg: u64 = in_degree[dep_rec];
+                        match current_deg > 0u64 {
+                            false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_length),
                             true -> {
-                                let next_deg: u64 = cur_deg - 1u64;
+                                let next_deg: u64 = current_deg - 1u64;
                                 in_degree[dep_rec] = next_deg;
-                                match next_deg == 0u64 && heap_len < count {
-                                    false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_len),
+                                match next_deg == 0u64 && heap_length < count {
+                                    false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_length),
                                     true -> {
-                                        heap[heap_len] = dep_rec;
-                                        min_heap_sift_up(heap, heap_len);
-                                        release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_len + 1u64)
+                                        heap[heap_length] = dep_rec;
+                                        min_heap_sift_up(heap, heap_length);
+                                        release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_length + 1u64)
                                     }
                                 }
                             }
@@ -629,47 +629,47 @@ public machine order_wit_records_topo_csr(
         rev_dependents: @[u64],
         in_degree: @mutable [u64],
         heap: @mutable [u64],
-        heap_len: u64,
-        out_order: @mutable [u64],
+        heap_length: u64,
+        output_order: @mutable [u64],
         emitted_count: u64
     ) -> TopoRecordResult
         requires count <= MAX_WIT_RECORDS
         requires rev_offsets.length >= count + 1u64
         requires in_degree.length >= count
         requires heap.length >= count
-        requires out_order.length >= count
-        requires heap_len <= count
+        requires output_order.length >= count
+        requires heap_length <= count
         requires emitted_count <= count
         terminates by count - emitted_count
     {
         let outcome: TopoRecordResult = match emitted_count < count {
             false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
             true -> {
-                match heap_len == 0u64 {
+                match heap_length == 0u64 {
                     true -> TopoRecordResult { ok: false, emitted_count: emitted_count },
                     false -> {
                         let pick: u64 = heap[0u64];
-                        let popped_len: u64 = heap_len - 1u64;
-                        match popped_len > 0u64 {
+                        let popped_length: u64 = heap_length - 1u64;
+                        match popped_length > 0u64 {
                             true -> {
-                                heap[0u64] = heap[popped_len];
-                                min_heap_sift_down(heap, popped_len, 0u64);
+                                heap[0u64] = heap[popped_length];
+                                min_heap_sift_down(heap, popped_length, 0u64);
                             },
                             false -> {}
                         };
-                        out_order[emitted_count] = pick;
-                        let next_heap_len: u64 = match pick < count {
-                            false -> popped_len,
+                        output_order[emitted_count] = pick;
+                        let next_heap_length: u64 = match pick < count {
+                            false -> popped_length,
                             true -> {
                                 let start: u64 = rev_offsets[pick];
                                 let end: u64 = rev_offsets[pick + 1u64];
                                 match start <= end && end <= rev_dependents.length {
-                                    false -> popped_len,
-                                    true -> release_dependents(rev_dependents, start, end, count, in_degree, heap, popped_len)
+                                    false -> popped_length,
+                                    true -> release_dependents(rev_dependents, start, end, count, in_degree, heap, popped_length)
                                 }
                             }
                         };
-                        kahn_drain(count, rev_offsets, rev_dependents, in_degree, heap, next_heap_len, out_order, emitted_count + 1u64)
+                        kahn_drain(count, rev_offsets, rev_dependents, in_degree, heap, next_heap_length, output_order, emitted_count + 1u64)
                     }
                 }
             }

@@ -1566,17 +1566,17 @@ machine emit_packed_128_register_route(
         false -> load_diagnostic,
         true -> {
             let output_register: u32 = allocate_register(state);
-            let reg_tag: SelectedOpTag = select_packed_reg_tag(spec, request.operation, request.shuffle_is_fast);
-            let op_instruction: EmittedInstruction = match spec.input_count == 1u8 {
-                true -> make_instruction_2(reg_tag, spec.sub_opcode, vector_0, output_register, request.immediate_control),
+            let register_tag: SelectedOpTag = select_packed_reg_tag(spec, request.operation, request.shuffle_is_fast);
+            let operation_instruction: EmittedInstruction = match spec.input_count == 1u8 {
+                true -> make_instruction_2(register_tag, spec.sub_opcode, vector_0, output_register, request.immediate_control),
                 false ->
                     match spec.input_count == 2u8 {
-                        true -> make_instruction_3(reg_tag, spec.sub_opcode, vector_0, vector_1, output_register, request.immediate_control),
-                        false -> make_instruction_4(reg_tag, spec.sub_opcode, vector_0, vector_1, vector_2, output_register, request.immediate_control)
+                        true -> make_instruction_3(register_tag, spec.sub_opcode, vector_0, vector_1, output_register, request.immediate_control),
+                        false -> make_instruction_4(register_tag, spec.sub_opcode, vector_0, vector_1, vector_2, output_register, request.immediate_control)
                     }
             };
-            let op_ok: bool8 = emit_instruction(instructions, state, op_instruction);
-            match op_ok {
+            let operation_ok: bool8 = emit_instruction(instructions, state, operation_instruction);
+            match operation_ok {
                 false -> state.diagnostic,
                 true ->
                     match spec.is_int_reduction {

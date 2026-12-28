@@ -113,8 +113,8 @@ pub(super) struct RvvLoopPlan {
     output: LoopOutput,
 }
 
-fn element_width_for_type(ty: ClosedScalarType) -> Option<(VectorElementWidth, bool)> {
-    match ty {
+fn element_width_for_type(value_type: ClosedScalarType) -> Option<(VectorElementWidth, bool)> {
+    match value_type {
         ClosedScalarType::Integer(integer) => match integer.bits() {
             8 => Some((VectorElementWidth::E8, false)),
             16 => Some((VectorElementWidth::E16, false)),
@@ -1772,8 +1772,8 @@ fn try_analyze_header(
 /// hoisted broadcast (which must stay intact across iterations).
 fn fuse_map_vmacc(exprs: &mut [VecExpr]) {
     let mut use_count = vec![0usize; exprs.len()];
-    for expr in exprs.iter() {
-        match *expr {
+    for expression in exprs.iter() {
+        match *expression {
             VecExpr::Binary { left, right, .. } => {
                 use_count[left] += 1;
                 use_count[right] += 1;
@@ -1790,12 +1790,12 @@ fn fuse_map_vmacc(exprs: &mut [VecExpr]) {
             VecExpr::Load { .. } | VecExpr::Broadcast { .. } => {}
         }
     }
-    for expr_index in 0..exprs.len() {
+    for expression_index in 0..exprs.len() {
         let VecExpr::Binary {
             op: VectorBinaryOp::Add,
             left,
             right,
-        } = exprs[expr_index]
+        } = exprs[expression_index]
         else {
             continue;
         };
@@ -1822,7 +1822,7 @@ fn fuse_map_vmacc(exprs: &mut [VecExpr]) {
             }
         };
         if let Some(fused) = try_fuse(left, right, exprs).or_else(|| try_fuse(right, left, exprs)) {
-            exprs[expr_index] = fused;
+            exprs[expression_index] = fused;
         }
     }
 }
@@ -1836,11 +1836,11 @@ impl Selector<'_> {
         let Terminator::Conditional { when_false, .. } = &header.terminator else {
             return Err("RVV loop header missing conditional terminator".into());
         };
-        for (inst_index, inst) in header.instructions.iter().enumerate() {
-            if inst_index == plan.compare_inst_index {
+        for (instruction_index, instruction) in header.instructions.iter().enumerate() {
+            if instruction_index == plan.compare_inst_index {
                 continue;
             }
-            self.operation(inst)?;
+            self.operation(instruction)?;
         }
         self.emit_rvv_loop_body(when_false, plan)
     }
@@ -1878,20 +1878,29 @@ impl Selector<'_> {
         }
 
         for (place_index, lp) in plan.places.iter().enumerate() {
-            let ptr_reg = Fixed(PTR_REGS[place_index]);
-            let slot = self.address_of_place(lp.place, ptr_reg)?;
+            let pointer_register = Fixed(PTR_REGS[place_index]);
+            let slot = self.address_of_place(lp.place, pointer_register)?;
             match lp.kind {
                 PlaceAccessKind::ElementView => {
                     if let Some(ty) = slot.structural_type {
-                        self.deref_if_view_descriptor(ty, ptr_reg);
+                        self.deref_if_view_descriptor(ty, pointer_register);
                     }
                 }
                 PlaceAccessKind::ByteSequence => {
-                    self.unary(Operation::Load(Access::Double, 0), ptr_reg, ptr_reg);
+                    self.unary(
+                        Operation::Load(Access::Double, 0),
+                        pointer_register,
+                        pointer_register,
+                    );
                 }
                 PlaceAccessKind::FixedArray => {}
             }
-            self.emit(Operation::Binary(Alu::Add), ptr_reg, ptr_reg, VL_BYTES_REG);
+            self.emit(
+                Operation::Binary(Alu::Add),
+                pointer_register,
+                pointer_register,
+                VL_BYTES_REG,
+            );
         }
 
         let is_reduction = matches!(plan.output, LoopOutput::Reduce { .. });
@@ -1933,7 +1942,7 @@ impl Selector<'_> {
                         self.unary(Operation::VectorBroadcastFloat, vdst, Value(value));
                     }
                     BroadcastSource::FloatConstant(bits) => {
-                        let src_gpr = if bits == 0 {
+                        let source_gpr = if bits == 0 {
                             Fixed(ZERO)
                         } else {
                             self.constant(VL_BYTES_REG, bits);
@@ -1942,7 +1951,7 @@ impl Selector<'_> {
                         self.unary(
                             Operation::FloatMove(FloatMoveOp::SingleFromInt),
                             F_TEMP0,
-                            src_gpr,
+                            source_gpr,
                         );
                         self.unary(Operation::VectorBroadcastFloat, vdst, F_TEMP0);
                     }
@@ -1962,7 +1971,7 @@ impl Selector<'_> {
             REM_REG,
         );
 
-        let mut expr_vregs = vec![0u8; plan.exprs.len()];
+        let mut expression_vregs = vec![0u8; plan.exprs.len()];
         let mut next_temp = temp_vbase;
         let skip_root_mul = match plan.output {
             LoopOutput::Reduce {
@@ -1974,21 +1983,21 @@ impl Selector<'_> {
         };
         let live = mark_live_exprs(&plan.exprs, &plan.output);
 
-        for (expr_index, expr) in plan.exprs.iter().enumerate() {
-            if !live[expr_index] || skip_root_mul == Some(expr_index) {
+        for (expression_index, expression) in plan.exprs.iter().enumerate() {
+            if !live[expression_index] || skip_root_mul == Some(expression_index) {
                 continue;
             }
-            match *expr {
+            match *expression {
                 VecExpr::Broadcast { broadcast_index } => {
-                    expr_vregs[expr_index] = broadcast_vbase + broadcast_index as u8;
+                    expression_vregs[expression_index] = broadcast_vbase + broadcast_index as u8;
                 }
                 VecExpr::Load { place_index } => {
-                    let vreg = next_temp;
+                    let virtual_register = next_temp;
                     next_temp += 1;
-                    expr_vregs[expr_index] = vreg;
+                    expression_vregs[expression_index] = virtual_register;
                     self.unary(
                         Operation::VectorLoad(plan.width),
-                        Register::FixedVector(vreg),
+                        Register::FixedVector(virtual_register),
                         Fixed(PTR_REGS[place_index]),
                     );
                 }
@@ -1997,14 +2006,14 @@ impl Selector<'_> {
                     left,
                     right,
                 } => {
-                    let vreg = next_temp;
+                    let virtual_register = next_temp;
                     next_temp += 1;
-                    expr_vregs[expr_index] = vreg;
+                    expression_vregs[expression_index] = virtual_register;
                     self.emit(
                         Operation::VectorBinary(binary_op),
-                        Register::FixedVector(vreg),
-                        Register::FixedVector(expr_vregs[left]),
-                        Register::FixedVector(expr_vregs[right]),
+                        Register::FixedVector(virtual_register),
+                        Register::FixedVector(expression_vregs[left]),
+                        Register::FixedVector(expression_vregs[right]),
                     );
                 }
                 VecExpr::MultiplyAccumulate {
@@ -2012,13 +2021,13 @@ impl Selector<'_> {
                     mul_left,
                     mul_right,
                 } => {
-                    let vdst = expr_vregs[acc];
-                    expr_vregs[expr_index] = vdst;
+                    let vdst = expression_vregs[acc];
+                    expression_vregs[expression_index] = vdst;
                     self.emit(
                         Operation::VectorBinary(VectorBinaryOp::MultiplyAccumulate),
                         Register::FixedVector(vdst),
-                        Register::FixedVector(expr_vregs[mul_left]),
-                        Register::FixedVector(expr_vregs[mul_right]),
+                        Register::FixedVector(expression_vregs[mul_left]),
+                        Register::FixedVector(expression_vregs[mul_right]),
                     );
                 }
             }
@@ -2033,7 +2042,7 @@ impl Selector<'_> {
                     Operation::VectorStore(plan.width),
                     NONE,
                     Fixed(PTR_REGS[dst_place_index]),
-                    Register::FixedVector(expr_vregs[root_expr]),
+                    Register::FixedVector(expression_vregs[root_expr]),
                 );
             }
             LoopOutput::Reduce {
@@ -2043,8 +2052,8 @@ impl Selector<'_> {
                 self.emit(
                     Operation::VectorBinary(VectorBinaryOp::MultiplyAccumulate),
                     Register::FixedVector(0),
-                    Register::FixedVector(expr_vregs[ml]),
-                    Register::FixedVector(expr_vregs[mr]),
+                    Register::FixedVector(expression_vregs[ml]),
+                    Register::FixedVector(expression_vregs[mr]),
                 );
             }
             LoopOutput::Reduce { addend_expr, .. } => {
@@ -2052,20 +2061,25 @@ impl Selector<'_> {
                     Operation::VectorBinary(VectorBinaryOp::Add),
                     Register::FixedVector(0),
                     Register::FixedVector(0),
-                    Register::FixedVector(expr_vregs[addend_expr]),
+                    Register::FixedVector(expression_vregs[addend_expr]),
                 );
             }
         }
 
-        let step_reg = if shift == 0 {
+        let step_register = if shift == 0 {
             VL_REG
         } else {
             self.unary(Operation::ShiftLeft(shift), VL_BYTES_REG, VL_REG);
             VL_BYTES_REG
         };
         for &pointer_reg in PTR_REGS.iter().take(plan.places.len()) {
-            let ptr_reg = Fixed(pointer_reg);
-            self.emit(Operation::Binary(Alu::Add), ptr_reg, ptr_reg, step_reg);
+            let pointer_register = Fixed(pointer_reg);
+            self.emit(
+                Operation::Binary(Alu::Add),
+                pointer_register,
+                pointer_register,
+                step_register,
+            );
         }
         self.emit(Operation::Binary(Alu::Sub), REM_REG, REM_REG, VL_REG);
         self.emit(
@@ -2114,8 +2128,8 @@ impl Selector<'_> {
 }
 
 /// Reverse-topological O(N) liveness sweep over `exprs` (children always precede parents).
-fn mark_live_exprs(exprs: &[VecExpr], output: &LoopOutput) -> Vec<bool> {
-    let mut live = vec![false; exprs.len()];
+fn mark_live_exprs(expressions: &[VecExpr], output: &LoopOutput) -> Vec<bool> {
+    let mut live = vec![false; expressions.len()];
     match *output {
         LoopOutput::Map { root_expr, .. } => {
             if let Some(slot) = live.get_mut(root_expr) {
@@ -2139,11 +2153,11 @@ fn mark_live_exprs(exprs: &[VecExpr], output: &LoopOutput) -> Vec<bool> {
             }
         }
     }
-    for expr_index in (0..exprs.len()).rev() {
-        if !live[expr_index] {
+    for expression_index in (0..expressions.len()).rev() {
+        if !live[expression_index] {
             continue;
         }
-        match exprs[expr_index] {
+        match expressions[expression_index] {
             VecExpr::Binary { left, right, .. } => {
                 live[left] = true;
                 live[right] = true;

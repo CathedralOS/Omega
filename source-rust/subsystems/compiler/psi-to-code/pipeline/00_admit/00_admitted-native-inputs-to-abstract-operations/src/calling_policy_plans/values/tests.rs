@@ -128,11 +128,11 @@ fn projects_a_declared_field_through_the_interpreted_policy() {
         fields: vec![("available".into(), BuildTimeValue::Bool(true))],
     };
     let contents = [signature_contents(&program, type_id(), &signature).unwrap()];
-    let args = [TerminalStructuralValue::minted(1, type_id(), Vec::new())];
+    let arguments = [TerminalStructuralValue::minted(1, type_id(), Vec::new())];
     let mut instance = program
         .instantiate(TerminalInstantiation {
             structural_inputs: TerminalStructuralInputs {
-                arguments: &args,
+                arguments: &arguments,
                 contents: &contents,
                 ..Default::default()
             },

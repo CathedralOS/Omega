@@ -5,8 +5,8 @@ concurrent-edit detection, and rollback state transitions from
 `source-rust/subsystems/source/rewrite/transaction.rs`.
 */
 
-use {omega_source_text}/source_text.omg as st;
-use {wire}/codec_bytes.omg as cb;
+use {omega_source_text}/source_text.omg;
+use {wire}/codec_bytes.omg;
 
 public const RECOVERY_DIR_NAME_LENGTH: u64 = 23u64;
 public const MANIFEST_NAME_LENGTH: u64 = 12u64;
@@ -74,7 +74,7 @@ public machine validate_manifest_target_path(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match target_path.length == 0u64 || !|st|::is_valid_utf8_range(target_path, 0u64, target_path.length) {
+    let outcome: u8 = match target_path.length == 0u64 || !|source_text|::is_valid_utf8_range(target_path, 0u64, target_path.length) {
         true -> TXN_ERR_INVALID_TARGET_PATH,
         _ -> scan_target_byte(target_path, 0u64)
     };
@@ -106,7 +106,7 @@ public machine validate_backup_name(
 ) -> bool8
     reaches none
 {
-    let outcome: bool8 = match backup_name.length == 0u64 || !|st|::is_valid_utf8_range(backup_name, 0u64, backup_name.length) {
+    let outcome: bool8 = match backup_name.length == 0u64 || !|source_text|::is_valid_utf8_range(backup_name, 0u64, backup_name.length) {
         true -> false,
         _ -> {
             let is_single_dot: bool8 = match backup_name.length == 1u64 {
@@ -152,11 +152,11 @@ public machine verify_no_concurrent_edit(
 ) -> bool8
     reaches none
 {
-    |st|::source_bytes_eq(
+    |source_text|::source_bytes_eq(
         current_bytes,
-        |st|::SourceByteRange { start: 0u64, end: current_bytes.length },
+        |source_text|::SourceByteRange { start: 0u64, end: current_bytes.length },
         original_bytes,
-        |st|::SourceByteRange { start: 0u64, end: original_bytes.length }
+        |source_text|::SourceByteRange { start: 0u64, end: original_bytes.length }
     )
 }
 
@@ -261,7 +261,7 @@ public machine append_manifest_entry(
                                         true -> name_result,
                                         _ -> {
                                             output[tab_offset] = 9u8;
-                                            let written: |cb|::WriteResult = |cb|::write_bytes(output, target_offset, target_path);
+                                            let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, target_offset, target_path);
                                             let newline_offset: u64 = written.next_pos;
                                             match written.ok && newline_offset < output.length {
                                                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
@@ -304,8 +304,8 @@ machine manifest_has_duplicate_entry(
     manifest_bytes: @[u8],
     entries: @[ManifestEntryRow],
     entry_index: u64,
-    backup: |st|::SourceByteRange,
-    target: |st|::SourceByteRange
+    backup: |source_text|::SourceByteRange,
+    target: |source_text|::SourceByteRange
 ) -> bool8
     requires entry_index <= entries.length
     reaches none
@@ -315,11 +315,11 @@ machine manifest_has_duplicate_entry(
         true -> false,
         false -> {
             let row: ManifestEntryRow = entries[entry_index];
-            let existing_backup: |st|::SourceByteRange = |st|::SourceByteRange { start: row.backup_start, end: row.backup_end };
-            let existing_target: |st|::SourceByteRange = |st|::SourceByteRange { start: row.target_start, end: row.target_end };
+            let existing_backup: |source_text|::SourceByteRange = |source_text|::SourceByteRange { start: row.backup_start, end: row.backup_end };
+            let existing_target: |source_text|::SourceByteRange = |source_text|::SourceByteRange { start: row.target_start, end: row.target_end };
             match {
-                |st|::source_bytes_eq(manifest_bytes, existing_backup, manifest_bytes, backup) -> true,
-                |st|::source_bytes_eq(manifest_bytes, existing_target, manifest_bytes, target) -> true,
+                |source_text|::source_bytes_eq(manifest_bytes, existing_backup, manifest_bytes, backup) -> true,
+                |source_text|::source_bytes_eq(manifest_bytes, existing_target, manifest_bytes, target) -> true,
                 _ -> manifest_has_duplicate_entry(manifest_bytes, entries, entry_index + 1, backup, target)
             }
         }
@@ -346,8 +346,8 @@ machine parse_manifest_entry(
         validate_manifest_target_path(@manifest_bytes[tab + 1..line_end]) != TXN_OK -> TXN_ERR_CORRUPT_MANIFEST,
         entry_count == out_entries.length -> TXN_ERR_CAPACITY_EXCEEDED,
         _ -> {
-            let backup: |st|::SourceByteRange = |st|::SourceByteRange { start: line_start, end: tab };
-            let target: |st|::SourceByteRange = |st|::SourceByteRange { start: tab + 1, end: line_end };
+            let backup: |source_text|::SourceByteRange = |source_text|::SourceByteRange { start: line_start, end: tab };
+            let target: |source_text|::SourceByteRange = |source_text|::SourceByteRange { start: tab + 1, end: line_end };
             match manifest_has_duplicate_entry(manifest_bytes, @out_entries[0u64..entry_count], 0, backup, target) {
                 true -> TXN_ERR_CORRUPT_MANIFEST,
                 false -> {
@@ -485,9 +485,9 @@ public machine transaction_finish_staging(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match state.phase != PHASE_STAGING_BACKUPS {
-        true -> TXN_ERR_INVALID_PHASE,
-        _ -> {
+    let outcome: u8 = match
+    state.phase != PHASE_STAGING_BACKUPS {
+        true -> TXN_ERR_INVALID_PHASE, _ -> {
             match state.journal_exists && manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
                 false -> {
                     state.phase = PHASE_IDLE;
@@ -501,7 +501,8 @@ public machine transaction_finish_staging(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }
 
@@ -512,10 +513,9 @@ public machine transaction_apply_write_step(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files
-            || state.applied_writes >= state.total_files {
-        true -> TXN_ERR_INVALID_PHASE,
-        _ -> {
+    let outcome: u8 = match
+    state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files || state.applied_writes >= state.total_files {
+        true -> TXN_ERR_INVALID_PHASE, _ -> {
             match write_succeeded {
                 true -> {
                     let next_applied: u64 = state.applied_writes + 1u64;
@@ -546,6 +546,7 @@ public machine transaction_apply_write_step(
                 }
             }
         }
-    };
+    }
+    ;
     outcome
 }

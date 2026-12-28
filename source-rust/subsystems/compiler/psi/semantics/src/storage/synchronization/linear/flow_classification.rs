@@ -257,12 +257,12 @@ pub(super) fn task_worker(
 
 pub(super) fn start_outcome_task_path(
     module: &TerminalModule,
-    ty: StructuralTypeId,
+    type_id: StructuralTypeId,
 ) -> Option<(
     semantic_vocabulary::StructuralCaseId,
     semantic_vocabulary::StructuralFieldId,
 )> {
-    let StructuralTypeShape::Sum { cases } = &module.structural_type(ty)?.shape else {
+    let StructuralTypeShape::Sum { cases } = &module.structural_type(type_id)?.shape else {
         return None;
     };
     cases.iter().find_map(|case| {

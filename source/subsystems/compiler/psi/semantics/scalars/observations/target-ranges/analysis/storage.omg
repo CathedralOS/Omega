@@ -26,30 +26,30 @@ data PushTermResult [copy] {
 }
 
 machine push_unique_term(
-    out: @mutable [u64],
+    output: @mutable [u64],
     out_len: u64,
     term: u64
 ) -> PushTermResult
-    requires out_len <= out.length
-    ensures result.out_len <= out.length
+    requires out_len <= output.length
+    ensures result.out_len <= output.length
 {
-    let outcome: PushTermResult = match out_len > 0u64 && out[out_len - 1u64] == term {
+    let outcome: PushTermResult = match out_len > 0u64 && output[out_len - 1u64] == term {
         true -> PushTermResult { ok: true, out_len: out_len },
         false ->
-            match out_len < out.length {
+            match out_len < output.length {
                 true -> {
-                    out[out_len] = term;
+                    output[out_len] = term;
                     PushTermResult { ok: true, out_len: out_len + 1u64 }
                 },
                 false -> {
-                    let compacted: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(out, out_len);
-                    match compacted < out.length {
+                    let compacted: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(output, out_len);
+                    match compacted < output.length {
                         true -> {
-                            out[compacted] = term;
+                            output[compacted] = term;
                             PushTermResult { ok: true, out_len: compacted + 1u64 }
                         },
                         false ->
-                            match |slice_ordering|::binary_search_u64_prefix(@out[..], compacted, term) {
+                            match |slice_ordering|::binary_search_u64_prefix(@output[..], compacted, term) {
                                 true -> PushTermResult { ok: true, out_len: compacted },
                                 false -> PushTermResult { ok: false, out_len: compacted }
                             }
@@ -69,7 +69,7 @@ data ExpandWritesResult [copy] {
 
 machine expand_writes_loop(
     writes: @[StorageWriteRow],
-    write_len: u64,
+    write_length: u64,
     index: u64,
     loc_id: u64,
     pending: @mutable [u64],
@@ -78,12 +78,12 @@ machine expand_writes_loop(
     out_len: u64,
     found_any: bool8
 ) -> ExpandWritesResult
-    requires write_len <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
+    requires write_length <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
     ensures result.pending_len <= pending.length && result.out_len <= out_terms.length
-    requires index <= write_len
-    terminates by write_len - index
+    requires index <= write_length
+    terminates by write_length - index
 {
-    let outcome: ExpandWritesResult = match (index >= write_len) {
+    let outcome: ExpandWritesResult = match (index >= write_length) {
         true -> ExpandWritesResult {
                 ok: true,
                 pending_len: pending_len,
@@ -93,7 +93,7 @@ machine expand_writes_loop(
         false -> {
             let row: StorageWriteRow = writes[index];
             match (row.location_id != loc_id) {
-                true -> expand_writes_loop(writes, write_len, index + 1u64, loc_id, pending, pending_len, out_terms, out_len, found_any),
+                true -> expand_writes_loop(writes, write_length, index + 1u64, loc_id, pending, pending_len, out_terms, out_len, found_any),
                 false -> {
                     match (row.is_copy) {
                         true -> {
@@ -106,7 +106,7 @@ machine expand_writes_loop(
                                     },
                                 false -> {
                                     pending[pending_len] = row.source_location_or_term;
-                                    expand_writes_loop(writes, write_len, index + 1u64, loc_id, pending, pending_len + 1u64, out_terms, out_len, true)
+                                    expand_writes_loop(writes, write_length, index + 1u64, loc_id, pending, pending_len + 1u64, out_terms, out_len, true)
                                 }
                             }
                         },
@@ -119,7 +119,7 @@ machine expand_writes_loop(
                                         out_len: pushed.out_len,
                                         found_any: true
                                     },
-                                false -> expand_writes_loop(writes, write_len, index + 1u64, loc_id, pending, pending_len, out_terms, pushed.out_len, true)
+                                false -> expand_writes_loop(writes, write_length, index + 1u64, loc_id, pending, pending_len, out_terms, pushed.out_len, true)
                             }
                         }
                     }
@@ -132,25 +132,25 @@ machine expand_writes_loop(
 
 machine trace_worklist_loop(
     writes: @[StorageWriteRow],
-    write_len: u64,
+    write_length: u64,
     pending: @mutable [u64],
-    pending_len: u64,
+    pending_length: u64,
     visited: @mutable [u64],
-    visited_len: u64,
+    visited_length: u64,
     out_terms: @mutable [u64],
-    out_len: u64,
+    output_length: u64,
     budget: u64
 ) -> StorageTraceResult
-    requires write_len <= writes.length && pending_len <= pending.length && visited_len <= visited.length && out_len <= out_terms.length
+    requires write_length <= writes.length && pending_length <= pending.length && visited_length <= visited.length && output_length <= out_terms.length
     ensures result.count <= out_terms.length
     terminates by budget
 {
-    let outcome: StorageTraceResult = match (pending_len == 0u64) {
+    let outcome: StorageTraceResult = match (pending_length == 0u64) {
         true -> {
-            match (out_len == 0u64) {
+            match (output_length == 0u64) {
                 true -> StorageTraceResult { status: STORAGE_ERR_EMPTY, count: 0u64 },
                 false -> {
-                    let final_count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(out_terms, out_len);
+                    let final_count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(out_terms, output_length);
                     StorageTraceResult { status: STORAGE_OK, count: final_count }
                 }
             }
@@ -159,24 +159,24 @@ machine trace_worklist_loop(
             match (budget == 0u64) {
                 true -> StorageTraceResult { status: STORAGE_ERR_LIMIT, count: 0u64 },
                 false -> {
-                    let next_pending: u64 = pending_len - 1u64;
+                    let next_pending: u64 = pending_length - 1u64;
                     let loc: u64 = pending[next_pending];
-                    match (|slice_ordering|::contains_u64_prefix_linear(visited, visited_len, loc)) {
+                    match (|slice_ordering|::contains_u64_prefix_linear(visited, visited_length, loc)) {
                         true -> StorageTraceResult { status: STORAGE_ERR_CYCLE, count: 0u64 },
                         false -> {
-                            match (visited_len >= 64u64 || visited_len >= visited.length) {
+                            match (visited_length >= 64u64 || visited_length >= visited.length) {
                                 true -> StorageTraceResult { status: STORAGE_ERR_LIMIT, count: 0u64 },
                                 false -> {
-                                    visited[visited_len] = loc;
+                                    visited[visited_length] = loc;
                                     let exp: ExpandWritesResult = expand_writes_loop(
                                         writes,
-                                        write_len,
+                                        write_length,
                                         0u64,
                                         loc,
                                         pending,
                                         next_pending,
                                         out_terms,
-                                        out_len,
+                                        output_length,
                                         false
                                     );
                                     match (!exp.ok) {
@@ -187,11 +187,11 @@ machine trace_worklist_loop(
                                                 false ->
                                                     trace_worklist_loop(
                                                         writes,
-                                                        write_len,
+                                                        write_length,
                                                         pending,
                                                         exp.pending_len,
                                                         visited,
-                                                        visited_len + 1u64,
+                                                        visited_length + 1u64,
                                                         out_terms,
                                                         exp.out_len,
                                                         budget - 1u64
@@ -213,17 +213,17 @@ machine trace_worklist_loop(
 // Mirrors `StorageValues::sources`.
 public machine trace_storage_sources(
     writes: @[StorageWriteRow],
-    write_len: u64,
+    write_length: u64,
     start_location: u64,
     pending: @mutable [u64],
     visited: @mutable [u64],
     out_terms: @mutable [u64]
 ) -> StorageTraceResult
-    requires write_len <= writes.length && pending.length > 0u64
+    requires write_length <= writes.length && pending.length > 0u64
     ensures result.count <= out_terms.length
 {
     pending[0u64] = start_location;
-    trace_worklist_loop(writes, write_len, pending, 1u64, visited, 0u64, out_terms, 0u64, 65u64)
+    trace_worklist_loop(writes, write_length, pending, 1u64, visited, 0u64, out_terms, 0u64, 65u64)
 }
 
 // =========================================================================
@@ -309,10 +309,10 @@ machine storage_next_slot(
     requires slot_position < slot_count
     ensures result < slot_count
 {
-    let next_pos: u64 = slot_position + 1u64;
-    transition next_pos == slot_count {
+    let next_position: u64 = slot_position + 1u64;
+    transition next_position == slot_count {
         true -> 0u64,
-        false -> next_pos
+        false -> next_position
     }
 }
 

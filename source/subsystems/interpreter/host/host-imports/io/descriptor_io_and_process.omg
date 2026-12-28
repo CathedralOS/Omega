@@ -601,18 +601,18 @@ machine proc_bytes_contains_loop(
     haystack: @[u8],
     needle: @[u8],
     start: u64,
-    max_start: u64
+    maximum_start: u64
 ) -> bool8
     requires needle.length <= haystack.length
-    requires max_start == haystack.length - needle.length
-    requires start <= max_start
-    terminates by max_start - start
+    requires maximum_start == haystack.length - needle.length
+    requires start <= maximum_start
+    terminates by maximum_start - start
 {
     let outcome: bool8 = match proc_bytes_contains_at_loop(haystack, needle, start, 0u64) {
         true -> true,
         false ->
-            match start < max_start {
-                true -> proc_bytes_contains_loop(haystack, needle, start + 1u64, max_start),
+            match start < maximum_start {
+                true -> proc_bytes_contains_loop(haystack, needle, start + 1u64, maximum_start),
                 false -> false
             }
     };
@@ -663,8 +663,8 @@ public machine admit_linux_process_identity_import(
     exact_foreign_call_valid: bool8,
     host_supplies_target: bool8
 ) -> ProcessAdmitResult {
-    let op_entry: u8 = select_linux_process_identity_syscall(target_profile, syscall_number);
-    let outcome: ProcessAdmitResult = match op_entry == LINUX_PID_OP_NONE {
+    let operation_entry: u8 = select_linux_process_identity_syscall(target_profile, syscall_number);
+    let outcome: ProcessAdmitResult = match operation_entry == LINUX_PID_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: LINUX_PID_OP_NONE,
@@ -672,22 +672,26 @@ public machine admit_linux_process_identity_import(
             },
         false -> {
             let result_ok: bool8 = result_kind == HOST_PROC_RESULT_UNIT || result_kind == HOST_PROC_RESULT_I32;
-            let params_ok: bool8 = match op_entry == LINUX_PID_OP_GETPID {
+            let parameters_ok: bool8 = match operation_entry == LINUX_PID_OP_GETPID {
                 true -> scalar_params.length == 0u64 && structural_param_count == 0u64 && param_order.length == 0u64,
                 false ->
                     scalar_params.length == 1u64 && scalar_params[0u64] == PROC_SCALAR_I32 && structural_param_count == 0u64 && param_order.length == 1u64
                         && param_order[0u64] == PROC_PARAM_SCALAR
             };
-            match !result_ok || !params_ok || !exact_foreign_call_valid {
+            match !result_ok || !parameters_ok || !exact_foreign_call_valid {
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false ->
                     match !host_supplies_target {
-                        true -> ProcessAdmitResult { status: PROC_ADMIT_ERR_HOST_MISMATCH, operation: op_entry, .. },
-                        false -> ProcessAdmitResult { status: PROC_ADMIT_OK, operation: op_entry, .. }
+                        true -> ProcessAdmitResult {
+                                status: PROC_ADMIT_ERR_HOST_MISMATCH,
+                                operation: operation_entry,
+                                ..
+                            },
+                        false -> ProcessAdmitResult { status: PROC_ADMIT_OK, operation: operation_entry, .. }
                     }
             }
         }
@@ -759,31 +763,31 @@ public machine admit_windows_cmdline_import(
     result_is_u64: bool8,
     exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
-    let op_entry: u8 = select_windows_cmdline_operation(target_profile, locator_kind, library_name, export_name);
-    let outcome: ProcessAdmitResult = match op_entry == WIN_CMDLINE_OP_NONE {
+    let operation_entry: u8 = select_windows_cmdline_operation(target_profile, locator_kind, library_name, export_name);
+    let outcome: ProcessAdmitResult = match operation_entry == WIN_CMDLINE_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: WIN_CMDLINE_OP_NONE,
                 ..
             },
         false -> {
-            let is_get: bool8 = op_entry == WIN_CMDLINE_OP_GET_NARROW || op_entry == WIN_CMDLINE_OP_GET_WIDE;
-            let params_ok: bool8 = match is_get {
+            let is_get: bool8 = operation_entry == WIN_CMDLINE_OP_GET_NARROW || operation_entry == WIN_CMDLINE_OP_GET_WIDE;
+            let parameters_ok: bool8 = match is_get {
                 true -> scalar_params.length == 0u64 && structural_param_count == 0u64 && param_order.length == 0u64,
                 false ->
                     structural_param_count == 1u64 && structural_access == PROC_ACCESS_MUTABLE && structural_unrestricted_plain && has_structural_layout
                         && scalar_params.length == 2u64 && scalar_params[0u64] == PROC_SCALAR_U64 && scalar_params[1u64] == PROC_SCALAR_I32 && param_order.length == 3u64
                         && param_order[0u64] == PROC_PARAM_STRUCTURAL && param_order[1u64] == PROC_PARAM_SCALAR && param_order[2u64] == PROC_PARAM_SCALAR
             };
-            match !result_is_u64 || !params_ok || !exact_foreign_call_valid {
+            match !result_is_u64 || !parameters_ok || !exact_foreign_call_valid {
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false -> ProcessAdmitResult {
                         status: PROC_ADMIT_OK,
-                        operation: op_entry,
+                        operation: operation_entry,
                         serves_contained_execution: true
                     }
             }
@@ -794,36 +798,36 @@ public machine admit_windows_cmdline_import(
 
 machine encode_utf16_unit_le(
     unit: u16,
-    out_buf: @mutable [u8],
-    out_pos: u64
+    output_buffer: @mutable [u8],
+    output_position: u64
 )
-    requires out_buf.length >= 2u64 && out_pos <= out_buf.length - 2u64
+    requires output_buffer.length >= 2u64 && output_position <= output_buffer.length - 2u64
 {
-    out_buf[out_pos] = (unit & 255u16) as u8;
-    out_buf[out_pos + 1u64] = ((unit >> 8u16) & 255u16) as u8;
+    output_buffer[output_position] = (unit & 255u16) as u8;
+    output_buffer[output_position + 1u64] = ((unit >> 8u16) & 255u16) as u8;
 }
 
 machine encode_utf8_to_utf16le_loop(
     utf8: @[u8],
     index: u64,
     emit_bytes: bool8,
-    out_buf: @mutable [u8],
-    out_pos: u64,
+    output_buffer: @mutable [u8],
+    output_position: u64,
     units: u64
 ) -> CmdlineEncodeResult
     requires index <= utf8.length
-    requires out_pos <= out_buf.length
+    requires output_position <= output_buffer.length
     terminates by utf8.length - index
 {
     let outcome: CmdlineEncodeResult = match index >= utf8.length {
         true -> CmdlineEncodeResult {
                 status: CMDLINE_ENCODE_OK,
-                bytes_written: out_pos,
+                bytes_written: output_position,
                 utf16_units: units
             },
         false -> {
-            let b0: u8 = utf8[index];
-            match b0 < 128u8 {
+            let leading_byte: u8 = utf8[index];
+            match leading_byte < 128u8 {
                 true ->
                     match units >= WINDOWS_CMDLINE_MAX_UTF16_UNITS - 1u64 {
                         true -> CmdlineEncodeResult {
@@ -833,23 +837,24 @@ machine encode_utf8_to_utf16le_loop(
                             },
                         false ->
                             match emit_bytes {
-                                false -> encode_utf8_to_utf16le_loop(utf8, index + 1u64, false, out_buf, out_pos, units + 1u64),
+                                false -> encode_utf8_to_utf16le_loop(utf8, index + 1u64, false, output_buffer, output_position, units + 1u64),
                                 true ->
-                                    match out_buf.length < 2u64 || out_pos > out_buf.length - 2u64 {
-                                        true -> CmdlineEncodeResult {
+                                    match output_buffer.length < 2u64 || output_position > output_buffer.length - 2u64 {
+                                        true ->
+                                            CmdlineEncodeResult {
                                                 status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL,
-                                                bytes_written: out_pos,
+                                                bytes_written: output_position,
                                                 utf16_units: units
                                             },
                                         false -> {
-                                            encode_utf16_unit_le(b0 as u16, out_buf, out_pos);
-                                            encode_utf8_to_utf16le_loop(utf8, index + 1u64, true, out_buf, out_pos + 2u64, units + 1u64)
+                                            encode_utf16_unit_le(leading_byte as u16, output_buffer, output_position);
+                                            encode_utf8_to_utf16le_loop(utf8, index + 1u64, true, output_buffer, output_position + 2u64, units + 1u64)
                                         }
                                     }
                             }
                     },
                 false ->
-                    match (b0 & 224u8) == 192u8 {
+                    match (leading_byte & 224u8) == 192u8 {
                         true ->
                             match utf8.length < 2u64 || index > utf8.length - 2u64 {
                                 true -> CmdlineEncodeResult {
@@ -858,9 +863,9 @@ machine encode_utf8_to_utf16le_loop(
                                         ..
                                     },
                                 false -> {
-                                    let b1: u8 = utf8[index + 1u64];
-                                    let cp: u32 = (((b0 & 31u8) as u32) << 6u32) | ((b1 & 63u8) as u32);
-                                    match (b1 & 192u8) != 128u8 || cp < 128u32 {
+                                    let second_byte: u8 = utf8[index + 1u64];
+                                    let code_point: u32 = (((leading_byte & 31u8) as u32) << 6u32) | ((second_byte & 63u8) as u32);
+                                    match (second_byte & 192u8) != 128u8 || code_point < 128u32 {
                                         true -> CmdlineEncodeResult {
                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
                                                 utf16_units: units,
@@ -875,18 +880,26 @@ machine encode_utf8_to_utf16le_loop(
                                                     },
                                                 false ->
                                                     match emit_bytes {
-                                                        false -> encode_utf8_to_utf16le_loop(utf8, index + 2u64, false, out_buf, out_pos, units + 1u64),
+                                                        false ->
+                                                            encode_utf8_to_utf16le_loop(utf8, index + 2u64, false, output_buffer, output_position, units + 1u64),
                                                         true ->
-                                                            match out_buf.length < 2u64 || out_pos > out_buf.length - 2u64 {
+                                                            match output_buffer.length < 2u64 || output_position > output_buffer.length - 2u64 {
                                                                 true ->
                                                                     CmdlineEncodeResult {
                                                                         status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL,
-                                                                        bytes_written: out_pos,
+                                                                        bytes_written: output_position,
                                                                         utf16_units: units
                                                                     },
                                                                 false -> {
-                                                                    encode_utf16_unit_le((cp & 65535u32) as u16, out_buf, out_pos);
-                                                                    encode_utf8_to_utf16le_loop(utf8, index + 2u64, true, out_buf, out_pos + 2u64, units + 1u64)
+                                                                    encode_utf16_unit_le((code_point & 65535u32) as u16, output_buffer, output_position);
+                                                                    encode_utf8_to_utf16le_loop(
+                                                                        utf8,
+                                                                        index + 2u64,
+                                                                        true,
+                                                                        output_buffer,
+                                                                        output_position + 2u64,
+                                                                        units + 1u64
+                                                                    )
                                                                 }
                                                             }
                                                     }
@@ -895,7 +908,7 @@ machine encode_utf8_to_utf16le_loop(
                                 }
                             },
                         false ->
-                            match (b0 & 240u8) == 224u8 {
+                            match (leading_byte & 240u8) == 224u8 {
                                 true ->
                                     match utf8.length < 3u64 || index > utf8.length - 3u64 {
                                         true -> CmdlineEncodeResult {
@@ -904,12 +917,12 @@ machine encode_utf8_to_utf16le_loop(
                                                 ..
                                             },
                                         false -> {
-                                            let b1: u8 = utf8[index + 1u64];
-                                            let b2: u8 = utf8[index + 2u64];
-                                            let cp: u32 = (((b0 & 15u8) as u32) << 12u32) | (((b1 & 63u8) as u32) << 6u32) | ((b2 & 63u8) as u32);
-                                            let bad_seq: bool8 = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || cp < 2048u32 || (cp >= 55296u32
-                                                && cp <= 57343u32);
-                                            match bad_seq {
+                                            let second_byte: u8 = utf8[index + 1u64];
+                                            let third_byte: u8 = utf8[index + 2u64];
+                                            let code_point: u32 = (((leading_byte & 15u8) as u32) << 12u32) | (((second_byte & 63u8) as u32) << 6u32) | ((third_byte & 63u8) as u32);
+                                            let bad_sequence: bool8 = (second_byte & 192u8) != 128u8 || (third_byte & 192u8) != 128u8 || code_point < 2048u32
+                                                || (code_point >= 55296u32 && code_point <= 57343u32);
+                                            match bad_sequence {
                                                 true -> CmdlineEncodeResult {
                                                         status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
                                                         utf16_units: units,
@@ -924,23 +937,31 @@ machine encode_utf8_to_utf16le_loop(
                                                             },
                                                         false ->
                                                             match emit_bytes {
-                                                                false -> encode_utf8_to_utf16le_loop(utf8, index + 3u64, false, out_buf, out_pos, units + 1u64),
+                                                                false ->
+                                                                    encode_utf8_to_utf16le_loop(
+                                                                        utf8,
+                                                                        index + 3u64,
+                                                                        false,
+                                                                        output_buffer,
+                                                                        output_position,
+                                                                        units + 1u64
+                                                                    ),
                                                                 true ->
-                                                                    match out_buf.length < 2u64 || out_pos > out_buf.length - 2u64 {
+                                                                    match output_buffer.length < 2u64 || output_position > output_buffer.length - 2u64 {
                                                                         true ->
                                                                             CmdlineEncodeResult {
                                                                                 status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL,
-                                                                                bytes_written: out_pos,
+                                                                                bytes_written: output_position,
                                                                                 utf16_units: units
                                                                             },
                                                                         false -> {
-                                                                            encode_utf16_unit_le((cp & 65535u32) as u16, out_buf, out_pos);
+                                                                            encode_utf16_unit_le((code_point & 65535u32) as u16, output_buffer, output_position);
                                                                             encode_utf8_to_utf16le_loop(
                                                                                 utf8,
                                                                                 index + 3u64,
                                                                                 true,
-                                                                                out_buf,
-                                                                                out_pos + 2u64,
+                                                                                output_buffer,
+                                                                                output_position + 2u64,
                                                                                 units + 1u64
                                                                             )
                                                                         }
@@ -951,7 +972,7 @@ machine encode_utf8_to_utf16le_loop(
                                         }
                                     },
                                 false ->
-                                    match (b0 & 248u8) == 240u8 {
+                                    match (leading_byte & 248u8) == 240u8 {
                                         false -> CmdlineEncodeResult {
                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
                                                 utf16_units: units,
@@ -965,13 +986,13 @@ machine encode_utf8_to_utf16le_loop(
                                                         ..
                                                     },
                                                 false -> {
-                                                    let b1: u8 = utf8[index + 1u64];
-                                                    let b2: u8 = utf8[index + 2u64];
-                                                    let b3: u8 = utf8[index + 3u64];
-                                                    let cp: u32 = (((b0 & 7u8) as u32) << 18u32) | (((b1 & 63u8) as u32) << 12u32) | (((b2 & 63u8) as u32) << 6u32) | ((b3 & 63u8) as u32);
-                                                    let bad_seq: bool8 = (b1 & 192u8) != 128u8 || (b2 & 192u8) != 128u8 || (b3 & 192u8) != 128u8
-                                                        || cp < 65536u32 || cp > 1114111u32;
-                                                    match bad_seq {
+                                                    let second_byte: u8 = utf8[index + 1u64];
+                                                    let third_byte: u8 = utf8[index + 2u64];
+                                                    let fourth_byte: u8 = utf8[index + 3u64];
+                                                    let code_point: u32 = (((leading_byte & 7u8) as u32) << 18u32) | (((second_byte & 63u8) as u32) << 12u32) | (((third_byte & 63u8) as u32) << 6u32) | ((fourth_byte & 63u8) as u32);
+                                                    let bad_sequence: bool8 = (second_byte & 192u8) != 128u8 || (third_byte & 192u8) != 128u8
+                                                        || (fourth_byte & 192u8) != 128u8 || code_point < 65536u32 || code_point > 1114111u32;
+                                                    match bad_sequence {
                                                         true -> CmdlineEncodeResult {
                                                                 status: CMDLINE_ENCODE_ERR_INVALID_UTF8,
                                                                 utf16_units: units,
@@ -991,30 +1012,30 @@ machine encode_utf8_to_utf16le_loop(
                                                                                 utf8,
                                                                                 index + 4u64,
                                                                                 false,
-                                                                                out_buf,
-                                                                                out_pos,
+                                                                                output_buffer,
+                                                                                output_position,
                                                                                 units + 2u64
                                                                             ),
                                                                         true ->
-                                                                            match out_buf.length < 4u64 || out_pos > out_buf.length - 4u64 {
+                                                                            match output_buffer.length < 4u64 || output_position > output_buffer.length - 4u64 {
                                                                                 true ->
                                                                                     CmdlineEncodeResult {
                                                                                         status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL,
-                                                                                        bytes_written: out_pos,
+                                                                                        bytes_written: output_position,
                                                                                         utf16_units: units
                                                                                     },
                                                                                 false -> {
-                                                                                    let adj: u32 = cp - 65536u32;
+                                                                                    let adj: u32 = code_point - 65536u32;
                                                                                     let high_u16: u16 = (55296u32 + ((adj >> 10u32) & 1023u32)) as u16;
                                                                                     let low_u16: u16 = (56320u32 + (adj & 1023u32)) as u16;
-                                                                                    encode_utf16_unit_le(high_u16, out_buf, out_pos);
-                                                                                    encode_utf16_unit_le(low_u16, out_buf, out_pos + 2u64);
+                                                                                    encode_utf16_unit_le(high_u16, output_buffer, output_position);
+                                                                                    encode_utf16_unit_le(low_u16, output_buffer, output_position + 2u64);
                                                                                     encode_utf8_to_utf16le_loop(
                                                                                         utf8,
                                                                                         index + 4u64,
                                                                                         true,
-                                                                                        out_buf,
-                                                                                        out_pos + 4u64,
+                                                                                        output_buffer,
+                                                                                        output_position + 4u64,
                                                                                         units + 2u64
                                                                                     )
                                                                                 }
@@ -1055,11 +1076,11 @@ public machine select_linux_cmdline_operation(
     target_profile: u8,
     syscall_number: i64
 ) -> u8 {
-    let is_cmdline_trait: bool8 = proc_bytes_contains(declaration_identity, "LinuxX64CommandLineIo::") || proc_bytes_contains(
+    let is_command_line_trait: bool8 = proc_bytes_contains(declaration_identity, "LinuxX64CommandLineIo::") || proc_bytes_contains(
         declaration_identity,
         "LinuxArm64CommandLineIo::"
     );
-    let outcome: u8 = match !is_cmdline_trait {
+    let outcome: u8 = match !is_command_line_trait {
         true -> LINUX_CMDLINE_OP_NONE,
         false ->
             match (target_profile == HOST_PROC_TARGET_LINUX_X64 && syscall_number == 257i64) || (target_profile == HOST_PROC_TARGET_LINUX_ARM64
@@ -1096,22 +1117,22 @@ public machine admit_linux_cmdline_import(
     result_scalar: u8,
     exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
-    let op_entry: u8 = select_linux_cmdline_operation(declaration_identity, target_profile, syscall_number);
-    let outcome: ProcessAdmitResult = match op_entry == LINUX_CMDLINE_OP_NONE {
+    let operation_entry: u8 = select_linux_cmdline_operation(declaration_identity, target_profile, syscall_number);
+    let outcome: ProcessAdmitResult = match operation_entry == LINUX_CMDLINE_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: LINUX_CMDLINE_OP_NONE,
                 ..
             },
         false -> {
-            let sig_ok: bool8 = match op_entry == LINUX_CMDLINE_OP_OPENAT {
+            let sig_ok: bool8 = match operation_entry == LINUX_CMDLINE_OP_OPENAT {
                 true ->
                     structural_param_count == 1u64 && structural_access == PROC_ACCESS_SHARED && structural_unrestricted_plain && has_path_layout
                         && scalar_params.length == 3u64 && scalar_params[0u64] == PROC_SCALAR_I32 && scalar_params[1u64] == PROC_SCALAR_I32 && scalar_params[2u64] == PROC_SCALAR_I32
                         && result_scalar == PROC_SCALAR_I32 && param_order.length == 4u64 && param_order[0u64] == PROC_PARAM_SCALAR && param_order[1u64] == PROC_PARAM_STRUCTURAL
                         && param_order[2u64] == PROC_PARAM_SCALAR && param_order[3u64] == PROC_PARAM_SCALAR,
                 false ->
-                    match op_entry == LINUX_CMDLINE_OP_READ {
+                    match operation_entry == LINUX_CMDLINE_OP_READ {
                         true ->
                             structural_param_count == 1u64 && is_mutable_byte_view && structural_access == PROC_ACCESS_MUTABLE && structural_unrestricted_plain
                                 && scalar_params.length == 1u64 && scalar_params[0u64] == PROC_SCALAR_I32 && result_scalar == PROC_SCALAR_I64
@@ -1124,12 +1145,12 @@ public machine admit_linux_cmdline_import(
             match !sig_ok || !exact_foreign_call_valid {
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false -> ProcessAdmitResult {
                         status: PROC_ADMIT_OK,
-                        operation: op_entry,
+                        operation: operation_entry,
                         serves_contained_execution: true
                     }
             }
@@ -1193,9 +1214,9 @@ public machine validate_linux_cmdline_openat_request(
     let outcome: bool8 = match dirfd != -100i64 || flags != 0i64 || mode != 0i64 {
         true -> false,
         false -> {
-            let nul_pos: u64 = find_nul_byte_loop(path_bytes, 0u64);
-            match nul_pos < path_bytes.length {
-                true -> proc_bytes_eq(@path_bytes[0u64..nul_pos], "/proc/self/cmdline"),
+            let nul_position: u64 = find_nul_byte_loop(path_bytes, 0u64);
+            match nul_position < path_bytes.length {
+                true -> proc_bytes_eq(@path_bytes[0u64..nul_position], "/proc/self/cmdline"),
                 false -> false
             }
         }
@@ -1245,15 +1266,15 @@ public machine admit_macos_cmdline_import(
     result_is_i32: bool8,
     exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
-    let op_entry: u8 = select_macos_cmdline_operation(declaration_identity, target_profile, locator_kind, install_name, symbol);
-    let outcome: ProcessAdmitResult = match op_entry == MACOS_CMDLINE_OP_NONE {
+    let operation_entry: u8 = select_macos_cmdline_operation(declaration_identity, target_profile, locator_kind, install_name, symbol);
+    let outcome: ProcessAdmitResult = match operation_entry == MACOS_CMDLINE_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: MACOS_CMDLINE_OP_NONE,
                 ..
             },
         false -> {
-            let sig_ok: bool8 = match op_entry == MACOS_CMDLINE_OP_GETPID {
+            let sig_ok: bool8 = match operation_entry == MACOS_CMDLINE_OP_GETPID {
                 true -> scalar_params.length == 0u64 && structural_accesses.length == 0u64 && param_order.length == 0u64,
                 false ->
                     structural_accesses.length == 3u64 && structural_accesses[0u64] == PROC_ACCESS_SHARED && structural_accesses[1u64] == PROC_ACCESS_MUTABLE
@@ -1265,12 +1286,12 @@ public machine admit_macos_cmdline_import(
             match !result_is_i32 || !sig_ok || !exact_foreign_call_valid {
                 true -> ProcessAdmitResult {
                         status: PROC_ADMIT_ERR_INVALID_SIGNATURE,
-                        operation: op_entry,
+                        operation: operation_entry,
                         ..
                     },
                 false -> ProcessAdmitResult {
                         status: PROC_ADMIT_OK,
-                        operation: op_entry,
+                        operation: operation_entry,
                         serves_contained_execution: true
                     }
             }
@@ -1282,18 +1303,18 @@ public machine admit_macos_cmdline_import(
 machine copy_bytes_into_loop(
     source: @[u8],
     destination: @mutable [u8],
-    dst_start: u64,
+    destination_start: u64,
     index: u64
 )
-    requires dst_start <= destination.length && source.length <= destination.length - dst_start
+    requires destination_start <= destination.length && source.length <= destination.length - destination_start
     requires index <= source.length
     terminates by source.length - index
 {
     match index >= source.length {
         true -> {},
         false -> {
-            destination[dst_start + index] = source[index];
-            copy_bytes_into_loop(source, destination, dst_start, index + 1u64)
+            destination[destination_start + index] = source[index];
+            copy_bytes_into_loop(source, destination, destination_start, index + 1u64)
         }
     };
 }
@@ -1323,14 +1344,14 @@ public machine format_macos_procargs2_header(
     let outcome: CmdlineEncodeResult = match out_buf.length < 32u64 {
         true -> CmdlineEncodeResult { status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL, .. },
         false -> {
-            let argc_u32: u32 = match guest_arg_count >= 4294967294u64 {
+            let argument_count_u32: u32 = match guest_arg_count >= 4294967294u64 {
                 true -> 4294967295u32,
                 false -> (guest_arg_count + 1u64) as u32
             };
-            out_buf[0u64] = (argc_u32 & 255u32) as u8;
-            out_buf[1u64] = ((argc_u32 >> 8u32) & 255u32) as u8;
-            out_buf[2u64] = ((argc_u32 >> 16u32) & 255u32) as u8;
-            out_buf[3u64] = ((argc_u32 >> 24u32) & 255u32) as u8;
+            out_buf[0u64] = (argument_count_u32 & 255u32) as u8;
+            out_buf[1u64] = ((argument_count_u32 >> 8u32) & 255u32) as u8;
+            out_buf[2u64] = ((argument_count_u32 >> 16u32) & 255u32) as u8;
+            out_buf[3u64] = ((argument_count_u32 >> 24u32) & 255u32) as u8;
             copy_bytes_into_loop(argv0, out_buf, 4u64, 0u64);
             out_buf[17u64] = 0u8;
             copy_bytes_into_loop(argv0, out_buf, 18u64, 0u64);
@@ -1360,18 +1381,18 @@ machine read_le_u64_8(
 
 machine write_le_u64_8(
     value: u64,
-    out_bytes: @mutable [u8]
+    output_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 8u64
+    requires output_bytes.length >= 8u64
 {
-    out_bytes[0u64] = (value & 255u64) as u8;
-    out_bytes[1u64] = ((value >> 8u64) & 255u64) as u8;
-    out_bytes[2u64] = ((value >> 16u64) & 255u64) as u8;
-    out_bytes[3u64] = ((value >> 24u64) & 255u64) as u8;
-    out_bytes[4u64] = ((value >> 32u64) & 255u64) as u8;
-    out_bytes[5u64] = ((value >> 40u64) & 255u64) as u8;
-    out_bytes[6u64] = ((value >> 48u64) & 255u64) as u8;
-    out_bytes[7u64] = ((value >> 56u64) & 255u64) as u8;
+    output_bytes[0u64] = (value & 255u64) as u8;
+    output_bytes[1u64] = ((value >> 8u64) & 255u64) as u8;
+    output_bytes[2u64] = ((value >> 16u64) & 255u64) as u8;
+    output_bytes[3u64] = ((value >> 24u64) & 255u64) as u8;
+    output_bytes[4u64] = ((value >> 32u64) & 255u64) as u8;
+    output_bytes[5u64] = ((value >> 40u64) & 255u64) as u8;
+    output_bytes[6u64] = ((value >> 48u64) & 255u64) as u8;
+    output_bytes[7u64] = ((value >> 56u64) & 255u64) as u8;
 }
 
 // Mirrors `MacosCommandLineImport::handle_effect` `Sysctl` MIB & length copy.
@@ -1401,12 +1422,12 @@ public machine evaluate_macos_procargs2_sysctl(
                         true -> requested,
                         false -> oldp_byte_size
                     };
-                    let write_len: u64 = match payload_len < capacity {
+                    let write_length: u64 = match payload_len < capacity {
                         true -> payload_len,
                         false -> capacity
                     };
-                    write_le_u64_8(write_len, oldlenp_bytes);
-                    MacosSysctlCopyResult { status_code: 0i32, write_len: write_len }
+                    write_le_u64_8(write_length, oldlenp_bytes);
+                    MacosSysctlCopyResult { status_code: 0i32, write_len: write_length }
                 }
             }
         }
@@ -1486,7 +1507,7 @@ public machine admit_descriptor_io_contract(
                 true -> input.formal_access == PROC_ACCESS_MUTABLE,
                 false -> input.formal_access == PROC_ACCESS_SHARED || input.formal_access == PROC_ACCESS_MUTABLE
             };
-            let params_ok: bool8 = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
+            let parameters_ok: bool8 = match input.buffer_kind == DESCRIPTOR_BUF_BYTES {
                 true ->
                     scalar_params.length == 1u64 && scalar_params[0u64] == PROC_SCALAR_I32 && param_order.length == 2u64 && param_order[0u64] == PROC_PARAM_SCALAR
                         && param_order[1u64] == PROC_PARAM_STRUCTURAL,
@@ -1495,7 +1516,7 @@ public machine admit_descriptor_io_contract(
                         && param_order[0u64] == PROC_PARAM_SCALAR && param_order[1u64] == PROC_PARAM_STRUCTURAL && param_order[2u64] == PROC_PARAM_SCALAR
             };
             let result_ok: bool8 = input.result_is_unit || input.result_scalar == expected_result_scalar;
-            let contract_ok: bool8 = input.structural_param_count == 1u64 && buffer_allowed && access_ok && input.formal_unrestricted_plain && params_ok
+            let contract_ok: bool8 = input.structural_param_count == 1u64 && buffer_allowed && access_ok && input.formal_unrestricted_plain && parameters_ok
                 && result_ok && input.exact_foreign_call_valid;
             match !contract_ok {
                 true -> DescriptorIoAdmitResult { status: DESCRIPTOR_ADMIT_ERR_CONTRACT, .. },

@@ -97,10 +97,10 @@ machine saturating_add_u32(
 }
 
 machine bit_u64_param(
-    param_index: u32
+    parameter_index: u32
 ) -> u64 {
-    transition param_index < 64u32 {
-        true -> 1u64 << (param_index as u64),
+    transition parameter_index < 64u32 {
+        true -> 1u64 << (parameter_index as u64),
         false -> 0u64
     }
 }
@@ -117,7 +117,7 @@ machine inspect_block_incoming_edges(
     edge_index: u64,
     has_any_edge: bool8,
     base_binding_length: u32,
-    all_reg_transport_mask: u64
+    all_register_transport_mask: u64
 ) -> FloatBlockEdgeSummary
     requires edge_index <= edges.length
     terminates by edges.length - edge_index
@@ -126,19 +126,19 @@ machine inspect_block_incoming_edges(
         false -> FloatBlockEdgeSummary {
                 valid: has_any_edge,
                 base_binding_length: base_binding_length,
-                all_reg_transport_mask: all_reg_transport_mask
+                all_reg_transport_mask: all_register_transport_mask
             },
         true -> {
             let edge: FloatIncomingEdge = edges[edge_index];
             match edge.successor_block != target_block {
-                true -> inspect_block_incoming_edges(edges, target_block, edge_index + 1u64, has_any_edge, base_binding_length, all_reg_transport_mask),
+                true -> inspect_block_incoming_edges(edges, target_block, edge_index + 1u64, has_any_edge, base_binding_length, all_register_transport_mask),
                 false -> {
                     let edge_ok: bool8 = edge.is_semantic_or_edge_transfer && !edge.has_structural_case;
                     let length_ok: bool8 = !has_any_edge || base_binding_length == edge.binding_count;
                     match edge_ok && length_ok {
                         true -> {
                             let next_mask: u64 = match has_any_edge {
-                                true -> all_reg_transport_mask & edge.register_transport_mask,
+                                true -> all_register_transport_mask & edge.register_transport_mask,
                                 false -> edge.register_transport_mask
                             };
                             inspect_block_incoming_edges(edges, target_block, edge_index + 1u64, true, edge.binding_count, next_mask)
@@ -160,11 +160,11 @@ machine find_next_candidate_for_block(
     candidates: @[FloatBlockParamCandidate],
     target_block: u32,
     base_binding_length: u32,
-    all_reg_transport_mask: u64,
-    min_exclusive_param_index: u64,
+    all_register_transport_mask: u64,
+    min_exclusive_parameter_index: u64,
     candidate_index: u64,
     best_index: u64,
-    best_param_index: u32
+    best_parameter_index: u32
 ) -> u64
     requires candidate_index <= candidates.length
     requires best_index <= candidates.length
@@ -175,27 +175,27 @@ machine find_next_candidate_for_block(
         false -> best_index,
         true -> {
             let candidate: FloatBlockParamCandidate = candidates[candidate_index];
-            let param_bit: u64 = bit_u64_param(candidate.original_param_index);
-            let eligible: bool8 = candidate.block_index == target_block && candidate.original_param_index < base_binding_length && (candidate.original_param_index as u64) >= min_exclusive_param_index
-                && candidate.is_float_used && candidate.is_ieee_float && candidate.original_param_index < 64u32 && (all_reg_transport_mask & param_bit) != 0u64;
-            let better: bool8 = eligible && (best_index == candidates.length || candidate.original_param_index < best_param_index);
+            let parameter_bit: u64 = bit_u64_param(candidate.original_param_index);
+            let eligible: bool8 = candidate.block_index == target_block && candidate.original_param_index < base_binding_length && (candidate.original_param_index as u64) >= min_exclusive_parameter_index
+                && candidate.is_float_used && candidate.is_ieee_float && candidate.original_param_index < 64u32 && (all_register_transport_mask & parameter_bit) != 0u64;
+            let better: bool8 = eligible && (best_index == candidates.length || candidate.original_param_index < best_parameter_index);
             let next_best_index: u64 = match better {
                 true -> candidate_index,
                 false -> best_index
             };
-            let next_best_param: u32 = match better {
+            let next_best_parameter: u32 = match better {
                 true -> candidate.original_param_index,
-                false -> best_param_index
+                false -> best_parameter_index
             };
             find_next_candidate_for_block(
                 candidates,
                 target_block,
                 base_binding_length,
-                all_reg_transport_mask,
-                min_exclusive_param_index,
+                all_register_transport_mask,
+                min_exclusive_parameter_index,
                 candidate_index + 1u64,
                 next_best_index,
-                next_best_param
+                next_best_parameter
             )
         }
     };
@@ -206,41 +206,41 @@ machine emit_sorted_block_float_params(
     candidates: @[FloatBlockParamCandidate],
     target_block: u32,
     base_binding_length: u32,
-    all_reg_transport_mask: u64,
-    min_param_index: u64,
+    all_register_transport_mask: u64,
+    min_parameter_index: u64,
     added_for_block: u32,
-    planned_out: @mutable [PlannedFloatBlockParam],
-    out_cursor: u64
+    planned_output: @mutable [PlannedFloatBlockParam],
+    output_cursor: u64
 ) -> u64
     requires added_for_block <= MAX_FLOAT_PARAMS_PER_BLOCK
-    requires out_cursor <= planned_out.length
-    ensures result <= planned_out.length
+    requires output_cursor <= planned_output.length
+    ensures result <= planned_output.length
     terminates by MAX_FLOAT_PARAMS_PER_BLOCK - added_for_block
 {
     let outcome: u64 = match (added_for_block < MAX_FLOAT_PARAMS_PER_BLOCK) {
-        false -> out_cursor,
+        false -> output_cursor,
         true -> {
-            match out_cursor >= planned_out.length {
-                true -> out_cursor,
+            match output_cursor >= planned_output.length {
+                true -> output_cursor,
                 false -> {
                     let chosen: u64 = find_next_candidate_for_block(
                         candidates,
                         target_block,
                         base_binding_length,
-                        all_reg_transport_mask,
-                        min_param_index,
+                        all_register_transport_mask,
+                        min_parameter_index,
                         0u64,
                         candidates.length,
                         0u32
                     );
                     match chosen < candidates.length {
-                        false -> out_cursor,
+                        false -> output_cursor,
                         true -> {
                             match base_binding_length <= 4294967295u32 - added_for_block {
-                                false -> out_cursor,
+                                false -> output_cursor,
                                 true -> {
                                     let candidate: FloatBlockParamCandidate = candidates[chosen];
-                                    planned_out[out_cursor] = PlannedFloatBlockParam {
+                                    planned_output[output_cursor] = PlannedFloatBlockParam {
                                         block_index: target_block,
                                         original_param_index: candidate.original_param_index,
                                         shadow_param_index: base_binding_length + added_for_block,
@@ -251,11 +251,11 @@ machine emit_sorted_block_float_params(
                                         candidates,
                                         target_block,
                                         base_binding_length,
-                                        all_reg_transport_mask,
+                                        all_register_transport_mask,
                                         (candidate.original_param_index as u64) + 1u64,
                                         added_for_block + 1u32,
-                                        planned_out,
-                                        out_cursor + 1u64
+                                        planned_output,
+                                        output_cursor + 1u64
                                     )
                                 }
                             }
@@ -273,18 +273,18 @@ machine plan_scalar_float_block_params_step(
     edges: @[FloatIncomingEdge],
     candidates: @[FloatBlockParamCandidate],
     block_index: u64,
-    planned_out: @mutable [PlannedFloatBlockParam],
-    out_cursor: u64
+    planned_output: @mutable [PlannedFloatBlockParam],
+    output_cursor: u64
 ) -> u64
     requires block_index <=
     blocks.length
-    requires out_cursor <= planned_out.length
-    ensures result <= planned_out.length
+    requires output_cursor <= planned_output.length
+    ensures result <= planned_output.length
     terminates by
     blocks.length - block_index
 {
     let outcome: u64 = match (block_index < blocks.length) {
-        false -> out_cursor,
+        false -> output_cursor,
         true -> {
             let block_info: FloatBlockDescriptor = blocks[block_index];
             let block_fits_u32: bool8 = block_index <= 4294967295u64;
@@ -304,15 +304,15 @@ machine plan_scalar_float_block_params_step(
                                 edge_summary.all_reg_transport_mask,
                                 0u64,
                                 0u32,
-                                planned_out,
-                                out_cursor
+                                planned_output,
+                                output_cursor
                             ),
-                        false -> out_cursor
+                        false -> output_cursor
                     }
                 },
-                false -> out_cursor
+                false -> output_cursor
             };
-            plan_scalar_float_block_params_step(blocks, edges, candidates, block_index + 1u64, planned_out, next_cursor)
+            plan_scalar_float_block_params_step(blocks, edges, candidates, block_index + 1u64, planned_output, next_cursor)
         }
     };
     outcome
@@ -379,18 +379,18 @@ public machine needs_float_edge_argument_copy(
 machine is_active_promoted_param(
     promoted: @[PromotedGprParamRecord],
     register_id: u32,
-    param_index: u64
+    parameter_index: u64
 ) -> bool8
-    requires param_index <= promoted.length
-    terminates by promoted.length - param_index
+    requires parameter_index <= promoted.length
+    terminates by promoted.length - parameter_index
 {
-    let outcome: bool8 = match (param_index < promoted.length) {
+    let outcome: bool8 = match (parameter_index < promoted.length) {
         false -> false,
         true -> {
-            let record: PromotedGprParamRecord = promoted[param_index];
+            let record: PromotedGprParamRecord = promoted[parameter_index];
             match record.active && record.param_gpr == register_id {
                 true -> true,
-                false -> is_active_promoted_param(promoted, register_id, param_index + 1u64)
+                false -> is_active_promoted_param(promoted, register_id, parameter_index + 1u64)
             }
         }
     };
@@ -447,7 +447,7 @@ machine register_used_by_non_self_edge(
 machine mark_dead_edges_for_param(
     edge_bindings: @mutable [EdgeTransportBinding],
     target_block: u32,
-    original_param_index: u32,
+    original_parameter_index: u32,
     binding_index: u64,
     marked_count: u32
 ) -> u32
@@ -458,7 +458,7 @@ machine mark_dead_edges_for_param(
         false -> marked_count,
         true -> {
             let binding: EdgeTransportBinding = edge_bindings[binding_index];
-            let should_mark: bool8 = binding.active && binding.target_block == target_block && binding.original_param_index == original_param_index;
+            let should_mark: bool8 = binding.active && binding.target_block == target_block && binding.original_param_index == original_parameter_index;
             let next_marked: u32 = match should_mark {
                 true -> {
                     edge_bindings[binding_index] = EdgeTransportBinding {
@@ -472,7 +472,7 @@ machine mark_dead_edges_for_param(
                 },
                 false -> marked_count
             };
-            mark_dead_edges_for_param(edge_bindings, target_block, original_param_index, binding_index + 1u64, next_marked)
+            mark_dead_edges_for_param(edge_bindings, target_block, original_parameter_index, binding_index + 1u64, next_marked)
         }
     };
     outcome
@@ -488,28 +488,28 @@ machine collect_dead_flags_round(
     body_used_registers: @[u32],
     edge_bindings: @[EdgeTransportBinding],
     dead_flags: @mutable [bool8],
-    param_index: u64
+    parameter_index: u64
 )
-    requires param_index <= promoted.length
-    terminates by promoted.length - param_index
+    requires parameter_index <= promoted.length
+    terminates by promoted.length - parameter_index
 {
-    match (param_index < promoted.length) {
+    match (parameter_index < promoted.length) {
         false -> {},
         true -> {
-            let record: PromotedGprParamRecord = promoted[param_index];
+            let record: PromotedGprParamRecord = promoted[parameter_index];
             let is_dead: bool8 = record.active && !register_used_by_slice(body_used_registers, record.param_gpr, 0u64) && !register_used_by_non_self_edge(
                 promoted,
                 edge_bindings,
                 record.param_gpr,
                 0u64
             );
-            match param_index < dead_flags.length {
+            match parameter_index < dead_flags.length {
                 true -> {
-                    dead_flags[param_index] = is_dead;
+                    dead_flags[parameter_index] = is_dead;
                 },
                 false -> {}
             };
-            collect_dead_flags_round(promoted, body_used_registers, edge_bindings, dead_flags, param_index + 1u64)
+            collect_dead_flags_round(promoted, body_used_registers, edge_bindings, dead_flags, parameter_index + 1u64)
         }
     };
 }
@@ -518,24 +518,24 @@ machine apply_dead_flags_round(
     promoted: @mutable [PromotedGprParamRecord],
     edge_bindings: @mutable [EdgeTransportBinding],
     dead_flags: @[bool8],
-    param_index: u64,
+    parameter_index: u64,
     pruned_acc: u32,
     edges_acc: u32
 ) -> PruneRoundResult
-    requires param_index <= promoted.length
-    terminates by promoted.length - param_index
+    requires parameter_index <= promoted.length
+    terminates by promoted.length - parameter_index
 {
-    let outcome: PruneRoundResult = match (param_index < promoted.length) {
+    let outcome: PruneRoundResult = match (parameter_index < promoted.length) {
         false -> PruneRoundResult { newly_pruned: pruned_acc, newly_marked_edges: edges_acc },
         true -> {
-            let is_dead: bool8 = match param_index < dead_flags.length {
-                true -> dead_flags[param_index],
+            let is_dead: bool8 = match parameter_index < dead_flags.length {
+                true -> dead_flags[parameter_index],
                 false -> false
             };
-            let record: PromotedGprParamRecord = promoted[param_index];
+            let record: PromotedGprParamRecord = promoted[parameter_index];
             match is_dead && record.active {
                 true -> {
-                    promoted[param_index] = PromotedGprParamRecord {
+                    promoted[parameter_index] = PromotedGprParamRecord {
                         active: false,
                         param_gpr: record.param_gpr,
                         block_index: record.block_index,
@@ -546,12 +546,12 @@ machine apply_dead_flags_round(
                         promoted,
                         edge_bindings,
                         dead_flags,
-                        param_index + 1u64,
+                        parameter_index + 1u64,
                         saturating_add_u32(pruned_acc, 1u32),
                         saturating_add_u32(edges_acc, marked_now)
                     )
                 },
-                false -> apply_dead_flags_round(promoted, edge_bindings, dead_flags, param_index + 1u64, pruned_acc, edges_acc)
+                false -> apply_dead_flags_round(promoted, edge_bindings, dead_flags, parameter_index + 1u64, pruned_acc, edges_acc)
             }
         }
     };
@@ -633,20 +633,20 @@ public machine build_float_param_csr_offsets(
     fill_block_offsets(block_count, planned_params, planned_count, offsets_out, 0u64, 0u64);
 
     machine advance_to_next_block(
-        planned_params: @[PlannedFloatBlockParam],
+        planned_parameters: @[PlannedFloatBlockParam],
         planned_count: u64,
         block_index: u64,
         cursor: u64
     ) -> u64
-        requires planned_count <= planned_params.length && cursor <= planned_count
+        requires planned_count <= planned_parameters.length && cursor <= planned_count
         ensures result <= planned_count
         terminates by planned_count - cursor
     {
         let outcome: u64 = match cursor < planned_count {
             false -> cursor,
             true ->
-                match (planned_params[cursor].block_index as u64) <= block_index {
-                    true -> advance_to_next_block(planned_params, planned_count, block_index, cursor + 1u64),
+                match (planned_parameters[cursor].block_index as u64) <= block_index {
+                    true -> advance_to_next_block(planned_parameters, planned_count, block_index, cursor + 1u64),
                     false -> cursor
                 }
         };
@@ -655,23 +655,23 @@ public machine build_float_param_csr_offsets(
 
     machine fill_block_offsets(
         block_count: u64,
-        planned_params: @[PlannedFloatBlockParam],
+        planned_parameters: @[PlannedFloatBlockParam],
         planned_count: u64,
-        offsets_out: @mutable [u64],
+        offsets_output: @mutable [u64],
         block_index: u64,
         cursor: u64
     )
-        requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
-        requires planned_count <= planned_params.length && cursor <= planned_count
+        requires block_count <= 4096u64 && block_count + 1u64 <= offsets_output.length
+        requires planned_count <= planned_parameters.length && cursor <= planned_count
         requires block_index <= block_count
         terminates by block_count - block_index
     {
         match block_index < block_count {
             false -> {},
             true -> {
-                let next_cursor: u64 = advance_to_next_block(planned_params, planned_count, block_index, cursor);
-                offsets_out[block_index + 1u64] = next_cursor;
-                fill_block_offsets(block_count, planned_params, planned_count, offsets_out, block_index + 1u64, next_cursor)
+                let next_cursor: u64 = advance_to_next_block(planned_parameters, planned_count, block_index, cursor);
+                offsets_output[block_index + 1u64] = next_cursor;
+                fill_block_offsets(block_count, planned_parameters, planned_count, offsets_output, block_index + 1u64, next_cursor)
             }
         };
     }

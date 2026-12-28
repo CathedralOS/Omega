@@ -104,9 +104,9 @@ fn expected_utf8_escapes_stdout() -> Vec<u8> {
     expected.extend_from_slice("漢字_日本語_€".as_bytes());
     expected.push(b'|');
     // Confirm the combining literal in UTF8_ESCAPES_MAIN is genuinely NFD (3 bytes: 'e' + U+0301).
-    let nfd = "e\u{0301}";
-    assert_eq!(nfd.len(), 3);
-    expected.extend_from_slice(nfd.as_bytes());
+    let decomposed_name = "e\u{0301}";
+    assert_eq!(decomposed_name.len(), 3);
+    expected.extend_from_slice(decomposed_name.as_bytes());
     expected.push(b'|');
     expected.extend_from_slice("é".as_bytes());
     expected.push(b'|');
@@ -117,9 +117,9 @@ fn expected_utf8_escapes_stdout() -> Vec<u8> {
 }
 
 #[cfg(windows)]
-fn run_omega_os(directory: &Path, args: &[std::ffi::OsString]) -> Output {
+fn run_omega_os(directory: &Path, arguments: &[std::ffi::OsString]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(args)
+        .args(arguments)
         .current_dir(directory)
         .stdin(Stdio::null())
         .output()
@@ -150,13 +150,13 @@ fn utf8_literals_escapes_and_crlf_vs_lf_execute_and_format_identically() {
     let crlf_main = lf_main.replace('\n', "\r\n");
     let crlf_build = APP_BUILD.replace('\n', "\r\n");
 
-    for (label, build_src, main_src) in [
+    for (label, build_source, main_source) in [
         ("lf", APP_BUILD, lf_main),
         ("crlf", crlf_build.as_str(), crlf_main.as_str()),
     ] {
         let scratch = project::stage(
             &format!("axis21-utf8-{label}"),
-            &[("build.omg", build_src), ("main.omg", main_src)],
+            &[("build.omg", build_source), ("main.omg", main_source)],
         );
         let root = scratch.path();
 
@@ -188,59 +188,62 @@ fn utf8_literals_escapes_and_crlf_vs_lf_execute_and_format_identically() {
         );
 
         // 3. `omega source format` + idempotent `--check`
-        let fmt_apply = project::omega(root, &["source", "format", "main.omg", "build.omg"]);
-        assert_no_panic(&fmt_apply, &format!("omega source format ({label})"));
+        let format_apply = project::omega(root, &["source", "format", "main.omg", "build.omg"]);
+        assert_no_panic(&format_apply, &format!("omega source format ({label})"));
         assert!(
-            fmt_apply.status.success(),
+            format_apply.status.success(),
             "omega source format ({label}) failed:\n{}",
-            String::from_utf8_lossy(&fmt_apply.stderr)
+            String::from_utf8_lossy(&format_apply.stderr)
         );
-        let fmt_check = project::omega(
+        let format_check = project::omega(
             root,
             &["source", "format", "--check", "main.omg", "build.omg"],
         );
         assert_no_panic(
-            &fmt_check,
+            &format_check,
             &format!("omega source format --check ({label})"),
         );
         assert!(
-            fmt_check.status.success(),
+            format_check.status.success(),
             "omega source format --check ({label}) not idempotent:\n{}",
-            String::from_utf8_lossy(&fmt_check.stderr)
+            String::from_utf8_lossy(&format_check.stderr)
         );
 
         // 4. Re-run after formatting to prove formatting preserved every UTF-8 and escape byte.
-        let ran_after_fmt = project::omega(root, &["run", "build.omg"]);
-        assert_no_panic(&ran_after_fmt, &format!("omega run post-format ({label})"));
+        let ran_after_format = project::omega(root, &["run", "build.omg"]);
+        assert_no_panic(
+            &ran_after_format,
+            &format!("omega run post-format ({label})"),
+        );
         assert!(
-            ran_after_fmt.status.success(),
+            ran_after_format.status.success(),
             "omega run post-format ({label}) failed:\n{}",
-            String::from_utf8_lossy(&ran_after_fmt.stderr)
+            String::from_utf8_lossy(&ran_after_format.stderr)
         );
         assert_eq!(
-            ran_after_fmt.stdout, expected,
+            ran_after_format.stdout, expected,
             "omega run post-format ({label}) stdout byte mismatch"
         );
     }
 
     // 5. Formatting LF vs CRLF versions of the exact same source (including `//` line comments
     //    with UTF-8) must produce identical canonical LF output with zero stray `\r` bytes.
-    let lf_dir = project::stage("axis21-fmt-lf", &[("main.omg", lf_main)]);
-    let crlf_dir = project::stage("axis21-fmt-crlf", &[("main.omg", crlf_main.as_str())]);
-    let fmt_lf = project::omega(lf_dir.path(), &["source", "format", "main.omg"]);
-    let fmt_crlf = project::omega(crlf_dir.path(), &["source", "format", "main.omg"]);
+    let lf_directory = project::stage("axis21-fmt-lf", &[("main.omg", lf_main)]);
+    let crlf_directory = project::stage("axis21-fmt-crlf", &[("main.omg", crlf_main.as_str())]);
+    let format_lf = project::omega(lf_directory.path(), &["source", "format", "main.omg"]);
+    let format_crlf = project::omega(crlf_directory.path(), &["source", "format", "main.omg"]);
     assert!(
-        fmt_lf.status.success(),
+        format_lf.status.success(),
         "LF format failed:\n{}",
-        String::from_utf8_lossy(&fmt_lf.stderr)
+        String::from_utf8_lossy(&format_lf.stderr)
     );
     assert!(
-        fmt_crlf.status.success(),
+        format_crlf.status.success(),
         "CRLF format failed:\n{}",
-        String::from_utf8_lossy(&fmt_crlf.stderr)
+        String::from_utf8_lossy(&format_crlf.stderr)
     );
-    let formatted_lf = std::fs::read(lf_dir.path().join("main.omg")).unwrap();
-    let formatted_crlf = std::fs::read(crlf_dir.path().join("main.omg")).unwrap();
+    let formatted_lf = std::fs::read(lf_directory.path().join("main.omg")).unwrap();
+    let formatted_crlf = std::fs::read(crlf_directory.path().join("main.omg")).unwrap();
     assert!(
         !formatted_crlf.contains(&b'\r'),
         "CRLF-formatted output still contains stray CR bytes: {:?}",
@@ -258,42 +261,42 @@ fn bom_invalid_utf8_and_rejected_unicode_escapes_fail_cleanly_without_panics() {
 
     // Per `00_source-files-to-tokens`, a single initial UTF-8 BOM is accepted trivia
     // while double or non-initial BOMs are rejected outside the lexical profile.
-    let single_bom_dir = scratch.path().join("single_utf8_bom");
-    std::fs::create_dir_all(&single_bom_dir).unwrap();
-    std::fs::write(single_bom_dir.join("build.omg"), APP_BUILD).unwrap();
+    let single_bom_directory = scratch.path().join("single_utf8_bom");
+    std::fs::create_dir_all(&single_bom_directory).unwrap();
+    std::fs::write(single_bom_directory.join("build.omg"), APP_BUILD).unwrap();
     std::fs::write(
-        single_bom_dir.join("main.omg"),
+        single_bom_directory.join("main.omg"),
         [b"\xef\xbb\xbf".as_slice(), b"public machine main() {}\n"].concat(),
     )
     .unwrap();
-    for (cmd_label, args) in [
+    for (command_label, arguments) in [
         ("source parse", vec!["source", "parse", "main.omg"]),
         ("run", vec!["run", "build.omg"]),
         ("build", vec!["build", "--build-dir", "out", "build.omg"]),
     ] {
-        let output = project::omega(&single_bom_dir, &args);
-        assert_no_panic(&output, &format!("single_utf8_bom / {cmd_label}"));
+        let output = project::omega(&single_bom_directory, &arguments);
+        assert_no_panic(&output, &format!("single_utf8_bom / {command_label}"));
         assert!(
             output.status.success(),
-            "single_utf8_bom / {cmd_label} unexpectedly failed:\n{}",
+            "single_utf8_bom / {command_label} unexpectedly failed:\n{}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    let fmt_check = project::omega(
-        &single_bom_dir,
+    let format_check = project::omega(
+        &single_bom_directory,
         &["source", "format", "--check", "main.omg"],
     );
-    assert_no_panic(&fmt_check, "single_utf8_bom / source format --check");
+    assert_no_panic(&format_check, "single_utf8_bom / source format --check");
     assert_eq!(
-        fmt_check.status.code(),
+        format_check.status.code(),
         Some(1),
         "single_utf8_bom / source format --check should report formatting needed (BOM stripped):\n{}",
-        String::from_utf8_lossy(&fmt_check.stderr)
+        String::from_utf8_lossy(&format_check.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&fmt_check.stderr).contains("needs formatting:"),
+        String::from_utf8_lossy(&format_check.stderr).contains("needs formatting:"),
         "single_utf8_bom / source format --check reported unexpected error:\n{}",
-        String::from_utf8_lossy(&fmt_check.stderr)
+        String::from_utf8_lossy(&format_check.stderr)
     );
 
     let invalid_cases: &[(&str, Vec<u8>)] = &[
@@ -348,12 +351,12 @@ fn bom_invalid_utf8_and_rejected_unicode_escapes_fail_cleanly_without_panics() {
     ];
 
     for (name, bytes) in invalid_cases {
-        let case_dir = scratch.path().join(name);
-        std::fs::create_dir_all(&case_dir).unwrap();
-        std::fs::write(case_dir.join("build.omg"), APP_BUILD).unwrap();
-        std::fs::write(case_dir.join("main.omg"), bytes).unwrap();
+        let case_directory = scratch.path().join(name);
+        std::fs::create_dir_all(&case_directory).unwrap();
+        std::fs::write(case_directory.join("build.omg"), APP_BUILD).unwrap();
+        std::fs::write(case_directory.join("main.omg"), bytes).unwrap();
 
-        for (cmd_label, args) in [
+        for (command_label, arguments) in [
             ("source parse", vec!["source", "parse", "main.omg"]),
             (
                 "source format --check",
@@ -362,16 +365,16 @@ fn bom_invalid_utf8_and_rejected_unicode_escapes_fail_cleanly_without_panics() {
             ("run", vec!["run", "build.omg"]),
             ("build", vec!["build", "--build-dir", "out", "build.omg"]),
         ] {
-            let output = project::omega(&case_dir, &args);
-            assert_no_panic(&output, &format!("{name} / {cmd_label}"));
+            let output = project::omega(&case_directory, &arguments);
+            assert_no_panic(&output, &format!("{name} / {command_label}"));
             assert!(
                 !output.status.success(),
-                "{name} / {cmd_label} unexpectedly succeeded"
+                "{name} / {command_label} unexpectedly succeeded"
             );
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
                 !stderr.trim().is_empty(),
-                "{name} / {cmd_label} failed with empty stderr"
+                "{name} / {command_label} failed with empty stderr"
             );
         }
     }
@@ -382,7 +385,7 @@ fn extreme_paths_spaces_dots_unicode_deep_relative_and_separators_work_across_cl
     let scratch = TemporaryDirectory::create("axis21-paths", false).unwrap();
     let root = scratch.path();
 
-    let project_dirs = [
+    let project_directories = [
         ("spaces", root.join("my omega project").join("sub dir")),
         (
             "dots",
@@ -415,30 +418,34 @@ fn extreme_paths_spaces_dots_unicode_deep_relative_and_separators_work_across_cl
         "linux_x86_64"
     };
 
-    for (label, dir) in &project_dirs {
-        let app_dir = dir.join("app");
-        let pkg_dir = dir.join("pkg");
-        std::fs::create_dir_all(&app_dir).unwrap();
-        std::fs::create_dir_all(&pkg_dir).unwrap();
+    for (label, directory) in &project_directories {
+        let application_directory = directory.join("app");
+        let package_directory = directory.join("pkg");
+        std::fs::create_dir_all(&application_directory).unwrap();
+        std::fs::create_dir_all(&package_directory).unwrap();
 
-        std::fs::write(app_dir.join("build.omg"), APP_BUILD).unwrap();
-        std::fs::write(app_dir.join("main.omg"), SIMPLE_MAIN).unwrap();
-        std::fs::write(pkg_dir.join("build.omg"), PKG_BUILD).unwrap();
-        std::fs::write(pkg_dir.join("main.omg"), PKG_MAIN).unwrap();
+        std::fs::write(application_directory.join("build.omg"), APP_BUILD).unwrap();
+        std::fs::write(application_directory.join("main.omg"), SIMPLE_MAIN).unwrap();
+        std::fs::write(package_directory.join("build.omg"), PKG_BUILD).unwrap();
+        std::fs::write(package_directory.join("main.omg"), PKG_MAIN).unwrap();
 
         // 1. `omega source format` on directory and explicit file path
-        let fmt = project::omega(&app_dir, &["source", "format", "--check", "main.omg"]);
-        assert_no_panic(&fmt, &format!("{label}: source format"));
-        let fmt_apply = project::omega(&app_dir, &["source", "format", "main.omg"]);
-        assert_no_panic(&fmt_apply, &format!("{label}: source format apply"));
+        let format_output = project::omega(
+            &application_directory,
+            &["source", "format", "--check", "main.omg"],
+        );
+        assert_no_panic(&format_output, &format!("{label}: source format"));
+        let format_apply =
+            project::omega(&application_directory, &["source", "format", "main.omg"]);
+        assert_no_panic(&format_apply, &format!("{label}: source format apply"));
         assert!(
-            fmt_apply.status.success(),
+            format_apply.status.success(),
             "{label}: source format apply failed:\n{}",
-            String::from_utf8_lossy(&fmt_apply.stderr)
+            String::from_utf8_lossy(&format_apply.stderr)
         );
 
         // 2. `omega run`
-        let ran = project::omega(&app_dir, &["run", "build.omg"]);
+        let ran = project::omega(&application_directory, &["run", "build.omg"]);
         assert_no_panic(&ran, &format!("{label}: omega run"));
         assert!(
             ran.status.success(),
@@ -448,13 +455,13 @@ fn extreme_paths_spaces_dots_unicode_deep_relative_and_separators_work_across_cl
         assert_eq!(ran.stdout, "ok:café:日本語:😀".as_bytes());
 
         // 3. `omega build` into an extreme `--build-dir` with spaces + dots + Unicode
-        let out_dir = dir.join("build out.v1 日本語");
+        let output_directory = directory.join("build out.v1 日本語");
         let built = project::omega(
-            &app_dir,
+            &application_directory,
             &[
                 "build",
                 "--build-dir",
-                out_dir.to_str().unwrap(),
+                output_directory.to_str().unwrap(),
                 "build.omg",
             ],
         );
@@ -466,67 +473,77 @@ fn extreme_paths_spaces_dots_unicode_deep_relative_and_separators_work_across_cl
         );
 
         // 4. `omega packages update --offline`
-        let pkg = project::omega(
-            &pkg_dir,
+        let package_output = project::omega(
+            &package_directory,
             &["packages", "update", "--offline", "--target", host_target],
         );
-        assert_no_panic(&pkg, &format!("{label}: omega packages update"));
+        assert_no_panic(&package_output, &format!("{label}: omega packages update"));
         assert!(
-            pkg.status.success(),
+            package_output.status.success(),
             "{label}: omega packages update failed:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&pkg.stdout),
-            String::from_utf8_lossy(&pkg.stderr)
+            String::from_utf8_lossy(&package_output.stdout),
+            String::from_utf8_lossy(&package_output.stderr)
         );
     }
 
     // 5. Deep relative `../` paths with forward `/` separators from a sibling nested working dir.
     let deep_cwd = root.join("nested").join("a").join("b").join("c").join("d");
     std::fs::create_dir_all(&deep_cwd).unwrap();
-    let rel_app_build = "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/app/build.omg";
-    let rel_app_main = "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/app/main.omg";
-    let rel_build_dir = "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/rel_out";
+    let relative_application_build =
+        "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/app/build.omg";
+    let relative_application_main =
+        "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/app/main.omg";
+    let relative_build_directory = "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/rel_out";
 
-    let rel_fmt = project::omega(&deep_cwd, &["source", "format", "--check", rel_app_main]);
-    assert_no_panic(&rel_fmt, "deep relative source format");
-    assert!(
-        rel_fmt.status.success(),
-        "deep relative source format failed:\n{}",
-        String::from_utf8_lossy(&rel_fmt.stderr)
-    );
-
-    let rel_run = project::omega(&deep_cwd, &["run", rel_app_build]);
-    assert_no_panic(&rel_run, "deep relative omega run");
-    assert!(
-        rel_run.status.success(),
-        "deep relative omega run failed:\n{}",
-        String::from_utf8_lossy(&rel_run.stderr)
-    );
-    assert_eq!(rel_run.stdout, "ok:café:日本語:😀".as_bytes());
-
-    let rel_build = project::omega(
+    let relative_format = project::omega(
         &deep_cwd,
-        &["build", "--build-dir", rel_build_dir, rel_app_build],
+        &["source", "format", "--check", relative_application_main],
     );
-    assert_no_panic(&rel_build, "deep relative omega build");
+    assert_no_panic(&relative_format, "deep relative source format");
     assert!(
-        rel_build.status.success(),
+        relative_format.status.success(),
+        "deep relative source format failed:\n{}",
+        String::from_utf8_lossy(&relative_format.stderr)
+    );
+
+    let relative_run = project::omega(&deep_cwd, &["run", relative_application_build]);
+    assert_no_panic(&relative_run, "deep relative omega run");
+    assert!(
+        relative_run.status.success(),
+        "deep relative omega run failed:\n{}",
+        String::from_utf8_lossy(&relative_run.stderr)
+    );
+    assert_eq!(relative_run.stdout, "ok:café:日本語:😀".as_bytes());
+
+    let relative_build = project::omega(
+        &deep_cwd,
+        &[
+            "build",
+            "--build-dir",
+            relative_build_directory,
+            relative_application_build,
+        ],
+    );
+    assert_no_panic(&relative_build, "deep relative omega build");
+    assert!(
+        relative_build.status.success(),
         "deep relative omega build failed:\n{}",
-        String::from_utf8_lossy(&rel_build.stderr)
+        String::from_utf8_lossy(&relative_build.stderr)
     );
 
     // 6. Diagnostic span accuracy on a deliberate lex error after multi-byte UTF-8
     //    inside an extreme Unicode/space path: scalar column must match across CLI commands.
-    let err_dir = root.join("err dir.1").join("café_😀");
-    std::fs::create_dir_all(&err_dir).unwrap();
-    std::fs::write(err_dir.join("build.omg"), APP_BUILD).unwrap();
+    let error_directory = root.join("err dir.1").join("café_😀");
+    std::fs::create_dir_all(&error_directory).unwrap();
+    std::fs::write(error_directory.join("build.omg"), APP_BUILD).unwrap();
     std::fs::write(
-        err_dir.join("main.omg"),
+        error_directory.join("main.omg"),
         "// line 1 café\npublic machine main() {\n    let s: @[u8] = \"😀\\u{1f600}\";\n}\n",
     )
     .unwrap();
     // Line 3: `    let s: @[u8] = "😀\u{1f600}";`
     // 1-based Unicode scalar column of `\u` is 22 (20 ASCII chars + 1 emoji `😀` = 21 scalars before `\`).
-    for (cmd_label, args) in [
+    for (command_label, arguments) in [
         ("run", vec!["run", "build.omg"]),
         ("source parse", vec!["source", "parse", "main.omg"]),
         (
@@ -534,64 +551,64 @@ fn extreme_paths_spaces_dots_unicode_deep_relative_and_separators_work_across_cl
             vec!["source", "format", "--check", "main.omg"],
         ),
     ] {
-        let err_out = project::omega(&err_dir, &args);
+        let error_output = project::omega(&error_directory, &arguments);
         assert_no_panic(
-            &err_out,
-            &format!("extreme path error diagnostic ({cmd_label})"),
+            &error_output,
+            &format!("extreme path error diagnostic ({command_label})"),
         );
-        assert!(!err_out.status.success());
-        let stderr = String::from_utf8_lossy(&err_out.stderr);
+        assert!(!error_output.status.success());
+        let stderr = String::from_utf8_lossy(&error_output.stderr);
         assert!(
             stderr.contains(":3:22:"),
-            "{cmd_label}: expected Unicode scalar position :3:22: in diagnostic, got:\n{stderr}"
+            "{command_label}: expected Unicode scalar position :3:22: in diagnostic, got:\n{stderr}"
         );
     }
 
     // 7. `omega packages update` and `omega packages audit` using `--project` with deep relative `../`.
-    let rel_pkg_dir = "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/pkg";
-    let rel_pkg_update = project::omega(
+    let relative_package_directory = "../../../../../dir with spaces/v2.0.dot/日本語 café 🚀/pkg";
+    let relative_package_update = project::omega(
         &deep_cwd,
         &[
             "packages",
             "update",
             "--offline",
             "--project",
-            rel_pkg_dir,
+            relative_package_directory,
             "--target",
             host_target,
         ],
     );
     assert_no_panic(
-        &rel_pkg_update,
+        &relative_package_update,
         "deep relative omega packages update --project",
     );
     assert!(
-        rel_pkg_update.status.success(),
+        relative_package_update.status.success(),
         "deep relative omega packages update --project failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&rel_pkg_update.stdout),
-        String::from_utf8_lossy(&rel_pkg_update.stderr)
+        String::from_utf8_lossy(&relative_package_update.stdout),
+        String::from_utf8_lossy(&relative_package_update.stderr)
     );
 
-    let rel_pkg_audit = project::omega(
+    let relative_package_audit = project::omega(
         &deep_cwd,
         &[
             "packages",
             "audit",
             "--project",
-            rel_pkg_dir,
+            relative_package_directory,
             "--target",
             host_target,
         ],
     );
     assert_no_panic(
-        &rel_pkg_audit,
+        &relative_package_audit,
         "deep relative omega packages audit --project",
     );
     assert!(
-        rel_pkg_audit.status.success(),
+        relative_package_audit.status.success(),
         "deep relative omega packages audit --project failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&rel_pkg_audit.stdout),
-        String::from_utf8_lossy(&rel_pkg_audit.stderr)
+        String::from_utf8_lossy(&relative_package_audit.stdout),
+        String::from_utf8_lossy(&relative_package_audit.stderr)
     );
 }
 
@@ -604,49 +621,56 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
         .join("win spaces")
         .join("v1.0.dot")
         .join("日本語_café");
-    let app_dir = base.join("app");
-    let pkg_dir = base.join("pkg");
-    std::fs::create_dir_all(&app_dir).unwrap();
-    std::fs::create_dir_all(&pkg_dir).unwrap();
+    let application_directory = base.join("app");
+    let package_directory = base.join("pkg");
+    std::fs::create_dir_all(&application_directory).unwrap();
+    std::fs::create_dir_all(&package_directory).unwrap();
 
-    std::fs::write(app_dir.join("build.omg"), APP_BUILD).unwrap();
-    std::fs::write(app_dir.join("main.omg"), SIMPLE_MAIN).unwrap();
-    std::fs::write(pkg_dir.join("build.omg"), PKG_BUILD).unwrap();
-    std::fs::write(pkg_dir.join("main.omg"), PKG_MAIN).unwrap();
+    std::fs::write(application_directory.join("build.omg"), APP_BUILD).unwrap();
+    std::fs::write(application_directory.join("main.omg"), SIMPLE_MAIN).unwrap();
+    std::fs::write(package_directory.join("build.omg"), PKG_BUILD).unwrap();
+    std::fs::write(package_directory.join("main.omg"), PKG_MAIN).unwrap();
 
     // `fs::canonicalize` on Windows produces a `\\?\C:\...` verbatim extended-length path.
-    let verbatim_app_build: PathBuf = std::fs::canonicalize(app_dir.join("build.omg")).unwrap();
-    let verbatim_app_main: PathBuf = std::fs::canonicalize(app_dir.join("main.omg")).unwrap();
+    let verbatim_application_build: PathBuf =
+        std::fs::canonicalize(application_directory.join("build.omg")).unwrap();
+    let verbatim_application_main: PathBuf =
+        std::fs::canonicalize(application_directory.join("main.omg")).unwrap();
     let verbatim_base: PathBuf = std::fs::canonicalize(&base).unwrap();
-    let verbatim_out_dir = verbatim_base.join("verbatim_out");
-    let verbatim_pkg_dir: PathBuf = std::fs::canonicalize(&pkg_dir).unwrap();
+    let verbatim_output_directory = verbatim_base.join("verbatim_out");
+    let verbatim_package_directory: PathBuf = std::fs::canonicalize(&package_directory).unwrap();
 
     assert!(
-        verbatim_app_build.to_string_lossy().starts_with(r"\\?\"),
+        verbatim_application_build
+            .to_string_lossy()
+            .starts_with(r"\\?\"),
         "expected Windows verbatim path, got {}",
-        verbatim_app_build.display()
+        verbatim_application_build.display()
     );
 
     // 1. `omega source format` with `\\?\` path
-    let fmt = run_omega_os(
+    let format_output = run_omega_os(
         scratch.path(),
         &[
             "source".into(),
             "format".into(),
-            verbatim_app_main.as_os_str().to_os_string(),
+            verbatim_application_main.as_os_str().to_os_string(),
         ],
     );
-    assert_no_panic(&fmt, "windows verbatim source format");
+    assert_no_panic(&format_output, "windows verbatim source format");
     assert!(
-        fmt.status.success(),
+        format_output.status.success(),
         "windows verbatim source format failed:\n{}",
-        String::from_utf8_lossy(&fmt.stderr)
+        String::from_utf8_lossy(&format_output.stderr)
     );
 
     // 2. `omega run` with `\\?\` path
     let ran = run_omega_os(
         scratch.path(),
-        &["run".into(), verbatim_app_build.as_os_str().to_os_string()],
+        &[
+            "run".into(),
+            verbatim_application_build.as_os_str().to_os_string(),
+        ],
     );
     assert_no_panic(&ran, "windows verbatim omega run");
     assert!(
@@ -662,8 +686,8 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
         &[
             "build".into(),
             "--build-dir".into(),
-            verbatim_out_dir.as_os_str().to_os_string(),
-            verbatim_app_build.as_os_str().to_os_string(),
+            verbatim_output_directory.as_os_str().to_os_string(),
+            verbatim_application_build.as_os_str().to_os_string(),
         ],
     );
     assert_no_panic(&built, "windows verbatim omega build");
@@ -679,66 +703,69 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
     } else {
         "windows_x86_64"
     };
-    let pkg = run_omega_os(
+    let package_output = run_omega_os(
         scratch.path(),
         &[
             "packages".into(),
             "update".into(),
             "--offline".into(),
             "--project".into(),
-            verbatim_pkg_dir.as_os_str().to_os_string(),
-            "--target".into(),
-            host_target.into(),
-        ],
-    );
-    assert_no_panic(&pkg, "windows verbatim omega packages update --project");
-    assert!(
-        pkg.status.success(),
-        "windows verbatim omega packages update --project failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&pkg.stdout),
-        String::from_utf8_lossy(&pkg.stderr)
-    );
-
-    let pkg_audit = run_omega_os(
-        scratch.path(),
-        &[
-            "packages".into(),
-            "audit".into(),
-            "--project".into(),
-            verbatim_pkg_dir.as_os_str().to_os_string(),
+            verbatim_package_directory.as_os_str().to_os_string(),
             "--target".into(),
             host_target.into(),
         ],
     );
     assert_no_panic(
-        &pkg_audit,
+        &package_output,
+        "windows verbatim omega packages update --project",
+    );
+    assert!(
+        package_output.status.success(),
+        "windows verbatim omega packages update --project failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&package_output.stdout),
+        String::from_utf8_lossy(&package_output.stderr)
+    );
+
+    let package_audit = run_omega_os(
+        scratch.path(),
+        &[
+            "packages".into(),
+            "audit".into(),
+            "--project".into(),
+            verbatim_package_directory.as_os_str().to_os_string(),
+            "--target".into(),
+            host_target.into(),
+        ],
+    );
+    assert_no_panic(
+        &package_audit,
         "windows verbatim omega packages audit --project",
     );
     assert!(
-        pkg_audit.status.success(),
+        package_audit.status.success(),
         "windows verbatim omega packages audit --project failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&pkg_audit.stdout),
-        String::from_utf8_lossy(&pkg_audit.stderr)
+        String::from_utf8_lossy(&package_audit.stdout),
+        String::from_utf8_lossy(&package_audit.stderr)
     );
 
     // 5. Execute the natively built executable from inside the `\\?\` build-dir.
-    let built_exe = verbatim_out_dir.join("utf8_paths_app.exe");
-    let exe_out = Command::new(&built_exe)
-        .current_dir(&app_dir)
+    let built_executable = verbatim_output_directory.join("utf8_paths_app.exe");
+    let executable_output = Command::new(&built_executable)
+        .current_dir(&application_directory)
         .stdin(Stdio::null())
         .output()
         .expect("built executable runs from verbatim path");
     assert!(
-        exe_out.status.success(),
+        executable_output.status.success(),
         "built executable failed:\n{}",
-        String::from_utf8_lossy(&exe_out.stderr)
+        String::from_utf8_lossy(&executable_output.stderr)
     );
-    assert_eq!(exe_out.stdout, "ok:café:日本語:😀".as_bytes());
+    assert_eq!(executable_output.stdout, "ok:café:日本語:😀".as_bytes());
 
     // 5. Forward-slash absolute path (`C:/...`) on Windows
-    let forward_app_build = project::omega_path_literal(&verbatim_app_build);
-    let forward_out_dir = project::omega_path_literal(&verbatim_base.join("forward_out"));
-    let forward_run = project::omega(scratch.path(), &["run", &forward_app_build]);
+    let forward_application_build = project::omega_path_literal(&verbatim_application_build);
+    let forward_output_directory = project::omega_path_literal(&verbatim_base.join("forward_out"));
+    let forward_run = project::omega(scratch.path(), &["run", &forward_application_build]);
     assert_no_panic(&forward_run, "windows forward-slash omega run");
     assert!(
         forward_run.status.success(),
@@ -749,7 +776,12 @@ fn windows_extended_length_verbatim_and_forward_slash_paths_work_across_cli() {
 
     let forward_build = project::omega(
         scratch.path(),
-        &["build", "--build-dir", &forward_out_dir, &forward_app_build],
+        &[
+            "build",
+            "--build-dir",
+            &forward_output_directory,
+            &forward_application_build,
+        ],
     );
     assert_no_panic(&forward_build, "windows forward-slash omega build");
     assert!(

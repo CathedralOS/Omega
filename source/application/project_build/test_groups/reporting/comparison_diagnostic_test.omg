@@ -1,9 +1,9 @@
 use {omega_source_text}/source_text.omg as text;
 use reporting/comparison_diagnostic.omg as problem;
 use reporting/stream_difference.omg as streams;
-use {build_registered_tests_observations}/result_assessment.omg as ra;
-use {build_registered_tests_observations}/plan_and_wasm.omg as pw;
-use {build_registered_tests_observations}/file_observations.omg as fo;
+use {build_registered_tests_observations}/result_assessment.omg;
+use {build_registered_tests_observations}/plan_and_wasm.omg;
+use {build_registered_tests_observations}/file_observations.omg;
 
 public trait ComparisonDiagnosticTests {
     machine run()
@@ -37,14 +37,17 @@ machine check_streams(
 )
     crashes? Trap
 {
-    let psi: |ra|::PsiTermination = |ra|::PsiTermination { kind: |ra|::PSI_TERM_RETURNED, .. };
-    let native: |ra|::NativeTermination = |ra|::NativeTermination {
-        target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
-        status: |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 0i32 },
+    let psi: |result_assessment|::PsiTermination = |result_assessment|::PsiTermination { kind: |result_assessment|::PSI_TERM_RETURNED, .. };
+    let native: |result_assessment|::NativeTermination = |result_assessment|::NativeTermination {
+        target_profile: |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
+        status: |result_assessment|::ProcessExitObservation {
+            kind: |result_assessment|::EXIT_OBS_EXITED,
+            code_or_signal: 0i32
+        },
         can_exit: false
     };
-    let files: [|fo|::ObservedFileEntry; 0] = [];
-    let cmp: |ra|::CompareObservationsResult = |ra|::compare_observations(
+    let files: [|file_observations|::ObservedFileEntry; 0] = [];
+    let cmp: |result_assessment|::CompareObservationsResult = |result_assessment|::compare_observations(
         psi,
         psi_stdout,
         psi_stderr,
@@ -55,14 +58,14 @@ machine check_streams(
         native_stderr,
         "",
         @files[..],
-        |pw|::TARGET_PROFILE_LINUX_X64,
+        |plan_and_wasm|::TARGET_PROFILE_LINUX_X64,
         true
     );
-    let assessed: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
-        |ra|::ENGINE_OK,
+    let assessed: |result_assessment|::AssessmentOutcome = |result_assessment|::assess_registered_test(
+        |result_assessment|::ENGINE_OK,
         true,
-        |ra|::ENGINE_OK,
-        |pw|::EXECUTION_MODE_COMPARE,
+        |result_assessment|::ENGINE_OK,
+        |plan_and_wasm|::EXECUTION_MODE_COMPARE,
         true,
         cmp.verdict
     );
@@ -126,10 +129,10 @@ public machine test_no_leading_separator_when_no_engine_failed()
         stderr: |streams|::Difference::Equal
     };
     mutable buffer: [u8; 128];
-    let both_len: u64 = |streams|::write(@mutable buffer[..], passed, passed);
-    let psi_only_len: u64 = |streams|::write(@mutable buffer[..], passed, absent);
-    let native_only_len: u64 = |streams|::write(@mutable buffer[..], absent, passed);
-    match both_len == 0 && psi_only_len == 0 && native_only_len == 0 {
+    let both_length: u64 = |streams|::write(@mutable buffer[..], passed, passed);
+    let psi_only_length: u64 = |streams|::write(@mutable buffer[..], passed, absent);
+    let native_only_length: u64 = |streams|::write(@mutable buffer[..], absent, passed);
+    match both_length == 0 && psi_only_length == 0 && native_only_length == 0 {
         true -> {},
         false -> {
             crash Trap;
@@ -140,7 +143,7 @@ public machine test_no_leading_separator_when_no_engine_failed()
             psi: passed,
             native: passed,
             compared: true,
-            verdict: |ra|::OBS_CMP_AGREES,
+            verdict: |result_assessment|::OBS_CMP_AGREES,
             offset: 0
         },
         "native/Psi comparison agrees"

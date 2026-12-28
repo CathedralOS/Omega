@@ -185,12 +185,12 @@ pub(super) fn emit_nat_bit_lemmas(
                     (var a)));
             let zero_proof = (refl nat_type, (decl core.nat_zero));
             let succ_case = (lam [k: nat_type] {
-                let ih_ty = (id nat_type,
+                let induction_hypothesis_type = (id nat_type,
                     (call bitwise_ops.nat_bit_cons, (call bitwise_ops.nat_lsb, (var k)), (call bitwise_ops.nat_half, (var k))),
                     (var k));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let index_term = (var k);
-                    let ih = (var ih);
+                    let induction_hypothesis = (var ih);
                     let lk = (call bitwise_ops.nat_lsb, index_term);
                     let cm = (lam [t: two] {
                         let k1 = (shift index_term, 0, 1);
@@ -201,43 +201,43 @@ pub(super) fn emit_nat_bit_lemmas(
                     });
                     let b0 = (lam [p: (id two, lk, (two_zero))] {
                         let k1 = (shift index_term, 0, 1);
-                        let lk1 = (call bitwise_ops.nat_lsb, k1);
-                        let hk1 = (call bitwise_ops.nat_half, k1);
+                        let natural_lsb_application_1 = (call bitwise_ops.nat_lsb, k1);
+                        let natural_half_application_1 = (call bitwise_ops.nat_half, k1);
                         let sk1 = (call core.nat_succ, k1);
                         let f_lhs = (lam [t: two] {
-                            let hk2 = (shift hk1, 0, 1);
+                            let hk2 = (shift natural_half_application_1, 0, 1);
                             (call bitwise_ops.nat_bit_cons, (case_two (lam [_: two] two), (two_one), (two_zero), (var t)),
                                 (case_two (lam [_: two] nat_type), hk2, (call core.nat_succ, hk2), (var t)))
                         });
                         let e2 = (cong two, nat_type,
                             (lam [t: two]
-                                (call core.nat_succ, (call bitwise_ops.nat_bit_cons, (var t), (shift hk1, 0, 1)))),
-                            (two_zero), lk1, (sym two, lk1, (two_zero), (var p)));
+                                (call core.nat_succ, (call bitwise_ops.nat_bit_cons, (var t), (shift natural_half_application_1, 0, 1)))),
+                            (two_zero), natural_lsb_application_1, (sym two, natural_lsb_application_1, (two_zero), (var p)));
                         (trans_chain nat_type,
                             (call bitwise_ops.nat_bit_cons, (call bitwise_ops.nat_lsb, sk1), (call bitwise_ops.nat_half, sk1)),
-                            [(call core.nat_succ, (call core.nat_double, hk1)), (cong two, nat_type, f_lhs, lk1, (two_zero), (var p))],
-                            [(call core.nat_succ, (call bitwise_ops.nat_bit_cons, lk1, hk1)), e2],
-                            [sk1, (cong nat_type, nat_type, (decl core.nat_succ), (call bitwise_ops.nat_bit_cons, lk1, hk1), k1, (shift ih, 0, 1))])
+                            [(call core.nat_succ, (call core.nat_double, natural_half_application_1)), (cong two, nat_type, f_lhs, natural_lsb_application_1, (two_zero), (var p))],
+                            [(call core.nat_succ, (call bitwise_ops.nat_bit_cons, natural_lsb_application_1, natural_half_application_1)), e2],
+                            [sk1, (cong nat_type, nat_type, (decl core.nat_succ), (call bitwise_ops.nat_bit_cons, natural_lsb_application_1, natural_half_application_1), k1, (shift induction_hypothesis, 0, 1))])
                     });
                     let b1 = (lam [p: (id two, lk, (two_one))] {
                         let k1 = (shift index_term, 0, 1);
-                        let lk1 = (call bitwise_ops.nat_lsb, k1);
-                        let hk1 = (call bitwise_ops.nat_half, k1);
+                        let natural_lsb_application_1 = (call bitwise_ops.nat_lsb, k1);
+                        let natural_half_application_1 = (call bitwise_ops.nat_half, k1);
                         let sk1 = (call core.nat_succ, k1);
                         let f_lhs = (lam [t: two] {
-                            let hk2 = (shift hk1, 0, 1);
+                            let hk2 = (shift natural_half_application_1, 0, 1);
                             (call bitwise_ops.nat_bit_cons, (case_two (lam [_: two] two), (two_one), (two_zero), (var t)),
                                 (case_two (lam [_: two] nat_type), hk2, (call core.nat_succ, hk2), (var t)))
                         });
                         let e2 = (cong two, nat_type,
                             (lam [t: two]
-                                (call core.nat_succ, (call bitwise_ops.nat_bit_cons, (var t), (shift hk1, 0, 1)))),
-                            (two_one), lk1, (sym two, lk1, (two_one), (var p)));
+                                (call core.nat_succ, (call bitwise_ops.nat_bit_cons, (var t), (shift natural_half_application_1, 0, 1)))),
+                            (two_one), natural_lsb_application_1, (sym two, natural_lsb_application_1, (two_one), (var p)));
                         (trans_chain nat_type,
                             (call bitwise_ops.nat_bit_cons, (call bitwise_ops.nat_lsb, sk1), (call bitwise_ops.nat_half, sk1)),
-                            [(call core.nat_succ, (call core.nat_succ, (call core.nat_double, hk1))), (cong two, nat_type, f_lhs, lk1, (two_one), (var p))],
-                            [(call core.nat_succ, (call bitwise_ops.nat_bit_cons, lk1, hk1)), e2],
-                            [sk1, (cong nat_type, nat_type, (decl core.nat_succ), (call bitwise_ops.nat_bit_cons, lk1, hk1), k1, (shift ih, 0, 1))])
+                            [(call core.nat_succ, (call core.nat_succ, (call core.nat_double, natural_half_application_1))), (cong two, nat_type, f_lhs, natural_lsb_application_1, (two_one), (var p))],
+                            [(call core.nat_succ, (call bitwise_ops.nat_bit_cons, natural_lsb_application_1, natural_half_application_1)), e2],
+                            [sk1, (cong nat_type, nat_type, (decl core.nat_succ), (call bitwise_ops.nat_bit_cons, natural_lsb_application_1, natural_half_application_1), k1, (shift induction_hypothesis, 0, 1))])
                     });
                     (apply (case_two cm, b0, b1, lk), (refl two, lk))
                 })
@@ -338,9 +338,9 @@ pub(super) fn emit_nat_bit_lemmas(
                     (call core.int_nonneg, (var a))));
             let zero_proof = (call order_laws.int_le_refl, (decl core.int_zero));
             let succ_case = (lam [k: nat_type] {
-                let ih_ty = (call core.int_le, (call core.int_nonneg, (call bitwise_ops.nat_half, (call core.nat_succ, (var k)))),
+                let induction_hypothesis_type = (call core.int_le, (call core.int_nonneg, (call bitwise_ops.nat_half, (call core.nat_succ, (var k)))),
                     (call core.int_nonneg, (var k)));
-                (lam [ih: ih_ty] {
+                (lam [ih: induction_hypothesis_type] {
                     let sk = (call core.nat_succ, (var k));
                     let hsk = (call bitwise_ops.nat_half, sk);
                     let cm = (lam [t: two] {
@@ -409,13 +409,13 @@ pub(super) fn emit_nat_bit_lemmas(
             });
             let succ_case = (lam [k: nat_type] {
                 let index_term = (var k);
-                let ih_ty = (pi [f: nat_type] {
+                let induction_hypothesis_type = (pi [f: nat_type] {
                     let k1 = (shift index_term, 0, 1);
                     (arrow (call core.int_le, (call core.int_nonneg, k1), (call core.int_nonneg, (call core.nat_succ, (var f)))),
                         (call core.int_le, (call core.int_nonneg, (call bitwise_ops.nat_half, k1)), (call core.int_nonneg, (var f))))
                 });
                 (lam [
-                    _ih: ih_ty,
+                    _ih: induction_hypothesis_type,
                     f: nat_type,
                     h: (call core.int_le, (call core.int_nonneg, (call core.nat_succ, (var k))),
                         (call core.int_nonneg, (call core.nat_succ, (var f)))),
@@ -455,7 +455,7 @@ pub(super) fn emit_nat_bit_lemmas(
         })
         := (lam [h00: (id two, (apply (var op), (two_zero), (two_zero)), (two_zero))] {
             let operation = (var op);
-            let h00 = (var h00);
+            let bound_h_00_term = (var h00);
             let nz = (decl core.nat_zero);
             let motive = (lam [f: nat_type]
                 (id nat_type, (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (var f), nz, nz), nz));
@@ -468,7 +468,7 @@ pub(super) fn emit_nat_bit_lemmas(
                 let current_term = (call bitwise_ops.nat_bit_op, op2, (var f), nz, nz);
                 let op00 = (apply op2, (two_zero), (two_zero));
                 let e1 = (cong two, nat_type, (lam [t: two] (call bitwise_ops.nat_bit_cons, (var t), (shift current_term, 0, 1))), op00,
-                    (two_zero), (shift h00, 0, 2));
+                    (two_zero), (shift bound_h_00_term, 0, 2));
                 (trans nat_type, (call bitwise_ops.nat_bit_cons, op00, current_term), (call core.nat_double, current_term), nz,
                     e1, (cong nat_type, nat_type, (decl core.nat_double), current_term, nz, (var ih)))
             });
@@ -499,26 +499,26 @@ pub(super) fn emit_nat_bit_lemmas(
             let na = (call core.int_nonneg, (var a));
             let ny = (call core.int_nonneg, (var y));
             let nf1 = (call core.int_nonneg, (var f1));
-            let nf2 = (call core.int_nonneg, (var f2));
+            let integer_nonneg_application_2 = (call core.int_nonneg, (var f2));
             let goal = (id nat_type, (call bitwise_ops.nat_bit_op, (var op), (var f1), (var a), (var y)),
                 (call bitwise_ops.nat_bit_op, (var op), (var f2), (var a), (var y)));
-            (arrow (call core.int_le, na, nf1), (call core.int_le, ny, nf1), (call core.int_le, na, nf2),
-                (call core.int_le, ny, nf2), goal)
+            (arrow (call core.int_le, na, nf1), (call core.int_le, ny, nf1), (call core.int_le, na, integer_nonneg_application_2),
+                (call core.int_le, ny, integer_nonneg_application_2), goal)
         })
         := (lam [h00: (id two, (apply (var op), (two_zero), (two_zero)), (two_zero))] {
             let operation = (var op);
             let motive = (lam [f1: nat_type] {
                 let op1 = (shift operation, 0, 1);
                 (pi [f2: nat_type, a: nat_type, y: nat_type] {
-                    let op4 = (shift op1, 0, 3);
+                    let shifted_term_4 = (shift op1, 0, 3);
                     let na = (call core.int_nonneg, (var a));
                     let ny = (call core.int_nonneg, (var y));
                     let nf1 = (call core.int_nonneg, (var f1));
-                    let nf2 = (call core.int_nonneg, (var f2));
-                    let goal = (id nat_type, (call bitwise_ops.nat_bit_op, op4, (var f1), (var a), (var y)),
-                        (call bitwise_ops.nat_bit_op, op4, (var f2), (var a), (var y)));
-                    (arrow (call core.int_le, na, nf1), (call core.int_le, ny, nf1), (call core.int_le, na, nf2),
-                        (call core.int_le, ny, nf2), goal)
+                    let integer_nonneg_application_2 = (call core.int_nonneg, (var f2));
+                    let goal = (id nat_type, (call bitwise_ops.nat_bit_op, shifted_term_4, (var f1), (var a), (var y)),
+                        (call bitwise_ops.nat_bit_op, shifted_term_4, (var f2), (var a), (var y)));
+                    (arrow (call core.int_le, na, nf1), (call core.int_le, ny, nf1), (call core.int_le, na, integer_nonneg_application_2),
+                        (call core.int_le, ny, integer_nonneg_application_2), goal)
                 })
             });
             let z_case = (lam [
@@ -533,7 +533,7 @@ pub(super) fn emit_nat_bit_lemmas(
                 let operation = (var op);
                 let f2 = (var f2);
                 let right_term = (var y);
-                let rhs_00 = (call bitwise_ops.nat_bit_op, operation, f2, nz, nz);
+                let bitwise_result_on_two_zeros = (call bitwise_ops.nat_bit_op, operation, f2, nz, nz);
                 let e2 = (cong nat_type, nat_type,
                     (lam [t: nat_type]
                         (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (shift f2, 0, 1), nz, (var t))),
@@ -544,26 +544,26 @@ pub(super) fn emit_nat_bit_lemmas(
                 let e3 = (cong nat_type, nat_type, f_a, nz, (var a),
                     (sym nat_type, (var a), nz, (call nat_eq_zero_of_le_zero, (var a), (var ha1))));
                 (trans_chain nat_type, nz,
-                    [rhs_00, (sym nat_type, rhs_00, nz, (call nat_bit_op_zero_zero, operation, (var h00), f2))],
+                    [bitwise_result_on_two_zeros, (sym nat_type, bitwise_result_on_two_zeros, nz, (call nat_bit_op_zero_zero, operation, (var h00), f2))],
                     [(call bitwise_ops.nat_bit_op, operation, f2, nz, right_term), e2],
                     [(call bitwise_ops.nat_bit_op, operation, f2, (var a), right_term), e3])
             });
             let s_case = (lam [f1: nat_type, ih: (apply (shift motive, 0, 1), (var f1))] {
-                let sf1 = (call core.nat_succ, (var f1));
+                let natural_successor_1 = (call core.nat_succ, (var f1));
                 let mot_f2 = (lam [f2: nat_type] {
                     let op3 = (shift operation, 0, 3);
-                    let sf1_1 = (shift sf1, 0, 1);
+                    let sf1_1 = (shift natural_successor_1, 0, 1);
                     (pi [a: nat_type, y: nat_type] {
-                        let op5 = (shift op3, 0, 2);
-                        let sf1_3 = (shift sf1_1, 0, 2);
+                        let shifted_term_5 = (shift op3, 0, 2);
+                        let shifted_term_3 = (shift sf1_1, 0, 2);
                         let na = (call core.int_nonneg, (var a));
                         let ny = (call core.int_nonneg, (var y));
-                        let nsf1 = (call core.int_nonneg, sf1_3);
-                        let nf2 = (call core.int_nonneg, (var f2));
-                        let goal = (id nat_type, (call bitwise_ops.nat_bit_op, op5, sf1_3, (var a), (var y)),
-                            (call bitwise_ops.nat_bit_op, op5, (var f2), (var a), (var y)));
-                        (arrow (call core.int_le, na, nsf1), (call core.int_le, ny, nsf1), (call core.int_le, na, nf2),
-                            (call core.int_le, ny, nf2), goal)
+                        let nsf1 = (call core.int_nonneg, shifted_term_3);
+                        let integer_nonneg_application_2 = (call core.int_nonneg, (var f2));
+                        let goal = (id nat_type, (call bitwise_ops.nat_bit_op, shifted_term_5, shifted_term_3, (var a), (var y)),
+                            (call bitwise_ops.nat_bit_op, shifted_term_5, (var f2), (var a), (var y)));
+                        (arrow (call core.int_le, na, nsf1), (call core.int_le, ny, nsf1), (call core.int_le, na, integer_nonneg_application_2),
+                            (call core.int_le, ny, integer_nonneg_application_2), goal)
                     })
                 });
                 let f2_z = (lam [
@@ -575,18 +575,18 @@ pub(super) fn emit_nat_bit_lemmas(
                     hy2: (call core.int_le, (call core.int_nonneg, (var y)), (decl core.int_zero)),
                 ] {
                     let operation = (var op);
-                    let sf1 = (call core.nat_succ, (var f1));
+                    let natural_successor_1 = (call core.nat_succ, (var f1));
                     let right_term = (var y);
                     let f_a = (lam [t: nat_type]
-                        (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (shift sf1, 0, 1), (var t), (shift right_term, 0, 1)));
+                        (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (shift natural_successor_1, 0, 1), (var t), (shift right_term, 0, 1)));
                     let e2 = (cong nat_type, nat_type,
                         (lam [t: nat_type]
-                            (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (shift sf1, 0, 1), nz, (var t))),
+                            (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (shift natural_successor_1, 0, 1), nz, (var t))),
                         right_term, nz, (call nat_eq_zero_of_le_zero, right_term, (var hy2)));
-                    (trans_chain nat_type, (call bitwise_ops.nat_bit_op, operation, sf1, (var a), right_term),
-                        [(call bitwise_ops.nat_bit_op, operation, sf1, nz, right_term), (cong nat_type, nat_type, f_a, (var a), nz, (call nat_eq_zero_of_le_zero, (var a), (var ha2)))],
-                        [(call bitwise_ops.nat_bit_op, operation, sf1, nz, nz), e2],
-                        [nz, (call nat_bit_op_zero_zero, operation, (var h00), sf1)])
+                    (trans_chain nat_type, (call bitwise_ops.nat_bit_op, operation, natural_successor_1, (var a), right_term),
+                        [(call bitwise_ops.nat_bit_op, operation, natural_successor_1, nz, right_term), (cong nat_type, nat_type, f_a, (var a), nz, (call nat_eq_zero_of_le_zero, (var a), (var ha2)))],
+                        [(call bitwise_ops.nat_bit_op, operation, natural_successor_1, nz, nz), e2],
+                        [nz, (call nat_bit_op_zero_zero, operation, (var h00), natural_successor_1)])
                 });
                 let f2_s = (lam [
                     f2: nat_type,
@@ -758,14 +758,14 @@ pub(super) fn emit_nat_bit_lemmas(
                         (call bitwise_ops.nat_bit_op, (shift operation, 0, 1), (call core.nat_add, a1, (var t)), a1, (var t)))
                 }),
                 hcy, (var y), (call nat_half_bit_cons, (var bb), (var y)));
-            let s4 = (call bitwise_ops.nat_bit_cons, bit,
+            let natural_bit_cons_application_4 = (call bitwise_ops.nat_bit_cons, bit,
                 (call bitwise_ops.nat_bit_op, operation, (call core.nat_add, left_term, hcy), left_term, hcy));
-            let s5 = (call bitwise_ops.nat_bit_cons, bit,
+            let natural_bit_cons_application_5 = (call bitwise_ops.nat_bit_cons, bit,
                 (call bitwise_ops.nat_bit_op, operation, (call core.nat_add, left_term, (var y)), left_term, (var y)));
             (trans_chain nat_type, (call bitwise_ops.nat_bit_op, operation, (call core.nat_add, ca, cy), ca, cy),
                 [(call bitwise_ops.nat_bit_cons, (apply operation, lca, lcy), hi_h), (call nat_bit_op_unfold, operation, (var h00), ca, cy)],
                 [(call bitwise_ops.nat_bit_cons, (apply operation, ba, lcy), hi_h), e_b1],
-                [(call bitwise_ops.nat_bit_cons, bit, hi_h), e_b2], [s4, e_h1], [s5, e_h2])
+                [(call bitwise_ops.nat_bit_cons, bit, hi_h), e_b2], [natural_bit_cons_application_4, e_h1], [natural_bit_cons_application_5, e_h2])
         })
     }?;
     Some(NatBitLemmas {

@@ -286,30 +286,31 @@ machine request_key_insert_if_new(
     seen_slots: @mutable [u16],
     request_index: u64,
     target_key: u64,
-    slot_pos: u64,
+    slot_position: u64,
     step: u64
 ) -> bool8
     requires request_index < requests.length
         && request_index < REQUEST_HASH_LIMIT
         && seen_slots.length >= REQUEST_HASH_SLOTS
-        && slot_pos < REQUEST_HASH_SLOTS
+        && slot_position < REQUEST_HASH_SLOTS
         && step <= REQUEST_HASH_SLOTS
     terminates by REQUEST_HASH_SLOTS - step
 {
     let outcome: bool8 = match step == REQUEST_HASH_SLOTS {
         true -> false,
         false -> {
-            let encoded: u64 = seen_slots[slot_pos] as u64;
+            let encoded: u64 = seen_slots[slot_position] as u64;
             match encoded == 0u64 {
                 true -> {
-                    seen_slots[slot_pos] = (request_index + 1u64) as u16;
+                    seen_slots[slot_position] = (request_index + 1u64) as u16;
                     false
                 },
                 false -> {
                     let stored: u64 = encoded - 1u64;
                     match stored < request_index && requests[stored].canonical_path_key == target_key {
                         true -> true,
-                        false -> request_key_insert_if_new(requests, seen_slots, request_index, target_key, (slot_pos + 1u64) & REQUEST_HASH_MASK, step + 1u64)
+                        false ->
+                            request_key_insert_if_new(requests, seen_slots, request_index, target_key, (slot_position + 1u64) & REQUEST_HASH_MASK, step + 1u64)
                     }
                 }
             }

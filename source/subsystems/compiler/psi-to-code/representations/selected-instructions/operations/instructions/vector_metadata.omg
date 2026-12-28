@@ -112,23 +112,23 @@ machine metadata_none(
 }
 
 machine metadata_vnni(
-    op: VectorOpDesc
+    operation: VectorOpDesc
 ) -> OptionalVectorOpMetadata {
-    let outcome: OptionalVectorOpMetadata = match op.op_tag == VOP_SDOT_I8X32_REG {
+    let outcome: OptionalVectorOpMetadata = match operation.op_tag == VOP_SDOT_I8X32_REG {
         true ->
-            match op.vnni_encoding == VNNI_ENC_EVEX {
+            match operation.vnni_encoding == VNNI_ENC_EVEX {
                 true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, true),
                 false ->
-                    match op.vnni_encoding == VNNI_ENC_NONE || op.vnni_encoding == VNNI_ENC_VEX {
+                    match operation.vnni_encoding == VNNI_ENC_NONE || operation.vnni_encoding == VNNI_ENC_VEX {
                         true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, false),
                         false -> metadata_none()
                     }
             },
         false ->
-            match op.vnni_encoding == VNNI_ENC_EVEX {
+            match operation.vnni_encoding == VNNI_ENC_EVEX {
                 true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, true),
                 false ->
-                    match op.vnni_encoding == VNNI_ENC_VEX {
+                    match operation.vnni_encoding == VNNI_ENC_VEX {
                         true -> metadata_some(VEC_WIDTH_256, VEC_MEM_NONE, false),
                         false -> metadata_none()
                     }
@@ -219,25 +219,25 @@ machine metadata_vec512(
 }
 
 machine metadata_narrow(
-    op: VectorOpDesc
+    operation: VectorOpDesc
 ) -> OptionalVectorOpMetadata {
-    let outcome: OptionalVectorOpMetadata = match op.op_tag == VOP_BROADCAST_GPR {
+    let outcome: OptionalVectorOpMetadata = match operation.op_tag == VOP_BROADCAST_GPR {
         true ->
-            match op.half_width {
+            match operation.half_width {
                 true -> metadata_some(VEC_WIDTH_64, VEC_MEM_NONE, false),
                 false -> metadata_some(VEC_WIDTH_128, VEC_MEM_NONE, false)
             },
         false ->
-            match op.op_tag == VOP_SDOT_I8X32_REG || op.op_tag == VOP_AVX_VNNI_DOT_U8I8X32_REG {
-                true -> metadata_vnni(op),
+            match operation.op_tag == VOP_SDOT_I8X32_REG || operation.op_tag == VOP_AVX_VNNI_DOT_U8I8X32_REG {
+                true -> metadata_vnni(operation),
                 false ->
-                    match op.op_tag == VOP_LOAD_64_EXT {
+                    match operation.op_tag == VOP_LOAD_64_EXT {
                         true -> metadata_some(VEC_WIDTH_64, VEC_MEM_LOAD, false),
                         false ->
-                            match op.op_tag == VOP_INTERLEAVE4_U8X8 {
+                            match operation.op_tag == VOP_INTERLEAVE4_U8X8 {
                                 true -> metadata_some(VEC_WIDTH_64, VEC_MEM_NONE, false),
                                 false ->
-                                    match op.op_tag == VOP_STORE_64 || op.op_tag == VOP_INTERLEAVE4_U8X8_MEM {
+                                    match operation.op_tag == VOP_STORE_64 || operation.op_tag == VOP_INTERLEAVE4_U8X8_MEM {
                                         true -> metadata_some(VEC_WIDTH_64, VEC_MEM_STORE, false),
                                         false -> metadata_none()
                                     }

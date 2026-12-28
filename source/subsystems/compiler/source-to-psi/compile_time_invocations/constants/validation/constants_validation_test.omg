@@ -1,4 +1,4 @@
-use constants_validation.omg as cv;
+use constants_validation.omg;
 
 public trait CompileTimeConstantsValidationTests {
     machine run()
@@ -23,29 +23,29 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
     satisfies CompileTimeConstantsValidationTests::run
     crashes? Trap
 {
-    let c1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
-    let c2: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
-    let e1: |cv|::SymbolKey = |cv|::sym_key(100u32, 1u64);
-    let e2: |cv|::SymbolKey = |cv|::sym_key(200u32, 1u64);
+    let first_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(10u32, 1u64);
+    let second_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(20u32, 1u64);
+    let third_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(100u32, 1u64);
+    let fourth_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(200u32, 1u64);
 
-    let decls: [|cv|::ConstantDeclRow; 2] = [
-        |cv|::ConstantDeclRow {
-            symbol: c1,
+    let declarations: [|constants_validation|::ConstantDeclRow; 2] = [
+        |constants_validation|::ConstantDeclRow {
+            symbol: first_symbol_key,
             is_valid_symbol: true,
             has_eval_entry: true,
             eval_entry_valid: true,
-            eval_entry_symbol: e1,
+            eval_entry_symbol: third_symbol_key,
             has_eval_expr: true,
             has_evaluated_value: true,
             evaluated_encoding_hash: 777u64,
             materialization_matches: true
         },
-        |cv|::ConstantDeclRow {
-            symbol: c2,
+        |constants_validation|::ConstantDeclRow {
+            symbol: second_symbol_key,
             is_valid_symbol: true,
             has_eval_entry: true,
             eval_entry_valid: true,
-            eval_entry_symbol: e2,
+            eval_entry_symbol: fourth_symbol_key,
             has_eval_expr: true,
             has_evaluated_value: true,
             evaluated_encoding_hash: 888u64,
@@ -54,10 +54,10 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
     ];
 
     // Valid: c1 has target-independent receipt, c2 has two distinct target-specific receipts.
-    let valid_receipts: [|cv|::EvaluationReceiptRow; 3] = [
-        |cv|::EvaluationReceiptRow {
-            requester: c1,
-            machine: e1,
+    let valid_receipts: [|constants_validation|::EvaluationReceiptRow; 3] = [
+        |constants_validation|::EvaluationReceiptRow {
+            requester: first_symbol_key,
+            machine: third_symbol_key,
             machine_generated_from_wanted: true,
             has_constant_input: true,
             source_owner_id: 42u64,
@@ -65,9 +65,9 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
             target_id: 0u64,
             decoded_encoding_hash: 777u64
         },
-        |cv|::EvaluationReceiptRow {
-            requester: c2,
-            machine: e2,
+        |constants_validation|::EvaluationReceiptRow {
+            requester: second_symbol_key,
+            machine: fourth_symbol_key,
             machine_generated_from_wanted: true,
             has_constant_input: true,
             source_owner_id: 42u64,
@@ -75,9 +75,9 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
             target_id: 1u64,
             decoded_encoding_hash: 888u64
         },
-        |cv|::EvaluationReceiptRow {
-            requester: c2,
-            machine: e2,
+        |constants_validation|::EvaluationReceiptRow {
+            requester: second_symbol_key,
+            machine: fourth_symbol_key,
             machine_generated_from_wanted: true,
             has_constant_input: true,
             source_owner_id: 42u64,
@@ -86,16 +86,16 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
             decoded_encoding_hash: 888u64
         }
     ];
-    mutable wanted: [|cv|::SymbolKey; 4];
-    mutable slots: [|cv|::ReceiptSlot; 8];
-    require_true(|cv|::validate_constant_receipts(42u64, @decls[..], @valid_receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_OK);
+    mutable wanted: [|constants_validation|::SymbolKey; 4];
+    mutable slots: [|constants_validation|::ReceiptSlot; 8];
+    require_true(|constants_validation|::validate_constant_receipts(42u64, @declarations[..], @valid_receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_OK);
 
     // Ambiguous custody: mixing a target-independent receipt with a target-specific receipt for c1.
-    let ambig_receipts: [|cv|::EvaluationReceiptRow; 2] = [
+    let ambig_receipts: [|constants_validation|::EvaluationReceiptRow; 2] = [
         valid_receipts[0u64],
-        |cv|::EvaluationReceiptRow {
-            requester: c1,
-            machine: e1,
+        |constants_validation|::EvaluationReceiptRow {
+            requester: first_symbol_key,
+            machine: third_symbol_key,
             machine_generated_from_wanted: true,
             has_constant_input: true,
             source_owner_id: 42u64,
@@ -104,11 +104,11 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
             decoded_encoding_hash: 777u64
         }
     ];
-    require_true(|cv|::validate_constant_receipts(42u64, @decls[..], @ambig_receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY);
+    require_true(|constants_validation|::validate_constant_receipts(42u64, @declarations[..], @ambig_receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY);
 
     // Foreign source owner refused.
-    let foreign_receipts: [|cv|::EvaluationReceiptRow; 1] = [|cv|::EvaluationReceiptRow { requester: c1, machine: e1, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 99u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
-    require_true(|cv|::validate_constant_receipts(42u64, @decls[..], @foreign_receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_FOREIGN_OWNER);
+    let foreign_receipts: [|constants_validation|::EvaluationReceiptRow; 1] = [|constants_validation|::EvaluationReceiptRow { requester: first_symbol_key, machine: third_symbol_key, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 99u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
+    require_true(|constants_validation|::validate_constant_receipts(42u64, @declarations[..], @foreign_receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_ERR_FOREIGN_OWNER);
 }
 
 public machine test_reached_providers_transitive_closure()
@@ -119,47 +119,47 @@ public machine test_reached_providers_transitive_closure()
     // Override 0 provides trait1 via provider1 -> conformance realization m1 -> references trait2.
     // Default 0 provides trait2 via provider2.
     // Default 1 provides unrelated trait3 -> must NOT be selected!
-    let req1: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
-    let trait1: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
-    let trait2: |cv|::SymbolKey = |cv|::sym_key(3u32, 1u64);
-    let trait3: |cv|::SymbolKey = |cv|::sym_key(4u32, 1u64);
-    let prov1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
-    let prov2: |cv|::SymbolKey = |cv|::sym_key(11u32, 1u64);
-    let prov3: |cv|::SymbolKey = |cv|::sym_key(12u32, 1u64);
-    let m1: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
+    let first_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(1u32, 1u64);
+    let second_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(2u32, 1u64);
+    let third_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(3u32, 1u64);
+    let fourth_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(4u32, 1u64);
+    let fifth_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(10u32, 1u64);
+    let sixth_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(11u32, 1u64);
+    let seventh_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(12u32, 1u64);
+    let eighth_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(20u32, 1u64);
 
-    let owners: [|cv|::SymbolOwnerRow; 1] = [|cv|::SymbolOwnerRow { symbol: req1, has_parent: true, parent: trait1, has_closed_req: false, req_template: |cv|::zero_sym(), req_declaring_trait: |cv|::zero_sym() }];
-    let conformances: [|cv|::ConformanceRealizationRow; 1] = [|cv|::ConformanceRealizationRow { conformance_symbol: prov1, realization_machine: m1 }];
-    let edges: [|cv|::MachineRefEdge; 1] = [|cv|::MachineRefEdge { machine_symbol: m1, referenced_symbol: trait2, is_call: false }];
-    let coords: [|cv|::SymbolKey; 3] = [trait1, trait2, trait3];
-    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov1, head_symbol: prov1, has_provider: true }];
-    let defaults: [|cv|::ProviderSelectionRow; 2] = [
-        |cv|::ProviderSelectionRow {
-            subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT,
+    let owners: [|constants_validation|::SymbolOwnerRow; 1] = [|constants_validation|::SymbolOwnerRow { symbol: first_symbol_key, has_parent: true, parent: second_symbol_key, has_closed_req: false, req_template: |constants_validation|::zero_sym(), req_declaring_trait: |constants_validation|::zero_sym() }];
+    let conformances: [|constants_validation|::ConformanceRealizationRow; 1] = [|constants_validation|::ConformanceRealizationRow { conformance_symbol: fifth_symbol_key, realization_machine: eighth_symbol_key }];
+    let edges: [|constants_validation|::MachineRefEdge; 1] = [|constants_validation|::MachineRefEdge { machine_symbol: eighth_symbol_key, referenced_symbol: third_symbol_key, is_call: false }];
+    let coords: [|constants_validation|::SymbolKey; 3] = [second_symbol_key, third_symbol_key, fourth_symbol_key];
+    let overrides: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: fifth_symbol_key, head_symbol: fifth_symbol_key, has_provider: true }];
+    let defaults: [|constants_validation|::ProviderSelectionRow; 2] = [
+        |constants_validation|::ProviderSelectionRow {
+            subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT,
             coord_start: 1u64,
             coord_len: 1u64,
-            provider_symbol: prov2,
-            head_symbol: prov2,
+            provider_symbol: sixth_symbol_key,
+            head_symbol: sixth_symbol_key,
             has_provider: true
         },
-        |cv|::ProviderSelectionRow {
-            subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT,
+        |constants_validation|::ProviderSelectionRow {
+            subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT,
             coord_start: 2u64,
             coord_len: 1u64,
-            provider_symbol: prov3,
-            head_symbol: prov3,
+            provider_symbol: seventh_symbol_key,
+            head_symbol: seventh_symbol_key,
             has_provider: true
         }
     ];
     mutable ov_used: [bool8; 1];
     mutable def_used: [bool8; 2];
-    mutable symbols: [|cv|::SymbolKey; 16];
-    symbols[0u64] = req1;
-    mutable reached: [|cv|::SymbolKey; 16];
-    mutable visited: [|cv|::SymbolKey; 16];
-    mutable calls: [|cv|::SymbolKey; 16];
+    mutable symbols: [|constants_validation|::SymbolKey; 16];
+    symbols[0u64] = first_symbol_key;
+    mutable reached: [|constants_validation|::SymbolKey; 16];
+    mutable visited: [|constants_validation|::SymbolKey; 16];
+    mutable calls: [|constants_validation|::SymbolKey; 16];
 
-    let out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+    let reached_providers_outcome: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
@@ -174,9 +174,9 @@ public machine test_reached_providers_transitive_closure()
         @mutable visited[..],
         @mutable calls[..]
     );
-    require_true(out.ok);
-    require_true(out.override_count == 1u64);
-    require_true(out.default_count == 1u64);
+    require_true(reached_providers_outcome.ok);
+    require_true(reached_providers_outcome.override_count == 1u64);
+    require_true(reached_providers_outcome.default_count == 1u64);
     require_true(ov_used[0u64]);
     require_true(def_used[0u64]);
     require_true(!def_used[1u64]);
@@ -186,29 +186,29 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
     satisfies CompileTimeConstantsValidationTests::run
     crashes? Trap
 {
-    let req1: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
-    let trait1: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
-    let prov1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
-    let prov2: |cv|::SymbolKey = |cv|::sym_key(11u32, 1u64);
+    let first_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(1u32, 1u64);
+    let second_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(2u32, 1u64);
+    let third_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(10u32, 1u64);
+    let fourth_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(11u32, 1u64);
 
-    let owners: [|cv|::SymbolOwnerRow; 1] = [|cv|::SymbolOwnerRow { symbol: req1, has_parent: true, parent: trait1, has_closed_req: false, req_template: |cv|::zero_sym(), req_declaring_trait: |cv|::zero_sym() }];
-    let conformances: [|cv|::ConformanceRealizationRow; 0] = [];
-    let edges: [|cv|::MachineRefEdge; 0] = [];
-    let coords: [|cv|::SymbolKey; 1] = [trait1];
+    let owners: [|constants_validation|::SymbolOwnerRow; 1] = [|constants_validation|::SymbolOwnerRow { symbol: first_symbol_key, has_parent: true, parent: second_symbol_key, has_closed_req: false, req_template: |constants_validation|::zero_sym(), req_declaring_trait: |constants_validation|::zero_sym() }];
+    let conformances: [|constants_validation|::ConformanceRealizationRow; 0] = [];
+    let edges: [|constants_validation|::MachineRefEdge; 0] = [];
+    let coords: [|constants_validation|::SymbolKey; 1] = [second_symbol_key];
 
     // Unknown subject_kind (99) must not be treated as reached even when its coord matches.
-    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: 99u8, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov1, head_symbol: prov1, has_provider: true }];
+    let overrides: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: 99u8, coord_start: 0u64, coord_len: 1u64, provider_symbol: third_symbol_key, head_symbol: third_symbol_key, has_provider: true }];
     // Wrapping/out-of-range coord span (u64::MAX + 1 wrapping to 0) must not match coords[0].
-    let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 18446744073709551615u64, coord_len: 2u64, provider_symbol: prov2, head_symbol: prov2, has_provider: true }];
+    let defaults: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT, coord_start: 18446744073709551615u64, coord_len: 2u64, provider_symbol: fourth_symbol_key, head_symbol: fourth_symbol_key, has_provider: true }];
     mutable ov_used: [bool8; 1];
     mutable def_used: [bool8; 1];
-    mutable symbols: [|cv|::SymbolKey; 8];
-    symbols[0u64] = req1;
-    mutable reached: [|cv|::SymbolKey; 8];
-    mutable visited: [|cv|::SymbolKey; 8];
-    mutable calls: [|cv|::SymbolKey; 8];
+    mutable symbols: [|constants_validation|::SymbolKey; 8];
+    symbols[0u64] = first_symbol_key;
+    mutable reached: [|constants_validation|::SymbolKey; 8];
+    mutable visited: [|constants_validation|::SymbolKey; 8];
+    mutable calls: [|constants_validation|::SymbolKey; 8];
 
-    let out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+    let reached_providers_outcome: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
@@ -223,9 +223,9 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
         @mutable visited[..],
         @mutable calls[..]
     );
-    require_true(out.ok);
-    require_true(out.override_count == 0u64);
-    require_true(out.default_count == 0u64);
+    require_true(reached_providers_outcome.ok);
+    require_true(reached_providers_outcome.override_count == 0u64);
+    require_true(reached_providers_outcome.default_count == 0u64);
     require_true(!ov_used[0u64]);
     require_true(!def_used[0u64]);
 }
@@ -237,31 +237,31 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     // Override 0 provides trait_start via prov_start -> conformance realization m0
     // -> 299 call edges m0 -> m1 -> ... -> m299 -> reference edge to trait_end
     // -> default 0 provides trait_end (301 visited callees, exceeding legacy 256 cap).
-    let req_start: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
-    let trait_start: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
-    let trait_end: |cv|::SymbolKey = |cv|::sym_key(3u32, 1u64);
-    let prov_start: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
-    let prov_end: |cv|::SymbolKey = |cv|::sym_key(11u32, 1u64);
-    let m0: |cv|::SymbolKey = |cv|::sym_key(1000u32, 1u64);
+    let requirement_start: |constants_validation|::SymbolKey = |constants_validation|::sym_key(1u32, 1u64);
+    let trait_start: |constants_validation|::SymbolKey = |constants_validation|::sym_key(2u32, 1u64);
+    let trait_end: |constants_validation|::SymbolKey = |constants_validation|::sym_key(3u32, 1u64);
+    let prov_start: |constants_validation|::SymbolKey = |constants_validation|::sym_key(10u32, 1u64);
+    let prov_end: |constants_validation|::SymbolKey = |constants_validation|::sym_key(11u32, 1u64);
+    let second_symbol_key: |constants_validation|::SymbolKey = |constants_validation|::sym_key(1000u32, 1u64);
 
-    let owners: [|cv|::SymbolOwnerRow; 1] = [|cv|::SymbolOwnerRow { symbol: req_start, has_parent: true, parent: trait_start, has_closed_req: false, req_template: |cv|::zero_sym(), req_declaring_trait: |cv|::zero_sym() }];
-    let conformances: [|cv|::ConformanceRealizationRow; 1] = [|cv|::ConformanceRealizationRow { conformance_symbol: prov_start, realization_machine: m0 }];
-    mutable edges: [|cv|::MachineRefEdge; 300];
+    let owners: [|constants_validation|::SymbolOwnerRow; 1] = [|constants_validation|::SymbolOwnerRow { symbol: requirement_start, has_parent: true, parent: trait_start, has_closed_req: false, req_template: |constants_validation|::zero_sym(), req_declaring_trait: |constants_validation|::zero_sym() }];
+    let conformances: [|constants_validation|::ConformanceRealizationRow; 1] = [|constants_validation|::ConformanceRealizationRow { conformance_symbol: prov_start, realization_machine: second_symbol_key }];
+    mutable edges: [|constants_validation|::MachineRefEdge; 300];
     fill_300_call_chain(0u64, trait_end, @mutable edges[..]);
 
-    let coords: [|cv|::SymbolKey; 2] = [trait_start, trait_end];
-    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov_start, head_symbol: prov_start, has_provider: true }];
-    let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: prov_end, head_symbol: prov_end, has_provider: true }];
+    let coords: [|constants_validation|::SymbolKey; 2] = [trait_start, trait_end];
+    let overrides: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: prov_start, head_symbol: prov_start, has_provider: true }];
+    let defaults: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: prov_end, head_symbol: prov_end, has_provider: true }];
 
     mutable ov_used: [bool8; 1];
     mutable def_used: [bool8; 1];
-    mutable symbols: [|cv|::SymbolKey; 320];
-    symbols[0u64] = req_start;
-    mutable reached: [|cv|::SymbolKey; 320];
-    mutable visited: [|cv|::SymbolKey; 320];
-    mutable calls: [|cv|::SymbolKey; 320];
+    mutable symbols: [|constants_validation|::SymbolKey; 320];
+    symbols[0u64] = requirement_start;
+    mutable reached: [|constants_validation|::SymbolKey; 320];
+    mutable visited: [|constants_validation|::SymbolKey; 320];
+    mutable calls: [|constants_validation|::SymbolKey; 320];
 
-    let wide_out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+    let wide_out: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
@@ -285,8 +285,8 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     // Negative twin: undersized visited scratch buffer (256 < 301) fails closed.
     ov_used[0u64] = false;
     def_used[0u64] = false;
-    symbols[0u64] = req_start;
-    let small_out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+    symbols[0u64] = requirement_start;
+    let small_out: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @owners[..],
         @conformances[..],
         @edges[..],
@@ -305,8 +305,8 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
 
     machine fill_300_call_chain(
         edge_index: u64,
-        target_trait: |cv|::SymbolKey,
-        dest_edges: @mutable [|cv|::MachineRefEdge]
+        target_trait: |constants_validation|::SymbolKey,
+        dest_edges: @mutable [|constants_validation|::MachineRefEdge]
     )
         reaches none
         requires dest_edges.length == 300u64
@@ -316,18 +316,18 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
         match edge_index < 300u64 {
             false -> {},
             true -> {
-                let current_machine: |cv|::SymbolKey = |cv|::sym_key((1000u64 + edge_index) as u32, 1u64);
+                let current_machine: |constants_validation|::SymbolKey = |constants_validation|::sym_key((1000u64 + edge_index) as u32, 1u64);
                 match edge_index < 299u64 {
                     true -> {
-                        let next_machine: |cv|::SymbolKey = |cv|::sym_key((1001u64 + edge_index) as u32, 1u64);
-                        dest_edges[edge_index] = |cv|::MachineRefEdge {
+                        let next_machine: |constants_validation|::SymbolKey = |constants_validation|::sym_key((1001u64 + edge_index) as u32, 1u64);
+                        dest_edges[edge_index] = |constants_validation|::MachineRefEdge {
                             machine_symbol: current_machine,
                             referenced_symbol: next_machine,
                             is_call: true
                         };
                     },
                     false -> {
-                        dest_edges[edge_index] = |cv|::MachineRefEdge {
+                        dest_edges[edge_index] = |constants_validation|::MachineRefEdge {
                             machine_symbol: current_machine,
                             referenced_symbol: target_trait,
                             is_call: false
@@ -347,76 +347,76 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     // 24 constants declared in reverse order with 48 out-of-order target-specific receipts
     // (2 distinct targets per constant) to exercise symbol heapsort, slot heapsort,
     // linear sorted conflict check, and lower-bound contiguous run verification.
-    mutable decls: [|cv|::ConstantDeclRow; 24];
-    mutable receipts: [|cv|::EvaluationReceiptRow; 48];
-    init_reverse_decls_and_receipts(@mutable decls[..], @mutable receipts[..], 0u64);
+    mutable declarations: [|constants_validation|::ConstantDeclRow; 24];
+    mutable receipts: [|constants_validation|::EvaluationReceiptRow; 48];
+    init_reverse_decls_and_receipts(@mutable declarations[..], @mutable receipts[..], 0u64);
 
-    mutable wanted: [|cv|::SymbolKey; 24];
-    mutable slots: [|cv|::ReceiptSlot; 48];
-    require_true(|cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_OK);
+    mutable wanted: [|constants_validation|::SymbolKey; 24];
+    mutable slots: [|constants_validation|::ReceiptSlot; 48];
+    require_true(|constants_validation|::validate_constant_receipts(7u64, @declarations[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_OK);
 
     // Negative twin 1: duplicate target_id on one constant detected by sorted conflict pass.
     receipts[1u64].target_id = 2u64;
-    require_true(|cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY);
+    require_true(|constants_validation|::validate_constant_receipts(7u64, @declarations[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_ERR_AMBIGUOUS_CUSTODY);
     receipts[1u64].target_id = 1u64;
 
     // Negative twin 2: hash mismatch on a single target receipt fails closed.
     receipts[47u64].decoded_encoding_hash = 999999u64;
-    require_true(|cv|::validate_constant_receipts(7u64, @decls[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |cv|::CONST_VAL_ERR_VALUE_MISMATCH);
+    require_true(|constants_validation|::validate_constant_receipts(7u64, @declarations[..], @receipts[..], @mutable wanted[..], @mutable slots[..]) == |constants_validation|::CONST_VAL_ERR_VALUE_MISMATCH);
     receipts[47u64].decoded_encoding_hash = 1000u64 + 0u64;
 
     // Unsorted owners/conformances/edges fallback still reaches transitive providers accurately.
-    let req_a: |cv|::SymbolKey = |cv|::sym_key(50u32, 1u64);
-    let req_b: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
-    let tr_a: |cv|::SymbolKey = |cv|::sym_key(60u32, 1u64);
-    let tr_b: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
-    let pr_a: |cv|::SymbolKey = |cv|::sym_key(70u32, 1u64);
-    let pr_b: |cv|::SymbolKey = |cv|::sym_key(30u32, 1u64);
-    let m_hi: |cv|::SymbolKey = |cv|::sym_key(90u32, 1u64);
-    let m_lo: |cv|::SymbolKey = |cv|::sym_key(40u32, 1u64);
+    let req_a: |constants_validation|::SymbolKey = |constants_validation|::sym_key(50u32, 1u64);
+    let req_b: |constants_validation|::SymbolKey = |constants_validation|::sym_key(10u32, 1u64);
+    let tr_a: |constants_validation|::SymbolKey = |constants_validation|::sym_key(60u32, 1u64);
+    let tr_b: |constants_validation|::SymbolKey = |constants_validation|::sym_key(20u32, 1u64);
+    let pr_a: |constants_validation|::SymbolKey = |constants_validation|::sym_key(70u32, 1u64);
+    let pr_b: |constants_validation|::SymbolKey = |constants_validation|::sym_key(30u32, 1u64);
+    let m_hi: |constants_validation|::SymbolKey = |constants_validation|::sym_key(90u32, 1u64);
+    let m_lo: |constants_validation|::SymbolKey = |constants_validation|::sym_key(40u32, 1u64);
 
-    let unsorted_owners: [|cv|::SymbolOwnerRow; 2] = [
-        |cv|::SymbolOwnerRow {
+    let unsorted_owners: [|constants_validation|::SymbolOwnerRow; 2] = [
+        |constants_validation|::SymbolOwnerRow {
             symbol: req_a,
             has_parent: true,
             parent: tr_a,
             has_closed_req: false,
-            req_template: |cv|::zero_sym(),
-            req_declaring_trait: |cv|::zero_sym()
+            req_template: |constants_validation|::zero_sym(),
+            req_declaring_trait: |constants_validation|::zero_sym()
         },
-        |cv|::SymbolOwnerRow {
+        |constants_validation|::SymbolOwnerRow {
             symbol: req_b,
             has_parent: true,
             parent: tr_b,
             has_closed_req: false,
-            req_template: |cv|::zero_sym(),
-            req_declaring_trait: |cv|::zero_sym()
+            req_template: |constants_validation|::zero_sym(),
+            req_declaring_trait: |constants_validation|::zero_sym()
         }
     ];
-    let unsorted_confs: [|cv|::ConformanceRealizationRow; 2] = [
-        |cv|::ConformanceRealizationRow { conformance_symbol: pr_a, realization_machine: m_hi },
-        |cv|::ConformanceRealizationRow { conformance_symbol: pr_b, realization_machine: m_lo }
+    let unsorted_confs: [|constants_validation|::ConformanceRealizationRow; 2] = [
+        |constants_validation|::ConformanceRealizationRow { conformance_symbol: pr_a, realization_machine: m_hi },
+        |constants_validation|::ConformanceRealizationRow { conformance_symbol: pr_b, realization_machine: m_lo }
     ];
-    let unsorted_edges: [|cv|::MachineRefEdge; 2] = [
-        |cv|::MachineRefEdge { machine_symbol: m_hi, referenced_symbol: m_lo, is_call: true },
-        |cv|::MachineRefEdge {
+    let unsorted_edges: [|constants_validation|::MachineRefEdge; 2] = [
+        |constants_validation|::MachineRefEdge { machine_symbol: m_hi, referenced_symbol: m_lo, is_call: true },
+        |constants_validation|::MachineRefEdge {
             machine_symbol: m_lo,
             referenced_symbol: tr_b,
             is_call: false
         }
     ];
-    let coords: [|cv|::SymbolKey; 2] = [tr_a, tr_b];
-    let overrides: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: pr_a, head_symbol: pr_a, has_provider: true }];
-    let defaults: [|cv|::ProviderSelectionRow; 1] = [|cv|::ProviderSelectionRow { subject_kind: |cv|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: pr_b, head_symbol: pr_b, has_provider: true }];
+    let coords: [|constants_validation|::SymbolKey; 2] = [tr_a, tr_b];
+    let overrides: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: pr_a, head_symbol: pr_a, has_provider: true }];
+    let defaults: [|constants_validation|::ProviderSelectionRow; 1] = [|constants_validation|::ProviderSelectionRow { subject_kind: |constants_validation|::SUBJECT_BOUNDARY_TRAIT, coord_start: 1u64, coord_len: 1u64, provider_symbol: pr_b, head_symbol: pr_b, has_provider: true }];
     mutable ov_used: [bool8; 1];
     mutable def_used: [bool8; 1];
-    mutable symbols: [|cv|::SymbolKey; 16];
+    mutable symbols: [|constants_validation|::SymbolKey; 16];
     symbols[0u64] = req_a;
-    mutable reached: [|cv|::SymbolKey; 16];
-    mutable visited: [|cv|::SymbolKey; 16];
-    mutable calls: [|cv|::SymbolKey; 16];
+    mutable reached: [|constants_validation|::SymbolKey; 16];
+    mutable visited: [|constants_validation|::SymbolKey; 16];
+    mutable calls: [|constants_validation|::SymbolKey; 16];
 
-    let out: |cv|::ReachedProvidersOutcome = |cv|::filter_reached_providers(
+    let reached_providers_outcome: |constants_validation|::ReachedProvidersOutcome = |constants_validation|::filter_reached_providers(
         @unsorted_owners[..],
         @unsorted_confs[..],
         @unsorted_edges[..],
@@ -431,11 +431,11 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
         @mutable visited[..],
         @mutable calls[..]
     );
-    require_true(out.ok && out.override_count == 1u64 && out.default_count == 1u64);
+    require_true(reached_providers_outcome.ok && reached_providers_outcome.override_count == 1u64 && reached_providers_outcome.default_count == 1u64);
 
     machine init_reverse_decls_and_receipts(
-        d_out: @mutable [|cv|::ConstantDeclRow],
-        r_out: @mutable [|cv|::EvaluationReceiptRow],
+        d_out: @mutable [|constants_validation|::ConstantDeclRow],
+        r_out: @mutable [|constants_validation|::EvaluationReceiptRow],
         index: u64
     )
         reaches none
@@ -447,11 +447,11 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
         match index < 24u64 {
             false -> {},
             true -> {
-                let rev: u64 = 23u64 - index;
-                let c_sym: |cv|::SymbolKey = |cv|::sym_key((100u64 + rev) as u32, 1u64);
-                let e_sym: |cv|::SymbolKey = |cv|::sym_key((500u64 + rev) as u32, 1u64);
-                let handle: u64 = 1000u64 + rev;
-                d_out[index] = |cv|::ConstantDeclRow {
+                let reverse: u64 = 23u64 - index;
+                let c_sym: |constants_validation|::SymbolKey = |constants_validation|::sym_key((100u64 + reverse) as u32, 1u64);
+                let e_sym: |constants_validation|::SymbolKey = |constants_validation|::sym_key((500u64 + reverse) as u32, 1u64);
+                let handle: u64 = 1000u64 + reverse;
+                d_out[index] = |constants_validation|::ConstantDeclRow {
                     symbol: c_sym,
                     is_valid_symbol: true,
                     has_eval_entry: true,
@@ -463,7 +463,7 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
                     materialization_matches: true
                 };
                 let r_base: u64 = index * 2u64;
-                r_out[r_base] = |cv|::EvaluationReceiptRow {
+                r_out[r_base] = |constants_validation|::EvaluationReceiptRow {
                     requester: c_sym,
                     machine: e_sym,
                     machine_generated_from_wanted: true,
@@ -473,7 +473,7 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
                     target_id: 2u64,
                     decoded_encoding_hash: handle
                 };
-                r_out[r_base + 1u64] = |cv|::EvaluationReceiptRow {
+                r_out[r_base + 1u64] = |constants_validation|::EvaluationReceiptRow {
                     requester: c_sym,
                     machine: e_sym,
                     machine_generated_from_wanted: true,
@@ -496,51 +496,51 @@ public machine test_constant_issuance_crash_freedom_and_demand_cycles()
     crashes? Trap
 {
     // Domain issuance twins.
-    let unrestricted_policies: [|cv|::ConstantDomainPolicyRow; 2] = [
-        |cv|::ConstantDomainPolicyRow {
+    let unrestricted_policies: [|constants_validation|::ConstantDomainPolicyRow; 2] = [
+        |constants_validation|::ConstantDomainPolicyRow {
             is_carrier_or_element: true,
             has_domain: true,
-            issuance_policy: |cv|::ISSUANCE_UNRESTRICTED
+            issuance_policy: |constants_validation|::ISSUANCE_UNRESTRICTED
         },
-        |cv|::ConstantDomainPolicyRow {
+        |constants_validation|::ConstantDomainPolicyRow {
             is_carrier_or_element: true,
             has_domain: false,
-            issuance_policy: |cv|::ISSUANCE_ONLY
+            issuance_policy: |constants_validation|::ISSUANCE_ONLY
         }
     ];
-    require_true(|cv|::validate_constant_domain_issuance(@unrestricted_policies[..], 2u64) == |cv|::CONST_VAL_OK);
+    require_true(|constants_validation|::validate_constant_domain_issuance(@unrestricted_policies[..], 2u64) == |constants_validation|::CONST_VAL_OK);
 
-    let restricted_element_policies: [|cv|::ConstantDomainPolicyRow; 2] = [
-        |cv|::ConstantDomainPolicyRow {
+    let restricted_element_policies: [|constants_validation|::ConstantDomainPolicyRow; 2] = [
+        |constants_validation|::ConstantDomainPolicyRow {
             is_carrier_or_element: true,
             has_domain: true,
-            issuance_policy: |cv|::ISSUANCE_UNRESTRICTED
+            issuance_policy: |constants_validation|::ISSUANCE_UNRESTRICTED
         },
-        |cv|::ConstantDomainPolicyRow {
+        |constants_validation|::ConstantDomainPolicyRow {
             is_carrier_or_element: true,
             has_domain: true,
-            issuance_policy: |cv|::ISSUANCE_ONLY
+            issuance_policy: |constants_validation|::ISSUANCE_ONLY
         }
     ];
-    require_true(|cv|::validate_constant_domain_issuance(@restricted_element_policies[..], 2u64) == |cv|::CONST_VAL_ERR_RESTRICTED_ISSUANCE);
+    require_true(|constants_validation|::validate_constant_domain_issuance(@restricted_element_policies[..], 2u64) == |constants_validation|::CONST_VAL_ERR_RESTRICTED_ISSUANCE);
 
     // Crash-free evaluation twins.
     let pure_reached: [bool8; 3] = [false, false, false];
-    require_true(|cv|::validate_constant_evaluation_crash_freedom(@pure_reached[..], 3u64) == |cv|::CONST_VAL_OK);
+    require_true(|constants_validation|::validate_constant_evaluation_crash_freedom(@pure_reached[..], 3u64) == |constants_validation|::CONST_VAL_OK);
 
     let crashing_reached: [bool8; 3] = [false, true, false];
-    require_true(|cv|::validate_constant_evaluation_crash_freedom(@crashing_reached[..], 3u64) == |cv|::CONST_VAL_ERR_CRASHING_EVALUATION);
+    require_true(|constants_validation|::validate_constant_evaluation_crash_freedom(@crashing_reached[..], 3u64) == |constants_validation|::CONST_VAL_ERR_CRASHING_EVALUATION);
 
     // Cross-demand cycle detection twins (DAG passes; 3-node cycle fails with cycle entry).
-    let dag_edges: [|cv|::DemandEdge; 3] = [
-        |cv|::DemandEdge { from_node: 0u64, to_node: 1u64 },
-        |cv|::DemandEdge { from_node: 1u64, to_node: 2u64 },
-        |cv|::DemandEdge { from_node: 0u64, to_node: 2u64 }
+    let dag_edges: [|constants_validation|::DemandEdge; 3] = [
+        |constants_validation|::DemandEdge { from_node: 0u64, to_node: 1u64 },
+        |constants_validation|::DemandEdge { from_node: 1u64, to_node: 2u64 },
+        |constants_validation|::DemandEdge { from_node: 0u64, to_node: 2u64 }
     ];
     mutable visit_state: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable stack_nodes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable stack_edges: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let dag_res: |cv|::DemandCycleResult = |cv|::detect_constant_demand_cycle(
+    let dag_result: |constants_validation|::DemandCycleResult = |constants_validation|::detect_constant_demand_cycle(
         3u64,
         @dag_edges[..],
         3u64,
@@ -548,14 +548,14 @@ public machine test_constant_issuance_crash_freedom_and_demand_cycles()
         @mutable stack_nodes[..],
         @mutable stack_edges[..]
     );
-    require_true(dag_res.status == |cv|::CONST_VAL_OK);
+    require_true(dag_result.status == |constants_validation|::CONST_VAL_OK);
 
-    let cyclic_edges: [|cv|::DemandEdge; 3] = [
-        |cv|::DemandEdge { from_node: 0u64, to_node: 1u64 },
-        |cv|::DemandEdge { from_node: 1u64, to_node: 2u64 },
-        |cv|::DemandEdge { from_node: 2u64, to_node: 0u64 }
+    let cyclic_edges: [|constants_validation|::DemandEdge; 3] = [
+        |constants_validation|::DemandEdge { from_node: 0u64, to_node: 1u64 },
+        |constants_validation|::DemandEdge { from_node: 1u64, to_node: 2u64 },
+        |constants_validation|::DemandEdge { from_node: 2u64, to_node: 0u64 }
     ];
-    let cycle_res: |cv|::DemandCycleResult = |cv|::detect_constant_demand_cycle(
+    let cycle_result: |constants_validation|::DemandCycleResult = |constants_validation|::detect_constant_demand_cycle(
         3u64,
         @cyclic_edges[..],
         3u64,
@@ -563,5 +563,5 @@ public machine test_constant_issuance_crash_freedom_and_demand_cycles()
         @mutable stack_nodes[..],
         @mutable stack_edges[..]
     );
-    require_true(cycle_res.status == |cv|::CONST_VAL_ERR_DEMAND_CYCLE && cycle_res.cycle_node == 0u64);
+    require_true(cycle_result.status == |constants_validation|::CONST_VAL_ERR_DEMAND_CYCLE && cycle_result.cycle_node == 0u64);
 }

@@ -1,13 +1,13 @@
-use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
-use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 
 use catalog.omg as cat;
-use signature.omg as sig;
-use selection.omg as sel;
-use direct.omg as dir;
-use admission.omg as adm;
-use numeric_intrinsics.omg as nie;
+use signature.omg;
+use selection.omg;
+use direct.omg;
+use admission.omg;
+use numeric_intrinsics.omg;
 
 public data Trap [copy] {}
 
@@ -19,15 +19,17 @@ public trait NumericIntrinsicsTests {
 public data NumericIntrinsicsTestFn = machine() crashes? Trap;
 
 public machine run_numeric_intrinsics_test<const Test: NumericIntrinsicsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
-    cond: bool8
+    condition: bool8
 )
-    crashes? Trap {
-    transition cond {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -90,9 +92,10 @@ machine builtin_id(
 
 public machine test_catalog_realization_complete()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
-    let f32: u8 = |sc|::IEEE_FMT_BINARY32;
-    let f64: u8 = |sc|::IEEE_FMT_BINARY64;
+    crashes? Trap
+{
+    let f32: u8 = |scalars|::IEEE_FMT_BINARY32;
+    let f64: u8 = |scalars|::IEEE_FMT_BINARY64;
 
     // Primitive float binary operations (arithmetic + comparisons).
     let add_f64: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
@@ -117,30 +120,30 @@ public machine test_catalog_realization_complete()
         conv_domain: 0u8
     };
     let r_lt: |cat|::OptRealization = |cat|::catalog_realization(lt_f32, false, 0u8);
-    require_true(r_lt.some && r_lt.value.operation == |cat|::OP_COMPARE && r_lt.value.compare_rel == |sc|::IEEE_CMP_LESS && r_lt.value.format == f32);
+    require_true(r_lt.some && r_lt.value.operation == |cat|::OP_COMPARE && r_lt.value.compare_rel == |scalars|::IEEE_CMP_LESS && r_lt.value.format == f32);
 
     // Format-bearing builtins: Classify, directed Add/Div/Sqrt/FMA, FMA, MulAdd.
-    let r_cls32: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_CLASSIFY_F32), false, 0u8);
+    let r_cls32: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_CLASSIFY_F32), false, 0u8);
     require_true(r_cls32.some && r_cls32.value.operation == |cat|::OP_CLASSIFY && r_cls32.value.format == f32);
 
-    let r_dadd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_ADD_TOWARD_ZERO_F64), false, 0u8);
+    let r_dadd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_ADD_TOWARD_ZERO_F64), false, 0u8);
     require_true(r_dadd.some && r_dadd.value.operation == |cat|::OP_DIRECTED_BINARY && r_dadd.value.binary_op == |cat|::FBIN_ADD && r_dadd.value.rounding == |cat|::ROUND_TOWARD_ZERO
         && r_dadd.value.format == f64);
 
-    let r_dsqrt: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_SQRT_TOWARD_POSITIVE_F32), false, 0u8);
+    let r_dsqrt: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_SQRT_TOWARD_POSITIVE_F32), false, 0u8);
     require_true(r_dsqrt.some && r_dsqrt.value.operation == |cat|::OP_DIRECTED_SQUARE_ROOT && r_dsqrt.value.rounding == |cat|::ROUND_TOWARD_POSITIVE
         && r_dsqrt.value.format == f32);
 
-    let r_dfma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FMA_TOWARD_NEGATIVE_F64), false, 0u8);
+    let r_dfma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_FMA_TOWARD_NEGATIVE_F64), false, 0u8);
     require_true(r_dfma.some && r_dfma.value.operation == |cat|::OP_DIRECTED_FMA && r_dfma.value.rounding == |cat|::ROUND_TOWARD_NEGATIVE && r_dfma.value.format == f64);
 
     // Format-free builtins require boundary_format.
-    require_true(!|cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_IS_NAN), false, 0u8).some);
-    let r_isnan: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_IS_NAN), true, f64);
+    require_true(!|cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_IS_NAN), false, 0u8).some);
+    let r_isnan: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_IS_NAN), true, f64);
     require_true(r_isnan.some && r_isnan.value.operation == |cat|::OP_IS_NAN && r_isnan.value.format == f64);
 
     // Non-numeric builtin rejected.
-    require_true(!|cat|::catalog_realization(builtin_id(|bf|::BF_ASM_NOP), true, f64).some);
+    require_true(!|cat|::catalog_realization(builtin_id(|builtin_function|::BF_ASM_NOP), true, f64).some);
 
     // Named float negation.
     let neg_f32: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
@@ -230,14 +233,15 @@ public machine test_catalog_realization_complete()
 
 public machine test_custody_and_reconcile_numeric_meaning()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
-    let exec1: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(1u8) };
-    let exec2: |adm|::TerminalExecutionIdentity = |adm|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(2u8) };
-    require_true(|adm|::operations_for_artifact(exec1, exec1) == |adm|::ADMIT_OK);
-    require_true(|adm|::operations_for_artifact(exec1, exec2) == |adm|::ADMIT_ERR_ANOTHER_ARTIFACT);
+    crashes? Trap
+{
+    let exec1: |admission|::TerminalExecutionIdentity = |admission|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(1u8) };
+    let exec2: |admission|::TerminalExecutionIdentity = |admission|::TerminalExecutionIdentity { vocabulary_marker: 1u32, program_fingerprint: repeat32(2u8) };
+    require_true(|admission|::operations_for_artifact(exec1, exec1) == |admission|::ADMIT_OK);
+    require_true(|admission|::operations_for_artifact(exec1, exec2) == |admission|::ADMIT_ERR_ANOTHER_ARTIFACT);
 
-    let meaning: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|bf|::BF_FLOAT_IS_NAN);
-    let other: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|bf|::BF_FLOAT_IS_FINITE);
+    let meaning: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|builtin_function|::BF_FLOAT_IS_NAN);
+    let other: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|builtin_function|::BF_FLOAT_IS_FINITE);
     let hosted_exit: |cat|::CompilerIntrinsicExecutionIdentity = |cat|::CompilerIntrinsicExecutionIdentity {
         kind: |cat|::EXEC_ID_HOSTED_EXIT_PROCESS_I32,
         primitive_op: 0u8,
@@ -257,12 +261,12 @@ public machine test_custody_and_reconcile_numeric_meaning()
         conv_domain: 0u8
     };
 
-    require_true(|adm|::reconcile_numeric_meaning(true, meaning, true, meaning) == |adm|::ADMIT_OK);
-    require_true(|adm|::reconcile_numeric_meaning(true, meaning, false, none_id) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
-    require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, meaning) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
-    require_true(|adm|::reconcile_numeric_meaning(true, other, true, meaning) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
-    require_true(|adm|::reconcile_numeric_meaning(true, meaning, true, hosted_exit) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
-    require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, hosted_exit) == |adm|::ADMIT_OK);
+    require_true(|admission|::reconcile_numeric_meaning(true, meaning, true, meaning) == |admission|::ADMIT_OK);
+    require_true(|admission|::reconcile_numeric_meaning(true, meaning, false, none_id) == |admission|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|admission|::reconcile_numeric_meaning(false, none_id, true, meaning) == |admission|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|admission|::reconcile_numeric_meaning(true, other, true, meaning) == |admission|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|admission|::reconcile_numeric_meaning(true, meaning, true, hosted_exit) == |admission|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|admission|::reconcile_numeric_meaning(false, none_id, true, hosted_exit) == |admission|::ADMIT_OK);
 
     // Non-numeric core memory, Each custody, and AlphaConsole identities return none in catalog_realization.
     mutable non_numeric: |cat|::CompilerIntrinsicExecutionIdentity = hosted_exit;
@@ -276,105 +280,112 @@ public machine test_custody_and_reconcile_numeric_meaning()
     require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
     non_numeric.kind = |cat|::EXEC_ID_ALPHA_CONSOLE_WRITE_BYTE;
     require_true(!|cat|::catalog_realization(non_numeric, false, 0u8).some);
-    require_true(|adm|::reconcile_numeric_meaning(false, none_id, false, none_id) == |adm|::ADMIT_OK);
+    require_true(|admission|::reconcile_numeric_meaning(false, none_id, false, none_id) == |admission|::ADMIT_OK);
 
     // Non-float builtin (AsmNop) is not numeric: allowed when boundary has no numeric meaning,
     // and rejected when boundary claims numeric meaning.
-    let asm_nop: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|bf|::BF_ASM_NOP);
+    let asm_nop: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|builtin_function|::BF_ASM_NOP);
     require_true(!|cat|::exec_id_is_numeric(asm_nop));
     require_true(|cat|::exec_id_is_numeric(meaning));
-    require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, asm_nop) == |adm|::ADMIT_OK);
-    require_true(|adm|::reconcile_numeric_meaning(true, asm_nop, true, asm_nop) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
+    require_true(|admission|::reconcile_numeric_meaning(false, none_id, true, asm_nop) == |admission|::ADMIT_OK);
+    require_true(|admission|::reconcile_numeric_meaning(true, asm_nop, true, asm_nop) == |admission|::ADMIT_ERR_MEANING_CONFLICT);
 
     // Competing selected execution rejected; direct numeric merge updates FMA if op matches, refuses mismatch.
-    mutable ops: [|adm|::AdmittedOperation; 4] = [
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
+    mutable operations: [|admission|::AdmittedOperation; 4] = [
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
     ];
     mutable count: u64 = 0u64;
-    let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
-    let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
+    let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
+    let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
     require_true(r_fma.some && r_muladd.some);
-    require_true(|adm|::record_admitted_operation(@mutable ops[..], @mutable count, 10u64, r_fma.value) == |adm|::ADMIT_OK);
-    require_true(|adm|::record_admitted_operation(@mutable ops[..], @mutable count, 10u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
-    require_true(|adm|::merge_direct_numeric_operation(@mutable ops[..], @mutable count, 10u64, r_muladd.value) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
-    require_true(|adm|::merge_direct_numeric_operation(@mutable ops[..], @mutable count, 10u64, r_fma.value) == |adm|::ADMIT_OK);
-    require_true(count == 1u64 && |adm|::realizes_boundary(@ops[..], 1u64, 10u64));
+    require_true(|admission|::record_admitted_operation(@mutable operations[..], @mutable count, 10u64, r_fma.value) == |admission|::ADMIT_OK);
+    require_true(|admission|::record_admitted_operation(@mutable operations[..], @mutable count, 10u64, r_fma.value) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|admission|::merge_direct_numeric_operation(@mutable operations[..], @mutable count, 10u64, r_muladd.value) == |admission|::ADMIT_ERR_PROVIDER_DISAGREES);
+    require_true(|admission|::merge_direct_numeric_operation(@mutable operations[..], @mutable count, 10u64, r_fma.value) == |admission|::ADMIT_OK);
+    require_true(count == 1u64 && |admission|::realizes_boundary(@operations[..], 1u64, 10u64));
 }
 
 public machine test_retained_provider_owners_and_signatures()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
-    let plans: [|sel|::PlanOwnerView; 1] = [|sel|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
-    let rows: [|sel|::SelectedRowOwnerView; 1] = [|sel|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: true, realization_empty: false, realization_id: 900u64, has_sealed_supply: false, sealed_requirement_id: 0u64, sealed_package_id: 0u64, sealed_owner_id: 0u64 }];
-    let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
+    crashes? Trap
+{
+    let plans: [|selection|::PlanOwnerView; 1] = [|selection|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
+    let rows: [|selection|::SelectedRowOwnerView; 1] = [|selection|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: true, realization_empty: false, realization_id: 900u64, has_sealed_supply: false, sealed_requirement_id: 0u64, sealed_package_id: 0u64, sealed_owner_id: 0u64 }];
+    let empty_ext: [|selection|::ExternalProviderRow; 0] = [];
     let empty_ret: [u64; 0] = [];
     let unrelated_ret: [u64; 1] = [200u64];
     let retained_match: [u64; 1] = [100u64];
 
     // Unretained or unrelated requirement passes with no external declaration.
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @empty_ret[..]) == |sel|::SEL_OK);
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @unrelated_ret[..]) == |sel|::SEL_OK);
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @empty_ret[..]) == |selection|::SEL_OK);
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @unrelated_ret[..]) == |selection|::SEL_OK);
     // Retained requirement demands external declaration.
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @retained_match[..]) == |sel|::SEL_ERR_MISSING_RETAINED_IMPLEMENTATION);
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows[..], @empty_ext[..], @retained_match[..]) == |selection|::SEL_ERR_MISSING_RETAINED_IMPLEMENTATION);
 
     // Matching external declaration with right owner passes; wrong owner fails.
-    let ok_ext: [|sel|::ExternalProviderRow; 1] = [|sel|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 900u64, owner_id: 500u64 }];
-    let bad_owner_ext: [|sel|::ExternalProviderRow; 1] = [|sel|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 900u64, owner_id: 501u64 }];
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @ok_ext[..], @retained_match[..]) == |sel|::SEL_OK);
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows[..], @bad_owner_ext[..], @retained_match[..]) == |sel|::SEL_ERR_WRONG_DECLARING_OWNER);
+    let ok_ext: [|selection|::ExternalProviderRow; 1] = [|selection|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 900u64, owner_id: 500u64 }];
+    let bad_owner_ext: [|selection|::ExternalProviderRow; 1] = [|selection|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 900u64, owner_id: 501u64 }];
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows[..], @ok_ext[..], @retained_match[..]) == |selection|::SEL_OK);
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows[..], @bad_owner_ext[..], @retained_match[..]) == |selection|::SEL_ERR_WRONG_DECLARING_OWNER);
 
     // Contract matching & float arithmetic signature checks.
-    let p_rows: [|sig|::PlanRowContract; 1] = [|sig|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 }];
-    let s_methods: [|sig|::SchemaMethodContract; 1] = [|sig|::SchemaMethodContract { requirement_id: 10u64, completion: |sig|::COMPLETION_NORMAL_RETURN, terminates_guarantee: true, termination_premises_empty: true, memberships_valid: true }];
-    require_true(|sig|::boundary_contract_matches_selected_schema(|sig|::COMPLETION_NORMAL_RETURN, true, @p_rows[..], @s_methods[..], 100u64));
-    require_true(!|sig|::boundary_contract_matches_selected_schema(|sig|::COMPLETION_NORMAL_RETURN, false, @p_rows[..], @s_methods[..], 100u64));
+    let p_rows: [|signature|::PlanRowContract; 1] = [|signature|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 }];
+    let s_methods: [|signature|::SchemaMethodContract; 1] = [|signature|::SchemaMethodContract { requirement_id: 10u64, completion: |signature|::COMPLETION_NORMAL_RETURN, terminates_guarantee: true, termination_premises_empty: true, memberships_valid: true }];
+    require_true(|signature|::boundary_contract_matches_selected_schema(|signature|::COMPLETION_NORMAL_RETURN, true, @p_rows[..], @s_methods[..], 100u64));
+    require_true(!|signature|::boundary_contract_matches_selected_schema(|signature|::COMPLETION_NORMAL_RETURN, false, @p_rows[..], @s_methods[..], 100u64));
 
-    let r_cls: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_CLASSIFY_F64), false, 0u8);
+    let r_cls: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_CLASSIFY_F64), false, 0u8);
     require_true(r_cls.some);
-    let cls_params: [|sc|::ScalarTypeDesc; 1] = [|cat|::scalar_float(|sc|::IEEE_FMT_BINARY64)];
-    let st_types: [|sig|::StructuralTypeSummary; 1] = [|sig|::StructuralTypeSummary { id: 9u64, is_conventional_float_class: true }];
-    let cls_boundary: |sig|::BoundaryDeclSummary = |sig|::BoundaryDeclSummary {
+    let cls_parameters: [|scalars|::ScalarTypeDesc; 1] = [|cat|::scalar_float(|scalars|::IEEE_FMT_BINARY64)];
+    let st_types: [|signature|::StructuralTypeSummary; 1] = [|signature|::StructuralTypeSummary { id: 9u64, is_conventional_float_class: true }];
+    let cls_boundary: |signature|::BoundaryDeclSummary = |signature|::BoundaryDeclSummary {
         id: 1u64,
-        completion: |sig|::COMPLETION_NORMAL_RETURN,
+        completion: |signature|::COMPLETION_NORMAL_RETURN,
         unconditional_termination: true,
-        result_kind: |sig|::RESULT_KIND_STRUCTURAL,
+        result_kind: |signature|::RESULT_KIND_STRUCTURAL,
         result_scalar: |cat|::scalar_bool(),
         result_has_qualifications: false,
         result_structural_type: 9u64,
-        result_multiplicity: |sig|::MULT_UNRESTRICTED,
+        result_multiplicity: |signature|::MULT_UNRESTRICTED,
         result_has_projected_qualifications: false,
         structural_param_count: 0u64,
         has_numeric_realization: true,
         numeric_realization: r_cls.value,
         retained_in_module: true
     };
-    require_true(|sig|::float_arithmetic_signature(r_cls.value, cls_boundary, @cls_params[..], @st_types[..]).error == |sig|::SIG_OK);
+    require_true(|signature|::float_arithmetic_signature(r_cls.value, cls_boundary, @cls_parameters[..], @st_types[..]).error == |signature|::SIG_OK);
     mutable bad_cls_realization: |cat|::NearestIeeeFloatArithmeticRealization = r_cls.value;
     bad_cls_realization.format = 99u8;
-    let bad_cls_params: [|sc|::ScalarTypeDesc; 1] = [|cat|::scalar_float(99u8)];
-    mutable bad_cls_boundary: |sig|::BoundaryDeclSummary = cls_boundary;
+    let bad_cls_parameters: [|scalars|::ScalarTypeDesc; 1] = [|cat|::scalar_float(99u8)];
+    mutable bad_cls_boundary: |signature|::BoundaryDeclSummary = cls_boundary;
     bad_cls_boundary.numeric_realization = bad_cls_realization;
-    let bad_cls_res: |sig|::SignatureResult = |sig|::float_arithmetic_signature(bad_cls_realization, bad_cls_boundary, @bad_cls_params[..], @st_types[..]);
-    require_true(bad_cls_res.error == |sig|::SIG_ERR_CLASSIFY_RESULT && bad_cls_res.realization.operation == |cat|::OP_NONE);
+    let bad_cls_result: |signature|::SignatureResult = |signature|::float_arithmetic_signature(
+        bad_cls_realization,
+        bad_cls_boundary,
+        @bad_cls_parameters[..],
+        @st_types[..]
+    );
+    require_true(bad_cls_result.error == |signature|::SIG_ERR_CLASSIFY_RESULT && bad_cls_result.realization.operation == |cat|::OP_NONE);
 
     // Sealed supply is ignored when has_realization is false (matching Rust selection.rs).
-    let rows_no_real_sealed: [|sel|::SelectedRowOwnerView; 1] = [|sel|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: false, realization_empty: false, realization_id: 0u64, has_sealed_supply: true, sealed_requirement_id: 999u64, sealed_package_id: 999u64, sealed_owner_id: 999u64 }];
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_no_real_sealed[..], @empty_ext[..], @retained_match[..]) == |sel|::SEL_OK);
+    let rows_no_real_sealed: [|selection|::SelectedRowOwnerView; 1] = [|selection|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: false, realization_empty: false, realization_id: 0u64, has_sealed_supply: true, sealed_requirement_id: 999u64, sealed_package_id: 999u64, sealed_owner_id: 999u64 }];
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows_no_real_sealed[..], @empty_ext[..], @retained_match[..]) == |selection|::SEL_OK);
 }
 
 public machine test_deployed_fma_requires_exact_features()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
-    let linux_fma: |dir|::X86ScalarFmaProvider = |dir|::X86ScalarFmaProvider {
+    crashes? Trap
+{
+    let linux_fma: |direct|::X86ScalarFmaProvider = |direct|::X86ScalarFmaProvider {
         present: true,
-        profile: |dir|::PROFILE_LINUX_X64,
+        profile: |direct|::PROFILE_LINUX_X64,
         has_avx: true,
         has_fma3: true
     };
-    let absent: |dir|::X86ScalarFmaProvider = |dir|::X86ScalarFmaProvider {
+    let absent: |direct|::X86ScalarFmaProvider = |direct|::X86ScalarFmaProvider {
         present: false,
         profile: 0u8,
         has_avx: false,
@@ -382,63 +393,64 @@ public machine test_deployed_fma_requires_exact_features()
     };
 
     // Binary32 and Binary64 pass on LinuxX64 with AVX+FMA3, fail without provider or on WindowsX64 / LinuxArm64.
-    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY32, linux_fma).error == |dir|::FMA_OK);
-    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_OK);
-    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY32, absent).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
-    require_true(|dir|::deployed_fma(|dir|::PROFILE_WINDOWS_X64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
-    require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_ARM64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_NOT_X86_PROFILE);
+    require_true(|direct|::deployed_fma(|direct|::PROFILE_LINUX_X64, |scalars|::IEEE_FMT_BINARY32, linux_fma).error == |direct|::FMA_OK);
+    require_true(|direct|::deployed_fma(|direct|::PROFILE_LINUX_X64, |scalars|::IEEE_FMT_BINARY64, linux_fma).error == |direct|::FMA_OK);
+    require_true(|direct|::deployed_fma(|direct|::PROFILE_LINUX_X64, |scalars|::IEEE_FMT_BINARY32, absent).error == |direct|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
+    require_true(|direct|::deployed_fma(|direct|::PROFILE_WINDOWS_X64, |scalars|::IEEE_FMT_BINARY64, linux_fma).error == |direct|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
+    require_true(|direct|::deployed_fma(|direct|::PROFILE_LINUX_ARM64, |scalars|::IEEE_FMT_BINARY64, linux_fma).error == |direct|::FMA_ERR_NOT_X86_PROFILE);
 
     // attach_deployed_fma refuses OP_NONE and clears forged has_x86_fma when requires_x86_fma3 is false.
     let empty_r: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
-    require_true(!|dir|::attach_deployed_fma(empty_r, false, |dir|::PROFILE_LINUX_ARM64, absent).some);
-    let r_fma_opt: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
+    require_true(!|direct|::attach_deployed_fma(empty_r, false, |direct|::PROFILE_LINUX_ARM64, absent).some);
+    let r_fma_opt: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
     require_true(r_fma_opt.some);
     mutable forged_r: |cat|::NearestIeeeFloatArithmeticRealization = r_fma_opt.value;
     forged_r.has_x86_fma = true;
-    forged_r.x86_fma_profile = |dir|::PROFILE_LINUX_X64;
-    let stripped: |cat|::OptRealization = |dir|::attach_deployed_fma(forged_r, false, |dir|::PROFILE_LINUX_ARM64, absent);
+    forged_r.x86_fma_profile = |direct|::PROFILE_LINUX_X64;
+    let stripped: |cat|::OptRealization = |direct|::attach_deployed_fma(forged_r, false, |direct|::PROFILE_LINUX_ARM64, absent);
     require_true(stripped.some && !stripped.value.has_x86_fma && stripped.value.x86_fma_profile == 0u8);
-    let attached: |cat|::OptRealization = |dir|::attach_deployed_fma(r_fma_opt.value, true, |dir|::PROFILE_LINUX_X64, linux_fma);
-    require_true(attached.some && attached.value.has_x86_fma && attached.value.x86_fma_profile == |dir|::PROFILE_LINUX_X64);
+    let attached: |cat|::OptRealization = |direct|::attach_deployed_fma(r_fma_opt.value, true, |direct|::PROFILE_LINUX_X64, linux_fma);
+    require_true(attached.some && attached.value.has_x86_fma && attached.value.x86_fma_profile == |direct|::PROFILE_LINUX_X64);
 }
 
 public machine test_sorted_admission_selection_and_schema_lookups()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Sorted and unsorted AdmittedOperation record/merge/realizes paths.
-    mutable ops: [|adm|::AdmittedOperation; 6] = [
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
-        |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
+    mutable operations: [|admission|::AdmittedOperation; 6] = [
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
+        |admission|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
     ];
     mutable count: u64 = 0u64;
     mutable is_sorted: bool8 = true;
-    let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
-    let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
+    let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
+    let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|builtin_function|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
     require_true(r_fma.some && r_muladd.some);
 
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 10u64, r_fma.value) == |adm|::ADMIT_OK);
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 20u64, r_fma.value) == |adm|::ADMIT_OK);
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 30u64, r_fma.value) == |adm|::ADMIT_OK);
-    require_true(is_sorted && count == 3u64 && |adm|::operations_are_sorted(@ops[..], 3u64));
-    require_true(|adm|::realizes_boundary_sorted(@ops[..], 3u64, 20u64) && !|adm|::realizes_boundary_sorted(@ops[..], 3u64, 25u64));
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 10u64, r_fma.value) == |admission|::ADMIT_OK);
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 20u64, r_fma.value) == |admission|::ADMIT_OK);
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 30u64, r_fma.value) == |admission|::ADMIT_OK);
+    require_true(is_sorted && count == 3u64 && |admission|::operations_are_sorted(@operations[..], 3u64));
+    require_true(|admission|::realizes_boundary_sorted(@operations[..], 3u64, 20u64) && !|admission|::realizes_boundary_sorted(@operations[..], 3u64, 25u64));
     // Duplicate rejected via O(1) tail and O(log N) interior probe.
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 30u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 10u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
-    require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 20u64, r_muladd.value) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
-    require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 20u64, r_fma.value) == |adm|::ADMIT_OK);
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 30u64, r_fma.value) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 10u64, r_fma.value) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|admission|::merge_direct_numeric_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 20u64, r_muladd.value) == |admission|::ADMIT_ERR_PROVIDER_DISAGREES);
+    require_true(|admission|::merge_direct_numeric_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 20u64, r_fma.value) == |admission|::ADMIT_OK);
     // Out-of-order insert flips is_sorted to false and preserves duplicate rejection.
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 15u64, r_fma.value) == |adm|::ADMIT_OK);
-    require_true(!is_sorted && count == 4u64 && !|adm|::operations_are_sorted(@ops[..], 4u64));
-    require_true(|adm|::record_admitted_operation_sorted(@mutable ops[..], @mutable count, @mutable is_sorted, 15u64, r_fma.value) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 15u64, r_fma.value) == |admission|::ADMIT_OK);
+    require_true(!is_sorted && count == 4u64 && !|admission|::operations_are_sorted(@operations[..], 4u64));
+    require_true(|admission|::record_admitted_operation_sorted(@mutable operations[..], @mutable count, @mutable is_sorted, 15u64, r_fma.value) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
 
     // 2. Sorted external_providers (> 4) and sorted retained_requirements (> 4) exercise O(log E) and O(log K) paths.
-    let plans: [|sel|::PlanOwnerView; 1] = [|sel|::PlanOwnerView { rows_count: 2u64, realizations_count: 2u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
-    let rows_two: [|sel|::SelectedRowOwnerView; 2] = [
-        |sel|::SelectedRowOwnerView {
+    let plans: [|selection|::PlanOwnerView; 1] = [|selection|::PlanOwnerView { rows_count: 2u64, realizations_count: 2u64, trait_package_id: 77u64, provider_declaration_id: 500u64 }];
+    let rows_two: [|selection|::SelectedRowOwnerView; 2] = [
+        |selection|::SelectedRowOwnerView {
             plan_index: 0u64,
             is_compiler_intrinsic: true,
             requirement_id: 20u64,
@@ -450,7 +462,7 @@ public machine test_sorted_admission_selection_and_schema_lookups()
             sealed_package_id: 0u64,
             sealed_owner_id: 0u64
         },
-        |sel|::SelectedRowOwnerView {
+        |selection|::SelectedRowOwnerView {
             plan_index: 0u64,
             is_compiler_intrinsic: true,
             requirement_id: 50u64,
@@ -463,32 +475,32 @@ public machine test_sorted_admission_selection_and_schema_lookups()
             sealed_owner_id: 0u64
         }
     ];
-    let sorted_ext: [|sel|::ExternalProviderRow; 5] = [
-        |sel|::ExternalProviderRow {
+    let sorted_ext: [|selection|::ExternalProviderRow; 5] = [
+        |selection|::ExternalProviderRow {
             matches_plan_index: 0u64,
             matches_requirement_id: 10u64,
             realization_id: 901u64,
             owner_id: 500u64
         },
-        |sel|::ExternalProviderRow {
+        |selection|::ExternalProviderRow {
             matches_plan_index: 0u64,
             matches_requirement_id: 20u64,
             realization_id: 902u64,
             owner_id: 500u64
         },
-        |sel|::ExternalProviderRow {
+        |selection|::ExternalProviderRow {
             matches_plan_index: 0u64,
             matches_requirement_id: 30u64,
             realization_id: 903u64,
             owner_id: 500u64
         },
-        |sel|::ExternalProviderRow {
+        |selection|::ExternalProviderRow {
             matches_plan_index: 0u64,
             matches_requirement_id: 40u64,
             realization_id: 904u64,
             owner_id: 500u64
         },
-        |sel|::ExternalProviderRow {
+        |selection|::ExternalProviderRow {
             matches_plan_index: 0u64,
             matches_requirement_id: 50u64,
             realization_id: 905u64,
@@ -496,67 +508,73 @@ public machine test_sorted_admission_selection_and_schema_lookups()
         }
     ];
     let sorted_ret: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_two[..], @sorted_ext[..], @sorted_ret[..]) == |sel|::SEL_OK);
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows_two[..], @sorted_ext[..], @sorted_ret[..]) == |selection|::SEL_OK);
 
     // Wrong owner on sorted bucket rejected.
-    mutable sorted_ext_bad: [|sel|::ExternalProviderRow; 5] = sorted_ext;
+    mutable sorted_ext_bad: [|selection|::ExternalProviderRow; 5] = sorted_ext;
     sorted_ext_bad[4u64].owner_id = 999u64;
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_two[..], @sorted_ext_bad[..], @sorted_ret[..]) == |sel|::SEL_ERR_WRONG_DECLARING_OWNER);
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows_two[..], @sorted_ext_bad[..], @sorted_ret[..]) == |selection|::SEL_ERR_WRONG_DECLARING_OWNER);
 
     // Missing retained requirement caught via O(log K) binary search over sorted_ret.
-    let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
-    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_two[..], @empty_ext[..], @sorted_ret[..]) == |sel|::SEL_ERR_MISSING_RETAINED_IMPLEMENTATION);
+    let empty_ext: [|selection|::ExternalProviderRow; 0] = [];
+    require_true(|selection|::validate_retained_provider_owners(@plans[..], @rows_two[..], @empty_ext[..], @sorted_ret[..]) == |selection|::SEL_ERR_MISSING_RETAINED_IMPLEMENTATION);
 
     // 3. Sorted schema contract matching rejects missing and duplicate rows/methods.
-    let sorted_p_rows: [|sig|::PlanRowContract; 3] = [
-        |sig|::PlanRowContract { requirement_id: 10u64, declared_requirement_id: 1u64 },
-        |sig|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 },
-        |sig|::PlanRowContract { requirement_id: 200u64, declared_requirement_id: 20u64 }
+    let sorted_p_rows: [|signature|::PlanRowContract; 3] = [
+        |signature|::PlanRowContract { requirement_id: 10u64, declared_requirement_id: 1u64 },
+        |signature|::PlanRowContract { requirement_id: 100u64, declared_requirement_id: 10u64 },
+        |signature|::PlanRowContract { requirement_id: 200u64, declared_requirement_id: 20u64 }
     ];
-    let sorted_s_methods: [|sig|::SchemaMethodContract; 3] = [
-        |sig|::SchemaMethodContract {
+    let sorted_s_methods: [|signature|::SchemaMethodContract; 3] = [
+        |signature|::SchemaMethodContract {
             requirement_id: 1u64,
-            completion: |sig|::COMPLETION_NORMAL_RETURN,
+            completion: |signature|::COMPLETION_NORMAL_RETURN,
             terminates_guarantee: true,
             termination_premises_empty: true,
             memberships_valid: true
         },
-        |sig|::SchemaMethodContract {
+        |signature|::SchemaMethodContract {
             requirement_id: 10u64,
-            completion: |sig|::COMPLETION_NORMAL_RETURN,
+            completion: |signature|::COMPLETION_NORMAL_RETURN,
             terminates_guarantee: true,
             termination_premises_empty: true,
             memberships_valid: true
         },
-        |sig|::SchemaMethodContract {
+        |signature|::SchemaMethodContract {
             requirement_id: 20u64,
-            completion: |sig|::COMPLETION_OTHER,
+            completion: |signature|::COMPLETION_OTHER,
             terminates_guarantee: false,
             termination_premises_empty: true,
             memberships_valid: true
         }
     ];
-    require_true(|sig|::boundary_contract_matches_selected_schema_sorted(
-        |sig|::COMPLETION_NORMAL_RETURN,
+    require_true(|signature|::boundary_contract_matches_selected_schema_sorted(
+        |signature|::COMPLETION_NORMAL_RETURN,
         true,
         @sorted_p_rows[..],
         @sorted_s_methods[..],
         100u64
     ));
-    require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(
-        |sig|::COMPLETION_NORMAL_RETURN,
+    require_true(!|signature|::boundary_contract_matches_selected_schema_sorted(
+        |signature|::COMPLETION_NORMAL_RETURN,
         true,
         @sorted_p_rows[..],
         @sorted_s_methods[..],
         999u64
     ));
-    let dup_p_rows: [|sig|::PlanRowContract; 2] = [sorted_p_rows[1u64], sorted_p_rows[1u64]];
-    require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(|sig|::COMPLETION_NORMAL_RETURN, true, @dup_p_rows[..], @sorted_s_methods[..], 100u64));
+    let dup_p_rows: [|signature|::PlanRowContract; 2] = [sorted_p_rows[1u64], sorted_p_rows[1u64]];
+    require_true(!|signature|::boundary_contract_matches_selected_schema_sorted(
+        |signature|::COMPLETION_NORMAL_RETURN,
+        true,
+        @dup_p_rows[..],
+        @sorted_s_methods[..],
+        100u64
+    ));
 
     // Unsorted non-adjacent duplicates in plan rows or schema methods still fail closed.
-    let unsorted_dup_p_rows: [|sig|::PlanRowContract; 3] = [sorted_p_rows[1u64], sorted_p_rows[0u64], sorted_p_rows[1u64]];
-    require_true(!|sig|::boundary_contract_matches_selected_schema_sorted(
-        |sig|::COMPLETION_NORMAL_RETURN,
+    let unsorted_dup_p_rows: [|signature|::PlanRowContract; 3] = [sorted_p_rows[1u64], sorted_p_rows[0u64], sorted_p_rows[1u64]];
+    require_true(!|signature|::boundary_contract_matches_selected_schema_sorted(
+        |signature|::COMPLETION_NORMAL_RETURN,
         true,
         @unsorted_dup_p_rows[..],
         @sorted_s_methods[..],
@@ -564,41 +582,54 @@ public machine test_sorted_admission_selection_and_schema_lookups()
     ));
 
     // Unsorted ops table with stale is_sorted=true still detects competing executions and provider disagreement.
-    mutable unsorted_ops: [|adm|::AdmittedOperation; 4];
+    mutable unsorted_operations: [|admission|::AdmittedOperation; 4];
     mutable r_add_a: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
     r_add_a.operation = |cat|::OP_ADD;
-    r_add_a.format = |sc|::IEEE_FMT_BINARY64;
+    r_add_a.format = |scalars|::IEEE_FMT_BINARY64;
     mutable r_sub_b: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
     r_sub_b.operation = |cat|::OP_SUBTRACT;
-    r_sub_b.format = |sc|::IEEE_FMT_BINARY64;
-    unsorted_ops[0u64] = |adm|::AdmittedOperation { boundary_id: 20u64, realization: r_add_a };
-    unsorted_ops[1u64] = |adm|::AdmittedOperation { boundary_id: 10u64, realization: r_add_a };
-    mutable op_count: u64 = 2u64;
+    r_sub_b.format = |scalars|::IEEE_FMT_BINARY64;
+    unsorted_operations[0u64] = |admission|::AdmittedOperation { boundary_id: 20u64, realization: r_add_a };
+    unsorted_operations[1u64] = |admission|::AdmittedOperation { boundary_id: 10u64, realization: r_add_a };
+    mutable operation_count: u64 = 2u64;
     mutable stale_sorted: bool8 = true;
-    require_true(|adm|::realizes_boundary_sorted(@unsorted_ops[..], op_count, 20u64));
-    require_true(|adm|::record_admitted_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_add_a) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
-    require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_sub_b) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);
+    require_true(|admission|::realizes_boundary_sorted(@unsorted_operations[..], operation_count, 20u64));
+    require_true(|admission|::record_admitted_operation_sorted(
+        @mutable unsorted_operations[..],
+        @mutable operation_count,
+        @mutable stale_sorted,
+        20u64,
+        r_add_a
+    ) == |admission|::ADMIT_ERR_COMPETING_EXECUTIONS);
+    require_true(|admission|::merge_direct_numeric_operation_sorted(
+        @mutable unsorted_operations[..],
+        @mutable operation_count,
+        @mutable stale_sorted,
+        20u64,
+        r_sub_b
+    ) == |admission|::ADMIT_ERR_PROVIDER_DISAGREES);
 }
 
 public machine test_realization_signature_matches_all_operations()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
-    let f64_s: |sc|::ScalarTypeDesc = |cat|::scalar_float(|sc|::IEEE_FMT_BINARY64);
-    let f32_s: |sc|::ScalarTypeDesc = |cat|::scalar_float(|sc|::IEEE_FMT_BINARY32);
-    let bool_s: |sc|::ScalarTypeDesc = |cat|::scalar_bool();
-    let i32_s: |sc|::ScalarTypeDesc = |cat|::carrier_to_scalar(|cat|::CARRIER_I32);
+    crashes? Trap
+{
+    let f64_s: |scalars|::ScalarTypeDesc = |cat|::scalar_float(|scalars|::IEEE_FMT_BINARY64);
+    let f32_s: |scalars|::ScalarTypeDesc = |cat|::scalar_float(|scalars|::IEEE_FMT_BINARY32);
+    let bool_s: |scalars|::ScalarTypeDesc = |cat|::scalar_bool();
+    let i32_s: |scalars|::ScalarTypeDesc = |cat|::carrier_to_scalar(|cat|::CARRIER_I32);
 
-    let p1_f64: [|sc|::ScalarTypeDesc; 1] = [f64_s];
-    let p1_f32: [|sc|::ScalarTypeDesc; 1] = [f32_s];
-    let p1_i32: [|sc|::ScalarTypeDesc; 1] = [i32_s];
-    let p2_f64: [|sc|::ScalarTypeDesc; 2] = [f64_s, f64_s];
-    let p3_f64: [|sc|::ScalarTypeDesc; 3] = [f64_s, f64_s, f64_s];
+    let p1_f64: [|scalars|::ScalarTypeDesc; 1] = [f64_s];
+    let p1_f32: [|scalars|::ScalarTypeDesc; 1] = [f32_s];
+    let p1_i32: [|scalars|::ScalarTypeDesc; 1] = [i32_s];
+    let p2_f64: [|scalars|::ScalarTypeDesc; 2] = [f64_s, f64_s];
+    let p3_f64: [|scalars|::ScalarTypeDesc; 3] = [f64_s, f64_s, f64_s];
 
     mutable range_value: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
-    range_value.format = |sc|::IEEE_FMT_BINARY64;
+    range_value.format = |scalars|::IEEE_FMT_BINARY64;
     range_value.carrier = |cat|::CARRIER_I32;
     range_value.binary_op = |cat|::FBIN_ADD;
-    range_value.compare_rel = |sc|::IEEE_CMP_LESS;
+    range_value.compare_rel = |scalars|::IEEE_CMP_LESS;
     range_value.rounding = |cat|::ROUND_TOWARD_ZERO;
     range_value.trunc_domain = |cat|::F2I_EXACT;
 
@@ -665,17 +696,17 @@ public machine test_realization_signature_matches_all_operations()
     require_true(!|cat|::realization_signature_matches(range_value, @p1_f64[..], f64_s));
 
     // Invalid format and invalid integer carrier fail closed.
-    let bad_f: |sc|::ScalarTypeDesc = |cat|::scalar_float(99u8);
-    let p2_bad_f: [|sc|::ScalarTypeDesc; 2] = [bad_f, bad_f];
+    let bad_f: |scalars|::ScalarTypeDesc = |cat|::scalar_float(99u8);
+    let p2_bad_f: [|scalars|::ScalarTypeDesc; 2] = [bad_f, bad_f];
     range_value.format = 99u8;
     range_value.operation = |cat|::OP_ADD;
     require_true(!|cat|::realization_signature_matches(range_value, @p2_bad_f[..], bad_f));
     range_value.operation = |cat|::OP_CONVERT_FORMAT;
     require_true(!|cat|::realization_signature_matches(range_value, @p1_f32[..], bad_f));
 
-    let bad_c: |sc|::ScalarTypeDesc = |cat|::carrier_to_scalar(|cat|::CARRIER_NONE);
-    let p1_bad_c: [|sc|::ScalarTypeDesc; 1] = [bad_c];
-    range_value.format = |sc|::IEEE_FMT_BINARY64;
+    let bad_c: |scalars|::ScalarTypeDesc = |cat|::carrier_to_scalar(|cat|::CARRIER_NONE);
+    let p1_bad_c: [|scalars|::ScalarTypeDesc; 1] = [bad_c];
+    range_value.format = |scalars|::IEEE_FMT_BINARY64;
     range_value.carrier = |cat|::CARRIER_NONE;
     range_value.operation = |cat|::OP_FROM_INTEGER;
     require_true(!|cat|::realization_signature_matches(range_value, @p1_bad_c[..], f64_s));
@@ -687,7 +718,7 @@ public machine test_realization_signature_matches_all_operations()
     range_value.operation = |cat|::OP_COMPARE;
     range_value.compare_rel = 99u8;
     require_true(!|cat|::realization_signature_matches(range_value, @p2_f64[..], bool_s));
-    range_value.compare_rel = |sc|::IEEE_CMP_EQUAL;
+    range_value.compare_rel = |scalars|::IEEE_CMP_EQUAL;
     require_true(|cat|::realization_signature_matches(range_value, @p2_f64[..], bool_s));
 
     range_value.operation = |cat|::OP_DIRECTED_BINARY;
@@ -711,32 +742,33 @@ public machine test_realization_signature_matches_all_operations()
 
 public machine test_wired_all_numeric_intrinsics_entrypoints()
     satisfies NumericIntrinsicsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. admission.omg (positive matching terminal identity vs fail-closed mismatch)
-    mutable id_a: |adm|::TerminalExecutionIdentity;
+    mutable id_a: |admission|::TerminalExecutionIdentity;
     id_a.vocabulary_marker = 1u32;
-    mutable id_b: |adm|::TerminalExecutionIdentity;
+    mutable id_b: |admission|::TerminalExecutionIdentity;
     id_b.vocabulary_marker = 2u32;
-    require_true(|nie|::ni_operations_for_artifact(id_a, id_a) == |adm|::ADMIT_OK);
-    require_true(|nie|::ni_operations_for_artifact(id_a, id_b) == |adm|::ADMIT_ERR_ANOTHER_ARTIFACT);
+    require_true(|numeric_intrinsics|::ni_operations_for_artifact(id_a, id_a) == |admission|::ADMIT_OK);
+    require_true(|numeric_intrinsics|::ni_operations_for_artifact(id_a, id_b) == |admission|::ADMIT_ERR_ANOTHER_ARTIFACT);
 
     // 2. catalog.omg
-    let f64_ty: |cat|::CompilerNumericType = |nie|::ni_numeric_f64();
-    require_true(f64_ty.kind == |cat|::NUM_TYPE_F64);
+    let f64_type: |cat|::CompilerNumericType = |numeric_intrinsics|::ni_numeric_f64();
+    require_true(f64_type.kind == |cat|::NUM_TYPE_F64);
 
     // 3. direct.omg (positive x86_64 profile vs fail-closed arm64 profile)
-    require_true(|nie|::ni_profile_is_x86_64(|dir|::PROFILE_LINUX_X64));
-    require_true(!|nie|::ni_profile_is_x86_64(|dir|::PROFILE_LINUX_ARM64));
+    require_true(|numeric_intrinsics|::ni_profile_is_x86_64(|direct|::PROFILE_LINUX_X64));
+    require_true(!|numeric_intrinsics|::ni_profile_is_x86_64(|direct|::PROFILE_LINUX_ARM64));
 
     // 4. selection.omg (empty retained provider owners passes)
-    let empty_plans: [|sel|::PlanOwnerView; 0] = [];
-    let empty_rows: [|sel|::SelectedRowOwnerView; 0] = [];
-    let empty_ext: [|sel|::ExternalProviderRow; 0] = [];
+    let empty_plans: [|selection|::PlanOwnerView; 0] = [];
+    let empty_rows: [|selection|::SelectedRowOwnerView; 0] = [];
+    let empty_ext: [|selection|::ExternalProviderRow; 0] = [];
     let empty_reqs: [u64; 0] = [];
-    require_true(|nie|::ni_validate_retained_provider_owners(@empty_plans[..], @empty_rows[..], @empty_ext[..], @empty_reqs[..]) == 0u8);
+    require_true(|numeric_intrinsics|::ni_validate_retained_provider_owners(@empty_plans[..], @empty_rows[..], @empty_ext[..], @empty_reqs[..]) == 0u8);
 
     // 5. signature.omg (fail-closed absent requirement in empty plan rows)
-    let empty_prows: [|sig|::PlanRowContract; 0] = [];
-    let empty_smeth: [|sig|::SchemaMethodContract; 0] = [];
-    require_true(!|nie|::ni_boundary_contract_matches_selected_schema(0u8, true, @empty_prows[..], @empty_smeth[..], 1u64));
+    let empty_prows: [|signature|::PlanRowContract; 0] = [];
+    let empty_smeth: [|signature|::SchemaMethodContract; 0] = [];
+    require_true(!|numeric_intrinsics|::ni_boundary_contract_matches_selected_schema(0u8, true, @empty_prows[..], @empty_smeth[..], 1u64));
 }

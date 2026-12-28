@@ -6,7 +6,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/memory/
 // layout.rs` 1:1 with zero heap allocation and proved totality.
 
-use binary/memory_arena_and_validator.omg as mav;
+use binary/memory_arena_and_validator.omg;
 
 public const SCALAR_KIND_BOOL: u8 = 0u8;
 public const SCALAR_KIND_INT: u8 = 1u8;
@@ -177,7 +177,7 @@ public machine byte_sequence_size_align(
         true -> {
             let total: u64 = config.pointer_size + capacity;
             SizeAlign {
-                byte_size: |mav|::align_up_u64(total, config.pointer_align),
+                byte_size: |memory_arena_and_validator|::align_up_u64(total, config.pointer_align),
                 byte_align: config.pointer_align
             }
         },
@@ -203,7 +203,7 @@ public machine fixed_array_layout(
         true -> 1u64,
         false -> element_align
     };
-    let stride: u64 = |mav|::align_up_u64(element_size, eff_align);
+    let stride: u64 = |memory_arena_and_validator|::align_up_u64(element_size, eff_align);
     FixedArrayLayout {
         total_size: stride * element_count,
         element_stride: stride,
@@ -230,14 +230,14 @@ public machine layout_fields_seq(
 
     machine step(
         specs: @[FieldSpec],
-        out: @mutable [WasmFieldLayoutEntry],
-        base_out: u64,
+        output: @mutable [WasmFieldLayoutEntry],
+        base_output: u64,
         field_index: u64,
         cursor: u64,
         max_align: u64
     ) -> SeqFieldsResult
-        requires base_out <= out.length
-        requires specs.length <= (out.length - base_out)
+        requires base_output <= output.length
+        requires specs.length <= (output.length - base_output)
         requires field_index <= specs.length
         requires cursor <= MAX_LAYOUT_BYTES
         requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
@@ -252,16 +252,16 @@ public machine layout_fields_seq(
                 },
             false -> {
                 let spec: FieldSpec = specs[field_index];
-                let out_pos: u64 = base_out + field_index;
+                let output_position: u64 = base_output + field_index;
                 match spec.is_erased {
                     true -> {
-                        out[out_pos] = WasmFieldLayoutEntry {
+                        output[output_position] = WasmFieldLayoutEntry {
                             field_id: spec.field_id,
                             byte_offset: cursor,
                             byte_size: 0u64,
                             byte_align: 1u64
                         };
-                        step(specs, out, base_out, field_index + 1u64, cursor, max_align)
+                        step(specs, output, base_output, field_index + 1u64, cursor, max_align)
                     },
                     false ->
                         match (spec.byte_align > MAX_LAYOUT_ALIGN) || (spec.byte_size > MAX_LAYOUT_BYTES) {
@@ -276,7 +276,7 @@ public machine layout_fields_seq(
                                     true -> 1u64,
                                     false -> spec.byte_align
                                 };
-                                let aligned_cursor: u64 = |mav|::align_up_u64(cursor, eff_align);
+                                let aligned_cursor: u64 = |memory_arena_and_validator|::align_up_u64(cursor, eff_align);
                                 match (aligned_cursor > MAX_LAYOUT_BYTES) || (spec.byte_size >(MAX_LAYOUT_BYTES - aligned_cursor)) {
                                     true -> SeqFieldsResult {
                                             ok: false,
@@ -285,7 +285,7 @@ public machine layout_fields_seq(
                                             max_align: max_align
                                         },
                                     false -> {
-                                        out[out_pos] = WasmFieldLayoutEntry {
+                                        output[output_position] = WasmFieldLayoutEntry {
                                             field_id: spec.field_id,
                                             byte_offset: aligned_cursor,
                                             byte_size: spec.byte_size,
@@ -296,7 +296,7 @@ public machine layout_fields_seq(
                                             true -> eff_align,
                                             false -> max_align
                                         };
-                                        step(specs, out, base_out, field_index + 1u64, next_cursor, next_max_align)
+                                        step(specs, output, base_output, field_index + 1u64, next_cursor, next_max_align)
                                     }
                                 }
                             }
@@ -317,8 +317,8 @@ public machine compute_record_layout(
 ) -> RecordLayoutResult {
     let outcome: RecordLayoutResult = match is_authored {
         false -> {
-            let seq_res: SeqFieldsResult = layout_fields_seq(0u64, fields, out_entries, 0u64);
-            match (!seq_res.ok) || (seq_res.end_offset > MAX_LAYOUT_BYTES) || (seq_res.max_align == 0u64) || (seq_res.max_align > MAX_LAYOUT_ALIGN) {
+            let sequence_result: SeqFieldsResult = layout_fields_seq(0u64, fields, out_entries, 0u64);
+            match (!sequence_result.ok) || (sequence_result.end_offset > MAX_LAYOUT_BYTES) || (sequence_result.max_align == 0u64) || (sequence_result.max_align > MAX_LAYOUT_ALIGN) {
                 true -> RecordLayoutResult {
                         ok: false,
                         byte_size: 0u64,
@@ -328,9 +328,9 @@ public machine compute_record_layout(
                 false ->
                     RecordLayoutResult {
                         ok: true,
-                        byte_size: |mav|::align_up_u64(seq_res.end_offset, seq_res.max_align),
-                        byte_align: seq_res.max_align,
-                        field_count: seq_res.field_count
+                        byte_size: |memory_arena_and_validator|::align_up_u64(sequence_result.end_offset, sequence_result.max_align),
+                        byte_align: sequence_result.max_align,
+                        field_count: sequence_result.field_count
                     }
             }
         },
@@ -355,21 +355,22 @@ public machine compute_record_layout(
 
     machine authored_step(
         specs: @[FieldSpec],
-        out: @mutable [WasmFieldLayoutEntry],
+        output: @mutable [WasmFieldLayoutEntry],
         field_index: u64,
         max_end: u64,
         max_align: u64
     ) -> RecordLayoutResult
-        requires specs.length <= out.length
+        requires specs.length <= output.length
         requires field_index <= specs.length
         requires max_end <= MAX_LAYOUT_BYTES
         requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
         terminates by specs.length - field_index
     {
         let outcome: RecordLayoutResult = match field_index >= specs.length {
-            true -> RecordLayoutResult {
+            true ->
+                RecordLayoutResult {
                     ok: true,
-                    byte_size: |mav|::align_up_u64(max_end, max_align),
+                    byte_size: |memory_arena_and_validator|::align_up_u64(max_end, max_align),
                     byte_align: max_align,
                     field_count: specs.length
                 },
@@ -387,7 +388,7 @@ public machine compute_record_layout(
                             true -> 1u64,
                             false -> spec.byte_align
                         };
-                        out[field_index] = WasmFieldLayoutEntry {
+                        output[field_index] = WasmFieldLayoutEntry {
                             field_id: spec.field_id,
                             byte_offset: spec.authored_offset,
                             byte_size: spec.byte_size,
@@ -402,7 +403,7 @@ public machine compute_record_layout(
                             true -> eff_align,
                             false -> max_align
                         };
-                        authored_step(specs, out, field_index + 1u64, next_end, next_align)
+                        authored_step(specs, output, field_index + 1u64, next_end, next_align)
                     }
                 }
             }
@@ -427,8 +428,8 @@ public machine compute_conventional_sum_layout(
     shared_out: @mutable [WasmFieldLayoutEntry],
     case_fields_out: @mutable [WasmFieldLayoutEntry]
 ) -> SumLayoutResult {
-    let shared_res: SeqFieldsResult = layout_fields_seq(4u64, shared_fields, shared_out, 0u64);
-    let outcome: SumLayoutResult = match (!shared_res.ok) || (shared_res.end_offset > MAX_LAYOUT_BYTES) || (shared_res.max_align > MAX_LAYOUT_ALIGN)
+    let shared_result: SeqFieldsResult = layout_fields_seq(4u64, shared_fields, shared_out, 0u64);
+    let outcome: SumLayoutResult = match (!shared_result.ok) || (shared_result.end_offset > MAX_LAYOUT_BYTES) || (shared_result.max_align > MAX_LAYOUT_ALIGN)
             || (case_fields.length > case_fields_out.length) {
         true -> SumLayoutResult {
                 ok: false,
@@ -439,8 +440,8 @@ public machine compute_conventional_sum_layout(
                 payload_offset: 4u64
             },
         false -> {
-            let cases_res: CasesPassResult = layout_cases(case_ranges, case_fields, case_fields_out, 0u64, 0u64, 1u64);
-            match (!cases_res.ok) || (cases_res.max_case_size > MAX_LAYOUT_BYTES) || (cases_res.max_payload_align == 0u64) || (cases_res.max_payload_align > MAX_LAYOUT_ALIGN) {
+            let cases_result: CasesPassResult = layout_cases(case_ranges, case_fields, case_fields_out, 0u64, 0u64, 1u64);
+            match (!cases_result.ok) || (cases_result.max_case_size > MAX_LAYOUT_BYTES) || (cases_result.max_payload_align == 0u64) || (cases_result.max_payload_align > MAX_LAYOUT_ALIGN) {
                 true -> SumLayoutResult {
                         ok: false,
                         byte_size: 0u64,
@@ -450,8 +451,8 @@ public machine compute_conventional_sum_layout(
                         payload_offset: 4u64
                     },
                 false -> {
-                    let payload_start: u64 = |mav|::align_up_u64(shared_res.end_offset, cases_res.max_payload_align);
-                    match (payload_start > MAX_LAYOUT_BYTES) || (cases_res.max_case_size >(MAX_LAYOUT_BYTES - payload_start)) {
+                    let payload_start: u64 = |memory_arena_and_validator|::align_up_u64(shared_result.end_offset, cases_result.max_payload_align);
+                    match (payload_start > MAX_LAYOUT_BYTES) || (cases_result.max_case_size >(MAX_LAYOUT_BYTES - payload_start)) {
                         true -> SumLayoutResult {
                                 ok: false,
                                 byte_size: 0u64,
@@ -462,18 +463,18 @@ public machine compute_conventional_sum_layout(
                             },
                         false -> {
                             shift_case_offsets(case_fields_out, case_fields.length, payload_start, 0u64);
-                            let align_with_shared: u64 = match shared_res.max_align > 4u64 {
-                                true -> shared_res.max_align,
+                            let align_with_shared: u64 = match shared_result.max_align > 4u64 {
+                                true -> shared_result.max_align,
                                 false -> 4u64
                             };
-                            let total_align: u64 = match cases_res.max_payload_align > align_with_shared {
-                                true -> cases_res.max_payload_align,
+                            let total_align: u64 = match cases_result.max_payload_align > align_with_shared {
+                                true -> cases_result.max_payload_align,
                                 false -> align_with_shared
                             };
-                            let payload_end: u64 = payload_start + cases_res.max_case_size;
-                            let raw_end: u64 = match payload_end > shared_res.end_offset {
+                            let payload_end: u64 = payload_start + cases_result.max_case_size;
+                            let raw_end: u64 = match payload_end > shared_result.end_offset {
                                 true -> payload_end,
-                                false -> shared_res.end_offset
+                                false -> shared_result.end_offset
                             };
                             let min_end: u64 = match raw_end < 4u64 {
                                 true -> 4u64,
@@ -481,7 +482,7 @@ public machine compute_conventional_sum_layout(
                             };
                             SumLayoutResult {
                                 ok: true,
-                                byte_size: |mav|::align_up_u64(min_end, total_align),
+                                byte_size: |memory_arena_and_validator|::align_up_u64(min_end, total_align),
                                 byte_align: total_align,
                                 tag_offset: 0u64,
                                 tag_size: 4u64,
@@ -498,12 +499,12 @@ public machine compute_conventional_sum_layout(
     machine layout_cases(
         ranges: @[SumCaseRange],
         all_fields: @[FieldSpec],
-        out: @mutable [WasmFieldLayoutEntry],
+        output: @mutable [WasmFieldLayoutEntry],
         case_index: u64,
         max_case_end: u64,
         max_payload_align: u64
     ) -> CasesPassResult
-        requires all_fields.length <= out.length
+        requires all_fields.length <= output.length
         requires case_index <= ranges.length
         requires max_payload_align >= 1u64 && max_payload_align <= MAX_LAYOUT_ALIGN
         terminates by ranges.length - case_index
@@ -525,19 +526,19 @@ public machine compute_conventional_sum_layout(
                             _ -> {
                                 let slack: u64 = remaining - range.field_count;
                                 let range_end: u64 = all_fields.length - slack;
-                                let case_res: SeqFieldsResult = layout_fields_seq(0u64, @all_fields[range.field_start..range_end], out, range.field_start);
-                                match (!case_res.ok) || (case_res.max_align > MAX_LAYOUT_ALIGN) {
+                                let case_result: SeqFieldsResult = layout_fields_seq(0u64, @all_fields[range.field_start..range_end], output, range.field_start);
+                                match (!case_result.ok) || (case_result.max_align > MAX_LAYOUT_ALIGN) {
                                     true -> CasesPassResult { ok: false, max_case_size: 0u64, max_payload_align: 1u64 },
                                     false -> {
-                                        let next_max_end: u64 = match case_res.end_offset > max_case_end {
-                                            true -> case_res.end_offset,
+                                        let next_max_end: u64 = match case_result.end_offset > max_case_end {
+                                            true -> case_result.end_offset,
                                             false -> max_case_end
                                         };
-                                        let next_max_align: u64 = match case_res.max_align > max_payload_align {
-                                            true -> case_res.max_align,
+                                        let next_max_align: u64 = match case_result.max_align > max_payload_align {
+                                            true -> case_result.max_align,
                                             false -> max_payload_align
                                         };
-                                        layout_cases(ranges, all_fields, out, case_index + 1u64, next_max_end, next_max_align)
+                                        layout_cases(ranges, all_fields, output, case_index + 1u64, next_max_end, next_max_align)
                                     }
                                 }
                             }
@@ -550,12 +551,12 @@ public machine compute_conventional_sum_layout(
     }
 
     machine shift_case_offsets(
-        out: @mutable [WasmFieldLayoutEntry],
+        output: @mutable [WasmFieldLayoutEntry],
         count: u64,
         delta: u64,
         field_index: u64
     )
-        requires count <= out.length
+        requires count <= output.length
         requires field_index <= count
         requires delta <= MAX_LAYOUT_BYTES
         terminates by count - field_index
@@ -563,10 +564,10 @@ public machine compute_conventional_sum_layout(
         match field_index >= count {
             true -> {},
             false -> {
-                let entry: WasmFieldLayoutEntry = out[field_index];
+                let entry: WasmFieldLayoutEntry = output[field_index];
                 match entry.byte_offset <= MAX_LAYOUT_BYTES {
                     true -> {
-                        out[field_index] = WasmFieldLayoutEntry {
+                        output[field_index] = WasmFieldLayoutEntry {
                             field_id: entry.field_id,
                             byte_offset: entry.byte_offset + delta,
                             byte_size: entry.byte_size,
@@ -575,7 +576,7 @@ public machine compute_conventional_sum_layout(
                     },
                     false -> {}
                 };
-                shift_case_offsets(out, count, delta, field_index + 1u64)
+                shift_case_offsets(output, count, delta, field_index + 1u64)
             }
         };
     }

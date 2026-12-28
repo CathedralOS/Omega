@@ -377,7 +377,9 @@ fn adapt_flow(
             } else {
                 // Conflicting declarations still make the body unreadable. Ordered,
                 // distinct scalar IDs cannot conflict. adapt_places checks place IDs.
-                if !formals.is_sorted_by(|a, b| a.id < b.id) {
+                if !formals
+                    .is_sorted_by(|left_formal, right_formal| left_formal.id < right_formal.id)
+                {
                     semantic_vocabulary::PropositionContext::from_value_types(types).ok()?;
                 }
                 None

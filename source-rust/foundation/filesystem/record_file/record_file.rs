@@ -539,8 +539,8 @@ mod tests {
 
     #[test]
     fn write_read_replace_and_remove_preserve_exact_bytes_and_detect_change() {
-        let dir = TemporaryDirectory::create("record-file-roundtrip", false).unwrap();
-        let root = RecordFileRoot::open_directory(dir.path()).unwrap();
+        let directory = TemporaryDirectory::create("record-file-roundtrip", false).unwrap();
+        let root = RecordFileRoot::open_directory(directory.path()).unwrap();
         let limits = RecordFileLimits { maximum_bytes: 64 };
         let name = Path::new("state.rec");
 
@@ -635,8 +635,8 @@ mod tests {
 
     #[test]
     fn replace_existing_refuses_missing_and_symlink_destinations() {
-        let dir = TemporaryDirectory::create("record-file-replace-guard", false).unwrap();
-        let root = RecordFileRoot::open_directory(dir.path()).unwrap();
+        let directory = TemporaryDirectory::create("record-file-replace-guard", false).unwrap();
+        let root = RecordFileRoot::open_directory(directory.path()).unwrap();
         let limits = RecordFileLimits { maximum_bytes: 64 };
 
         assert!(matches!(
@@ -648,8 +648,11 @@ mod tests {
         {
             root.write_new(Path::new("target.rec"), b"orig", limits)
                 .unwrap();
-            std::os::unix::fs::symlink(dir.path().join("target.rec"), dir.path().join("link.rec"))
-                .unwrap();
+            std::os::unix::fs::symlink(
+                directory.path().join("target.rec"),
+                directory.path().join("link.rec"),
+            )
+            .unwrap();
             assert!(matches!(
                 root.replace_existing(Path::new("link.rec"), b"new", limits),
                 Err(RecordFileError::NotRegularFile { .. })
@@ -668,11 +671,11 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::PermissionsExt;
 
-        let dir = TemporaryDirectory::create("record-file-perms-fifo", false).unwrap();
-        let root = RecordFileRoot::open_directory(dir.path()).unwrap();
+        let directory = TemporaryDirectory::create("record-file-perms-fifo", false).unwrap();
+        let root = RecordFileRoot::open_directory(directory.path()).unwrap();
         let limits = RecordFileLimits { maximum_bytes: 64 };
         let target_name = Path::new("config.rec");
-        let target_path = dir.path().join(target_name);
+        let target_path = directory.path().join(target_name);
 
         root.write_new(target_name, b"first", limits).unwrap();
         std::fs::set_permissions(&target_path, std::fs::Permissions::from_mode(0o640)).unwrap();
@@ -688,9 +691,9 @@ mod tests {
             0o640
         );
 
-        let fifo_path = dir.path().join("pipe.rec");
-        let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+        let fifo_path = directory.path().join("pipe.rec");
+        let fifo_c_string = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo_c_string.as_ptr(), 0o600) }, 0);
         let fifo_name = Path::new("pipe.rec");
         assert!(matches!(
             root.read_optional(fifo_name, limits),

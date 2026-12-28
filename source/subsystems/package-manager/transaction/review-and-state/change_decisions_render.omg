@@ -67,11 +67,11 @@ data DecimalDigits [copy] {
 machine span_in_bounds(
     offset: u64,
     length: u64,
-    pool_len: u64
+    pool_length: u64
 ) -> bool8 {
-    transition offset <= pool_len {
+    transition offset <= pool_length {
         false -> false,
-        true -> length <= pool_len - offset
+        true -> length <= pool_length - offset
     }
 }
 
@@ -90,19 +90,19 @@ machine slice_text_span(
 machine copy_bytes_into_loop(
     source: @[u8],
     destination: @mutable [u8],
-    dst_offset: u64,
+    destination_offset: u64,
     byte_index: u64
 )
-    requires dst_offset <= destination.length
-    requires source.length <= destination.length - dst_offset
+    requires destination_offset <= destination.length
+    requires source.length <= destination.length - destination_offset
     requires byte_index <= source.length
     terminates by source.length - byte_index
 {
     match byte_index < source.length {
         false -> {},
         true -> {
-            destination[dst_offset + byte_index] = source[byte_index];
-            copy_bytes_into_loop(source, destination, dst_offset, byte_index + 1u64)
+            destination[destination_offset + byte_index] = source[byte_index];
+            copy_bytes_into_loop(source, destination, destination_offset, byte_index + 1u64)
         }
     };
 }
@@ -137,7 +137,7 @@ machine hex_nibble_ascii(
 
 machine encode_identity_prefix_loop(
     prefix: @[u8; 6],
-    out: @mutable [u8; 12],
+    output_bytes: @mutable [u8; 12],
     byte_index: u64
 )
     requires byte_index <= 6u64
@@ -147,11 +147,11 @@ machine encode_identity_prefix_loop(
         false -> {},
         true -> {
             let value: u8 = prefix[byte_index];
-            let hi: u8 = (value >> 4u8) & 15u8;
-            let lo: u8 = value & 15u8;
-            out[byte_index * 2u64] = hex_nibble_ascii(hi);
-            out[byte_index * 2u64 + 1u64] = hex_nibble_ascii(lo);
-            encode_identity_prefix_loop(prefix, out, byte_index + 1u64)
+            let high_nibble: u8 = (value >> 4u8) & 15u8;
+            let low_nibble: u8 = value & 15u8;
+            output_bytes[byte_index * 2u64] = hex_nibble_ascii(high_nibble);
+            output_bytes[byte_index * 2u64 + 1u64] = hex_nibble_ascii(low_nibble);
+            encode_identity_prefix_loop(prefix, output_bytes, byte_index + 1u64)
         }
     };
 }
@@ -196,8 +196,8 @@ machine format_u64_decimal(
             DecimalDigits { bytes: digits, start: 19u64 }
         },
         false -> {
-            let start_pos: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
-            DecimalDigits { bytes: digits, start: start_pos }
+            let start_position: u64 = format_u64_digits_loop(value, @mutable digits, 20u64);
+            DecimalDigits { bytes: digits, start: start_position }
         }
     };
     outcome
@@ -284,30 +284,30 @@ public machine format_review_document_name(
     let outcome: FormatPathOutcome = match !is_safe_path_component(target_name) {
         true -> FormatPathOutcome { ok: false, written: 0u64 },
         false -> {
-            let b1: BudgetStep = consume_budget(output.length, "review-".length);
-            match b1.fits {
+            let budget_step: BudgetStep = consume_budget(output.length, "review-".length);
+            match budget_step.fits {
                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                 true -> {
-                    let b2: BudgetStep = consume_budget(b1.remaining, target_name.length);
-                    match b2.fits {
+                    let budget_step_2: BudgetStep = consume_budget(budget_step.remaining, target_name.length);
+                    match budget_step_2.fits {
                         false -> FormatPathOutcome { ok: false, written: 0u64 },
                         true -> {
-                            let b3: BudgetStep = consume_budget(b2.remaining, ".txt".length);
-                            match b3.fits {
+                            let budget_step_3: BudgetStep = consume_budget(budget_step_2.remaining, ".txt".length);
+                            match budget_step_3.fits {
                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                                 true -> {
-                                    let s1: WriteStep = append_bytes(output, 0u64, "review-");
-                                    match s1.ok {
+                                    let after_separator: WriteStep = append_bytes(output, 0u64, "review-");
+                                    match after_separator.ok {
                                         false -> FormatPathOutcome { ok: false, written: 0u64 },
                                         true -> {
-                                            let s2: WriteStep = append_bytes(output, s1.written, target_name);
-                                            match s2.ok {
+                                            let after_target_name: WriteStep = append_bytes(output, after_separator.written, target_name);
+                                            match after_target_name.ok {
                                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                                                 true -> {
-                                                    let s3: WriteStep = append_bytes(output, s2.written, ".txt");
-                                                    match s3.ok {
+                                                    let after_separator_2: WriteStep = append_bytes(output, after_target_name.written, ".txt");
+                                                    match after_separator_2.ok {
                                                         false -> FormatPathOutcome { ok: false, written: 0u64 },
-                                                        true -> FormatPathOutcome { ok: true, written: s3.written }
+                                                        true -> FormatPathOutcome { ok: true, written: after_separator_2.written }
                                                     }
                                                 }
                                             }
@@ -368,8 +368,8 @@ public machine format_state_document_path(
                     match b1.fits {
                         false -> FormatPathOutcome { ok: false, written: 0u64 },
                         true -> {
-                            let b2: BudgetStep = consume_budget(b1.remaining, mid.length);
-                            match b2.fits && document_name.length <= b2.remaining {
+                            let budget_step: BudgetStep = consume_budget(b1.remaining, mid.length);
+                            match budget_step.fits && document_name.length <= budget_step.remaining {
                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                                 true -> {
                                     let s1: WriteStep = append_bytes(output, 0u64, project_root);
@@ -380,10 +380,10 @@ public machine format_state_document_path(
                                             match s2.ok {
                                                 false -> FormatPathOutcome { ok: false, written: 0u64 },
                                                 true -> {
-                                                    let s3: WriteStep = append_bytes(output, s2.written, document_name);
-                                                    match s3.ok {
+                                                    let after_document_name: WriteStep = append_bytes(output, s2.written, document_name);
+                                                    match after_document_name.ok {
                                                         false -> FormatPathOutcome { ok: false, written: 0u64 },
-                                                        true -> FormatPathOutcome { ok: true, written: s3.written }
+                                                        true -> FormatPathOutcome { ok: true, written: after_document_name.written }
                                                     }
                                                 }
                                             }
@@ -412,7 +412,7 @@ public machine discard_review_report_bytes(
 
 machine audits_valid_loop(
     audits: @[AuditPackageEntry],
-    pool_len: u64,
+    pool_length: u64,
     audit_index: u64
 ) -> bool8
     requires audit_index <= audits.length
@@ -422,9 +422,9 @@ machine audits_valid_loop(
         false -> true,
         true -> {
             let entry: AuditPackageEntry = audits[audit_index];
-            match span_in_bounds(entry.name_offset, entry.name_length, pool_len) {
+            match span_in_bounds(entry.name_offset, entry.name_length, pool_length) {
                 false -> false,
-                true -> audits_valid_loop(audits, pool_len, audit_index + 1u64)
+                true -> audits_valid_loop(audits, pool_length, audit_index + 1u64)
             }
         }
     };
@@ -434,7 +434,7 @@ machine audits_valid_loop(
 machine targets_valid_loop(
     targets: @[ChangeDecisionTargetRow],
     text_pool: @[u8],
-    audits_len: u64,
+    audits_length: u64,
     target_index: u64
 ) -> bool8
     requires target_index <= targets.length
@@ -444,18 +444,18 @@ machine targets_valid_loop(
         false -> true,
         true -> {
             let row: ChangeDecisionTargetRow = targets[target_index];
-            let pool_len: u64 = text_pool.length;
+            let pool_length: u64 = text_pool.length;
             let outcome_ok: bool8 = row.recovery_outcome <= CD_RECOVER_PARSE_ERROR;
-            let name_span_ok: bool8 = row.target_name_offset <= pool_len && row.target_name_length <= pool_len - row.target_name_offset;
-            let err_ok: bool8 = span_in_bounds(row.parse_error_offset, row.parse_error_length, pool_len);
-            let audit_ok: bool8 = span_in_bounds(row.audit_start, row.audit_count, audits_len);
+            let name_span_ok: bool8 = row.target_name_offset <= pool_length && row.target_name_length <= pool_length - row.target_name_offset;
+            let err_ok: bool8 = span_in_bounds(row.parse_error_offset, row.parse_error_length, pool_length);
+            let audit_ok: bool8 = span_in_bounds(row.audit_start, row.audit_count, audits_length);
             match outcome_ok && name_span_ok && err_ok && audit_ok {
                 false -> false,
                 true -> {
                     let name_slice: @[u8] = slice_text_span(text_pool, row.target_name_offset, row.target_name_length);
                     match is_safe_path_component(name_slice) {
                         false -> false,
-                        true -> targets_valid_loop(targets, text_pool, audits_len, target_index + 1u64)
+                        true -> targets_valid_loop(targets, text_pool, audits_length, target_index + 1u64)
                     }
                 }
             }
@@ -514,24 +514,24 @@ machine fail_missing_doc(
 {
     let prefix: @[u8] = "missing review document review-";
     let suffix: @[u8] = ".txt; discard the proposal and regenerate findings";
-    let b1: BudgetStep = consume_budget(error_out.length, prefix.length);
-    let outcome: ChangeDecisionsReportOutcome = match b1.fits {
+    let budget_step: BudgetStep = consume_budget(error_out.length, prefix.length);
+    let outcome: ChangeDecisionsReportOutcome = match budget_step.fits {
         false -> capacity_outcome(),
         true -> {
-            let b2: BudgetStep = consume_budget(b1.remaining, target_name.length);
-            match b2.fits && suffix.length <= b2.remaining {
+            let budget_step_2: BudgetStep = consume_budget(budget_step.remaining, target_name.length);
+            match budget_step_2.fits && suffix.length <= budget_step_2.remaining {
                 false -> capacity_outcome(),
                 true -> {
-                    let s1: WriteStep = append_bytes(error_out, 0u64, prefix);
-                    match s1.ok {
+                    let after_prefix: WriteStep = append_bytes(error_out, 0u64, prefix);
+                    match after_prefix.ok {
                         false -> capacity_outcome(),
                         true -> {
-                            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
-                            match s2.ok {
+                            let after_target_name: WriteStep = append_bytes(error_out, after_prefix.written, target_name);
+                            match after_target_name.ok {
                                 false -> capacity_outcome(),
                                 true -> {
-                                    let s3: WriteStep = append_bytes(error_out, s2.written, suffix);
-                                    match s3.ok {
+                                    let after_suffix: WriteStep = append_bytes(error_out, after_target_name.written, suffix);
+                                    match after_suffix.ok {
                                         false -> capacity_outcome(),
                                         true ->
                                             ChangeDecisionsReportOutcome {
@@ -541,7 +541,7 @@ machine fail_missing_doc(
                                                 resolutions_count: resolutions,
                                                 reads_count: reads,
                                                 report_written: 0u64,
-                                                error_written: s3.written
+                                                error_written: after_suffix.written
                                             }
                                     }
                                 }
@@ -570,40 +570,40 @@ machine fail_corrupt_doc(
     let prefix: @[u8] = "cannot resume review-";
     let mid: @[u8] = ".txt: ";
     let suffix: @[u8] = "; accepted project files are unchanged";
-    let b1: BudgetStep = consume_budget(error_out.length, prefix.length);
-    let outcome: ChangeDecisionsReportOutcome = match b1.fits {
+    let budget_step: BudgetStep = consume_budget(error_out.length, prefix.length);
+    let outcome: ChangeDecisionsReportOutcome = match budget_step.fits {
         false -> capacity_outcome(),
         true -> {
-            let b2: BudgetStep = consume_budget(b1.remaining, target_name.length);
-            match b2.fits {
+            let budget_step_2: BudgetStep = consume_budget(budget_step.remaining, target_name.length);
+            match budget_step_2.fits {
                 false -> capacity_outcome(),
                 true -> {
-                    let b3: BudgetStep = consume_budget(b2.remaining, mid.length);
-                    match b3.fits {
+                    let budget_step_3: BudgetStep = consume_budget(budget_step_2.remaining, mid.length);
+                    match budget_step_3.fits {
                         false -> capacity_outcome(),
                         true -> {
-                            let b4: BudgetStep = consume_budget(b3.remaining, parse_error.length);
-                            match b4.fits && suffix.length <= b4.remaining {
+                            let budget_step_4: BudgetStep = consume_budget(budget_step_3.remaining, parse_error.length);
+                            match budget_step_4.fits && suffix.length <= budget_step_4.remaining {
                                 false -> capacity_outcome(),
                                 true -> {
-                                    let s1: WriteStep = append_bytes(error_out, 0u64, prefix);
-                                    match s1.ok {
+                                    let after_prefix: WriteStep = append_bytes(error_out, 0u64, prefix);
+                                    match after_prefix.ok {
                                         false -> capacity_outcome(),
                                         true -> {
-                                            let s2: WriteStep = append_bytes(error_out, s1.written, target_name);
-                                            match s2.ok {
+                                            let after_target_name: WriteStep = append_bytes(error_out, after_prefix.written, target_name);
+                                            match after_target_name.ok {
                                                 false -> capacity_outcome(),
                                                 true -> {
-                                                    let s3: WriteStep = append_bytes(error_out, s2.written, mid);
-                                                    match s3.ok {
+                                                    let after_mid: WriteStep = append_bytes(error_out, after_target_name.written, mid);
+                                                    match after_mid.ok {
                                                         false -> capacity_outcome(),
                                                         true -> {
-                                                            let s4: WriteStep = append_bytes(error_out, s3.written, parse_error);
-                                                            match s4.ok {
+                                                            let after_parse_error: WriteStep = append_bytes(error_out, after_mid.written, parse_error);
+                                                            match after_parse_error.ok {
                                                                 false -> capacity_outcome(),
                                                                 true -> {
-                                                                    let s5: WriteStep = append_bytes(error_out, s4.written, suffix);
-                                                                    match s5.ok {
+                                                                    let after_suffix: WriteStep = append_bytes(error_out, after_parse_error.written, suffix);
+                                                                    match after_suffix.ok {
                                                                         false -> capacity_outcome(),
                                                                         true ->
                                                                             ChangeDecisionsReportOutcome {
@@ -613,7 +613,7 @@ machine fail_corrupt_doc(
                                                                                 resolutions_count: resolutions,
                                                                                 reads_count: reads,
                                                                                 report_written: 0u64,
-                                                                                error_written: s5.written
+                                                                                error_written: after_suffix.written
                                                                             }
                                                                     }
                                                                 }
@@ -667,25 +667,25 @@ machine append_audit_recommendations_loop(
                                     let name_slice: @[u8] = slice_text_span(text_pool, name_off, name_len);
                                     let id_prefix: [u8; 6] = entry.identity_prefix;
                                     let id_hex: [u8; 12] = encode_identity_prefix12(@id_prefix);
-                                    let s1: WriteStep = append_bytes(report_out, rep_cursor, "Audit recommended: ");
-                                    match s1.ok {
-                                        false -> s1,
+                                    let after_separator: WriteStep = append_bytes(report_out, rep_cursor, "Audit recommended: ");
+                                    match after_separator.ok {
+                                        false -> after_separator,
                                         true -> {
-                                            let s2: WriteStep = append_bytes(report_out, s1.written, name_slice);
-                                            match s2.ok {
-                                                false -> s2,
+                                            let after_name_slice: WriteStep = append_bytes(report_out, after_separator.written, name_slice);
+                                            match after_name_slice.ok {
+                                                false -> after_name_slice,
                                                 true -> {
-                                                    let s3: WriteStep = append_bytes(report_out, s2.written, " [");
-                                                    match s3.ok {
-                                                        false -> s3,
+                                                    let after_separator_2: WriteStep = append_bytes(report_out, after_name_slice.written, " [");
+                                                    match after_separator_2.ok {
+                                                        false -> after_separator_2,
                                                         true -> {
-                                                            let s4: WriteStep = append_bytes(report_out, s3.written, @id_hex[..]);
-                                                            match s4.ok {
-                                                                false -> s4,
+                                                            let after_id_hex: WriteStep = append_bytes(report_out, after_separator_2.written, @id_hex[..]);
+                                                            match after_id_hex.ok {
+                                                                false -> after_id_hex,
                                                                 true -> {
-                                                                    let s5: WriteStep = append_bytes(report_out, s4.written, "].\n");
-                                                                    match s5.ok {
-                                                                        false -> s5,
+                                                                    let after_separator_3: WriteStep = append_bytes(report_out, after_id_hex.written, "].\n");
+                                                                    match after_separator_3.ok {
+                                                                        false -> after_separator_3,
                                                                         true ->
                                                                             append_audit_recommendations_loop(
                                                                                 audits,
@@ -693,7 +693,7 @@ machine append_audit_recommendations_loop(
                                                                                 audit_index + 1u64,
                                                                                 audit_limit,
                                                                                 report_out,
-                                                                                s5.written
+                                                                                after_separator_3.written
                                                                             )
                                                                     }
                                                                 }
@@ -727,10 +727,10 @@ machine append_rejection_line(
     let outcome: WriteStep = match is_rejected {
         false -> WriteStep { ok: true, written: rep_cursor },
         true -> {
-            let second_value: WriteStep = append_bytes(report_out, rep_cursor, target_name);
-            match second_value.ok {
-                false -> second_value,
-                true -> append_bytes(report_out, second_value.written, ": one or more changes were rejected; this proposal cannot publish.\n")
+            let after_target_name: WriteStep = append_bytes(report_out, rep_cursor, target_name);
+            match after_target_name.ok {
+                false -> after_target_name,
+                true -> append_bytes(report_out, after_target_name.written, ": one or more changes were rejected; this proposal cannot publish.\n")
             }
         }
     };
@@ -757,26 +757,37 @@ machine append_target_report_lines(
     let outcome: WriteStep = match after_rej.ok {
         false -> after_rej,
         true -> {
-            let c1: WriteStep = append_bytes(report_out, after_rej.written, target_name);
-            match c1.ok {
-                false -> c1,
+            let after_target_name: WriteStep = append_bytes(report_out, after_rej.written, target_name);
+            match after_target_name.ok {
+                false -> after_target_name,
                 true -> {
-                    let c2: WriteStep = append_bytes(report_out, c1.written, ": checked ");
-                    match c2.ok {
-                        false -> c2,
+                    let after_separator: WriteStep = append_bytes(report_out, after_target_name.written, ": checked ");
+                    match after_separator.ok {
+                        false -> after_separator,
                         true -> {
-                            let dec: DecimalDigits = format_u64_decimal(source_package_count);
-                            let c3: WriteStep = append_bytes(report_out, c2.written, @dec.bytes[dec.start..20u64]);
-                            match c3.ok {
-                                false -> c3,
+                            let decimal_digits: DecimalDigits = format_u64_decimal(source_package_count);
+                            let after_decimal_bytes: WriteStep = append_bytes(
+                                report_out,
+                                after_separator.written,
+                                @decimal_digits.bytes[decimal_digits.start..20u64]
+                            );
+                            match after_decimal_bytes.ok {
+                                false -> after_decimal_bytes,
                                 true -> {
-                                    let c4: WriteStep = append_bytes(report_out, c3.written, " source packages.\n");
-                                    match c4.ok {
-                                        false -> c4,
+                                    let after_separator_2: WriteStep = append_bytes(report_out, after_decimal_bytes.written, " source packages.\n");
+                                    match after_separator_2.ok {
+                                        false -> after_separator_2,
                                         true -> {
                                             let audit_tail: @[AuditPackageEntry] = @audits[audit_start..audits.length];
                                             let audit_slice: @[AuditPackageEntry] = @audit_tail[0u64..audit_count];
-                                            append_audit_recommendations_loop(audit_slice, text_pool, 0u64, audit_slice.length, report_out, c4.written)
+                                            append_audit_recommendations_loop(
+                                                audit_slice,
+                                                text_pool,
+                                                0u64,
+                                                audit_slice.length,
+                                                report_out,
+                                                after_separator_2.written
+                                            )
                                         }
                                     }
                                 }
@@ -860,19 +871,19 @@ machine assemble_targets_loop(
         true -> {
             let row: ChangeDecisionTargetRow = targets[target_index];
             let name_off: u64 = row.target_name_offset;
-            let name_len: u64 = row.target_name_length;
+            let name_length: u64 = row.target_name_length;
             let err_off: u64 = row.parse_error_offset;
-            let err_len: u64 = row.parse_error_length;
+            let error_length: u64 = row.parse_error_length;
             let audit_start: u64 = row.audit_start;
             let audit_count: u64 = row.audit_count;
             match name_off <= text_pool.length && err_off <= text_pool.length && audit_start <= audits.length {
                 false -> invalid_input_outcome(),
                 true -> {
-                    match name_len <= text_pool.length - name_off && err_len <= text_pool.length - err_off && audit_count <= audits.length - audit_start {
+                    match name_length <= text_pool.length - name_off && error_length <= text_pool.length - err_off && audit_count <= audits.length - audit_start {
                         false -> invalid_input_outcome(),
                         true -> {
-                            let target_name: @[u8] = slice_text_span(text_pool, name_off, name_len);
-                            let parse_err: @[u8] = slice_text_span(text_pool, err_off, err_len);
+                            let target_name: @[u8] = slice_text_span(text_pool, name_off, name_length);
+                            let parse_err: @[u8] = slice_text_span(text_pool, err_off, error_length);
                             let add_bytes: u64 = match resume {
                                 true -> row.disk_bytes,
                                 false -> row.rendered_bytes
@@ -980,14 +991,14 @@ machine measure_audit_recommendations_loop(
                 false -> measure_audit_recommendations_loop(audits, audit_index + 1u64, audit_limit, remaining),
                 true -> {
                     // "Audit recommended: " (19) + name + " [" (2) + 12 hex + "].\n" (3) = 36 + name_length
-                    let s1: BudgetStep = consume_budget(remaining, 36u64);
-                    match s1.fits {
-                        false -> s1,
+                    let budget_step: BudgetStep = consume_budget(remaining, 36u64);
+                    match budget_step.fits {
+                        false -> budget_step,
                         true -> {
-                            let s2: BudgetStep = consume_budget(s1.remaining, entry.name_length);
-                            match s2.fits {
-                                false -> s2,
-                                true -> measure_audit_recommendations_loop(audits, audit_index + 1u64, audit_limit, s2.remaining)
+                            let budget_step_2: BudgetStep = consume_budget(budget_step.remaining, entry.name_length);
+                            match budget_step_2.fits {
+                                false -> budget_step_2,
+                                true -> measure_audit_recommendations_loop(audits, audit_index + 1u64, audit_limit, budget_step_2.remaining)
                             }
                         }
                     }
@@ -1000,7 +1011,7 @@ machine measure_audit_recommendations_loop(
 
 machine measure_target_report_lines(
     remaining: u64,
-    target_name_len: u64,
+    target_name_length: u64,
     is_rejected: bool8,
     source_package_count: u64,
     audits: @[AuditPackageEntry],
@@ -1010,34 +1021,34 @@ machine measure_target_report_lines(
     requires audit_start <= audits.length
     requires audit_count <= audits.length - audit_start
 {
-    let rej_len: u64 = ": one or more changes were rejected; this proposal cannot publish.\n".length;
+    let rej_length: u64 = ": one or more changes were rejected; this proposal cannot publish.\n".length;
     let after_rej: BudgetStep = match is_rejected {
         false -> BudgetStep { fits: true, remaining: remaining },
         true -> {
-            let second_value: BudgetStep = consume_budget(remaining, target_name_len);
+            let second_value: BudgetStep = consume_budget(remaining, target_name_length);
             match second_value.fits {
                 false -> second_value,
-                true -> consume_budget(second_value.remaining, rej_len)
+                true -> consume_budget(second_value.remaining, rej_length)
             }
         }
     };
     let outcome: BudgetStep = match after_rej.fits {
         false -> after_rej,
         true -> {
-            let dec: DecimalDigits = format_u64_decimal(source_package_count);
-            let digits_len: u64 = 20u64 - dec.start;
-            let checked_fixed: u64 = ": checked ".length + digits_len + " source packages.\n".length;
-            let c1: BudgetStep = consume_budget(after_rej.remaining, target_name_len);
-            match c1.fits {
-                false -> c1,
+            let decimal_digits: DecimalDigits = format_u64_decimal(source_package_count);
+            let digits_length: u64 = 20u64 - decimal_digits.start;
+            let checked_fixed: u64 = ": checked ".length + digits_length + " source packages.\n".length;
+            let budget_step: BudgetStep = consume_budget(after_rej.remaining, target_name_length);
+            match budget_step.fits {
+                false -> budget_step,
                 true -> {
-                    let c2: BudgetStep = consume_budget(c1.remaining, checked_fixed);
-                    match c2.fits {
-                        false -> c2,
+                    let budget_step_2: BudgetStep = consume_budget(budget_step.remaining, checked_fixed);
+                    match budget_step_2.fits {
+                        false -> budget_step_2,
                         true -> {
                             let audit_tail: @[AuditPackageEntry] = @audits[audit_start..audits.length];
                             let audit_slice: @[AuditPackageEntry] = @audit_tail[0u64..audit_count];
-                            measure_audit_recommendations_loop(audit_slice, 0u64, audit_slice.length, c2.remaining)
+                            measure_audit_recommendations_loop(audit_slice, 0u64, audit_slice.length, budget_step_2.remaining)
                         }
                     }
                 }
@@ -1059,7 +1070,7 @@ data PreflightDecisionsOutcome [copy] {
 machine preflight_targets_loop(
     targets: @[ChangeDecisionTargetRow],
     audits: @[AuditPackageEntry],
-    text_pool_len: u64,
+    text_pool_length: u64,
     target_index: u64,
     resume: bool8,
     byte_limit: u64,
@@ -1102,12 +1113,12 @@ machine preflight_targets_loop(
         true -> {
             let row: ChangeDecisionTargetRow = targets[target_index];
             let name_off: u64 = row.target_name_offset;
-            let name_len: u64 = row.target_name_length;
+            let name_length: u64 = row.target_name_length;
             let err_off: u64 = row.parse_error_offset;
-            let err_len: u64 = row.parse_error_length;
+            let error_length: u64 = row.parse_error_length;
             let audit_start: u64 = row.audit_start;
             let audit_count: u64 = row.audit_count;
-            match name_off <= text_pool_len && err_off <= text_pool_len && audit_start <= audits.length {
+            match name_off <= text_pool_length && err_off <= text_pool_length && audit_start <= audits.length {
                 false ->
                     PreflightDecisionsOutcome {
                         kind: CD_ERR_INVALID_INPUT,
@@ -1118,7 +1129,7 @@ machine preflight_targets_loop(
                         error_target_index: 0u64
                     },
                 true -> {
-                    match name_len <= text_pool_len - name_off && err_len <= text_pool_len - err_off && audit_count <= audits.length - audit_start {
+                    match name_length <= text_pool_length - name_off && error_length <= text_pool_length - err_off && audit_count <= audits.length - audit_start {
                         false ->
                             PreflightDecisionsOutcome {
                                 kind: CD_ERR_INVALID_INPUT,
@@ -1190,7 +1201,7 @@ machine preflight_targets_loop(
                                                                 true ->
                                                                     measure_target_report_lines(
                                                                         report_remaining,
-                                                                        name_len,
+                                                                        name_length,
                                                                         is_rejected,
                                                                         row.source_package_count,
                                                                         audits,
@@ -1201,7 +1212,7 @@ machine preflight_targets_loop(
                                                             preflight_targets_loop(
                                                                 targets,
                                                                 audits,
-                                                                text_pool_len,
+                                                                text_pool_length,
                                                                 target_index + 1u64,
                                                                 resume,
                                                                 byte_limit,
@@ -1316,11 +1327,11 @@ public machine assemble_change_decisions_report(
                             let name_off: u64 = row.target_name_offset;
                             let name_len: u64 = row.target_name_length;
                             let err_off: u64 = row.parse_error_offset;
-                            let err_len: u64 = row.parse_error_length;
+                            let error_length: u64 = row.parse_error_length;
                             match name_off <= text_pool.length && err_off <= text_pool.length {
                                 false -> invalid_input_outcome(),
                                 true -> {
-                                    match name_len <= text_pool.length - name_off && err_len <= text_pool.length - err_off {
+                                    match name_len <= text_pool.length - name_off && error_length <= text_pool.length - err_off {
                                         false -> invalid_input_outcome(),
                                         true ->
                                             fail_corrupt_doc(
@@ -1329,7 +1340,7 @@ public machine assemble_change_decisions_report(
                                                 preflight.resolutions_count,
                                                 preflight.reads_count,
                                                 slice_text_span(text_pool, name_off, name_len),
-                                                slice_text_span(text_pool, err_off, err_len),
+                                                slice_text_span(text_pool, err_off, error_length),
                                                 error_out
                                             )
                                     }

@@ -289,9 +289,9 @@ impl Graph {
         // temporaries. Inputs cannot be clobbered before their last use.
         let mut last = vec![None; self.count];
         let mut pinned = vec![None; self.count];
-        let mut reg = vec![31u32; self.count];
+        let mut register = vec![31u32; self.count];
         for register_index in 0..31 {
-            reg[register_index] = register_index as u32;
+            register[register_index] = register_index as u32;
             if live & (1 << register_index) != 0 {
                 let id = self.general_registers[register_index];
                 if id != register_index
@@ -327,8 +327,11 @@ impl Graph {
         let mut out = Vec::new();
         for (operation_index, &(location, operation, id)) in self.operations.iter().enumerate() {
             let mut release = |value_id: usize| {
-                if value_id >= 32 && last[value_id] == Some(operation_index) && reg[value_id] < 31 {
-                    free |= 1 << reg[value_id]
+                if value_id >= 32
+                    && last[value_id] == Some(operation_index)
+                    && register[value_id] < 31
+                {
+                    free |= 1 << register[value_id]
                 }
             };
             match operation {
@@ -367,30 +370,30 @@ impl Graph {
             };
             let instruction_word = match operation {
                 Op::Alu(opcode_word, first_operand, second_operand) => {
-                    reg[id] = take(id)?;
+                    register[id] = take(id)?;
                     opcode_word
-                        | reg[id]
-                        | (reg[first_operand] << 5)
-                        | second_operand.map_or(0, |other_id| reg[other_id] << 16)
+                        | register[id]
+                        | (register[first_operand] << 5)
+                        | second_operand.map_or(0, |other_id| register[other_id] << 16)
                 }
                 Op::Load(base, byte_offset) => {
-                    reg[id] = take(id)?;
-                    reg[id + 1] = take(id + 1)?;
+                    register[id] = take(id)?;
+                    register[id + 1] = take(id + 1)?;
                     encode_ldp_stp(
                         true,
                         PairRegClass::X,
-                        reg[id],
-                        reg[id + 1],
-                        reg[base],
+                        register[id],
+                        register[id + 1],
+                        register[base],
                         byte_offset,
                     )?
                 }
                 Op::Store(base, byte_offset, first_operand, second_operand) => encode_ldp_stp(
                     false,
                     PairRegClass::X,
-                    reg[first_operand],
-                    reg[second_operand],
-                    reg[base],
+                    register[first_operand],
+                    register[second_operand],
+                    register[base],
                     byte_offset,
                 )?,
             };

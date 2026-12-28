@@ -1,4 +1,4 @@
-use foreign_calls.omg as fc;
+use foreign_calls.omg;
 
 public trait ForeignCallsTests {
     machine run()
@@ -14,11 +14,11 @@ public machine run_foreign_calls_test<const Test: ForeignCallsTestFn>()
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,26 +30,26 @@ public machine test_covered_intervals_and_invocation_bytes()
     satisfies ForeignCallsTests::run
     crashes? Trap
 {
-    let attrs_ok: [|fc|::AttributionSpanRow; 2] = [
-        |fc|::AttributionSpanRow { code_offset: 0u64, byte_count: 4u64, text_offset: 100u64 },
-        |fc|::AttributionSpanRow { code_offset: 8u64, byte_count: 5u64, text_offset: 108u64 }
+    let attrs_ok: [|foreign_calls|::AttributionSpanRow; 2] = [
+        |foreign_calls|::AttributionSpanRow { code_offset: 0u64, byte_count: 4u64, text_offset: 100u64 },
+        |foreign_calls|::AttributionSpanRow { code_offset: 8u64, byte_count: 5u64, text_offset: 108u64 }
     ];
-    let attrs_adjacent: [|fc|::AttributionSpanRow; 2] = [
-        |fc|::AttributionSpanRow { code_offset: 0u64, byte_count: 4u64, text_offset: 100u64 },
-        |fc|::AttributionSpanRow { code_offset: 4u64, byte_count: 5u64, text_offset: 104u64 }
+    let attrs_adjacent: [|foreign_calls|::AttributionSpanRow; 2] = [
+        |foreign_calls|::AttributionSpanRow { code_offset: 0u64, byte_count: 4u64, text_offset: 100u64 },
+        |foreign_calls|::AttributionSpanRow { code_offset: 4u64, byte_count: 5u64, text_offset: 104u64 }
     ];
-    assert_true(|fc|::validate_covered_invocation_intervals(100u64, @attrs_ok[..]));
-    assert_true(!|fc|::validate_covered_invocation_intervals(100u64, @attrs_adjacent[..]));
-    assert_true(!|fc|::validate_covered_invocation_intervals(100u64, @attrs_ok[0u64..0u64]));
+    assert_true(|foreign_calls|::validate_covered_invocation_intervals(100u64, @attrs_ok[..]));
+    assert_true(!|foreign_calls|::validate_covered_invocation_intervals(100u64, @attrs_adjacent[..]));
+    assert_true(!|foreign_calls|::validate_covered_invocation_intervals(100u64, @attrs_ok[0u64..0u64]));
 
-    let spans: [|fc|::ByteSpan; 2] = [
-        |fc|::ByteSpan { offset: 0u64, byte_count: 4u64 },
-        |fc|::ByteSpan { offset: 6u64, byte_count: 5u64 }
+    let spans: [|foreign_calls|::ByteSpan; 2] = [
+        |foreign_calls|::ByteSpan { offset: 0u64, byte_count: 4u64 },
+        |foreign_calls|::ByteSpan { offset: 6u64, byte_count: 5u64 }
     ];
-    assert_true(|fc|::intervals_contain_span(@spans[..], 6u64, 5u64));
-    assert_true(!|fc|::intervals_contain_span(@spans[..], 5u64, 5u64));
-    assert_true(|fc|::intervals_intersect_span(@spans[..], 3u64, 2u64));
-    assert_true(!|fc|::intervals_intersect_span(@spans[..], 4u64, 2u64));
+    assert_true(|foreign_calls|::intervals_contain_span(@spans[..], 6u64, 5u64));
+    assert_true(!|foreign_calls|::intervals_contain_span(@spans[..], 5u64, 5u64));
+    assert_true(|foreign_calls|::intervals_intersect_span(@spans[..], 3u64, 2u64));
+    assert_true(!|foreign_calls|::intervals_intersect_span(@spans[..], 4u64, 2u64));
 
     let x86_obj: [u8; 12] = [
         0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x00u8, 0x00u8, 0xe8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x90u8
@@ -61,66 +61,69 @@ public machine test_covered_intervals_and_invocation_bytes()
         0x90u8, 0x90u8, 0x90u8, 0x91u8, 0xffu8, 0xffu8, 0xe8u8, 0x10u8, 0x00u8, 0x00u8, 0x00u8, 0x90u8
     ];
 
-    assert_true(|fc|::require_invocation_instruction(@spans[..], false, 0u64, 0u64, true, |fc|::ARCH_X86_64, 7u64, @x86_obj[..]));
-    assert_true(!|fc|::require_invocation_instruction(@spans[..], false, 0u64, 0u64, true, |fc|::ARCH_X86_64, 6u64, @x86_obj[..]));
+    assert_true(|foreign_calls|::require_invocation_instruction(@spans[..], false, 0u64, 0u64, true, |foreign_calls|::ARCH_X86_64, 7u64, @x86_obj[..]));
+    assert_true(!|foreign_calls|::require_invocation_instruction(@spans[..], false, 0u64, 0u64, true, |foreign_calls|::ARCH_X86_64, 6u64, @x86_obj[..]));
 
-    let muts: [|fc|::MutableRange; 1] = [|fc|::MutableRange { start: 7u64, end: 11u64 }];
-    assert_true(|fc|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_img_ok[..], @muts[..]));
-    assert_true(!|fc|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_img_bad[..], @muts[..]));
-    assert_true(!|fc|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_img_ok[..], @muts[0u64..0u64]));
-    assert_true(|fc|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_obj[..], @muts[0u64..0u64]));
+    let muts: [|foreign_calls|::MutableRange; 1] = [|foreign_calls|::MutableRange { start: 7u64, end: 11u64 }];
+    assert_true(|foreign_calls|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_img_ok[..], @muts[..]));
+    assert_true(!|foreign_calls|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_img_bad[..], @muts[..]));
+    assert_true(!|foreign_calls|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_img_ok[..], @muts[0u64..0u64]));
+    assert_true(|foreign_calls|::verify_covered_bytes(@spans[..], @x86_obj[..], @x86_obj[..], @x86_obj[..], @muts[0u64..0u64]));
 }
 
 public machine test_aarch64_invocation_and_structural_lane()
     satisfies ForeignCallsTests::run
     crashes? Trap
 {
-    let arm_spans: [|fc|::ByteSpan; 1] = [|fc|::ByteSpan { offset: 4u64, byte_count: 4u64 }];
+    let arm_spans: [|foreign_calls|::ByteSpan; 1] = [|foreign_calls|::ByteSpan { offset: 4u64, byte_count: 4u64 }];
     let arm_obj: [u8; 8] = [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x94u8];
-    assert_true(|fc|::require_invocation_instruction(@arm_spans[..], false, 0u64, 0u64, true, |fc|::ARCH_AARCH64, 4u64, @arm_obj[..]));
-    assert_true(!|fc|::require_invocation_instruction(@arm_spans[..], false, 0u64, 0u64, false, |fc|::ARCH_AARCH64, 4u64, @arm_obj[..]));
+    assert_true(|foreign_calls|::require_invocation_instruction(@arm_spans[..], false, 0u64, 0u64, true, |foreign_calls|::ARCH_AARCH64, 4u64, @arm_obj[..]));
+    assert_true(!|foreign_calls|::require_invocation_instruction(@arm_spans[..], false, 0u64, 0u64, false, |foreign_calls|::ARCH_AARCH64, 4u64, @arm_obj[..]));
 
     let caller_slots: [u64; 2] = [10u64, 20u64];
-    let order: [u64; 2] = [|fc|::PARAM_SCALAR, |fc|::PARAM_STRUCTURAL];
-    let arg_ok: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_SHARED_BORROW, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
-    let arg_owned: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_OWNED, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_OWNED, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
-    let arg_bad_word: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_SHARED_BORROW, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 4u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
+    let order: [u64; 2] = [
+        |foreign_calls|::PARAM_SCALAR,
+        |foreign_calls|::PARAM_STRUCTURAL
+    ];
+    let argument_ok: [|foreign_calls|::StructuralArgCheck; 1] = [|foreign_calls|::StructuralArgCheck { slot_id: 20u64, access: |foreign_calls|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |foreign_calls|::ACCESS_SHARED_BORROW, decl_multiplicity: |foreign_calls|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
+    let argument_owned: [|foreign_calls|::StructuralArgCheck; 1] = [|foreign_calls|::StructuralArgCheck { slot_id: 20u64, access: |foreign_calls|::ACCESS_OWNED, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |foreign_calls|::ACCESS_OWNED, decl_multiplicity: |foreign_calls|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
+    let argument_bad_word: [|foreign_calls|::StructuralArgCheck; 1] = [|foreign_calls|::StructuralArgCheck { slot_id: 20u64, access: |foreign_calls|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |foreign_calls|::ACCESS_SHARED_BORROW, decl_multiplicity: |foreign_calls|::MULT_UNRESTRICTED, operand_word_size: 4u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
 
-    assert_true(|fc|::validate_structural_parameter_lane(@arg_ok[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_OK);
-    assert_true(|fc|::validate_structural_parameter_lane(@arg_ok[..], @caller_slots[..], @order[..], 2u64, true, 8u64, 8u64) == |fc|::LANE_UNSUPPORTED);
-    assert_true(|fc|::validate_structural_parameter_lane(@arg_owned[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_UNSUPPORTED);
-    assert_true(|fc|::validate_structural_parameter_lane(@arg_bad_word[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_ERR);
+    assert_true(|foreign_calls|::validate_structural_parameter_lane(@argument_ok[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |foreign_calls|::LANE_OK);
+    assert_true(|foreign_calls|::validate_structural_parameter_lane(@argument_ok[..], @caller_slots[..], @order[..], 2u64, true, 8u64, 8u64) == |foreign_calls|::LANE_UNSUPPORTED);
+    assert_true(|foreign_calls|::validate_structural_parameter_lane(@argument_owned[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |foreign_calls|::LANE_UNSUPPORTED);
+    assert_true(|foreign_calls|::validate_structural_parameter_lane(@argument_bad_word[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |foreign_calls|::LANE_ERR);
 }
 
 public machine test_fail_closed_spans_and_structural_lane()
     satisfies ForeignCallsTests::run
     crashes? Trap
 {
-    let unsorted_spans: [|fc|::ByteSpan; 2] = [
-        |fc|::ByteSpan { offset: 6u64, byte_count: 4u64 },
-        |fc|::ByteSpan { offset: 0u64, byte_count: 4u64 }
+    let unsorted_spans: [|foreign_calls|::ByteSpan; 2] = [
+        |foreign_calls|::ByteSpan { offset: 6u64, byte_count: 4u64 },
+        |foreign_calls|::ByteSpan { offset: 0u64, byte_count: 4u64 }
     ];
-    let overlapping_spans: [|fc|::ByteSpan; 2] = [
-        |fc|::ByteSpan { offset: 0u64, byte_count: 5u64 },
-        |fc|::ByteSpan { offset: 4u64, byte_count: 4u64 }
+    let overlapping_spans: [|foreign_calls|::ByteSpan; 2] = [
+        |foreign_calls|::ByteSpan { offset: 0u64, byte_count: 5u64 },
+        |foreign_calls|::ByteSpan { offset: 4u64, byte_count: 4u64 }
     ];
     let bytes: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    let no_muts: [|fc|::MutableRange; 0] = [];
+    let no_muts: [|foreign_calls|::MutableRange; 0] = [];
 
     // Unsorted/overlapping spans fail closed: contain -> false, verify -> false, intersect -> true.
-    assert_true(!|fc|::intervals_contain_span(@unsorted_spans[..], 0u64, 4u64));
-    assert_true(!|fc|::intervals_contain_span(@overlapping_spans[..], 0u64, 4u64));
-    assert_true(|fc|::intervals_intersect_span(@unsorted_spans[..], 20u64, 2u64));
-    assert_true(|fc|::intervals_intersect_span(@overlapping_spans[..], 20u64, 2u64));
-    assert_true(!|fc|::verify_covered_bytes(@unsorted_spans[..], @bytes[..], @bytes[..], @bytes[..], @no_muts[..]));
-    assert_true(!|fc|::verify_covered_bytes(@overlapping_spans[..], @bytes[..], @bytes[..], @bytes[..], @no_muts[..]));
+    assert_true(!|foreign_calls|::intervals_contain_span(@unsorted_spans[..], 0u64, 4u64));
+    assert_true(!|foreign_calls|::intervals_contain_span(@overlapping_spans[..], 0u64, 4u64));
+    assert_true(|foreign_calls|::intervals_intersect_span(@unsorted_spans[..], 20u64, 2u64));
+    assert_true(|foreign_calls|::intervals_intersect_span(@overlapping_spans[..], 20u64, 2u64));
+    assert_true(!|foreign_calls|::verify_covered_bytes(@unsorted_spans[..], @bytes[..], @bytes[..], @bytes[..], @no_muts[..]));
+    assert_true(!|foreign_calls|::verify_covered_bytes(@overlapping_spans[..], @bytes[..], @bytes[..], @bytes[..], @no_muts[..]));
 
     // Unknown param_order tag and zero pointer geometry fail closed with LANE_ERR.
     let caller_slots: [u64; 1] = [20u64];
-    let bad_order: [u64; 2] = [9u64, |fc|::PARAM_STRUCTURAL];
-    let ok_order: [u64; 1] = [|fc|::PARAM_STRUCTURAL];
-    let arg_ok: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_SHARED_BORROW, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
-    let arg_zero_ptr: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_SHARED_BORROW, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 0u64, operand_shape_size: 0u64, operand_shape_align: 0u64 }];
-    assert_true(|fc|::validate_structural_parameter_lane(@arg_ok[..], @caller_slots[..], @bad_order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_ERR);
-    assert_true(|fc|::validate_structural_parameter_lane(@arg_zero_ptr[..], @caller_slots[..], @ok_order[..], 1u64, false, 0u64, 0u64) == |fc|::LANE_ERR);
+    let bad_order: [u64; 2] = [9u64, |foreign_calls|::PARAM_STRUCTURAL];
+    let ok_order: [u64; 1] = [|foreign_calls|::PARAM_STRUCTURAL];
+    let argument_ok: [|foreign_calls|::StructuralArgCheck; 1] = [|foreign_calls|::StructuralArgCheck { slot_id: 20u64, access: |foreign_calls|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |foreign_calls|::ACCESS_SHARED_BORROW, decl_multiplicity: |foreign_calls|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
+    let argument_zero_pointer: [|foreign_calls|::StructuralArgCheck; 1] = [|foreign_calls|::StructuralArgCheck { slot_id: 20u64, access: |foreign_calls|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |foreign_calls|::ACCESS_SHARED_BORROW, decl_multiplicity: |foreign_calls|::MULT_UNRESTRICTED, operand_word_size: 0u64, operand_shape_size: 0u64, operand_shape_align: 0u64 }];
+    assert_true(|foreign_calls|::validate_structural_parameter_lane(@argument_ok[..], @caller_slots[..], @bad_order[..], 2u64, false, 8u64, 8u64) == |foreign_calls|::LANE_ERR);
+    assert_true(|foreign_calls|::validate_structural_parameter_lane(@argument_zero_pointer[..], @caller_slots[..], @ok_order[..], 1u64, false, 0u64, 0u64) == |foreign_calls|::LANE_ERR);
 }

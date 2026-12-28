@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use arguments/directory_inputs.omg as directories;
 // Read process arguments in order. Only option scanning skips global --verbose flags.
 use {system}/arguments/arguments.omg as argv;
@@ -6,7 +6,7 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_tools;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
 use {cli_options}/build_section.omg as section;
@@ -33,7 +33,7 @@ public machine start(
 public machine release(
     args: Arguments
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let {
         index as _,
@@ -103,7 +103,7 @@ public machine option_value(
                         length > scratch.length -> OptionValue::ReadError,
                         !|policies|::take_value_admissible(@scratch[..length]) -> OptionValue::Refused { issue: |request|::OptionIssue::InvalidValue },
                         kind in ValueKind::Path -> OptionValue::Ready { value: index },
-                        |src|::validate_source_encoding(@scratch[..length]) in |src|::SourceEncoding::Invalid ->
+                        |source_tools|::validate_source_encoding(@scratch[..length]) in |source_tools|::SourceEncoding::Invalid ->
                             OptionValue::Refused { issue: |request|::OptionIssue::InvalidEncoding },
                         kind in ValueKind::Text -> OptionValue::Ready { value: index },
                         _ -> {
@@ -235,20 +235,20 @@ public machine copy_bytes_loop(
 }
 
 machine validate_guest_arguments_loop(
-    args: @mutable Arguments,
+    arguments: @mutable Arguments,
     scratch: @mutable [u8]
 ) -> bool8
     reaches |process|::ProcessArguments
     terminates?
 {
-    let outcome: bool8 = match next_value(args, scratch) {
+    let outcome: bool8 = match next_value(arguments, scratch) {
         |argv|::ArgumentRead::End -> true,
         |argv|::ArgumentRead::Ok { length } -> {
             match length <= scratch.length {
                 false -> false,
                 true ->
                     match |policies|::guest_argument_valid(@scratch[0u64..length]) {
-                        true -> validate_guest_arguments_loop(args, scratch),
+                        true -> validate_guest_arguments_loop(arguments, scratch),
                         false -> false
                     }
             }

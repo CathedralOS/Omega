@@ -124,20 +124,20 @@ public machine search_sorted_u64_presorted(
                     match first > target {
                         true -> SearchIndexResult { found: false, index: 0u64 },
                         _ -> {
-                            let last_idx: u64 = byte_length - 1u64;
-                            match last_idx == 0u64 {
+                            let last_index: u64 = byte_length - 1u64;
+                            match last_index == 0u64 {
                                 true -> SearchIndexResult { found: false, index: 1u64 },
                                 _ -> {
-                                    let last: u64 = sorted[last_idx];
+                                    let last: u64 = sorted[last_index];
                                     match last == target {
-                                        true -> SearchIndexResult { found: true, index: last_idx },
+                                        true -> SearchIndexResult { found: true, index: last_index },
                                         _ -> {
                                             match last < target {
                                                 true -> SearchIndexResult { found: false, index: byte_length },
                                                 _ -> {
-                                                    match last_idx == 1u64 {
+                                                    match last_index == 1u64 {
                                                         true -> SearchIndexResult { found: false, index: 1u64 },
-                                                        _ -> bsearch(sorted, byte_length, target, 1u64, last_idx - 1u64)
+                                                        _ -> bsearch(sorted, byte_length, target, 1u64, last_index - 1u64)
                                                     }
                                                 }
                                             }
@@ -597,14 +597,14 @@ public machine shared_build_library_cache_empty(
 // root matches, and falls back to fresh admission when another root is requested.
 public machine admit_shared_build_library_step(
     cache: @mutable SharedBuildLibraryCache,
-    req: SharedBuildLibraryRequest
+    shared_build_library_request: SharedBuildLibraryRequest
 ) -> u8 {
-    let outcome: u8 = match req.overlaps_declared_package_root {
+    let outcome: u8 = match shared_build_library_request.overlaps_declared_package_root {
         true -> SHARED_BUILD_LIB_ERR_SLOT_CONFLICT,
         _ -> {
-            match req.slot_occupied {
+            match shared_build_library_request.slot_occupied {
                 true -> {
-                    match req.slot_matches_root_and_kind {
+                    match shared_build_library_request.slot_matches_root_and_kind {
                         true -> SHARED_BUILD_LIB_REUSE_SLOT,
                         _ -> SHARED_BUILD_LIB_ERR_SLOT_CONFLICT
                     }
@@ -612,14 +612,14 @@ public machine admit_shared_build_library_step(
                 _ -> {
                     match cache.state == SHARED_CAPTURE_UNINITIALIZED {
                         true -> {
-                            match !req.fresh_capture_ok {
+                            match !shared_build_library_request.fresh_capture_ok {
                                 true -> {
                                     cache.state = SHARED_CAPTURE_ERR;
                                     cache.captured_root_id = 0u64;
                                     SHARED_BUILD_LIB_ERR_AUTHENTICATE
                                 },
                                 _ -> {
-                                    match !req.canonical_matches_requested {
+                                    match !shared_build_library_request.canonical_matches_requested {
                                         true -> {
                                             cache.state = SHARED_CAPTURE_ERR;
                                             cache.captured_root_id = 0u64;
@@ -627,7 +627,7 @@ public machine admit_shared_build_library_step(
                                         },
                                         _ -> {
                                             cache.state = SHARED_CAPTURE_OK;
-                                            cache.captured_root_id = req.requested_root_id;
+                                            cache.captured_root_id = shared_build_library_request.requested_root_id;
                                             SHARED_BUILD_LIB_ADMIT_CAPTURED
                                         }
                                     }
@@ -637,7 +637,7 @@ public machine admit_shared_build_library_step(
                         _ -> {
                             match cache.state == SHARED_CAPTURE_OK {
                                 true -> {
-                                    match cache.captured_root_id == req.requested_root_id {
+                                    match cache.captured_root_id == shared_build_library_request.requested_root_id {
                                         true -> SHARED_BUILD_LIB_ADMIT_CAPTURED,
                                         _ -> SHARED_BUILD_LIB_FALLBACK_FRESH_ADMIT
                                     }

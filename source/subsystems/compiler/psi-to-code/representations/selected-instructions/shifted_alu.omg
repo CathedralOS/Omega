@@ -20,24 +20,24 @@ public machine arithmetic_shr_u64(
 
 machine eval_extended_add_sub_u64(
     alu_aux: u8,
-    lhs: u64,
-    rhs: u64,
+    left_operand: u64,
+    right_operand: u64,
     encoded_ext: u8
 ) -> u64 {
     let opt: u8 = (encoded_ext >> 3u8) & 7u8;
     let imm3: u64 = (encoded_ext & 7u8) as u64;
-    let ext_rhs: u64 = match opt {
-        0u8 -> rhs & 255u64,
-        1u8 -> rhs & 65535u64,
-        2u8 -> rhs & 4294967295u64,
-        4u8 -> arithmetic_shr_u64(rhs <<% 56u64, 56u64),
-        5u8 -> arithmetic_shr_u64(rhs <<% 48u64, 48u64),
-        _ -> arithmetic_shr_u64(rhs <<% 32u64, 32u64)
+    let ext_right_operand: u64 = match opt {
+        0u8 -> right_operand & 255u64,
+        1u8 -> right_operand & 65535u64,
+        2u8 -> right_operand & 4294967295u64,
+        4u8 -> arithmetic_shr_u64(right_operand <<% 56u64, 56u64),
+        5u8 -> arithmetic_shr_u64(right_operand <<% 48u64, 48u64),
+        _ -> arithmetic_shr_u64(right_operand <<% 32u64, 32u64)
     };
-    let shifted: u64 = ext_rhs <<% imm3;
+    let shifted: u64 = ext_right_operand <<% imm3;
     transition alu_aux == 9u8 {
-        true -> lhs +% shifted,
-        false -> lhs -% shifted
+        true -> left_operand +% shifted,
+        false -> left_operand -% shifted
     }
 }
 
@@ -54,34 +54,34 @@ machine is_valid_shifted_or_ext_alu(
 
 machine eval_shifted_alu_u64(
     alu_aux: u8,
-    lhs: u64,
-    rhs: u64,
+    left_operand: u64,
+    right_operand: u64,
     encoded_shift: u8
 ) -> u64 {
     let outcome: u64 = match alu_aux == 9u8 || alu_aux == 10u8 {
-        true -> eval_extended_add_sub_u64(alu_aux, lhs, rhs, encoded_shift),
+        true -> eval_extended_add_sub_u64(alu_aux, left_operand, right_operand, encoded_shift),
         false -> {
             let shift_kind: u8 = (encoded_shift >> 6u8) & 3u8;
             let shift_amt: u64 = (encoded_shift & 63u8) as u64;
-            let shifted_rhs: u64 = match shift_kind {
-                0u8 -> rhs <<% shift_amt,
-                1u8 -> rhs >>% shift_amt,
-                2u8 -> arithmetic_shr_u64(rhs, shift_amt),
+            let shifted_right_operand: u64 = match shift_kind {
+                0u8 -> right_operand <<% shift_amt,
+                1u8 -> right_operand >>% shift_amt,
+                2u8 -> arithmetic_shr_u64(right_operand, shift_amt),
                 _ ->
                     match shift_amt == 0u64 {
-                        true -> rhs,
-                        false -> (rhs >> shift_amt) | (rhs <<% (64u64 -% shift_amt))
+                        true -> right_operand,
+                        false -> (right_operand >> shift_amt) | (right_operand <<% (64u64 -% shift_amt))
                     }
             };
             match alu_aux {
-                1u8 -> lhs +% shifted_rhs,
-                2u8 -> lhs -% shifted_rhs,
-                3u8 -> lhs & shifted_rhs,
-                4u8 -> lhs | shifted_rhs,
-                5u8 -> lhs ^ shifted_rhs,
-                6u8 -> lhs & (shifted_rhs ^ ALL_ONES_U64),
-                7u8 -> lhs | (shifted_rhs ^ ALL_ONES_U64),
-                _ -> lhs ^ (shifted_rhs ^ ALL_ONES_U64)
+                1u8 -> left_operand +% shifted_right_operand,
+                2u8 -> left_operand -% shifted_right_operand,
+                3u8 -> left_operand & shifted_right_operand,
+                4u8 -> left_operand | shifted_right_operand,
+                5u8 -> left_operand ^ shifted_right_operand,
+                6u8 -> left_operand & (shifted_right_operand ^ ALL_ONES_U64),
+                7u8 -> left_operand | (shifted_right_operand ^ ALL_ONES_U64),
+                _ -> left_operand ^ (shifted_right_operand ^ ALL_ONES_U64)
             }
         }
     };

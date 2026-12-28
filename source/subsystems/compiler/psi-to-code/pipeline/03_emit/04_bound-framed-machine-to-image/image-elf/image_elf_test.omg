@@ -1,40 +1,40 @@
 use tests/dynamic_size.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {native_image}/relocations.omg as image_reloc;
 use linked_executable.omg as linker;
 use dynamic/version_requirements.omg as requirements;
-use {wire}/codec_bytes.omg as cb;
-use {backend_target}/target_profile.omg as tp;
-use static_executable.omg as se;
-use dynamic/tables.omg as dt;
-use dynamic/layout.omg as dl;
-use dynamic/executable.omg as de;
-use dynamic/relocation.omg as dr;
-use shared_component.omg as sc;
-use dynamic/imports.omg as imp;
-use image_elf.omg as iee;
+use {wire}/codec_bytes.omg;
+use {backend_target}/target_profile.omg;
+use static_executable.omg;
+use dynamic/tables.omg;
+use dynamic/layout.omg;
+use dynamic/executable.omg;
+use dynamic/relocation.omg;
+use shared_component.omg;
+use dynamic/imports.omg;
+use image_elf.omg;
 use {published_object_verification}/containers/obj_verify.omg as ov;
 
 public data ElfTestBufs {
     file_buf: [u8; 262144];
     table_buf: [u8; 512];
     linker: |linker|::Workspace;
-    dyn_plan: |dl|::DynamicLayoutPlan;
-    dyn_frags: [|dt|::FileFragment; 32];
+    dyn_plan: |layout|::DynamicLayoutPlan;
+    dyn_frags: [|tables|::FileFragment; 32];
     imp_slot_to_row: [u32; 8];
     imp_reloc_counts: [u64; 8];
     imp_seen_ids: [u64; 8];
-    imp_requests: [|imp|::ElfImportRequest; 8];
+    imp_requests: [|imports|::ElfImportRequest; 8];
 }
 
 public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap;
 
 public machine with_elf_bufs<const Test: ElfTestFn>()
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    mutable bufs: ElfTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: ElfTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait ElfImageTests {
@@ -45,11 +45,11 @@ public trait ElfImageTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -61,15 +61,15 @@ public machine test_static_elf_sections_and_emission(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let empty: [u8; 0] = [];
     // AArch64 RET followed by the Linux entry stub. BL -4 calls offset zero.
-    require_ok(|cb|::write_u32(@mutable bufs.table_buf[..], 0, 0xd65f03c0u32).ok == true);
-    let framed: |se|::StaticEmitResult = |se|::emit_linux_framed_executable(
+    require_ok(|codec_bytes|::write_u32(@mutable bufs.table_buf[..], 0, 0xd65f03c0u32).ok == true);
+    let framed: |static_executable|::StaticEmitResult = |static_executable|::emit_linux_framed_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_AARCH64,
+        |target_profile|::ARCH_AARCH64,
         @mutable bufs.table_buf[..20],
         4,
         0,
@@ -77,16 +77,34 @@ public machine test_static_elf_sections_and_emission(
         0,
         1
     );
-    require_ok(framed.status == |se|::ELF_OK && framed.entry_address == |se|::IMAGE_BASE + 65540u64);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65540], bufs.file_buf[65541], bufs.file_buf[65542], bufs.file_buf[65543]) == 0x97ffffffu32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65544], bufs.file_buf[65545], bufs.file_buf[65546], bufs.file_buf[65547]) == 0xd2800bc8u32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65548], bufs.file_buf[65549], bufs.file_buf[65550], bufs.file_buf[65551]) == 0xd4000001u32);
-    require_ok(|se|::emit_linux_framed_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @mutable bufs.table_buf[..19], 4, 0, @empty[..], 0, 1).status == |se|::ELF_ERR_BUFFER_TOO_SMALL);
-    require_ok(|se|::emit_linux_framed_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @mutable bufs.table_buf[..20], 3, 0, @empty[..], 0, 1).status == |se|::ELF_ERR_INVALID_ENTRY);
-
-    let mapped: |se|::StaticEmitResult = |se|::emit_linux_framed_executable(
+    require_ok(framed.status == |static_executable|::ELF_OK && framed.entry_address == |static_executable|::IMAGE_BASE + 65540u64);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.file_buf[65540], bufs.file_buf[65541], bufs.file_buf[65542], bufs.file_buf[65543]) == 0x97ffffffu32);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.file_buf[65544], bufs.file_buf[65545], bufs.file_buf[65546], bufs.file_buf[65547]) == 0xd2800bc8u32);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.file_buf[65548], bufs.file_buf[65549], bufs.file_buf[65550], bufs.file_buf[65551]) == 0xd4000001u32);
+    require_ok(|static_executable|::emit_linux_framed_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_AARCH64,
+        |target_profile|::ARCH_AARCH64,
+        @mutable bufs.table_buf[..19],
+        4,
+        0,
+        @empty[..],
+        0,
+        1
+    ).status == |static_executable|::ELF_ERR_BUFFER_TOO_SMALL);
+    require_ok(|static_executable|::emit_linux_framed_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_AARCH64,
+        @mutable bufs.table_buf[..20],
+        3,
+        0,
+        @empty[..],
+        0,
+        1
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
+
+    let mapped: |static_executable|::StaticEmitResult = |static_executable|::emit_linux_framed_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_AARCH64,
         @mutable bufs.table_buf[..124],
         4,
         9000000,
@@ -94,12 +112,12 @@ public machine test_static_elf_sections_and_emission(
         0,
         1
     );
-    require_ok(mapped.status == |se|::ELF_OK && mapped.entry_address == |se|::IMAGE_BASE + 65540u64);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65540], bufs.file_buf[65541], bufs.file_buf[65542], bufs.file_buf[65543]) == 0xa9bf07e0u32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.file_buf[65644], bufs.file_buf[65645], bufs.file_buf[65646], bufs.file_buf[65647]) == 0x97ffffe5u32);
+    require_ok(mapped.status == |static_executable|::ELF_OK && mapped.entry_address == |static_executable|::IMAGE_BASE + 65540u64);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.file_buf[65540], bufs.file_buf[65541], bufs.file_buf[65542], bufs.file_buf[65543]) == 0xa9bf07e0u32);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.file_buf[65644], bufs.file_buf[65645], bufs.file_buf[65646], bufs.file_buf[65647]) == 0x97ffffe5u32);
 
     // x86-64 static layout without initialized data aligns PT_LOAD to 64 KiB and terminates at text_end.
-    let s_nodata: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_X86_64, 32u64, 0u64, 64u64, 16u64);
+    let s_nodata: |static_executable|::ElfSections = |static_executable|::plan_elf_sections(|target_profile|::ARCH_X86_64, 32u64, 0u64, 64u64, 16u64);
     require_ok(s_nodata.ok);
     require_ok(s_nodata.page_size == 65536u64);
     require_ok(s_nodata.text_offset == 65536u64);
@@ -110,7 +128,7 @@ public machine test_static_elf_sections_and_emission(
     require_ok(s_nodata.total_file_size == 65568u64);
 
     // AArch64 uses 64 KiB PT_LOAD page size so both text and data segments align to 0x1_0000.
-    let s_arm: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_AARCH64, 16u64, 8u64, 16u64, 8u64);
+    let s_arm: |static_executable|::ElfSections = |static_executable|::plan_elf_sections(|target_profile|::ARCH_AARCH64, 16u64, 8u64, 16u64, 8u64);
     require_ok(s_arm.ok);
     require_ok(s_arm.page_size == 65536u64);
     require_ok(s_arm.text_offset == 65536u64);
@@ -119,72 +137,72 @@ public machine test_static_elf_sections_and_emission(
     require_ok(s_arm.data_offset % 65536u64 == s_arm.data_address % 65536u64);
 
     // Negative twins: unknown architecture, zero alignment, and non-power-of-two alignment fail closed.
-    require_ok(|se|::elf_page_size(|tp|::ARCH_X86_64) == 65536u64);
-    require_ok(|se|::elf_page_size(|tp|::ARCH_AARCH64) == 65536u64);
-    require_ok(|se|::elf_page_size(|tp|::ARCH_RISCV64) == 65536u64);
-    require_ok(|se|::elf_page_size(|tp|::ARCH_WASM32) == 0u64);
-    require_ok(|se|::elf_page_size(99u8) == 0u64);
-    require_ok(!|se|::checked_align_u64(16u64, 0u64).some);
-    require_ok(!|se|::checked_align_u64(16u64, 3u64).some);
-    require_ok(|se|::checked_align_u64(16u64, 1u64).some == true);
-    require_ok(!|se|::plan_elf_sections(99u8, 16u64, 8u64, 16u64, 8u64).ok);
-    require_ok(!|se|::plan_elf_sections(|tp|::ARCH_X86_64, 16u64, 8u64, 16u64, 0u64).ok);
-    require_ok(!|se|::plan_elf_sections(|tp|::ARCH_X86_64, 16u64, 8u64, 16u64, 3u64).ok);
+    require_ok(|static_executable|::elf_page_size(|target_profile|::ARCH_X86_64) == 65536u64);
+    require_ok(|static_executable|::elf_page_size(|target_profile|::ARCH_AARCH64) == 65536u64);
+    require_ok(|static_executable|::elf_page_size(|target_profile|::ARCH_RISCV64) == 65536u64);
+    require_ok(|static_executable|::elf_page_size(|target_profile|::ARCH_WASM32) == 0u64);
+    require_ok(|static_executable|::elf_page_size(99u8) == 0u64);
+    require_ok(!|static_executable|::checked_align_u64(16u64, 0u64).some);
+    require_ok(!|static_executable|::checked_align_u64(16u64, 3u64).some);
+    require_ok(|static_executable|::checked_align_u64(16u64, 1u64).some == true);
+    require_ok(!|static_executable|::plan_elf_sections(99u8, 16u64, 8u64, 16u64, 8u64).ok);
+    require_ok(!|static_executable|::plan_elf_sections(|target_profile|::ARCH_X86_64, 16u64, 8u64, 16u64, 0u64).ok);
+    require_ok(!|static_executable|::plan_elf_sections(|target_profile|::ARCH_X86_64, 16u64, 8u64, 16u64, 3u64).ok);
 
     // Emit complete x86-64 static ET_EXEC image with 4-byte text and 8-byte data (total 8200 bytes).
     let text: [u8; 4] = [144u8, 144u8, 144u8, 195u8];
     let data: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
-    let bad_align: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let bad_align: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @text[..],
-        @data[..],
+        @data [..],
         0u64,
         16u64,
         0u64
     );
-    require_ok(bad_align.status == |se|::ELF_ERR_INVALID_ALIGNMENT);
-    let too_small: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    require_ok(bad_align.status == |static_executable|::ELF_ERR_INVALID_ALIGNMENT);
+    let too_small: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[0u64..8192u64],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @text[..],
-        @data[..],
+        @data [..],
         0u64,
         16u64,
         8u64
     );
-    require_ok(too_small.status == |se|::ELF_ERR_BUFFER_TOO_SMALL);
-    let emitted: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    require_ok(too_small.status == |static_executable|::ELF_ERR_BUFFER_TOO_SMALL);
+    let emitted: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @text[..],
-        @data[..],
+        @data [..],
         0u64,
         16u64,
         8u64
     );
-    require_ok(emitted.status == |se|::ELF_OK);
+    require_ok(emitted.status == |static_executable|::ELF_OK);
     require_ok(emitted.total_bytes == 131080u64);
     require_ok(bufs.file_buf[131072u64] == 1u8 && bufs.file_buf[131079u64] == 8u8);
     // Also verify data-free executable terminates at text_end (65540 bytes).
-    let emitted_small: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let emitted_small: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @text[..],
-        @data[0u64..0u64],
+        @data [0u64..0u64],
         0u64,
         32u64,
         8u64
     );
-    require_ok(emitted_small.status == |se|::ELF_OK);
+    require_ok(emitted_small.status == |static_executable|::ELF_OK);
     require_ok(emitted_small.total_bytes == 65540u64);
     require_ok(emitted_small.entry_address == 4259840u64);
     // Check ELF magic, class64, little-endian, ET_EXEC, EM_X86_64, and entry address.
     require_ok(bufs.file_buf[0u64] == 127u8 && bufs.file_buf[1u64] == 69u8 && bufs.file_buf[2u64] == 76u8 && bufs.file_buf[3u64] == 70u8);
     require_ok(bufs.file_buf[4u64] == 2u8 && bufs.file_buf[5u64] == 1u8);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[16u64], bufs.file_buf[17u64]) == |se|::ET_EXEC);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[18u64], bufs.file_buf[19u64]) == |se|::EM_X86_64);
-    require_ok(|cb|::u64_from_le_bytes(
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[16u64], bufs.file_buf[17u64]) == |static_executable|::ET_EXEC);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[18u64], bufs.file_buf[19u64]) == |static_executable|::EM_X86_64);
+    require_ok(|codec_bytes|::u64_from_le_bytes(
         bufs.file_buf[24u64],
         bufs.file_buf[25u64],
         bufs.file_buf[26u64],
@@ -197,67 +215,73 @@ public machine test_static_elf_sections_and_emission(
     // Check emitted .text payload at offset 65536.
     require_ok(bufs.file_buf[65536u64] == 144u8 && bufs.file_buf[65539u64] == 195u8);
     // Check unsupported target refusal.
-    let bad_arch: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let bad_arch: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_WASM32,
+        |target_profile|::ARCH_WASM32,
         @text[..],
-        @data[0u64..0u64],
+        @data [0u64..0u64],
         0u64,
         0u64,
         1u64
     );
-    require_ok(bad_arch.status == |se|::ELF_ERR_UNSUPPORTED_TARGET);
+    require_ok(bad_arch.status == |static_executable|::ELF_ERR_UNSUPPORTED_TARGET);
 }
 
 public machine test_dynamic_hashes_and_table_encoding(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     require_ok(|dynamic_size|::large_table_and_overflow());
     let empty_s: [u8; 0] = [];
-    require_ok(|dt|::elf_hash(@empty_s[..]) == 0u32);
-    require_ok(|dt|::gnu_hash(@empty_s[..]) == 5381u32);
+    require_ok(|tables|::elf_hash(@empty_s[..]) == 0u32);
+    require_ok(|tables|::gnu_hash(@empty_s[..]) == 5381u32);
 
     // Known test vectors: elf_hash("printf") = 0x077905a6, gnu_hash("printf") = 0x156b2bb8.
     let s_printf: [u8; 6] = "printf";
-    require_ok(|dt|::elf_hash(@s_printf[..]) == 125371814u32);
-    require_ok(|dt|::gnu_hash(@s_printf[..]) == 359345080u32);
+    require_ok(|tables|::elf_hash(@s_printf[..]) == 125371814u32);
+    require_ok(|tables|::gnu_hash(@s_printf[..]) == 359345080u32);
 
     let pool: [u8; 11] = "printfwrite";
-    let spans: [|dt|::NameSpan; 2] = [
-        |dt|::NameSpan { start: 0u64, len: 6u64 },
-        |dt|::NameSpan { start: 6u64, len: 5u64 }
+    let spans: [|tables|::NameSpan; 2] = [
+        |tables|::NameSpan { start: 0u64, len: 6u64 },
+        |tables|::NameSpan { start: 6u64, len: 5u64 }
     ];
     mutable sysv_buckets: [u32; 4];
     mutable sysv_chains: [u32; 5];
     mutable sysv_tails: [u32; 4];
-    let sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::build_sysv_hash_slices(
+    let sysv_header: |tables|::ElfSysvHashHeader = |tables|::build_sysv_hash_slices(
         @pool[..],
         @spans[..],
         @mutable sysv_buckets[..],
         @mutable sysv_chains[..],
         @mutable sysv_tails[..]
     );
-    require_ok(sysv_hdr.ok && sysv_hdr.bucket_count == 2u32 && sysv_hdr.chain_count == 3u32);
-    let r_sysv: |cb|::WriteResult = |dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, sysv_hdr, @sysv_buckets[..], @sysv_chains[..]);
+    require_ok(sysv_header.ok && sysv_header.bucket_count == 2u32 && sysv_header.chain_count == 3u32);
+    let r_sysv: |codec_bytes|::WriteResult = |tables|::encode_sysv_hash_slices(
+        @mutable bufs.table_buf[..],
+        0u64,
+        sysv_header,
+        @sysv_buckets[..],
+        @sysv_chains[..]
+    );
     require_ok(r_sysv.ok && r_sysv.next_pos == 28u64);
 
     mutable gnu_chains: [u32; 4];
-    let gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
-    require_ok(gnu_hdr.ok && gnu_hdr.bucket_count == 1u32 && gnu_hdr.symbol_offset == 1u32 && gnu_hdr.bucket0 == 1u32);
-    require_ok(gnu_hdr.bloom0 != 0u64);
+    let gnu_header: |tables|::ElfGnuHashHeader = |tables|::build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
+    require_ok(gnu_header.ok && gnu_header.bucket_count == 1u32 && gnu_header.symbol_offset == 1u32 && gnu_header.bucket0 == 1u32);
+    require_ok(gnu_header.bloom0 != 0u64);
     // First chain entry has stop bit 0 cleared; last entry has stop bit 0 set.
     require_ok((gnu_chains[0u64] & 1u32) == 0u32);
     require_ok((gnu_chains[1u64] & 1u32) == 1u32);
-    let r_gnu: |cb|::WriteResult = |dt|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, gnu_hdr, @gnu_chains[..]);
+    let r_gnu: |codec_bytes|::WriteResult = |tables|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, gnu_header, @gnu_chains[..]);
     require_ok(r_gnu.ok && r_gnu.next_pos == 36u64);
 
     // Dynamic symbol + versym + verneed encoding sizes.
-    let syms: [|dt|::ElfDynamicSymbol; 2] = [
-        |dt|::ElfDynamicSymbol {
+    let symbols: [|tables|::ElfDynamicSymbol; 2] = [
+        |tables|::ElfDynamicSymbol {
             name: 0u32,
             info: 0u8,
             other: 0u8,
@@ -265,7 +289,7 @@ public machine test_dynamic_hashes_and_table_encoding(
             value: 0u64,
             size: 0u64
         },
-        |dt|::ElfDynamicSymbol {
+        |tables|::ElfDynamicSymbol {
             name: 1u32,
             info: 18u8,
             other: 0u8,
@@ -274,23 +298,23 @@ public machine test_dynamic_hashes_and_table_encoding(
             size: 0u64
         }
     ];
-    let r_sym: |cb|::WriteResult = |dt|::encode_dynsym(@mutable bufs.table_buf[..], 0u64, @syms[..]);
+    let r_sym: |codec_bytes|::WriteResult = |tables|::encode_dynsym(@mutable bufs.table_buf[..], 0u64, @symbols[..]);
     require_ok(r_sym.ok && r_sym.next_pos == 48u64);
 
     let vers: [u16; 2] = [0u16, 2u16];
-    let r_vs: |cb|::WriteResult = |dt|::encode_versym(@mutable bufs.table_buf[..], 0u64, @vers[..]);
+    let r_vs: |codec_bytes|::WriteResult = |tables|::encode_versym(@mutable bufs.table_buf[..], 0u64, @vers[..]);
     require_ok(r_vs.ok && r_vs.next_pos == 4u64);
 
-    let auxs: [|dt|::ElfVersionNeedAuxiliary; 1] = [|dt|::ElfVersionNeedAuxiliary { hash: 12345u32, flags: 0u16, other: 2u16, name: 8u32, next_offset: 0u32 }];
-    let needs: [|dt|::ElfVersionNeed; 1] = [|dt|::ElfVersionNeed { version: 1u16, count: 1u16, file: 1u32, auxiliary_offset: 16u32, next_offset: 0u32, aux_start: 0u64 }];
-    let r_vn: |cb|::WriteResult = |dt|::encode_verneed(@mutable bufs.table_buf[..], 0u64, @needs[..], @auxs[..]);
+    let auxs: [|tables|::ElfVersionNeedAuxiliary; 1] = [|tables|::ElfVersionNeedAuxiliary { hash: 12345u32, flags: 0u16, other: 2u16, name: 8u32, next_offset: 0u32 }];
+    let needs: [|tables|::ElfVersionNeed; 1] = [|tables|::ElfVersionNeed { version: 1u16, count: 1u16, file: 1u32, auxiliary_offset: 16u32, next_offset: 0u32, aux_start: 0u64 }];
+    let r_vn: |codec_bytes|::WriteResult = |tables|::encode_verneed(@mutable bufs.table_buf[..], 0u64, @needs[..], @auxs[..]);
     require_ok(r_vn.ok && r_vn.next_pos == 32u64);
 
     // Dynamic table encoding: 1 DT_NEEDED + 18 rows (with verneed) = 19 * 16 = 304 bytes.
     let needed: [u32; 1] = [1u32];
-    let byte_size: |cb|::OptU64 = |dt|::dynamic_table_byte_size(1u64, true);
+    let byte_size: |codec_bytes|::OptU64 = |tables|::dynamic_table_byte_size(1u64, true);
     require_ok(byte_size.some && byte_size.value == 304u64);
-    let addrs: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
+    let addrs: |tables|::DynamicTableAddresses = |tables|::DynamicTableAddresses {
         got_plt: 4206592u64,
         sysv_hash: 4194816u64,
         gnu_hash: 4194912u64,
@@ -301,10 +325,10 @@ public machine test_dynamic_hashes_and_table_encoding(
         versym: 4194880u64,
         verneed: 4194896u64
     };
-    let r_dyn: |cb|::WriteResult = |dt|::encode_dynamic_table(@mutable bufs.table_buf[..], 0u64, @needed[..], 32u64, 24u64, 0u64, 1u64, @addrs);
+    let r_dyn: |codec_bytes|::WriteResult = |tables|::encode_dynamic_table(@mutable bufs.table_buf[..], 0u64, @needed[..], 32u64, 24u64, 0u64, 1u64, @addrs);
     require_ok(r_dyn.ok && r_dyn.next_pos == 304u64);
     // Final row is DT_NULL (0, 0).
-    let last_tag: u64 = |cb|::u64_from_le_bytes(
+    let last_tag: u64 = |codec_bytes|::u64_from_le_bytes(
         bufs.table_buf[288u64],
         bufs.table_buf[289u64],
         bufs.table_buf[290u64],
@@ -314,30 +338,30 @@ public machine test_dynamic_hashes_and_table_encoding(
         bufs.table_buf[294u64],
         bufs.table_buf[295u64]
     );
-    require_ok(last_tag == |dt|::DT_NULL);
+    require_ok(last_tag == |tables|::DT_NULL);
 }
 
 public machine test_dynamic_layout_envelopes_and_fragments(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let _touch: u8 = bufs.table_buf[0u64];
     // AArch64 ADRP exact 4 KiB page boundaries: [-2^20, +2^20 - 1] pages.
     let source: u64 = 10737418240u64; // 0x2_8000_0000
-    require_ok(|dt|::aarch64_page_delta_covers_extent(source, source + 4294963200u64, 4096u64));
-    require_ok(!|dt|::aarch64_page_delta_covers_extent(source, source + 4294967296u64, 4u64));
-    require_ok(|dt|::aarch64_page_delta_covers_extent(source, source - 4294967296u64, 4096u64));
-    require_ok(!|dt|::aarch64_page_delta_covers_extent(source, source - 4294971392u64, 4u64));
-    require_ok(!|dt|::aarch64_page_delta_covers_extent(source, source, 0u64));
+    require_ok(|tables|::aarch64_page_delta_covers_extent(source, source + 4294963200u64, 4096u64));
+    require_ok(!|tables|::aarch64_page_delta_covers_extent(source, source + 4294967296u64, 4u64));
+    require_ok(|tables|::aarch64_page_delta_covers_extent(source, source - 4294967296u64, 4096u64));
+    require_ok(!|tables|::aarch64_page_delta_covers_extent(source, source - 4294971392u64, 4u64));
+    require_ok(!|tables|::aarch64_page_delta_covers_extent(source, source, 0u64));
 
     // Valid R, RX, RW PT_LOAD triple.
-    let good_phdrs: [|dt|::PlannedProgramHeader; 3] = [
-        |dt|::PlannedProgramHeader {
-            segment_type: |se|::PT_LOAD,
-            flags: |se|::PF_R,
+    let good_phdrs: [|tables|::PlannedProgramHeader; 3] = [
+        |tables|::PlannedProgramHeader {
+            segment_type: |static_executable|::PT_LOAD,
+            flags: |static_executable|::PF_R,
             file_offset: 0u64,
             virtual_address: 4194304u64,
             physical_address: 4194304u64,
@@ -345,9 +369,9 @@ public machine test_dynamic_layout_envelopes_and_fragments(
             memory_size: 1024u64,
             alignment: 4096u64
         },
-        |dt|::PlannedProgramHeader {
-            segment_type: |se|::PT_LOAD,
-            flags: |se|::PF_R | |se|::PF_X,
+        |tables|::PlannedProgramHeader {
+            segment_type: |static_executable|::PT_LOAD,
+            flags: |static_executable|::PF_R | |static_executable|::PF_X,
             file_offset: 4096u64,
             virtual_address: 4198400u64,
             physical_address: 4198400u64,
@@ -355,9 +379,9 @@ public machine test_dynamic_layout_envelopes_and_fragments(
             memory_size: 512u64,
             alignment: 4096u64
         },
-        |dt|::PlannedProgramHeader {
-            segment_type: |se|::PT_LOAD,
-            flags: |se|::PF_R | |se|::PF_W,
+        |tables|::PlannedProgramHeader {
+            segment_type: |static_executable|::PT_LOAD,
+            flags: |static_executable|::PF_R | |static_executable|::PF_W,
             file_offset: 8192u64,
             virtual_address: 4202496u64,
             physical_address: 4202496u64,
@@ -366,52 +390,55 @@ public machine test_dynamic_layout_envelopes_and_fragments(
             alignment: 4096u64
         }
     ];
-    require_ok(|dt|::validate_pt_load_headers(@good_phdrs[..], 4096u64) == |dt|::LAYOUT_OK);
+    require_ok(|tables|::validate_pt_load_headers(@good_phdrs[..], 4096u64) == |tables|::LAYOUT_OK);
 
     // W+X violation is rejected.
-    let bad_wx: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R | |se|::PF_W | |se|::PF_X, file_offset: 4096u64, virtual_address: 4198400u64, physical_address: 4198400u64, file_size: 64u64, memory_size: 64u64, alignment: 4096u64 }];
-    require_ok(|dt|::validate_pt_load_headers(@bad_wx[..], 4096u64) == |dt|::LAYOUT_ERR_WX_POLICY);
+    let bad_wx: [|tables|::PlannedProgramHeader; 1] = [|tables|::PlannedProgramHeader { segment_type: |static_executable|::PT_LOAD, flags: |static_executable|::PF_R | |static_executable|::PF_W | |static_executable|::PF_X, file_offset: 4096u64, virtual_address: 4198400u64, physical_address: 4198400u64, file_size: 64u64, memory_size: 64u64, alignment: 4096u64 }];
+    require_ok(|tables|::validate_pt_load_headers(@bad_wx[..], 4096u64) == |tables|::LAYOUT_ERR_WX_POLICY);
 
     // Fragment disjointness check: accepts unsorted disjoint spans, rejects overlapping spans.
-    let ok_frags: [|dt|::FileFragment; 3] = [
-        |dt|::FileFragment { start: 4096u64, end: 4200u64 },
-        |dt|::FileFragment { start: 0u64, end: 344u64 },
-        |dt|::FileFragment { start: 344u64, end: 512u64 }
+    let ok_fragments: [|tables|::FileFragment; 3] = [
+        |tables|::FileFragment { start: 4096u64, end: 4200u64 },
+        |tables|::FileFragment { start: 0u64, end: 344u64 },
+        |tables|::FileFragment { start: 344u64, end: 512u64 }
     ];
-    mutable small_sorted: [|dt|::FileFragment; 4];
-    require_ok(|dt|::require_disjoint_fragments_with_scratch(@ok_frags[..], @mutable small_sorted[..]));
+    mutable small_sorted: [|tables|::FileFragment; 4];
+    require_ok(|tables|::require_disjoint_fragments_with_scratch(@ok_fragments[..], @mutable small_sorted[..]));
 
-    let bad_frags: [|dt|::FileFragment; 2] = [
-        |dt|::FileFragment { start: 100u64, end: 200u64 },
-        |dt|::FileFragment { start: 199u64, end: 250u64 }
+    let bad_fragments: [|tables|::FileFragment; 2] = [
+        |tables|::FileFragment { start: 100u64, end: 200u64 },
+        |tables|::FileFragment { start: 199u64, end: 250u64 }
     ];
-    require_ok(!|dt|::require_disjoint_fragments_with_scratch(@bad_frags[..], @mutable small_sorted[..]));
+    require_ok(!|tables|::require_disjoint_fragments_with_scratch(@bad_fragments[..], @mutable small_sorted[..]));
 
     // Scratch-backed disjointness check lifts the 32-fragment cap for unsorted fragments and fails closed on short scratch.
-    mutable many_frags: [|dt|::FileFragment; 36];
-    init_rev_frags_loop(@mutable many_frags[..], 0u64);
-    mutable many_sorted: [|dt|::FileFragment; 36];
-    require_ok(|iee|::elf_require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
-    mutable short_sorted: [|dt|::FileFragment; 35];
-    require_ok(!|iee|::elf_require_disjoint_fragments_with_scratch(@many_frags[..], @mutable short_sorted[..]));
-    many_frags[10u64] = |dt|::FileFragment { start: many_frags[11u64].start, end: many_frags[11u64].end };
-    require_ok(!|iee|::elf_require_disjoint_fragments_with_scratch(@many_frags[..], @mutable many_sorted[..]));
+    mutable many_fragments: [|tables|::FileFragment; 36];
+    init_rev_frags_loop(@mutable many_fragments[..], 0u64);
+    mutable many_sorted: [|tables|::FileFragment; 36];
+    require_ok(|image_elf|::elf_require_disjoint_fragments_with_scratch(@many_fragments[..], @mutable many_sorted[..]));
+    mutable short_sorted: [|tables|::FileFragment; 35];
+    require_ok(!|image_elf|::elf_require_disjoint_fragments_with_scratch(@many_fragments[..], @mutable short_sorted[..]));
+    many_fragments[10u64] = |tables|::FileFragment {
+        start: many_fragments[11u64].start,
+        end: many_fragments[11u64].end
+    };
+    require_ok(!|image_elf|::elf_require_disjoint_fragments_with_scratch(@many_fragments[..], @mutable many_sorted[..]));
 }
 
 machine init_rev_frags_loop(
-    out: @mutable [|dt|::FileFragment],
+    output: @mutable [|tables|::FileFragment],
     index: u64
 )
-    requires out.length <= 1024u64 && index <= out.length
-    terminates by out.length - index
+    requires output.length <= 1024u64 && index <= output.length
+    terminates by output.length - index
 {
-    match index < out.length {
+    match index < output.length {
         false -> {},
         true -> {
-            let rev: u64 = (out.length - 1u64) - index;
+            let rev: u64 = (output.length - 1u64) - index;
             let base: u64 = rev * 16u64;
-            out[index] = |dt|::FileFragment { start: base, end: base + 8u64 };
-            init_rev_frags_loop(out, index + 1u64)
+            output[index] = |tables|::FileFragment { start: base, end: base + 8u64 };
+            init_rev_frags_loop(output, index + 1u64)
         }
     };
 }
@@ -420,7 +447,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let interp: [u8; 28] = "/lib64/ld-linux-x86-64.so.2\0";
@@ -456,11 +483,11 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
     let text: [u8; 8] = [0x31u8, 0xffu8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8];
     let data: [u8; 8] = [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8];
 
-    let dyn_sz: |cb|::OptU64 = |dt|::dynamic_table_byte_size(1u64, true);
+    let dyn_sz: |codec_bytes|::OptU64 = |tables|::dynamic_table_byte_size(1u64, true);
     require_ok(dyn_sz.some && dyn_sz.value == 304u64);
 
-    let inp: |dl|::DynamicLayoutInputs = |dl|::DynamicLayoutInputs {
-        arch: |tp|::ARCH_X86_64,
+    let inp: |layout|::DynamicLayoutInputs = |layout|::DynamicLayoutInputs {
+        arch: |target_profile|::ARCH_X86_64,
         text_len: 8u64,
         data_len: 8u64,
         bss_size: 32u64,
@@ -481,17 +508,17 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         rela_dyn_len: 0u64,
         dynamic_len: 304u64
     };
-    require_ok(|dl|::plan_dynamic_layout(inp, @mutable bufs.dyn_plan));
+    require_ok(|layout|::plan_dynamic_layout(inp, @mutable bufs.dyn_plan));
     require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 65536u64 && bufs.dyn_plan.total_file_size <= 262144u64);
-    require_ok(bufs.dyn_plan.program_headers[0u64].segment_type == |se|::PT_INTERP);
-    require_ok(bufs.dyn_plan.program_headers[1u64].flags == |se|::PF_R);
-    require_ok(bufs.dyn_plan.program_headers[2u64].flags == (|se|::PF_R | |se|::PF_X));
-    require_ok(bufs.dyn_plan.program_headers[3u64].flags == (|se|::PF_R | |se|::PF_W));
-    require_ok(bufs.dyn_plan.program_headers[4u64].segment_type == |se|::PT_DYNAMIC);
+    require_ok(bufs.dyn_plan.program_headers[0u64].segment_type == |static_executable|::PT_INTERP);
+    require_ok(bufs.dyn_plan.program_headers[1u64].flags == |static_executable|::PF_R);
+    require_ok(bufs.dyn_plan.program_headers[2u64].flags == (|static_executable|::PF_R | |static_executable|::PF_X));
+    require_ok(bufs.dyn_plan.program_headers[3u64].flags == (|static_executable|::PF_R | |static_executable|::PF_W));
+    require_ok(bufs.dyn_plan.program_headers[4u64].segment_type == |static_executable|::PT_DYNAMIC);
 
     // Encode .dynamic table using exact planned section addresses.
     let needed: [u32; 1] = [1u32];
-    let addrs: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
+    let addrs: |tables|::DynamicTableAddresses = |tables|::DynamicTableAddresses {
         got_plt: bufs.dyn_plan.sections[9u64].virtual_address,
         sysv_hash: bufs.dyn_plan.sections[4u64].virtual_address,
         gnu_hash: bufs.dyn_plan.sections[7u64].virtual_address,
@@ -502,14 +529,14 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         versym: bufs.dyn_plan.sections[5u64].virtual_address,
         verneed: bufs.dyn_plan.sections[6u64].virtual_address
     };
-    let r_dyn: |cb|::WriteResult = |dt|::encode_dynamic_table(@mutable bufs.table_buf[..], 0u64, @needed[..], 16u64, 24u64, 0u64, 1u64, @addrs);
+    let r_dyn: |codec_bytes|::WriteResult = |tables|::encode_dynamic_table(@mutable bufs.table_buf[..], 0u64, @needed[..], 16u64, 24u64, 0u64, 1u64, @addrs);
     require_ok(r_dyn.ok && r_dyn.next_pos == 304u64);
 
     // Emit the full 14-section, 5-phdr dynamic ELF64 executable!
-    let emitted: |de|::DynamicEmitResult = |de|::emit_dynamic_elf_executable(
+    let emitted: |executable|::DynamicEmitResult = |executable|::emit_dynamic_elf_executable(
         @bufs.dyn_plan,
         @text[..],
-        @data[..],
+        @data [..],
         @interp[..],
         @dynstr[..],
         @dynsym[..],
@@ -525,18 +552,18 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         @mutable bufs.file_buf[..],
         @mutable bufs.dyn_frags[..]
     );
-    require_ok(emitted.status == |de|::DYN_EMIT_OK && emitted.total_bytes == bufs.dyn_plan.total_file_size && emitted.fragment_count == 16u64);
+    require_ok(emitted.status == |executable|::DYN_EMIT_OK && emitted.total_bytes == bufs.dyn_plan.total_file_size && emitted.fragment_count == 16u64);
     // Verify ELF64 header: e_phnum=5, e_shnum=14, e_shstrndx=13, e_shoff=shdr_file_offset.
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[56u64], bufs.file_buf[57u64]) == 5u16);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 14u16);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 13u16);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[56u64], bufs.file_buf[57u64]) == 5u16);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 14u16);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 13u16);
     require_ok(bufs.file_buf[65536u64] == 0x31u8 && bufs.file_buf[65543u64] == 0xc3u8);
 
     // Payload size drift must be rejected cleanly.
-    let drifted: |de|::DynamicEmitResult = |de|::emit_dynamic_elf_executable(
+    let drifted: |executable|::DynamicEmitResult = |executable|::emit_dynamic_elf_executable(
         @bufs.dyn_plan,
         @text[..],
-        @data[..],
+        @data [..],
         @interp[0..10],
         @dynstr[..],
         @dynsym[..],
@@ -552,11 +579,11 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         @mutable bufs.file_buf[..],
         @mutable bufs.dyn_frags[..]
     );
-    require_ok(drifted.status == |de|::DYN_EMIT_ERR_SIZE_DRIFT);
+    require_ok(drifted.status == |executable|::DYN_EMIT_ERR_SIZE_DRIFT);
 
     // Verify AArch64 64 KiB page planning also succeeds cleanly.
-    let arm_inp: |dl|::DynamicLayoutInputs = |dl|::DynamicLayoutInputs {
-        arch: |tp|::ARCH_AARCH64,
+    let arm_inp: |layout|::DynamicLayoutInputs = |layout|::DynamicLayoutInputs {
+        arch: |target_profile|::ARCH_AARCH64,
         text_len: 8u64,
         data_len: 8u64,
         bss_size: 16u64,
@@ -577,7 +604,7 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
         rela_dyn_len: 0u64,
         dynamic_len: 304u64
     };
-    require_ok(|dl|::plan_dynamic_layout(arm_inp, @mutable bufs.dyn_plan));
+    require_ok(|layout|::plan_dynamic_layout(arm_inp, @mutable bufs.dyn_plan));
     require_ok(bufs.dyn_plan.ok && bufs.dyn_plan.text_file_offset == 65536u64 && bufs.dyn_plan.program_headers[2u64].alignment == 65536u64);
 }
 
@@ -585,26 +612,26 @@ public machine test_dynamic_relocation_and_shared_component_elf(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Validate x86-64 CALL rel32 and AArch64 BL placeholders + general .data slot.
     let x64_text: [u8; 6] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
-    let cs_x64: |dr|::CallSiteResult = |dr|::validate_call_site(|tp|::ARCH_X86_64, @x64_text[..], 2u64, 4u64);
-    require_ok(cs_x64.status == |dr|::RELOC_OK && cs_x64.instruction_offset == 1u64);
-    require_ok(|dr|::validate_call_site(|tp|::ARCH_X86_64, @x64_text[..], 0u64, 4u64).status == |dr|::RELOC_ERR_INVALID);
+    let cs_x64: |relocation|::CallSiteResult = |relocation|::validate_call_site(|target_profile|::ARCH_X86_64, @x64_text[..], 2u64, 4u64);
+    require_ok(cs_x64.status == |relocation|::RELOC_OK && cs_x64.instruction_offset == 1u64);
+    require_ok(|relocation|::validate_call_site(|target_profile|::ARCH_X86_64, @x64_text[..], 0u64, 4u64).status == |relocation|::RELOC_ERR_INVALID);
 
     let a64_text: [u8; 4] = [0u8, 0u8, 0u8, 0x94u8];
-    let cs_a64: |dr|::CallSiteResult = |dr|::validate_call_site(|tp|::ARCH_AARCH64, @a64_text[..], 0u64, 4u64);
-    require_ok(cs_a64.status == |dr|::RELOC_OK && cs_a64.instruction_offset == 0u64);
-    require_ok(|dr|::validate_general_slot(16u64, 8u64, 8u64) == |dr|::RELOC_OK);
-    require_ok(|dr|::validate_general_slot(16u64, 4u64, 8u64) == |dr|::RELOC_ERR_INVALID);
+    let cs_a64: |relocation|::CallSiteResult = |relocation|::validate_call_site(|target_profile|::ARCH_AARCH64, @a64_text[..], 0u64, 4u64);
+    require_ok(cs_a64.status == |relocation|::RELOC_OK && cs_a64.instruction_offset == 0u64);
+    require_ok(|relocation|::validate_general_slot(16u64, 8u64, 8u64) == |relocation|::RELOC_OK);
+    require_ok(|relocation|::validate_general_slot(16u64, 4u64, 8u64) == |relocation|::RELOC_ERR_INVALID);
 
     // 2. Encode Elf64_Rela table.
-    let relas: [|dr|::ElfRelaEntry; 1] = [|dr|::ElfRelaEntry { offset: 0x402018u64, symbol_index: 1u32, reloc_type: |dr|::R_X86_64_JUMP_SLOT, addend: 0i64 }];
-    let rw: |cb|::WriteResult = |dr|::encode_rela_table(@mutable bufs.table_buf[..], 0u64, @relas[..]);
+    let relas: [|relocation|::ElfRelaEntry; 1] = [|relocation|::ElfRelaEntry { offset: 0x402018u64, symbol_index: 1u32, reloc_type: |relocation|::R_X86_64_JUMP_SLOT, addend: 0i64 }];
+    let rw: |codec_bytes|::WriteResult = |relocation|::encode_rela_table(@mutable bufs.table_buf[..], 0u64, @relas[..]);
     require_ok(rw.ok && rw.next_pos == 24u64);
-    require_ok(|cb|::u64_from_le_bytes(
+    require_ok(|codec_bytes|::u64_from_le_bytes(
         bufs.table_buf[8u64],
         bufs.table_buf[9u64],
         bufs.table_buf[10u64],
@@ -620,41 +647,41 @@ public machine test_dynamic_relocation_and_shared_component_elf(
     bufs.table_buf[1u64] = 0u8;
     bufs.table_buf[2u64] = 0u8;
     bufs.table_buf[3u64] = 0u8;
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_X86_PC_REL32, 0x401000u64, 0x401014u64) == |dr|::RELOC_OK);
-    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 16u32);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |relocation|::FIXUP_X86_PC_REL32, 0x401000u64, 0x401014u64) == |relocation|::RELOC_OK);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 16u32);
     // Re-patching non-zero placeholder must reject!
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_X86_PC_REL32, 0x401000u64, 0x401014u64) == |dr|::RELOC_ERR_PLACEHOLDER);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |relocation|::FIXUP_X86_PC_REL32, 0x401000u64, 0x401014u64) == |relocation|::RELOC_ERR_PLACEHOLDER);
 
     // AArch64 ADRP (0x9000_0010, +1 page -> 0xb000_0010) and LDR (0xf940_0211, off=0x18 -> imm12=3 -> 0xf940_0e11).
-    let adrp_base: [u8; 4] = |cb|::u32_to_le_bytes(0x90000010u32);
+    let adrp_base: [u8; 4] = |codec_bytes|::u32_to_le_bytes(0x90000010u32);
     bufs.table_buf[0u64] = adrp_base[0];
     bufs.table_buf[1u64] = adrp_base[1];
     bufs.table_buf[2u64] = adrp_base[2];
     bufs.table_buf[3u64] = adrp_base[3];
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_AARCH64_PAGE21, 0x401000u64, 0x402018u64) == |dr|::RELOC_OK);
-    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 0xb0000010u32);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |relocation|::FIXUP_AARCH64_PAGE21, 0x401000u64, 0x402018u64) == |relocation|::RELOC_OK);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 0xb0000010u32);
 
-    let ldr_base: [u8; 4] = |cb|::u32_to_le_bytes(0xf9400211u32);
+    let ldr_base: [u8; 4] = |codec_bytes|::u32_to_le_bytes(0xf9400211u32);
     bufs.table_buf[0u64] = ldr_base[0];
     bufs.table_buf[1u64] = ldr_base[1];
     bufs.table_buf[2u64] = ldr_base[2];
     bufs.table_buf[3u64] = ldr_base[3];
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |dr|::FIXUP_AARCH64_LOAD64_LOW12, 0x401004u64, 0x402018u64) == |dr|::RELOC_OK);
-    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 0xf9400e11u32);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..4], 0u64, |relocation|::FIXUP_AARCH64_LOAD64_LOW12, 0x401004u64, 0x402018u64) == |relocation|::RELOC_OK);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.table_buf[0u64], bufs.table_buf[1u64], bufs.table_buf[2u64], bufs.table_buf[3u64]) == 0xf9400e11u32);
 
     // 4. Shared component PIC procedure stubs (x86-64 JMP [rip+disp32] + AArch64 ADRP/LDR/BR/NOP).
-    require_ok(|sc|::emit_component_procedure(@mutable bufs.table_buf[0..16], |tp|::ARCH_X86_64, 0x1000u64, 0x2018u64) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::emit_component_procedure(@mutable bufs.table_buf[0..16], |target_profile|::ARCH_X86_64, 0x1000u64, 0x2018u64) == |shared_component|::SHARED_OK);
     require_ok(bufs.table_buf[0u64] == 0xffu8 && bufs.table_buf[1u64] == 0x25u8 && bufs.table_buf[6u64] == 0x90u8 && bufs.table_buf[15u64] == 0x90u8);
-    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[2u64], bufs.table_buf[3u64], bufs.table_buf[4u64], bufs.table_buf[5u64]) == 0x1012u32);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.table_buf[2u64], bufs.table_buf[3u64], bufs.table_buf[4u64], bufs.table_buf[5u64]) == 0x1012u32);
 
-    require_ok(|sc|::emit_component_procedure(@mutable bufs.table_buf[0..16], |tp|::ARCH_AARCH64, 0x10000u64, 0x20018u64) == |sc|::SHARED_OK);
-    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[8u64], bufs.table_buf[9u64], bufs.table_buf[10u64], bufs.table_buf[11u64]) == 0xd61f0220u32);
-    require_ok(|cb|::u32_from_le_bytes(bufs.table_buf[12u64], bufs.table_buf[13u64], bufs.table_buf[14u64], bufs.table_buf[15u64]) == 0xd503201fu32);
+    require_ok(|shared_component|::emit_component_procedure(@mutable bufs.table_buf[0..16], |target_profile|::ARCH_AARCH64, 0x10000u64, 0x20018u64) == |shared_component|::SHARED_OK);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.table_buf[8u64], bufs.table_buf[9u64], bufs.table_buf[10u64], bufs.table_buf[11u64]) == 0xd61f0220u32);
+    require_ok(|codec_bytes|::u32_from_le_bytes(bufs.table_buf[12u64], bufs.table_buf[13u64], bufs.table_buf[14u64], bufs.table_buf[15u64]) == 0xd503201fu32);
 
     // 5. Encode and independently validate ET_DYN shared-component ELF64 headers (and reject W+X mutation).
-    require_ok(|sc|::encode_shared_elf_headers(
+    require_ok(|shared_component|::encode_shared_elf_headers(
         @mutable bufs.file_buf[..],
-        |se|::EM_X86_64,
+        |static_executable|::EM_X86_64,
         4096u64,
         512u64,
         4096u64,
@@ -665,142 +692,142 @@ public machine test_dynamic_relocation_and_shared_component_elf(
         8256u64,
         160u64,
         8600u64
-    ) == |sc|::SHARED_OK);
-    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_OK);
+    ) == |shared_component|::SHARED_OK);
+    require_ok(|shared_component|::validate_shared_elf_header(@bufs.file_buf[0..9500], |static_executable|::EM_X86_64, 4096u64, 8600u64) == |shared_component|::SHARED_OK);
     // Setting W+X (flags = 7) on RX PT_LOAD (phdr 1 at offset 124) must reject!
     bufs.file_buf[124u64] = 7u8;
-    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_shared_elf_header(@bufs.file_buf[0..9500], |static_executable|::EM_X86_64, 4096u64, 8600u64) == |shared_component|::SHARED_ERR_INVALID);
 }
 
 public machine test_canonical_referenced_imports_and_custody(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Direct "$ORIGIN/" component path formatting.
     let comp_file: [u8; 10] = "libcomp.so";
-    let fmt_ok: |cb|::WriteResult = |imp|::format_origin_component_path(@comp_file[..], @mutable bufs.table_buf[..]);
+    let fmt_ok: |codec_bytes|::WriteResult = |imports|::format_origin_component_path(@comp_file[..], @mutable bufs.table_buf[..]);
     require_ok(fmt_ok.ok && fmt_ok.next_pos == 18u64);
     require_ok(bufs.table_buf[0u64] == 36u8 && bufs.table_buf[7u64] == 47u8 && bufs.table_buf[8u64] == 108u8 && bufs.table_buf[17u64] == 111u8);
-    let fmt_small: |cb|::WriteResult = |imp|::format_origin_component_path(@comp_file[..], @mutable bufs.table_buf[0..10]);
+    let fmt_small: |codec_bytes|::WriteResult = |imports|::format_origin_component_path(@comp_file[..], @mutable bufs.table_buf[0..10]);
     require_ok(!fmt_small.ok);
 
     // 2. Canonical extraction: 2 valid imports (versioned + component), 1 unreferenced import, 1 local symbol.
-    let syms: [|imp|::SymbolRecord; 4] = [
-        |imp|::SymbolRecord {
+    let symbols: [|imports|::SymbolRecord; 4] = [
+        |imports|::SymbolRecord {
             alive: true,
             generation: 1u32,
-            kind: |imp|::SYM_KIND_FUNCTION,
-            section: |imp|::SECTION_TEXT,
+            kind: |imports|::SYM_KIND_FUNCTION,
+            section: |imports|::SECTION_TEXT,
             offset: 0u64,
             size: 16u64
         },
-        |imp|::SymbolRecord {
+        |imports|::SymbolRecord {
             alive: true,
             generation: 2u32,
-            kind: |imp|::SYM_KIND_IMPORT,
-            section: |imp|::SECTION_NONE,
+            kind: |imports|::SYM_KIND_IMPORT,
+            section: |imports|::SECTION_NONE,
             offset: 0u64,
             size: 0u64
         },
-        |imp|::SymbolRecord {
+        |imports|::SymbolRecord {
             alive: true,
             generation: 1u32,
-            kind: |imp|::SYM_KIND_IMPORT,
-            section: |imp|::SECTION_NONE,
+            kind: |imports|::SYM_KIND_IMPORT,
+            section: |imports|::SECTION_NONE,
             offset: 0u64,
             size: 0u64
         },
-        |imp|::SymbolRecord {
+        |imports|::SymbolRecord {
             alive: true,
             generation: 1u32,
-            kind: |imp|::SYM_KIND_IMPORT,
-            section: |imp|::SECTION_NONE,
+            kind: |imports|::SYM_KIND_IMPORT,
+            section: |imports|::SECTION_NONE,
             offset: 0u64,
             size: 0u64
         }
     ];
-    let imports: [|imp|::ImportRow; 3] = [
-        |imp|::ImportRow {
-            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
-            plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
-            target_arch: |tp|::ARCH_X86_64,
-            target_os: |tp|::FAMILY_LINUX,
+    let imports: [|imports|::ImportRow; 3] = [
+        |imports|::ImportRow {
+            symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 2u32 },
+            plan_kind: |imports|::IMPORT_PLAN_ELF_VERSIONED,
+            target_arch: |target_profile|::ARCH_X86_64,
+            target_os: |target_profile|::FAMILY_LINUX,
             compatibility_identity: 0x1111u64,
-            object: |dt|::NameSpan { start: 0u64, len: 9u64 },
-            symbol: |dt|::NameSpan { start: 9u64, len: 5u64 },
-            version: |dt|::NameSpan { start: 14u64, len: 5u64 }
+            object: |tables|::NameSpan { start: 0u64, len: 9u64 },
+            symbol: |tables|::NameSpan { start: 9u64, len: 5u64 },
+            version: |tables|::NameSpan { start: 14u64, len: 5u64 }
         },
-        |imp|::ImportRow {
-            symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
-            plan_kind: |imp|::IMPORT_PLAN_COMPONENT,
-            target_arch: |tp|::ARCH_X86_64,
-            target_os: |tp|::FAMILY_LINUX,
+        |imports|::ImportRow {
+            symbol_handle: |imports|::SymbolHandle { slot: 2u32, generation: 1u32 },
+            plan_kind: |imports|::IMPORT_PLAN_COMPONENT,
+            target_arch: |target_profile|::ARCH_X86_64,
+            target_os: |target_profile|::FAMILY_LINUX,
             compatibility_identity: 0x2222u64,
-            object: |dt|::NameSpan { start: 0u64, len: 10u64 },
-            symbol: |dt|::NameSpan { start: 10u64, len: 5u64 },
-            version: |dt|::NameSpan { start: 0u64, len: 0u64 }
+            object: |tables|::NameSpan { start: 0u64, len: 10u64 },
+            symbol: |tables|::NameSpan { start: 10u64, len: 5u64 },
+            version: |tables|::NameSpan { start: 0u64, len: 0u64 }
         },
-        |imp|::ImportRow {
-            symbol_handle: |imp|::SymbolHandle { slot: 3u32, generation: 1u32 },
-            plan_kind: |imp|::IMPORT_PLAN_COMPONENT,
-            target_arch: |tp|::ARCH_X86_64,
-            target_os: |tp|::FAMILY_LINUX,
+        |imports|::ImportRow {
+            symbol_handle: |imports|::SymbolHandle { slot: 3u32, generation: 1u32 },
+            plan_kind: |imports|::IMPORT_PLAN_COMPONENT,
+            target_arch: |target_profile|::ARCH_X86_64,
+            target_os: |target_profile|::FAMILY_LINUX,
             compatibility_identity: 0x3333u64,
-            object: |dt|::NameSpan { start: 0u64, len: 10u64 },
-            symbol: |dt|::NameSpan { start: 10u64, len: 6u64 },
-            version: |dt|::NameSpan { start: 0u64, len: 0u64 }
+            object: |tables|::NameSpan { start: 0u64, len: 10u64 },
+            symbol: |tables|::NameSpan { start: 10u64, len: 6u64 },
+            version: |tables|::NameSpan { start: 0u64, len: 0u64 }
         }
     ];
     // Relocations: 2 sites to import 0, 1 stale site (old generation 1 on slot 1 -> ignored), 1 local site, 1 site to import 1.
-    let rels: [|imp|::RelocationRow; 5] = [
-        |imp|::RelocationRow {
+    let rels: [|imports|::RelocationRow; 5] = [
+        |imports|::RelocationRow {
             byte_width: 4,
-            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
-            section: |imp|::SECTION_TEXT,
+            symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 2u32 },
+            section: |imports|::SECTION_TEXT,
             offset: 3u64,
             kind: 1u8,
             addend: 0i64
         },
-        |imp|::RelocationRow {
+        |imports|::RelocationRow {
             byte_width: 4,
-            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 1u32 },
-            section: |imp|::SECTION_TEXT,
+            symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 1u32 },
+            section: |imports|::SECTION_TEXT,
             offset: 7u64,
             kind: 1u8,
             addend: 0i64
         },
-        |imp|::RelocationRow {
+        |imports|::RelocationRow {
             byte_width: 4,
-            symbol_handle: |imp|::SymbolHandle { slot: 0u32, generation: 1u32 },
-            section: |imp|::SECTION_TEXT,
+            symbol_handle: |imports|::SymbolHandle { slot: 0u32, generation: 1u32 },
+            section: |imports|::SECTION_TEXT,
             offset: 11u64,
             kind: 1u8,
             addend: 0i64
         },
-        |imp|::RelocationRow {
+        |imports|::RelocationRow {
             byte_width: 4,
-            symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
-            section: |imp|::SECTION_TEXT,
+            symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 2u32 },
+            section: |imports|::SECTION_TEXT,
             offset: 15u64,
             kind: 1u8,
             addend: 0i64
         },
-        |imp|::RelocationRow {
+        |imports|::RelocationRow {
             byte_width: 4,
-            symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
-            section: |imp|::SECTION_TEXT,
+            symbol_handle: |imports|::SymbolHandle { slot: 2u32, generation: 1u32 },
+            section: |imports|::SECTION_TEXT,
             offset: 20u64,
             kind: 1u8,
             addend: 0i64
         }
     ];
-    let ok_res: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let success_result: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @imports[..],
         @rels[..],
         @mutable bufs.imp_slot_to_row[..],
@@ -808,31 +835,31 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(ok_res.status == |imp|::ELF_IMPORT_OK && ok_res.request_count == 2u64);
+    require_ok(success_result.status == |imports|::ELF_IMPORT_OK && success_result.request_count == 2u64);
     require_ok(bufs.imp_requests[0u64].import_row == 0u64 && bufs.imp_requests[0u64].reloc_count == 2u64);
     require_ok(bufs.imp_requests[1u64].import_row == 1u64 && bufs.imp_requests[1u64].reloc_count == 1u64);
 
     // 3. Duplicate import row for the same symbol handle rejects.
-    let dup_sym_imports: [|imp|::ImportRow; 2] = [imports[0u64], imports[0u64]];
-    let r_dup_sym: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
-        @dup_sym_imports[..],
+    let dup_symbol_imports: [|imports|::ImportRow; 2] = [imports[0u64], imports[0u64]];
+    let r_dup_symbol: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
+        @dup_symbol_imports[..],
         @rels[0..0],
         @mutable bufs.imp_slot_to_row[..],
         @mutable bufs.imp_reloc_counts[..],
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_dup_sym.status == |imp|::ELF_IMPORT_ERR_DUPLICATE_SYMBOL);
+    require_ok(r_dup_symbol.status == |imports|::ELF_IMPORT_ERR_DUPLICATE_SYMBOL);
 
     // 4. Stale import symbol handle rejects.
-    let stale_imp: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 1u32 }, plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |dt|::NameSpan { start: 0u64, len: 9u64 }, symbol: |dt|::NameSpan { start: 9u64, len: 5u64 }, version: |dt|::NameSpan { start: 14u64, len: 5u64 } }];
-    let r_stale: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let stale_imp: [|imports|::ImportRow; 1] = [|imports|::ImportRow { symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 1u32 }, plan_kind: |imports|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |target_profile|::ARCH_X86_64, target_os: |target_profile|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |tables|::NameSpan { start: 0u64, len: 9u64 }, symbol: |tables|::NameSpan { start: 9u64, len: 5u64 }, version: |tables|::NameSpan { start: 14u64, len: 5u64 } }];
+    let r_stale: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @stale_imp[..],
         @rels[0..0],
         @mutable bufs.imp_slot_to_row[..],
@@ -840,13 +867,13 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_stale.status == |imp|::ELF_IMPORT_ERR_INVALID_SYMBOL);
+    require_ok(r_stale.status == |imports|::ELF_IMPORT_ERR_INVALID_SYMBOL);
 
     // 5. Target drift, non-ELF locator, missing plan, ambiguous identity, and missing import row all reject.
-    let r_drift: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_AARCH64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let r_drift: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_AARCH64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @imports[0..1],
         @rels[0..0],
         @mutable bufs.imp_slot_to_row[..],
@@ -854,13 +881,13 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_drift.status == |imp|::ELF_IMPORT_ERR_TARGET_MISMATCH);
+    require_ok(r_drift.status == |imports|::ELF_IMPORT_ERR_TARGET_MISMATCH);
 
-    let non_elf_imp: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 }, plan_kind: |imp|::IMPORT_PLAN_NON_ELF_FOREIGN, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |dt|::NameSpan { start: 0u64, len: 0u64 }, symbol: |dt|::NameSpan { start: 0u64, len: 0u64 }, version: |dt|::NameSpan { start: 0u64, len: 0u64 } }];
-    let r_non_elf: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let non_elf_imp: [|imports|::ImportRow; 1] = [|imports|::ImportRow { symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 2u32 }, plan_kind: |imports|::IMPORT_PLAN_NON_ELF_FOREIGN, target_arch: |target_profile|::ARCH_X86_64, target_os: |target_profile|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |tables|::NameSpan { start: 0u64, len: 0u64 }, symbol: |tables|::NameSpan { start: 0u64, len: 0u64 }, version: |tables|::NameSpan { start: 0u64, len: 0u64 } }];
+    let r_non_elf: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @non_elf_imp[..],
         @rels[0..0],
         @mutable bufs.imp_slot_to_row[..],
@@ -868,13 +895,13 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_non_elf.status == |imp|::ELF_IMPORT_ERR_NON_ELF_LOCATOR);
+    require_ok(r_non_elf.status == |imports|::ELF_IMPORT_ERR_NON_ELF_LOCATOR);
 
-    let no_plan_imp: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 }, plan_kind: |imp|::IMPORT_PLAN_NONE, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |dt|::NameSpan { start: 0u64, len: 0u64 }, symbol: |dt|::NameSpan { start: 0u64, len: 0u64 }, version: |dt|::NameSpan { start: 0u64, len: 0u64 } }];
-    let r_no_plan: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let no_plan_imp: [|imports|::ImportRow; 1] = [|imports|::ImportRow { symbol_handle: |imports|::SymbolHandle { slot: 1u32, generation: 2u32 }, plan_kind: |imports|::IMPORT_PLAN_NONE, target_arch: |target_profile|::ARCH_X86_64, target_os: |target_profile|::FAMILY_LINUX, compatibility_identity: 0x1111u64, object: |tables|::NameSpan { start: 0u64, len: 0u64 }, symbol: |tables|::NameSpan { start: 0u64, len: 0u64 }, version: |tables|::NameSpan { start: 0u64, len: 0u64 } }];
+    let r_no_plan: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @no_plan_imp[..],
         @rels[0..0],
         @mutable bufs.imp_slot_to_row[..],
@@ -882,25 +909,25 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_no_plan.status == |imp|::ELF_IMPORT_ERR_MISSING_PLAN);
+    require_ok(r_no_plan.status == |imports|::ELF_IMPORT_ERR_MISSING_PLAN);
 
-    let ambig_imps: [|imp|::ImportRow; 2] = [
+    let ambig_imps: [|imports|::ImportRow; 2] = [
         imports[0u64],
-        |imp|::ImportRow {
-            symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
-            plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
-            target_arch: |tp|::ARCH_X86_64,
-            target_os: |tp|::FAMILY_LINUX,
+        |imports|::ImportRow {
+            symbol_handle: |imports|::SymbolHandle { slot: 2u32, generation: 1u32 },
+            plan_kind: |imports|::IMPORT_PLAN_ELF_VERSIONED,
+            target_arch: |target_profile|::ARCH_X86_64,
+            target_os: |target_profile|::FAMILY_LINUX,
             compatibility_identity: 0x1111u64,
-            object: |dt|::NameSpan { start: 0u64, len: 9u64 },
-            symbol: |dt|::NameSpan { start: 9u64, len: 5u64 },
-            version: |dt|::NameSpan { start: 14u64, len: 5u64 }
+            object: |tables|::NameSpan { start: 0u64, len: 9u64 },
+            symbol: |tables|::NameSpan { start: 9u64, len: 5u64 },
+            version: |tables|::NameSpan { start: 14u64, len: 5u64 }
         }
     ];
-    let r_ambig: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let r_ambig: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @ambig_imps[..],
         @rels[0..0],
         @mutable bufs.imp_slot_to_row[..],
@@ -908,13 +935,13 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_ambig.status == |imp|::ELF_IMPORT_ERR_AMBIGUOUS_IDENTITY);
+    require_ok(r_ambig.status == |imports|::ELF_IMPORT_ERR_AMBIGUOUS_IDENTITY);
 
     // Relocation referencing import symbol (slot 1) when no import rows exist rejects.
-    let r_missing_row: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
-        |tp|::ARCH_X86_64,
-        |tp|::FAMILY_LINUX,
-        @syms[..],
+    let r_missing_row: |imports|::CanonicalImportsResult = |imports|::canonical_referenced_imports(
+        |target_profile|::ARCH_X86_64,
+        |target_profile|::FAMILY_LINUX,
+        @symbols[..],
         @imports[0..0],
         @rels[0..1],
         @mutable bufs.imp_slot_to_row[..],
@@ -922,29 +949,29 @@ public machine test_canonical_referenced_imports_and_custody(
         @mutable bufs.imp_seen_ids[..],
         @mutable bufs.imp_requests[..]
     );
-    require_ok(r_missing_row.status == |imp|::ELF_IMPORT_ERR_MISSING_IMPORT_ROW);
+    require_ok(r_missing_row.status == |imports|::ELF_IMPORT_ERR_MISSING_IMPORT_ROW);
 }
 
 public machine test_shared_component_custody_layout_and_dynamic_table(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Foreign soname and component export custody validation.
-    require_ok(|sc|::validate_foreign_soname("libplugin.so") == |sc|::SHARED_OK);
-    require_ok(|sc|::validate_foreign_soname("") == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_foreign_soname("libplugin.so") == |shared_component|::SHARED_OK);
+    require_ok(|shared_component|::validate_foreign_soname("") == |shared_component|::SHARED_ERR_INVALID);
     let nul_name: [u8; 4] = [97u8, 0u8, 98u8, 99u8];
-    require_ok(|sc|::validate_foreign_soname(@nul_name[..]) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_foreign_soname(@nul_name[..]) == |shared_component|::SHARED_ERR_INVALID);
 
     mutable commit_a: [u8; 32];
     commit_a[0u64] = 1u8;
     mutable commit_b: [u8; 32];
     commit_b[0u64] = 2u8;
     let export_names: @[u8] = "alpha_fnbeta_fn";
-    let good_exports: [|sc|::ComponentExportCheck; 2] = [
-        |sc|::ComponentExportCheck {
+    let good_exports: [|shared_component|::ComponentExportCheck; 2] = [
+        |shared_component|::ComponentExportCheck {
             name_start: 0u64,
             name_length: 8u64,
             slot_commitment: commit_a,
@@ -953,7 +980,7 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
             symbol_offset: 0u64,
             symbol_size: 16u64
         },
-        |sc|::ComponentExportCheck {
+        |shared_component|::ComponentExportCheck {
             name_start: 8u64,
             name_length: 7u64,
             slot_commitment: commit_b,
@@ -963,12 +990,12 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
             symbol_size: 16u64
         }
     ];
-    require_ok(|sc|::validate_component_exports_custody(@good_exports[..], export_names, 32u64) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::validate_component_exports_custody(@good_exports[..], export_names, 32u64) == |shared_component|::SHARED_OK);
 
     // Duplicate commitment rejected.
-    let dup_exports: [|sc|::ComponentExportCheck; 2] = [
+    let dup_exports: [|shared_component|::ComponentExportCheck; 2] = [
         good_exports[0u64],
-        |sc|::ComponentExportCheck {
+        |shared_component|::ComponentExportCheck {
             name_start: 8u64,
             name_length: 7u64,
             slot_commitment: commit_a,
@@ -978,37 +1005,37 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
             symbol_size: 16u64
         }
     ];
-    require_ok(|sc|::validate_component_exports_custody(@dup_exports[..], export_names, 32u64) == |sc|::SHARED_ERR_DUPLICATE_EXPORT);
+    require_ok(|shared_component|::validate_component_exports_custody(@dup_exports[..], export_names, 32u64) == |shared_component|::SHARED_ERR_DUPLICATE_EXPORT);
 
     // 2. Data relative relocation custody, 8-byte alignment, slot disjointness & relocation type codes.
-    require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 24u64, 32u64, true, false) == |sc|::SHARED_OK);
-    require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 4u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
-    require_ok(|sc|::validate_data_relative_relocation(true, 8u8, 1u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
-    require_ok(|sc|::validate_data_relative_relocation(false, 8u8, 0u64, 32u64, true, false) == |sc|::SHARED_ERR_INVALID);
-    let empty_reloc_slots: [u64; 0] = [];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@empty_reloc_slots[..]) == |sc|::SHARED_OK);
-    let single_reloc_slot: [u64; 1] = [8u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@single_reloc_slot[..]) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::validate_data_relative_relocation(true, 8u8, 24u64, 32u64, true, false) == |shared_component|::SHARED_OK);
+    require_ok(|shared_component|::validate_data_relative_relocation(true, 8u8, 4u64, 32u64, true, false) == |shared_component|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_data_relative_relocation(true, 8u8, 1u64, 32u64, true, false) == |shared_component|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_data_relative_relocation(false, 8u8, 0u64, 32u64, true, false) == |shared_component|::SHARED_ERR_INVALID);
+    let empty_relocation_slots: [u64; 0] = [];
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@empty_relocation_slots[..]) == |shared_component|::SHARED_OK);
+    let single_relocation_slot: [u64; 1] = [8u64];
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@single_relocation_slot[..]) == |shared_component|::SHARED_OK);
     let sorted_disjoint_slots: [u64; 3] = [0u64, 8u64, 24u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@sorted_disjoint_slots[..]) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@sorted_disjoint_slots[..]) == |shared_component|::SHARED_OK);
     let unsorted_disjoint_slots: [u64; 3] = [24u64, 0u64, 8u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@unsorted_disjoint_slots[..]) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@unsorted_disjoint_slots[..]) == |shared_component|::SHARED_OK);
     let duplicate_adjacent_slots: [u64; 2] = [8u64, 8u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@duplicate_adjacent_slots[..]) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@duplicate_adjacent_slots[..]) == |shared_component|::SHARED_ERR_INVALID);
     let duplicate_unsorted_slots: [u64; 3] = [16u64, 0u64, 16u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@duplicate_unsorted_slots[..]) == |sc|::SHARED_ERR_INVALID);
-    let unaligned_reloc_slots: [u64; 2] = [0u64, 12u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@unaligned_reloc_slots[..]) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@duplicate_unsorted_slots[..]) == |shared_component|::SHARED_ERR_INVALID);
+    let unaligned_relocation_slots: [u64; 2] = [0u64, 12u64];
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@unaligned_relocation_slots[..]) == |shared_component|::SHARED_ERR_INVALID);
     let unsorted_unaligned_slots: [u64; 3] = [16u64, 0u64, 10u64];
-    require_ok(|sc|::validate_data_relative_relocation_slots(@unsorted_unaligned_slots[..]) == |sc|::SHARED_ERR_INVALID);
-    require_ok(|sc|::shared_relative_reloc_kind(|tp|::ARCH_X86_64) == 8u64);
-    require_ok(|sc|::shared_relative_reloc_kind(|tp|::ARCH_AARCH64) == 1027u64);
-    require_ok(|sc|::shared_jump_slot_reloc_kind(|tp|::ARCH_X86_64) == 7u64);
-    require_ok(|sc|::shared_jump_slot_reloc_kind(|tp|::ARCH_AARCH64) == 1026u64);
+    require_ok(|shared_component|::validate_data_relative_relocation_slots(@unsorted_unaligned_slots[..]) == |shared_component|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::shared_relative_reloc_kind(|target_profile|::ARCH_X86_64) == 8u64);
+    require_ok(|shared_component|::shared_relative_reloc_kind(|target_profile|::ARCH_AARCH64) == 1027u64);
+    require_ok(|shared_component|::shared_jump_slot_reloc_kind(|target_profile|::ARCH_X86_64) == 7u64);
+    require_ok(|shared_component|::shared_jump_slot_reloc_kind(|target_profile|::ARCH_AARCH64) == 1026u64);
 
     // 3. Full shared-component segment, GOT, dynamic, BSS, and section-table layout.
-    let layout_in: |sc|::SharedLayoutInputs = |sc|::SharedLayoutInputs {
-        arch: |tp|::ARCH_X86_64,
+    let layout_in: |shared_component|::SharedLayoutInputs = |shared_component|::SharedLayoutInputs {
+        arch: |target_profile|::ARCH_X86_64,
         read_only_end: 600u64,
         text_body_bytes: 20u64,
         data_body_bytes: 32u64,
@@ -1020,8 +1047,8 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
         data_relative_count: 3u64,
         verneed_count: 1u64
     };
-    let plan: |sc|::SharedLayoutPlan = |sc|::plan_shared_component_layout(layout_in);
-    require_ok(plan.status == |sc|::SHARED_OK && plan.page_size == 65536u64);
+    let plan: |shared_component|::SharedLayoutPlan = |shared_component|::plan_shared_component_layout(layout_in);
+    require_ok(plan.status == |shared_component|::SHARED_OK && plan.page_size == 65536u64);
     require_ok(plan.text_offset == 65536u64 && plan.procedure_offset == 32u64 && plan.text_size == 48u64);
     require_ok(plan.data_offset == 131072u64 && plan.got_offset == 131104u64 && plan.got_size == 32u64);
     // 1 needed + 1 soname + 8 mandatory + 3 rela + 3 jmprel + 3 verneed + 1 null = 20 entries * 16 = 320 bytes
@@ -1030,7 +1057,7 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
 
     // 4. Encode all 20 Elf64_Dyn entries + .rela.dyn + .rela.plt + section header + export bounds.
     let needed: [u32; 1] = [1u32];
-    let dyn_in: |sc|::SharedDynamicTableInputs = |sc|::SharedDynamicTableInputs {
+    let dyn_in: |shared_component|::SharedDynamicTableInputs = |shared_component|::SharedDynamicTableInputs {
         has_soname: true,
         soname_offset: 12u32,
         hash_offset: 400u64,
@@ -1048,20 +1075,20 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
         versym_offset: 440u64,
         verneed_offset: 448u64
     };
-    let dyn_bytes: u64 = |sc|::encode_shared_dynamic_table(@needed[..], dyn_in, @mutable bufs.table_buf[0u64..320u64]);
+    let dyn_bytes: u64 = |shared_component|::encode_shared_dynamic_table(@needed[..], dyn_in, @mutable bufs.table_buf[0u64..320u64]);
     require_ok(dyn_bytes == 320u64);
     // First tag = DT_NEEDED (1), second tag = DT_SONAME (14), final tag = DT_NULL (0).
-    require_ok(read_test_u64(@bufs.table_buf[..], 0u64) == |sc|::DT_NEEDED && read_test_u64(@bufs.table_buf[..], 8u64) == 1u64);
-    require_ok(read_test_u64(@bufs.table_buf[..], 16u64) == |sc|::DT_SONAME && read_test_u64(@bufs.table_buf[..], 24u64) == 12u64);
-    require_ok(read_test_u64(@bufs.table_buf[..], 304u64) == |sc|::DT_NULL && read_test_u64(@bufs.table_buf[..], 312u64) == 0u64);
+    require_ok(read_test_u64(@bufs.table_buf[..], 0u64) == |shared_component|::DT_NEEDED && read_test_u64(@bufs.table_buf[..], 8u64) == 1u64);
+    require_ok(read_test_u64(@bufs.table_buf[..], 16u64) == |shared_component|::DT_SONAME && read_test_u64(@bufs.table_buf[..], 24u64) == 12u64);
+    require_ok(read_test_u64(@bufs.table_buf[..], 304u64) == |shared_component|::DT_NULL && read_test_u64(@bufs.table_buf[..], 312u64) == 0u64);
 
-    require_ok(|sc|::encode_rela_dyn_entry(@mutable bufs.table_buf[320u64..344u64], 8192u64, |sc|::R_AARCH64_RELATIVE, 4096u64) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::encode_rela_dyn_entry(@mutable bufs.table_buf[320u64..344u64], 8192u64, |shared_component|::R_AARCH64_RELATIVE, 4096u64) == |shared_component|::SHARED_OK);
     require_ok(read_test_u64(@bufs.table_buf[..], 328u64) == 1027u64 && read_test_u64(@bufs.table_buf[..], 336u64) == 4096u64);
 
-    require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[344u64..368u64], 8248u64, 2u32, |sc|::R_X86_64_JUMP_SLOT) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::encode_rela_plt_entry(@mutable bufs.table_buf[344u64..368u64], 8248u64, 2u32, |shared_component|::R_X86_64_JUMP_SLOT) == |shared_component|::SHARED_OK);
     require_ok(read_test_u64(@bufs.table_buf[..], 352u64) == ((2u64 << 32u64) | 7u64));
 
-    let shdr: |sc|::SharedSectionHeader = |sc|::SharedSectionHeader {
+    let shdr: |shared_component|::SharedSectionHeader = |shared_component|::SharedSectionHeader {
         name_offset: 1u32,
         section_kind: 1u32,
         flags: 6u64,
@@ -1073,14 +1100,14 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
         alignment: 16u64,
         entry_size: 0u64
     };
-    require_ok(|sc|::encode_shared_section_header(@mutable bufs.table_buf[368u64..432u64], shdr) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::encode_shared_section_header(@mutable bufs.table_buf[368u64..432u64], shdr) == |shared_component|::SHARED_OK);
     require_ok(read_test_u64(@bufs.table_buf[..], 384u64) == 65536u64 && read_test_u64(@bufs.table_buf[..], 400u64) == 48u64);
 
-    require_ok(|sc|::verify_export_within_load_segment(1u16, 4096u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
-    require_ok(!|sc|::verify_export_within_load_segment(1u16, 4140u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
-    require_ok(|sc|::verify_export_within_load_segment(2u16, 8192u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
-    require_ok(!|sc|::verify_export_within_load_segment(0u16, 8192u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
-    require_ok(!|sc|::verify_export_within_load_segment(3u16, 8192u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+    require_ok(|shared_component|::verify_export_within_load_segment(1u16, 4096u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+    require_ok(!|shared_component|::verify_export_within_load_segment(1u16, 4140u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+    require_ok(|shared_component|::verify_export_within_load_segment(2u16, 8192u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+    require_ok(!|shared_component|::verify_export_within_load_segment(0u16, 8192u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
+    require_ok(!|shared_component|::verify_export_within_load_segment(3u16, 8192u64, 16u64, 4096u64, 48u64, 8192u64, 32u64));
 
     machine read_test_u64(
         slice: @[u8],
@@ -1088,7 +1115,7 @@ public machine test_shared_component_custody_layout_and_dynamic_table(
     ) -> u64
         requires slice.length >= 8u64 && offset <= slice.length - 8u64
     {
-        |cb|::u64_from_le_bytes(
+        |codec_bytes|::u64_from_le_bytes(
             slice[offset],
             slice[offset + 1u64],
             slice[offset + 2u64],
@@ -1105,72 +1132,74 @@ public machine test_dynamic_relocation_linkage_operands_and_got_init(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Direct call-site and general `.rela.dyn` overlap rejection.
-    let good_sites: [|dr|::DirectCallSiteSpan; 2] = [
-        |dr|::DirectCallSiteSpan {
+    let good_sites: [|relocation|::DirectCallSiteSpan; 2] = [
+        |relocation|::DirectCallSiteSpan {
             instruction_offset: 0u64,
             relocation_offset: 1u64,
             byte_width: 4u64
         },
-        |dr|::DirectCallSiteSpan {
+        |relocation|::DirectCallSiteSpan {
             instruction_offset: 5u64,
             relocation_offset: 6u64,
             byte_width: 4u64
         }
     ];
-    let overlap_sites: [|dr|::DirectCallSiteSpan; 2] = [
-        |dr|::DirectCallSiteSpan {
+    let overlap_sites: [|relocation|::DirectCallSiteSpan; 2] = [
+        |relocation|::DirectCallSiteSpan {
             instruction_offset: 0u64,
             relocation_offset: 1u64,
             byte_width: 4u64
         },
-        |dr|::DirectCallSiteSpan {
+        |relocation|::DirectCallSiteSpan {
             instruction_offset: 4u64,
             relocation_offset: 5u64,
             byte_width: 4u64
         }
     ];
-    require_ok(|dr|::check_call_sites_non_overlapping(@good_sites[..]) == |dr|::RELOC_OK);
-    require_ok(|dr|::check_call_sites_non_overlapping(@overlap_sites[..]) == |dr|::RELOC_ERR_OVERLAP);
+    require_ok(|relocation|::check_call_sites_non_overlapping(@good_sites[..]) == |relocation|::RELOC_OK);
+    require_ok(|relocation|::check_call_sites_non_overlapping(@overlap_sites[..]) == |relocation|::RELOC_ERR_OVERLAP);
 
     let good_data_offs: [u64; 2] = [0u64, 8u64];
     let overlap_data_offs: [u64; 2] = [0u64, 4u64];
-    require_ok(|dr|::check_general_relocations_non_overlapping(@good_data_offs[..]) == |dr|::RELOC_OK);
-    require_ok(|dr|::check_general_relocations_non_overlapping(@overlap_data_offs[..]) == |dr|::RELOC_ERR_OVERLAP);
+    require_ok(|relocation|::check_general_relocations_non_overlapping(@good_data_offs[..]) == |relocation|::RELOC_OK);
+    require_ok(|relocation|::check_general_relocations_non_overlapping(@overlap_data_offs[..]) == |relocation|::RELOC_ERR_OVERLAP);
 
     // 2. Patch x86-64 lazy binding ordinal over zero placeholder; AArch64 rejects ordinal operands.
     mutable stub: [u8; 16];
     stub[6u64] = 0x68u8; // push imm32
-    let ord_ops: [|dr|::EncodedImportOperandSpec; 1] = [|dr|::EncodedImportOperandSpec { byte_offset: 7u64, operand_kind: |dr|::OPERAND_KIND_X86_SIGNED_ORDINAL32, operand_target: |dr|::OPERAND_TARGET_BINDING_ORDINAL }];
-    require_ok(|dr|::patch_binding_ordinal_bytes(|tp|::ARCH_X86_64, @mutable stub[..], @ord_ops[..], 3u32) == |dr|::RELOC_OK);
+    let ord_operands: [|relocation|::EncodedImportOperandSpec; 1] = [|relocation|::EncodedImportOperandSpec { byte_offset: 7u64, operand_kind: |relocation|::OPERAND_KIND_X86_SIGNED_ORDINAL32, operand_target: |relocation|::OPERAND_TARGET_BINDING_ORDINAL }];
+    require_ok(|relocation|::patch_binding_ordinal_bytes(|target_profile|::ARCH_X86_64, @mutable stub[..], @ord_operands[..], 3u32) == |relocation|::RELOC_OK);
     require_ok(stub[7u64] == 3u8 && stub[8u64] == 0u8);
     // Re-patching non-zero placeholder rejects.
-    require_ok(|dr|::patch_binding_ordinal_bytes(|tp|::ARCH_X86_64, @mutable stub[..], @ord_ops[..], 4u32) == |dr|::RELOC_ERR_PLACEHOLDER);
-    require_ok(|dr|::patch_binding_ordinal_bytes(|tp|::ARCH_AARCH64, @mutable stub[..], @ord_ops[..], 3u32) == |dr|::RELOC_ERR_INVALID);
+    require_ok(|relocation|::patch_binding_ordinal_bytes(|target_profile|::ARCH_X86_64, @mutable stub[..], @ord_operands[..], 4u32) == |relocation|::RELOC_ERR_PLACEHOLDER);
+    require_ok(|relocation|::patch_binding_ordinal_bytes(|target_profile|::ARCH_AARCH64, @mutable stub[..], @ord_operands[..], 3u32) == |relocation|::RELOC_ERR_INVALID);
 
     // 3. PLT operand classification (resolver vs entry stub).
-    let ctx_op: |dr|::EncodedImportOperandSpec = |dr|::EncodedImportOperandSpec {
+    let ctx_operand: |relocation|::EncodedImportOperandSpec = |relocation|::EncodedImportOperandSpec {
         byte_offset: 2u64,
-        operand_kind: |dr|::OPERAND_KIND_X86_REL32,
-        operand_target: |dr|::OPERAND_TARGET_LOADER_CONTEXT
+        operand_kind: |relocation|::OPERAND_KIND_X86_REL32,
+        operand_target: |relocation|::OPERAND_TARGET_LOADER_CONTEXT
     };
-    let ctx_ok: |dr|::PltOperandFixupResult = |dr|::classify_plt_operand_fixup(ctx_op, 0u64, false, 0u32);
-    require_ok(ctx_ok.status == |dr|::RELOC_OK && !ctx_ok.skip_operand && ctx_ok.target_kind == |dr|::FIXUP_TARGET_GOT_HEADER_WORD && ctx_ok.target_ordinal == 1u32);
-    require_ok(|dr|::classify_plt_operand_fixup(ctx_op, 16u64, true, 0u32).status == |dr|::RELOC_ERR_INVALID);
+    let ctx_ok: |relocation|::PltOperandFixupResult = |relocation|::classify_plt_operand_fixup(ctx_operand, 0u64, false, 0u32);
+    require_ok(ctx_ok.status == |relocation|::RELOC_OK && !ctx_ok.skip_operand && ctx_ok.target_kind == |relocation|::FIXUP_TARGET_GOT_HEADER_WORD
+        && ctx_ok.target_ordinal == 1u32);
+    require_ok(|relocation|::classify_plt_operand_fixup(ctx_operand, 16u64, true, 0u32).status == |relocation|::RELOC_ERR_INVALID);
 
-    let slot_op: |dr|::EncodedImportOperandSpec = |dr|::EncodedImportOperandSpec {
+    let slot_operand: |relocation|::EncodedImportOperandSpec = |relocation|::EncodedImportOperandSpec {
         byte_offset: 4u64,
-        operand_kind: |dr|::OPERAND_KIND_AARCH64_LOAD64_LOW12,
-        operand_target: |dr|::OPERAND_TARGET_BINDING_SLOT
+        operand_kind: |relocation|::OPERAND_KIND_AARCH64_LOAD64_LOW12,
+        operand_target: |relocation|::OPERAND_TARGET_BINDING_SLOT
     };
-    let slot_ok: |dr|::PltOperandFixupResult = |dr|::classify_plt_operand_fixup(slot_op, 32u64, true, 2u32);
-    require_ok(slot_ok.status == |dr|::RELOC_OK && slot_ok.placed_offset == 36u64 && slot_ok.fixup_kind == |dr|::FIXUP_AARCH64_LOAD64_LOW12 && slot_ok.target_ordinal == 2u32);
+    let slot_ok: |relocation|::PltOperandFixupResult = |relocation|::classify_plt_operand_fixup(slot_operand, 32u64, true, 2u32);
+    require_ok(slot_ok.status == |relocation|::RELOC_OK && slot_ok.placed_offset == 36u64 && slot_ok.fixup_kind == |relocation|::FIXUP_AARCH64_LOAD64_LOW12
+        && slot_ok.target_ordinal == 2u32);
 
     // 4. Fixup target address resolution and `.got.plt` initialization (x86-64 vs AArch64).
-    let addrs: |dr|::DynamicTargetAddresses = |dr|::DynamicTargetAddresses {
+    let addrs: |relocation|::DynamicTargetAddresses = |relocation|::DynamicTargetAddresses {
         text_address: 4198400u64,
         data_address: 4202496u64,
         bss_address: 4202560u64,
@@ -1179,13 +1208,27 @@ public machine test_dynamic_relocation_linkage_operands_and_got_init(
         dynamic_address: 4202544u64
     };
     let plt_offs: [u64; 2] = [16u64, 32u64];
-    let lazy_addr: |dr|::FixupAddressResult = |dr|::resolve_fixup_target_address(addrs, @plt_offs[..], |dr|::FIXUP_TARGET_PLT_LAZY_TAIL, 1u32, 0u8, 0u64);
-    require_ok(lazy_addr.status == |dr|::RELOC_OK && lazy_addr.address == 4198464u64 + 32u64 + 6u64);
-    let got_slot_addr: |dr|::FixupAddressResult = |dr|::resolve_fixup_target_address(addrs, @plt_offs[..], |dr|::FIXUP_TARGET_GOT_SLOT, 1u32, 0u8, 0u64);
-    require_ok(got_slot_addr.status == |dr|::RELOC_OK && got_slot_addr.address == 4202512u64 + 32u64);
+    let lazy_address: |relocation|::FixupAddressResult = |relocation|::resolve_fixup_target_address(
+        addrs,
+        @plt_offs[..],
+        |relocation|::FIXUP_TARGET_PLT_LAZY_TAIL,
+        1u32,
+        0u8,
+        0u64
+    );
+    require_ok(lazy_address.status == |relocation|::RELOC_OK && lazy_address.address == 4198464u64 + 32u64 + 6u64);
+    let got_slot_address: |relocation|::FixupAddressResult = |relocation|::resolve_fixup_target_address(
+        addrs,
+        @plt_offs[..],
+        |relocation|::FIXUP_TARGET_GOT_SLOT,
+        1u32,
+        0u8,
+        0u64
+    );
+    require_ok(got_slot_address.status == |relocation|::RELOC_OK && got_slot_address.address == 4202512u64 + 32u64);
 
-    require_ok(|dr|::encode_got_plt_initial_words(|tp|::ARCH_X86_64, @mutable bufs.table_buf[0u64..40u64], addrs, @plt_offs[..]) == |dr|::RELOC_OK);
-    require_ok(|cb|::u64_from_le_bytes(
+    require_ok(|relocation|::encode_got_plt_initial_words(|target_profile|::ARCH_X86_64, @mutable bufs.table_buf[0u64..40u64], addrs, @plt_offs[..]) == |relocation|::RELOC_OK);
+    require_ok(|codec_bytes|::u64_from_le_bytes(
         bufs.table_buf[0u64],
         bufs.table_buf[1u64],
         bufs.table_buf[2u64],
@@ -1195,7 +1238,7 @@ public machine test_dynamic_relocation_linkage_operands_and_got_init(
         bufs.table_buf[6u64],
         bufs.table_buf[7u64]
     ) == addrs.dynamic_address);
-    require_ok(|cb|::u64_from_le_bytes(
+    require_ok(|codec_bytes|::u64_from_le_bytes(
         bufs.table_buf[32u64],
         bufs.table_buf[33u64],
         bufs.table_buf[34u64],
@@ -1206,8 +1249,8 @@ public machine test_dynamic_relocation_linkage_operands_and_got_init(
         bufs.table_buf[39u64]
     ) == addrs.plt_address + 32u64 + 6u64);
 
-    require_ok(|dr|::encode_got_plt_initial_words(|tp|::ARCH_AARCH64, @mutable bufs.table_buf[0u64..40u64], addrs, @plt_offs[..]) == |dr|::RELOC_OK);
-    require_ok(|cb|::u64_from_le_bytes(
+    require_ok(|relocation|::encode_got_plt_initial_words(|target_profile|::ARCH_AARCH64, @mutable bufs.table_buf[0u64..40u64], addrs, @plt_offs[..]) == |relocation|::RELOC_OK);
+    require_ok(|codec_bytes|::u64_from_le_bytes(
         bufs.table_buf[24u64],
         bufs.table_buf[25u64],
         bufs.table_buf[26u64],
@@ -1223,36 +1266,42 @@ public machine test_unbounded_slice_dynamic_hashes(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Build 48 distinct dynamic symbol names ("sym_00".."sym_47"), exceeding the old 32-symbol cap.
     mutable pool: [u8; 384];
-    mutable spans: [|dt|::NameSpan; 48];
+    mutable spans: [|tables|::NameSpan; 48];
     fill_names(@mutable pool[..], @mutable spans[..], 0u64);
 
     mutable buckets: [u32; 48];
     mutable chains: [u32; 49];
     mutable tails: [u32; 48];
-    let shdr: |dt|::ElfSysvHashHeader = |iee|::elf_build_sysv_hash_slices(@pool[..], @spans[..], @mutable buckets[..], @mutable chains[..], @mutable tails[..]);
+    let shdr: |tables|::ElfSysvHashHeader = |image_elf|::elf_build_sysv_hash_slices(
+        @pool[..],
+        @spans[..],
+        @mutable buckets[..],
+        @mutable chains[..],
+        @mutable tails[..]
+    );
     require_ok(shdr.ok && shdr.bucket_count == 48u32 && shdr.chain_count == 49u32);
     // Verify every single symbol 1..=48 is reachable by walking its SysV hash bucket + chain.
     require_ok(verify_all_sysv(@pool[..], @spans[..], @buckets[..], @chains[..], 0u64));
     // Encoded .hash size: (2 header + 48 buckets + 49 chains) * 4 = 396 bytes.
-    let w_sysv: |cb|::WriteResult = |iee|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, shdr, @buckets[..], @chains[..]);
+    let w_sysv: |codec_bytes|::WriteResult = |image_elf|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, shdr, @buckets[..], @chains[..]);
     require_ok(w_sysv.ok && w_sysv.next_pos == 396u64);
 
     // Build & encode .gnu.hash for all 48 symbols.
     mutable gnu_chains: [u32; 48];
-    let ghdr: |dt|::ElfGnuHashHeader = |iee|::elf_build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
+    let ghdr: |tables|::ElfGnuHashHeader = |image_elf|::elf_build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[..]);
     require_ok(ghdr.ok && ghdr.bucket_count == 1u32 && ghdr.symbol_offset == 1u32 && ghdr.bucket0 == 1u32 && ghdr.chain_count == 48u64 && ghdr.bloom0 != 0u64);
     require_ok((gnu_chains[0u64] & 1u32) == 0u32 && (gnu_chains[46u64] & 1u32) == 0u32 && (gnu_chains[47u64] & 1u32) == 1u32);
     // Encoded .gnu.hash size: 28B header + 48 * 4 = 220 bytes.
-    let w_gnu: |cb|::WriteResult = |iee|::elf_encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, ghdr, @gnu_chains[..]);
+    let w_gnu: |codec_bytes|::WriteResult = |image_elf|::elf_encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, ghdr, @gnu_chains[..]);
     require_ok(w_gnu.ok && w_gnu.next_pos == 220u64);
 
     // Negative twin 1: SysV chains slice 1 slot too small (48 instead of 49) fails closed.
-    let bad_sysv: |dt|::ElfSysvHashHeader = |iee|::elf_build_sysv_hash_slices(
+    let bad_sysv: |tables|::ElfSysvHashHeader = |image_elf|::elf_build_sysv_hash_slices(
         @pool[..],
         @spans[..],
         @mutable buckets[..],
@@ -1262,16 +1311,22 @@ public machine test_unbounded_slice_dynamic_hashes(
     require_ok(!bad_sysv.ok);
 
     // Negative twin 2: GNU chains slice 1 slot too small (47 instead of 48) fails closed.
-    let bad_gnu: |dt|::ElfGnuHashHeader = |iee|::elf_build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[0u64..47u64]);
+    let bad_gnu: |tables|::ElfGnuHashHeader = |image_elf|::elf_build_gnu_hash_slices(@pool[..], @spans[..], @mutable gnu_chains[0u64..47u64]);
     require_ok(!bad_gnu.ok);
 
     // Negative twin 3: output buffer 1 byte too short for SysV table (395 < 396) fails closed.
-    let short_sysv: |cb|::WriteResult = |iee|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[0u64..395u64], 0u64, shdr, @buckets[..], @chains[..]);
+    let short_sysv: |codec_bytes|::WriteResult = |image_elf|::elf_encode_sysv_hash_slices(
+        @mutable bufs.table_buf[0u64..395u64],
+        0u64,
+        shdr,
+        @buckets[..],
+        @chains[..]
+    );
     require_ok(!short_sysv.ok);
 
     machine fill_names(
         pool: @mutable [u8],
-        spans: @mutable [|dt|::NameSpan],
+        spans: @mutable [|tables|::NameSpan],
         index: u64
     )
         requires pool.length == 384u64 && spans.length == 48u64 && index <= 48u64
@@ -1286,7 +1341,7 @@ public machine test_unbounded_slice_dynamic_hashes(
                 pool[offset + 3u64] = 95u8; // '_'
                 pool[offset + 4u64] = (48u64 + (index / 10u64)) as u8;
                 pool[offset + 5u64] = (48u64 + (index % 10u64)) as u8;
-                spans[index] = |dt|::NameSpan { start: offset, len: 6u64 };
+                spans[index] = |tables|::NameSpan { start: offset, len: 6u64 };
                 fill_names(pool, spans, index + 1u64)
             },
             _ -> {}
@@ -1318,7 +1373,7 @@ public machine test_unbounded_slice_dynamic_hashes(
 
     machine verify_all_sysv(
         pool: @[u8],
-        spans: @[|dt|::NameSpan],
+        spans: @[|tables|::NameSpan],
         buckets: @[u32],
         chains: @[u32],
         index: u64
@@ -1329,13 +1384,13 @@ public machine test_unbounded_slice_dynamic_hashes(
         let outcome: bool8 = match index < 48u64 {
             false -> true,
             true -> {
-                let sp: |dt|::NameSpan = spans[index];
+                let sp: |tables|::NameSpan = spans[index];
                 let st: u64 = sp.start;
                 let ln: u64 = sp.len;
                 match st <= 384u64 && ln <= 384u64 - st {
                     false -> false,
                     true -> {
-                        let handle: u32 = |dt|::elf_hash(@pool[st..st + ln]);
+                        let handle: u32 = |tables|::elf_hash(@pool[st..st + ln]);
                         let bidx: u64 = (handle as u64) % 48u64;
                         let target: u32 = (index + 1u64) as u32;
                         match walk_chain(chains, buckets[bidx], target, 49u64) {
@@ -1354,15 +1409,15 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Zero-bucket SysV hash and zero-bucket/zero-bloom GNU hash fail closed on encode.
     let zero_u32s: [u32; 1] = [0u32];
-    let bad_sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::ElfSysvHashHeader { ok: true, bucket_count: 0u32, chain_count: 1u32 };
-    require_ok(!|iee|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_sysv_hdr, @zero_u32s[..], @zero_u32s[..]).ok);
+    let bad_sysv_header: |tables|::ElfSysvHashHeader = |tables|::ElfSysvHashHeader { ok: true, bucket_count: 0u32, chain_count: 1u32 };
+    require_ok(!|image_elf|::elf_encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_sysv_header, @zero_u32s[..], @zero_u32s[..]).ok);
 
-    let bad_gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::ElfGnuHashHeader {
+    let bad_gnu_header: |tables|::ElfGnuHashHeader = |tables|::ElfGnuHashHeader {
         ok: true,
         bucket_count: 1u32,
         symbol_offset: 1u32,
@@ -1372,14 +1427,14 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
         bucket0: 0u32,
         chain_count: 0u64
     };
-    require_ok(!|iee|::elf_encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_gnu_hdr, @zero_u32s[0..0]).ok);
+    require_ok(!|image_elf|::elf_encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_gnu_header, @zero_u32s[0..0]).ok);
 
     // 2. Single-header PT_LOAD with overflowing file/memory extent fails closed.
-    let ovf_file_phdr: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R, file_offset: 18446744073709547520u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 8192u64, memory_size: 8192u64, alignment: 4096u64 }];
-    require_ok(|dt|::validate_pt_load_headers(@ovf_file_phdr[..], 4096u64) == |dt|::LAYOUT_ERR_FILE_OVERLAP);
+    let ovf_file_phdr: [|tables|::PlannedProgramHeader; 1] = [|tables|::PlannedProgramHeader { segment_type: |static_executable|::PT_LOAD, flags: |static_executable|::PF_R, file_offset: 18446744073709547520u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 8192u64, memory_size: 8192u64, alignment: 4096u64 }];
+    require_ok(|tables|::validate_pt_load_headers(@ovf_file_phdr[..], 4096u64) == |tables|::LAYOUT_ERR_FILE_OVERLAP);
 
-    let ovf_mem_phdr: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R, file_offset: 4096u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 64u64, memory_size: 8192u64, alignment: 4096u64 }];
-    require_ok(|dt|::validate_pt_load_headers(@ovf_mem_phdr[..], 4096u64) == |dt|::LAYOUT_ERR_MEM_OVERLAP);
+    let ovf_memory_phdr: [|tables|::PlannedProgramHeader; 1] = [|tables|::PlannedProgramHeader { segment_type: |static_executable|::PT_LOAD, flags: |static_executable|::PF_R, file_offset: 4096u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 64u64, memory_size: 8192u64, alignment: 4096u64 }];
+    require_ok(|tables|::validate_pt_load_headers(@ovf_memory_phdr[..], 4096u64) == |tables|::LAYOUT_ERR_MEM_OVERLAP);
 
     // 3. apply_elf_fixup rejects invalid kind with RELOC_ERR_INVALID and misaligned AArch64 fixups with RELOC_ERR_ALIGNMENT.
     bufs.table_buf[0u64] = 0u8;
@@ -1388,34 +1443,34 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
     bufs.table_buf[3u64] = 0u8;
     bufs.table_buf[4u64] = 0u8;
     bufs.table_buf[5u64] = 0u8;
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 0u64, 99u8, 0x401000u64, 0x402000u64) == |dr|::RELOC_ERR_INVALID);
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 2u64, |dr|::FIXUP_AARCH64_PAGE21, 0x401000u64, 0x402000u64) == |dr|::RELOC_ERR_ALIGNMENT);
-    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 0u64, |dr|::FIXUP_AARCH64_BRANCH26, 0x401000u64, 0x401002u64) == |dr|::RELOC_ERR_ALIGNMENT);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 0u64, 99u8, 0x401000u64, 0x402000u64) == |relocation|::RELOC_ERR_INVALID);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 2u64, |relocation|::FIXUP_AARCH64_PAGE21, 0x401000u64, 0x402000u64) == |relocation|::RELOC_ERR_ALIGNMENT);
+    require_ok(|relocation|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 0u64, |relocation|::FIXUP_AARCH64_BRANCH26, 0x401000u64, 0x401002u64) == |relocation|::RELOC_ERR_ALIGNMENT);
 
     // 4. Single-element overflow or inverted span in call sites and general relocations fail closed.
-    let bad_call_single: [|dr|::DirectCallSiteSpan; 1] = [|dr|::DirectCallSiteSpan { instruction_offset: 16u64, relocation_offset: 12u64, byte_width: 4u64 }];
-    require_ok(|dr|::check_call_sites_non_overlapping(@bad_call_single[..]) == |dr|::RELOC_ERR_INVALID);
-    let ovf_call_last: [|dr|::DirectCallSiteSpan; 2] = [
-        |dr|::DirectCallSiteSpan {
+    let bad_call_single: [|relocation|::DirectCallSiteSpan; 1] = [|relocation|::DirectCallSiteSpan { instruction_offset: 16u64, relocation_offset: 12u64, byte_width: 4u64 }];
+    require_ok(|relocation|::check_call_sites_non_overlapping(@bad_call_single[..]) == |relocation|::RELOC_ERR_INVALID);
+    let ovf_call_last: [|relocation|::DirectCallSiteSpan; 2] = [
+        |relocation|::DirectCallSiteSpan {
             instruction_offset: 0u64,
             relocation_offset: 1u64,
             byte_width: 4u64
         },
-        |dr|::DirectCallSiteSpan {
+        |relocation|::DirectCallSiteSpan {
             instruction_offset: 18446744073709551610u64,
             relocation_offset: 18446744073709551613u64,
             byte_width: 4u64
         }
     ];
-    require_ok(|dr|::check_call_sites_non_overlapping(@ovf_call_last[..]) == |dr|::RELOC_ERR_RANGE);
+    require_ok(|relocation|::check_call_sites_non_overlapping(@ovf_call_last[..]) == |relocation|::RELOC_ERR_RANGE);
     let ovf_gen_single: [u64; 1] = [18446744073709551612u64];
-    require_ok(|dr|::check_general_relocations_non_overlapping(@ovf_gen_single[..]) == |dr|::RELOC_ERR_RANGE);
+    require_ok(|relocation|::check_general_relocations_non_overlapping(@ovf_gen_single[..]) == |relocation|::RELOC_ERR_RANGE);
 
     // 5. Shared component AArch64 address alignment, header validation (PT_GNU_STACK exec, p_paddr, shdr bounds), and rela encoders.
-    require_ok(|sc|::emit_component_procedure(@mutable bufs.table_buf[0..16], |tp|::ARCH_AARCH64, 0x10002u64, 0x20018u64) == |sc|::SHARED_ERR_ALIGNMENT);
-    require_ok(|sc|::encode_shared_elf_headers(
+    require_ok(|shared_component|::emit_component_procedure(@mutable bufs.table_buf[0..16], |target_profile|::ARCH_AARCH64, 0x10002u64, 0x20018u64) == |shared_component|::SHARED_ERR_ALIGNMENT);
+    require_ok(|shared_component|::encode_shared_elf_headers(
         @mutable bufs.file_buf[..],
-        |se|::EM_X86_64,
+        |static_executable|::EM_X86_64,
         0u64,
         512u64,
         4096u64,
@@ -1426,10 +1481,10 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
         8256u64,
         160u64,
         8600u64
-    ) == |sc|::SHARED_ERR_INVALID);
-    require_ok(|sc|::encode_shared_elf_headers(
+    ) == |shared_component|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::encode_shared_elf_headers(
         @mutable bufs.file_buf[..],
-        |se|::EM_X86_64,
+        |static_executable|::EM_X86_64,
         4096u64,
         512u64,
         4096u64,
@@ -1440,62 +1495,62 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
         8256u64,
         160u64,
         8600u64
-    ) == |sc|::SHARED_OK);
+    ) == |shared_component|::SHARED_OK);
     // Truncated section table (8600 + 896 > 9000) fails closed.
-    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9000], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_shared_elf_header(@bufs.file_buf[0..9000], |static_executable|::EM_X86_64, 4096u64, 8600u64) == |shared_component|::SHARED_ERR_INVALID);
     // Executable PT_GNU_STACK (R+X = 5 at phdr 4 offset 292) fails closed.
     bufs.file_buf[292u64] = 5u8;
-    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::validate_shared_elf_header(@bufs.file_buf[0..9500], |static_executable|::EM_X86_64, 4096u64, 8600u64) == |shared_component|::SHARED_ERR_INVALID);
     bufs.file_buf[292u64] = 6u8;
-    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_OK);
+    require_ok(|shared_component|::validate_shared_elf_header(@bufs.file_buf[0..9500], |static_executable|::EM_X86_64, 4096u64, 8600u64) == |shared_component|::SHARED_OK);
 
     // Rela encoders reject STN_UNDEF and relocation kinds > u32::MAX.
-    require_ok(|sc|::encode_rela_dyn_entry(@mutable bufs.table_buf[0..24], 8192u64, 4294967296u64, 0u64) == |sc|::SHARED_ERR_INVALID);
-    require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 0u32, |sc|::R_X86_64_JUMP_SLOT) == |sc|::SHARED_ERR_INVALID);
-    require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 1u32, 4294967296u64) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::encode_rela_dyn_entry(@mutable bufs.table_buf[0..24], 8192u64, 4294967296u64, 0u64) == |shared_component|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 0u32, |shared_component|::R_X86_64_JUMP_SLOT) == |shared_component|::SHARED_ERR_INVALID);
+    require_ok(|shared_component|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 1u32, 4294967296u64) == |shared_component|::SHARED_ERR_INVALID);
 }
 
 public machine version_requirements_group_interleaved_imports(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Canonical .dynstr for the same four imports as the Rust image test.
     let strings: @[u8] = "\0GLIBC_2.2.5\0GLIBC_2.34\0LIBFFI_BASE_8.0\0dlopen\0dlsym\0ffi_call\0libc.so.6\0libffi.so.8\0strlen\0";
-    let libc: |dt|::NameSpan = |dt|::NameSpan { start: 62, len: 9 };
-    let libffi: |dt|::NameSpan = |dt|::NameSpan { start: 72, len: 11 };
-    let current: |dt|::NameSpan = |dt|::NameSpan { start: 13, len: 10 };
-    let dlopen: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+    let libc: |tables|::NameSpan = |tables|::NameSpan { start: 62, len: 9 };
+    let libffi: |tables|::NameSpan = |tables|::NameSpan { start: 72, len: 11 };
+    let current: |tables|::NameSpan = |tables|::NameSpan { start: 13, len: 10 };
+    let dlopen: |imports|::ElfImportRequest = |imports|::ElfImportRequest {
         object: libc,
-        symbol: |dt|::NameSpan { start: 40, len: 6 },
+        symbol: |tables|::NameSpan { start: 40, len: 6 },
         version: current,
         ..
     };
-    let dlsym: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+    let dlsym: |imports|::ElfImportRequest = |imports|::ElfImportRequest {
         object: libc,
-        symbol: |dt|::NameSpan { start: 47, len: 5 },
+        symbol: |tables|::NameSpan { start: 47, len: 5 },
         version: current,
         ..
     };
-    let ffi_call: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+    let ffi_call: |imports|::ElfImportRequest = |imports|::ElfImportRequest {
         object: libffi,
-        symbol: |dt|::NameSpan { start: 53, len: 8 },
-        version: |dt|::NameSpan { start: 24, len: 15 },
+        symbol: |tables|::NameSpan { start: 53, len: 8 },
+        version: |tables|::NameSpan { start: 24, len: 15 },
         ..
     };
-    let strlen: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+    let strlen: |imports|::ElfImportRequest = |imports|::ElfImportRequest {
         object: libc,
-        symbol: |dt|::NameSpan { start: 84, len: 6 },
-        version: |dt|::NameSpan { start: 1, len: 11 },
+        symbol: |tables|::NameSpan { start: 84, len: 6 },
+        version: |tables|::NameSpan { start: 1, len: 11 },
         ..
     };
-    let requests: [|imp|::ElfImportRequest; 4] = [dlopen, dlsym, ffi_call, strlen];
+    let requests: [|imports|::ElfImportRequest; 4] = [dlopen, dlsym, ffi_call, strlen];
     mutable pairs: [|requirements|::VersionPair; 3];
     mutable versions: [u16; 5];
-    mutable needs: [|dt|::ElfVersionNeed; 2];
-    mutable auxiliaries: [|dt|::ElfVersionNeedAuxiliary; 3];
+    mutable needs: [|tables|::ElfVersionNeed; 2];
+    mutable auxiliaries: [|tables|::ElfVersionNeedAuxiliary; 3];
 
     let plan: |requirements|::VersionPlan = |requirements|::plan_version_needs(
         strings,
@@ -1511,11 +1566,11 @@ public machine version_requirements_group_interleaved_imports(
         1, 0, 2, 0, 62, 0, 0, 0, 16, 0, 0, 0, 48, 0, 0, 0, 117, 26, 105, 9, 0, 0, 2, 0, 1, 0, 0, 0, 16, 0, 0, 0, 180, 145, 150, 6, 0, 0, 3, 0, 13, 0, 0, 0, 0,
         0, 0, 0, 1, 0, 1, 0, 72, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 160, 234, 209, 0, 0, 0, 4, 0, 24, 0, 0, 0, 0, 0, 0, 0
     ];
-    let written: |cb|::WriteResult = |dt|::encode_verneed(@mutable bufs.table_buf[..], 0, @needs[..], @auxiliaries[..]);
-    require_ok(written.ok && written.next_pos == 80 && |tp|::bytes_eq(@bufs.table_buf[..80], @expected[..]));
-    require_ok(!|dt|::encode_verneed(@mutable bufs.table_buf[..79], 0, @needs[..], @auxiliaries[..]).ok);
+    let written: |codec_bytes|::WriteResult = |tables|::encode_verneed(@mutable bufs.table_buf[..], 0, @needs[..], @auxiliaries[..]);
+    require_ok(written.ok && written.next_pos == 80 && |target_profile|::bytes_eq(@bufs.table_buf[..80], @expected[..]));
+    require_ok(!|tables|::encode_verneed(@mutable bufs.table_buf[..79], 0, @needs[..], @auxiliaries[..]).ok);
 
-    let reversed: [|imp|::ElfImportRequest; 4] = [strlen, ffi_call, dlsym, dlopen];
+    let reversed: [|imports|::ElfImportRequest; 4] = [strlen, ffi_call, dlsym, dlopen];
     require_ok(|requirements|::plan_version_needs(
         strings,
         @reversed[..],
@@ -1525,8 +1580,8 @@ public machine version_requirements_group_interleaved_imports(
         @mutable auxiliaries[..]
     ).ok);
     require_ok(versions[1] == 2 && versions[2] == 4 && versions[3] == 3 && versions[4] == 3);
-    require_ok(|dt|::encode_verneed(@mutable bufs.table_buf[..], 80, @needs[..], @auxiliaries[..]).ok == true);
-    require_ok(|tp|::bytes_eq(@bufs.table_buf[80..160], @expected[..]));
+    require_ok(|tables|::encode_verneed(@mutable bufs.table_buf[..], 80, @needs[..], @auxiliaries[..]).ok == true);
+    require_ok(|target_profile|::bytes_eq(@bufs.table_buf[80..160], @expected[..]));
 
     require_ok(!|requirements|::plan_version_needs(
         strings,
@@ -1561,7 +1616,7 @@ public machine version_requirements_group_interleaved_imports(
         @mutable auxiliaries[..2]
     ).ok);
 
-    let invalid: [|imp|::ElfImportRequest; 1] = [|imp|::ElfImportRequest { object: |dt|::NameSpan { start: 63, len: 8 }, version: current,.. }];
+    let invalid: [|imports|::ElfImportRequest; 1] = [|imports|::ElfImportRequest { object: |tables|::NameSpan { start: 63, len: 8 }, version: current,.. }];
     require_ok(!|requirements|::plan_version_needs(
         strings,
         @invalid[..],
@@ -1570,7 +1625,7 @@ public machine version_requirements_group_interleaved_imports(
         @mutable needs[..],
         @mutable auxiliaries[..]
     ).ok);
-    let plain: [|imp|::ElfImportRequest; 1] = [|imp|::ElfImportRequest { object: libc,.. }];
+    let plain: [|imports|::ElfImportRequest; 1] = [|imports|::ElfImportRequest { object: libc,.. }];
     let none: |requirements|::VersionPlan = |requirements|::plan_version_needs(
         strings,
         @plain[..],
@@ -1582,8 +1637,8 @@ public machine version_requirements_group_interleaved_imports(
     require_ok(none.ok && none.need_count == 0 && none.auxiliary_count == 0 && versions[0] == 0 && versions[1] == 1);
 
     // Sharing a version string does not merge independent libraries.
-    let another: |imp|::ElfImportRequest = |imp|::ElfImportRequest { object: libffi, version: current, .. };
-    let mixed: [|imp|::ElfImportRequest; 3] = [another, plain[0], dlopen];
+    let another: |imports|::ElfImportRequest = |imports|::ElfImportRequest { object: libffi, version: current, .. };
+    let mixed: [|imports|::ElfImportRequest; 3] = [another, plain[0], dlopen];
     let split: |requirements|::VersionPlan = |requirements|::plan_version_needs(
         strings,
         @mixed[..],
@@ -1607,23 +1662,23 @@ public machine test_linked_elf_exit(
     bufs: @mutable ElfTestBufs
 )
     satisfies LinkedElfTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let text: [u8; 12] = [191, 37, 0, 0, 0, 232, 0, 0, 0, 0, 15, 11];
     let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0libc.so.6\0";
     let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
-    let handle: |imp|::SymbolHandle = |imp|::SymbolHandle { slot: 0, generation: 1 };
-    let symbols: [|imp|::SymbolRecord; 1] = [|imp|::SymbolRecord { alive: true, generation: 1, kind: |imp|::SYM_KIND_IMPORT, section: |imp|::SECTION_NONE,.. }];
-    mutable imports: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: handle, plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 1, object: |dt|::NameSpan { start: 18, len: 9 }, symbol: |dt|::NameSpan { start: 13, len: 4 }, version: |dt|::NameSpan { start: 1, len: 11 } }];
-    mutable rows: [|imp|::RelocationRow; 1] = [|imp|::RelocationRow { symbol_handle: handle, section: |imp|::SECTION_TEXT, offset: 6, byte_width: 4, kind: |image_reloc|::REL_KIND_X86_64_RELATIVE32, addend: 0 }];
+    let handle: |imports|::SymbolHandle = |imports|::SymbolHandle { slot: 0, generation: 1 };
+    let symbols: [|imports|::SymbolRecord; 1] = [|imports|::SymbolRecord { alive: true, generation: 1, kind: |imports|::SYM_KIND_IMPORT, section: |imports|::SECTION_NONE,.. }];
+    mutable imports: [|imports|::ImportRow; 1] = [|imports|::ImportRow { symbol_handle: handle, plan_kind: |imports|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |target_profile|::ARCH_X86_64, target_os: |target_profile|::FAMILY_LINUX, compatibility_identity: 1, object: |tables|::NameSpan { start: 18, len: 9 }, symbol: |tables|::NameSpan { start: 13, len: 4 }, version: |tables|::NameSpan { start: 1, len: 11 } }];
+    mutable rows: [|imports|::RelocationRow; 1] = [|imports|::RelocationRow { symbol_handle: handle, section: |imports|::SECTION_TEXT, offset: 6, byte_width: 4, kind: |image_reloc|::REL_KIND_X86_64_RELATIVE32, addend: 0 }];
     mutable slots: [u32; 1];
     mutable counts: [u64; 1];
     mutable ids: [u64; 1];
-    mutable requests: [|imp|::ElfImportRequest; 1];
+    mutable requests: [|imports|::ElfImportRequest; 1];
     mutable sites: [|linker|::Call; 1];
-    let image: |de|::DynamicEmitResult = |linker|::emit_versioned_image(
-        |tp|::ARCH_X86_64,
+    let image: |executable|::DynamicEmitResult = |linker|::emit_versioned_image(
+        |target_profile|::ARCH_X86_64,
         0,
         @text[..],
         "",
@@ -1641,7 +1696,7 @@ public machine test_linked_elf_exit(
         @mutable bufs.linker,
         @mutable bufs.file_buf[..]
     );
-    require_ok(image.status == |de|::DYN_EMIT_OK && image.total_bytes > 65536);
+    require_ok(image.status == |executable|::DYN_EMIT_OK && image.total_bytes > 65536);
     let versym: u64 = bufs.linker.plan.sections[5].file_offset;
     let verneed: u64 = bufs.linker.plan.sections[6].file_offset;
     match versym < 262140 && verneed < 262112 {
@@ -1653,15 +1708,15 @@ public machine test_linked_elf_exit(
     require_ok(bufs.file_buf[65542] == 22 && bufs.file_buf[65543] == 0 && bufs.file_buf[65544] == 0 && bufs.file_buf[65545] == 0);
     // Validate the second architecture with its own interpreter and GLIBC baseline.
     let arm: [u8; 12] = [160, 4, 128, 82, 0, 0, 0, 148, 0, 0, 32, 212];
-    imports[0].target_arch = |tp|::ARCH_AARCH64;
+    imports[0].target_arch = |target_profile|::ARCH_AARCH64;
     imports[0].version.len = 10;
     imports[0].symbol.start = 12;
     imports[0].object.start = 17;
     rows[0].offset = 4;
     rows[0].kind = |image_reloc|::REL_KIND_AARCH64_BRANCH26;
     mutable arm_output: [u8; 147456];
-    let arm_image: |de|::DynamicEmitResult = |linker|::emit_versioned_image(
-        |tp|::ARCH_AARCH64,
+    let arm_image: |executable|::DynamicEmitResult = |linker|::emit_versioned_image(
+        |target_profile|::ARCH_AARCH64,
         0,
         @arm[..],
         "",
@@ -1679,15 +1734,15 @@ public machine test_linked_elf_exit(
         @mutable bufs.linker,
         @mutable arm_output[..]
     );
-    require_ok(arm_image.status == |de|::DYN_EMIT_OK && arm_output[18] == 183);
+    require_ok(arm_image.status == |executable|::DYN_EMIT_OK && arm_output[18] == 183);
     // No call, short scratch and malformed name spans all refuse before overwriting output.
-    requests[0].target_arch = |tp|::ARCH_X86_64;
+    requests[0].target_arch = |target_profile|::ARCH_X86_64;
     requests[0].version.len = 11;
     requests[0].symbol.start = 13;
     requests[0].object.start = 18;
     sites[0].relocation_offset = 6;
     require_ok(|linker|::emit_versioned_calls(
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         0,
         @text[..],
         "",
@@ -1698,9 +1753,9 @@ public machine test_linked_elf_exit(
         @mutable bufs.table_buf[..],
         @mutable bufs.linker,
         @mutable arm_output[..]
-    ).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    ).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     require_ok(|linker|::emit_versioned_calls(
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         0,
         @text[..],
         "",
@@ -1711,10 +1766,10 @@ public machine test_linked_elf_exit(
         @mutable bufs.table_buf[..11],
         @mutable bufs.linker,
         @mutable arm_output[..]
-    ).status == |de|::DYN_EMIT_ERR_BUFFER_TOO_SMALL);
+    ).status == |executable|::DYN_EMIT_ERR_BUFFER_TOO_SMALL);
     requests[0].version.start = 2;
     require_ok(|linker|::emit_versioned_calls(
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         0,
         @text[..],
         "",
@@ -1725,7 +1780,7 @@ public machine test_linked_elf_exit(
         @mutable bufs.table_buf[..],
         @mutable bufs.linker,
         @mutable arm_output[..]
-    ).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    ).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     require_ok(arm_output[18] == 183);
 }
 
@@ -1735,106 +1790,106 @@ public machine test_linked_elf_shared_provider(
     bufs: @mutable ElfTestBufs
 )
     satisfies LinkedElfTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
-    let getpid: |imp|::RelocationRow = |imp|::RelocationRow {
-        symbol_handle: |imp|::SymbolHandle { slot: 2, generation: 1 },
-        section: |imp|::SECTION_TEXT,
+    let getpid: |imports|::RelocationRow = |imports|::RelocationRow {
+        symbol_handle: |imports|::SymbolHandle { slot: 2, generation: 1 },
+        section: |imports|::SECTION_TEXT,
         offset: 1,
         kind: |image_reloc|::REL_KIND_X86_64_RELATIVE32,
         byte_width: 4,
         addend: 0
     };
     // Deliberately place the exit call first in the relocation list.
-    mutable rows: [|imp|::RelocationRow; 3] = [getpid, getpid, getpid];
+    mutable rows: [|imports|::RelocationRow; 3] = [getpid, getpid, getpid];
     rows[0].symbol_handle.slot = 0;
     rows[0].offset = 11;
     rows[2].offset = 6;
-    let image: |de|::DynamicEmitResult = link_shared_provider(bufs, @rows[..]);
-    require_ok(image.status == |de|::DYN_EMIT_OK);
+    let image: |executable|::DynamicEmitResult = link_shared_provider(bufs, @rows[..]);
+    require_ok(image.status == |executable|::DYN_EMIT_OK);
     require_ok(bufs.linker.plan.sections[6].info == 1 && bufs.linker.plan.sections[6].byte_size == 32);
     require_ok(bufs.linker.plan.sections[10].byte_size == 48 && bufs.linker.plan.sections[12].byte_size == 304);
-    let vs_off: u64 = bufs.linker.plan.sections[5].file_offset;
-    require_ok(vs_off <= bufs.file_buf.length - 6u64 && bufs.file_buf[vs_off + 2u64] == 2u8 && bufs.file_buf[vs_off + 3u64] == 0u8 && bufs.file_buf[vs_off + 4u64] == 2u8
-        && bufs.file_buf[vs_off + 5u64] == 0u8);
+    let vs_offset: u64 = bufs.linker.plan.sections[5].file_offset;
+    require_ok(vs_offset <= bufs.file_buf.length - 6u64 && bufs.file_buf[vs_offset + 2u64] == 2u8 && bufs.file_buf[vs_offset + 3u64] == 0u8 && bufs.file_buf[vs_offset + 4u64] == 2u8
+        && bufs.file_buf[vs_offset + 5u64] == 0u8);
     require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
 
     // Both orders force the heap to promote a child. The same text and
     // dynamic ordinals must result when either child holds the last call.
-    let last: |imp|::RelocationRow = rows[0];
+    let last: |imports|::RelocationRow = rows[0];
     rows[0] = getpid;
     rows[1] = last;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_OK);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_OK);
     require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
     rows[1] = getpid;
     rows[2] = last;
     rows[0].offset = 6;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_OK);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_OK);
     require_ok(bufs.file_buf[65537] == 27 && bufs.file_buf[65542] == 22 && bufs.file_buf[65547] == 33);
 
     // None of the invalid placements may overwrite the destination.
     bufs.file_buf[0] = 19;
     rows[1].offset = 6;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     rows[1] = getpid;
     rows[1].symbol_handle.generation = 2;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     rows[1] = getpid;
-    rows[1].section = |imp|::SECTION_DATA;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    rows[1].section = |imports|::SECTION_DATA;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     rows[1] = getpid;
     rows[1].byte_width = 8;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     rows[1] = getpid;
     rows[1].kind = |image_reloc|::REL_KIND_AARCH64_BRANCH26;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     rows[1] = getpid;
     rows[1].addend = 1;
-    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
     require_ok(bufs.file_buf[0] == 19);
 }
 
 machine link_shared_provider(
-    bufs: @mutable ElfTestBufs,
-    rows: @[|imp|::RelocationRow]
-) -> |de|::DynamicEmitResult {
+    buffers: @mutable ElfTestBufs,
+    rows: @[|imports|::RelocationRow]
+) -> |executable|::DynamicEmitResult {
     let text: [u8; 15] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 232, 0, 0, 0, 0];
     let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0getpid\0libc.so.6\0";
     let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
-    let live: |imp|::SymbolRecord = |imp|::SymbolRecord {
+    let live: |imports|::SymbolRecord = |imports|::SymbolRecord {
         alive: true,
         generation: 1,
-        kind: |imp|::SYM_KIND_IMPORT,
-        section: |imp|::SECTION_NONE,
+        kind: |imports|::SYM_KIND_IMPORT,
+        section: |imports|::SECTION_NONE,
         ..
     };
-    let symbols: [|imp|::SymbolRecord; 3] = [live, live, live];
-    let first: |imp|::ImportRow = |imp|::ImportRow {
-        symbol_handle: |imp|::SymbolHandle { slot: 2, generation: 1 },
-        plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
-        target_arch: |tp|::ARCH_X86_64,
-        target_os: |tp|::FAMILY_LINUX,
+    let symbols: [|imports|::SymbolRecord; 3] = [live, live, live];
+    let first: |imports|::ImportRow = |imports|::ImportRow {
+        symbol_handle: |imports|::SymbolHandle { slot: 2, generation: 1 },
+        plan_kind: |imports|::IMPORT_PLAN_ELF_VERSIONED,
+        target_arch: |target_profile|::ARCH_X86_64,
+        target_os: |target_profile|::FAMILY_LINUX,
         compatibility_identity: 1,
-        object: |dt|::NameSpan { start: 25, len: 9 },
-        symbol: |dt|::NameSpan { start: 18, len: 6 },
-        version: |dt|::NameSpan { start: 1, len: 11 }
+        object: |tables|::NameSpan { start: 25, len: 9 },
+        symbol: |tables|::NameSpan { start: 18, len: 6 },
+        version: |tables|::NameSpan { start: 1, len: 11 }
     };
     // An unused import precedes both referenced imports. Neither the symbol
     // slot nor the original import ordinal is a dynamic symbol index.
-    mutable imports: [|imp|::ImportRow; 3] = [first, first, first];
+    mutable imports: [|imports|::ImportRow; 3] = [first, first, first];
     imports[0].symbol_handle.slot = 1;
     imports[0].compatibility_identity = 2;
-    imports[2].symbol = |dt|::NameSpan { start: 13, len: 4 };
+    imports[2].symbol = |tables|::NameSpan { start: 13, len: 4 };
     imports[2].symbol_handle.slot = 0;
     imports[2].compatibility_identity = 3;
     mutable slots: [u32; 3];
     mutable counts: [u64; 3];
     mutable ids: [u64; 3];
-    mutable requests: [|imp|::ElfImportRequest; 3];
+    mutable requests: [|imports|::ElfImportRequest; 3];
     mutable calls: [|linker|::Call; 3];
     |linker|::emit_versioned_image(
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         0,
         @text[..],
         "",
@@ -1848,9 +1903,9 @@ machine link_shared_provider(
         @mutable ids[..],
         @mutable requests[..],
         @mutable calls[..],
-        @mutable bufs.table_buf[..],
-        @mutable bufs.linker,
-        @mutable bufs.file_buf[..]
+        @mutable buffers.table_buf[..],
+        @mutable buffers.linker,
+        @mutable buffers.file_buf[..]
     )
 }
 
@@ -1858,49 +1913,49 @@ public machine test_dynamic_entry_symbol_and_call_site_envelopes(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. Entry symbol validation: positive twin + 5 negative twins mirroring dynamic_layout.rs.
-    let good_entry: |imp|::SymbolRecord = |imp|::SymbolRecord {
+    let good_entry: |imports|::SymbolRecord = |imports|::SymbolRecord {
         alive: true,
         generation: 3u32,
-        kind: |imp|::SYM_KIND_FUNCTION,
-        section: |imp|::SECTION_TEXT,
+        kind: |imports|::SYM_KIND_FUNCTION,
+        section: |imports|::SECTION_TEXT,
         offset: 16u64,
         size: 32u64
     };
-    mutable syms: [|imp|::SymbolRecord; 2] = [good_entry, good_entry];
-    let h0: |imp|::SymbolHandle = |imp|::SymbolHandle { slot: 0u32, generation: 3u32 };
-    let ok_res: |dl|::EntrySymbolResult = |dl|::validate_entry_symbol(@syms[..], h0, 64u64);
-    require_ok(ok_res.status == |dl|::ENTRY_SYM_OK && ok_res.entry_offset == 16u64);
+    mutable symbols: [|imports|::SymbolRecord; 2] = [good_entry, good_entry];
+    let h0: |imports|::SymbolHandle = |imports|::SymbolHandle { slot: 0u32, generation: 3u32 };
+    let success_result: |layout|::EntrySymbolResult = |layout|::validate_entry_symbol(@symbols[..], h0, 64u64);
+    require_ok(success_result.status == |layout|::ENTRY_SYM_OK && success_result.entry_offset == 16u64);
 
     // Out-of-range slot, dead symbol, and stale generation -> ENTRY_SYM_ERR_INVALID_HANDLE.
-    require_ok(|dl|::validate_entry_symbol(@syms[..], |imp|::SymbolHandle { slot: 5u32, generation: 3u32 }, 64u64).status == |dl|::ENTRY_SYM_ERR_INVALID_HANDLE);
-    require_ok(|dl|::validate_entry_symbol(@syms[..], |imp|::SymbolHandle { slot: 0u32, generation: 4u32 }, 64u64).status == |dl|::ENTRY_SYM_ERR_INVALID_HANDLE);
-    syms[0u64].alive = false;
-    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_INVALID_HANDLE);
-    syms[0u64].alive = true;
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], |imports|::SymbolHandle { slot: 5u32, generation: 3u32 }, 64u64).status == |layout|::ENTRY_SYM_ERR_INVALID_HANDLE);
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], |imports|::SymbolHandle { slot: 0u32, generation: 4u32 }, 64u64).status == |layout|::ENTRY_SYM_ERR_INVALID_HANDLE);
+    symbols[0u64].alive = false;
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], h0, 64u64).status == |layout|::ENTRY_SYM_ERR_INVALID_HANDLE);
+    symbols[0u64].alive = true;
 
     // Wrong section -> ENTRY_SYM_ERR_NOT_TEXT; wrong kind -> ENTRY_SYM_ERR_NOT_FUNCTION.
-    syms[0u64].section = |imp|::SECTION_DATA;
-    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_NOT_TEXT);
-    syms[0u64].section = |imp|::SECTION_TEXT;
-    syms[0u64].kind = |imp|::SYM_KIND_IMPORT;
-    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_NOT_FUNCTION);
-    syms[0u64].kind = |imp|::SYM_KIND_FUNCTION;
+    symbols[0u64].section = |imports|::SECTION_DATA;
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], h0, 64u64).status == |layout|::ENTRY_SYM_ERR_NOT_TEXT);
+    symbols[0u64].section = |imports|::SECTION_TEXT;
+    symbols[0u64].kind = |imports|::SYM_KIND_IMPORT;
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], h0, 64u64).status == |layout|::ENTRY_SYM_ERR_NOT_FUNCTION);
+    symbols[0u64].kind = |imports|::SYM_KIND_FUNCTION;
 
     // Empty span -> ENTRY_SYM_ERR_EMPTY_SPAN; beyond text or u64 overflow -> ENTRY_SYM_ERR_OUT_OF_TEXT.
-    syms[0u64].size = 0u64;
-    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_EMPTY_SPAN);
-    syms[0u64].size = 49u64; // 16 + 49 = 65 > 64
-    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_OUT_OF_TEXT);
-    syms[0u64].size = 18446744073709551615u64;
-    require_ok(|dl|::validate_entry_symbol(@syms[..], h0, 64u64).status == |dl|::ENTRY_SYM_ERR_OUT_OF_TEXT);
+    symbols[0u64].size = 0u64;
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], h0, 64u64).status == |layout|::ENTRY_SYM_ERR_EMPTY_SPAN);
+    symbols[0u64].size = 49u64; // 16 + 49 = 65 > 64
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], h0, 64u64).status == |layout|::ENTRY_SYM_ERR_OUT_OF_TEXT);
+    symbols[0u64].size = 18446744073709551615u64;
+    require_ok(|layout|::validate_entry_symbol(@symbols[..], h0, 64u64).status == |layout|::ENTRY_SYM_ERR_OUT_OF_TEXT);
 
     // 2. ABI & per-call-site envelope validation for x86-64 and AArch64.
-    let x64_inp: |dl|::DynamicLayoutInputs = |dl|::DynamicLayoutInputs {
-        arch: |tp|::ARCH_X86_64,
+    let x64_inp: |layout|::DynamicLayoutInputs = |layout|::DynamicLayoutInputs {
+        arch: |target_profile|::ARCH_X86_64,
         text_len: 64u64,
         data_len: 16u64,
         bss_size: 8u64,
@@ -1922,87 +1977,93 @@ public machine test_dynamic_entry_symbol_and_call_site_envelopes(
         dynamic_len: 256u64
     };
     let x64_sites_ok: [u64; 2] = [1u64, 17u64];
-    require_ok(|dl|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_ok[..], @mutable bufs.dyn_plan));
-    require_ok(|dl|::validate_abi_and_envelopes(
-        |tp|::ARCH_X86_64,
+    require_ok(|layout|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_ok[..], @mutable bufs.dyn_plan));
+    require_ok(|layout|::validate_abi_and_envelopes(
+        |target_profile|::ARCH_X86_64,
         @bufs.dyn_plan.program_headers,
         @bufs.dyn_plan.sections,
         bufs.dyn_plan.text_address,
         @x64_sites_ok[..]
-    ) == |dl|::ENVELOPE_OK);
+    ) == |layout|::ENVELOPE_OK);
 
     // x86-64 call site beyond signed-32 span and overflowing text_address + offset -> ENVELOPE_ERR_CALL_SITE_ENVELOPE.
     let x64_sites_far: [u64; 1] = [2147483750u64];
-    require_ok(!|dl|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_far[..], @mutable bufs.dyn_plan));
-    require_ok(|dl|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_ok[..], @mutable bufs.dyn_plan));
-    require_ok(|dl|::validate_abi_and_envelopes(
-        |tp|::ARCH_X86_64,
+    require_ok(!|layout|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_far[..], @mutable bufs.dyn_plan));
+    require_ok(|layout|::plan_dynamic_layout_with_call_sites(x64_inp, @x64_sites_ok[..], @mutable bufs.dyn_plan));
+    require_ok(|layout|::validate_abi_and_envelopes(
+        |target_profile|::ARCH_X86_64,
         @bufs.dyn_plan.program_headers,
         @bufs.dyn_plan.sections,
         bufs.dyn_plan.text_address,
         @x64_sites_far[..]
-    ) == |dl|::ENVELOPE_ERR_CALL_SITE_ENVELOPE);
+    ) == |layout|::ENVELOPE_ERR_CALL_SITE_ENVELOPE);
     let sites_overflow: [u64; 1] = [18446744073709551615u64];
-    require_ok(|dl|::validate_abi_and_envelopes(
-        |tp|::ARCH_X86_64,
+    require_ok(|layout|::validate_abi_and_envelopes(
+        |target_profile|::ARCH_X86_64,
         @bufs.dyn_plan.program_headers,
         @bufs.dyn_plan.sections,
         bufs.dyn_plan.text_address,
         @sites_overflow[..]
-    ) == |dl|::ENVELOPE_ERR_CALL_SITE_ENVELOPE);
+    ) == |layout|::ENVELOPE_ERR_CALL_SITE_ENVELOPE);
 
     // Target, PT_LOAD W^X, .got.plt alignment, and empty .plt refusals.
-    require_ok(|dl|::validate_abi_and_envelopes(99u8, @bufs.dyn_plan.program_headers, @bufs.dyn_plan.sections, bufs.dyn_plan.text_address, @x64_sites_ok[..]) == |dl|::ENVELOPE_ERR_TARGET);
-    bufs.dyn_plan.program_headers[2u64].flags = |se|::PF_R | |se|::PF_W | |se|::PF_X;
-    require_ok(|dl|::validate_abi_and_envelopes(
-        |tp|::ARCH_X86_64,
+    require_ok(|layout|::validate_abi_and_envelopes(
+        99u8,
         @bufs.dyn_plan.program_headers,
         @bufs.dyn_plan.sections,
         bufs.dyn_plan.text_address,
         @x64_sites_ok[..]
-    ) == |dl|::ENVELOPE_ERR_PT_LOAD);
-    bufs.dyn_plan.program_headers[2u64].flags = |se|::PF_R | |se|::PF_X;
+    ) == |layout|::ENVELOPE_ERR_TARGET);
+    bufs.dyn_plan.program_headers[2u64].flags = |static_executable|::PF_R | |static_executable|::PF_W | |static_executable|::PF_X;
+    require_ok(|layout|::validate_abi_and_envelopes(
+        |target_profile|::ARCH_X86_64,
+        @bufs.dyn_plan.program_headers,
+        @bufs.dyn_plan.sections,
+        bufs.dyn_plan.text_address,
+        @x64_sites_ok[..]
+    ) == |layout|::ENVELOPE_ERR_PT_LOAD);
+    bufs.dyn_plan.program_headers[2u64].flags = |static_executable|::PF_R | |static_executable|::PF_X;
     let saved_got_va: u64 = bufs.dyn_plan.sections[9u64].virtual_address;
     bufs.dyn_plan.sections[9u64].virtual_address = 4194308u64;
-    require_ok(|dl|::validate_abi_and_envelopes(
-        |tp|::ARCH_X86_64,
+    require_ok(|layout|::validate_abi_and_envelopes(
+        |target_profile|::ARCH_X86_64,
         @bufs.dyn_plan.program_headers,
         @bufs.dyn_plan.sections,
         bufs.dyn_plan.text_address,
         @x64_sites_ok[..]
-    ) == |dl|::ENVELOPE_ERR_GOT_ALIGNMENT);
+    ) == |layout|::ENVELOPE_ERR_GOT_ALIGNMENT);
     bufs.dyn_plan.sections[9u64].virtual_address = saved_got_va;
     bufs.dyn_plan.sections[8u64].byte_size = 0u64;
-    require_ok(|dl|::validate_abi_and_envelopes(
-        |tp|::ARCH_X86_64,
+    require_ok(|layout|::validate_abi_and_envelopes(
+        |target_profile|::ARCH_X86_64,
         @bufs.dyn_plan.program_headers,
         @bufs.dyn_plan.sections,
         bufs.dyn_plan.text_address,
         @x64_sites_ok[..]
-    ) == |dl|::ENVELOPE_ERR_EMPTY_LINKAGE);
+    ) == |layout|::ENVELOPE_ERR_EMPTY_LINKAGE);
 
     // AArch64: 4-byte aligned call sites pass; misaligned (offset 2) and >= 2^27 span fail closed.
-    mutable arm_inp: |dl|::DynamicLayoutInputs = x64_inp;
-    arm_inp.arch = |tp|::ARCH_AARCH64;
+    mutable arm_inp: |layout|::DynamicLayoutInputs = x64_inp;
+    arm_inp.arch = |target_profile|::ARCH_AARCH64;
     let arm_sites_ok: [u64; 2] = [0u64, 16u64];
-    require_ok(|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_ok[..], @mutable bufs.dyn_plan));
+    require_ok(|layout|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_ok[..], @mutable bufs.dyn_plan));
     let arm_sites_unaligned: [u64; 1] = [2u64];
-    require_ok(!|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_unaligned[..], @mutable bufs.dyn_plan));
+    require_ok(!|layout|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_unaligned[..], @mutable bufs.dyn_plan));
     let arm_sites_far: [u64; 1] = [134217800u64];
-    require_ok(!|dl|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_far[..], @mutable bufs.dyn_plan));
+    require_ok(!|layout|::plan_dynamic_layout_with_call_sites(arm_inp, @arm_sites_far[..], @mutable bufs.dyn_plan));
 }
 
 public machine test_wired_all_image_elf_entrypoints(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 1. dynamic_executable.omg (fail-closed on invalid plan)
     bufs.dyn_plan.ok = false;
     let empty_bytes: [u8; 0] = [];
-    let emit_bad: |de|::DynamicEmitResult = |iee|::elf_emit_dynamic_executable(
+    let emit_bad: |executable|::DynamicEmitResult = |image_elf|::elf_emit_dynamic_executable(
         @bufs.dyn_plan,
         @empty_bytes[..],
         @empty_bytes[..],
@@ -2021,30 +2082,30 @@ public machine test_wired_all_image_elf_entrypoints(
         @mutable bufs.file_buf[..],
         @mutable bufs.dyn_frags[..]
     );
-    require_ok(emit_bad.status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(emit_bad.status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
 
     // 2. dynamic_layout.omg
-    let shstr: @[u8] = |iee|::elf_complete_section_name_table();
+    let shstr: @[u8] = |image_elf|::elf_complete_section_name_table();
     require_ok(shstr.length > 0u64 && shstr[0u64] == 0u8);
 
     // 3. dynamic_relocation.omg (positive valid slot vs fail-closed misaligned/oob slot)
-    require_ok(|iee|::elf_validate_general_slot(16u64, 8u64, 8u64) == |dr|::RELOC_OK);
-    require_ok(|iee|::elf_validate_general_slot(16u64, 12u64, 8u64) != |dr|::RELOC_OK);
+    require_ok(|image_elf|::elf_validate_general_slot(16u64, 8u64, 8u64) == |relocation|::RELOC_OK);
+    require_ok(|image_elf|::elf_validate_general_slot(16u64, 12u64, 8u64) != |relocation|::RELOC_OK);
 
     // 4. dynamic_tables.omg
-    require_ok(|iee|::elf_sysv_hash(@empty_bytes[..]) == 0u32);
-    require_ok(|iee|::elf_sysv_hash("puts") != 0u32);
+    require_ok(|image_elf|::elf_sysv_hash(@empty_bytes[..]) == 0u32);
+    require_ok(|image_elf|::elf_sysv_hash("puts") != 0u32);
 
     // 5. imports.omg
-    let origin_res: |cb|::WriteResult = |iee|::elf_format_origin_component_path("libdemo.so", @mutable bufs.table_buf[..]);
-    require_ok(origin_res.ok && origin_res.next_pos == 18u64 && bufs.table_buf[0u64] == 36u8);
+    let origin_result: |codec_bytes|::WriteResult = |image_elf|::elf_format_origin_component_path("libdemo.so", @mutable bufs.table_buf[..]);
+    require_ok(origin_result.ok && origin_result.next_pos == 18u64 && bufs.table_buf[0u64] == 36u8);
 
     // 6. linked_executable.omg (fail-closed on empty requests)
-    let empty_reqs: [|imp|::ElfImportRequest; 0] = [];
+    let empty_reqs: [|imports|::ElfImportRequest; 0] = [];
     let empty_calls: [|linker|::Call; 0] = [];
     mutable scratch_text: [u8; 16];
-    let link_bad: |de|::DynamicEmitResult = |iee|::elf_emit_versioned_calls(
-        |tp|::ARCH_X86_64,
+    let link_bad: |executable|::DynamicEmitResult = |image_elf|::elf_emit_versioned_calls(
+        |target_profile|::ARCH_X86_64,
         0u64,
         @empty_bytes[..],
         @empty_bytes[..],
@@ -2056,15 +2117,15 @@ public machine test_wired_all_image_elf_entrypoints(
         @mutable bufs.linker,
         @mutable bufs.file_buf[..]
     );
-    require_ok(link_bad.status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(link_bad.status == |executable|::DYN_EMIT_ERR_INVALID_PLAN);
 
     // 7. shared_component.omg
-    let shared_shstr: @[u8] = |iee|::elf_shared_section_names();
+    let shared_shstr: @[u8] = |image_elf|::elf_shared_section_names();
     require_ok(shared_shstr.length > 0u64 && shared_shstr[0u64] == 0u8);
 
     // 7b. shared_component dynsym export relocation + .rela.dyn / .rela.plt batch emitters
-    mutable syms: [|dt|::ElfDynamicSymbol; 3] = [
-        |dt|::ElfDynamicSymbol {
+    mutable symbols: [|tables|::ElfDynamicSymbol; 3] = [
+        |tables|::ElfDynamicSymbol {
             name: 0u32,
             info: 0u8,
             other: 0u8,
@@ -2072,7 +2133,7 @@ public machine test_wired_all_image_elf_entrypoints(
             value: 0u64,
             size: 0u64
         },
-        |dt|::ElfDynamicSymbol {
+        |tables|::ElfDynamicSymbol {
             name: 1u32,
             info: 18u8,
             other: 0u8,
@@ -2080,7 +2141,7 @@ public machine test_wired_all_image_elf_entrypoints(
             value: 32u64,
             size: 16u64
         },
-        |dt|::ElfDynamicSymbol {
+        |tables|::ElfDynamicSymbol {
             name: 8u32,
             info: 17u8,
             other: 0u8,
@@ -2089,114 +2150,119 @@ public machine test_wired_all_image_elf_entrypoints(
             size: 8u64
         }
     ];
-    require_ok(|iee|::elf_relocate_shared_dynsym_exports(@mutable syms[..], 4096u64, 8192u64) == |sc|::SHARED_OK);
-    require_ok(syms[0u64].value == 0u64 && syms[1u64].value == 4128u64 && syms[2u64].value == 8208u64);
+    require_ok(|image_elf|::elf_relocate_shared_dynsym_exports(@mutable symbols[..], 4096u64, 8192u64) == |shared_component|::SHARED_OK);
+    require_ok(symbols[0u64].value == 0u64 && symbols[1u64].value == 4128u64 && symbols[2u64].value == 8208u64);
     // Negative twin: export value overflow fails closed.
-    syms[1u64].value = 18446744073709551610u64;
-    require_ok(|iee|::elf_relocate_shared_dynsym_exports(@mutable syms[..], 4096u64, 8192u64) == |sc|::SHARED_ERR_RANGE);
+    symbols[1u64].value = 18446744073709551610u64;
+    require_ok(|image_elf|::elf_relocate_shared_dynsym_exports(@mutable symbols[..], 4096u64, 8192u64) == |shared_component|::SHARED_ERR_RANGE);
 
     // .rela.dyn R_X86_64_RELATIVE batch emission + negative twins
-    let data_relocs: [|sc|::SharedDataRelativeReloc; 2] = [
-        |sc|::SharedDataRelativeReloc { data_offset: 8u64, target_address: 4128u64, addend: 16i64 },
-        |sc|::SharedDataRelativeReloc { data_offset: 24u64, target_address: 8208u64, addend: -8i64 }
+    let data_relocations: [|shared_component|::SharedDataRelativeReloc; 2] = [
+        |shared_component|::SharedDataRelativeReloc { data_offset: 8u64, target_address: 4128u64, addend: 16i64 },
+        |shared_component|::SharedDataRelativeReloc { data_offset: 24u64, target_address: 8208u64, addend: -8i64 }
     ];
-    mutable rela_dyn_buf: [u8; 48];
-    let dyn_res: |sc|::SharedBatchResult = |iee|::elf_encode_shared_data_relative_relocations(
-        |tp|::ARCH_X86_64,
+    mutable rela_dyn_buffer: [u8; 48];
+    let dyn_result: |shared_component|::SharedBatchResult = |image_elf|::elf_encode_shared_data_relative_relocations(
+        |target_profile|::ARCH_X86_64,
         8192u64,
-        @data_relocs[..],
-        @mutable rela_dyn_buf[..]
+        @data_relocations[..],
+        @mutable rela_dyn_buffer[..]
     );
-    require_ok(dyn_res.status == |sc|::SHARED_OK && dyn_res.bytes_written == 48u64);
-    let r0_off: u64 = |cb|::u64_from_le_bytes(
-        rela_dyn_buf[0u64],
-        rela_dyn_buf[1u64],
-        rela_dyn_buf[2u64],
-        rela_dyn_buf[3u64],
-        rela_dyn_buf[4u64],
-        rela_dyn_buf[5u64],
-        rela_dyn_buf[6u64],
-        rela_dyn_buf[7u64]
+    require_ok(dyn_result.status == |shared_component|::SHARED_OK && dyn_result.bytes_written == 48u64);
+    let r0_offset: u64 = |codec_bytes|::u64_from_le_bytes(
+        rela_dyn_buffer[0u64],
+        rela_dyn_buffer[1u64],
+        rela_dyn_buffer[2u64],
+        rela_dyn_buffer[3u64],
+        rela_dyn_buffer[4u64],
+        rela_dyn_buffer[5u64],
+        rela_dyn_buffer[6u64],
+        rela_dyn_buffer[7u64]
     );
-    let r0_info: u64 = |cb|::u64_from_le_bytes(
-        rela_dyn_buf[8u64],
-        rela_dyn_buf[9u64],
-        rela_dyn_buf[10u64],
-        rela_dyn_buf[11u64],
-        rela_dyn_buf[12u64],
-        rela_dyn_buf[13u64],
-        rela_dyn_buf[14u64],
-        rela_dyn_buf[15u64]
+    let r0_info: u64 = |codec_bytes|::u64_from_le_bytes(
+        rela_dyn_buffer[8u64],
+        rela_dyn_buffer[9u64],
+        rela_dyn_buffer[10u64],
+        rela_dyn_buffer[11u64],
+        rela_dyn_buffer[12u64],
+        rela_dyn_buffer[13u64],
+        rela_dyn_buffer[14u64],
+        rela_dyn_buffer[15u64]
     );
-    let r0_add: u64 = |cb|::u64_from_le_bytes(
-        rela_dyn_buf[16u64],
-        rela_dyn_buf[17u64],
-        rela_dyn_buf[18u64],
-        rela_dyn_buf[19u64],
-        rela_dyn_buf[20u64],
-        rela_dyn_buf[21u64],
-        rela_dyn_buf[22u64],
-        rela_dyn_buf[23u64]
+    let r0_add: u64 = |codec_bytes|::u64_from_le_bytes(
+        rela_dyn_buffer[16u64],
+        rela_dyn_buffer[17u64],
+        rela_dyn_buffer[18u64],
+        rela_dyn_buffer[19u64],
+        rela_dyn_buffer[20u64],
+        rela_dyn_buffer[21u64],
+        rela_dyn_buffer[22u64],
+        rela_dyn_buffer[23u64]
     );
-    let r1_add: u64 = |cb|::u64_from_le_bytes(
-        rela_dyn_buf[40u64],
-        rela_dyn_buf[41u64],
-        rela_dyn_buf[42u64],
-        rela_dyn_buf[43u64],
-        rela_dyn_buf[44u64],
-        rela_dyn_buf[45u64],
-        rela_dyn_buf[46u64],
-        rela_dyn_buf[47u64]
+    let r1_add: u64 = |codec_bytes|::u64_from_le_bytes(
+        rela_dyn_buffer[40u64],
+        rela_dyn_buffer[41u64],
+        rela_dyn_buffer[42u64],
+        rela_dyn_buffer[43u64],
+        rela_dyn_buffer[44u64],
+        rela_dyn_buffer[45u64],
+        rela_dyn_buffer[46u64],
+        rela_dyn_buffer[47u64]
     );
-    require_ok(r0_off == 8200u64 && r0_info == 8u64 && r0_add == 4144u64 && r1_add == 8200u64);
+    require_ok(r0_offset == 8200u64 && r0_info == 8u64 && r0_add == 4144u64 && r1_add == 8200u64);
     // Negative twin: negative addend underflow fails closed.
-    let bad_reloc: [|sc|::SharedDataRelativeReloc; 1] = [|sc|::SharedDataRelativeReloc { data_offset: 0u64, target_address: 4u64, addend: -16i64 }];
-    require_ok(|iee|::elf_encode_shared_data_relative_relocations(|tp|::ARCH_X86_64, 8192u64, @bad_reloc[..], @mutable rela_dyn_buf[..]).status == |sc|::SHARED_ERR_RANGE);
+    let bad_relocation: [|shared_component|::SharedDataRelativeReloc; 1] = [|shared_component|::SharedDataRelativeReloc { data_offset: 0u64, target_address: 4u64, addend: -16i64 }];
+    require_ok(|image_elf|::elf_encode_shared_data_relative_relocations(
+        |target_profile|::ARCH_X86_64,
+        8192u64,
+        @bad_relocation[..],
+        @mutable rela_dyn_buffer[..]
+    ).status == |shared_component|::SHARED_ERR_RANGE);
 
     // .rela.plt R_X86_64_JUMP_SLOT batch emission + negative twin (symbol index 0)
-    let jump_bindings: [|sc|::SharedJumpSlotBinding; 1] = [|sc|::SharedJumpSlotBinding { request_index: 2u64, dynamic_symbol_index: 5u32 }];
-    mutable rela_plt_buf: [u8; 24];
-    let plt_res: |sc|::SharedBatchResult = |iee|::elf_encode_shared_jump_slot_relocations(
-        |tp|::ARCH_X86_64,
+    let jump_bindings: [|shared_component|::SharedJumpSlotBinding; 1] = [|shared_component|::SharedJumpSlotBinding { request_index: 2u64, dynamic_symbol_index: 5u32 }];
+    mutable rela_plt_buffer: [u8; 24];
+    let plt_result: |shared_component|::SharedBatchResult = |image_elf|::elf_encode_shared_jump_slot_relocations(
+        |target_profile|::ARCH_X86_64,
         12288u64,
         @jump_bindings[..],
-        @mutable rela_plt_buf[..]
+        @mutable rela_plt_buffer[..]
     );
-    require_ok(plt_res.status == |sc|::SHARED_OK && plt_res.bytes_written == 24u64);
-    let p0_off: u64 = |cb|::u64_from_le_bytes(
-        rela_plt_buf[0u64],
-        rela_plt_buf[1u64],
-        rela_plt_buf[2u64],
-        rela_plt_buf[3u64],
-        rela_plt_buf[4u64],
-        rela_plt_buf[5u64],
-        rela_plt_buf[6u64],
-        rela_plt_buf[7u64]
+    require_ok(plt_result.status == |shared_component|::SHARED_OK && plt_result.bytes_written == 24u64);
+    let p0_offset: u64 = |codec_bytes|::u64_from_le_bytes(
+        rela_plt_buffer[0u64],
+        rela_plt_buffer[1u64],
+        rela_plt_buffer[2u64],
+        rela_plt_buffer[3u64],
+        rela_plt_buffer[4u64],
+        rela_plt_buffer[5u64],
+        rela_plt_buffer[6u64],
+        rela_plt_buffer[7u64]
     );
-    let p0_info: u64 = |cb|::u64_from_le_bytes(
-        rela_plt_buf[8u64],
-        rela_plt_buf[9u64],
-        rela_plt_buf[10u64],
-        rela_plt_buf[11u64],
-        rela_plt_buf[12u64],
-        rela_plt_buf[13u64],
-        rela_plt_buf[14u64],
-        rela_plt_buf[15u64]
+    let p0_info: u64 = |codec_bytes|::u64_from_le_bytes(
+        rela_plt_buffer[8u64],
+        rela_plt_buffer[9u64],
+        rela_plt_buffer[10u64],
+        rela_plt_buffer[11u64],
+        rela_plt_buffer[12u64],
+        rela_plt_buffer[13u64],
+        rela_plt_buffer[14u64],
+        rela_plt_buffer[15u64]
     );
-    require_ok(p0_off == 12328u64 && p0_info == ((5u64 << 32u64) | 7u64));
-    let bad_binding: [|sc|::SharedJumpSlotBinding; 1] = [|sc|::SharedJumpSlotBinding { request_index: 0u64, dynamic_symbol_index: 0u32 }];
-    require_ok(|iee|::elf_encode_shared_jump_slot_relocations(|tp|::ARCH_X86_64, 12288u64, @bad_binding[..], @mutable rela_plt_buf[..]).status == |sc|::SHARED_ERR_INVALID);
+    require_ok(p0_offset == 12328u64 && p0_info == ((5u64 << 32u64) | 7u64));
+    let bad_binding: [|shared_component|::SharedJumpSlotBinding; 1] = [|shared_component|::SharedJumpSlotBinding { request_index: 0u64, dynamic_symbol_index: 0u32 }];
+    require_ok(|image_elf|::elf_encode_shared_jump_slot_relocations(|target_profile|::ARCH_X86_64, 12288u64, @bad_binding[..], @mutable rela_plt_buffer[..]).status == |shared_component|::SHARED_ERR_INVALID);
 
     // 8. static_executable.omg (positive known arch vs fail-closed unknown arch)
-    require_ok(|iee|::elf_page_size(|tp|::ARCH_X86_64) == 65536u64);
-    require_ok(|iee|::elf_page_size(99u8) == 0u64);
+    require_ok(|image_elf|::elf_page_size(|target_profile|::ARCH_X86_64) == 65536u64);
+    require_ok(|image_elf|::elf_page_size(99u8) == 0u64);
 
     // 9. version_requirements.omg (positive valid NUL-terminated span vs fail-closed empty span)
     let ver_strings: [u8; 11] = [0u8, 71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 0u8];
-    let good_span: |dt|::NameSpan = |dt|::NameSpan { start: 1u64, len: 9u64 };
-    let bad_span: |dt|::NameSpan = |dt|::NameSpan { start: 1u64, len: 0u64 };
-    require_ok(|iee|::elf_valid_version_name(@ver_strings[..], good_span));
-    require_ok(!|iee|::elf_valid_version_name(@ver_strings[..], bad_span));
+    let good_span: |tables|::NameSpan = |tables|::NameSpan { start: 1u64, len: 9u64 };
+    let bad_span: |tables|::NameSpan = |tables|::NameSpan { start: 1u64, len: 0u64 };
+    require_ok(|image_elf|::elf_valid_version_name(@ver_strings[..], good_span));
+    require_ok(!|image_elf|::elf_valid_version_name(@ver_strings[..], bad_span));
 }
 
 machine fill_version_dynstr_objs(
@@ -2244,7 +2310,7 @@ machine fill_version_dynstr_vers(
 }
 
 machine fill_rev128_version_requests(
-    reqs: @mutable [|imp|::ElfImportRequest],
+    reqs: @mutable [|imports|::ElfImportRequest],
     index: u64
 )
     requires reqs.length == 128u64 && index <= 128u64
@@ -2256,9 +2322,9 @@ machine fill_rev128_version_requests(
             let key: u64 = 63u64 - (index % 64u64);
             let offset: u64 = key / 16u64;
             let value: u64 = key % 16u64;
-            reqs[index] = |imp|::ElfImportRequest {
-                object: |dt|::NameSpan { start: 1u64 + offset * 8u64, len: 7u64 },
-                version: |dt|::NameSpan { start: 33u64 + value * 4u64, len: 3u64 },
+            reqs[index] = |imports|::ElfImportRequest {
+                object: |tables|::NameSpan { start: 1u64 + offset * 8u64, len: 7u64 },
+                version: |tables|::NameSpan { start: 33u64 + value * 4u64, len: 3u64 },
                 ..
             };
             fill_rev128_version_requests(reqs, index + 1u64)
@@ -2267,7 +2333,7 @@ machine fill_rev128_version_requests(
 }
 
 machine fill_asc64_version_requests(
-    reqs: @mutable [|imp|::ElfImportRequest],
+    reqs: @mutable [|imports|::ElfImportRequest],
     index: u64
 )
     requires reqs.length == 64u64 && index <= 64u64
@@ -2278,9 +2344,9 @@ machine fill_asc64_version_requests(
         false -> {
             let offset: u64 = index / 16u64;
             let value: u64 = index % 16u64;
-            reqs[index] = |imp|::ElfImportRequest {
-                object: |dt|::NameSpan { start: 1u64 + offset * 8u64, len: 7u64 },
-                version: |dt|::NameSpan { start: 33u64 + value * 4u64, len: 3u64 },
+            reqs[index] = |imports|::ElfImportRequest {
+                object: |tables|::NameSpan { start: 1u64 + offset * 8u64, len: 7u64 },
+                version: |tables|::NameSpan { start: 33u64 + value * 4u64, len: 3u64 },
                 ..
             };
             fill_asc64_version_requests(reqs, index + 1u64)
@@ -2327,7 +2393,7 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
     bufs: @mutable ElfTestBufs
 )
     satisfies ElfImageTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     mutable dynstr: [u8; 97];
@@ -2336,13 +2402,13 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
     fill_version_dynstr_vers(@mutable dynstr[..], 0u64);
 
     // 1. 128 reverse-ordered requests with duplicates across 4 objects x 16 versions (64 unique pairs).
-    mutable rev_reqs: [|imp|::ElfImportRequest; 128];
+    mutable rev_reqs: [|imports|::ElfImportRequest; 128];
     fill_rev128_version_requests(@mutable rev_reqs[..], 0u64);
     mutable wide_pairs: [|requirements|::VersionPair; 128];
     mutable versions_129: [u16; 129];
-    mutable needs_4: [|dt|::ElfVersionNeed; 4];
-    mutable aux_64: [|dt|::ElfVersionNeedAuxiliary; 64];
-    let wide_plan: |requirements|::VersionPlan = |iee|::elf_plan_version_needs(
+    mutable needs_4: [|tables|::ElfVersionNeed; 4];
+    mutable aux_64: [|tables|::ElfVersionNeedAuxiliary; 64];
+    let wide_plan: |requirements|::VersionPlan = |image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @rev_reqs[..],
         @mutable wide_pairs[..],
@@ -2358,9 +2424,9 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
     // 2. Tight-buffer compaction: 128 raw requests into an exact 64-pair buffer must succeed with identical output.
     mutable tight_pairs: [|requirements|::VersionPair; 64];
     mutable tight_versions: [u16; 129];
-    mutable tight_needs: [|dt|::ElfVersionNeed; 4];
-    mutable tight_aux: [|dt|::ElfVersionNeedAuxiliary; 64];
-    let tight_plan: |requirements|::VersionPlan = |iee|::elf_plan_version_needs(
+    mutable tight_needs: [|tables|::ElfVersionNeed; 4];
+    mutable tight_aux: [|tables|::ElfVersionNeedAuxiliary; 64];
+    let tight_plan: |requirements|::VersionPlan = |image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @rev_reqs[..],
         @mutable tight_pairs[..],
@@ -2372,10 +2438,10 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
     verify_rev128_versions(@tight_versions[..], 0u64);
 
     // 3. Ascending O(N) fast path: 64 sorted unique requests.
-    mutable asc_reqs: [|imp|::ElfImportRequest; 64];
+    mutable asc_reqs: [|imports|::ElfImportRequest; 64];
     fill_asc64_version_requests(@mutable asc_reqs[..], 0u64);
     mutable asc_versions: [u16; 65];
-    let asc_plan: |requirements|::VersionPlan = |iee|::elf_plan_version_needs(
+    let asc_plan: |requirements|::VersionPlan = |image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @asc_reqs[..],
         @mutable tight_pairs[..],
@@ -2388,7 +2454,7 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
 
     // 4. Fail-closed negative twins: undersized pairs (63 < 64), needs (3 < 4), aux (63 < 64), versions (128 <= 128).
     mutable small_pairs: [|requirements|::VersionPair; 63];
-    require_ok(!|iee|::elf_plan_version_needs(
+    require_ok(!|image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @rev_reqs[..],
         @mutable small_pairs[..],
@@ -2396,8 +2462,8 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
         @mutable tight_needs[..],
         @mutable tight_aux[..]
     ).ok);
-    mutable small_needs: [|dt|::ElfVersionNeed; 3];
-    require_ok(!|iee|::elf_plan_version_needs(
+    mutable small_needs: [|tables|::ElfVersionNeed; 3];
+    require_ok(!|image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @rev_reqs[..],
         @mutable tight_pairs[..],
@@ -2405,8 +2471,8 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
         @mutable small_needs[..],
         @mutable tight_aux[..]
     ).ok);
-    mutable small_aux: [|dt|::ElfVersionNeedAuxiliary; 63];
-    require_ok(!|iee|::elf_plan_version_needs(
+    mutable small_aux: [|tables|::ElfVersionNeedAuxiliary; 63];
+    require_ok(!|image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @rev_reqs[..],
         @mutable tight_pairs[..],
@@ -2415,7 +2481,7 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
         @mutable small_aux[..]
     ).ok);
     mutable small_versions: [u16; 128];
-    require_ok(!|iee|::elf_plan_version_needs(
+    require_ok(!|image_elf|::elf_plan_version_needs(
         @dynstr[..],
         @rev_reqs[..],
         @mutable tight_pairs[..],
@@ -2433,21 +2499,21 @@ public machine test_emit_riscv64_static_elf_and_refusals(
 {
     // Valid 32-bit RV64I `addi x0, x0, 0` (0x0000_0013 little-endian).
     let valid_text: [u8; 4] = [19u8, 0u8, 0u8, 0u8];
-    let ok_res: |se|::StaticEmitResult = |se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @valid_text[..]);
-    require_ok(ok_res.status == |se|::ELF_OK);
-    require_ok(ok_res.entry_address == ok_res.sections.text_address);
-    require_ok(|se|::elf_machine_for_arch(|tp|::ARCH_RISCV64) == |se|::EM_RISCV);
+    let success_result: |static_executable|::StaticEmitResult = |static_executable|::emit_riscv64_executable(@mutable bufs.file_buf[..], @valid_text[..]);
+    require_ok(success_result.status == |static_executable|::ELF_OK);
+    require_ok(success_result.entry_address == success_result.sections.text_address);
+    require_ok(|static_executable|::elf_machine_for_arch(|target_profile|::ARCH_RISCV64) == |static_executable|::EM_RISCV);
     // e_machine at offset 18 = EM_RISCV (243), e_flags at offset 48 = EF_RISCV_FLOAT_ABI_DOUBLE (4).
     require_ok(bufs.file_buf[18u64] == 243u8 && bufs.file_buf[19u64] == 0u8);
     require_ok(bufs.file_buf[48u64] == 4u8 && bufs.file_buf[49u64] == 0u8 && bufs.file_buf[50u64] == 0u8 && bufs.file_buf[51u64] == 0u8);
 
     // Negative twins: short text, compressed 16-bit entry (low 2 bits != 3), >=48-bit prefix (low 5 bits == 0x1f).
     let short_text: [u8; 3] = [19u8, 0u8, 0u8];
-    require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @short_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_riscv64_executable(@mutable bufs.file_buf[..], @short_text[..]).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
     let compressed_text: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @compressed_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_riscv64_executable(@mutable bufs.file_buf[..], @compressed_text[..]).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
     let wide_prefix_text: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
-    require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @wide_prefix_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_riscv64_executable(@mutable bufs.file_buf[..], @wide_prefix_text[..]).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
 }
 
 public machine test_static_elf_entry_instruction_validation(
@@ -2459,50 +2525,101 @@ public machine test_static_elf_entry_instruction_validation(
     let empty: [u8; 0] = [];
     // AArch64: aligned 4-byte entry succeeds; unaligned offset and <4-byte trailing entry fail closed.
     let arm_text: [u8; 8] = [0x1fu8, 0x20u8, 0x03u8, 0xd5u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
-    let arm_ok: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let arm_ok: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_AARCH64,
+        |target_profile|::ARCH_AARCH64,
         @arm_text[..],
         @empty[..],
         4u64,
         0u64,
         1u64
     );
-    require_ok(arm_ok.status == |se|::ELF_OK && arm_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && arm_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 4u64);
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @arm_text[..], @empty[..], 2u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_AARCH64, @arm_text[0u64..7u64], @empty[..], 4u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(arm_ok.status == |static_executable|::ELF_OK && arm_ok.sections.text_address == |static_executable|::IMAGE_BASE + |static_executable|::TEXT_OFFSET_ALIGNMENT
+        && arm_ok.entry_address == |static_executable|::IMAGE_BASE + |static_executable|::TEXT_OFFSET_ALIGNMENT + 4u64);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_AARCH64,
+        @arm_text[..],
+        @empty[..],
+        2u64,
+        0u64,
+        1u64
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_AARCH64,
+        @arm_text[0u64..7u64],
+        @empty[..],
+        4u64,
+        0u64,
+        1u64
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
 
     // RISC-V64 direct emit_static_elf_executable: aligned 32-bit entry at nonzero offset succeeds;
     // unaligned, truncated, compressed, and >=48-bit prefix entries fail closed.
     let rv_text: [u8; 8] = [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x13u8, 0x00u8, 0x00u8, 0x00u8];
-    let rv_ok: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let rv_ok: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_RISCV64,
+        |target_profile|::ARCH_RISCV64,
         @rv_text[..],
         @empty[..],
         4u64,
         0u64,
         1u64
     );
-    require_ok(rv_ok.status == |se|::ELF_OK && rv_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && rv_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 4u64);
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[..], @empty[..], 2u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[0u64..7u64], @empty[..], 4u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[..], @empty[..], 0u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(rv_ok.status == |static_executable|::ELF_OK && rv_ok.sections.text_address == |static_executable|::IMAGE_BASE + |static_executable|::TEXT_OFFSET_ALIGNMENT
+        && rv_ok.entry_address == |static_executable|::IMAGE_BASE + |static_executable|::TEXT_OFFSET_ALIGNMENT + 4u64);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_RISCV64,
+        @rv_text[..],
+        @empty[..],
+        2u64,
+        0u64,
+        1u64
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_RISCV64,
+        @rv_text[0u64..7u64],
+        @empty[..],
+        4u64,
+        0u64,
+        1u64
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_RISCV64,
+        @rv_text[..],
+        @empty[..],
+        0u64,
+        0u64,
+        1u64
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
     let rv_wide: [u8; 4] = [0x1fu8, 0x00u8, 0x00u8, 0x00u8];
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_wide[..], @empty[..], 0u64, 0u64, 1u64).status == |se|::ELF_ERR_INVALID_ENTRY);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_RISCV64,
+        @rv_wide[..],
+        @empty[..],
+        0u64,
+        0u64,
+        1u64
+    ).status == |static_executable|::ELF_ERR_INVALID_ENTRY);
 
     // x86-64 still permits 1-byte entry offsets anywhere inside .text.
     let x86_text: [u8; 2] = [0x90u8, 0xc3u8];
-    let x86_ok: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let x86_ok: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @x86_text[..],
         @empty[..],
         1u64,
         0u64,
         1u64
     );
-    require_ok(x86_ok.status == |se|::ELF_OK && x86_ok.sections.text_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT && x86_ok.entry_address == |se|::IMAGE_BASE + |se|::TEXT_OFFSET_ALIGNMENT + 1u64);
+    require_ok(x86_ok.status == |static_executable|::ELF_OK && x86_ok.sections.text_address == |static_executable|::IMAGE_BASE + |static_executable|::TEXT_OFFSET_ALIGNMENT
+        && x86_ok.entry_address == |static_executable|::IMAGE_BASE + |static_executable|::TEXT_OFFSET_ALIGNMENT + 1u64);
 }
 
 public machine test_append_elf64_local_symtab_validation(
@@ -2513,16 +2630,16 @@ public machine test_append_elf64_local_symtab_validation(
 {
     let empty: [u8; 0] = [];
     let x86_text: [u8; 4] = [0x90u8, 0x90u8, 0x90u8, 0xc3u8];
-    let emitted: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let emitted: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @x86_text[..],
         @empty[..],
         0u64,
         0u64,
         1u64
     );
-    require_ok(emitted.status == |se|::ELF_OK && emitted.total_bytes == 65540u64);
+    require_ok(emitted.status == |static_executable|::ELF_OK && emitted.total_bytes == 65540u64);
     let base: u64 = 65540u64;
 
     // 2 symbols: STN_UNDEF (24 zero bytes) + STT_FUNC "main" at text_address.
@@ -2530,10 +2647,10 @@ public machine test_append_elf64_local_symtab_validation(
     symtab[24u64] = 1u8; // st_name = 1 ("main")
     symtab[28u64] = 2u8; // st_info = STT_FUNC | STB_LOCAL
     symtab[30u64] = 1u8; // st_shndx = 1 (.text)
-    require_ok(|cb|::write_u64(@mutable symtab[..], 32u64, emitted.sections.text_address).ok);
+    require_ok(|codec_bytes|::write_u64(@mutable symtab[..], 32u64, emitted.sections.text_address).ok);
     let valid_strtab: [u8; 6] = [0u8, 109u8, 97u8, 105u8, 110u8, 0u8]; // "\0main\0"
 
-    let out_len: u64 = |se|::append_elf64_local_symtab(
+    let output_length: u64 = |static_executable|::append_elf64_local_symtab(
         @mutable bufs.file_buf[..],
         base,
         emitted.sections.text_address,
@@ -2543,11 +2660,11 @@ public machine test_append_elf64_local_symtab_validation(
         @valid_strtab[..],
         2u64
     );
-    require_ok(out_len > base);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[58u64], bufs.file_buf[59u64]) == 64u16);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 5u16);
-    require_ok(|cb|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 4u16);
-    let shoff: u64 = |cb|::u64_from_le_bytes(
+    require_ok(output_length > base);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[58u64], bufs.file_buf[59u64]) == 64u16);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[60u64], bufs.file_buf[61u64]) == 5u16);
+    require_ok(|codec_bytes|::u16_from_le_bytes(bufs.file_buf[62u64], bufs.file_buf[63u64]) == 4u16);
+    let shoff: u64 = |codec_bytes|::u64_from_le_bytes(
         bufs.file_buf[40u64],
         bufs.file_buf[41u64],
         bufs.file_buf[42u64],
@@ -2557,10 +2674,10 @@ public machine test_append_elf64_local_symtab_validation(
         bufs.file_buf[46u64],
         bufs.file_buf[47u64]
     );
-    require_ok((shoff & 7u64) == 0u64 && shoff >= base && shoff <= out_len && out_len - shoff == 320u64);
+    require_ok((shoff & 7u64) == 0u64 && shoff >= base && shoff <= output_length && output_length - shoff == 320u64);
 
     // Negative twins: all fail closed by returning base unchanged.
-    require_ok(|se|::append_elf64_local_symtab(
+    require_ok(|static_executable|::append_elf64_local_symtab(
         @mutable bufs.file_buf[..],
         base,
         emitted.sections.text_address,
@@ -2570,7 +2687,7 @@ public machine test_append_elf64_local_symtab_validation(
         @valid_strtab[..],
         2u64
     ) == base);
-    require_ok(|se|::append_elf64_local_symtab(
+    require_ok(|static_executable|::append_elf64_local_symtab(
         @mutable bufs.file_buf[..],
         base,
         emitted.sections.text_address,
@@ -2581,7 +2698,7 @@ public machine test_append_elf64_local_symtab_validation(
         2u64
     ) == base);
     let bad_lead_strtab: [u8; 6] = [109u8, 97u8, 105u8, 110u8, 0u8, 0u8];
-    require_ok(|se|::append_elf64_local_symtab(
+    require_ok(|static_executable|::append_elf64_local_symtab(
         @mutable bufs.file_buf[..],
         base,
         emitted.sections.text_address,
@@ -2592,7 +2709,7 @@ public machine test_append_elf64_local_symtab_validation(
         2u64
     ) == base);
     let bad_tail_strtab: [u8; 6] = [0u8, 109u8, 97u8, 105u8, 110u8, 120u8];
-    require_ok(|se|::append_elf64_local_symtab(
+    require_ok(|static_executable|::append_elf64_local_symtab(
         @mutable bufs.file_buf[..],
         base,
         emitted.sections.text_address,
@@ -2602,7 +2719,7 @@ public machine test_append_elf64_local_symtab_validation(
         @bad_tail_strtab[..],
         2u64
     ) == base);
-    require_ok(|se|::append_elf64_local_symtab(
+    require_ok(|static_executable|::append_elf64_local_symtab(
         @mutable bufs.file_buf[..],
         base,
         emitted.sections.text_address,
@@ -2626,16 +2743,16 @@ public machine test_emit_static_elf_verified_in_place(
     let rv_text: [u8; 4] = [0x67u8, 0x80u8, 0x00u8, 0x00u8];
 
     // Positive twins: x86-64, AArch64, and RV64 static ELF executables pass obj_verify in-place.
-    let x86_res: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let x86_res: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_X86_64,
+        |target_profile|::ARCH_X86_64,
         @x86_text[..],
         @empty[..],
         0u64,
         0u64,
         1u64
     );
-    require_ok(x86_res.status == |se|::ELF_OK);
+    require_ok(x86_res.status == |static_executable|::ELF_OK);
     match x86_res.total_bytes <= bufs.file_buf.length {
         true -> {
             let x86_v: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@bufs.file_buf[0u64..x86_res.total_bytes], x86_res.total_bytes);
@@ -2646,16 +2763,16 @@ public machine test_emit_static_elf_verified_in_place(
         }
     };
 
-    let arm_res: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+    let arm_res: |static_executable|::StaticEmitResult = |static_executable|::emit_static_elf_executable(
         @mutable bufs.file_buf[..],
-        |tp|::ARCH_AARCH64,
+        |target_profile|::ARCH_AARCH64,
         @arm_text[..],
         @empty[..],
         0u64,
         0u64,
         1u64
     );
-    require_ok(arm_res.status == |se|::ELF_OK);
+    require_ok(arm_res.status == |static_executable|::ELF_OK);
     match arm_res.total_bytes <= bufs.file_buf.length {
         true -> {
             let arm_v: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@bufs.file_buf[0u64..arm_res.total_bytes], arm_res.total_bytes);
@@ -2666,8 +2783,8 @@ public machine test_emit_static_elf_verified_in_place(
         }
     };
 
-    let rv_res: |se|::StaticEmitResult = |se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @rv_text[..]);
-    require_ok(rv_res.status == |se|::ELF_OK);
+    let rv_res: |static_executable|::StaticEmitResult = |static_executable|::emit_riscv64_executable(@mutable bufs.file_buf[..], @rv_text[..]);
+    require_ok(rv_res.status == |static_executable|::ELF_OK);
     match rv_res.total_bytes <= bufs.file_buf.length {
         true -> {
             let rv_v: |ov|::ObjVerifyResult = |ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes);
@@ -2678,11 +2795,11 @@ public machine test_emit_static_elf_verified_in_place(
             require_ok(|ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes).err_code == |ov|::OBJ_ERR_WX_VIOLATION);
             bufs.file_buf[68u64] = 5u8;
 
-            require_ok(|cb|::write_u64(@mutable bufs.file_buf[..], 80u64, |se|::IMAGE_BASE + 16u64).ok);
+            require_ok(|codec_bytes|::write_u64(@mutable bufs.file_buf[..], 80u64, |static_executable|::IMAGE_BASE + 16u64).ok);
             require_ok(|ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes).err_code == |ov|::OBJ_ERR_ALIGNMENT);
-            require_ok(|cb|::write_u64(@mutable bufs.file_buf[..], 80u64, |se|::IMAGE_BASE).ok);
+            require_ok(|codec_bytes|::write_u64(@mutable bufs.file_buf[..], 80u64, |static_executable|::IMAGE_BASE).ok);
 
-            require_ok(|cb|::write_u64(@mutable bufs.file_buf[..], 24u64, |se|::IMAGE_BASE).ok);
+            require_ok(|codec_bytes|::write_u64(@mutable bufs.file_buf[..], 24u64, |static_executable|::IMAGE_BASE).ok);
             require_ok(|ov|::verify_elf64_image(@bufs.file_buf[0u64..rv_res.total_bytes], rv_res.total_bytes).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
         },
         false -> {
@@ -2690,5 +2807,13 @@ public machine test_emit_static_elf_verified_in_place(
         }
     };
 
-    require_ok(|se|::emit_static_elf_executable(@mutable bufs.file_buf[..], |tp|::ARCH_RISCV64, @rv_text[..], @empty[..], 4u64, 0u64, 1u64).status != |se|::ELF_OK);
+    require_ok(|static_executable|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |target_profile|::ARCH_RISCV64,
+        @rv_text[..],
+        @empty[..],
+        4u64,
+        0u64,
+        1u64
+    ).status != |static_executable|::ELF_OK);
 }

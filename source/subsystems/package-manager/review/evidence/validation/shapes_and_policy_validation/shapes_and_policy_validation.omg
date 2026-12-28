@@ -4,22 +4,22 @@
 // - `boundary_shape_graph.omg`      — boundary shape graph validation
 // - `policy_validation_helpers.omg` — policy validation helpers
 
-use boundary_shape_graph.omg as bsg;
-use policy_validation_helpers.omg as pvh;
+use boundary_shape_graph.omg;
+use policy_validation_helpers.omg;
 
 public machine shapes_validate_boundary_shape_graph(
-    shapes: @[|bsg|::BoundaryShape],
-    fields: @[|bsg|::BoundaryField],
+    shapes: @[|boundary_shape_graph|::BoundaryShape],
+    fields: @[|boundary_shape_graph|::BoundaryField],
     roots: @[u64],
     colors: @mutable [u8],
-    frames: @mutable [|bsg|::ShapeFrame],
-    occupied: @mutable [|bsg|::ByteRange]
+    frames: @mutable [|boundary_shape_graph|::ShapeFrame],
+    occupied: @mutable [|boundary_shape_graph|::ByteRange]
 ) -> u8 {
-    |bsg|::validate_boundary_shape_graph(shapes, fields, roots, colors, frames, occupied)
+    |boundary_shape_graph|::validate_boundary_shape_graph(shapes, fields, roots, colors, frames, occupied)
 }
 
 public machine shapes_is_normalized_lifetime_partition(
     partition: @[u32]
 ) -> bool8 {
-    |pvh|::is_normalized_lifetime_partition(partition)
+    |policy_validation_helpers|::is_normalized_lifetime_partition(partition)
 }

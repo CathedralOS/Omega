@@ -89,10 +89,10 @@ fn two_one(arena: &mut TermArena) -> TermHandle {
 }
 
 fn two_identity(arena: &mut TermArena, a: u32, b: u32) -> TermHandle {
-    let ty = two(arena);
+    let type_term = two(arena);
     let left = variable(arena, a);
     let right = variable(arena, b);
-    id(arena, ty, left, right)
+    id(arena, type_term, left, right)
 }
 
 fn case_two(
@@ -237,13 +237,13 @@ pub(crate) fn polymorphic_identity_declaration(arena: &mut TermArena) -> Declara
     let bound_a = variable(arena, 0);
     let inner_a = variable(arena, 1);
     let inner_pi = pi(arena, bound_a, inner_a);
-    let ty = pi(arena, type_u, inner_pi);
+    let type_term = pi(arena, type_u, inner_pi);
     let type_u = sort_level(arena, Level::Parameter(0));
     let bound_a = variable(arena, 0);
     let inner_x = variable(arena, 0);
     let inner = lambda(arena, bound_a, inner_x);
     let body = lambda(arena, type_u, inner);
-    Declaration::definition(1, ty, body)
+    Declaration::definition(1, type_term, body)
 }
 
 fn two_quotient_over(
@@ -336,7 +336,7 @@ fn quotient_signature(arena: &mut TermArena) -> Signature {
     check_signature(arena, &declarations, &mut budget).unwrap()
 }
 
-fn is_set_zero(arena: &mut TermArena, ty: TermHandle) -> TermHandle {
+fn is_set_zero(arena: &mut TermArena, type_term: TermHandle) -> TermHandle {
     let is_set = constant(arena, QUOTIENT_IS_SET, vec![Level::Constant(0)]);
-    apply(arena, is_set, ty)
+    apply(arena, is_set, type_term)
 }

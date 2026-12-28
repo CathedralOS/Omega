@@ -252,8 +252,8 @@ machine authored_machine_visibility(
         true -> VIS_NONE,
         false -> {
             let owner: u32 = symbols[index].declaration_owner;
-            let owner_idx: u64 = owner as u64;
-            match owner != INVALID_SYM && owner_idx < symbols.length && symbols[owner_idx].kind == KIND_CONFORMANCE {
+            let owner_index: u64 = owner as u64;
+            match owner != INVALID_SYM && owner_index < symbols.length && symbols[owner_index].kind == KIND_CONFORMANCE {
                 true -> declaration_visibility(symbols, headers, owner),
                 false -> declaration_visibility(symbols, headers, machine_sym)
             }
@@ -318,17 +318,17 @@ public machine authored_selection_visibility(
         true -> VIS_NONE,
         false -> {
             let entry: SymbolEntry = symbols[index];
-            let decl: u32 = match entry.kind == KIND_STATE {
+            let declaration: u32 = match entry.kind == KIND_STATE {
                 true -> entry.parent,
                 false -> symbol
             };
-            let decl_idx: u64 = decl as u64;
-            match decl == INVALID_SYM || decl_idx >= symbols.length {
+            let declaration_index: u64 = declaration as u64;
+            match declaration == INVALID_SYM || declaration_index >= symbols.length {
                 true -> VIS_NONE,
                 false ->
-                    match symbols[decl_idx].kind == KIND_MACHINE {
+                    match symbols[declaration_index].kind == KIND_MACHINE {
                         false -> declaration_visibility(symbols, headers, symbol),
-                        true -> authored_chain_loop(symbols, headers, decl, visited, 0u64, symbols.length)
+                        true -> authored_chain_loop(symbols, headers, declaration, visited, 0u64, symbols.length)
                     }
             }
         }

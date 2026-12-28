@@ -1,16 +1,16 @@
 // Functional tests for `pm_review_evidence_membership_and_acceptance`.
 
-use review_evidence_membership_and_acceptance.omg as ma;
-use flat_declaration_uniqueness.omg as du;
-use membership_and_acceptance.omg as ep;
+use review_evidence_membership_and_acceptance.omg;
+use flat_declaration_uniqueness.omg;
+use membership_and_acceptance.omg;
 
 public data Bufs {
     digest: [u8; 32];
-    budget: |ma|::VisitorBudget;
-    accepted: [|ma|::PermRow; 3];
-    candidate: [|ma|::PermRow; 3];
-    scratch_cand: [|ma|::PermRow; 3];
-    scratch_acc: [|ma|::PermRow; 3];
+    budget: |review_evidence_membership_and_acceptance|::VisitorBudget;
+    accepted: [|review_evidence_membership_and_acceptance|::PermRow; 3];
+    candidate: [|review_evidence_membership_and_acceptance|::PermRow; 3];
+    scratch_cand: [|review_evidence_membership_and_acceptance|::PermRow; 3];
+    scratch_acc: [|review_evidence_membership_and_acceptance|::PermRow; 3];
 }
 
 public trait ReviewEvidenceMembershipAndAcceptanceTests {
@@ -43,126 +43,141 @@ machine require_true(
 }
 
 public machine test_fields_ordinals_owners_and_budgets(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
     crashes? Trap
 {
     // Length-framed fields: "14:signature-type3:abc"
     let framed: @[u8] = "14:signature-type3:abc";
-    let f1: |ma|::FieldSlice = |ma|::parse_next_field(framed, 0);
-    require_true(f1.ok && f1.val_start == 3 && f1.val_len == 14 && f1.next_cursor == 17);
-    let f2: |ma|::FieldSlice = |ma|::parse_next_field(framed, f1.next_cursor);
-    require_true(f2.ok && f2.val_start == 19 && f2.val_len == 3 && f2.next_cursor == 22);
+    let field_slice: |review_evidence_membership_and_acceptance|::FieldSlice = |review_evidence_membership_and_acceptance|::parse_next_field(framed, 0);
+    require_true(field_slice.ok && field_slice.val_start == 3 && field_slice.val_len == 14 && field_slice.next_cursor == 17);
+    let field_slice_2: |review_evidence_membership_and_acceptance|::FieldSlice = |review_evidence_membership_and_acceptance|::parse_next_field(
+        framed,
+        field_slice.next_cursor
+    );
+    require_true(field_slice_2.ok && field_slice_2.val_start == 19 && field_slice_2.val_len == 3 && field_slice_2.next_cursor == 22);
 
     // Leading zero rejected
     let bad_lz: @[u8] = "01:a";
-    require_true(!|ma|::parse_next_field(bad_lz, 0).ok);
+    require_true(!|review_evidence_membership_and_acceptance|::parse_next_field(bad_lz, 0).ok);
 
     // Canonical u32 ordinals
     let o0: @[u8] = "0";
     let o42: @[u8] = "42";
     let o_lz: @[u8] = "042";
     let o_over: @[u8] = "4294967296";
-    require_true(|ma|::parse_canonical_u32_ordinal(o0));
-    require_true(|ma|::parse_canonical_u32_ordinal(o42));
-    require_true(!|ma|::parse_canonical_u32_ordinal(o_lz));
-    require_true(!|ma|::parse_canonical_u32_ordinal(o_over));
+    require_true(|review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(o0));
+    require_true(|review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(o42));
+    require_true(!|review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(o_lz));
+    require_true(!|review_evidence_membership_and_acceptance|::parse_canonical_u32_ordinal(o_over));
 
     // Prefix-first owner labels
-    let pkg_ok: @[u8] = "package:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
-    require_true(|ma|::parse_owner_label(pkg_ok, @mutable bufs.digest[..]) == |ma|::OWNER_PACKAGE);
-    require_true(bufs.digest[0] == 1 && bufs.digest[31] == 32);
+    let package_ok: @[u8] = "package:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
+    require_true(|review_evidence_membership_and_acceptance|::parse_owner_label(package_ok, @mutable buffers.digest[..]) == |review_evidence_membership_and_acceptance|::OWNER_PACKAGE);
+    require_true(buffers.digest[0] == 1 && buffers.digest[31] == 32);
 
     // All-zero package digest rejected
-    let pkg_zero: @[u8] = "package:0000000000000000000000000000000000000000000000000000000000000000";
-    require_true(|ma|::parse_owner_label(pkg_zero, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
+    let package_zero: @[u8] = "package:0000000000000000000000000000000000000000000000000000000000000000";
+    require_true(|review_evidence_membership_and_acceptance|::parse_owner_label(package_zero, @mutable buffers.digest[..]) == |review_evidence_membership_and_acceptance|::OWNER_ERR_MALFORMED);
 
     // Toolchain-source valid and uppercase hex rejected
     let tc_ok: @[u8] = "toolchain-source:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    require_true(|ma|::parse_owner_label(tc_ok, @mutable bufs.digest[..]) == |ma|::OWNER_TOOLCHAIN_SOURCE);
+    require_true(|review_evidence_membership_and_acceptance|::parse_owner_label(tc_ok, @mutable buffers.digest[..]) == |review_evidence_membership_and_acceptance|::OWNER_TOOLCHAIN_SOURCE);
     let tc_bad: @[u8] = "toolchain-source:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    require_true(|ma|::parse_owner_label(tc_bad, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
+    require_true(|review_evidence_membership_and_acceptance|::parse_owner_label(tc_bad, @mutable buffers.digest[..]) == |review_evidence_membership_and_acceptance|::OWNER_ERR_MALFORMED);
 
     // Visitor budgets & excerpt window
-    let limits: |ma|::MembershipLimits = |ma|::clamp_membership_limits(|ma|::MembershipLimits {
+    let limits: |review_evidence_membership_and_acceptance|::MembershipLimits = |review_evidence_membership_and_acceptance|::clamp_membership_limits(|review_evidence_membership_and_acceptance|::MembershipLimits {
         maximum_owned_bytes: 100,
         maximum_identity_nodes: 2,
         maximum_depth: 1
     });
-    bufs.budget.owned_bytes = 0;
-    bufs.budget.identity_nodes = 0;
-    bufs.budget.depth = 0;
-    require_true(|ma|::visitor_enter_node(@mutable bufs.budget, limits) == |ma|::VISIT_OK);
-    require_true(|ma|::visitor_enter_node(@mutable bufs.budget, limits) == |ma|::VISIT_ERR_NESTING_LIMIT);
-    require_true(|ma|::visitor_reserve_bytes(@mutable bufs.budget, limits, 60) == |ma|::VISIT_OK);
-    require_true(|ma|::visitor_reserve_bytes(@mutable bufs.budget, limits, 50) == |ma|::VISIT_ERR_OWNED_BYTES_LIMIT);
+    buffers.budget.owned_bytes = 0;
+    buffers.budget.identity_nodes = 0;
+    buffers.budget.depth = 0;
+    require_true(|review_evidence_membership_and_acceptance|::visitor_enter_node(@mutable buffers.budget, limits) == |review_evidence_membership_and_acceptance|::VISIT_OK);
+    require_true(|review_evidence_membership_and_acceptance|::visitor_enter_node(@mutable buffers.budget, limits) == |review_evidence_membership_and_acceptance|::VISIT_ERR_NESTING_LIMIT);
+    require_true(|review_evidence_membership_and_acceptance|::visitor_reserve_bytes(@mutable buffers.budget, limits, 60) == |review_evidence_membership_and_acceptance|::VISIT_OK);
+    require_true(|review_evidence_membership_and_acceptance|::visitor_reserve_bytes(@mutable buffers.budget, limits, 50) == |review_evidence_membership_and_acceptance|::VISIT_ERR_OWNED_BYTES_LIMIT);
 
-    let win: |ma|::ExcerptWindow = |ma|::compute_excerpt_window(1000, true, 500);
+    let win: |review_evidence_membership_and_acceptance|::ExcerptWindow = |review_evidence_membership_and_acceptance|::compute_excerpt_window(1000, true, 500);
     require_true(win.start == 308 && win.end == 564);
 }
 
 public machine test_permission_acceptance_comparison(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
     crashes? Trap
 {
-    require_true(|ma|::check_acceptance_subject(|ma|::PACKAGE_POLICY_ROW_VERSION, 1, 1, 5, 5) == |ma|::ACCEPT_OK);
-    require_true(|ma|::check_acceptance_subject(11, 1, 1, 5, 5) == |ma|::ACCEPT_ERR_OBSOLETE_SCHEMA);
-    require_true(|ma|::check_acceptance_subject(|ma|::PACKAGE_POLICY_ROW_VERSION, 1, 2, 5, 5) == |ma|::ACCEPT_ERR_SUBJECT_MISMATCH);
+    require_true(|review_evidence_membership_and_acceptance|::check_acceptance_subject(
+        |review_evidence_membership_and_acceptance|::PACKAGE_POLICY_ROW_VERSION,
+        1,
+        1,
+        5,
+        5
+    ) == |review_evidence_membership_and_acceptance|::ACCEPT_OK);
+    require_true(|review_evidence_membership_and_acceptance|::check_acceptance_subject(11, 1, 1, 5, 5) == |review_evidence_membership_and_acceptance|::ACCEPT_ERR_OBSOLETE_SCHEMA);
+    require_true(|review_evidence_membership_and_acceptance|::check_acceptance_subject(
+        |review_evidence_membership_and_acceptance|::PACKAGE_POLICY_ROW_VERSION,
+        1,
+        2,
+        5,
+        5
+    ) == |review_evidence_membership_and_acceptance|::ACCEPT_ERR_SUBJECT_MISMATCH);
 
     // Empty-empty fast path
-    let empty_res: |ma|::CompareResult = |ma|::compare_permission_rows(
-        @bufs.accepted[0..0],
-        @bufs.candidate[0..0],
-        @mutable bufs.scratch_cand[..],
-        @mutable bufs.scratch_acc[..]
+    let empty_result: |review_evidence_membership_and_acceptance|::CompareResult = |review_evidence_membership_and_acceptance|::compare_permission_rows(
+        @buffers.accepted[0..0],
+        @buffers.candidate[0..0],
+        @mutable buffers.scratch_cand[..],
+        @mutable buffers.scratch_acc[..]
     );
-    require_true(empty_res.status == |ma|::ACCEPT_OK);
+    require_true(empty_result.status == |review_evidence_membership_and_acceptance|::ACCEPT_OK);
 
     // Reordered matching sets succeed after sort comparison
-    bufs.accepted[0] = |ma|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
-    bufs.accepted[1] = |ma|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
-    bufs.accepted[2] = |ma|::PermRow { is_component: false, key_hash: 30, text_hash: 300 };
+    buffers.accepted[0] = |review_evidence_membership_and_acceptance|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
+    buffers.accepted[1] = |review_evidence_membership_and_acceptance|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
+    buffers.accepted[2] = |review_evidence_membership_and_acceptance|::PermRow { is_component: false, key_hash: 30, text_hash: 300 };
 
-    bufs.candidate[0] = |ma|::PermRow { is_component: false, key_hash: 30, text_hash: 300 };
-    bufs.candidate[1] = |ma|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
-    bufs.candidate[2] = |ma|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
+    buffers.candidate[0] = |review_evidence_membership_and_acceptance|::PermRow { is_component: false, key_hash: 30, text_hash: 300 };
+    buffers.candidate[1] = |review_evidence_membership_and_acceptance|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
+    buffers.candidate[2] = |review_evidence_membership_and_acceptance|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
 
-    let ok_res: |ma|::CompareResult = |ma|::compare_permission_rows(
-        @bufs.accepted[..],
-        @bufs.candidate[..],
-        @mutable bufs.scratch_cand[..],
-        @mutable bufs.scratch_acc[..]
+    let success_compare_result: |review_evidence_membership_and_acceptance|::CompareResult = |review_evidence_membership_and_acceptance|::compare_permission_rows(
+        @buffers.accepted[..],
+        @buffers.candidate[..],
+        @mutable buffers.scratch_cand[..],
+        @mutable buffers.scratch_acc[..]
     );
-    require_true(ok_res.status == |ma|::ACCEPT_OK);
+    require_true(success_compare_result.status == |review_evidence_membership_and_acceptance|::ACCEPT_OK);
 
     // Both-sorted mismatch takes fast reject path
-    bufs.candidate[0] = |ma|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
-    bufs.candidate[1] = |ma|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
-    bufs.candidate[2] = |ma|::PermRow { is_component: false, key_hash: 30, text_hash: 999 };
-    let diff_res: |ma|::CompareResult = |ma|::compare_permission_rows(
-        @bufs.accepted[..],
-        @bufs.candidate[..],
-        @mutable bufs.scratch_cand[..],
-        @mutable bufs.scratch_acc[..]
+    buffers.candidate[0] = |review_evidence_membership_and_acceptance|::PermRow { is_component: false, key_hash: 10, text_hash: 100 };
+    buffers.candidate[1] = |review_evidence_membership_and_acceptance|::PermRow { is_component: true, key_hash: 20, text_hash: 200 };
+    buffers.candidate[2] = |review_evidence_membership_and_acceptance|::PermRow { is_component: false, key_hash: 30, text_hash: 999 };
+    let diff_result: |review_evidence_membership_and_acceptance|::CompareResult = |review_evidence_membership_and_acceptance|::compare_permission_rows(
+        @buffers.accepted[..],
+        @buffers.candidate[..],
+        @mutable buffers.scratch_cand[..],
+        @mutable buffers.scratch_acc[..]
     );
-    require_true(diff_res.status == |ma|::ACCEPT_ERR_POLICY_DIFFERS);
+    require_true(diff_result.status == |review_evidence_membership_and_acceptance|::ACCEPT_ERR_POLICY_DIFFERS);
 
     // Unaccepted component assumption reports specific error + count
-    bufs.candidate[1].text_hash = 777;
-    let comp_res: |ma|::CompareResult = |ma|::compare_permission_rows(
-        @bufs.accepted[..],
-        @bufs.candidate[..],
-        @mutable bufs.scratch_cand[..],
-        @mutable bufs.scratch_acc[..]
+    buffers.candidate[1].text_hash = 777;
+    let permission_comparison: |review_evidence_membership_and_acceptance|::CompareResult = |review_evidence_membership_and_acceptance|::compare_permission_rows(
+        @buffers.accepted[..],
+        @buffers.candidate[..],
+        @mutable buffers.scratch_cand[..],
+        @mutable buffers.scratch_acc[..]
     );
-    require_true(comp_res.status == |ma|::ACCEPT_ERR_UNACCEPTED_COMPONENT && comp_res.unaccepted_components == 1);
+    require_true(permission_comparison.status == |review_evidence_membership_and_acceptance|::ACCEPT_ERR_UNACCEPTED_COMPONENT && permission_comparison.unaccepted_components == 1);
 }
 
 public machine test_flat_declaration_uniqueness_and_membership(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
     crashes? Trap
@@ -171,93 +186,96 @@ public machine test_flat_declaration_uniqueness_and_membership(
 
     // Positive 1: strictly ascending requirements take O(N) fast path.
     let asc: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let r_asc: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@asc[..], @mutable scratch[..]);
-    require_true(r_asc.status == |du|::DECL_OK && r_asc.fast_path);
+    let r_asc: |flat_declaration_uniqueness|::UniquenessResult = |flat_declaration_uniqueness|::check_unique_requirement_ids(@asc[..], @mutable scratch[..]);
+    require_true(r_asc.status == |flat_declaration_uniqueness|::DECL_OK && r_asc.fast_path);
 
     // Positive 2: unsorted unique requirements pass via flat sort fallback.
     let uns: [u64; 4] = [40u64, 10u64, 30u64, 20u64];
-    let r_uns: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@uns[..], @mutable scratch[..]);
-    require_true(r_uns.status == |du|::DECL_OK && !r_uns.fast_path);
+    let r_uns: |flat_declaration_uniqueness|::UniquenessResult = |flat_declaration_uniqueness|::check_unique_requirement_ids(@uns[..], @mutable scratch[..]);
+    require_true(r_uns.status == |flat_declaration_uniqueness|::DECL_OK && !r_uns.fast_path);
 
     // Negative 1: non-adjacent duplicate in unsorted list rejected.
-    let dup: [u64; 5] = [40u64, 10u64, 30u64, 20u64, 40u64];
-    let r_dup: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@dup[..], @mutable scratch[..]);
-    require_true(r_dup.status == |du|::DECL_ERR_DUPLICATE && !r_dup.fast_path);
+    let duplicate: [u64; 5] = [40u64, 10u64, 30u64, 20u64, 40u64];
+    let r_dup: |flat_declaration_uniqueness|::UniquenessResult = |flat_declaration_uniqueness|::check_unique_requirement_ids(
+        @duplicate[..],
+        @mutable scratch[..]
+    );
+    require_true(r_dup.status == |flat_declaration_uniqueness|::DECL_ERR_DUPLICATE && !r_dup.fast_path);
 
     // Build flat sorted declaring-trait membership table from unsorted requirements.
-    mutable sorted_decl: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let was_sorted: bool8 = |du|::build_sorted_requirement_table(@uns[..], @mutable sorted_decl[..]);
+    mutable sorted_declaration: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let was_sorted: bool8 = |flat_declaration_uniqueness|::build_sorted_requirement_table(@uns[..], @mutable sorted_declaration[..]);
     require_true(!was_sorted);
-    require_true(sorted_decl[0u64] == 10u64 && sorted_decl[1u64] == 20u64 && sorted_decl[2u64] == 30u64 && sorted_decl[3u64] == 40u64);
+    require_true(sorted_declaration[0u64] == 10u64 && sorted_declaration[1u64] == 20u64 && sorted_declaration[2u64] == 30u64 && sorted_declaration[3u64] == 40u64);
 
     // Boundary & interior membership checks for `contains_requirement_id`.
-    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 0u64, 10u64));
-    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 4u64, 5u64));
-    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 10u64));
-    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 20u64));
-    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 30u64));
-    require_true(|du|::contains_requirement_id(@sorted_decl[..], 4u64, 40u64));
-    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 4u64, 25u64));
-    require_true(!|du|::contains_requirement_id(@sorted_decl[..], 4u64, 99u64));
+    require_true(!|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 0u64, 10u64));
+    require_true(!|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 5u64));
+    require_true(|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 10u64));
+    require_true(|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 20u64));
+    require_true(|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 30u64));
+    require_true(|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 40u64));
+    require_true(!|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 25u64));
+    require_true(!|flat_declaration_uniqueness|::contains_requirement_id(@sorted_declaration[..], 4u64, 99u64));
 
     // Positive 3: all evidence requirements present in declaring trait -> DECL_OK.
     let ev_ok: [u64; 3] = [30u64, 10u64, 40u64];
-    require_true(|du|::verify_evidence_requirements_present(@ev_ok[..], @sorted_decl[..], 4u64) == |du|::DECL_OK);
+    require_true(|flat_declaration_uniqueness|::verify_evidence_requirements_present(@ev_ok[..], @sorted_declaration[..], 4u64) == |flat_declaration_uniqueness|::DECL_OK);
 
     // Negative 2: missing evidence requirement -> DECL_ERR_MISSING.
     let ev_miss: [u64; 3] = [30u64, 99u64, 40u64];
-    require_true(|du|::verify_evidence_requirements_present(@ev_miss[..], @sorted_decl[..], 4u64) == |du|::DECL_ERR_MISSING);
+    require_true(|flat_declaration_uniqueness|::verify_evidence_requirements_present(@ev_miss[..], @sorted_declaration[..], 4u64) == |flat_declaration_uniqueness|::DECL_ERR_MISSING);
 
     // Negative 3: unsorted requirement table fails closed even when target is at index 0.
-    let uns_decl: [u64; 3] = [30u64, 10u64, 20u64];
-    require_true(!|du|::contains_requirement_id(@uns_decl[..], 3u64, 30u64));
-    require_true(|du|::verify_evidence_requirements_present(@ev_ok[0..0], @uns_decl[..], 3u64) == |du|::DECL_ERR_MISSING);
+    let uns_declaration: [u64; 3] = [30u64, 10u64, 20u64];
+    require_true(!|flat_declaration_uniqueness|::contains_requirement_id(@uns_declaration[..], 3u64, 30u64));
+    require_true(|flat_declaration_uniqueness|::verify_evidence_requirements_present(@ev_ok[0..0], @uns_declaration[..], 3u64) == |flat_declaration_uniqueness|::DECL_ERR_MISSING);
 
     // Negative 4: parse_owner_label leaves out_digest untouched on all-zero or late-malformed hex.
-    bufs.digest[0] = 0x5Au8;
-    bufs.digest[31] = 0xA5u8;
-    let pkg_zero2: @[u8] = "package:0000000000000000000000000000000000000000000000000000000000000000";
-    require_true(|ma|::parse_owner_label(pkg_zero2, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
-    require_true(bufs.digest[0] == 0x5Au8 && bufs.digest[31] == 0xA5u8);
-    let pkg_late_bad: @[u8] = "package:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fZZ";
-    require_true(|ma|::parse_owner_label(pkg_late_bad, @mutable bufs.digest[..]) == |ma|::OWNER_ERR_MALFORMED);
-    require_true(bufs.digest[0] == 0x5Au8 && bufs.digest[31] == 0xA5u8);
-    require_true(bufs.budget.depth == 0u64);
+    buffers.digest[0] = 0x5Au8;
+    buffers.digest[31] = 0xA5u8;
+    let package_zero2: @[u8] = "package:0000000000000000000000000000000000000000000000000000000000000000";
+    require_true(|review_evidence_membership_and_acceptance|::parse_owner_label(package_zero2, @mutable buffers.digest[..]) == |review_evidence_membership_and_acceptance|::OWNER_ERR_MALFORMED);
+    require_true(buffers.digest[0] == 0x5Au8 && buffers.digest[31] == 0xA5u8);
+    let package_late_bad: @[u8] = "package:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fZZ";
+    require_true(|review_evidence_membership_and_acceptance|::parse_owner_label(package_late_bad, @mutable buffers.digest[..]) == |review_evidence_membership_and_acceptance|::OWNER_ERR_MALFORMED);
+    require_true(buffers.digest[0] == 0x5Au8 && buffers.digest[31] == 0xA5u8);
+    require_true(buffers.budget.depth == 0u64);
 }
 
 public machine test_wired_membership_and_acceptance_entrypoints(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
     crashes? Trap
 {
     let reqs: [u64; 3] = [10u64, 20u64, 30u64];
-    require_true(|ep|::membership_contains_requirement_id(@reqs[..], 3u64, 20u64));
-    require_true(!|ep|::membership_contains_requirement_id(@reqs[..], 3u64, 25u64));
-    require_true(|ep|::membership_parse_canonical_u32_ordinal("42"));
-    require_true(!|ep|::membership_parse_canonical_u32_ordinal("042"));
-    require_true(bufs.budget.depth == 0u64);
+    require_true(|membership_and_acceptance|::membership_contains_requirement_id(@reqs[..], 3u64, 20u64));
+    require_true(!|membership_and_acceptance|::membership_contains_requirement_id(@reqs[..], 3u64, 25u64));
+    require_true(|membership_and_acceptance|::membership_parse_canonical_u32_ordinal("42"));
+    require_true(!|membership_and_acceptance|::membership_parse_canonical_u32_ordinal("042"));
+    require_true(buffers.budget.depth == 0u64);
 }
 
 machine init_rev_u64_loop(
-    out: @mutable [u64],
+    output: @mutable [u64],
     index: u64
 )
-    requires out.length == 256u64 && index <= 256u64
+    requires output.length == 256u64 && index <= 256u64
     terminates by 256u64 - index
 {
     match index < 256u64 {
         false -> {},
         true -> {
-            out[index] = (255u64 - index) * 3u64 + 7u64;
-            init_rev_u64_loop(out, index + 1u64)
+            output[index] = (255u64 - index) * 3u64 + 7u64;
+            init_rev_u64_loop(output, index + 1u64)
         }
     };
 }
 
 machine init_perm_rows_unsorted_loop(
-    accepted: @mutable [|ma|::PermRow],
-    candidate: @mutable [|ma|::PermRow],
+    accepted: @mutable [|review_evidence_membership_and_acceptance|::PermRow],
+    candidate: @mutable [|review_evidence_membership_and_acceptance|::PermRow],
     index: u64
 )
     requires accepted.length == 128u64 && candidate.length == 128u64 && index <= 128u64
@@ -268,12 +286,12 @@ machine init_perm_rows_unsorted_loop(
         true -> {
             let rev: u64 = 127u64 - index;
             let rot: u64 = (index + 37u64) % 128u64;
-            accepted[index] = |ma|::PermRow {
+            accepted[index] = |review_evidence_membership_and_acceptance|::PermRow {
                 is_component: (rev % 2u64) == 0u64,
                 key_hash: rev * 10u64,
                 text_hash: rev + 1000u64
             };
-            candidate[index] = |ma|::PermRow {
+            candidate[index] = |review_evidence_membership_and_acceptance|::PermRow {
                 is_component: (rot % 2u64) == 0u64,
                 key_hash: rot * 10u64,
                 text_hash: rot + 1000u64
@@ -284,7 +302,7 @@ machine init_perm_rows_unsorted_loop(
 }
 
 public machine test_heapsort_256_requirements_and_128_unsorted_perm_rows(
-    bufs: @mutable Bufs
+    buffers: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
     crashes? Trap
@@ -295,34 +313,47 @@ public machine test_heapsort_256_requirements_and_128_unsorted_perm_rows(
     mutable sorted_decl: [u64; 256];
     init_rev_u64_loop(@mutable rev_ids[..], 0u64);
 
-    let uniq: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@rev_ids[..], @mutable scratch[..]);
-    require_true(uniq.status == |du|::DECL_OK && !uniq.fast_path);
-    require_true(!|du|::build_sorted_requirement_table(@rev_ids[..], @mutable sorted_decl[..]));
+    let uniq: |flat_declaration_uniqueness|::UniquenessResult = |flat_declaration_uniqueness|::check_unique_requirement_ids(@rev_ids[..], @mutable scratch[..]);
+    require_true(uniq.status == |flat_declaration_uniqueness|::DECL_OK && !uniq.fast_path);
+    require_true(!|flat_declaration_uniqueness|::build_sorted_requirement_table(@rev_ids[..], @mutable sorted_decl[..]));
     require_true(sorted_decl[0u64] == 7u64 && sorted_decl[255u64] == 772u64);
-    require_true(|du|::verify_evidence_requirements_present(@rev_ids[..], @sorted_decl[..], 256u64) == |du|::DECL_OK);
+    require_true(|flat_declaration_uniqueness|::verify_evidence_requirements_present(@rev_ids[..], @sorted_decl[..], 256u64) == |flat_declaration_uniqueness|::DECL_OK);
 
     // Duplicate at tail detected after heapsort.
     rev_ids[255u64] = rev_ids[0u64];
-    let dup_res: |du|::UniquenessResult = |du|::check_unique_requirement_ids(@rev_ids[..], @mutable scratch[..]);
-    require_true(dup_res.status == |du|::DECL_ERR_DUPLICATE && !dup_res.fast_path);
+    let duplicate_result: |flat_declaration_uniqueness|::UniquenessResult = |flat_declaration_uniqueness|::check_unique_requirement_ids(
+        @rev_ids[..],
+        @mutable scratch[..]
+    );
+    require_true(duplicate_result.status == |flat_declaration_uniqueness|::DECL_ERR_DUPLICATE && !duplicate_result.fast_path);
 
     // Missing requirement rejected.
     rev_ids[128u64] = 999999u64;
-    require_true(|du|::verify_evidence_requirements_present(@rev_ids[..], @sorted_decl[..], 256u64) == |du|::DECL_ERR_MISSING);
+    require_true(|flat_declaration_uniqueness|::verify_evidence_requirements_present(@rev_ids[..], @sorted_decl[..], 256u64) == |flat_declaration_uniqueness|::DECL_ERR_MISSING);
 
     // 2. 128 unsorted accepted & rotated candidate PermRows: sorted once into scratch_acc + heapsort match.
-    mutable accumulator: [|ma|::PermRow; 128];
-    mutable cand: [|ma|::PermRow; 128];
-    mutable sc_acc: [|ma|::PermRow; 128];
-    mutable sc_cand: [|ma|::PermRow; 128];
+    mutable accumulator: [|review_evidence_membership_and_acceptance|::PermRow; 128];
+    mutable cand: [|review_evidence_membership_and_acceptance|::PermRow; 128];
+    mutable sc_acc: [|review_evidence_membership_and_acceptance|::PermRow; 128];
+    mutable sc_cand: [|review_evidence_membership_and_acceptance|::PermRow; 128];
     init_perm_rows_unsorted_loop(@mutable accumulator[..], @mutable cand[..], 0u64);
-    let eq_res: |ma|::CompareResult = |ma|::compare_permission_rows(@accumulator[..], @cand[..], @mutable sc_cand[..], @mutable sc_acc[..]);
-    require_true(eq_res.status == |ma|::ACCEPT_OK && eq_res.unaccepted_components == 0u64);
+    let compare_result: |review_evidence_membership_and_acceptance|::CompareResult = |review_evidence_membership_and_acceptance|::compare_permission_rows(
+        @accumulator[..],
+        @cand[..],
+        @mutable sc_cand[..],
+        @mutable sc_acc[..]
+    );
+    require_true(compare_result.status == |review_evidence_membership_and_acceptance|::ACCEPT_OK && compare_result.unaccepted_components == 0u64);
 
     // Unaccepted component in unsorted accepted table detected via binary search.
     cand[10u64].is_component = true;
     cand[10u64].text_hash = 888888u64;
-    let unacc_res: |ma|::CompareResult = |ma|::compare_permission_rows(@accumulator[..], @cand[..], @mutable sc_cand[..], @mutable sc_acc[..]);
-    require_true(unacc_res.status == |ma|::ACCEPT_ERR_UNACCEPTED_COMPONENT && unacc_res.unaccepted_components == 1u64);
-    require_true(bufs.budget.depth == 0u64);
+    let unacc_result: |review_evidence_membership_and_acceptance|::CompareResult = |review_evidence_membership_and_acceptance|::compare_permission_rows(
+        @accumulator[..],
+        @cand[..],
+        @mutable sc_cand[..],
+        @mutable sc_acc[..]
+    );
+    require_true(unacc_result.status == |review_evidence_membership_and_acceptance|::ACCEPT_ERR_UNACCEPTED_COMPONENT && unacc_result.unaccepted_components == 1u64);
+    require_true(buffers.budget.depth == 0u64);
 }

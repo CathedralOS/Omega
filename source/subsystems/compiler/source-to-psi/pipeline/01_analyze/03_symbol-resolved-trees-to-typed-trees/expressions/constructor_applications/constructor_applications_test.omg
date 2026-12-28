@@ -1,14 +1,14 @@
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use operand_unification_and_inference.omg;
 use package_construction_and_cohort.omg;
 use construction_destinations.omg;
 use call_selection.omg;
 use constructor_inference.omg;
-use constructor_applications.omg as ca_ep;
+use constructor_applications.omg;
 
 public trait Stage03ConstructorApplicationsTests {
     machine run()
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -500,9 +500,9 @@ public machine test_unreceived_call_carrier_classification()
             bare_carrier_identity: 500u32
         }
     ];
-    let ok: |call_selection|::UnreceivedCarrierResult = |call_selection|::classify_unreceived_call_carrier(@same_carrier[..], 1u32);
-    assert_equal_u32(ok.status, |call_selection|::CARRIER_STATUS_UNIQUE);
-    assert_equal_u32(ok.return_type, 11u32);
+    let first_unreceived_carrier_result: |call_selection|::UnreceivedCarrierResult = |call_selection|::classify_unreceived_call_carrier(@same_carrier[..], 1u32);
+    assert_equal_u32(first_unreceived_carrier_result.status, |call_selection|::CARRIER_STATUS_UNIQUE);
+    assert_equal_u32(first_unreceived_carrier_result.return_type, 11u32);
 
     let conflict_carrier: [|call_selection|::UnreceivedCarrierCandidate; 2] = [
         same_carrier[0u64],
@@ -515,8 +515,11 @@ public machine test_unreceived_call_carrier_classification()
             bare_carrier_identity: 600u32
         }
     ];
-    let bad: |call_selection|::UnreceivedCarrierResult = |call_selection|::classify_unreceived_call_carrier(@conflict_carrier[..], 1u32);
-    assert_equal_u32(bad.status, |call_selection|::CARRIER_STATUS_REJECT);
+    let second_unreceived_carrier_result: |call_selection|::UnreceivedCarrierResult = |call_selection|::classify_unreceived_call_carrier(
+        @conflict_carrier[..],
+        1u32
+    );
+    assert_equal_u32(second_unreceived_carrier_result.status, |call_selection|::CARRIER_STATUS_REJECT);
 }
 
 // 9. Call overload selection chooses exact matches, defers anonymous numeric ambiguity, and reports concrete ambiguity.
@@ -661,11 +664,11 @@ public machine test_call_overload_selection_and_ambiguity()
             is_boolean_destination: false
         }
     ];
-    let exact_arg: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: 64u32, fixed_nominal_head: 64u32, has_anonymous_numeric_results: false, is_contextual_truth: false }];
+    let exact_argument: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: 64u32, fixed_nominal_head: 64u32, has_anonymous_numeric_results: false, is_contextual_truth: false }];
     let picked: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
         @candidates[..],
         @formals[..],
-        @exact_arg[..],
+        @exact_argument[..],
         7u32,
         false,
         0u32,
@@ -675,11 +678,11 @@ public machine test_call_overload_selection_and_ambiguity()
     assert_equal_u32(picked.selected_symbol, 102u32);
 
     // Anonymous numeric literal can land in both u32 and u64 -> stays unresolved, not hard error.
-    let anon_arg: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: |call_selection|::CALL_SEL_ABSENT, fixed_nominal_head: |call_selection|::CALL_SEL_ABSENT, has_anonymous_numeric_results: true, is_contextual_truth: false }];
+    let anonymous_argument: [|call_selection|::CallArgumentRow; 1] = [|call_selection|::CallArgumentRow { inferred_type_identity: |call_selection|::CALL_SEL_ABSENT, fixed_nominal_head: |call_selection|::CALL_SEL_ABSENT, has_anonymous_numeric_results: true, is_contextual_truth: false }];
     let deferred: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
         @candidates[..],
         @formals[..],
-        @anon_arg[..],
+        @anonymous_argument[..],
         7u32,
         false,
         0u32,
@@ -731,7 +734,7 @@ public machine test_call_overload_selection_and_ambiguity()
     let ambig: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
         @candidates[..],
         @dup_formals[..],
-        @exact_arg[..],
+        @exact_argument[..],
         7u32,
         false,
         0u32,
@@ -745,7 +748,7 @@ public machine test_call_overload_selection_and_ambiguity()
     let plain: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
         @by_result[..],
         @dup_formals[..],
-        @exact_arg[..],
+        @exact_argument[..],
         0u32,
         false,
         0u32,
@@ -756,7 +759,7 @@ public machine test_call_overload_selection_and_ambiguity()
     let marked: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
         @by_result[..],
         @dup_formals[..],
-        @exact_arg[..],
+        @exact_argument[..],
         7u32,
         false,
         0u32,
@@ -767,7 +770,7 @@ public machine test_call_overload_selection_and_ambiguity()
     let missing: |call_selection|::OverloadSelectionResult = |call_selection|::select_call_overload(
         @by_result[..],
         @dup_formals[..],
-        @exact_arg[..],
+        @exact_argument[..],
         9u32,
         false,
         0u32,
@@ -779,7 +782,7 @@ public machine test_call_overload_selection_and_ambiguity()
 // 10. Duplicate result-domain overload check finds earliest colliding ordinal, and visible trait closure handles cycles.
 public machine test_duplicate_result_overloads_and_visible_trait_closure()
     satisfies Stage03ConstructorApplicationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let entries: [|call_selection|::OverloadGroupEntry; 4] = [
@@ -788,10 +791,10 @@ public machine test_duplicate_result_overloads_and_visible_trait_closure()
         |call_selection|::OverloadGroupEntry { bucket_key: 2u32, ordinal: 1u32, callable_identity: 800u32 },
         |call_selection|::OverloadGroupEntry { bucket_key: 2u32, ordinal: 3u32, callable_identity: 800u32 }
     ];
-    let dup: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
-    assert_equal_bool(dup.found, true);
-    assert_equal_u32(dup.earliest_ordinal, 3u32);
-    assert_equal_u32(dup.callable_identity, 800u32);
+    let duplicate_overload_result: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
+    assert_equal_bool(duplicate_overload_result.found, true);
+    assert_equal_u32(duplicate_overload_result.earliest_ordinal, 3u32);
+    assert_equal_u32(duplicate_overload_result.callable_identity, 800u32);
 
     // Cyclic trait refinement graph: 10 -> 20 -> 30 -> 10.
     let edges: [|call_selection|::TraitParentEdge; 3] = [
@@ -1028,14 +1031,20 @@ public machine test_wired_all_constructor_applications_entrypoints()
 {
     // 1. call_selection
     let empty_cands: [|call_selection|::UnreceivedCarrierCandidate; 0] = [];
-    let cr: |call_selection|::UnreceivedCarrierResult = |ca_ep|::ca_classify_unreceived_call_carrier(@empty_cands[..], 0u32);
-    assert_equal_u32(cr.status, |call_selection|::CARRIER_STATUS_NONE);
+    let unreceived_carrier_result: |call_selection|::UnreceivedCarrierResult = |constructor_applications|::ca_classify_unreceived_call_carrier(
+        @empty_cands[..],
+        0u32
+    );
+    assert_equal_u32(unreceived_carrier_result.status, |call_selection|::CARRIER_STATUS_NONE);
 
     // 2. construction_destinations
     let empty_types: [|construction_destinations|::DestTypeNode; 0] = [];
-    let ad: |construction_destinations|::ArrayDestinationResult = |ca_ep|::ca_resolve_array_literal_destination(@empty_types[..], 0u32);
+    let array_destination_result: |construction_destinations|::ArrayDestinationResult = |constructor_applications|::ca_resolve_array_literal_destination(
+        @empty_types[..],
+        0u32
+    );
     assert_equal_u32(
-        match ad.found {
+        match array_destination_result.found {
             true -> 1u32,
             false -> 0u32
         },
@@ -1044,18 +1053,24 @@ public machine test_wired_all_constructor_applications_entrypoints()
 
     // 3. constructor_inference
     let elems: [u32; 2] = [5u32, 5u32];
-    let ac: |constructor_inference|::ArrayCarrierResult = |ca_ep|::ca_infer_array_literal_carrier(@elems[..], false, false, false, 0u32);
-    assert_equal_u32(ac.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
-    assert_equal_u32(ac.element_type_identity, 5u32);
+    let array_carrier_result: |constructor_inference|::ArrayCarrierResult = |constructor_applications|::ca_infer_array_literal_carrier(
+        @elems[..],
+        false,
+        false,
+        false,
+        0u32
+    );
+    assert_equal_u32(array_carrier_result.carrier_kind, |constructor_inference|::ARRAY_CARRIER_FIXED);
+    assert_equal_u32(array_carrier_result.element_type_identity, 5u32);
 
     // 4. operand_unification_and_inference
     mutable row: |operand_unification_and_inference|::InferredExpressionRow;
     row.retained_type_node = 9u32;
-    assert_equal_u32(|ca_ep|::ca_infer_direct_expression_type_node(row), 9u32);
+    assert_equal_u32(|constructor_applications|::ca_infer_direct_expression_type_node(row), 9u32);
 
     // 5. package_construction_and_cohort
-    let empty_exprs: [|package_construction_and_cohort|::CohortExpressionRow; 0] = [];
-    assert_equal_u32(|ca_ep|::ca_peel_recast_storage_root(@empty_exprs[..], 7u32, 4u32), 7u32);
+    let empty_expressions: [|package_construction_and_cohort|::CohortExpressionRow; 0] = [];
+    assert_equal_u32(|constructor_applications|::ca_peel_recast_storage_root(@empty_expressions[..], 7u32, 4u32), 7u32);
 }
 
 machine fill_overload_entries_130(
@@ -1084,7 +1099,7 @@ machine fill_overload_entries_130(
 
 public machine test_duplicate_result_overloads_hashed_buckets()
     satisfies Stage03ConstructorApplicationsTests::run
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // 2 buckets of 65 distinct IDs (0..64): generation bump isolates buckets so no false collision.
@@ -1098,8 +1113,8 @@ public machine test_duplicate_result_overloads_hashed_buckets()
     entries[64u64].ordinal = 100u32;
     entries[129u64].callable_identity = 12u32;
     entries[129u64].ordinal = 50u32;
-    let dup: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
-    assert_equal_bool(dup.found, true);
-    assert_equal_u32(dup.earliest_ordinal, 50u32);
-    assert_equal_u32(dup.callable_identity, 12u32);
+    let duplicate_overload_result: |call_selection|::DuplicateOverloadResult = |call_selection|::check_duplicate_result_overloads(@entries[..]);
+    assert_equal_bool(duplicate_overload_result.found, true);
+    assert_equal_u32(duplicate_overload_result.earliest_ordinal, 50u32);
+    assert_equal_u32(duplicate_overload_result.callable_identity, 12u32);
 }

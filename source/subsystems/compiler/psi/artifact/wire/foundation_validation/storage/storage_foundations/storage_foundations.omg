@@ -128,16 +128,16 @@ public machine validate_establish_access_reference(
 
 public machine validate_native_borrow(
     outcome: StructuralResultSummary,
-    dest_declared: bool8,
+    destination_declared: bool8,
     is_borrow_at: bool8,
-    dest_is_readable_ref: bool8,
+    destination_is_readable_ref: bool8,
     address_is_addr_int: bool8,
     upgrade_source_ok: bool8
 ) -> u32 {
     let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_NATIVE_BORROW_RESULT,
         false ->
-            match !dest_declared {
+            match !destination_declared {
                 true -> ERR_NATIVE_BORROW_UNDECLARED,
                 false ->
                     match outcome.multiplicity != MULT_AFFINE || outcome.has_quals || outcome.has_projected_quals || outcome.has_additional_quals
@@ -146,7 +146,7 @@ public machine validate_native_borrow(
                         false ->
                             match is_borrow_at {
                                 true ->
-                                    match dest_is_readable_ref && address_is_addr_int {
+                                    match destination_is_readable_ref && address_is_addr_int {
                                         true -> ERR_OK,
                                         false -> ERR_NATIVE_BORROW_AT
                                     },
@@ -164,8 +164,8 @@ public machine validate_native_borrow(
 
 public machine validate_establish_reference(
     outcome: StructuralResultSummary,
-    dest_is_reference: bool8,
-    dest_access: u32,
+    destination_is_reference: bool8,
+    destination_access: u32,
     source_access: u32,
     has_source_type: bool8,
     has_storage: bool8,
@@ -182,7 +182,7 @@ public machine validate_establish_reference(
     let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_EST_REF_RESULT,
         false ->
-            match !dest_is_reference {
+            match !destination_is_reference {
                 true -> ERR_EST_REF_CARRIER,
                 false ->
                     match !has_source_type {
@@ -191,7 +191,7 @@ public machine validate_establish_reference(
                             match has_storage && !has_window_end && !offset_is_zero {
                                 true -> ERR_EST_REF_ZERO_OFFSET,
                                 false -> {
-                                    let ancestors_preserved: bool8 = match dest_access == ACCESS_SHARED_BORROW {
+                                    let ancestors_preserved: bool8 = match destination_access == ACCESS_SHARED_BORROW {
                                         true -> true,
                                         false ->
                                             match !has_declared_memberships {
@@ -210,10 +210,10 @@ public machine validate_establish_reference(
                                                 true -> ERR_EST_REF_COMPAT,
                                                 false -> {
                                                     let valid_mult: bool8 = outcome.multiplicity == MULT_AFFINE || (outcome.multiplicity == MULT_UNRESTRICTED
-                                                        && dest_access == ACCESS_SHARED_BORROW && carrier_copyable);
+                                                        && destination_access == ACCESS_SHARED_BORROW && carrier_copyable);
                                                     let valid_borrow: bool8 = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW
                                                         || source_access == ACCESS_WRITE_ONLY_BORROW;
-                                                    match !valid_mult || outcome.has_quals || outcome.has_claims || dest_access != source_access
+                                                    match !valid_mult || outcome.has_quals || outcome.has_claims || destination_access != source_access
                                                             || !valid_borrow {
                                                         true -> ERR_EST_REF_OWNERSHIP,
                                                         false -> ERR_OK

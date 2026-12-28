@@ -4,7 +4,7 @@
 // and `origin_atoms_conflict`, plus missing-owner, access-escalation, stale-capture,
 // and overlapping-write conflict twins.
 
-use origin_algebra.omg as oa;
+use origin_algebra.omg;
 
 public trait OriginAlgebraTests {
     machine run()
@@ -30,43 +30,51 @@ public machine test_compositional_four_layer_project_join_and_call_transfer()
     crashes? Trap
 {
     // Base owned roots: local 1 (version 10) and local 2 (version 20).
-    let root_left_atoms: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 1u64, root_version: 10u64, step_start: 0u64, step_len: 0u64, permission: |oa|::PERM_OWNED }];
-    let root_right_atoms: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 2u64, root_version: 20u64, step_start: 0u64, step_len: 0u64, permission: |oa|::PERM_OWNED }];
-    let empty_steps: [|oa|::OriginStep; 1] = [|oa|::empty_origin_step()];
+    let root_left_atoms: [|origin_algebra|::OriginAtom; 1] = [|origin_algebra|::OriginAtom { root_place: 1u64, root_version: 10u64, step_start: 0u64, step_len: 0u64, permission: |origin_algebra|::PERM_OWNED }];
+    let root_right_atoms: [|origin_algebra|::OriginAtom; 1] = [|origin_algebra|::OriginAtom { root_place: 2u64, root_version: 20u64, step_start: 0u64, step_len: 0u64, permission: |origin_algebra|::PERM_OWNED }];
+    let empty_steps: [|origin_algebra|::OriginStep; 1] = [|origin_algebra|::empty_origin_step()];
 
     // Layer 1: record field projection (.field_3) with Mutable permission on each branch.
-    mutable left_f_atoms: [|oa|::OriginAtom; 4];
-    mutable left_f_steps: [|oa|::OriginStep; 16];
-    let proj_left: |oa|::OriginMutationResult = |oa|::origin_project(
+    mutable left_f_atoms: [|origin_algebra|::OriginAtom; 4];
+    mutable left_f_steps: [|origin_algebra|::OriginStep; 16];
+    let proj_left: |origin_algebra|::OriginMutationResult = |origin_algebra|::origin_project(
         @root_left_atoms[..],
         1u64,
         @empty_steps[..],
-        |oa|::OriginStep { kind: |oa|::STEP_FIELD, selector: 3u64, extent: 0u64 },
-        |oa|::PERM_MUTABLE,
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_FIELD,
+            selector: 3u64,
+            extent: 0u64
+        },
+        |origin_algebra|::PERM_MUTABLE,
         false,
         @mutable left_f_atoms[..],
         @mutable left_f_steps[..]
     );
-    assert_true(proj_left.status == |oa|::ORIGIN_OK && proj_left.atom_len == 1u64 && proj_left.step_len == 1u64);
+    assert_true(proj_left.status == |origin_algebra|::ORIGIN_OK && proj_left.atom_len == 1u64 && proj_left.step_len == 1u64);
 
-    mutable right_f_atoms: [|oa|::OriginAtom; 4];
-    mutable right_f_steps: [|oa|::OriginStep; 16];
-    let proj_right: |oa|::OriginMutationResult = |oa|::origin_project(
+    mutable right_f_atoms: [|origin_algebra|::OriginAtom; 4];
+    mutable right_f_steps: [|origin_algebra|::OriginStep; 16];
+    let proj_right: |origin_algebra|::OriginMutationResult = |origin_algebra|::origin_project(
         @root_right_atoms[..],
         1u64,
         @empty_steps[..],
-        |oa|::OriginStep { kind: |oa|::STEP_FIELD, selector: 3u64, extent: 0u64 },
-        |oa|::PERM_MUTABLE,
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_FIELD,
+            selector: 3u64,
+            extent: 0u64
+        },
+        |origin_algebra|::PERM_MUTABLE,
         false,
         @mutable right_f_atoms[..],
         @mutable right_f_steps[..]
     );
-    assert_true(proj_right.status == |oa|::ORIGIN_OK && proj_right.atom_len == 1u64 && proj_right.step_len == 1u64);
+    assert_true(proj_right.status == |origin_algebra|::ORIGIN_OK && proj_right.atom_len == 1u64 && proj_right.step_len == 1u64);
 
     // Branch join combines both origins into one normalized OriginSet (2 atoms).
-    mutable joined_atoms: [|oa|::OriginAtom; 4];
-    mutable joined_steps: [|oa|::OriginStep; 16];
-    let joined: |oa|::OriginMutationResult = |oa|::origin_join(
+    mutable joined_atoms: [|origin_algebra|::OriginAtom; 4];
+    mutable joined_steps: [|origin_algebra|::OriginStep; 16];
+    let joined: |origin_algebra|::OriginMutationResult = |origin_algebra|::origin_join(
         @left_f_atoms[..],
         proj_left.atom_len,
         @left_f_steps[..],
@@ -76,46 +84,58 @@ public machine test_compositional_four_layer_project_join_and_call_transfer()
         @mutable joined_atoms[..],
         @mutable joined_steps[..]
     );
-    assert_true(joined.status == |oa|::ORIGIN_OK && joined.atom_len == 2u64 && joined.step_len == 2u64);
+    assert_true(joined.status == |origin_algebra|::ORIGIN_OK && joined.atom_len == 2u64 && joined.step_len == 2u64);
 
     // Layer 2: dynamic index on joined origin set (.field_3[dyn_idx_7]).
-    mutable idx_atoms: [|oa|::OriginAtom; 4];
-    mutable idx_steps: [|oa|::OriginStep; 16];
-    let proj_idx: |oa|::OriginMutationResult = |oa|::origin_project(
+    mutable index_atoms: [|origin_algebra|::OriginAtom; 4];
+    mutable index_steps: [|origin_algebra|::OriginStep; 16];
+    let projection_result: |origin_algebra|::OriginMutationResult = |origin_algebra|::origin_project(
         @joined_atoms[..],
         joined.atom_len,
         @joined_steps[..],
-        |oa|::OriginStep { kind: |oa|::STEP_DYNAMIC_INDEX, selector: 7u64, extent: 0u64 },
-        |oa|::PERM_MUTABLE,
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_DYNAMIC_INDEX,
+            selector: 7u64,
+            extent: 0u64
+        },
+        |origin_algebra|::PERM_MUTABLE,
         false,
-        @mutable idx_atoms[..],
-        @mutable idx_steps[..]
+        @mutable index_atoms[..],
+        @mutable index_steps[..]
     );
-    assert_true(proj_idx.status == |oa|::ORIGIN_OK && proj_idx.atom_len == 2u64 && proj_idx.step_len == 4u64);
+    assert_true(projection_result.status == |origin_algebra|::ORIGIN_OK && projection_result.atom_len == 2u64 && projection_result.step_len == 4u64);
 
     // Layer 3 & 4 via call_transfer: callee takes param 0 and returns subslice(1..4) -> reborrow (Shared).
-    let callee_atoms: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 0u64, root_version: 0u64, step_start: 0u64, step_len: 2u64, permission: |oa|::PERM_SHARED }];
-    let callee_steps: [|oa|::OriginStep; 2] = [
-        |oa|::OriginStep { kind: |oa|::STEP_SUBSLICE, selector: 1u64, extent: 3u64 },
-        |oa|::OriginStep { kind: |oa|::STEP_REBORROW, selector: 0u64, extent: 0u64 }
+    let callee_atoms: [|origin_algebra|::OriginAtom; 1] = [|origin_algebra|::OriginAtom { root_place: 0u64, root_version: 0u64, step_start: 0u64, step_len: 2u64, permission: |origin_algebra|::PERM_SHARED }];
+    let callee_steps: [|origin_algebra|::OriginStep; 2] = [
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_SUBSLICE,
+            selector: 1u64,
+            extent: 3u64
+        },
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_REBORROW,
+            selector: 0u64,
+            extent: 0u64
+        }
     ];
-    let arg_ranges: [|oa|::OriginSetRange; 1] = [|oa|::OriginSetRange { atom_start: 0u64, atom_len: proj_idx.atom_len }];
-    mutable returned_atoms: [|oa|::OriginAtom; 4];
-    mutable returned_steps: [|oa|::OriginStep; 16];
-    let transferred: |oa|::OriginMutationResult = |oa|::origin_call_transfer(
+    let argument_ranges: [|origin_algebra|::OriginSetRange; 1] = [|origin_algebra|::OriginSetRange { atom_start: 0u64, atom_len: projection_result.atom_len }];
+    mutable returned_atoms: [|origin_algebra|::OriginAtom; 4];
+    mutable returned_steps: [|origin_algebra|::OriginStep; 16];
+    let transferred: |origin_algebra|::OriginMutationResult = |origin_algebra|::origin_call_transfer(
         @callee_atoms[..],
         1u64,
         @callee_steps[..],
-        @arg_ranges[..],
-        @idx_atoms[..],
-        @idx_steps[..],
+        @argument_ranges[..],
+        @index_atoms[..],
+        @index_steps[..],
         @mutable returned_atoms[..],
         @mutable returned_steps[..]
     );
-    assert_true(transferred.status == |oa|::ORIGIN_OK && transferred.atom_len == 2u64 && transferred.step_len == 8u64);
+    assert_true(transferred.status == |origin_algebra|::ORIGIN_OK && transferred.atom_len == 2u64 && transferred.step_len == 8u64);
 
     // Returned 4-layer OriginSet is inductively covered by the parent joined Mutable OriginSet!
-    let covered: u64 = |oa|::origin_set_covered_by(
+    let covered: u64 = |origin_algebra|::origin_set_covered_by(
         @returned_atoms[..],
         transferred.atom_len,
         @returned_steps[..],
@@ -124,10 +144,10 @@ public machine test_compositional_four_layer_project_join_and_call_transfer()
         @joined_steps[..],
         false
     );
-    assert_true(covered == |oa|::ORIGIN_OK);
+    assert_true(covered == |origin_algebra|::ORIGIN_OK);
 
     // Negative twin 1: missing owner (only left branch in parent set -> right branch atom uncovered).
-    let missing_owner: u64 = |oa|::origin_set_covered_by(
+    let missing_owner: u64 = |origin_algebra|::origin_set_covered_by(
         @returned_atoms[..],
         transferred.atom_len,
         @returned_steps[..],
@@ -136,59 +156,79 @@ public machine test_compositional_four_layer_project_join_and_call_transfer()
         @left_f_steps[..],
         false
     );
-    assert_true(missing_owner == |oa|::ORIGIN_ERR_MISSING_OWNER);
+    assert_true(missing_owner == |origin_algebra|::ORIGIN_ERR_MISSING_OWNER);
 }
 
 public machine test_origin_algebra_negative_refusals_and_conflicts()
     satisfies OriginAlgebraTests::run
     crashes? Trap
 {
-    let parent_steps: [|oa|::OriginStep; 2] = [
-        |oa|::OriginStep { kind: |oa|::STEP_FIELD, selector: 1u64, extent: 0u64 },
-        |oa|::OriginStep { kind: |oa|::STEP_SUBSLICE, selector: 2u64, extent: 4u64 }
+    let parent_steps: [|origin_algebra|::OriginStep; 2] = [
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_FIELD,
+            selector: 1u64,
+            extent: 0u64
+        },
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_SUBSLICE,
+            selector: 2u64,
+            extent: 4u64
+        }
     ];
-    let parent_shared: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 5u64, root_version: 3u64, step_start: 0u64, step_len: 2u64, permission: |oa|::PERM_SHARED }];
+    let parent_shared: [|origin_algebra|::OriginAtom; 1] = [|origin_algebra|::OriginAtom { root_place: 5u64, root_version: 3u64, step_start: 0u64, step_len: 2u64, permission: |origin_algebra|::PERM_SHARED }];
 
     // Negative twin 2: access escalation (Shared -> Mutable without upgrades_shared).
-    mutable esc_atoms: [|oa|::OriginAtom; 2];
-    mutable esc_steps: [|oa|::OriginStep; 8];
-    let esc_res: |oa|::OriginMutationResult = |oa|::origin_project(
+    mutable esc_atoms: [|origin_algebra|::OriginAtom; 2];
+    mutable esc_steps: [|origin_algebra|::OriginStep; 8];
+    let esc_result: |origin_algebra|::OriginMutationResult = |origin_algebra|::origin_project(
         @parent_shared[..],
         1u64,
         @parent_steps[..],
-        |oa|::OriginStep { kind: |oa|::STEP_FIELD, selector: 0u64, extent: 0u64 },
-        |oa|::PERM_MUTABLE,
+        |origin_algebra|::OriginStep {
+            kind: |origin_algebra|::STEP_FIELD,
+            selector: 0u64,
+            extent: 0u64
+        },
+        |origin_algebra|::PERM_MUTABLE,
         false,
         @mutable esc_atoms[..],
         @mutable esc_steps[..]
     );
-    assert_true(esc_res.status == |oa|::ORIGIN_ERR_ACCESS_ESCALATION);
+    assert_true(esc_result.status == |origin_algebra|::ORIGIN_ERR_ACCESS_ESCALATION);
 
     // Negative twin 3: stale capture version (root_version 4 != 3).
-    let stale_child: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 5u64, root_version: 4u64, step_start: 0u64, step_len: 2u64, permission: |oa|::PERM_SHARED }];
-    let stale_status: u64 = |oa|::origin_set_covered_by(@stale_child[..], 1u64, @parent_steps[..], @parent_shared[..], 1u64, @parent_steps[..], false);
-    assert_true(stale_status == |oa|::ORIGIN_ERR_STALE_CAPTURE);
+    let stale_child: [|origin_algebra|::OriginAtom; 1] = [|origin_algebra|::OriginAtom { root_place: 5u64, root_version: 4u64, step_start: 0u64, step_len: 2u64, permission: |origin_algebra|::PERM_SHARED }];
+    let stale_status: u64 = |origin_algebra|::origin_set_covered_by(
+        @stale_child[..],
+        1u64,
+        @parent_steps[..],
+        @parent_shared[..],
+        1u64,
+        @parent_steps[..],
+        false
+    );
+    assert_true(stale_status == |origin_algebra|::ORIGIN_ERR_STALE_CAPTURE);
 
     // Positive & negative conflict twins: disjoint subslices [0..2) vs [2..4) -> no conflict;
     // overlapping subslices [0..3) vs [2..4) with Mutable -> twice-exclusive conflict.
-    let sub_a_steps: [|oa|::OriginStep; 1] = [|oa|::OriginStep { kind: |oa|::STEP_SUBSLICE, selector: 0u64, extent: 2u64 }];
-    let sub_b_steps: [|oa|::OriginStep; 1] = [|oa|::OriginStep { kind: |oa|::STEP_SUBSLICE, selector: 2u64, extent: 2u64 }];
-    let sub_overlap_steps: [|oa|::OriginStep; 1] = [|oa|::OriginStep { kind: |oa|::STEP_SUBSLICE, selector: 0u64, extent: 3u64 }];
-    let atom_mut: |oa|::OriginAtom = |oa|::OriginAtom {
+    let sub_a_steps: [|origin_algebra|::OriginStep; 1] = [|origin_algebra|::OriginStep { kind: |origin_algebra|::STEP_SUBSLICE, selector: 0u64, extent: 2u64 }];
+    let sub_b_steps: [|origin_algebra|::OriginStep; 1] = [|origin_algebra|::OriginStep { kind: |origin_algebra|::STEP_SUBSLICE, selector: 2u64, extent: 2u64 }];
+    let sub_overlap_steps: [|origin_algebra|::OriginStep; 1] = [|origin_algebra|::OriginStep { kind: |origin_algebra|::STEP_SUBSLICE, selector: 0u64, extent: 3u64 }];
+    let mutable_atom: |origin_algebra|::OriginAtom = |origin_algebra|::OriginAtom {
         root_place: 9u64,
         root_version: 1u64,
         step_start: 0u64,
         step_len: 1u64,
-        permission: |oa|::PERM_MUTABLE
+        permission: |origin_algebra|::PERM_MUTABLE
     };
-    let atom_shared: |oa|::OriginAtom = |oa|::OriginAtom {
+    let atom_shared: |origin_algebra|::OriginAtom = |origin_algebra|::OriginAtom {
         root_place: 9u64,
         root_version: 1u64,
         step_start: 0u64,
         step_len: 1u64,
-        permission: |oa|::PERM_SHARED
+        permission: |origin_algebra|::PERM_SHARED
     };
-    assert_true(|oa|::origin_atoms_conflict(atom_mut, @sub_a_steps[..], atom_mut, @sub_b_steps[..]) == |oa|::ORIGIN_CONFLICT_NONE);
-    assert_true(|oa|::origin_atoms_conflict(atom_mut, @sub_overlap_steps[..], atom_mut, @sub_b_steps[..]) == |oa|::ORIGIN_CONFLICT_TWICE_EXCLUSIVE);
-    assert_true(|oa|::origin_atoms_conflict(atom_mut, @sub_overlap_steps[..], atom_shared, @sub_b_steps[..]) == |oa|::ORIGIN_CONFLICT_EXCLUSIVE_AND_SHARED);
+    assert_true(|origin_algebra|::origin_atoms_conflict(mutable_atom, @sub_a_steps[..], mutable_atom, @sub_b_steps[..]) == |origin_algebra|::ORIGIN_CONFLICT_NONE);
+    assert_true(|origin_algebra|::origin_atoms_conflict(mutable_atom, @sub_overlap_steps[..], mutable_atom, @sub_b_steps[..]) == |origin_algebra|::ORIGIN_CONFLICT_TWICE_EXCLUSIVE);
+    assert_true(|origin_algebra|::origin_atoms_conflict(mutable_atom, @sub_overlap_steps[..], atom_shared, @sub_b_steps[..]) == |origin_algebra|::ORIGIN_CONFLICT_EXCLUSIVE_AND_SHARED);
 }

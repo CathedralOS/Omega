@@ -96,10 +96,10 @@ machine sat_add_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    let max_u32: u32 = 4294967295u32;
-    transition left <= max_u32 - right {
+    let maximum_u32: u32 = 4294967295u32;
+    transition left <= maximum_u32 - right {
         true -> left + right,
-        false -> max_u32
+        false -> maximum_u32
     }
 }
 
@@ -139,8 +139,8 @@ public machine apply_statement_chunk(
     origin_ids: @mutable [u32],
     source_id: u32
 ) -> PendingRunState {
-    let next_len: u32 = sat_add_u32(state.pending_len, chunk.total_statements);
-    let mut_has_run: bool8 = match chunk.ends_in_transition {
+    let next_length: u32 = sat_add_u32(state.pending_len, chunk.total_statements);
+    let mutable_has_run: bool8 = match chunk.ends_in_transition {
         true -> true,
         false -> false
     };
@@ -166,19 +166,19 @@ public machine apply_statement_chunk(
     };
     let final_has_run: bool8 = match chunk.ends_dispatch {
         true -> false,
-        false -> mut_has_run
+        false -> mutable_has_run
     };
-    let next_origin_count: u32 = match track_origins && chunk.is_call_or_local && next_len > 0u32 {
+    let next_origin_count: u32 = match track_origins && chunk.is_call_or_local && next_length > 0u32 {
         true -> {
             let slot: u64 = state.origin_count as u64;
-            write_u32_at(origin_offsets, slot, next_len - 1u32);
+            write_u32_at(origin_offsets, slot, next_length - 1u32);
             write_u32_at(origin_ids, slot, source_id);
             sat_add_u32(state.origin_count, 1u32)
         },
         false -> state.origin_count
     };
     PendingRunState {
-        pending_len: next_len,
+        pending_len: next_length,
         has_run_start: final_has_run,
         run_start: next_run_start,
         origin_count: next_origin_count

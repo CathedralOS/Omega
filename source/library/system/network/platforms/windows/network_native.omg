@@ -233,7 +233,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
 
     machine accept_raw(
         socket_handle: u64,
-        peer_out: @mutable [u8]
+        peer_output: @mutable [u8]
     ) -> u64
         reaches |authority|::NetworkServe
         blocks?
@@ -246,7 +246,7 @@ public NativeWindowsNetwork satisfies |raw_net|::WindowsNetworkHost {
                 // Hold an independent Winsock refcount for the accepted socket.
                 mutable wsa_data: [u8; 512];
                 _ = blocks? |windows_network_io|::WindowsNetworkIo::wsa_startup(WSA_VERSION_2_2, @mutable wsa_data);
-                |common|::copy_sockaddr_out(@peer, peer_out);
+                |common|::copy_sockaddr_out(@peer, peer_output);
                 accepted
             },
             false -> 0

@@ -1,7 +1,7 @@
 use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg;
 
 public data SourceFile = |multi_file|::MultiFileEntry;
 public data ProductEdge = |multi_file|::MultiFileProductEdge;
@@ -9,7 +9,7 @@ public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
 public const ARTIFACT_CAPACITY: u64 = |native_driver|::MAX_ARTIFACT_BYTES;
 
 public data ByteBuffer [linear] {
-    bytes: |dyn|::DynamicBuffer<u8>;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
 }
 
 public data ByteBufferOutcome {
@@ -20,11 +20,11 @@ public data ByteBufferOutcome {
 public machine allocate_byte_buffer(
     byte_count: u64
 ) -> ByteBufferOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
-    let outcome: ByteBufferOutcome = match |dyn|::allocate_zeroed::<u8>(byte_count) {
-        |dyn|::CreateOutcome::Failed -> ByteBufferOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer } -> ByteBufferOutcome::Ok { buffer: ByteBuffer { bytes: move buffer } }
+    let outcome: ByteBufferOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(byte_count) {
+        |dynamic_buffer|::CreateOutcome::Failed -> ByteBufferOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> ByteBufferOutcome::Ok { buffer: ByteBuffer { bytes: move buffer } }
     };
     outcome
 }
@@ -34,7 +34,7 @@ public machine byte_buffer_mut_slice(
 ) -> @mutable [u8]
     reaches none
 {
-    |dyn|::as_mut_slice::<u8>(@mutable buffer.bytes)
+    |dynamic_buffer|::as_mut_slice::<u8>(@mutable buffer.bytes)
 }
 
 public machine byte_buffer_slice(
@@ -42,16 +42,16 @@ public machine byte_buffer_slice(
 ) -> @[u8]
     reaches none
 {
-    |dyn|::as_slice::<u8>(@buffer.bytes)
+    |dynamic_buffer|::as_slice::<u8>(@buffer.bytes)
 }
 
 public machine release_byte_buffer(
     buffer: ByteBuffer
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { bytes } = move buffer;
-    |dyn|::release::<u8>(move bytes);
+    |dynamic_buffer|::release::<u8>(move bytes);
 }
 
 public data Workspace [linear] {
@@ -66,7 +66,7 @@ public data WorkspaceOutcome {
 
 public machine allocate_workspace(
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: WorkspaceOutcome = match |multi_file|::multi_file_compile_workspace_create() {
         |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Failed -> WorkspaceOutcome::Failed,
@@ -84,7 +84,7 @@ public machine allocate_workspace(
 public machine release_workspace(
     workspace: Workspace
 )
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let { frontend, backend as _ } = move workspace;
     |multi_file|::multi_file_compile_workspace_release(move frontend);
@@ -108,16 +108,16 @@ public machine compile(
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     // Only the published prefix crosses into the backend. Back the envelope with
     // demand-zeroed OS pages so ARTIFACT_CAPACITY (~138 MiB) never sits on stack.
-    let selected_outcome: Outcome = match |dyn|::allocate_zeroed::<u8>(ARTIFACT_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> Outcome::Incomplete,
-        |dyn|::CreateOutcome::Ok { buffer as raw_artifact } -> {
-            mutable artifact_buf: |dyn|::DynamicBuffer<u8> = move raw_artifact;
-            let artifact_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable artifact_buf);
+    let selected_outcome: Outcome = match |dynamic_buffer|::allocate_zeroed::<u8>(ARTIFACT_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> Outcome::Incomplete,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as raw_artifact } -> {
+            mutable artifact_buffer: |dynamic_buffer|::DynamicBuffer<u8> = move raw_artifact;
+            let artifact_slice: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable artifact_buffer);
             let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
                 source,
                 files,
@@ -134,7 +134,7 @@ public machine compile(
                 |multi_file|::MULTI_FILE_OK -> emit_from_artifact(@artifact_slice[..], publication.written, @mutable workspace.backend, output),
                 _ -> Outcome::Incomplete
             };
-            |dyn|::release::<u8>(move artifact_buf);
+            |dynamic_buffer|::release::<u8>(move artifact_buffer);
             outcome
         }
     };
@@ -147,7 +147,7 @@ public machine emit_from_artifact(
     backend: @mutable Backend,
     output: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     transition written == 0u64 || written > ARTIFACT_CAPACITY || written > artifact.length {
@@ -163,7 +163,7 @@ public machine emit(
     backend: @mutable Backend,
     output: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let native: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, output);
@@ -199,10 +199,10 @@ public machine source_file(
 
 public machine has_source_range(
     file: SourceFile,
-    path_len: u64,
+    path_length: u64,
     source_start: u64
 ) -> bool8 {
-    file.path_len == path_len && file.source_start == source_start
+    file.path_len == path_length && file.source_start == source_start
 }
 
 public data Supplier [copy] {

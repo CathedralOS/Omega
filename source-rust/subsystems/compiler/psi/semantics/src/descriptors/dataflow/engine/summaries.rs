@@ -218,8 +218,9 @@ impl<'a> DescriptorDataflow<'a> {
         Some(())
     }
 
-    pub(super) fn owns_roster_type(&self, ty: Option<StructuralTypeId>) -> bool {
-        ty.and_then(|ty| self.type_index.find(ty))
+    pub(super) fn owns_roster_type(&self, type_id: Option<StructuralTypeId>) -> bool {
+        type_id
+            .and_then(|type_id| self.type_index.find(type_id))
             .is_some_and(|declaration| {
                 let StructuralTypeShape::ElementView {
                     element,

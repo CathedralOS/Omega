@@ -49,17 +49,17 @@ fn for_each_sorted<T: Ord>(items: &[T], mut visit: impl FnMut(&T)) {
     }
 }
 
-fn push_u32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
+fn push_u32(output_bytes: &mut Vec<u8>, value: u32) {
+    output_bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-fn push_u64(out: &mut Vec<u8>, value: u64) {
-    out.extend_from_slice(&value.to_le_bytes());
+fn push_u64(output_bytes: &mut Vec<u8>, value: u64) {
+    output_bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-fn push_identity(out: &mut Vec<u8>, identity: &str) {
-    push_u32(out, identity.len() as u32);
-    out.extend_from_slice(identity.as_bytes());
+fn push_identity(output_bytes: &mut Vec<u8>, identity: &str) {
+    push_u32(output_bytes, identity.len() as u32);
+    output_bytes.extend_from_slice(identity.as_bytes());
 }
 
 fn check_publication_bounds(

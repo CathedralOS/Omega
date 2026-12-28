@@ -191,8 +191,8 @@ impl FastDigest256 {
     #[inline]
     pub(crate) fn absorb_bytes(&mut self, bytes: &[u8]) {
         const CHUNK_SALT: u64 = 0x94d0_49bb_1331_11eb;
-        let len = bytes.len() as u64;
-        self.absorb_word(len, 0x517c_c1b7_2722_0a95);
+        let byte_count = bytes.len() as u64;
+        self.absorb_word(byte_count, 0x517c_c1b7_2722_0a95);
         let (chunks, remainder) = bytes.as_chunks::<8>();
         if self.buffered == 0 {
             let (quads, leftover) = chunks.as_chunks::<4>();
@@ -262,12 +262,12 @@ impl FastDigest256 {
             l2 = n2;
             l3 = n3;
         }
-        let mut out = [0u8; 32];
-        out[0..8].copy_from_slice(&l0.to_le_bytes());
-        out[8..16].copy_from_slice(&l1.to_le_bytes());
-        out[16..24].copy_from_slice(&l2.to_le_bytes());
-        out[24..32].copy_from_slice(&l3.to_le_bytes());
-        out
+        let mut output_bytes = [0u8; 32];
+        output_bytes[0..8].copy_from_slice(&l0.to_le_bytes());
+        output_bytes[8..16].copy_from_slice(&l1.to_le_bytes());
+        output_bytes[16..24].copy_from_slice(&l2.to_le_bytes());
+        output_bytes[24..32].copy_from_slice(&l3.to_le_bytes());
+        output_bytes
     }
 }
 

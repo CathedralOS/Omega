@@ -7,16 +7,17 @@ public machine parse(
     bytes: @[u8; 32],
     orders: @mutable |model|::Orders
 ) -> bool8
-    terminates? {
-    let third_value: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
+    terminates?
+{
+    let wrapping_zero: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
     orders.values = [
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value,
-        third_value
+        wrapping_zero,
+        wrapping_zero,
+        wrapping_zero,
+        wrapping_zero,
+        wrapping_zero,
+        wrapping_zero,
+        wrapping_zero
     ];
     transition {
         _ -> scan(bytes, orders, 0, 0)
@@ -28,7 +29,8 @@ public machine parse(
         position: i32,
         field: i32
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         transition position >= 0 && position < 25 && field >= 0 && field < 7 {
             true -> character(bytes, orders, position, field),
             _ -> validate(orders)
@@ -42,7 +44,8 @@ public machine parse(
         field: i32
     ) -> bool8
         terminates?
-        requires position >= 0 && position < 25 && field >= 0 && field < 7 {
+        requires position >= 0 && position < 25 && field >= 0 && field < 7
+    {
         let byte: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u8_to_i32(bytes[position]) as + |numeric_policy|::Wrapping;
         transition position == 3 || position == 7 || position == 9 || position == 13 || position == 17 || position == 21 {
             true -> separator(bytes, orders, position, field, byte),
@@ -58,7 +61,8 @@ public machine parse(
         byte: i32 in |numeric_policy|::Wrapping
     ) -> bool8
         terminates?
-        requires position >= 0 && position < 25 && field >= 0 && field < 7 {
+        requires position >= 0 && position < 25 && field >= 0 && field < 7
+    {
         transition byte == 32 {
             true -> scan(bytes, orders, position + 1, field + 1),
             _ -> false
@@ -73,7 +77,8 @@ public machine parse(
         byte: i32 in |numeric_policy|::Wrapping
     ) -> bool8
         terminates?
-        requires position >= 0 && position < 25 && field >= 0 && field < 7 {
+        requires position >= 0 && position < 25 && field >= 0 && field < 7
+    {
         transition byte >= 48 && byte <= 57 && field >= 0 && field < 7 {
             true -> accumulate(bytes, orders, position, field, byte),
             _ -> false
@@ -88,7 +93,8 @@ public machine parse(
         byte: i32 in |numeric_policy|::Wrapping
     ) -> bool8
         terminates?
-        requires position >= 0 && position < 25 && field >= 0 && field < 7 {
+        requires position >= 0 && position < 25 && field >= 0 && field < 7
+    {
         orders.values[field] = orders.values[field] * 10 + byte - 48;
         transition {
             _ -> scan(bytes, orders, position + 1, field)

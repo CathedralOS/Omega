@@ -409,9 +409,9 @@ public machine check_float_meaning_congruence(
                     match prem_status != FM_OK {
                         true -> prem_status,
                         false -> {
-                            let fix_res: u8 = saturate(nodes, init_nodes.length, capacity, classes, 0u64);
-                            match fix_res != FM_OK {
-                                true -> fix_res,
+                            let fix_result: u8 = saturate(nodes, init_nodes.length, capacity, classes, 0u64);
+                            match fix_result != FM_OK {
+                                true -> fix_result,
                                 false -> {
                                     let rl: u16 = uf_root(classes, capacity, goal.left, 0u64);
                                     let rr: u16 = uf_root(classes, capacity, goal.right, 0u64);
@@ -626,17 +626,17 @@ public machine check_float_meaning_congruence(
         let outcome: bool8 = match left.kind != FM_VAL_APP || right.kind != FM_VAL_APP || left.fmt != right.fmt || left.op != right.op {
             true -> false,
             false -> {
-                let ra0: u16 = uf_root(classes, capacity, left.a, 0u64);
-                let rb0: u16 = uf_root(classes, capacity, right.a, 0u64);
-                match ra0 != rb0 {
+                let uf_root_result: u16 = uf_root(classes, capacity, left.a, 0u64);
+                let uf_root_result_2: u16 = uf_root(classes, capacity, right.a, 0u64);
+                match uf_root_result != uf_root_result_2 {
                     true -> false,
                     false ->
                         match left.op == FM_OP_CONVERT {
                             true -> true,
                             false -> {
-                                let ra1: u16 = uf_root(classes, capacity, left.b, 0u64);
-                                let rb1: u16 = uf_root(classes, capacity, right.b, 0u64);
-                                match ra1 != rb1 {
+                                let uf_root_result_3: u16 = uf_root(classes, capacity, left.b, 0u64);
+                                let uf_root_result_4: u16 = uf_root(classes, capacity, right.b, 0u64);
+                                match uf_root_result_3 != uf_root_result_4 {
                                     true -> false,
                                     false ->
                                         match left.op == FM_OP_FMA {
@@ -740,8 +740,8 @@ public machine check_float_meaning_congruence(
                         match total_count.kind == FM_VAL_APP && total_count.op == FM_OP_CONVERT && total_count.fmt == FMT_F64 {
                             true -> {
                                 let src_root: u16 = uf_root(classes, capacity, total_count.a, 0u64);
-                                let src_fmt: u8 = nodes[src_root as u64].fmt;
-                                match src_fmt == FMT_F32 && classes[src_root as u64].represented {
+                                let source_format: u8 = nodes[src_root as u64].fmt;
+                                match source_format == FMT_F32 && classes[src_root as u64].represented {
                                     true -> {
                                         let inv_cand: FloatMeaningNode = FloatMeaningNode {
                                             kind: FM_VAL_APP,

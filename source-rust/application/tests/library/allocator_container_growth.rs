@@ -22,19 +22,20 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 fn command(directory: &std::path::Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
-    cmd.current_dir(directory)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
+    command
+        .current_dir(directory)
         .env(
             "OMEGA_LIBRARY_ROOT",
             support::repository_root().join("source/library"),
         )
         .stdin(Stdio::null());
-    cmd
+    command
 }
 
 fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
-    let dir = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
-    let output = command(dir.path())
+    let directory = project::stage(name, &[("main.omg", source), ("build.omg", BUILD)]);
+    let output = command(directory.path())
         .args(["psi", "inspect", "--machine", machine, "build.omg"])
         .output()
         .unwrap();
@@ -138,9 +139,9 @@ machine main() {}
 
     // Positives: within-capacity under `reaches none`, growth + failure accounting under matching reach.
     for machine in ["within_capacity_no_reach", "grow_and_release"] {
-        let (ok, stdout, stderr) = inspect("alloc-container-ok", machine, source);
+        let (command_succeeded, stdout, stderr) = inspect("alloc-container-ok", machine, source);
         assert!(
-            ok,
+            command_succeeded,
             "{machine} failed:\nstderr:\n{stderr}\nstdout:\n{stdout}"
         );
     }
@@ -161,13 +162,13 @@ requires c.length <= 4
 }
 machine main() {}
 "#;
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "alloc-container-no-reach",
         "grow_without_authority",
         lost_authority,
     );
     assert!(
-        !ok,
+        !command_succeeded,
         "growth without allocator reach must be rejected: {stderr}"
     );
 
@@ -181,36 +182,45 @@ machine main() {}
             "reaches none",
             "reaches |alloc|::Allocator<DeviceBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>",
         );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "alloc-container-wrong-backing",
         "grow_without_authority",
         &wrong_backing,
     );
-    assert!(!ok, "wrong backing authority must be rejected: {stderr}");
+    assert!(
+        !command_succeeded,
+        "wrong backing authority must be rejected: {stderr}"
+    );
 
     // Negative 3: wrong rights authority (`ReadOnly` reach cannot grow a `ReadWrite` container).
     let wrong_rights = lost_authority.replace(
         "reaches none",
         "reaches |alloc|::Allocator<RamBacking, |alloc|::ReadOnly, |alloc|::ExplicitRelease>",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "alloc-container-wrong-rights",
         "grow_without_authority",
         &wrong_rights,
     );
-    assert!(!ok, "wrong rights authority must be rejected: {stderr}");
+    assert!(
+        !command_succeeded,
+        "wrong rights authority must be rejected: {stderr}"
+    );
 
     // Negative 4: pushing past held capacity without growing is rejected.
     let overflow_push = source.replace(
         "    let back_to_one: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =\n        |container|::pop_slot_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(two);",
         "    let three: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =\n        |container|::push_slot_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(two);\n    let back_to_one: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =\n        |container|::pop_slot_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(three);",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "alloc-container-overflow-push",
         "within_capacity_no_reach",
         &overflow_push,
     );
-    assert!(!ok, "pushing beyond held capacity must be rejected");
+    assert!(
+        !command_succeeded,
+        "pushing beyond held capacity must be rejected"
+    );
     assert!(
         stderr.contains("cannot prove requires contract for call push_slot_allocated"),
         "{stderr}"
@@ -221,12 +231,15 @@ machine main() {}
         "|alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(replaced);",
         "",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "alloc-container-leak-replaced",
         "grow_and_release",
         &leaked_replaced,
     );
-    assert!(!ok, "leaking replaced backing must be rejected");
+    assert!(
+        !command_succeeded,
+        "leaking replaced backing must be rejected"
+    );
     assert!(stderr.contains("a linear value is still held"), "{stderr}");
 
     // Negative 6: leaking rejected claim after incompatible-size growth is rejected.
@@ -234,12 +247,15 @@ machine main() {}
         "|alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(rejected_claim);",
         "",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "alloc-container-leak-rejected",
         "grow_and_release",
         &leaked_rejected,
     );
-    assert!(!ok, "leaking rejected claim must be rejected");
+    assert!(
+        !command_succeeded,
+        "leaking rejected claim must be rejected"
+    );
     assert!(stderr.contains("a linear value is still held"), "{stderr}");
 }
 
@@ -360,9 +376,9 @@ machine main() {}
         "grow_and_reset_bump",
         "try_grow_bump_accounts_for_both_outcomes",
     ] {
-        let (ok, stdout, stderr) = inspect("bump-growth-ok", machine, source);
+        let (command_succeeded, stdout, stderr) = inspect("bump-growth-ok", machine, source);
         assert!(
-            ok,
+            command_succeeded,
             "{machine} failed:\nstderr:\n{stderr}\nstdout:\n{stdout}"
         );
     }
@@ -372,13 +388,13 @@ machine main() {}
         "let combined: |backing|::VacantStorage = |range|::merge_extents(move retired, move final_storage);\n        |bump|::reset(move strategy, move combined)",
         "|bump|::reset(move strategy, move final_storage)",
     );
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "bump-growth-omit-retired",
         "grow_and_reset_bump",
         &omit_retired,
     );
     assert!(
-        !ok,
+        !command_succeeded,
         "resetting bump allocator without retired growth backing must be rejected: {stderr}"
     );
 
@@ -388,12 +404,15 @@ machine main() {}
         "grow_with_bump(move full, @mutable strategy, 5, 16)",
     );
     assert_ne!(over_remaining, source);
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "bump-growth-over-remaining",
         "grow_and_reset_bump",
         &over_remaining,
     );
-    assert!(!ok, "growing past remaining bump capacity must be rejected");
+    assert!(
+        !command_succeeded,
+        "growing past remaining bump capacity must be rejected"
+    );
     assert!(
         stderr.contains("cannot prove requires contract for call grow_with_bump"),
         "{stderr}"
@@ -405,8 +424,12 @@ machine main() {}
         "let overflow: |container|::BumpContainer = |container|::push_slot_bump(move full);\n    let grown: |container|::BumpGrown = |container|::grow_with_bump(move overflow, @mutable strategy, 4, 16);",
     );
     assert_ne!(push_full, source);
-    let (ok, _, stderr) = inspect("bump-growth-push-full", "grow_and_reset_bump", &push_full);
-    assert!(!ok, "pushing past bump container capacity must be rejected");
+    let (command_succeeded, _, stderr) =
+        inspect("bump-growth-push-full", "grow_and_reset_bump", &push_full);
+    assert!(
+        !command_succeeded,
+        "pushing past bump container capacity must be rejected"
+    );
     assert!(
         stderr.contains("cannot prove requires contract for call push_slot_bump"),
         "{stderr}"
@@ -431,8 +454,9 @@ requires whole.length == 24
 machine main() {}"#;
     let suffix_only = source.replace("state, first), second", "state, second), first");
     for program in [source, suffix_only.as_str()] {
-        let (ok, _, diagnostic) = inspect("bump-partial-reset", "incomplete_reset", program);
-        assert!(!ok);
+        let (command_succeeded, _, diagnostic) =
+            inspect("bump-partial-reset", "incomplete_reset", program);
+        assert!(!command_succeeded);
         assert!(
             diagnostic
                 .contains("cannot prove requires contract for call reset from incomplete_reset"),
@@ -532,9 +556,9 @@ machine main() {}
 "#;
 
     for machine in ["grow_explicit", "grow_implicit"] {
-        let (ok, stdout, stderr) = inspect("reclaim-ok", machine, source);
+        let (command_succeeded, stdout, stderr) = inspect("reclaim-ok", machine, source);
         assert!(
-            ok,
+            command_succeeded,
             "{machine} failed:\nstderr:\n{stderr}\nstdout:\n{stdout}"
         );
     }
@@ -544,9 +568,10 @@ machine main() {}
         "reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>",
         "reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>",
     );
-    let (ok, _, stderr) = inspect("reclaim-bad-reach", "grow_explicit", &mismatched_reach);
+    let (command_succeeded, _, stderr) =
+        inspect("reclaim-bad-reach", "grow_explicit", &mismatched_reach);
     assert!(
-        !ok,
+        !command_succeeded,
         "growing ExplicitRelease container with ImplicitReclaim reach must be rejected: {stderr}"
     );
 
@@ -566,13 +591,13 @@ requires c.length <= 4
 }
 machine main() {}
 "#;
-    let (ok, _, stderr) = inspect(
+    let (command_succeeded, _, stderr) = inspect(
         "reclaim-bad-outcome",
         "bad_growth_outcome",
         mismatched_outcome,
     );
     assert!(
-        !ok,
+        !command_succeeded,
         "applying ImplicitReclaim backing to ExplicitRelease container must be rejected: {stderr}"
     );
 
@@ -591,9 +616,10 @@ reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitRecl
 }
 machine main() {}
 "#;
-    let (ok, _, stderr) = inspect("reclaim-bad-dealloc", "bad_dealloc", mismatched_deallocate);
+    let (command_succeeded, _, stderr) =
+        inspect("reclaim-bad-dealloc", "bad_dealloc", mismatched_deallocate);
     assert!(
-        !ok,
+        !command_succeeded,
         "deallocating ExplicitRelease claim through ImplicitReclaim allocator must be rejected: {stderr}"
     );
 }

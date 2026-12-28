@@ -281,7 +281,7 @@ fn each_rewrite_checks_its_own_postconditions() {
 fn make_scratch(
     id: VirtualRegisterId,
     class: register_model::RegisterClassId,
-    inst: SelectedInstructionId,
+    instruction: SelectedInstructionId,
     operand: u16,
 ) -> selected_instructions::VirtualRegister {
     selected_instructions::VirtualRegister {
@@ -292,7 +292,7 @@ fn make_scratch(
         ),
         class,
         origin: VirtualRegisterOrigin::InstructionScratch {
-            instruction: inst,
+            instruction,
             operand,
         },
         definition_site: None,
@@ -326,9 +326,9 @@ fn build_inst(
     id: SelectedInstructionId,
     kind: SelectedInstructionKind,
     row: &register_model::RegisterInstructionConstraint,
-    regs: &[VirtualRegisterId],
+    registers: &[VirtualRegisterId],
 ) -> SelectedInstruction {
-    selected_instruction_analyses::rewriting::instruction(id, kind, row, regs)
+    selected_instruction_analyses::rewriting::instruction(id, kind, row, registers)
 }
 
 fn sem_succ(
@@ -379,9 +379,9 @@ fn build_loop_function(
     let lp0 = VirtualRegisterId(4);
     let lp1 = VirtualRegisterId(5);
     let r0 = VirtualRegisterId(6);
-    let r1 = VirtualRegisterId(7);
+    let virtual_register_1 = VirtualRegisterId(7);
 
-    let mut vregs = vec![
+    let mut virtual_registers = vec![
         entry_param(ext_in, gpr, 1, 0),
         entry_param(ext_out, gpr, 2, 1),
         entry_param(cond, gpr, 3, 2),
@@ -417,7 +417,7 @@ fn build_loop_function(
         if store64_row.operands.len() == 2 {
             let scratch = VirtualRegisterId(next_vid);
             next_vid += 1;
-            vregs.push(make_scratch(
+            virtual_registers.push(make_scratch(
                 scratch,
                 store64_row.operands[1].class,
                 store_id,
@@ -453,14 +453,14 @@ fn build_loop_function(
     );
     next_id += 1;
 
-    let cmp_inst = build_inst(
+    let comparison_instruction = build_inst(
         SelectedInstructionId(next_id),
         SelectedInstructionKind::CompareI64Zero,
         cmp0_row,
         &[cond],
     );
     next_id += 1;
-    let cbr_inst = build_inst(
+    let cbr_instruction = build_inst(
         SelectedInstructionId(next_id),
         SelectedInstructionKind::ConditionalBranchNonZero,
         cbr_row,
@@ -475,7 +475,7 @@ fn build_loop_function(
         next_vid += 1;
         let fa_hi_id = SelectedInstructionId(next_id);
         next_id += 1;
-        vregs.push(make_scratch(lp_hi, gpr, fa_hi_id, 0));
+        virtual_registers.push(make_scratch(lp_hi, gpr, fa_hi_id, 0));
         b2_insts.push(build_inst(
             fa_hi_id,
             SelectedInstructionKind::FrameAddress {
@@ -507,7 +507,7 @@ fn build_loop_function(
             next_vid += 1;
             let lid = SelectedInstructionId(next_id);
             next_id += 1;
-            vregs.push(make_scratch(va, gpr, lid, 1));
+            virtual_registers.push(make_scratch(va, gpr, lid, 1));
             b2_insts.push(build_inst(
                 lid,
                 SelectedInstructionKind::Load64 { byte_offset: w * 8 },
@@ -521,7 +521,7 @@ fn build_loop_function(
             next_vid += 1;
             let lid = SelectedInstructionId(next_id);
             next_id += 1;
-            vregs.push(make_scratch(vb, gpr, lid, 1));
+            virtual_registers.push(make_scratch(vb, gpr, lid, 1));
             b2_insts.push(build_inst(
                 lid,
                 SelectedInstructionKind::Load64 { byte_offset: w * 8 },
@@ -578,9 +578,9 @@ fn build_loop_function(
     next_id += 1;
     let l1_id = SelectedInstructionId(next_id);
     next_id += 1;
-    vregs.push(make_scratch(lp1, gpr, fa1_id, 0));
-    vregs.push(make_scratch(r0, gpr, l0_id, 1));
-    vregs.push(make_scratch(r1, gpr, l1_id, 1));
+    virtual_registers.push(make_scratch(lp1, gpr, fa1_id, 0));
+    virtual_registers.push(make_scratch(r0, gpr, l0_id, 1));
+    virtual_registers.push(make_scratch(virtual_register_1, gpr, l1_id, 1));
     let b3_insts = vec![
         build_inst(
             fa1_id,
@@ -601,7 +601,7 @@ fn build_loop_function(
             l1_id,
             SelectedInstructionKind::Load64 { byte_offset: 8 },
             load64_row,
-            &[lp1, r1],
+            &[lp1, virtual_register_1],
         ),
         build_inst(
             SelectedInstructionId(next_id),
@@ -619,18 +619,18 @@ fn build_loop_function(
                 byte_size: 8,
             },
             store_row,
-            &[ext_out, r1],
+            &[ext_out, virtual_register_1],
         ),
     ];
     next_id += 2;
-    let ret_inst = build_inst(
+    let return_instruction = build_inst(
         SelectedInstructionId(next_id),
         SelectedInstructionKind::ReturnScalar,
         ret_row,
         &[cond],
     );
 
-    vregs.sort_by_key(|vreg| vreg.id);
+    virtual_registers.sort_by_key(|vreg| vreg.id);
 
     SelectedFunction {
         contracts: Arc::new(SelectedFunctionContracts {
@@ -653,7 +653,7 @@ fn build_loop_function(
             normalized_foreign_calls: vec![],
             memory_accesses: vec![],
             boundary_settlements: vec![],
-            virtual_registers: vregs,
+            virtual_registers,
         }),
         entry_block: SelectedBlockId(0),
         blocks: vec![
@@ -669,9 +669,9 @@ fn build_loop_function(
             SelectedBlock {
                 id: SelectedBlockId(1),
                 origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(2).unwrap()),
-                instructions: vec![cmp_inst],
+                instructions: vec![comparison_instruction],
                 terminator: SelectedTerminator::ConditionalBranch {
-                    instruction: cbr_inst,
+                    instruction: cbr_instruction,
                     when_nonzero: sem_succ(2, SelectedBlockId(2), 3, Vec::new()),
                     when_zero: sem_succ(3, SelectedBlockId(3), 4, Vec::new()),
                 },
@@ -690,7 +690,7 @@ fn build_loop_function(
                 origin: SelectedBlockOrigin::Source(semantic_vocabulary::BlockId::new(4).unwrap()),
                 instructions: b3_insts,
                 terminator: SelectedTerminator::Return {
-                    instruction: ret_inst,
+                    instruction: return_instruction,
                     psi_return_edge: semantic_vocabulary::EdgeId::new(5).unwrap(),
                 },
             },
@@ -709,8 +709,8 @@ fn byte_loops_require_avx2_deployment_and_opportunistic_vector_promotion() {
 
     let CallerAndCallee { mut callee, .. } = caller_and_callee(&environment);
     let base_vreg = callee.virtual_registers.len() as u32;
-    let src = VirtualRegisterId(0);
-    let dst = VirtualRegisterId(0);
+    let source_register = VirtualRegisterId(0);
+    let destination_register = VirtualRegisterId(0);
     let count = VirtualRegisterId(0);
     let cursor = VirtualRegisterId(base_vreg);
     let tmp = VirtualRegisterId(base_vreg + 1);
@@ -739,13 +739,13 @@ fn byte_loops_require_avx2_deployment_and_opportunistic_vector_promotion() {
             zero_id,
             SelectedInstructionKind::ZeroBytes,
             zero_row,
-            &[dst, count, cursor],
+            &[destination_register, count, cursor],
         ),
         build_inst(
             copy_id,
             SelectedInstructionKind::CopyBytes,
             copy_row,
-            &[src, dst, count, cursor, tmp],
+            &[source_register, destination_register, count, cursor, tmp],
         ),
     ]);
     selected_instructions::compaction::renumber_function(&mut callee);

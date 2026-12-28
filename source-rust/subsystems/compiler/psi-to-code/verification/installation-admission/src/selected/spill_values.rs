@@ -586,10 +586,10 @@ mod tests {
         }
     }
 
-    fn operand(index: u16, reg: u32, access: RegisterOperandAccess) -> SelectedOperand {
+    fn operand(index: u16, register: u32, access: RegisterOperandAccess) -> SelectedOperand {
         SelectedOperand {
             operand: index,
-            virtual_register: VirtualRegisterId(reg),
+            virtual_register: VirtualRegisterId(register),
             access,
             class: RegisterClassId(0),
             fixed_view: None,
@@ -615,8 +615,8 @@ mod tests {
     }
 
     fn make_function(
-        spill_reg: VirtualRegisterId,
-        vregs: Vec<VirtualRegister>,
+        spill_register: VirtualRegisterId,
+        virtual_registers: Vec<VirtualRegister>,
         instructions: Vec<SelectedInstruction>,
         terminator: SelectedTerminator,
     ) -> SelectedFunction {
@@ -629,13 +629,13 @@ mod tests {
                 structural: None,
                 local_storage_slots: vec![SelectedLocalStorageSlot {
                     id: LocalStorageSlotId::Spill {
-                        register: spill_reg,
+                        register: spill_register,
                     },
                     byte_size: 8,
                     alignment: 8,
                     reason: selected_instructions::StackSlotReason::for_test_slot(
                         LocalStorageSlotId::Spill {
-                            register: spill_reg,
+                            register: spill_register,
                         },
                     ),
                 }],
@@ -644,7 +644,7 @@ mod tests {
                 normalized_foreign_calls: Vec::new(),
                 memory_accesses: Vec::new(),
                 boundary_settlements: Vec::new(),
-                virtual_registers: vregs,
+                virtual_registers,
             }),
             entry_block: SelectedBlockId(0),
             blocks: vec![SelectedBlock {
@@ -659,16 +659,16 @@ mod tests {
 
     #[test]
     fn rejects_float_frame_store_as_integer_spill_writer() {
-        let spill_reg = VirtualRegisterId(0);
+        let spill_register = VirtualRegisterId(0);
         let slot = LocalStorageSlotId::Spill {
-            register: spill_reg,
+            register: spill_register,
         };
         let frame_slot = FrameStorageSlotId::Local(slot);
         let ret = SelectedTerminator::Return {
             instruction: inst(9, Kind::ReturnUnit, Vec::new()),
             psi_return_edge: EdgeId::new(1).unwrap(),
         };
-        let vregs = vec![
+        let virtual_registers = vec![
             vreg(
                 0,
                 VirtualRegisterOrigin::EntryParameter {
@@ -687,8 +687,8 @@ mod tests {
 
         // Control: integer Store64 followed by Load64Frame resolves cleanly.
         let int_func = make_function(
-            spill_reg,
-            vregs.clone(),
+            spill_register,
+            virtual_registers.clone(),
             vec![
                 inst(
                     1,
@@ -717,8 +717,8 @@ mod tests {
 
         // Negative: StoreFloat64Frame to the same 8-byte spill slot must invalidate it.
         let float_func = make_function(
-            spill_reg,
-            vregs,
+            spill_register,
+            virtual_registers,
             vec![
                 inst(
                     1,
@@ -745,12 +745,12 @@ mod tests {
 
     #[test]
     fn rejects_spill_whose_frame_address_escapes_via_borrowed_case_dispatch() {
-        let spill_reg = VirtualRegisterId(0);
+        let spill_register = VirtualRegisterId(0);
         let slot = LocalStorageSlotId::Spill {
-            register: spill_reg,
+            register: spill_register,
         };
         let frame_slot = FrameStorageSlotId::Local(slot);
-        let vregs = vec![
+        let virtual_registers = vec![
             vreg(
                 0,
                 VirtualRegisterOrigin::EntryParameter {
@@ -761,7 +761,7 @@ mod tests {
             vreg(
                 1,
                 VirtualRegisterOrigin::SpillAddress {
-                    register: spill_reg,
+                    register: spill_register,
                     instruction: SelectedInstructionId(2),
                 },
             ),
@@ -797,8 +797,8 @@ mod tests {
             },
         };
         let escaped = make_function(
-            spill_reg,
-            vregs,
+            spill_register,
+            virtual_registers,
             vec![
                 inst(
                     1,

@@ -64,20 +64,20 @@ machine edges_non_decreasing(
 machine edge_heap_sift_down(
     edges: @mutable [TiedEdge],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= edges.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= edges.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match edge_less(edges[left_child], edges[right_child]) {
                         true -> right_child,
                         false -> left_child
@@ -85,12 +85,12 @@ machine edge_heap_sift_down(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && edge_less(edges[root_index], edges[best_child]) {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && edge_less(edges[root_index], edges[best_child]) {
                 true -> {
                     let temporary: TiedEdge = edges[root_index];
                     edges[root_index] = edges[best_child];
                     edges[best_child] = temporary;
-                    edge_heap_sift_down(edges, best_child, heap_len)
+                    edge_heap_sift_down(edges, best_child, heap_length)
                 },
                 false -> {}
             }
@@ -118,15 +118,15 @@ machine edge_heap_build(
 
 machine edge_heap_extract(
     edges: @mutable [TiedEdge],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= edges.length
-    terminates by heap_len
+    requires heap_length <= edges.length
+    terminates by heap_length
 {
-    match heap_len <= 1u64 {
+    match heap_length <= 1u64 {
         true -> {},
         false -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let max_edge: TiedEdge = edges[0u64];
             edges[0u64] = edges[last_index];
             edges[last_index] = max_edge;
@@ -158,21 +158,21 @@ machine sort_edges_heapsort(
 machine dedup_edges_loop(
     edges: @mutable [TiedEdge],
     byte_length: u64,
-    read_idx: u64,
-    write_idx: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    requires byte_length <= edges.length && read_idx <= byte_length && write_idx <= read_idx && write_idx >= 1u64
-    terminates by byte_length - read_idx
+    requires byte_length <= edges.length && read_index <= byte_length && write_index <= read_index && write_index >= 1u64
+    terminates by byte_length - read_index
 {
-    let outcome: u64 = match (read_idx >= byte_length) {
-        true -> write_idx,
+    let outcome: u64 = match (read_index >= byte_length) {
+        true -> write_index,
         false -> {
-            let current: TiedEdge = edges[read_idx];
-            match (edge_eq(current, edges[write_idx - 1u64])) {
-                true -> dedup_edges_loop(edges, byte_length, read_idx + 1u64, write_idx),
+            let current: TiedEdge = edges[read_index];
+            match (edge_eq(current, edges[write_index - 1u64])) {
+                true -> dedup_edges_loop(edges, byte_length, read_index + 1u64, write_index),
                 false -> {
-                    edges[write_idx] = current;
-                    dedup_edges_loop(edges, byte_length, read_idx + 1u64, write_idx + 1u64)
+                    edges[write_index] = current;
+                    dedup_edges_loop(edges, byte_length, read_index + 1u64, write_index + 1u64)
                 }
             }
         }
@@ -409,10 +409,10 @@ machine find_root_by_size(
     comps: @mutable [TiedComponent],
     byte_length: u64,
     index: u64,
-    cur_size: u64
+    current_size: u64
 ) -> u64
-    requires byte_length <= comps.length && index < byte_length && cur_size <= 1000000u64
-    terminates by 1000000u64 - cur_size
+    requires byte_length <= comps.length && index < byte_length && current_size <= 1000000u64
+    terminates by 1000000u64 - current_size
 {
     let parent: u64 = comps[index].root;
     let outcome: u64 = match (parent == index || parent >= byte_length) {
@@ -429,7 +429,7 @@ machine find_root_by_size(
                 early_definitions: comps[index].early_definitions
             };
             let next_size: u64 = comps[next].size;
-            match (next_size > cur_size && next_size <= 1000000u64 && 1000000u64 - next_size < 1000000u64 - cur_size) {
+            match (next_size > current_size && next_size <= 1000000u64 && 1000000u64 - next_size < 1000000u64 - current_size) {
                 true -> find_root_by_size(comps, byte_length, next, next_size),
                 false -> next
             }
@@ -562,14 +562,14 @@ machine find_edge_sorted(
             match half < span && half <= edges.length - low {
                 false -> false,
                 true -> {
-                    let mid: u64 = low + half;
-                    let mid_edge: TiedEdge = edges[mid];
+                    let midpoint: u64 = low + half;
+                    let mid_edge: TiedEdge = edges[midpoint];
                     match edge_eq(mid_edge, target) {
                         true -> true,
                         false ->
                             match edge_less(mid_edge, target) {
                                 true -> {
-                                    let next_low: u64 = mid + 1u64;
+                                    let next_low: u64 = midpoint + 1u64;
                                     let step: u64 = half + 1u64;
                                     let remaining: u64 = span - step;
                                     match next_low <= edges.length && remaining <= edges.length - next_low {

@@ -1,15 +1,15 @@
-use image/validation/attribution_and_receipts.omg as ar;
-use image/validation/final_image_validation.omg as fiv;
-use image/validation/final_image_targets.omg as fit;
-use image/validation/terminal_image_validation.omg as tiv;
-use image/validation/unwind_check.omg as uw;
-use image_emission.omg as ie;
+use image/validation/attribution_and_receipts.omg;
+use image/validation/final_image_validation.omg;
+use image/validation/final_image_targets.omg;
+use image/validation/terminal_image_validation.omg;
+use image/validation/unwind_check.omg;
+use image_emission.omg;
 use {backend_target}/target_profile.omg;
-use {image_pe}/unwind/records.omg as ur;
+use {image_pe}/unwind/records.omg;
 
 public data IeTestBufs {
-    attr_rows: [|ar|::SemanticAttributionRow; 4];
-    bad_rows: [|ar|::SemanticAttributionRow; 2];
+    attr_rows: [|attribution_and_receipts|::SemanticAttributionRow; 4];
+    bad_rows: [|attribution_and_receipts|::SemanticAttributionRow; 2];
     scratch_bytes: [u8; 192];
 }
 
@@ -18,8 +18,8 @@ public data IeTestFn = machine(bufs: @mutable IeTestBufs) crashes? Trap;
 public machine with_ie_bufs<const Test: IeTestFn>()
     crashes? Trap
 {
-    mutable bufs: IeTestBufs;
-    Test(@mutable bufs);
+    mutable buffers: IeTestBufs;
+    Test(@mutable buffers);
 }
 
 public trait ImageEmissionTests {
@@ -30,11 +30,11 @@ public trait ImageEmissionTests {
 }
 
 machine require_ok(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -48,90 +48,93 @@ public machine test_semantic_attribution_coalescing_and_overlap_rejection(
     satisfies ImageEmissionTests::run
     crashes? Trap
 {
-    bufs.attr_rows[0u64] = |ar|::SemanticAttributionRow {
+    bufs.attr_rows[0u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 2u32,
         operation_ordinal: 2u32,
         code_offset: 16u64,
         byte_count: 4u64
     };
-    bufs.attr_rows[1u64] = |ar|::SemanticAttributionRow {
+    bufs.attr_rows[1u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 4u64,
         byte_count: 8u64
     };
-    bufs.attr_rows[2u64] = |ar|::SemanticAttributionRow {
+    bufs.attr_rows[2u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 0u64,
         byte_count: 4u64
     };
-    bufs.attr_rows[3u64] = |ar|::SemanticAttributionRow {
+    bufs.attr_rows[3u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 0u64,
         byte_count: 4u64
     };
-    let outcome: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 4u64);
+    let outcome: |attribution_and_receipts|::CoalesceResult = |attribution_and_receipts|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 4u64);
     require_ok(outcome.status == 0u32);
     require_ok(outcome.count == 2u64);
     require_ok(bufs.attr_rows[0u64].code_offset == 0u64);
     require_ok(bufs.attr_rows[0u64].byte_count == 12u64);
     require_ok(bufs.attr_rows[1u64].code_offset == 16u64);
     require_ok(bufs.attr_rows[1u64].byte_count == 4u64);
-    require_ok(|ar|::validate_attributions_canonical(@bufs.attr_rows[..], 2u64));
+    require_ok(|attribution_and_receipts|::validate_attributions_canonical(@bufs.attr_rows[..], 2u64));
 
-    bufs.bad_rows[0u64] = |ar|::SemanticAttributionRow {
+    bufs.bad_rows[0u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 0u64,
         byte_count: 6u64
     };
-    bufs.bad_rows[1u64] = |ar|::SemanticAttributionRow {
+    bufs.bad_rows[1u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 4u64,
         byte_count: 4u64
     };
-    let bad_res: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 2u64);
-    require_ok(bad_res.status == 1u32);
-    require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
+    let invalid_result: |attribution_and_receipts|::CoalesceResult = |attribution_and_receipts|::coalesce_semantic_attributions(
+        @mutable bufs.bad_rows[..],
+        2u64
+    );
+    require_ok(invalid_result.status == 1u32);
+    require_ok(!|attribution_and_receipts|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
 
     // Overflowing single-row and trailing different-site spans must be rejected.
-    bufs.bad_rows[0u64] = |ar|::SemanticAttributionRow {
+    bufs.bad_rows[0u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 18446744073709551615u64,
         byte_count: 1u64
     };
-    let single_ovf: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 1u64);
+    let single_ovf: |attribution_and_receipts|::CoalesceResult = |attribution_and_receipts|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 1u64);
     require_ok(single_ovf.status == 2u32);
-    require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 1u64));
+    require_ok(!|attribution_and_receipts|::validate_attributions_canonical(@bufs.bad_rows[..], 1u64));
 
-    bufs.bad_rows[0u64] = |ar|::SemanticAttributionRow {
+    bufs.bad_rows[0u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 1u32,
         operation_ordinal: 1u32,
         code_offset: 0u64,
         byte_count: 4u64
     };
-    bufs.bad_rows[1u64] = |ar|::SemanticAttributionRow {
+    bufs.bad_rows[1u64] = |attribution_and_receipts|::SemanticAttributionRow {
         site_kind: 0u32,
         site_id: 2u32,
         operation_ordinal: 2u32,
         code_offset: 18446744073709551612u64,
         byte_count: 8u64
     };
-    let tail_ovf: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 2u64);
+    let tail_ovf: |attribution_and_receipts|::CoalesceResult = |attribution_and_receipts|::coalesce_semantic_attributions(@mutable bufs.bad_rows[..], 2u64);
     require_ok(tail_ovf.status == 2u32);
-    require_ok(!|ar|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
+    require_ok(!|attribution_and_receipts|::validate_attributions_canonical(@bufs.bad_rows[..], 2u64));
 }
 
 public machine test_branch_anchor_between_contiguous_edge_spans(
@@ -143,18 +146,18 @@ public machine test_branch_anchor_between_contiguous_edge_spans(
     bufs.attr_rows[0] = edge(3u32, 7u64, 1u64);
     bufs.attr_rows[1] = edge(4u32, 8u64, 0u64);
     bufs.attr_rows[2] = edge(3u32, 8u64, 2u64);
-    let result: |ar|::CoalesceResult = |ar|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 3u64);
+    let result: |attribution_and_receipts|::CoalesceResult = |attribution_and_receipts|::coalesce_semantic_attributions(@mutable bufs.attr_rows[..], 3u64);
     require_ok(result.status == 0u32 && result.count == 2u64);
     require_ok(bufs.attr_rows[0].site_id == 3u32 && bufs.attr_rows[0].code_offset == 7u64 && bufs.attr_rows[0].byte_count == 3u64);
     require_ok(bufs.attr_rows[1].site_id == 4u32 && bufs.attr_rows[1].code_offset == 8u64 && bufs.attr_rows[1].byte_count == 0u64);
-    require_ok(|ar|::validate_attributions_canonical(@bufs.attr_rows[..], 2u64));
+    require_ok(|attribution_and_receipts|::validate_attributions_canonical(@bufs.attr_rows[..], 2u64));
 
     machine edge(
         id: u32,
         start: u64,
         count: u64
-    ) -> |ar|::SemanticAttributionRow {
-        |ar|::SemanticAttributionRow {
+    ) -> |attribution_and_receipts|::SemanticAttributionRow {
+        |attribution_and_receipts|::SemanticAttributionRow {
             site_kind: 1u32,
             site_id: id,
             operation_ordinal: 2u32,
@@ -170,19 +173,19 @@ public machine test_completion_receipts_and_published_entry_bytes(
     satisfies ImageEmissionTests::run
     crashes? Trap
 {
-    let args: [|ar|::StructuralArg; 2] = [
-        |ar|::StructuralArg { place_id: 10u32, has_path: true, path_hash: 100u64 },
-        |ar|::StructuralArg { place_id: 20u32, has_path: false, path_hash: 0u64 }
+    let arguments: [|attribution_and_receipts|::StructuralArg; 2] = [
+        |attribution_and_receipts|::StructuralArg { place_id: 10u32, has_path: true, path_hash: 100u64 },
+        |attribution_and_receipts|::StructuralArg { place_id: 20u32, has_path: false, path_hash: 0u64 }
     ];
-    let sources: [|ar|::ClaimSource; 2] = [
-        |ar|::ClaimSource {
+    let sources: [|attribution_and_receipts|::ClaimSource; 2] = [
+        |attribution_and_receipts|::ClaimSource {
             claim_id: 1u32,
             input_place: 10u32,
             has_entry: true,
             entry_path_hash: 100u64,
             canonical: true
         },
-        |ar|::ClaimSource {
+        |attribution_and_receipts|::ClaimSource {
             claim_id: 2u32,
             input_place: 20u32,
             has_entry: false,
@@ -190,14 +193,14 @@ public machine test_completion_receipts_and_published_entry_bytes(
             canonical: true
         }
     ];
-    let receipts_ok: [|ar|::CompletionReceiptRow; 2] = [
-        |ar|::CompletionReceiptRow { argument_index: 0u32, claim_id: 1u32 },
-        |ar|::CompletionReceiptRow { argument_index: 1u32, claim_id: 2u32 }
+    let receipts_ok: [|attribution_and_receipts|::CompletionReceiptRow; 2] = [
+        |attribution_and_receipts|::CompletionReceiptRow { argument_index: 0u32, claim_id: 1u32 },
+        |attribution_and_receipts|::CompletionReceiptRow { argument_index: 1u32, claim_id: 2u32 }
     ];
-    require_ok(|ar|::completion_receipts_have_exact_custody(@args[..], @sources[..], @receipts_ok[..]));
+    require_ok(|attribution_and_receipts|::completion_receipts_have_exact_custody(@arguments[..], @sources[..], @receipts_ok[..]));
 
-    let receipts_short: [|ar|::CompletionReceiptRow; 1] = [|ar|::CompletionReceiptRow { argument_index: 0u32, claim_id: 1u32 }];
-    require_ok(!|ar|::completion_receipts_have_exact_custody(@args[..], @sources[..], @receipts_short[..]));
+    let receipts_short: [|attribution_and_receipts|::CompletionReceiptRow; 1] = [|attribution_and_receipts|::CompletionReceiptRow { argument_index: 0u32, claim_id: 1u32 }];
+    require_ok(!|attribution_and_receipts|::completion_receipts_have_exact_custody(@arguments[..], @sources[..], @receipts_short[..]));
 
     // Entry bridge bytes on AArch64: BL (0x9400_0005 -> 0x9400_0042) accepted,
     // non-BL (0x1400_0042) rejected, outside-field mutation rejected.
@@ -213,17 +216,17 @@ public machine test_completion_receipts_and_published_entry_bytes(
     let mutated_prefix: [u8; 12] = [
         99u8, 2u8, 3u8, 4u8, 66u8, 0u8, 0u8, 148u8, 9u8, 10u8, 11u8, 12u8
     ];
-    require_ok(|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_bl[..], 4u64, true));
-    require_ok(!|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_not_bl[..], 4u64, true));
-    require_ok(!|ar|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @mutated_prefix[..], 4u64, true));
+    require_ok(|attribution_and_receipts|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_bl[..], 4u64, true));
+    require_ok(!|attribution_and_receipts|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @relocated_not_bl[..], 4u64, true));
+    require_ok(!|attribution_and_receipts|::verify_entry_bridge_bytes_raw(@expected_bridge[..], @mutated_prefix[..], 4u64, true));
 
     // Stack-switch multi-fixup byte custody.
     let expected_sw: [u8; 12] = [10u8, 0u8, 0u8, 0u8, 0u8, 20u8, 0u8, 0u8, 0u8, 0u8, 30u8, 40u8];
     let relocated_sw: [u8; 12] = [10u8, 1u8, 2u8, 3u8, 4u8, 20u8, 5u8, 6u8, 7u8, 8u8, 30u8, 40u8];
     let tampered_sw: [u8; 12] = [10u8, 1u8, 2u8, 3u8, 4u8, 99u8, 5u8, 6u8, 7u8, 8u8, 30u8, 40u8];
     let fixups: [u64; 2] = [1u64, 6u64];
-    require_ok(|ar|::verify_stack_switch_bytes_raw(@expected_sw[..], @relocated_sw[..], @fixups[..]));
-    require_ok(!|ar|::verify_stack_switch_bytes_raw(@expected_sw[..], @tampered_sw[..], @fixups[..]));
+    require_ok(|attribution_and_receipts|::verify_stack_switch_bytes_raw(@expected_sw[..], @relocated_sw[..], @fixups[..]));
+    require_ok(!|attribution_and_receipts|::verify_stack_switch_bytes_raw(@expected_sw[..], @tampered_sw[..], @fixups[..]));
 }
 
 public machine test_final_image_validation_and_unwind_check(
@@ -238,16 +241,20 @@ public machine test_final_image_validation_and_unwind_check(
     bufs.scratch_bytes[5u64] = 0x01u8;
     bufs.scratch_bytes[6u64] = 0x00u8;
     bufs.scratch_bytes[7u64] = 0x00u8;
-    let rx_pos: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x401000u64, @bufs.scratch_bytes[0..16], 4u64);
-    require_ok(rx_pos.status == |fiv|::FIV_OK && rx_pos.address == 0x401108u64);
+    let rx_position: |final_image_validation|::TargetAddrResult = |final_image_validation|::decode_x86_relative_target(
+        0x401000u64,
+        @bufs.scratch_bytes[0..16],
+        4u64
+    );
+    require_ok(rx_position.status == |final_image_validation|::FIV_OK && rx_position.address == 0x401108u64);
 
     // disp = -8 (0xfffffff8) -> 0x401008 - 8 = 0x401000
     bufs.scratch_bytes[4u64] = 0xf8u8;
     bufs.scratch_bytes[5u64] = 0xffu8;
     bufs.scratch_bytes[6u64] = 0xffu8;
     bufs.scratch_bytes[7u64] = 0xffu8;
-    let rx_neg: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x401000u64, @bufs.scratch_bytes[0..16], 4u64);
-    require_ok(rx_neg.status == |fiv|::FIV_OK && rx_neg.address == 0x401000u64);
+    let rx_neg: |final_image_validation|::TargetAddrResult = |final_image_validation|::decode_x86_relative_target(0x401000u64, @bufs.scratch_bytes[0..16], 4u64);
+    require_ok(rx_neg.status == |final_image_validation|::FIV_OK && rx_neg.address == 0x401000u64);
 
     // AArch64 ADRP (+1 page = 0xb000_0000) + ADD (#0x40 -> imm12=0x40 << 10 = 0x10000 -> 0x9101_0000) -> 0x402040
     bufs.scratch_bytes[0u64] = 0x00u8;
@@ -258,11 +265,16 @@ public machine test_final_image_validation_and_unwind_check(
     bufs.scratch_bytes[5u64] = 0x00u8;
     bufs.scratch_bytes[6u64] = 0x01u8;
     bufs.scratch_bytes[7u64] = 0x91u8;
-    let ra_pos: |fiv|::TargetAddrResult = |fiv|::decode_aarch64_page_target(0x401000u64, @bufs.scratch_bytes[0..16], 0u64, 4u64);
-    require_ok(ra_pos.status == |fiv|::FIV_OK && ra_pos.address == 0x402040u64);
+    let ra_position: |final_image_validation|::TargetAddrResult = |final_image_validation|::decode_aarch64_page_target(
+        0x401000u64,
+        @bufs.scratch_bytes[0..16],
+        0u64,
+        4u64
+    );
+    require_ok(ra_position.status == |final_image_validation|::FIV_OK && ra_position.address == 0x402040u64);
 
     // Layout/count checks + Mach-O padded data length + native code layout word verification + region bijection.
-    require_ok(|fiv|::validate_layout_and_counts(
+    require_ok(|final_image_validation|::validate_layout_and_counts(
         2u64,
         5u64,
         2u64,
@@ -277,8 +289,8 @@ public machine test_final_image_validation_and_unwind_check(
         32u64,
         0u64,
         0u64
-    ) == |fiv|::FIV_OK);
-    require_ok(|fiv|::validate_layout_and_counts(
+    ) == |final_image_validation|::FIV_OK);
+    require_ok(|final_image_validation|::validate_layout_and_counts(
         2u64,
         5u64,
         1u64,
@@ -293,8 +305,8 @@ public machine test_final_image_validation_and_unwind_check(
         32u64,
         0u64,
         0u64
-    ) == |fiv|::FIV_ERR_IMPORT_COUNT);
-    require_ok(|fiv|::validate_layout_and_counts(
+    ) == |final_image_validation|::FIV_ERR_IMPORT_COUNT);
+    require_ok(|final_image_validation|::validate_layout_and_counts(
         2u64,
         5u64,
         2u64,
@@ -309,28 +321,44 @@ public machine test_final_image_validation_and_unwind_check(
         32u64,
         0u64,
         0u64
-    ) == |fiv|::FIV_ERR_DATA_PLACEMENT);
+    ) == |final_image_validation|::FIV_ERR_DATA_PLACEMENT);
 
-    let pad0: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(5u64, 0u64);
-    require_ok(pad0.status == |fiv|::FIV_OK && pad0.address == 5u64);
-    let pad2: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(5u64, 2u64);
-    require_ok(pad2.status == |fiv|::FIV_OK && pad2.address == 24u64);
+    let pad0: |final_image_validation|::TargetAddrResult = |final_image_validation|::macho_import_padded_data_len(5u64, 0u64);
+    require_ok(pad0.status == |final_image_validation|::FIV_OK && pad0.address == 5u64);
+    let pad2: |final_image_validation|::TargetAddrResult = |final_image_validation|::macho_import_padded_data_len(5u64, 2u64);
+    require_ok(pad2.status == |final_image_validation|::FIV_OK && pad2.address == 24u64);
 
     // Native code layout descriptor at offset 0: entry=0x401010, ptr=0x402018, count=1, region=(0x401010, 32).
-    let desc_bytes: [u8; 40] = [
+    let descriptor_bytes: [u8; 40] = [
         0x10u8, 0x10u8, 0x40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x18u8, 0x20u8, 0x40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x01u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x10u8,
         0x10u8, 0x40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x20u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let roffs: [u64; 1] = [0x10u64];
     let rlens: [u64; 1] = [32u64];
-    require_ok(|fiv|::validate_native_code_layout_words(@desc_bytes[..], 0x401000u64, 0x402000u64, 0u64, 0x10u64, @roffs[..], @rlens[..]) == |fiv|::FIV_OK);
+    require_ok(|final_image_validation|::validate_native_code_layout_words(
+        @descriptor_bytes[..],
+        0x401000u64,
+        0x402000u64,
+        0u64,
+        0x10u64,
+        @roffs[..],
+        @rlens[..]
+    ) == |final_image_validation|::FIV_OK);
     let bad_rlens: [u64; 1] = [48u64];
-    require_ok(|fiv|::validate_native_code_layout_words(@desc_bytes[..], 0x401000u64, 0x402000u64, 0u64, 0x10u64, @roffs[..], @bad_rlens[..]) == |fiv|::FIV_ERR_WORD_MISMATCH);
+    require_ok(|final_image_validation|::validate_native_code_layout_words(
+        @descriptor_bytes[..],
+        0x401000u64,
+        0x402000u64,
+        0u64,
+        0x10u64,
+        @roffs[..],
+        @bad_rlens[..]
+    ) == |final_image_validation|::FIV_ERR_WORD_MISMATCH);
 
-    let orig_t: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let original_t: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
     let final_t: [u8; 12] = [0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
-    require_ok(|fiv|::validate_byte_literal_pool_bytes(@orig_t[..], @final_t[..], 2u64, 4u64, 4u64));
-    require_ok(!|fiv|::validate_byte_literal_pool_bytes(@orig_t[..], @final_t[..], 2u64, 4u64, 0u64));
+    require_ok(|final_image_validation|::validate_byte_literal_pool_bytes(@original_t[..], @final_t[..], 2u64, 4u64, 4u64));
+    require_ok(!|final_image_validation|::validate_byte_literal_pool_bytes(@original_t[..], @final_t[..], 2u64, 4u64, 0u64));
 
     let e_offs: [u64; 2] = [0u64, 32u64];
     let e_szs: [u64; 2] = [32u64, 16u64];
@@ -338,23 +366,23 @@ public machine test_final_image_validation_and_unwind_check(
     let r_offs: [u64; 2] = [32u64, 0u64];
     let r_szs: [u64; 2] = [16u64, 32u64];
     let r_syms: [u32; 2] = [2u32, 1u32];
-    require_ok(|fiv|::validate_compiler_region_bijection(@e_offs[..], @e_szs[..], @e_syms[..], @r_offs[..], @r_szs[..], @r_syms[..]) == |fiv|::FIV_OK);
+    require_ok(|final_image_validation|::validate_compiler_region_bijection(@e_offs[..], @e_szs[..], @e_syms[..], @r_offs[..], @r_szs[..], @r_syms[..]) == |final_image_validation|::FIV_OK);
 
     // Duplicate expected spans must not mask an unverified rogue executable region.
     let dup_e_offs: [u64; 2] = [0u64, 0u64];
     let dup_e_szs: [u64; 2] = [16u64, 16u64];
-    let dup_e_syms: [u32; 2] = [1u32, 1u32];
+    let dup_e_symbols: [u32; 2] = [1u32, 1u32];
     let rogue_r_offs: [u64; 2] = [0u64, 16u64];
     let rogue_r_szs: [u64; 2] = [16u64, 32u64];
-    let rogue_r_syms: [u32; 2] = [1u32, 99u32];
-    require_ok(|fiv|::validate_compiler_region_bijection(
+    let rogue_r_symbols: [u32; 2] = [1u32, 99u32];
+    require_ok(|final_image_validation|::validate_compiler_region_bijection(
         @dup_e_offs[..],
         @dup_e_szs[..],
-        @dup_e_syms[..],
+        @dup_e_symbols[..],
         @rogue_r_offs[..],
         @rogue_r_szs[..],
-        @rogue_r_syms[..]
-    ) == |fiv|::FIV_ERR_REGION_MISMATCH);
+        @rogue_r_symbols[..]
+    ) == |final_image_validation|::FIV_ERR_REGION_MISMATCH);
 
     // PE32+ unwind image base, RVA span calculation, register name parsing, and frame comparison.
     // Put e_lfanew = 64 at offset 60, and ImageBase = 0x1_4000_0000 at 64 + 48 = 112.
@@ -370,12 +398,12 @@ public machine test_final_image_validation_and_unwind_check(
     bufs.scratch_bytes[117u64] = 0u8;
     bufs.scratch_bytes[118u64] = 0u8;
     bufs.scratch_bytes[119u64] = 0u8;
-    let ib: |uw|::PeImageBaseResult = |uw|::read_pe32_plus_image_base(@bufs.scratch_bytes[..]);
-    require_ok(ib.status == |uw|::UW_OK && ib.image_base == 0x140000000u64);
-    let tr: |uw|::PeTextRvaResult = |uw|::compute_pe_text_rva(0x140001000u64, ib.image_base);
-    require_ok(tr.status == |uw|::UW_OK && tr.text_rva == 0x1000u32);
-    let sp: |uw|::PeFrameSpanResult = |uw|::compute_pe_frame_span(tr.text_rva, 16u64, 32u64, 64u64);
-    require_ok(sp.status == |uw|::UW_OK && sp.begin_rva == 0x1030u32 && sp.end_rva == 0x1070u32);
+    let ib: |unwind_check|::PeImageBaseResult = |unwind_check|::read_pe32_plus_image_base(@bufs.scratch_bytes[..]);
+    require_ok(ib.status == |unwind_check|::UW_OK && ib.image_base == 0x140000000u64);
+    let tr: |unwind_check|::PeTextRvaResult = |unwind_check|::compute_pe_text_rva(0x140001000u64, ib.image_base);
+    require_ok(tr.status == |unwind_check|::UW_OK && tr.text_rva == 0x1000u32);
+    let sp: |unwind_check|::PeFrameSpanResult = |unwind_check|::compute_pe_frame_span(tr.text_rva, 16u64, 32u64, 64u64);
+    require_ok(sp.status == |unwind_check|::UW_OK && sp.begin_rva == 0x1030u32 && sp.end_rva == 0x1070u32);
 
     let r_rbx: [u8; 3] = "rbx";
     let r_r15: [u8; 3] = "r15";
@@ -383,23 +411,28 @@ public machine test_final_image_validation_and_unwind_check(
     let r_d31: [u8; 3] = "d31";
     let r_xmm15: [u8; 5] = "xmm15";
     let r_bad: [u8; 5] = "xmm16";
-    let pr1: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_rbx[..]);
-    let pr2: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_r15[..]);
-    let pr3: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_x29[..]);
-    let pr4: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_d31[..]);
-    let pr5: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_xmm15[..]);
-    let pr6: |uw|::UnwindRegResult = |uw|::parse_unwind_register(@r_bad[..]);
-    require_ok(pr1.status == |uw|::UW_OK && pr1.reg_class == |uw|::REG_CLASS_X86_GPR && pr1.reg_index == 3u8);
-    require_ok(pr2.status == |uw|::UW_OK && pr2.reg_class == |uw|::REG_CLASS_X86_GPR && pr2.reg_index == 15u8);
-    require_ok(pr3.status == |uw|::UW_OK && pr3.reg_class == |uw|::REG_CLASS_AARCH64_X && pr3.reg_index == 29u8);
-    require_ok(pr4.status == |uw|::UW_OK && pr4.reg_class == |uw|::REG_CLASS_AARCH64_V && pr4.reg_index == 31u8);
-    require_ok(pr5.status == |uw|::UW_OK && pr5.reg_class == |uw|::REG_CLASS_X86_XMM && pr5.reg_index == 15u8);
-    require_ok(pr6.status == |uw|::UW_ERR_UNKNOWN_REG);
+    let unwind_register_result_1: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register(@r_rbx[..]);
+    let unwind_register_result_2: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register(@r_r15[..]);
+    let unwind_register_result_3: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register(@r_x29[..]);
+    let unwind_register_result_4: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register(@r_d31[..]);
+    let unwind_register_result_5: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register(@r_xmm15[..]);
+    let unwind_register_result_6: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register(@r_bad[..]);
+    require_ok(unwind_register_result_1.status == |unwind_check|::UW_OK && unwind_register_result_1.reg_class == |unwind_check|::REG_CLASS_X86_GPR
+        && unwind_register_result_1.reg_index == 3u8);
+    require_ok(unwind_register_result_2.status == |unwind_check|::UW_OK && unwind_register_result_2.reg_class == |unwind_check|::REG_CLASS_X86_GPR
+        && unwind_register_result_2.reg_index == 15u8);
+    require_ok(unwind_register_result_3.status == |unwind_check|::UW_OK && unwind_register_result_3.reg_class == |unwind_check|::REG_CLASS_AARCH64_X
+        && unwind_register_result_3.reg_index == 29u8);
+    require_ok(unwind_register_result_4.status == |unwind_check|::UW_OK && unwind_register_result_4.reg_class == |unwind_check|::REG_CLASS_AARCH64_V
+        && unwind_register_result_4.reg_index == 31u8);
+    require_ok(unwind_register_result_5.status == |unwind_check|::UW_OK && unwind_register_result_5.reg_class == |unwind_check|::REG_CLASS_X86_XMM
+        && unwind_register_result_5.reg_index == 15u8);
+    require_ok(unwind_register_result_6.status == |unwind_check|::UW_ERR_UNKNOWN_REG);
 
-    let f_exp: [|uw|::PeUnwindFrameSummary; 1] = [|uw|::PeUnwindFrameSummary { begin_rva: 0x1030u32, end_rva: 0x1070u32, frame_bytes: 32u32, saved_count: 2u32, saved_digest: 0xfeedfaceu64 }];
-    let f_bad: [|uw|::PeUnwindFrameSummary; 1] = [|uw|::PeUnwindFrameSummary { begin_rva: 0x1030u32, end_rva: 0x1074u32, frame_bytes: 32u32, saved_count: 2u32, saved_digest: 0xfeedfaceu64 }];
-    require_ok(|uw|::validate_unwind_frames_match(@f_exp[..], @f_exp[..]) == |uw|::UW_OK);
-    require_ok(|uw|::validate_unwind_frames_match(@f_exp[..], @f_bad[..]) == |uw|::UW_ERR_FRAME_MISMATCH);
+    let f_exp: [|unwind_check|::PeUnwindFrameSummary; 1] = [|unwind_check|::PeUnwindFrameSummary { begin_rva: 0x1030u32, end_rva: 0x1070u32, frame_bytes: 32u32, saved_count: 2u32, saved_digest: 0xfeedfaceu64 }];
+    let f_bad: [|unwind_check|::PeUnwindFrameSummary; 1] = [|unwind_check|::PeUnwindFrameSummary { begin_rva: 0x1030u32, end_rva: 0x1074u32, frame_bytes: 32u32, saved_count: 2u32, saved_digest: 0xfeedfaceu64 }];
+    require_ok(|unwind_check|::validate_unwind_frames_match(@f_exp[..], @f_exp[..]) == |unwind_check|::UW_OK);
+    require_ok(|unwind_check|::validate_unwind_frames_match(@f_exp[..], @f_bad[..]) == |unwind_check|::UW_ERR_FRAME_MISMATCH);
 }
 
 machine fit_put_u32_le(
@@ -435,9 +468,9 @@ machine fit_adrp_word(
 }
 
 machine fit_add_imm_word(
-    page_off: u32
+    page_offset: u32
 ) -> u32 {
-    0x91000000u32 | ((page_off & 0xfffu32) << 10u32)
+    0x91000000u32 | ((page_offset & 0xfffu32) << 10u32)
 }
 
 public machine test_final_image_code_descriptor_and_byte_literal_targets(
@@ -475,29 +508,29 @@ public machine test_final_image_code_descriptor_and_byte_literal_targets(
     fit_put_u64_le(@mutable final_data[..], 0x10u64, 0u64);
     fit_put_u64_le(@mutable final_data[..], 0x18u64, 0x10038u64);
 
-    let functions: [|fit|::ObjectFunctionRow; 2] = [
-        |fit|::ObjectFunctionRow {
+    let functions: [|final_image_targets|::ObjectFunctionRow; 2] = [
+        |final_image_targets|::ObjectFunctionRow {
             machine_id: 1u64,
             symbol_handle: 1u64,
             text_offset: 0x00u64,
             byte_count: 0x20u64
         },
-        |fit|::ObjectFunctionRow {
+        |final_image_targets|::ObjectFunctionRow {
             machine_id: 3u64,
             symbol_handle: 2u64,
             text_offset: 0x28u64,
             byte_count: 0x10u64
         }
     ];
-    let descriptors: [|fit|::CodeDescriptorRow; 2] = [
-        |fit|::CodeDescriptorRow {
+    let descriptors: [|final_image_targets|::CodeDescriptorRow; 2] = [
+        |final_image_targets|::CodeDescriptorRow {
             machine_id: 1u64,
             data_offset: 0x00u64,
             cell_start: 0u64,
             cell_count: 2u64,
             entries_valid: true
         },
-        |fit|::CodeDescriptorRow {
+        |final_image_targets|::CodeDescriptorRow {
             machine_id: 3u64,
             data_offset: 0x10u64,
             cell_start: 2u64,
@@ -505,34 +538,34 @@ public machine test_final_image_code_descriptor_and_byte_literal_targets(
             entries_valid: true
         }
     ];
-    let cells: [|fit|::CodeDescriptorCellRow; 3] = [
-        |fit|::CodeDescriptorCellRow { has_machine: true, machine_id: 1u64 },
-        |fit|::CodeDescriptorCellRow { has_machine: false, machine_id: 0u64 },
-        |fit|::CodeDescriptorCellRow { has_machine: true, machine_id: 3u64 }
+    let cells: [|final_image_targets|::CodeDescriptorCellRow; 3] = [
+        |final_image_targets|::CodeDescriptorCellRow { has_machine: true, machine_id: 1u64 },
+        |final_image_targets|::CodeDescriptorCellRow { has_machine: false, machine_id: 0u64 },
+        |final_image_targets|::CodeDescriptorCellRow { has_machine: true, machine_id: 3u64 }
     ];
-    let desc_addrs: [|fit|::CodeDescriptorAddressRow; 2] = [
-        |fit|::CodeDescriptorAddressRow {
+    let descriptor_addrs: [|final_image_targets|::CodeDescriptorAddressRow; 2] = [
+        |final_image_targets|::CodeDescriptorAddressRow {
             has_source: true,
             machine_id: 1u64,
-            fields: |fit|::ImageAddressSpec {
-                encoding_kind: |fit|::ADDR_ENC_X86_64_REL32,
+            fields: |final_image_targets|::ImageAddressSpec {
+                encoding_kind: |final_image_targets|::ADDR_ENC_X86_64_REL32,
                 patch_offset: 0x00u64,
                 page_offset_patch_offset: 0u64
             }
         },
-        |fit|::CodeDescriptorAddressRow {
+        |final_image_targets|::CodeDescriptorAddressRow {
             has_source: true,
             machine_id: 3u64,
-            fields: |fit|::ImageAddressSpec {
-                encoding_kind: |fit|::ADDR_ENC_AARCH64_PAGE,
+            fields: |final_image_targets|::ImageAddressSpec {
+                encoding_kind: |final_image_targets|::ADDR_ENC_AARCH64_PAGE,
                 patch_offset: 0x08u64,
                 page_offset_patch_offset: 0x0cu64
             }
         }
     ];
 
-    require_ok(|fit|::validate_code_descriptor_targets(
-        @desc_addrs[..],
+    require_ok(|final_image_targets|::validate_code_descriptor_targets(
+        @descriptor_addrs[..],
         @descriptors[..],
         @cells[..],
         @functions[..],
@@ -542,13 +575,13 @@ public machine test_final_image_code_descriptor_and_byte_literal_targets(
         0x12000u64,
         @final_text[..],
         @final_data[..]
-    ) == |fit|::FIT_OK);
+    ) == |final_image_targets|::FIT_OK);
 
     // Negative twin 1: corrupt descriptor cell in final_data.
     mutable bad_data: [u8; 48] = final_data;
     fit_put_u64_le(@mutable bad_data[..], 0x08u64, 0x10099u64);
-    require_ok(|fit|::validate_code_descriptor_targets(
-        @desc_addrs[..],
+    require_ok(|final_image_targets|::validate_code_descriptor_targets(
+        @descriptor_addrs[..],
         @descriptors[..],
         @cells[..],
         @functions[..],
@@ -558,13 +591,13 @@ public machine test_final_image_code_descriptor_and_byte_literal_targets(
         0x12000u64,
         @final_text[..],
         @bad_data[..]
-    ) == |fit|::FIT_ERR_CELL_MISMATCH);
+    ) == |final_image_targets|::FIT_ERR_CELL_MISMATCH);
 
     // Negative twin 2: corrupt x86 relocation displacement.
     mutable bad_text: [u8; 64] = final_text;
     fit_put_u32_le(@mutable bad_text[..], 0x10u64, 0x00001ff5u32);
-    require_ok(|fit|::validate_code_descriptor_targets(
-        @desc_addrs[..],
+    require_ok(|final_image_targets|::validate_code_descriptor_targets(
+        @descriptor_addrs[..],
         @descriptors[..],
         @cells[..],
         @functions[..],
@@ -574,15 +607,23 @@ public machine test_final_image_code_descriptor_and_byte_literal_targets(
         0x12000u64,
         @bad_text[..],
         @final_data[..]
-    ) == |fit|::FIT_ERR_ADDRESS_MISMATCH);
+    ) == |final_image_targets|::FIT_ERR_ADDRESS_MISMATCH);
 
     // Byte literal pool + address target positive & negative twins.
-    let lit_addrs: [|fit|::ByteLiteralAddressRow; 1] = [|fit|::ByteLiteralAddressRow { pool_offset: 2u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x14u64, page_offset_patch_offset: 0u64 } }];
-    require_ok(|fit|::validate_byte_literal_address_targets(@obj_text[..], @final_text[..], 0x20u64, 4u64, @lit_addrs[..], 0x10u64, 0x10000u64) == |fit|::FIT_OK);
+    let lit_addrs: [|final_image_targets|::ByteLiteralAddressRow; 1] = [|final_image_targets|::ByteLiteralAddressRow { pool_offset: 2u64, fields: |final_image_targets|::ImageAddressSpec { encoding_kind: |final_image_targets|::ADDR_ENC_X86_64_REL32, patch_offset: 0x14u64, page_offset_patch_offset: 0u64 } }];
+    require_ok(|final_image_targets|::validate_byte_literal_address_targets(@obj_text[..], @final_text[..], 0x20u64, 4u64, @lit_addrs[..], 0x10u64, 0x10000u64) == |final_image_targets|::FIT_OK);
 
     mutable bad_pool_text: [u8; 64] = final_text;
     bad_pool_text[0x31u64] = 90u8;
-    require_ok(|fit|::validate_byte_literal_address_targets(@obj_text[..], @bad_pool_text[..], 0x20u64, 4u64, @lit_addrs[..], 0x10u64, 0x10000u64) == |fit|::FIT_ERR_POOL_BYTES_MISMATCH);
+    require_ok(|final_image_targets|::validate_byte_literal_address_targets(
+        @obj_text[..],
+        @bad_pool_text[..],
+        0x20u64,
+        4u64,
+        @lit_addrs[..],
+        0x10u64,
+        0x10000u64
+    ) == |final_image_targets|::FIT_ERR_POOL_BYTES_MISMATCH);
 }
 
 public machine test_final_image_native_code_layouts_and_inspection(
@@ -609,15 +650,15 @@ public machine test_final_image_native_code_layouts_and_inspection(
     mutable final_text: [u8; 272];
     fit_put_u32_le(@mutable final_text[..], 0x100u64, 0x00003f0cu32);
 
-    let layouts: [|fit|::NativeCodeLayoutRow; 1] = [|fit|::NativeCodeLayoutRow { machine_id: 5u64, data_offset: 0x00u64, entry_section_offset: 0x20u64, region_start: 0u64, region_count: 2u64 }];
-    let reg_offsets: [u64; 2] = [0x20u64, 0x40u64];
-    let reg_lengths: [u64; 2] = [0x18u64, 0x0cu64];
-    let layout_addrs: [|fit|::NativeCodeLayoutAddressRow; 1] = [|fit|::NativeCodeLayoutAddressRow { reference_kind: |fit|::REF_KIND_NATIVE_CODE_LAYOUT, machine_id: 5u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x00u64, page_offset_patch_offset: 0u64 } }];
+    let layouts: [|final_image_targets|::NativeCodeLayoutRow; 1] = [|final_image_targets|::NativeCodeLayoutRow { machine_id: 5u64, data_offset: 0x00u64, entry_section_offset: 0x20u64, region_start: 0u64, region_count: 2u64 }];
+    let register_offsets: [u64; 2] = [0x20u64, 0x40u64];
+    let register_lengths: [u64; 2] = [0x18u64, 0x0cu64];
+    let layout_addrs: [|final_image_targets|::NativeCodeLayoutAddressRow; 1] = [|final_image_targets|::NativeCodeLayoutAddressRow { reference_kind: |final_image_targets|::REF_KIND_NATIVE_CODE_LAYOUT, machine_id: 5u64, fields: |final_image_targets|::ImageAddressSpec { encoding_kind: |final_image_targets|::ADDR_ENC_X86_64_REL32, patch_offset: 0x00u64, page_offset_patch_offset: 0u64 } }];
 
-    mutable out_layouts: [|fit|::LinkedNativeCodeLayoutRecord; 2];
-    mutable out_regions: [|fit|::LinkedNativeCodeRegionRecord; 4];
+    mutable output_layouts: [|final_image_targets|::LinkedNativeCodeLayoutRecord; 2];
+    mutable output_regions: [|final_image_targets|::LinkedNativeCodeRegionRecord; 4];
 
-    let outcome: |fit|::InspectLayoutsResult = |fit|::inspect_native_code_layouts(
+    let outcome: |final_image_targets|::InspectLayoutsResult = |final_image_targets|::inspect_native_code_layouts(
         999u64,
         999u64,
         1u64,
@@ -625,8 +666,8 @@ public machine test_final_image_native_code_layouts_and_inspection(
         true,
         42u64,
         @layouts[..],
-        @reg_offsets[..],
-        @reg_lengths[..],
+        @register_offsets[..],
+        @register_lengths[..],
         @layout_addrs[..],
         0x100u64,
         0x10u64,
@@ -634,17 +675,17 @@ public machine test_final_image_native_code_layouts_and_inspection(
         0x24000u64,
         @final_text[..],
         @final_data[..],
-        @mutable out_layouts[..],
-        @mutable out_regions[..]
+        @mutable output_layouts[..],
+        @mutable output_regions[..]
     );
-    require_ok(outcome.status == |fit|::FIT_OK && outcome.layout_count == 1u64 && outcome.region_count == 2u64);
-    require_ok(out_layouts[0u64].entry == 0x20120u64 && out_layouts[0u64].data_section_offset == 0x10u64);
-    require_ok(out_layouts[0u64].machine_id == 5u64 && out_layouts[0u64].private_function_id == 42u64);
-    require_ok(out_regions[0u64].base == 0x20120u64 && out_regions[0u64].length == 0x18u64);
-    require_ok(out_regions[1u64].base == 0x20140u64 && out_regions[1u64].length == 0x0cu64);
+    require_ok(outcome.status == |final_image_targets|::FIT_OK && outcome.layout_count == 1u64 && outcome.region_count == 2u64);
+    require_ok(output_layouts[0u64].entry == 0x20120u64 && output_layouts[0u64].data_section_offset == 0x10u64);
+    require_ok(output_layouts[0u64].machine_id == 5u64 && output_layouts[0u64].private_function_id == 42u64);
+    require_ok(output_regions[0u64].base == 0x20120u64 && output_regions[0u64].length == 0x18u64);
+    require_ok(output_regions[1u64].base == 0x20140u64 && output_regions[1u64].length == 0x0cu64);
 
     // Negative twin 1: PSI mismatch refused.
-    let bad_psi: |fit|::InspectLayoutsResult = |fit|::inspect_native_code_layouts(
+    let bad_psi: |final_image_targets|::InspectLayoutsResult = |final_image_targets|::inspect_native_code_layouts(
         999u64,
         998u64,
         1u64,
@@ -652,8 +693,8 @@ public machine test_final_image_native_code_layouts_and_inspection(
         false,
         0u64,
         @layouts[..],
-        @reg_offsets[..],
-        @reg_lengths[..],
+        @register_offsets[..],
+        @register_lengths[..],
         @layout_addrs[..],
         0x100u64,
         0x10u64,
@@ -661,17 +702,17 @@ public machine test_final_image_native_code_layouts_and_inspection(
         0x24000u64,
         @final_text[..],
         @final_data[..],
-        @mutable out_layouts[..],
-        @mutable out_regions[..]
+        @mutable output_layouts[..],
+        @mutable output_regions[..]
     );
-    require_ok(bad_psi.status == |fit|::FIT_ERR_ARTIFACT_TARGET_MISMATCH);
+    require_ok(bad_psi.status == |final_image_targets|::FIT_ERR_ARTIFACT_TARGET_MISMATCH);
 
     // Negative twin 2: wrong reference kind refused.
-    let bad_addrs: [|fit|::NativeCodeLayoutAddressRow; 1] = [|fit|::NativeCodeLayoutAddressRow { reference_kind: 0u8, machine_id: 5u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x00u64, page_offset_patch_offset: 0u64 } }];
-    require_ok(|fit|::validate_native_code_layout_targets(
+    let bad_addrs: [|final_image_targets|::NativeCodeLayoutAddressRow; 1] = [|final_image_targets|::NativeCodeLayoutAddressRow { reference_kind: 0u8, machine_id: 5u64, fields: |final_image_targets|::ImageAddressSpec { encoding_kind: |final_image_targets|::ADDR_ENC_X86_64_REL32, patch_offset: 0x00u64, page_offset_patch_offset: 0u64 } }];
+    require_ok(|final_image_targets|::validate_native_code_layout_targets(
         @layouts[..],
-        @reg_offsets[..],
-        @reg_lengths[..],
+        @register_offsets[..],
+        @register_lengths[..],
         @bad_addrs[..],
         0x100u64,
         0x10u64,
@@ -679,7 +720,7 @@ public machine test_final_image_native_code_layouts_and_inspection(
         0x24000u64,
         @final_text[..],
         @final_data[..]
-    ) == |fit|::FIT_ERR_WRONG_REF_KIND);
+    ) == |final_image_targets|::FIT_ERR_WRONG_REF_KIND);
 }
 
 public machine test_final_image_callback_relocations_and_macho_imports(
@@ -699,113 +740,150 @@ public machine test_final_image_callback_relocations_and_macho_imports(
     fit_put_u32_le(@mutable final_text[..], 0x20u64, fit_adrp_word(1u32));
     fit_put_u32_le(@mutable final_text[..], 0x24u64, fit_add_imm_word(0x040u32));
 
-    let functions: [|fit|::ObjectFunctionRow; 1] = [|fit|::ObjectFunctionRow { machine_id: 2u64, symbol_handle: 1u64, text_offset: 0x00u64, byte_count: 0x30u64 }];
-    let calls: [|fit|::CallbackForeignCallRow; 1] = [|fit|::CallbackForeignCallRow { machine_id: 2u64, owner_kind: |fit|::OWNER_OPERATION, operation_id: 77u64, remapped_function_symbol: 1u64, has_remapped_symbol: true, callback_start: 0u64, callback_count: 2u64 }];
-    let callbacks: [|fit|::CallbackAddressRow; 2] = [
-        |fit|::CallbackAddressRow {
+    let functions: [|final_image_targets|::ObjectFunctionRow; 1] = [|final_image_targets|::ObjectFunctionRow { machine_id: 2u64, symbol_handle: 1u64, text_offset: 0x00u64, byte_count: 0x30u64 }];
+    let calls: [|final_image_targets|::CallbackForeignCallRow; 1] = [|final_image_targets|::CallbackForeignCallRow { machine_id: 2u64, owner_kind: |final_image_targets|::OWNER_OPERATION, operation_id: 77u64, remapped_function_symbol: 1u64, has_remapped_symbol: true, callback_start: 0u64, callback_count: 2u64 }];
+    let callbacks: [|final_image_targets|::CallbackAddressRow; 2] = [
+        |final_image_targets|::CallbackAddressRow {
             has_callback_symbol: true,
             callback_symbol: 9u64,
             callback_symbol_offset: 0x50u64,
-            encoding_kind: |fit|::ADDR_ENC_X86_64_REL32,
+            encoding_kind: |final_image_targets|::ADDR_ENC_X86_64_REL32,
             relocation_offset: 0x04u64,
             page_offset_relocation_offset: 0u64
         },
-        |fit|::CallbackAddressRow {
+        |final_image_targets|::CallbackAddressRow {
             has_callback_symbol: true,
             callback_symbol: 10u64,
             callback_symbol_offset: 0x1040u64,
-            encoding_kind: |fit|::ADDR_ENC_AARCH64_PAGE,
+            encoding_kind: |final_image_targets|::ADDR_ENC_AARCH64_PAGE,
             relocation_offset: 0x10u64,
             page_offset_relocation_offset: 0x14u64
         }
     ];
-    let relocs: [|fit|::ObjectRelocationRow; 3] = [
-        |fit|::ObjectRelocationRow {
+    let relocations: [|final_image_targets|::ObjectRelocationRow; 3] = [
+        |final_image_targets|::ObjectRelocationRow {
             symbol_handle: 9u64,
             origin_is_semantic_op: true,
             origin_function_symbol: 1u64,
             origin_operation_id: 77u64,
-            section_kind: |fit|::SECTION_TEXT,
-            reloc_kind: |fit|::RELOC_X86_64_REL32,
+            section_kind: |final_image_targets|::SECTION_TEXT,
+            reloc_kind: |final_image_targets|::RELOC_X86_64_REL32,
             offset: 0x14u64,
             byte_width: 4u64,
             addend: 0u64
         },
-        |fit|::ObjectRelocationRow {
+        |final_image_targets|::ObjectRelocationRow {
             symbol_handle: 10u64,
             origin_is_semantic_op: true,
             origin_function_symbol: 1u64,
             origin_operation_id: 77u64,
-            section_kind: |fit|::SECTION_TEXT,
-            reloc_kind: |fit|::RELOC_AARCH64_PAGE21,
+            section_kind: |final_image_targets|::SECTION_TEXT,
+            reloc_kind: |final_image_targets|::RELOC_AARCH64_PAGE21,
             offset: 0x20u64,
             byte_width: 4u64,
             addend: 0u64
         },
-        |fit|::ObjectRelocationRow {
+        |final_image_targets|::ObjectRelocationRow {
             symbol_handle: 10u64,
             origin_is_semantic_op: true,
             origin_function_symbol: 1u64,
             origin_operation_id: 77u64,
-            section_kind: |fit|::SECTION_TEXT,
-            reloc_kind: |fit|::RELOC_AARCH64_PAGEOFF12,
+            section_kind: |final_image_targets|::SECTION_TEXT,
+            reloc_kind: |final_image_targets|::RELOC_AARCH64_PAGEOFF12,
             offset: 0x24u64,
             byte_width: 4u64,
             addend: 0u64
         }
     ];
 
-    require_ok(|fit|::validate_callback_relocation_targets(@calls[..], @callbacks[..], @functions[..], @relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_OK);
+    require_ok(|final_image_targets|::validate_callback_relocation_targets(
+        @calls[..],
+        @callbacks[..],
+        @functions[..],
+        @relocations[..],
+        0x10u64,
+        0x30000u64,
+        @final_text[..]
+    ) == |final_image_targets|::FIT_OK);
 
     // Negative twin 1: non-operation owner refused.
-    mutable bad_calls: [|fit|::CallbackForeignCallRow; 1] = calls;
-    bad_calls[0u64].owner_kind = |fit|::OWNER_OTHER;
-    require_ok(|fit|::validate_callback_relocation_targets(@bad_calls[..], @callbacks[..], @functions[..], @relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_ERR_CALLBACK_OWNER);
+    mutable bad_calls: [|final_image_targets|::CallbackForeignCallRow; 1] = calls;
+    bad_calls[0u64].owner_kind = |final_image_targets|::OWNER_OTHER;
+    require_ok(|final_image_targets|::validate_callback_relocation_targets(
+        @bad_calls[..],
+        @callbacks[..],
+        @functions[..],
+        @relocations[..],
+        0x10u64,
+        0x30000u64,
+        @final_text[..]
+    ) == |final_image_targets|::FIT_ERR_CALLBACK_OWNER);
 
     // Negative twin 2: callback relocation escaping function byte_count refused.
-    mutable bad_cbs: [|fit|::CallbackAddressRow; 2] = callbacks;
+    mutable bad_cbs: [|final_image_targets|::CallbackAddressRow; 2] = callbacks;
     bad_cbs[0u64].relocation_offset = 0x2eu64;
-    require_ok(|fit|::validate_callback_relocation_targets(@calls[..], @bad_cbs[..], @functions[..], @relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_ERR_CALLBACK_ESCAPES_FN);
+    require_ok(|final_image_targets|::validate_callback_relocation_targets(
+        @calls[..],
+        @bad_cbs[..],
+        @functions[..],
+        @relocations[..],
+        0x10u64,
+        0x30000u64,
+        @final_text[..]
+    ) == |final_image_targets|::FIT_ERR_CALLBACK_ESCAPES_FN);
 
     // Negative twin 3: extra relocation on same symbol/origin breaks exact set check.
-    let extra_relocs: [|fit|::ObjectRelocationRow; 4] = [relocs[0u64], relocs[0u64], relocs[1u64], relocs[2u64]];
-    require_ok(|fit|::validate_callback_relocation_targets(@calls[..], @callbacks[..], @functions[..], @extra_relocs[..], 0x10u64, 0x30000u64, @final_text[..]) == |fit|::FIT_ERR_CALLBACK_RELOC_SET);
+    let extra_relocations: [|final_image_targets|::ObjectRelocationRow; 4] = [
+        relocations[0u64],
+        relocations[0u64],
+        relocations[1u64],
+        relocations[2u64]
+    ];
+    require_ok(|final_image_targets|::validate_callback_relocation_targets(
+        @calls[..],
+        @callbacks[..],
+        @functions[..],
+        @extra_relocations[..],
+        0x10u64,
+        0x30000u64,
+        @final_text[..]
+    ) == |final_image_targets|::FIT_ERR_CALLBACK_RELOC_SET);
 
     // Mach-O unique referenced import slot sizing (deduplicating repeated import handles).
-    let sym_kinds: [u8; 12] = [
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_IMPORT,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_IMPORT,
-        |fit|::SYMBOL_IMPORT,
-        |fit|::SYMBOL_IMPORT
+    let symbol_kinds: [u8; 12] = [
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_IMPORT,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_IMPORT,
+        |final_image_targets|::SYMBOL_IMPORT,
+        |final_image_targets|::SYMBOL_IMPORT
     ];
     mutable seen: [u8; 12];
     // Relocs reference symbols 9 (twice in extra_relocs) and 10 (twice) -> 2 unique referenced imports.
     // Base data len 13 -> aligned to 16 + 2 * 8 = 32.
-    let macho_res: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
-        |fit|::FORMAT_MACHO,
+    let macho_result: |final_image_targets|::MachoImportPaddedResult = |final_image_targets|::macho_referenced_import_data_len(
+        |final_image_targets|::FORMAT_MACHO,
         13u64,
-        @sym_kinds[..],
-        @extra_relocs[..],
+        @symbol_kinds[..],
+        @extra_relocations[..],
         @mutable seen[..]
     );
-    require_ok(macho_res.status == |fit|::FIT_OK && macho_res.referenced_imports == 2u64 && macho_res.padded_data_len == 32u64);
+    require_ok(macho_result.status == |final_image_targets|::FIT_OK && macho_result.referenced_imports == 2u64 && macho_result.padded_data_len == 32u64);
 
-    let elf_res: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(
-        |fit|::FORMAT_ELF,
+    let elf_result: |final_image_targets|::MachoImportPaddedResult = |final_image_targets|::macho_referenced_import_data_len(
+        |final_image_targets|::FORMAT_ELF,
         13u64,
-        @sym_kinds[..],
-        @extra_relocs[..],
+        @symbol_kinds[..],
+        @extra_relocations[..],
         @mutable seen[..]
     );
-    require_ok(elf_res.status == |fit|::FIT_OK && elf_res.referenced_imports == 0u64 && elf_res.padded_data_len == 13u64);
+    require_ok(elf_result.status == |final_image_targets|::FIT_OK && elf_result.referenced_imports == 0u64 && elf_result.padded_data_len == 13u64);
 }
 
 public machine test_validate_terminal_image_end_to_end(
@@ -836,64 +914,64 @@ public machine test_validate_terminal_image_end_to_end(
     mutable final_data: [u8; 16];
     final_data[0u64] = 1u8;
 
-    let sym_kinds: [u8; 4] = [
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_DEFINED,
-        |fit|::SYMBOL_IMPORT
+    let symbol_kinds: [u8; 4] = [
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_DEFINED,
+        |final_image_targets|::SYMBOL_IMPORT
     ];
-    let relocs: [|fit|::ObjectRelocationRow; 1] = [|fit|::ObjectRelocationRow { symbol_handle: 3u64, origin_is_semantic_op: false, origin_function_symbol: 0u64, origin_operation_id: 0u64, section_kind: |fit|::SECTION_TEXT, reloc_kind: |fit|::RELOC_X86_64_REL32, offset: 0x08u64, byte_width: 4u64, addend: 0u64 }];
-    let placed_regions: [|tiv|::PlacedExecutableRegionRow; 5] = [
-        |tiv|::PlacedExecutableRegionRow {
-            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+    let relocations: [|final_image_targets|::ObjectRelocationRow; 1] = [|final_image_targets|::ObjectRelocationRow { symbol_handle: 3u64, origin_is_semantic_op: false, origin_function_symbol: 0u64, origin_operation_id: 0u64, section_kind: |final_image_targets|::SECTION_TEXT, reloc_kind: |final_image_targets|::RELOC_X86_64_REL32, offset: 0x08u64, byte_width: 4u64, addend: 0u64 }];
+    let placed_regions: [|terminal_image_validation|::PlacedExecutableRegionRow; 5] = [
+        |terminal_image_validation|::PlacedExecutableRegionRow {
+            origin_kind: |terminal_image_validation|::REGION_ORIGIN_COMPILER_FUNCTION,
             symbol_id: 0u64,
             section_offset: 0x00u64,
             byte_count: 0x20u64
         },
-        |tiv|::PlacedExecutableRegionRow {
-            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+        |terminal_image_validation|::PlacedExecutableRegionRow {
+            origin_kind: |terminal_image_validation|::REGION_ORIGIN_COMPILER_FUNCTION,
             symbol_id: 1u64,
             section_offset: 0x20u64,
             byte_count: 0x10u64
         },
-        |tiv|::PlacedExecutableRegionRow {
-            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+        |terminal_image_validation|::PlacedExecutableRegionRow {
+            origin_kind: |terminal_image_validation|::REGION_ORIGIN_COMPILER_FUNCTION,
             symbol_id: 2u64,
             section_offset: 0x30u64,
             byte_count: 0x10u64
         },
-        |tiv|::PlacedExecutableRegionRow {
-            origin_kind: |tiv|::REGION_ORIGIN_COMPILER_FUNCTION,
+        |terminal_image_validation|::PlacedExecutableRegionRow {
+            origin_kind: |terminal_image_validation|::REGION_ORIGIN_COMPILER_FUNCTION,
             symbol_id: 99u64,
             section_offset: 0x44u64,
             byte_count: 0x0cu64
         },
-        |tiv|::PlacedExecutableRegionRow {
-            origin_kind: |tiv|::REGION_ORIGIN_OTHER,
+        |terminal_image_validation|::PlacedExecutableRegionRow {
+            origin_kind: |terminal_image_validation|::REGION_ORIGIN_OTHER,
             symbol_id: 100u64,
             section_offset: 0x40u64,
             byte_count: 0x04u64
         }
     ];
-    let root_fns: [|fit|::ObjectFunctionRow; 1] = [|fit|::ObjectFunctionRow { machine_id: 1u64, symbol_handle: 0u64, text_offset: 0x00u64, byte_count: 0x20u64 }];
-    let priv_fns: [|tiv|::PrivateFunctionValidationRow; 1] = [|tiv|::PrivateFunctionValidationRow { has_object_symbol_binding: true, object_symbol_handle: 1u64, object_symbol_id: 1u64, object_symbol_offset: 0x20u64, object_symbol_size: 0x10u64, fn_symbol_handle: 1u64, fn_text_offset: 0x20u64, fn_byte_count: 0x10u64, private_text_offset: 0x20u64, body_entry_machine: 10u64, body_function_count: 1u64, has_entry_bridge: true, helper_start: 0u64, helper_count: 1u64 }];
-    let priv_helpers: [|tiv|::PrivateHelperRow; 1] = [|tiv|::PrivateHelperRow { machine_id: 10u64, has_remapped_symbol: true, remapped_symbol_id: 2u64, text_offset: 0x10u64, byte_count: 0x10u64 }];
-    let namespaces: [|tiv|::NamespaceTargetsSlice; 1] = [|tiv|::NamespaceTargetsSlice { ns_text_offset: 0u64, ns_data_offset: 0u64, has_code_descriptor_pool: false, cd_addr_start: 0u64, cd_addr_count: 0u64, cd_desc_start: 0u64, cd_desc_count: 0u64, has_native_layout_pool: false, nl_layout_start: 0u64, nl_layout_count: 0u64, nl_addr_start: 0u64, nl_addr_count: 0u64, has_byte_literal_pool: true, bl_pool_text_offset: 0x40u64, bl_pool_byte_count: 4u64, bl_addr_start: 0u64, bl_addr_count: 1u64, cb_call_start: 0u64, cb_call_count: 0u64, fn_start: 0u64, fn_count: 1u64 }];
-    let bl_addrs: [|fit|::ByteLiteralAddressRow; 1] = [|fit|::ByteLiteralAddressRow { pool_offset: 0u64, fields: |fit|::ImageAddressSpec { encoding_kind: |fit|::ADDR_ENC_X86_64_REL32, patch_offset: 0x04u64, page_offset_patch_offset: 0u64 } }];
+    let root_functions: [|final_image_targets|::ObjectFunctionRow; 1] = [|final_image_targets|::ObjectFunctionRow { machine_id: 1u64, symbol_handle: 0u64, text_offset: 0x00u64, byte_count: 0x20u64 }];
+    let priv_functions: [|terminal_image_validation|::PrivateFunctionValidationRow; 1] = [|terminal_image_validation|::PrivateFunctionValidationRow { has_object_symbol_binding: true, object_symbol_handle: 1u64, object_symbol_id: 1u64, object_symbol_offset: 0x20u64, object_symbol_size: 0x10u64, fn_symbol_handle: 1u64, fn_text_offset: 0x20u64, fn_byte_count: 0x10u64, private_text_offset: 0x20u64, body_entry_machine: 10u64, body_function_count: 1u64, has_entry_bridge: true, helper_start: 0u64, helper_count: 1u64 }];
+    let priv_helpers: [|terminal_image_validation|::PrivateHelperRow; 1] = [|terminal_image_validation|::PrivateHelperRow { machine_id: 10u64, has_remapped_symbol: true, remapped_symbol_id: 2u64, text_offset: 0x10u64, byte_count: 0x10u64 }];
+    let namespaces: [|terminal_image_validation|::NamespaceTargetsSlice; 1] = [|terminal_image_validation|::NamespaceTargetsSlice { ns_text_offset: 0u64, ns_data_offset: 0u64, has_code_descriptor_pool: false, cd_addr_start: 0u64, cd_addr_count: 0u64, cd_desc_start: 0u64, cd_desc_count: 0u64, has_native_layout_pool: false, nl_layout_start: 0u64, nl_layout_count: 0u64, nl_addr_start: 0u64, nl_addr_count: 0u64, has_byte_literal_pool: true, bl_pool_text_offset: 0x40u64, bl_pool_byte_count: 4u64, bl_addr_start: 0u64, bl_addr_count: 1u64, cb_call_start: 0u64, cb_call_count: 0u64, fn_start: 0u64, fn_count: 1u64 }];
+    let bl_addrs: [|final_image_targets|::ByteLiteralAddressRow; 1] = [|final_image_targets|::ByteLiteralAddressRow { pool_offset: 0u64, fields: |final_image_targets|::ImageAddressSpec { encoding_kind: |final_image_targets|::ADDR_ENC_X86_64_REL32, patch_offset: 0x04u64, page_offset_patch_offset: 0u64 } }];
 
-    let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
-    let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
-    let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
-    let empty_nl_layouts: [|fit|::NativeCodeLayoutRow; 0] = [];
+    let empty_cd_addrs: [|final_image_targets|::CodeDescriptorAddressRow; 0] = [];
+    let empty_cd_descriptors: [|final_image_targets|::CodeDescriptorRow; 0] = [];
+    let empty_cd_cells: [|final_image_targets|::CodeDescriptorCellRow; 0] = [];
+    let empty_nl_layouts: [|final_image_targets|::NativeCodeLayoutRow; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let empty_nl_addrs: [|fit|::NativeCodeLayoutAddressRow; 0] = [];
-    let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
-    let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
+    let empty_nl_addrs: [|final_image_targets|::NativeCodeLayoutAddressRow; 0] = [];
+    let empty_cb_calls: [|final_image_targets|::CallbackForeignCallRow; 0] = [];
+    let empty_cb_addrs: [|final_image_targets|::CallbackAddressRow; 0] = [];
     mutable seen_imports: [u8; 4];
 
-    mutable inp: |tiv|::TerminalImageValidationInput = |tiv|::TerminalImageValidationInput {
+    mutable inp: |terminal_image_validation|::TerminalImageValidationInput = |terminal_image_validation|::TerminalImageValidationInput {
         is_ordinary_image_root: true,
-        object_format: |fit|::FORMAT_MACHO,
+        object_format: |final_image_targets|::FORMAT_MACHO,
         macho_loader_mapping_ok: true,
         macho_object_fixups_ok: true,
         macho_import_binding_pairing_ok: true,
@@ -910,7 +988,7 @@ public machine test_validate_terminal_image_end_to_end(
         exec_inventory_ok: true,
         data_inventory_ok: true,
         entry_effects_ok: true,
-        entry_surface_kind: |tiv|::ENTRY_SURFACE_UNIT,
+        entry_surface_kind: |terminal_image_validation|::ENTRY_SURFACE_UNIT,
         entry_shim_valid: true,
         final_text_reloc_envelope_ok: true,
         output_data_bytes: 16u64,
@@ -919,17 +997,17 @@ public machine test_validate_terminal_image_end_to_end(
         image_data_relocations_ok: true
     };
 
-    let ok_res: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let success_result: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
-        @sym_kinds[..],
-        @relocs[..],
+        @symbol_kinds[..],
+        @relocations[..],
         @placed_regions[..],
-        @root_fns[..],
-        @priv_fns[..],
+        @root_functions[..],
+        @priv_functions[..],
         @priv_helpers[..],
         @namespaces[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -938,27 +1016,28 @@ public machine test_validate_terminal_image_end_to_end(
         @bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @root_fns[..],
+        @root_functions[..],
         @obj_text[..],
         @final_text[..],
         @final_data[..],
         @mutable seen_imports[..]
     );
-    require_ok(ok_res.status == |tiv|::TIV_OK && ok_res.expected_imports == 1u64 && ok_res.expected_compiler_regions == 4u64 && ok_res.padded_data_len == 16u64);
+    require_ok(success_result.status == |terminal_image_validation|::TIV_OK && success_result.expected_imports == 1u64 && success_result.expected_compiler_regions == 4u64
+        && success_result.padded_data_len == 16u64);
 
     // Negative twin 1: non-ordinary image root refused.
     inp.is_ordinary_image_root = false;
-    let r_root: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let r_root: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
-        @sym_kinds[..],
-        @relocs[..],
+        @symbol_kinds[..],
+        @relocations[..],
         @placed_regions[..],
-        @root_fns[..],
-        @priv_fns[..],
+        @root_functions[..],
+        @priv_functions[..],
         @priv_helpers[..],
         @namespaces[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -967,28 +1046,28 @@ public machine test_validate_terminal_image_end_to_end(
         @bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @root_fns[..],
+        @root_functions[..],
         @obj_text[..],
         @final_text[..],
         @final_data[..],
         @mutable seen_imports[..]
     );
-    require_ok(r_root.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
+    require_ok(r_root.status == |terminal_image_validation|::TIV_ERR_NOT_ORDINARY_ROOT);
     inp.is_ordinary_image_root = true;
 
     // Negative twin 2: Mach-O import pairing failure refused.
     inp.macho_import_binding_pairing_ok = false;
-    let r_macho: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let r_macho: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
-        @sym_kinds[..],
-        @relocs[..],
+        @symbol_kinds[..],
+        @relocations[..],
         @placed_regions[..],
-        @root_fns[..],
-        @priv_fns[..],
+        @root_functions[..],
+        @priv_functions[..],
         @priv_helpers[..],
         @namespaces[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -997,28 +1076,28 @@ public machine test_validate_terminal_image_end_to_end(
         @bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @root_fns[..],
+        @root_functions[..],
         @obj_text[..],
         @final_text[..],
         @final_data[..],
         @mutable seen_imports[..]
     );
-    require_ok(r_macho.status == |tiv|::TIV_ERR_MACHO_IMPORT_PAIRING);
+    require_ok(r_macho.status == |terminal_image_validation|::TIV_ERR_MACHO_IMPORT_PAIRING);
     inp.macho_import_binding_pairing_ok = true;
 
     // Negative twin 3: unclassified gap bubbles FIV_ERR_UNCLASSIFIED_GAP.
     inp.exec_gap_count = 1u64;
-    let r_gap: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let r_gap: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
-        @sym_kinds[..],
-        @relocs[..],
+        @symbol_kinds[..],
+        @relocations[..],
         @placed_regions[..],
-        @root_fns[..],
-        @priv_fns[..],
+        @root_functions[..],
+        @priv_functions[..],
         @priv_helpers[..],
         @namespaces[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -1027,29 +1106,29 @@ public machine test_validate_terminal_image_end_to_end(
         @bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @root_fns[..],
+        @root_functions[..],
         @obj_text[..],
         @final_text[..],
         @final_data[..],
         @mutable seen_imports[..]
     );
-    require_ok(r_gap.status == |tiv|::TIV_ERR_LAYOUT_OR_COUNTS && r_gap.sub_status == |fiv|::FIV_ERR_UNCLASSIFIED_GAP);
+    require_ok(r_gap.status == |terminal_image_validation|::TIV_ERR_LAYOUT_OR_COUNTS && r_gap.sub_status == |final_image_validation|::FIV_ERR_UNCLASSIFIED_GAP);
     inp.exec_gap_count = 0u64;
 
     // Negative twin 4: private function span drift refused.
-    mutable bad_priv: [|tiv|::PrivateFunctionValidationRow; 1] = priv_fns;
+    mutable bad_priv: [|terminal_image_validation|::PrivateFunctionValidationRow; 1] = priv_functions;
     bad_priv[0u64].object_symbol_size = 0x14u64;
-    let r_priv: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let r_priv: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
-        @sym_kinds[..],
-        @relocs[..],
+        @symbol_kinds[..],
+        @relocations[..],
         @placed_regions[..],
-        @root_fns[..],
+        @root_functions[..],
         @bad_priv[..],
         @priv_helpers[..],
         @namespaces[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -1058,28 +1137,28 @@ public machine test_validate_terminal_image_end_to_end(
         @bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @root_fns[..],
+        @root_functions[..],
         @obj_text[..],
         @final_text[..],
         @final_data[..],
         @mutable seen_imports[..]
     );
-    require_ok(r_priv.status == |tiv|::TIV_ERR_PRIVATE_SPAN_DRIFT);
+    require_ok(r_priv.status == |terminal_image_validation|::TIV_ERR_PRIVATE_SPAN_DRIFT);
 
     // Negative twin 5: corrupted byte-literal address target bubbles FIT_ERR_ADDRESS_MISMATCH.
     mutable bad_final_text: [u8; 80] = final_text;
     fit_put_u32_le(@mutable bad_final_text[..], 0x04u64, 0x00000039u32);
-    let r_bl: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let r_bl: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
-        @sym_kinds[..],
-        @relocs[..],
+        @symbol_kinds[..],
+        @relocations[..],
         @placed_regions[..],
-        @root_fns[..],
-        @priv_fns[..],
+        @root_functions[..],
+        @priv_functions[..],
         @priv_helpers[..],
         @namespaces[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -1088,13 +1167,13 @@ public machine test_validate_terminal_image_end_to_end(
         @bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @root_fns[..],
+        @root_functions[..],
         @obj_text[..],
         @bad_final_text[..],
         @final_data[..],
         @mutable seen_imports[..]
     );
-    require_ok(r_bl.status == |tiv|::TIV_ERR_BYTE_LITERAL_TARGETS && r_bl.sub_status == |fit|::FIT_ERR_ADDRESS_MISMATCH);
+    require_ok(r_bl.status == |terminal_image_validation|::TIV_ERR_BYTE_LITERAL_TARGETS && r_bl.sub_status == |final_image_targets|::FIT_ERR_ADDRESS_MISMATCH);
 }
 
 public machine test_validation_inputs(
@@ -1104,60 +1183,60 @@ public machine test_validation_inputs(
     crashes? Trap
 {
     // attribution_and_receipts
-    let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
-    require_ok(|ar|::validate_attributions_canonical(@empty_attr[..], 0u64));
+    let empty_attr: [|attribution_and_receipts|::SemanticAttributionRow; 0] = [];
+    require_ok(|attribution_and_receipts|::validate_attributions_canonical(@empty_attr[..], 0u64));
 
     // final_image_targets
-    let empty_cd_addrs: [|fit|::CodeDescriptorAddressRow; 0] = [];
-    let empty_cd_descs: [|fit|::CodeDescriptorRow; 0] = [];
-    let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
-    let empty_fns: [|fit|::ObjectFunctionRow; 0] = [];
+    let empty_cd_addrs: [|final_image_targets|::CodeDescriptorAddressRow; 0] = [];
+    let empty_cd_descriptors: [|final_image_targets|::CodeDescriptorRow; 0] = [];
+    let empty_cd_cells: [|final_image_targets|::CodeDescriptorCellRow; 0] = [];
+    let empty_functions: [|final_image_targets|::ObjectFunctionRow; 0] = [];
     let empty_bytes: [u8; 0] = [];
-    require_ok(|fit|::validate_code_descriptor_targets(
+    require_ok(|final_image_targets|::validate_code_descriptor_targets(
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
-        @empty_fns[..],
+        @empty_functions[..],
         0u64,
         0u64,
         0x1000u64,
         0x2000u64,
         @empty_bytes[..],
         @empty_bytes[..]
-    ) == |fit|::FIT_OK);
+    ) == |final_image_targets|::FIT_OK);
 
     // final_image_validation
     let x86_rel: [u8; 4] = [4u8, 0u8, 0u8, 0u8];
-    let tgt_ok: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
-    require_ok(tgt_ok.status == |fiv|::FIV_OK && tgt_ok.address == 0x1008u64);
-    require_ok(|fiv|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
+    let target_ok: |final_image_validation|::TargetAddrResult = |final_image_validation|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
+    require_ok(target_ok.status == |final_image_validation|::FIV_OK && target_ok.address == 0x1008u64);
+    require_ok(|final_image_validation|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |final_image_validation|::FIV_OK);
 
     // terminal_image_validation (non-ordinary root fails closed with TIV_ERR_NOT_ORDINARY_ROOT)
-    mutable inp: |tiv|::TerminalImageValidationInput;
+    mutable inp: |terminal_image_validation|::TerminalImageValidationInput;
     inp.is_ordinary_image_root = false;
-    let empty_relocs: [|fit|::ObjectRelocationRow; 0] = [];
-    let empty_placed: [|tiv|::PlacedExecutableRegionRow; 0] = [];
-    let empty_priv_fns: [|tiv|::PrivateFunctionValidationRow; 0] = [];
-    let empty_priv_helpers: [|tiv|::PrivateHelperRow; 0] = [];
-    let empty_ns: [|tiv|::NamespaceTargetsSlice; 0] = [];
-    let empty_nl_layouts: [|fit|::NativeCodeLayoutRow; 0] = [];
+    let empty_relocations: [|final_image_targets|::ObjectRelocationRow; 0] = [];
+    let empty_placed: [|terminal_image_validation|::PlacedExecutableRegionRow; 0] = [];
+    let empty_priv_functions: [|terminal_image_validation|::PrivateFunctionValidationRow; 0] = [];
+    let empty_priv_helpers: [|terminal_image_validation|::PrivateHelperRow; 0] = [];
+    let empty_ns: [|terminal_image_validation|::NamespaceTargetsSlice; 0] = [];
+    let empty_nl_layouts: [|final_image_targets|::NativeCodeLayoutRow; 0] = [];
     let empty_u64: [u64; 0] = [];
-    let empty_nl_addrs: [|fit|::NativeCodeLayoutAddressRow; 0] = [];
-    let empty_bl_addrs: [|fit|::ByteLiteralAddressRow; 0] = [];
-    let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
-    let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
+    let empty_nl_addrs: [|final_image_targets|::NativeCodeLayoutAddressRow; 0] = [];
+    let empty_bl_addrs: [|final_image_targets|::ByteLiteralAddressRow; 0] = [];
+    let empty_cb_calls: [|final_image_targets|::CallbackForeignCallRow; 0] = [];
+    let empty_cb_addrs: [|final_image_targets|::CallbackAddressRow; 0] = [];
     mutable seen: [u8; 1] = [0u8];
-    let tiv_res: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
+    let tiv_result: |terminal_image_validation|::TerminalImageValidationResult = |terminal_image_validation|::validate_terminal_image(
         @inp,
         @empty_bytes[..],
-        @empty_relocs[..],
+        @empty_relocations[..],
         @empty_placed[..],
-        @empty_fns[..],
-        @empty_priv_fns[..],
+        @empty_functions[..],
+        @empty_priv_functions[..],
         @empty_priv_helpers[..],
         @empty_ns[..],
         @empty_cd_addrs[..],
-        @empty_cd_descs[..],
+        @empty_cd_descriptors[..],
         @empty_cd_cells[..],
         @empty_nl_layouts[..],
         @empty_u64[..],
@@ -1166,27 +1245,33 @@ public machine test_validation_inputs(
         @empty_bl_addrs[..],
         @empty_cb_calls[..],
         @empty_cb_addrs[..],
-        @empty_fns[..],
+        @empty_functions[..],
         @empty_bytes[..],
         @empty_bytes[..],
         @empty_bytes[..],
         @mutable seen[..]
     );
-    require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
+    require_ok(tiv_result.status == |terminal_image_validation|::TIV_ERR_NOT_ORDINARY_ROOT);
 
     // unwind_check and Mach-O imports
-    let macho_ok: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
-    require_ok(macho_ok.status == |fit|::FIT_OK && macho_ok.referenced_imports == 0u64);
-    let pad_ok: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(16u64, 2u64);
-    require_ok(pad_ok.status == |fiv|::FIV_OK && pad_ok.address >= 16u64);
-    let rva_ok: |uw|::PeTextRvaResult = |uw|::compute_pe_text_rva(0x140001000u64, 0x140000000u64);
-    require_ok(rva_ok.status == |uw|::UW_OK && rva_ok.text_rva == 0x1000u32);
-    let rva_bad: |uw|::PeTextRvaResult = |uw|::compute_pe_text_rva(0x1000u64, 0x140000000u64);
-    require_ok(rva_bad.status != |uw|::UW_OK);
-    let reg_ok: |uw|::UnwindRegResult = |uw|::parse_unwind_register("rbx");
-    require_ok(reg_ok.status == |uw|::UW_OK);
-    let reg_bad: |uw|::UnwindRegResult = |uw|::parse_unwind_register("not_a_reg");
-    require_ok(reg_bad.status != |uw|::UW_OK);
+    let macho_ok: |final_image_targets|::MachoImportPaddedResult = |final_image_targets|::macho_referenced_import_data_len(
+        0u8,
+        16u64,
+        @empty_bytes[..],
+        @empty_relocations[..],
+        @mutable seen[..]
+    );
+    require_ok(macho_ok.status == |final_image_targets|::FIT_OK && macho_ok.referenced_imports == 0u64);
+    let pad_ok: |final_image_validation|::TargetAddrResult = |final_image_validation|::macho_import_padded_data_len(16u64, 2u64);
+    require_ok(pad_ok.status == |final_image_validation|::FIV_OK && pad_ok.address >= 16u64);
+    let rva_ok: |unwind_check|::PeTextRvaResult = |unwind_check|::compute_pe_text_rva(0x140001000u64, 0x140000000u64);
+    require_ok(rva_ok.status == |unwind_check|::UW_OK && rva_ok.text_rva == 0x1000u32);
+    let rva_bad: |unwind_check|::PeTextRvaResult = |unwind_check|::compute_pe_text_rva(0x1000u64, 0x140000000u64);
+    require_ok(rva_bad.status != |unwind_check|::UW_OK);
+    let register_ok: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register("rbx");
+    require_ok(register_ok.status == |unwind_check|::UW_OK);
+    let register_bad: |unwind_check|::UnwindRegResult = |unwind_check|::parse_unwind_register("not_a_reg");
+    require_ok(register_bad.status != |unwind_check|::UW_OK);
 }
 
 public machine test_direct_call_relocation(
@@ -1196,27 +1281,27 @@ public machine test_direct_call_relocation(
     crashes? Trap
 {
     mutable x86: [u8; 6] = [0xe8, 0, 0, 0, 0, 0xc3];
-    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 0, 5));
-    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 6));
-    require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 0));
+    require_ok(!|image_emission|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 0, 5));
+    require_ok(!|image_emission|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 6));
+    require_ok(|image_emission|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 0));
     require_ok(x86[1] == 0xfb && x86[4] == 0xff);
-    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 0));
+    require_ok(!|image_emission|::resolve_direct_call(|target_profile|::ARCH_X86_64, @mutable x86[..], 1, 0));
     mutable arm: [u8; 8] = [0, 0, 0, 0x94, 0, 0, 0, 0];
-    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 3));
-    require_ok(!|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 4, 0));
-    require_ok(|ie|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 4));
+    require_ok(!|image_emission|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 3));
+    require_ok(!|image_emission|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 4, 0));
+    require_ok(|image_emission|::resolve_direct_call(|target_profile|::ARCH_AARCH64, @mutable arm[..], 0, 4));
     require_ok(arm[0] == 1 && arm[3] == 0x94);
 }
 
 machine put_u16_le_ie(
-    buf: @mutable [u8],
-    off: u64,
+    buffer: @mutable [u8],
+    offset: u64,
     val: u16
 )
-    requires buf.length >= 2u64 && off <= buf.length - 2u64
+    requires buffer.length >= 2u64 && offset <= buffer.length - 2u64
 {
-    buf[off] = (val & 255u16) as u8;
-    buf[off + 1u64] = ((val >> 8u16) & 255u16) as u8;
+    buffer[offset] = (val & 255u16) as u8;
+    buffer[offset + 1u64] = ((val >> 8u16) & 255u16) as u8;
 }
 
 public machine test_validate_pe_unwind_image_round_trip(
@@ -1259,18 +1344,18 @@ public machine test_validate_pe_unwind_image_round_trip(
     put_u16_le_ie(@mutable img[..], 0x144u64, 0x3208u16);
     put_u16_le_ie(@mutable img[..], 0x146u64, 0x3004u16);
 
-    let planned_frames: [|uw|::PlannedUnwindFrame; 1] = [|uw|::PlannedUnwindFrame { begin_rva: 0x1020u32, end_rva: 0x1060u32, frame_bytes: 40u64, saved_start: 0u64, saved_count: 1u64 }];
-    let planned_saved: [|ur|::PeSavedRegister; 1] = [|ur|::PeSavedRegister { reg_class: |ur|::PE_REG_X86_GPR, reg_num: 3u8, offset: 32u64 }];
-    mutable secs: [|ur|::PeSectionSpan; 4];
-    mutable got_frames: [|ur|::PeFunctionFrame; 4];
-    mutable got_saved: [|ur|::PeSavedRegister; 8];
+    let planned_frames: [|unwind_check|::PlannedUnwindFrame; 1] = [|unwind_check|::PlannedUnwindFrame { begin_rva: 0x1020u32, end_rva: 0x1060u32, frame_bytes: 40u64, saved_start: 0u64, saved_count: 1u64 }];
+    let planned_saved: [|records|::PeSavedRegister; 1] = [|records|::PeSavedRegister { reg_class: |records|::PE_REG_X86_GPR, reg_num: 3u8, offset: 32u64 }];
+    mutable secs: [|records|::PeSectionSpan; 4];
+    mutable got_frames: [|records|::PeFunctionFrame; 4];
+    mutable got_saved: [|records|::PeSavedRegister; 8];
     mutable got_epis: [u32; 8];
-    mutable child_x64: [|ur|::X64SavedRegister; 8];
-    mutable epi_tmp: [|ur|::PeSavedRegister; 8];
-    mutable ord_frames: [|uw|::PlannedUnwindFrame; 4];
-    mutable ord_saved: [|ur|::PeSavedRegister; 8];
+    mutable child_x64: [|records|::X64SavedRegister; 8];
+    mutable epilogue_register_scratch: [|records|::PeSavedRegister; 8];
+    mutable ord_frames: [|unwind_check|::PlannedUnwindFrame; 4];
+    mutable ord_saved: [|records|::PeSavedRegister; 8];
 
-    let ok_res: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+    let success_result: |unwind_check|::PeUnwindValidateResult = |unwind_check|::validate_pe_unwind_image(
         @img[..],
         0x140001000u64,
         @planned_frames[..],
@@ -1280,15 +1365,15 @@ public machine test_validate_pe_unwind_image_round_trip(
         @mutable got_saved[..],
         @mutable got_epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..],
+        @mutable epilogue_register_scratch[..],
         @mutable ord_frames[..],
         @mutable ord_saved[..]
     );
-    require_ok(ok_res.status == |uw|::UW_OK && ok_res.found_frames == 1u64);
+    require_ok(success_result.status == |unwind_check|::UW_OK && success_result.found_frames == 1u64);
 
     // Negative 1: planned frame mismatch (wrong frame_bytes).
-    let bad_plan: [|uw|::PlannedUnwindFrame; 1] = [|uw|::PlannedUnwindFrame { begin_rva: 0x1020u32, end_rva: 0x1060u32, frame_bytes: 48u64, saved_start: 0u64, saved_count: 1u64 }];
-    let mis_res: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+    let bad_plan: [|unwind_check|::PlannedUnwindFrame; 1] = [|unwind_check|::PlannedUnwindFrame { begin_rva: 0x1020u32, end_rva: 0x1060u32, frame_bytes: 48u64, saved_start: 0u64, saved_count: 1u64 }];
+    let mis_result: |unwind_check|::PeUnwindValidateResult = |unwind_check|::validate_pe_unwind_image(
         @img[..],
         0x140001000u64,
         @bad_plan[..],
@@ -1298,14 +1383,14 @@ public machine test_validate_pe_unwind_image_round_trip(
         @mutable got_saved[..],
         @mutable got_epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..],
+        @mutable epilogue_register_scratch[..],
         @mutable ord_frames[..],
         @mutable ord_saved[..]
     );
-    require_ok(mis_res.status == |uw|::UW_ERR_FRAME_MISMATCH);
+    require_ok(mis_result.status == |unwind_check|::UW_ERR_FRAME_MISMATCH);
 
     // Negative 2: text address below ImageBase.
-    let low_res: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+    let low_result: |unwind_check|::PeUnwindValidateResult = |unwind_check|::validate_pe_unwind_image(
         @img[..],
         0x1000u64,
         @planned_frames[..],
@@ -1315,15 +1400,15 @@ public machine test_validate_pe_unwind_image_round_trip(
         @mutable got_saved[..],
         @mutable got_epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..],
+        @mutable epilogue_register_scratch[..],
         @mutable ord_frames[..],
         @mutable ord_saved[..]
     );
-    require_ok(low_res.status == |uw|::UW_ERR_TEXT_BELOW_BASE);
+    require_ok(low_result.status == |unwind_check|::UW_ERR_TEXT_BELOW_BASE);
 
     // Negative 3: corrupted UNWIND_INFO version fails closed with UW_ERR_DECODE_FAILED.
     img[0x140u64] = 2u8;
-    let bad_dec: |uw|::PeUnwindValidateResult = |uw|::validate_pe_unwind_image(
+    let bad_dec: |unwind_check|::PeUnwindValidateResult = |unwind_check|::validate_pe_unwind_image(
         @img[..],
         0x140001000u64,
         @planned_frames[..],
@@ -1333,9 +1418,9 @@ public machine test_validate_pe_unwind_image_round_trip(
         @mutable got_saved[..],
         @mutable got_epis[..],
         @mutable child_x64[..],
-        @mutable epi_tmp[..],
+        @mutable epilogue_register_scratch[..],
         @mutable ord_frames[..],
         @mutable ord_saved[..]
     );
-    require_ok(bad_dec.status == |uw|::UW_ERR_DECODE_FAILED && bad_dec.decode_status == |ur|::PE_UW_ERR_BAD_INFO);
+    require_ok(bad_dec.status == |unwind_check|::UW_ERR_DECODE_FAILED && bad_dec.decode_status == |records|::PE_UW_ERR_BAD_INFO);
 }

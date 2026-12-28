@@ -3,12 +3,12 @@
 // aligned frame addresses, and canonical integer constant materialization.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/frame_protocol.rs` 1:1.
 
-use {compiler_foundation}/language-core/machine/native_arch.omg as na;
-use {backend_target}/features/aarch64_features.omg as af;
-use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
-use {backend_target_aarch64}/model/frame_protocol.omg as tfp;
-use encoding/immediate_offset.omg as io;
-use encoding/scalar_float_and_system_forms.omg as sfs;
+use {compiler_foundation}/language-core/machine/native_arch.omg as native_architecture;
+use {backend_target}/features/aarch64_features.omg;
+use {backend_calling_conventions}/layout/frame_unwind.omg;
+use {backend_target_aarch64}/model/frame_protocol.omg;
+use encoding/immediate_offset.omg;
+use encoding/scalar_float_and_system_forms.omg;
 
 public const ISA_FRAME_OK: u8 = 0u8;
 public const ISA_FRAME_ERR_MODEL_MISMATCH: u8 = 1u8;
@@ -76,13 +76,14 @@ public machine pairable_registers(
     second_kind: u8,
     second_num: u8
 ) -> bool8 {
-    let outcome: bool8 = match first_kind == |tfp|::REG_KIND_X && second_kind == |tfp|::REG_KIND_X {
+    let outcome: bool8 = match first_kind == |frame_protocol|::REG_KIND_X && second_kind == |frame_protocol|::REG_KIND_X {
         true -> {
             (first_num >= 19u8 && first_num <= 27u8 && second_num == first_num + 1u8) || (first_num >= 19u8 && first_num <= 27u8 && second_num == 30u8
                 && ((first_num - 19u8) % 2u8) == 0u8) || (first_num == 29u8 && second_num == 30u8)
         },
         _ -> {
-            first_kind == |tfp|::REG_KIND_D && second_kind == |tfp|::REG_KIND_D && first_num >= 8u8 && first_num <= 14u8 && second_num == first_num + 1u8
+            first_kind == |frame_protocol|::REG_KIND_D && second_kind == |frame_protocol|::REG_KIND_D && first_num >= 8u8 && first_num <= 14u8
+                && second_num == first_num + 1u8
         }
     };
     outcome
@@ -91,18 +92,18 @@ public machine pairable_registers(
 machine to_machine_register(
     kind: u8,
     number: u8
-) -> |na|::MachineRegister {
-    transition kind == |tfp|::REG_KIND_X {
-        true -> |na|::reg_aarch64_x(number),
-        _ -> |na|::reg_aarch64_v(number)
+) -> |native_architecture|::MachineRegister {
+    transition kind == |frame_protocol|::REG_KIND_X {
+        true -> |native_architecture|::reg_aarch64_x(number),
+        _ -> |native_architecture|::reg_aarch64_v(number)
     }
 }
 
 machine append_sized_memory(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
-    reg_kind: u8,
-    reg_num: u8,
+    register_kind: u8,
+    register_num: u8,
     base_register: u8,
     offset_bytes: u64,
     has_scratch: bool8,
@@ -110,18 +111,18 @@ machine append_sized_memory(
     byte_size: u8,
     load: bool8
 ) -> SmallEncodedResult
-    requires position <= out.length && reg_num < 32u8 && base_register < 32u8 && scratch < 32u8
-    ensures result.len <= out.length
+    requires position <= output_bytes.length && register_num < 32u8 && base_register < 32u8 && scratch < 32u8
+    ensures result.len <= output_bytes.length
 {
     let outcome: SmallEncodedResult = match byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8 {
         true -> {
             let bs64: u64 = byte_size as u64;
             let naturally_aligned: bool8 = (offset_bytes % bs64) == 0u64;
-            match reg_kind == |tfp|::REG_KIND_Q && !naturally_aligned {
+            match register_kind == |frame_protocol|::REG_KIND_Q && !naturally_aligned {
                 true -> SmallEncodedResult { error: ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE, len: position },
                 _ -> {
-                    let base_opcode: u32 = match reg_kind {
-                        |tfp|::REG_KIND_X -> {
+                    let base_opcode: u32 = match register_kind {
+                        |frame_protocol|::REG_KIND_X -> {
                             match byte_size {
                                 1u8 -> 956301312u32, // 0x3900_0000
                                 2u8 -> 2030043136u32, // 0x7900_0000
@@ -130,14 +131,14 @@ machine append_sized_memory(
                                 _ -> 0u32
                             }
                         },
-                        |tfp|::REG_KIND_D -> {
+                        |frame_protocol|::REG_KIND_D -> {
                             match byte_size {
                                 4u8 -> 3170893824u32, // 0xbd00_0000
                                 8u8 -> 4244635648u32, // 0xfd00_0000
                                 _ -> 0u32
                             }
                         },
-                        |tfp|::REG_KIND_Q -> {
+                        |frame_protocol|::REG_KIND_Q -> {
                             match byte_size {
                                 16u8 -> 1031798784u32, // 0x3d80_0000
                                 _ -> 0u32
@@ -157,19 +158,23 @@ machine append_sized_memory(
                                 true -> {
                                     match has_scratch {
                                         true -> {
-                                            let first_value: |io|::AppendBytesResult = |io|::append_address_bytes(
-                                                out,
+                                            let after_address_bytes: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_address_bytes(
+                                                output_bytes,
                                                 position,
                                                 scratch,
                                                 base_register,
                                                 offset_bytes
                                             );
-                                            match first_value.ok {
+                                            match after_address_bytes.ok {
                                                 true -> {
-                                                    let width: u32 = operation | ((scratch as u32) << 5u32) | (reg_num as u32);
-                                                    let second_value: |io|::AppendBytesResult = |io|::append_word(out, first_value.next_len, width);
-                                                    match second_value.ok {
-                                                        true -> SmallEncodedResult { error: ISA_FRAME_OK, len: second_value.next_len },
+                                                    let width: u32 = operation | ((scratch as u32) << 5u32) | (register_num as u32);
+                                                    let after_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(
+                                                        output_bytes,
+                                                        after_address_bytes.next_len,
+                                                        width
+                                                    );
+                                                    match after_word.ok {
+                                                        true -> SmallEncodedResult { error: ISA_FRAME_OK, len: after_word.next_len },
                                                         _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: position }
                                                     }
                                                 },
@@ -183,8 +188,8 @@ machine append_sized_memory(
                                     let scaled_full: u64 = offset_bytes / bs64;
                                     match scaled_full <= 4095u64 {
                                         true -> {
-                                            let word: u32 = operation | (((scaled_full as u32) & 4095u32) << 10u32) | ((base_register as u32) << 5u32) | (reg_num as u32);
-                                            let high_word: |io|::AppendBytesResult = |io|::append_word(out, position, word);
+                                            let word: u32 = operation | (((scaled_full as u32) & 4095u32) << 10u32) | ((base_register as u32) << 5u32) | (register_num as u32);
+                                            let high_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(output_bytes, position, word);
                                             match high_word.ok {
                                                 true -> SmallEncodedResult { error: ISA_FRAME_OK, len: high_word.next_len },
                                                 _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: position }
@@ -193,10 +198,10 @@ machine append_sized_memory(
                                         _ -> {
                                             match has_scratch {
                                                 true -> {
-                                                    let low_word: |io|::AppendBytesResult = |io|::append_page_step_bytes(
-                                                        out,
+                                                    let low_word: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_page_step_bytes(
+                                                        output_bytes,
                                                         position,
-                                                        |io|::ADD_IMMEDIATE,
+                                                        |immediate_offset|::ADD_IMMEDIATE,
                                                         scratch,
                                                         base_register,
                                                         offset_bytes >> 12u64
@@ -204,8 +209,12 @@ machine append_sized_memory(
                                                     match low_word.ok {
                                                         true -> {
                                                             let rem_scaled: u32 = (((offset_bytes & 4095u64) / bs64) as u32) & 4095u32;
-                                                            let window: u32 = operation | (rem_scaled << 10u32) | ((scratch as u32) << 5u32) | (reg_num as u32);
-                                                            let right_value: |io|::AppendBytesResult = |io|::append_word(out, low_word.next_len, window);
+                                                            let window: u32 = operation | (rem_scaled << 10u32) | ((scratch as u32) << 5u32) | (register_num as u32);
+                                                            let right_value: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(
+                                                                output_bytes,
+                                                                low_word.next_len,
+                                                                window
+                                                            );
                                                             match right_value.ok {
                                                                 true -> SmallEncodedResult { error: ISA_FRAME_OK, len: right_value.next_len },
                                                                 _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: position }
@@ -231,7 +240,7 @@ machine append_sized_memory(
 }
 
 machine append_pair_memory(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     first_kind: u8,
     first_num: u8,
@@ -240,13 +249,13 @@ machine append_pair_memory(
     offset_bytes: u64,
     load: bool8
 ) -> SmallEncodedResult
-    requires position <= out.length && first_num < 32u8 && second_num < 32u8
-    ensures result.len <= out.length
+    requires position <= output_bytes.length && first_num < 32u8 && second_num < 32u8
+    ensures result.len <= output_bytes.length
 {
-    let outcome: SmallEncodedResult = match (offset_bytes % 8u64) == 0u64 && offset_bytes <= |tfp|::MAX_DIRECT_SAVE_OFFSET_BYTES {
+    let outcome: SmallEncodedResult = match (offset_bytes % 8u64) == 0u64 && offset_bytes <= |frame_protocol|::MAX_DIRECT_SAVE_OFFSET_BYTES {
         true -> {
             let imm7: u32 = (offset_bytes / 8u64) as u32;
-            let base: u32 = match first_kind == |tfp|::REG_KIND_X && second_kind == |tfp|::REG_KIND_X {
+            let base: u32 = match first_kind == |frame_protocol|::REG_KIND_X && second_kind == |frame_protocol|::REG_KIND_X {
                 true -> {
                     match load {
                         true -> 2839543808u32, // 0xa940_0000
@@ -254,7 +263,7 @@ machine append_pair_memory(
                     }
                 },
                 _ -> {
-                    match first_kind == |tfp|::REG_KIND_D && second_kind == |tfp|::REG_KIND_D {
+                    match first_kind == |frame_protocol|::REG_KIND_D && second_kind == |frame_protocol|::REG_KIND_D {
                         true -> {
                             match load {
                                 true -> 1832910848u32, // 0x6d40_0000
@@ -269,7 +278,7 @@ machine append_pair_memory(
                 true -> SmallEncodedResult { error: ISA_FRAME_ERR_NON_CANONICAL_SLOTS, len: position },
                 _ -> {
                     let word: u32 = base | (imm7 << 15u32) | ((second_num as u32) << 10u32) | 992u32 | (first_num as u32);
-                    let range_value: |io|::AppendBytesResult = |io|::append_word(out, position, word);
+                    let range_value: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(output_bytes, position, word);
                     match range_value.ok {
                         true -> SmallEncodedResult { error: ISA_FRAME_OK, len: range_value.next_len },
                         _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: position }
@@ -285,7 +294,7 @@ machine append_pair_memory(
 machine append_stack_adjust(
     out: @mutable [u8],
     position: u64,
-    steps: @mutable [|fu|::FrameProtocolStep],
+    steps: @mutable [|frame_unwind|::FrameProtocolStep],
     step_count: u64,
     amount: u64,
     subtract: bool8
@@ -294,8 +303,8 @@ machine append_stack_adjust(
     ensures result.next_len <= out.length && result.next_steps <= steps.length
 {
     let opcode: u32 = match subtract {
-        true -> |io|::SUBTRACT_IMMEDIATE,
-        _ -> |io|::ADD_IMMEDIATE
+        true -> |immediate_offset|::SUBTRACT_IMMEDIATE,
+        _ -> |immediate_offset|::ADD_IMMEDIATE
     };
     let r_pages: AppendStepResult = emit_pages(out, position, steps, step_count, opcode, amount >> 12u64);
     let outcome: AppendStepResult = match r_pages.ok {
@@ -304,15 +313,15 @@ machine append_stack_adjust(
             match low == 0u64 {
                 true -> r_pages,
                 _ -> {
-                    let width: u32 = |io|::step_word(opcode, false, low, 31u8, 31u8);
-                    let wr: |io|::AppendBytesResult = |io|::append_word(out, r_pages.next_len, width);
+                    let width: u32 = |immediate_offset|::step_word(opcode, false, low, 31u8, 31u8);
+                    let wr: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(out, r_pages.next_len, width);
                     match wr.ok {
                         true -> {
-                            let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(
+                            let pr: |frame_unwind|::PushStepResult = |frame_unwind|::push_frame_protocol_step(
                                 steps,
                                 r_pages.next_steps,
                                 wr.next_len,
-                                |fu|::effect_adjust_stack(low as u32)
+                                |frame_unwind|::effect_adjust_stack(low as u32)
                             );
                             match pr.ok && pr.next_len <= steps.length {
                                 true -> AppendStepResult { ok: true, next_len: wr.next_len, next_steps: pr.next_len },
@@ -337,15 +346,15 @@ machine append_stack_adjust(
     outcome
 
     machine emit_pages(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         opcode: u32,
         remaining: u64
     ) -> AppendStepResult
-        requires position <= out.length && step_count <= steps.length
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires position <= output_bytes.length && step_count <= steps.length
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
         terminates by remaining
     {
         let outcome: AppendStepResult = match remaining == 0u64 {
@@ -355,14 +364,19 @@ machine append_stack_adjust(
                     true -> remaining,
                     _ -> 4095u64
                 };
-                let width: u32 = |io|::step_word(opcode, true, chunk, 31u8, 31u8);
-                let wr: |io|::AppendBytesResult = |io|::append_word(out, position, width);
+                let width: u32 = |immediate_offset|::step_word(opcode, true, chunk, 31u8, 31u8);
+                let wr: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(output_bytes, position, width);
                 match wr.ok {
                     true -> {
                         let moved: u32 = (chunk as u32) << 12u32;
-                        let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, wr.next_len, |fu|::effect_adjust_stack(moved));
+                        let pr: |frame_unwind|::PushStepResult = |frame_unwind|::push_frame_protocol_step(
+                            steps,
+                            step_count,
+                            wr.next_len,
+                            |frame_unwind|::effect_adjust_stack(moved)
+                        );
                         match pr.ok && pr.next_len <= steps.length {
-                            true -> emit_pages(out, wr.next_len, steps, pr.next_len, opcode, remaining - chunk),
+                            true -> emit_pages(output_bytes, wr.next_len, steps, pr.next_len, opcode, remaining - chunk),
                             _ -> AppendStepResult { ok: false, next_len: wr.next_len, next_steps: step_count }
                         }
                     },
@@ -377,10 +391,10 @@ machine append_stack_adjust(
 machine append_frame_allocation(
     out: @mutable [u8],
     position: u64,
-    steps: @mutable [|fu|::FrameProtocolStep],
+    steps: @mutable [|frame_unwind|::FrameProtocolStep],
     step_count: u64,
     bytes: u64,
-    probe: |tfp|::Aarch64StackProbe
+    probe: |frame_protocol|::Aarch64StackProbe
 ) -> AppendStepResult
     requires position <= out.length && step_count <= steps.length
     ensures result.next_len <= out.length && result.next_steps <= steps.length
@@ -397,15 +411,15 @@ machine append_frame_allocation(
     outcome
 
     machine emit_probes(
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         remaining: u64,
         interval: u64
     ) -> AppendStepResult
-        requires position <= out.length && step_count <= steps.length && interval > 0u64
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires position <= output_bytes.length && step_count <= steps.length && interval > 0u64
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
         terminates by remaining
     {
         let outcome: AppendStepResult = match remaining == 0u64 {
@@ -415,15 +429,20 @@ machine append_frame_allocation(
                     true -> remaining,
                     _ -> interval
                 };
-                let adj: AppendStepResult = append_stack_adjust(out, position, steps, step_count, chunk, true);
+                let adj: AppendStepResult = append_stack_adjust(output_bytes, position, steps, step_count, chunk, true);
                 match adj.ok {
                     true -> {
-                        let wr: |io|::AppendBytesResult = |io|::append_word(out, adj.next_len, 4181722111u32); // ldr xzr, [sp]
+                        let wr: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_word(output_bytes, adj.next_len, 4181722111u32); // ldr xzr, [sp]
                         match wr.ok {
                             true -> {
-                                let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, adj.next_steps, wr.next_len, |fu|::effect_unchanged());
+                                let pr: |frame_unwind|::PushStepResult = |frame_unwind|::push_frame_protocol_step(
+                                    steps,
+                                    adj.next_steps,
+                                    wr.next_len,
+                                    |frame_unwind|::effect_unchanged()
+                                );
                                 match pr.ok && pr.next_len <= steps.length {
-                                    true -> emit_probes(out, wr.next_len, steps, pr.next_len, remaining - chunk, interval),
+                                    true -> emit_probes(output_bytes, wr.next_len, steps, pr.next_len, remaining - chunk, interval),
                                     _ -> AppendStepResult { ok: false, next_len: wr.next_len, next_steps: adj.next_steps }
                                 }
                             },
@@ -446,16 +465,16 @@ public machine encode_aapcs64_frame_protocol(
     model_identity: @[u8; 32],
     canonical_model_identity: @[u8; 32],
     frame_size_bytes: u64,
-    probe: |tfp|::Aarch64StackProbe,
-    slots: @[|tfp|::Aarch64FrameSlot],
+    probe: |frame_protocol|::Aarch64StackProbe,
+    slots: @[|frame_protocol|::Aarch64FrameSlot],
     prologue_out: @mutable [u8],
     epilogue_out: @mutable [u8],
-    prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
-    epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+    prologue_steps_out: @mutable [|frame_unwind|::FrameProtocolStep],
+    epilogue_steps_out: @mutable [|frame_unwind|::FrameProtocolStep]
 ) -> EncodedFrameResult {
-    let model_ok: bool8 = |af|::digest32_eq(model_identity, canonical_model_identity);
-    let plan: |tfp|::Aarch64FramePlanResult = |tfp|::plan_aapcs64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
-    let outcome: EncodedFrameResult = match plan.error != |tfp|::FRAME_OK {
+    let model_ok: bool8 = |aarch64_features|::digest32_eq(model_identity, canonical_model_identity);
+    let plan: |frame_protocol|::Aarch64FramePlanResult = |frame_protocol|::plan_aapcs64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
+    let outcome: EncodedFrameResult = match plan.error != |frame_protocol|::FRAME_OK {
         true -> frame_err(plan.error),
         _ -> {
             match plan.split_lower_bytes > frame_size_bytes || plan.scratch >= 32u8 {
@@ -505,19 +524,22 @@ public machine encode_aapcs64_frame_protocol(
     outcome
 
     machine encode_frame_buffered(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         upper_bytes: u64,
-        probe: |tfp|::Aarch64StackProbe,
+        probe: |frame_protocol|::Aarch64StackProbe,
         has_scratch: bool8,
         scratch: u8,
         first_param: AppendStepResult,
-        prologue_out: @mutable [u8],
-        epilogue_out: @mutable [u8],
-        prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
-        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+        prologue_output: @mutable [u8],
+        epilogue_output: @mutable [u8],
+        prologue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep],
+        epilogue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep]
     ) -> EncodedFrameResult
-        requires slots.length <= 64u64 && scratch < 32u8 && first_param.next_len <= prologue_out.length && first_param.next_steps <= prologue_steps_out.length
+        requires slots.length <= 64u64
+            && scratch < 32u8
+            && first_param.next_len <= prologue_output.length
+            && first_param.next_steps <= prologue_steps_output.length
     {
         mutable transfers: [SlotTransfer; 64];
         let planned: PlanTransfersResult = plan_transfers(slots, lower_bytes, 0u64, @mutable transfers[..], 0u64);
@@ -528,9 +550,9 @@ public machine encode_aapcs64_frame_protocol(
                     @transfers[..],
                     planned.count,
                     0u64,
-                    prologue_out,
+                    prologue_output,
                     first_param.next_len,
-                    prologue_steps_out,
+                    prologue_steps_output,
                     first_param.next_steps,
                     has_scratch,
                     scratch
@@ -538,22 +560,22 @@ public machine encode_aapcs64_frame_protocol(
                 match !second_param.ok {
                     true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                     _ -> {
-                        let p2: AppendStepResult = finish_prologue(second_param, lower_bytes, probe, prologue_out, prologue_steps_out);
-                        let e0: AppendStepResult = begin_epilogue(lower_bytes, epilogue_out, epilogue_steps_out);
+                        let p2: AppendStepResult = finish_prologue(second_param, lower_bytes, probe, prologue_output, prologue_steps_output);
+                        let e0: AppendStepResult = begin_epilogue(lower_bytes, epilogue_output, epilogue_steps_output);
                         match !p2.ok || !e0.ok {
                             true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                             _ -> {
                                 let e1: AppendStepResult = emit_transfers_rev(
                                     @transfers[..],
                                     planned.count,
-                                    epilogue_out,
+                                    epilogue_output,
                                     e0.next_len,
-                                    epilogue_steps_out,
+                                    epilogue_steps_output,
                                     e0.next_steps,
                                     has_scratch,
                                     scratch
                                 );
-                                finish_epilogue(p2, e1, upper_bytes, epilogue_out, epilogue_steps_out)
+                                finish_epilogue(p2, e1, upper_bytes, epilogue_output, epilogue_steps_output)
                             }
                         }
                     }
@@ -564,19 +586,19 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine encode_frame_streaming(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         upper_bytes: u64,
-        probe: |tfp|::Aarch64StackProbe,
+        probe: |frame_protocol|::Aarch64StackProbe,
         has_scratch: bool8,
         scratch: u8,
         first_param: AppendStepResult,
-        prologue_out: @mutable [u8],
-        epilogue_out: @mutable [u8],
-        prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
-        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+        prologue_output: @mutable [u8],
+        epilogue_output: @mutable [u8],
+        prologue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep],
+        epilogue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep]
     ) -> EncodedFrameResult
-        requires scratch < 32u8 && first_param.next_len <= prologue_out.length && first_param.next_steps <= prologue_steps_out.length
+        requires scratch < 32u8 && first_param.next_len <= prologue_output.length && first_param.next_steps <= prologue_steps_output.length
     {
         let counted: PlanTransfersResult = count_transfers_stream(slots, lower_bytes, 0u64, 0u64);
         let outcome: EncodedFrameResult = match counted.error != ISA_FRAME_OK {
@@ -586,9 +608,9 @@ public machine encode_aapcs64_frame_protocol(
                     slots,
                     lower_bytes,
                     0u64,
-                    prologue_out,
+                    prologue_output,
                     first_param.next_len,
-                    prologue_steps_out,
+                    prologue_steps_output,
                     first_param.next_steps,
                     has_scratch,
                     scratch
@@ -596,8 +618,8 @@ public machine encode_aapcs64_frame_protocol(
                 match !second_param.ok {
                     true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                     _ -> {
-                        let p2: AppendStepResult = finish_prologue(second_param, lower_bytes, probe, prologue_out, prologue_steps_out);
-                        let e0: AppendStepResult = begin_epilogue(lower_bytes, epilogue_out, epilogue_steps_out);
+                        let p2: AppendStepResult = finish_prologue(second_param, lower_bytes, probe, prologue_output, prologue_steps_output);
+                        let e0: AppendStepResult = begin_epilogue(lower_bytes, epilogue_output, epilogue_steps_output);
                         match !p2.ok || !e0.ok {
                             true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                             _ -> {
@@ -605,14 +627,14 @@ public machine encode_aapcs64_frame_protocol(
                                     slots,
                                     lower_bytes,
                                     counted.count,
-                                    epilogue_out,
+                                    epilogue_output,
                                     e0.next_len,
-                                    epilogue_steps_out,
+                                    epilogue_steps_output,
                                     e0.next_steps,
                                     has_scratch,
                                     scratch
                                 );
-                                finish_epilogue(p2, e1, upper_bytes, epilogue_out, epilogue_steps_out)
+                                finish_epilogue(p2, e1, upper_bytes, epilogue_output, epilogue_steps_output)
                             }
                         }
                     }
@@ -625,28 +647,28 @@ public machine encode_aapcs64_frame_protocol(
     machine finish_prologue(
         second_param: AppendStepResult,
         lower_bytes: u64,
-        probe: |tfp|::Aarch64StackProbe,
-        prologue_out: @mutable [u8],
-        prologue_steps_out: @mutable [|fu|::FrameProtocolStep]
+        probe: |frame_protocol|::Aarch64StackProbe,
+        prologue_output: @mutable [u8],
+        prologue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep]
     ) -> AppendStepResult
-        requires second_param.next_len <= prologue_out.length && second_param.next_steps <= prologue_steps_out.length
-        ensures result.next_len <= prologue_out.length && result.next_steps <= prologue_steps_out.length
+        requires second_param.next_len <= prologue_output.length && second_param.next_steps <= prologue_steps_output.length
+        ensures result.next_len <= prologue_output.length && result.next_steps <= prologue_steps_output.length
     {
         transition lower_bytes != 0u64 {
-            true -> append_frame_allocation(prologue_out, second_param.next_len, prologue_steps_out, second_param.next_steps, lower_bytes, probe),
+            true -> append_frame_allocation(prologue_output, second_param.next_len, prologue_steps_output, second_param.next_steps, lower_bytes, probe),
             _ -> second_param
         }
     }
 
     machine begin_epilogue(
         lower_bytes: u64,
-        epilogue_out: @mutable [u8],
-        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+        epilogue_output: @mutable [u8],
+        epilogue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep]
     ) -> AppendStepResult
-        ensures result.next_len <= epilogue_out.length && result.next_steps <= epilogue_steps_out.length
+        ensures result.next_len <= epilogue_output.length && result.next_steps <= epilogue_steps_output.length
     {
         transition lower_bytes != 0u64 {
-            true -> append_stack_adjust(epilogue_out, 0u64, epilogue_steps_out, 0u64, lower_bytes, false),
+            true -> append_stack_adjust(epilogue_output, 0u64, epilogue_steps_output, 0u64, lower_bytes, false),
             _ -> AppendStepResult { ok: true, next_len: 0u64, next_steps: 0u64 }
         }
     }
@@ -655,15 +677,15 @@ public machine encode_aapcs64_frame_protocol(
         p2: AppendStepResult,
         e1: AppendStepResult,
         upper_bytes: u64,
-        epilogue_out: @mutable [u8],
-        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+        epilogue_output: @mutable [u8],
+        epilogue_steps_output: @mutable [|frame_unwind|::FrameProtocolStep]
     ) -> EncodedFrameResult
-        requires e1.next_len <= epilogue_out.length && e1.next_steps <= epilogue_steps_out.length
+        requires e1.next_len <= epilogue_output.length && e1.next_steps <= epilogue_steps_output.length
     {
         let outcome: EncodedFrameResult = match !e1.ok {
             true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
             _ -> {
-                let e2: AppendStepResult = append_stack_adjust(epilogue_out, e1.next_len, epilogue_steps_out, e1.next_steps, upper_bytes, false);
+                let e2: AppendStepResult = append_stack_adjust(epilogue_output, e1.next_len, epilogue_steps_output, e1.next_steps, upper_bytes, false);
                 match !e2.ok {
                     true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                     _ ->
@@ -681,15 +703,15 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine read_next_transfer(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         index: u64
     ) -> NextTransferResult
         requires index < slots.length
         ensures result.next_index > index && result.next_index <= slots.length
     {
-        let s0: |tfp|::Aarch64FrameSlot = slots[index];
-        let d0: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(s0.view_id);
+        let s0: |frame_protocol|::Aarch64FrameSlot = slots[index];
+        let d0: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(s0.view_id);
         let empty: SlotTransfer = SlotTransfer {
             is_pair: false,
             first_kind: 0u8,
@@ -721,8 +743,8 @@ public machine encode_aapcs64_frame_protocol(
                             transfer: single
                         },
                     true -> {
-                        let s1: |tfp|::Aarch64FrameSlot = slots[index + 1u64];
-                        let d1: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(s1.view_id);
+                        let s1: |frame_protocol|::Aarch64FrameSlot = slots[index + 1u64];
+                        let d1: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(s1.view_id);
                         match s1.offset_bytes >= lower_bytes && s1.offset_bytes - lower_bytes >= off0 && s1.offset_bytes - lower_bytes - off0 == 8u64
                                 && d1.ok && d1.number < 32u8 && pairable_registers(d0.kind, d0.number, d1.kind, d1.number) {
                             true ->
@@ -752,7 +774,7 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine count_transfers_stream(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         index: u64,
         count: u64
@@ -774,18 +796,18 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine emit_transfers_fwd_stream(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         index: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         has_scratch: bool8,
         scratch: u8
     ) -> AppendStepResult
-        requires index <= slots.length && position <= out.length && step_count <= steps.length && scratch < 32u8
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires index <= slots.length && position <= output_bytes.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
         terminates by slots.length - index
     {
         let outcome: AppendStepResult = match index < slots.length {
@@ -795,21 +817,30 @@ public machine encode_aapcs64_frame_protocol(
                 match next.error != ISA_FRAME_OK {
                     true -> AppendStepResult { ok: false, next_len: position, next_steps: step_count },
                     _ -> {
-                        let step_res: AppendStepResult = emit_one_transfer(next.transfer, out, position, steps, step_count, has_scratch, scratch, false);
-                        match step_res.ok {
+                        let step_result: AppendStepResult = emit_one_transfer(
+                            next.transfer,
+                            output_bytes,
+                            position,
+                            steps,
+                            step_count,
+                            has_scratch,
+                            scratch,
+                            false
+                        );
+                        match step_result.ok {
                             true ->
                                 emit_transfers_fwd_stream(
                                     slots,
                                     lower_bytes,
                                     next.next_index,
-                                    out,
-                                    step_res.next_len,
+                                    output_bytes,
+                                    step_result.next_len,
                                     steps,
-                                    step_res.next_steps,
+                                    step_result.next_steps,
                                     has_scratch,
                                     scratch
                                 ),
-                            _ -> step_res
+                            _ -> step_result
                         }
                     }
                 }
@@ -819,17 +850,17 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine fill_transfer_window(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         index: u64,
         transfer_index: u64,
         window_start: u64,
         window_end: u64,
-        out: @mutable [SlotTransfer],
+        output: @mutable [SlotTransfer],
         filled: u64
     ) -> PlanTransfersResult
-        requires index <= slots.length && filled <= out.length
-        ensures result.count <= out.length
+        requires index <= slots.length && filled <= output.length
+        ensures result.count <= output.length
         terminates by slots.length - index
     {
         let outcome: PlanTransfersResult = match index < slots.length && transfer_index < window_end {
@@ -839,12 +870,21 @@ public machine encode_aapcs64_frame_protocol(
                 match next.error != ISA_FRAME_OK {
                     true -> PlanTransfersResult { error: next.error, count: filled },
                     _ ->
-                        match transfer_index >= window_start && filled < out.length {
+                        match transfer_index >= window_start && filled < output.length {
                             true -> {
-                                out[filled] = next.transfer;
-                                fill_transfer_window(slots, lower_bytes, next.next_index, transfer_index +| 1u64, window_start, window_end, out, filled + 1u64)
+                                output[filled] = next.transfer;
+                                fill_transfer_window(
+                                    slots,
+                                    lower_bytes,
+                                    next.next_index,
+                                    transfer_index +| 1u64,
+                                    window_start,
+                                    window_end,
+                                    output,
+                                    filled + 1u64
+                                )
                             },
-                            _ -> fill_transfer_window(slots, lower_bytes, next.next_index, transfer_index +| 1u64, window_start, window_end, out, filled)
+                            _ -> fill_transfer_window(slots, lower_bytes, next.next_index, transfer_index +| 1u64, window_start, window_end, output, filled)
                         }
                 }
             }
@@ -853,18 +893,18 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine emit_transfers_rev_windows(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         remaining_end: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         has_scratch: bool8,
         scratch: u8
     ) -> AppendStepResult
-        requires position <= out.length && step_count <= steps.length && scratch < 32u8
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires position <= output_bytes.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
         terminates by remaining_end
     {
         let outcome: AppendStepResult = match remaining_end == 0u64 {
@@ -879,21 +919,30 @@ public machine encode_aapcs64_frame_protocol(
                 match filled.error != ISA_FRAME_OK {
                     true -> AppendStepResult { ok: false, next_len: position, next_steps: step_count },
                     _ -> {
-                        let step_res: AppendStepResult = emit_transfers_rev(@window[..], filled.count, out, position, steps, step_count, has_scratch, scratch);
-                        match step_res.ok {
+                        let step_result: AppendStepResult = emit_transfers_rev(
+                            @window[..],
+                            filled.count,
+                            output_bytes,
+                            position,
+                            steps,
+                            step_count,
+                            has_scratch,
+                            scratch
+                        );
+                        match step_result.ok {
                             true ->
                                 emit_transfers_rev_windows(
                                     slots,
                                     lower_bytes,
                                     window_start,
-                                    out,
-                                    step_res.next_len,
+                                    output_bytes,
+                                    step_result.next_len,
                                     steps,
-                                    step_res.next_steps,
+                                    step_result.next_steps,
                                     has_scratch,
                                     scratch
                                 ),
-                            _ -> step_res
+                            _ -> step_result
                         }
                     }
                 }
@@ -903,20 +952,20 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine plan_transfers(
-        slots: @[|tfp|::Aarch64FrameSlot],
+        slots: @[|frame_protocol|::Aarch64FrameSlot],
         lower_bytes: u64,
         index: u64,
-        out: @mutable [SlotTransfer],
+        output: @mutable [SlotTransfer],
         count: u64
     ) -> PlanTransfersResult
-        requires index <= slots.length && slots.length <= out.length && count <= index
-        ensures result.count <= out.length
+        requires index <= slots.length && slots.length <= output.length && count <= index
+        ensures result.count <= output.length
         terminates by slots.length - index
     {
         let outcome: PlanTransfersResult = match index < slots.length {
             true -> {
-                let s0: |tfp|::Aarch64FrameSlot = slots[index];
-                let d0: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(s0.view_id);
+                let s0: |frame_protocol|::Aarch64FrameSlot = slots[index];
+                let d0: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(s0.view_id);
                 match d0.ok && d0.number < 32u8 && s0.offset_bytes >= lower_bytes {
                     true -> {
                         let off0: u64 = s0.offset_bytes - lower_bytes;
@@ -924,12 +973,12 @@ public machine encode_aapcs64_frame_protocol(
                             true -> {
                                 match index + 1u64 < slots.length {
                                     true -> {
-                                        let s1: |tfp|::Aarch64FrameSlot = slots[index + 1u64];
-                                        let s1_off: u64 = s1.offset_bytes;
-                                        let d1: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(s1.view_id);
-                                        match s1_off >= lower_bytes {
+                                        let s1: |frame_protocol|::Aarch64FrameSlot = slots[index + 1u64];
+                                        let s1_offset: u64 = s1.offset_bytes;
+                                        let d1: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(s1.view_id);
+                                        match s1_offset >= lower_bytes {
                                             true -> {
-                                                let off1: u64 = s1_off - lower_bytes;
+                                                let off1: u64 = s1_offset - lower_bytes;
                                                 match off1 >= off0 {
                                                     true -> {
                                                         let diff: u64 = off1 - off0;
@@ -940,7 +989,7 @@ public machine encode_aapcs64_frame_protocol(
                                                                 d1.number
                                                             ) {
                                                             true -> {
-                                                                out[count] = SlotTransfer {
+                                                                output[count] = SlotTransfer {
                                                                     is_pair: true,
                                                                     first_kind: d0.kind,
                                                                     first_num: d0.number,
@@ -948,10 +997,10 @@ public machine encode_aapcs64_frame_protocol(
                                                                     second_num: d1.number,
                                                                     offset_bytes: off0
                                                                 };
-                                                                plan_transfers(slots, lower_bytes, index + 2u64, out, count + 1u64)
+                                                                plan_transfers(slots, lower_bytes, index + 2u64, output, count + 1u64)
                                                             },
                                                             _ -> {
-                                                                out[count] = SlotTransfer {
+                                                                output[count] = SlotTransfer {
                                                                     is_pair: false,
                                                                     first_kind: d0.kind,
                                                                     first_num: d0.number,
@@ -959,12 +1008,12 @@ public machine encode_aapcs64_frame_protocol(
                                                                     second_num: 0u8,
                                                                     offset_bytes: off0
                                                                 };
-                                                                plan_transfers(slots, lower_bytes, index + 1u64, out, count + 1u64)
+                                                                plan_transfers(slots, lower_bytes, index + 1u64, output, count + 1u64)
                                                             }
                                                         }
                                                     },
                                                     _ -> {
-                                                        out[count] = SlotTransfer {
+                                                        output[count] = SlotTransfer {
                                                             is_pair: false,
                                                             first_kind: d0.kind,
                                                             first_num: d0.number,
@@ -972,12 +1021,12 @@ public machine encode_aapcs64_frame_protocol(
                                                             second_num: 0u8,
                                                             offset_bytes: off0
                                                         };
-                                                        plan_transfers(slots, lower_bytes, index + 1u64, out, count + 1u64)
+                                                        plan_transfers(slots, lower_bytes, index + 1u64, output, count + 1u64)
                                                     }
                                                 }
                                             },
                                             _ -> {
-                                                out[count] = SlotTransfer {
+                                                output[count] = SlotTransfer {
                                                     is_pair: false,
                                                     first_kind: d0.kind,
                                                     first_num: d0.number,
@@ -985,12 +1034,12 @@ public machine encode_aapcs64_frame_protocol(
                                                     second_num: 0u8,
                                                     offset_bytes: off0
                                                 };
-                                                plan_transfers(slots, lower_bytes, index + 1u64, out, count + 1u64)
+                                                plan_transfers(slots, lower_bytes, index + 1u64, output, count + 1u64)
                                             }
                                         }
                                     },
                                     _ -> {
-                                        out[count] = SlotTransfer {
+                                        output[count] = SlotTransfer {
                                             is_pair: false,
                                             first_kind: d0.kind,
                                             first_num: d0.number,
@@ -998,12 +1047,12 @@ public machine encode_aapcs64_frame_protocol(
                                             second_num: 0u8,
                                             offset_bytes: off0
                                         };
-                                        plan_transfers(slots, lower_bytes, index + 1u64, out, count + 1u64)
+                                        plan_transfers(slots, lower_bytes, index + 1u64, output, count + 1u64)
                                     }
                                 }
                             },
                             _ -> {
-                                out[count] = SlotTransfer {
+                                output[count] = SlotTransfer {
                                     is_pair: false,
                                     first_kind: d0.kind,
                                     first_num: d0.number,
@@ -1011,7 +1060,7 @@ public machine encode_aapcs64_frame_protocol(
                                     second_num: 0u8,
                                     offset_bytes: off0
                                 };
-                                plan_transfers(slots, lower_bytes, index + 1u64, out, count + 1u64)
+                                plan_transfers(slots, lower_bytes, index + 1u64, output, count + 1u64)
                             }
                         }
                     },
@@ -1024,7 +1073,7 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine emit_unchanged_prefix_steps(
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         current: u64,
         end: u64
@@ -1035,7 +1084,12 @@ public machine encode_aapcs64_frame_protocol(
     {
         let outcome: AppendStepResult = match current < end {
             true -> {
-                let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, current, |fu|::effect_unchanged());
+                let pr: |frame_unwind|::PushStepResult = |frame_unwind|::push_frame_protocol_step(
+                    steps,
+                    step_count,
+                    current,
+                    |frame_unwind|::effect_unchanged()
+                );
                 match pr.ok && pr.next_len <= steps.length && end - current >= 4u64 {
                     true -> emit_unchanged_prefix_steps(steps, pr.next_len, current + 4u64, end),
                     _ -> AppendStepResult { ok: false, next_len: end, next_steps: step_count }
@@ -1048,16 +1102,16 @@ public machine encode_aapcs64_frame_protocol(
 
     machine emit_one_transfer(
         target: SlotTransfer,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         has_scratch: bool8,
         scratch: u8,
         load: bool8
     ) -> AppendStepResult
-        requires position <= out.length && step_count <= steps.length && scratch < 32u8
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires position <= output_bytes.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
     {
         let outcome: AppendStepResult = match target.first_num < 32u8 && target.second_num < 32u8 && target.offset_bytes <= 4294967295u64 {
             true -> {
@@ -1065,7 +1119,7 @@ public machine encode_aapcs64_frame_protocol(
                 match target.is_pair {
                     true -> {
                         let mr: SmallEncodedResult = append_pair_memory(
-                            out,
+                            output_bytes,
                             position,
                             target.first_kind,
                             target.first_num,
@@ -1076,12 +1130,12 @@ public machine encode_aapcs64_frame_protocol(
                         );
                         match mr.error == ISA_FRAME_OK {
                             true -> {
-                                let eff: |fu|::FrameProtocolEffect = |fu|::effect_register_pair(
+                                let effects: |frame_unwind|::FrameProtocolEffect = |frame_unwind|::effect_register_pair(
                                     to_machine_register(target.first_kind, target.first_num),
                                     to_machine_register(target.second_kind, target.second_num),
                                     off32
                                 );
-                                let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, step_count, mr.len, eff);
+                                let pr: |frame_unwind|::PushStepResult = |frame_unwind|::push_frame_protocol_step(steps, step_count, mr.len, effects);
                                 match pr.ok && pr.next_len <= steps.length {
                                     true -> AppendStepResult { ok: true, next_len: mr.len, next_steps: pr.next_len },
                                     _ -> AppendStepResult { ok: false, next_len: mr.len, next_steps: step_count }
@@ -1092,7 +1146,7 @@ public machine encode_aapcs64_frame_protocol(
                     },
                     _ -> {
                         let mr: SmallEncodedResult = append_sized_memory(
-                            out,
+                            output_bytes,
                             position,
                             target.first_kind,
                             target.first_num,
@@ -1108,11 +1162,16 @@ public machine encode_aapcs64_frame_protocol(
                                 let pre: AppendStepResult = emit_unchanged_prefix_steps(steps, step_count, position + 4u64, mr.len);
                                 match pre.ok {
                                     true -> {
-                                        let eff: |fu|::FrameProtocolEffect = |fu|::effect_register(
+                                        let effects: |frame_unwind|::FrameProtocolEffect = |frame_unwind|::effect_register(
                                             to_machine_register(target.first_kind, target.first_num),
                                             off32
                                         );
-                                        let pr: |fu|::PushStepResult = |fu|::push_frame_protocol_step(steps, pre.next_steps, mr.len, eff);
+                                        let pr: |frame_unwind|::PushStepResult = |frame_unwind|::push_frame_protocol_step(
+                                            steps,
+                                            pre.next_steps,
+                                            mr.len,
+                                            effects
+                                        );
                                         match pr.ok && pr.next_len <= steps.length {
                                             true -> AppendStepResult { ok: true, next_len: mr.len, next_steps: pr.next_len },
                                             _ -> AppendStepResult { ok: false, next_len: mr.len, next_steps: pre.next_steps }
@@ -1135,22 +1194,33 @@ public machine encode_aapcs64_frame_protocol(
         transfers: @[SlotTransfer],
         count: u64,
         index: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         has_scratch: bool8,
         scratch: u8
     ) -> AppendStepResult
-        requires count <= transfers.length && index <= count && position <= out.length && step_count <= steps.length && scratch < 32u8
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires count <= transfers.length && index <= count && position <= output_bytes.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
         terminates by count - index
     {
         let outcome: AppendStepResult = match index < count {
             true -> {
-                let range_value: AppendStepResult = emit_one_transfer(transfers[index], out, position, steps, step_count, has_scratch, scratch, false);
+                let range_value: AppendStepResult = emit_one_transfer(transfers[index], output_bytes, position, steps, step_count, has_scratch, scratch, false);
                 match range_value.ok {
-                    true -> emit_transfers_fwd(transfers, count, index + 1u64, out, range_value.next_len, steps, range_value.next_steps, has_scratch, scratch),
+                    true ->
+                        emit_transfers_fwd(
+                            transfers,
+                            count,
+                            index + 1u64,
+                            output_bytes,
+                            range_value.next_len,
+                            steps,
+                            range_value.next_steps,
+                            has_scratch,
+                            scratch
+                        ),
                     _ -> range_value
                 }
             },
@@ -1162,22 +1232,32 @@ public machine encode_aapcs64_frame_protocol(
     machine emit_transfers_rev(
         transfers: @[SlotTransfer],
         remaining: u64,
-        out: @mutable [u8],
+        output_bytes: @mutable [u8],
         position: u64,
-        steps: @mutable [|fu|::FrameProtocolStep],
+        steps: @mutable [|frame_unwind|::FrameProtocolStep],
         step_count: u64,
         has_scratch: bool8,
         scratch: u8
     ) -> AppendStepResult
-        requires remaining <= transfers.length && position <= out.length && step_count <= steps.length && scratch < 32u8
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        requires remaining <= transfers.length && position <= output_bytes.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= output_bytes.length && result.next_steps <= steps.length
         terminates by remaining
     {
         let outcome: AppendStepResult = match remaining > 0u64 {
             true -> {
-                let range_value: AppendStepResult = emit_one_transfer(transfers[remaining - 1u64], out, position, steps, step_count, has_scratch, scratch, true);
+                let range_value: AppendStepResult = emit_one_transfer(
+                    transfers[remaining - 1u64],
+                    output_bytes,
+                    position,
+                    steps,
+                    step_count,
+                    has_scratch,
+                    scratch,
+                    true
+                );
                 match range_value.ok {
-                    true -> emit_transfers_rev(transfers, remaining - 1u64, out, range_value.next_len, steps, range_value.next_steps, has_scratch, scratch),
+                    true ->
+                        emit_transfers_rev(transfers, remaining - 1u64, output_bytes, range_value.next_len, steps, range_value.next_steps, has_scratch, scratch),
                     _ -> range_value
                 }
             },
@@ -1199,13 +1279,13 @@ public machine encode_aarch64_frame_memory(
 ) -> SmallEncodedResult
     ensures result.len <= out.length
 {
-    let outcome: SmallEncodedResult = match |af|::digest32_eq(model_identity, canonical_model_identity) {
+    let outcome: SmallEncodedResult = match |aarch64_features|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
-            let value: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
-            let scr: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(address_scratch_view);
-            match value.ok && value.number < 32u8 && scr.ok && scr.kind == |tfp|::REG_KIND_X && scr.number < 32u8 {
+            let value: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(view_id);
+            let scr: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(address_scratch_view);
+            match value.ok && value.number < 32u8 && scr.ok && scr.kind == |frame_protocol|::REG_KIND_X && scr.number < 32u8 {
                 true -> {
-                    match !load && value.kind == |tfp|::REG_KIND_X && value.number == scr.number {
+                    match !load && value.kind == |frame_protocol|::REG_KIND_X && value.number == scr.number {
                         true -> SmallEncodedResult { error: ISA_FRAME_ERR_NON_CANONICAL_SLOTS, len: 0u64 },
                         _ -> append_sized_memory(out, 0u64, value.kind, value.number, 31u8, offset_bytes as u64, true, scr.number, byte_size, load)
                     }
@@ -1230,13 +1310,13 @@ public machine encode_aarch64_pointer_memory(
 ) -> SmallEncodedResult
     ensures result.len <= out.length
 {
-    let outcome: SmallEncodedResult = match |af|::digest32_eq(model_identity, canonical_model_identity) {
+    let outcome: SmallEncodedResult = match |aarch64_features|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
-            let value: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
-            let base: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(base_view);
-            match value.ok && value.number < 32u8 && base.ok && base.kind == |tfp|::REG_KIND_X && base.number < 32u8 {
+            let value: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(view_id);
+            let base: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(base_view);
+            match value.ok && value.number < 32u8 && base.ok && base.kind == |frame_protocol|::REG_KIND_X && base.number < 32u8 {
                 true -> {
-                    match value.kind == |tfp|::REG_KIND_X && value.number == base.number {
+                    match value.kind == |frame_protocol|::REG_KIND_X && value.number == base.number {
                         true -> SmallEncodedResult { error: ISA_FRAME_ERR_NON_CANONICAL_SLOTS, len: 0u64 },
                         _ -> append_sized_memory(out, 0u64, value.kind, value.number, base.number, offset_bytes as u64, true, base.number, byte_size, load)
                     }
@@ -1258,12 +1338,18 @@ public machine encode_aarch64_frame_address(
 ) -> SmallEncodedResult
     ensures result.len <= out.length
 {
-    let outcome: SmallEncodedResult = match |af|::digest32_eq(model_identity, canonical_model_identity) {
+    let outcome: SmallEncodedResult = match |aarch64_features|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
-            let destination: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
-            match destination.ok && destination.kind == |tfp|::REG_KIND_X && destination.number < 32u8 {
+            let destination: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(view_id);
+            match destination.ok && destination.kind == |frame_protocol|::REG_KIND_X && destination.number < 32u8 {
                 true -> {
-                    let range_value: |io|::AppendBytesResult = |io|::append_address_bytes(out, 0u64, destination.number, 31u8, offset_bytes as u64);
+                    let range_value: |immediate_offset|::AppendBytesResult = |immediate_offset|::append_address_bytes(
+                        out,
+                        0u64,
+                        destination.number,
+                        31u8,
+                        offset_bytes as u64
+                    );
                     match range_value.ok {
                         true -> SmallEncodedResult { error: ISA_FRAME_OK, len: range_value.next_len },
                         _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: 0u64 }
@@ -1288,12 +1374,12 @@ public machine encode_aarch64_aligned_frame_address(
 ) -> SmallEncodedResult
     ensures result.len <= out.length
 {
-    let outcome: SmallEncodedResult = match |af|::digest32_eq(model_identity, canonical_model_identity) {
+    let outcome: SmallEncodedResult = match |aarch64_features|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
-            let destination: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
-            match destination.ok && destination.kind == |tfp|::REG_KIND_X && destination.number < 32u8 {
+            let destination: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(view_id);
+            match destination.ok && destination.kind == |frame_protocol|::REG_KIND_X && destination.number < 32u8 {
                 true -> {
-                    let range_value: |io|::AppendBytesResult = |io|::encode_aligned_frame_address(
+                    let range_value: |immediate_offset|::AppendBytesResult = |immediate_offset|::encode_aligned_frame_address(
                         destination.number,
                         offset_bytes,
                         alignment_bytes,
@@ -1322,12 +1408,17 @@ public machine encode_aarch64_integer_constant(
 ) -> SmallEncodedResult
     ensures result.len <= out.length
 {
-    let outcome: SmallEncodedResult = match |af|::digest32_eq(model_identity, canonical_model_identity) {
+    let outcome: SmallEncodedResult = match |aarch64_features|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
-            let destination: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(view_id);
-            match destination.ok && destination.kind == |tfp|::REG_KIND_X && destination.number < 32u8 {
+            let destination: |frame_protocol|::Aarch64RegDecode = |frame_protocol|::decode_canonical_frame_register(view_id);
+            match destination.ok && destination.kind == |frame_protocol|::REG_KIND_X && destination.number < 32u8 {
                 true -> {
-                    let range_value: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(out, 0u64, destination.number, value);
+                    let range_value: |immediate_offset|::AppendBytesResult = |scalar_float_and_system_forms|::append_canonical_materialization(
+                        out,
+                        0u64,
+                        destination.number,
+                        value
+                    );
                     match range_value.ok {
                         true -> SmallEncodedResult { error: ISA_FRAME_OK, len: range_value.next_len },
                         _ -> SmallEncodedResult { error: ISA_FRAME_ERR_BUFFER_TOO_SMALL, len: 0u64 }

@@ -1,5 +1,5 @@
 use {system}/virtual_memory/dynamic_buffer.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 
 // Scan for shared memory when choosing Wasmtime features.
 // Mirrors registered_tests/wasm.rs. The reader never crosses a section's
@@ -24,7 +24,7 @@ public machine uses_shared_memory_with_stack(
 public machine uses_shared_memory_dynamic(
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let outcome: bool8 = match |dynamic_buffer|::allocate::<u64>(64u64) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
@@ -47,7 +47,7 @@ public machine uses_shared_memory_dynamic(
         steps: u64
     ) -> bool8
         requires offset <= limit && limit <= bytes.length
-        reaches |vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         terminates by steps
     {
         let outcome: bool8 = match steps == 0u64 {

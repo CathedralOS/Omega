@@ -79,10 +79,10 @@ machine build(plan: @mutable BuildPlan) {{
         ))
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    fn command(&self, arguments: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omega"));
         command
-            .args(args)
+            .args(arguments)
             .current_dir(self.0.path())
             .env(
                 "OMEGA_LIBRARY_ROOT",
@@ -195,7 +195,7 @@ machine main() crashes? Trap {
     transition MATCH { true -> {}, false -> wrong() }
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
-    for (ty, original, replacement, verify) in [
+    for (value_type, original, replacement, verify) in [
         (
             "Pair",
             "Pair { tag: 5u8, value: 7u64 }",
@@ -210,7 +210,7 @@ machine main() crashes? Trap {
         ),
     ] {
         let source = body
-            .replace("TYPE", ty)
+            .replace("TYPE", value_type)
             .replace("OLD", original)
             .replace("NEW", replacement)
             .replace("MATCH", verify);
@@ -260,11 +260,11 @@ fn an_upgrade_reborrows_the_same_owned_byte_natively_and_in_psi() {
     program.assert_psi_returns();
 }
 
-fn reading_address(binding: &str, op: &str) -> String {
+fn reading_address(binding: &str, operation: &str) -> String {
     format!(
         r#"
 machine inspect(location: address) -> u8 {{
-    let byte: {binding} = |native|::{op}::<u8>(location);
+    let byte: {binding} = |native|::{operation}::<u8>(location);
     $byte
 }}
 machine main() crashes? Trap {{
@@ -278,11 +278,11 @@ machine main() crashes? Trap {{
 
 #[test]
 fn each_address_operation_is_refused_before_interpreted_entry() {
-    for (binding, op, grants) in [
+    for (binding, operation, grants) in [
         ("@u8", "borrow_at", &[READ][..]),
         ("@mutable u8", "borrow_mutable_at", &[READ, WRITE][..]),
     ] {
-        let source = reading_address(binding, op);
+        let source = reading_address(binding, operation);
         let program = Program::new(&source, grants);
         let checked = program.check();
         assert!(checked.status.success(), "{}", report(&checked));
@@ -293,8 +293,8 @@ fn each_address_operation_is_refused_before_interpreted_entry() {
         assert!(
             stderr.contains("Psi: UNAVAILABLE (")
                 && stderr.contains("NativeAddressBorrow")
-                && stderr.contains(op),
-            "{op} was not refused before guest effects: {stderr}"
+                && stderr.contains(operation),
+            "{operation} was not refused before guest effects: {stderr}"
         );
     }
 }

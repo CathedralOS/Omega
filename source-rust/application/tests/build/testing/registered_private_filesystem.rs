@@ -29,11 +29,11 @@ fn run_with(build: &str, program: &str, target: &str, extra_flags: &[&str]) -> O
     std::fs::write(root.join("build.omg"), build).unwrap();
     std::fs::write(root.join("main.omg"), program).unwrap();
     std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
-    let mut args = vec!["build"];
-    args.extend(extra_flags);
-    args.extend(["--target", target, "build.omg"]);
+    let mut arguments = vec!["build"];
+    arguments.extend(extra_flags);
+    arguments.extend(["--target", target, "build.omg"]);
     let result = Command::new(env!("CARGO_BIN_EXE_omega"))
-        .args(&args)
+        .args(&arguments)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -206,9 +206,9 @@ mod windows_tests {
             "filesystem/platforms/windows/x86_64/filesystem_calling_plan.omg",
             "filesystem/platforms/windows/x86_64/filesystem_calling.omg",
         ] {
-            let dest = directory.join(relative);
-            std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-            std::fs::copy(system.join(relative), dest).unwrap();
+            let destination = directory.join(relative);
+            std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            std::fs::copy(system.join(relative), destination).unwrap();
         }
     }
 
@@ -419,11 +419,11 @@ machine main() {}
             std::fs::write(root.join("build.omg"), build).unwrap();
             std::fs::write(root.join("main.omg"), WIN_MAIN).unwrap();
             std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
-            let mut args = vec!["build"];
-            args.extend(flags);
-            args.extend(["--target", "windows_x86_64", "build.omg"]);
+            let mut arguments = vec!["build"];
+            arguments.extend(flags);
+            arguments.extend(["--target", "windows_x86_64", "build.omg"]);
             let result = Command::new(env!("CARGO_BIN_EXE_omega"))
-                .args(&args)
+                .args(&arguments)
                 .current_dir(root)
                 .stdin(Stdio::null())
                 .output()
@@ -765,25 +765,25 @@ terminates?
 
     fn run_system_private(
         build: &str,
-        main_src: &str,
-        tests_src: &str,
+        main_source: &str,
+        tests_source: &str,
         target: &str,
         extra_flags: &[&str],
     ) -> Output {
         let directory = TemporaryDirectory::create("omega-system-private-files", false).unwrap();
         let root = directory.path();
         std::fs::write(root.join("build.omg"), build).unwrap();
-        std::fs::write(root.join("main.omg"), main_src).unwrap();
-        std::fs::write(root.join("fs_tests.omg"), tests_src).unwrap();
+        std::fs::write(root.join("main.omg"), main_source).unwrap();
+        std::fs::write(root.join("fs_tests.omg"), tests_source).unwrap();
         std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
-        let mut args = vec!["build"];
+        let mut arguments = vec!["build"];
         if !extra_flags.contains(&"--compare-tests") {
-            args.push("--tests");
+            arguments.push("--tests");
         }
-        args.extend(extra_flags);
-        args.extend(["--target", target, "build.omg"]);
+        arguments.extend(extra_flags);
+        arguments.extend(["--target", target, "build.omg"]);
         let result = Command::new(env!("CARGO_BIN_EXE_omega"))
-            .args(&args)
+            .args(&arguments)
             .current_dir(root)
             .stdin(Stdio::null())
             .output()
@@ -886,12 +886,17 @@ terminates?
         // after isolated-execution admission checks the Windows bindings.
         // The mapped Windows namespace refuses parent-directory components.
         // A current-directory component still exercises normalization to the exact guest path.
-        let windows_tests_src =
+        let windows_tests_source =
             SYSTEM_PRIVATE_TESTS.replace("sub/../sub/./note.txt", "sub/./note.txt");
         for target in ["windows_x86_64", "windows_arm64"] {
             let build = system_private_build(&system_path, target, "");
-            let available =
-                run_system_private(&build, SYSTEM_PRIVATE_MAIN, &windows_tests_src, target, &[]);
+            let available = run_system_private(
+                &build,
+                SYSTEM_PRIVATE_MAIN,
+                &windows_tests_source,
+                target,
+                &[],
+            );
             let report = String::from_utf8_lossy(&available.stderr);
             if target == host {
                 assert!(available.status.success(), "target={target}\n{report}");
@@ -909,7 +914,7 @@ terminates?
                 let compared = run_system_private(
                     &build,
                     SYSTEM_PRIVATE_MAIN,
-                    &windows_tests_src,
+                    &windows_tests_source,
                     target,
                     &["--compare-tests"],
                 );
@@ -1077,7 +1082,7 @@ public TestPrivateFs satisfies DelegatedFs {
     machine read_byte(fs: @VirtualFs) -> u8 reaches none { fs.stored }
 }
 "#;
-        let app_build = format!(
+        let application_build = format!(
             r#"use main.omg as app;
 use {{delegated_fs_kit}}/main.omg as fs_kit;
 use {{omega}}/build/dependency.omg;
@@ -1157,7 +1162,7 @@ machine main() crashes? Trap {
         std::fs::create_dir(root.join("kit")).unwrap();
         std::fs::write(root.join("kit/build.omg"), &kit_build).unwrap();
         std::fs::write(root.join("kit/main.omg"), KIT_MAIN).unwrap();
-        std::fs::write(root.join("build.omg"), &app_build).unwrap();
+        std::fs::write(root.join("build.omg"), &application_build).unwrap();
         std::fs::write(root.join("main.omg"), APP_MAIN).unwrap();
         std::fs::write(root.join("note.txt"), b"host sentinel").unwrap();
 
@@ -1191,10 +1196,13 @@ machine main() crashes? Trap {
             b"host sentinel"
         );
 
-        let app_status = Command::new(outputs.path().join("delegated_fs_app"))
+        let application_status = Command::new(outputs.path().join("delegated_fs_app"))
             .stdin(Stdio::null())
             .status()
             .expect("the published application runs");
-        assert!(app_status.success(), "application exited with {app_status}");
+        assert!(
+            application_status.success(),
+            "application exited with {application_status}"
+        );
     }
 }

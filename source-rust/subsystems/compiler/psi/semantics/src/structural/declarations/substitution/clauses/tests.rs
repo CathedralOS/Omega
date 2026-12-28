@@ -337,8 +337,8 @@ mod meaning_template_tests {
     use semantic_vocabulary::{ClauseIdentity, IeeeFloatFormat, StructuralFieldId};
 
     fn equation(right: ScalarTerm) -> Proposition {
-        let f = IeeeFloatFormat::Binary32;
-        let scalar = ScalarType::IeeeFloat(f);
+        let float_format = IeeeFloatFormat::Binary32;
+        let scalar = ScalarType::IeeeFloat(float_format);
         let value = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar);
         let operation = FloatSemanticOperation::from_source_identity(
             "FloatSemantics",
@@ -351,7 +351,7 @@ mod meaning_template_tests {
             ClauseIdentity::float_result_equation(
                 value(3),
                 operation.contract_identity(),
-                f,
+                float_format,
                 [value(1), right],
             )
             .unwrap(),

@@ -62,15 +62,15 @@ public machine read_boolean_test(
     let left: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    let ty: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let read_u8_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let right: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     let constant: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let literal: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
-        left.status != |codec|::CODEC_OK || tag.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || ty.status != |codec|::CODEC_OK ->
+        left.status != |codec|::CODEC_OK || tag.status != |codec|::CODEC_OK || id.status != |codec|::CODEC_OK || read_u8_result.status != |codec|::CODEC_OK ->
             BooleanTest { .. },
         right.status != |codec|::CODEC_OK || constant.status != |codec|::CODEC_OK -> BooleanTest { .. },
-        left.value != 1 || tag.value != 1 || id.value == 0 || ty.value != |places|::SCALAR_BOOLEAN -> BooleanTest { .. },
+        left.value != 1 || tag.value != 1 || id.value == 0 || read_u8_result.value != |places|::SCALAR_BOOLEAN -> BooleanTest { .. },
         right.value != 1 || constant.value != 2 || literal.status != |codec|::CODEC_OK || literal.value > 1 -> BooleanTest { .. },
         _ -> BooleanTest { value: id.value, expected: literal.value == 1 }
     }
@@ -553,14 +553,14 @@ machine decode_integer_math_rows(
                                     let left_handle: u32 = |byte_obs|::load_u32_le(bytes, handle_offset);
                                     let right_handle: u32 = |byte_obs|::load_u32_le(bytes, handle_offset + 4u64);
                                     reader.offset = handle_offset + 8u64;
-                                    let pending_len: u64 = stack.len;
+                                    let pending_length: u64 = stack.len;
                                     match {
                                         left_handle >= stack.current_row || right_handle >= stack.current_row -> |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
-                                        pending_len < 2u64 || pending_len > stack.handles.length -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
-                                        stack.handles[pending_len - 2u64] != left_handle || stack.handles[pending_len - 1u64] != right_handle ->
+                                        pending_length < 2u64 || pending_length > stack.handles.length -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                                        stack.handles[pending_length - 2u64] != left_handle || stack.handles[pending_length - 1u64] != right_handle ->
                                             |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                                         _ -> {
-                                            stack.len = pending_len - 2u64;
+                                            stack.len = pending_length - 2u64;
                                             |codec|::CODEC_OK
                                         }
                                     }
@@ -570,14 +570,14 @@ machine decode_integer_math_rows(
                         row_tag == 7u8 -> decode_scalar_term_with_scratch(reader, bytes, scalar_stack),
                         _ -> |codec|::CODEC_ERR_INVALID_TAG
                     };
-                    let push_len: u64 = stack.len;
+                    let push_length: u64 = stack.len;
                     let push_row: u32 = stack.current_row;
                     match {
                         row_status != |codec|::CODEC_OK -> row_status,
-                        push_row >= stack.row_count || push_len >= stack.handles.length -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                        push_row >= stack.row_count || push_length >= stack.handles.length -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                         _ -> {
-                            stack.handles[push_len] = push_row;
-                            stack.len = push_len + 1u64;
+                            stack.handles[push_length] = push_row;
+                            stack.len = push_length + 1u64;
                             stack.current_row = push_row + 1u32;
                             decode_integer_math_rows(reader, bytes, stack, scalar_stack, remaining_rows - 1u32)
                         }

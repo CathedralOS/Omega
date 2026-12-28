@@ -1,7 +1,7 @@
 // Fixed-frame validation and stack-probe planning for x86-64 System V AMD64.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/frame_protocol.rs` 1:1.
 
-use {backend_target}/features/aarch64_features.omg as af;
+use {backend_target}/features/aarch64_features.omg;
 
 public const X86_64_STACK_PROBE_INTERVAL_BYTES: u64 = 4096u64;
 
@@ -82,7 +82,7 @@ public machine validate_x86_64_frame_protocol(
         frame_size_bytes: u64,
         slots: @[X86_64FrameSlot],
         slot_index: u64,
-        prev_end: u64
+        previous_end: u64
     ) -> u8
         requires slot_index <= slots.length
         terminates by slots.length - slot_index
@@ -95,7 +95,7 @@ public machine validate_x86_64_frame_protocol(
                     false -> {
                         let end: u64 = slot.offset_bytes + slot.size_bytes;
                         let valid_sa: bool8 = (slot.size_bytes == 8u64 && (slot.offset_bytes % 8u64) == 0u64) || (slot.size_bytes == 16u64 && (slot.offset_bytes % 16u64) == 0u64);
-                        match !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < prev_end) {
+                        match !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < previous_end) {
                             true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                             false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                         }
@@ -115,14 +115,14 @@ public machine plan_system_v_amd64_frame_protocol(
     probe: X86_64StackProbe,
     slots: @[X86_64FrameSlot]
 ) -> X86_64FrameProtocolPlanResult {
-    let model_matches: bool8 = |af|::digest32_eq(model_identity, canonical_identity);
+    let model_matches: bool8 = |aarch64_features|::digest32_eq(model_identity, canonical_identity);
     let err: u8 = validate_x86_64_frame_protocol(model_matches, frame_size_bytes, probe, slots);
     let outcome: X86_64FrameProtocolPlanResult = match err != FRAME_OK {
         true ->
             X86_64FrameProtocolPlanResult {
                 error: err,
                 plan: X86_64FrameProtocolPlan {
-                    model_identity: |af|::digest32_zero(),
+                    model_identity: |aarch64_features|::digest32_zero(),
                     frame_size_bytes: 0u64,
                     probe: X86_64StackProbe { interval_bytes: 0u64, touches: 0u32 },
                     slot_count: 0u64,
@@ -146,7 +146,7 @@ public machine plan_system_v_amd64_frame_protocol(
     machine copy_digest32(
         source: @[u8; 32]
     ) -> [u8; 32] {
-        mutable output: [u8; 32] = |af|::digest32_zero();
+        mutable output: [u8; 32] = |aarch64_features|::digest32_zero();
         copy_loop(@mutable output[..], source, 0u64);
         output
     }

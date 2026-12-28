@@ -5,10 +5,10 @@ use super::*;
 pub(super) fn lower_proposition_into(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
-    let mut prop = lower_proposition(context, scope, expr_handle)?;
+    let mut prop = lower_proposition(context, scope, expression_handle)?;
     push_flattened_proposition(&mut prop, out);
     Ok(())
 }
@@ -40,9 +40,13 @@ fn assembly_effect(
 pub(super) fn lower_proposition(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> Checked<Proposition> {
-    let node = context.syntax.expressions.expression(expr_handle).clone();
+    let node = context
+        .syntax
+        .expressions
+        .expression(expression_handle)
+        .clone();
     match node {
         ExpressionNode::Boolean(true) => Ok(Proposition::Truth),
         ExpressionNode::Boolean(false) => Ok(Proposition::Falsehood),
@@ -133,7 +137,7 @@ pub(super) fn lower_proposition(
                 context,
                 domain_members,
                 membership.value,
-                Some(expr_handle),
+                Some(expression_handle),
             ) {
                 let mut parts = Vec::new();
                 expand_domain_facts_with_args(
@@ -164,7 +168,7 @@ pub(super) fn lower_proposition(
                 &domain_name,
                 context
                     .resolved
-                    .expression_symbol(context.dense_index, expr_handle),
+                    .expression_symbol(context.dense_index, expression_handle),
             ) {
                 return Ok(prop);
             }
@@ -174,7 +178,7 @@ pub(super) fn lower_proposition(
             )
         }
         ExpressionNode::Call(call) => {
-            if let Some(effect) = assembly_effect(context, expr_handle) {
+            if let Some(effect) = assembly_effect(context, expression_handle) {
                 use symbol_resolved_trees::side_table::AssemblyEffect;
                 let invalid = || {
                     Unserved::Expression("invalid checked assembly effect operands")
@@ -213,7 +217,7 @@ pub(super) fn lower_proposition(
                 };
             }
             if let Some(feature) =
-                context.cpu_feature_query(scope.machine_id, expr_handle, &call)?
+                context.cpu_feature_query(scope.machine_id, expression_handle, &call)?
             {
                 return Ok(match context.target.cpu_support(feature) {
                     Some(true) => Proposition::Truth,
@@ -221,34 +225,38 @@ pub(super) fn lower_proposition(
                     None => Proposition::CpuSupports(feature),
                 });
             }
-            if let Some(prop) = try_eval_compile_time_contract_call(context, scope, expr_handle) {
+            if let Some(prop) =
+                try_eval_compile_time_contract_call(context, scope, expression_handle)
+            {
                 return Ok(prop);
             }
-            if let Some(prop) = try_lower_identity_call(context, scope, expr_handle, &call)? {
+            if let Some(prop) = try_lower_identity_call(context, scope, expression_handle, &call)? {
                 return Ok(prop);
             }
-            if is_mere_call(context, expr_handle, &call) {
-                let args = context
+            if is_mere_call(context, expression_handle, &call) {
+                let arguments = context
                     .syntax
                     .expressions
                     .expression_handles(call.arguments);
-                if let [inner] = args {
+                if let [inner] = arguments {
                     let inner_prop = lower_proposition(context, scope, *inner)?;
                     return Ok(Proposition::IsMere(Box::new(inner_prop)));
                 }
             }
             if let Some(symbol_resolved_trees::side_table::CoreObservation::Bytes(predicate)) =
-                context.core_observation(scope.machine_id, expr_handle, &call)?
+                context.core_observation(scope.machine_id, expression_handle, &call)?
                 && let Some(prop) = try_lower_byte_predicate_call(context, scope, &call, predicate)?
             {
                 return Ok(prop);
             }
             if let Some(prop) =
-                try_lower_callback_contract_call(context, scope, expr_handle, &call)?
+                try_lower_callback_contract_call(context, scope, expression_handle, &call)?
             {
                 return Ok(prop);
             }
-            if let Some(prop) = try_inline_proposition_call(context, scope, expr_handle, &call)? {
+            if let Some(prop) =
+                try_inline_proposition_call(context, scope, expression_handle, &call)?
+            {
                 return Ok(prop);
             }
             let mut error =
@@ -265,9 +273,9 @@ pub(super) fn lower_proposition(
             {
                 return lower_proposition(context, &caller_scope, substituted);
             }
-            let (term, scalar_ty) =
-                lower_scalar_term(context, scope, expr_handle, Some(ScalarType::Boolean))?;
-            if scalar_ty == ScalarType::Boolean {
+            let (term, scalar_type) =
+                lower_scalar_term(context, scope, expression_handle, Some(ScalarType::Boolean))?;
+            if scalar_type == ScalarType::Boolean {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
                 Err(
@@ -287,9 +295,9 @@ pub(super) fn lower_proposition(
         }
         ExpressionNode::Match(match_expr) => lower_match_proposition(context, scope, match_expr),
         _ => {
-            let (term, scalar_ty) =
-                lower_scalar_term(context, scope, expr_handle, Some(ScalarType::Boolean))?;
-            if scalar_ty == ScalarType::Boolean {
+            let (term, scalar_type) =
+                lower_scalar_term(context, scope, expression_handle, Some(ScalarType::Boolean))?;
+            if scalar_type == ScalarType::Boolean {
                 crate::canonical::equal(term, ScalarTerm::Boolean(true), scope.machine_id)
             } else {
                 Err(
@@ -305,44 +313,62 @@ pub(super) fn lower_binary_comparison(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     operator: BinaryOperator,
-    left_expr: ExpressionHandle,
-    right_expr: ExpressionHandle,
+    left_expression: ExpressionHandle,
+    right_expression: ExpressionHandle,
 ) -> Checked<Proposition> {
-    if should_lower_as_rational_comparison(context, scope, left_expr, right_expr) {
-        let left_math = lower_rational_math_term(context, scope, left_expr)?;
-        let right_math = lower_rational_math_term(context, scope, right_expr)?;
+    if should_lower_as_rational_comparison(context, scope, left_expression, right_expression) {
+        let left_math = lower_rational_math_term(context, scope, left_expression)?;
+        let right_math = lower_rational_math_term(context, scope, right_expression)?;
         return lower_rational_math_comparison(scope, operator, left_math, right_math);
     }
     if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
         && let Some(prop) = try_lower_boundary_float_semantics_equality(
-            context, scope, operator, left_expr, right_expr,
+            context,
+            scope,
+            operator,
+            left_expression,
+            right_expression,
         )
     {
         return Ok(prop);
     }
     if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-        && let Some(prop) =
-            try_lower_type_equality_proposition(context, scope, operator, left_expr, right_expr)
+        && let Some(prop) = try_lower_type_equality_proposition(
+            context,
+            scope,
+            operator,
+            left_expression,
+            right_expression,
+        )
     {
         return Ok(prop);
     }
     if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
-        && let Some(prop) =
-            try_lower_boolean_equality_proposition(context, scope, operator, left_expr, right_expr)?
+        && let Some(prop) = try_lower_boolean_equality_proposition(
+            context,
+            scope,
+            operator,
+            left_expression,
+            right_expression,
+        )?
     {
         return Ok(prop);
     }
-    let left_hint = infer_operand_scalar_hint(context, scope, left_expr);
-    let right_hint = infer_operand_scalar_hint(context, scope, right_expr);
-    let (left_term, left_ty) =
-        lower_scalar_term(context, scope, left_expr, left_hint.or(right_hint))?;
-    let (right_term, right_ty) =
-        lower_scalar_term(context, scope, right_expr, right_hint.or(Some(left_ty)))?;
+    let left_hint = infer_operand_scalar_hint(context, scope, left_expression);
+    let right_hint = infer_operand_scalar_hint(context, scope, right_expression);
+    let (left_term, left_type) =
+        lower_scalar_term(context, scope, left_expression, left_hint.or(right_hint))?;
+    let (right_term, right_type) = lower_scalar_term(
+        context,
+        scope,
+        right_expression,
+        right_hint.or(Some(left_type)),
+    )?;
     // Mixed-width integer comparisons in contracts embed both operands into
     // unbounded integer math rather than truncating or rejecting cross-width checks.
-    if left_ty != right_ty
-        && matches!(left_ty, ScalarType::Integer(_))
-        && matches!(right_ty, ScalarType::Integer(_))
+    if left_type != right_type
+        && matches!(left_type, ScalarType::Integer(_))
+        && matches!(right_type, ScalarType::Integer(_))
         && let (Some(left_math), Some(right_math)) = (
             IntegerMathTerm::embed(left_term.clone()),
             IntegerMathTerm::embed(right_term.clone()),
@@ -379,7 +405,7 @@ pub(super) fn lower_binary_comparison(
             _ => unreachable!(),
         };
     }
-    if let ScalarType::IeeeFloat(format) = left_ty {
+    if let ScalarType::IeeeFloat(format) = left_type {
         let (kind, left, right) = match operator {
             BinaryOperator::Equal => (IeeeFloatComparisonKind::Equal, left_term, right_term),
             BinaryOperator::NotEqual => (IeeeFloatComparisonKind::NotEqual, left_term, right_term),
@@ -411,7 +437,7 @@ pub(super) fn lower_binary_comparison(
     match operator {
         BinaryOperator::Equal => crate::canonical::equal(left_term, right_term, scope.machine_id),
         BinaryOperator::NotEqual => {
-            if matches!(left_ty, ScalarType::Integer(_)) {
+            if matches!(left_type, ScalarType::Integer(_)) {
                 crate::canonical::disjunction(
                     vec![
                         Proposition::LessThan(left_term.clone(), right_term.clone()),
@@ -444,10 +470,10 @@ pub(super) enum ContractMatchSubject {
 pub(super) fn lower_contract_match_subject(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    subject_expr: ExpressionHandle,
+    subject_expression: ExpressionHandle,
 ) -> Checked<ContractMatchSubject> {
     let is_bool_comparison = matches!(
-        context.syntax.expressions.expression(subject_expr),
+        context.syntax.expressions.expression(subject_expression),
         ExpressionNode::Binary(bin)
             if matches!(
                 bin.operator,
@@ -461,17 +487,18 @@ pub(super) fn lower_contract_match_subject(
                     | BinaryOperator::Or
             )
     ) || matches!(
-        context.syntax.expressions.expression(subject_expr),
+        context.syntax.expressions.expression(subject_expression),
         ExpressionNode::Boolean(_)
     );
     if is_bool_comparison {
-        return lower_proposition(context, scope, subject_expr).map(ContractMatchSubject::Boolean);
+        return lower_proposition(context, scope, subject_expression)
+            .map(ContractMatchSubject::Boolean);
     }
-    if is_integer_math_expr(context, scope, subject_expr) {
-        return lower_integer_math_term(context, scope, subject_expr)
+    if is_integer_math_expr(context, scope, subject_expression) {
+        return lower_integer_math_term(context, scope, subject_expression)
             .map(ContractMatchSubject::IntegerMath);
     }
-    lower_scalar_term(context, scope, subject_expr, None)
+    lower_scalar_term(context, scope, subject_expression, None)
         .map(|(term, ty)| ContractMatchSubject::Scalar(term, ty))
 }
 
@@ -479,15 +506,15 @@ pub(super) fn lower_contract_match_pattern(
     context: &SideTableContext<'_>,
     arm_scope: &ClauseScope<'_>,
     subject: &ContractMatchSubject,
-    pattern_expr: ExpressionHandle,
+    pattern_expression: ExpressionHandle,
 ) -> Checked<Proposition> {
     match subject {
         ContractMatchSubject::Boolean(subject_prop) => {
-            match context.syntax.expressions.expression(pattern_expr) {
+            match context.syntax.expressions.expression(pattern_expression) {
                 ExpressionNode::Boolean(true) => Ok(subject_prop.clone()),
                 ExpressionNode::Boolean(false) => Ok(negate_proposition_for_premise(subject_prop)),
                 _ => {
-                    let pat = lower_proposition(context, arm_scope, pattern_expr)?;
+                    let pat = lower_proposition(context, arm_scope, pattern_expression)?;
                     crate::canonical::conjunction(
                         vec![
                             Proposition::Implication {
@@ -505,7 +532,7 @@ pub(super) fn lower_contract_match_pattern(
             }
         }
         ContractMatchSubject::IntegerMath(subject_math) => {
-            let pat_math = lower_integer_math_term(context, arm_scope, pattern_expr)?;
+            let pat_math = lower_integer_math_term(context, arm_scope, pattern_expression)?;
             lower_integer_math_comparison(
                 arm_scope.machine_id,
                 BinaryOperator::Equal,
@@ -515,7 +542,7 @@ pub(super) fn lower_contract_match_pattern(
         }
         ContractMatchSubject::Scalar(subject_term, subject_ty) => {
             let (val_term, _) =
-                lower_scalar_term(context, arm_scope, pattern_expr, Some(*subject_ty))?;
+                lower_scalar_term(context, arm_scope, pattern_expression, Some(*subject_ty))?;
             crate::canonical::equal(subject_term.clone(), val_term, arm_scope.machine_id)
         }
     }
@@ -524,33 +551,33 @@ pub(super) fn lower_contract_match_pattern(
 fn lower_match_comparison(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    match_expr: syntax_trees::expression::TableMatchExpression,
+    match_expression: syntax_trees::expression::TableMatchExpression,
     operator: BinaryOperator,
-    other_expr: ExpressionHandle,
+    other_expression: ExpressionHandle,
     match_on_left: bool,
 ) -> Checked<Proposition> {
     use syntax_trees::expression::MatchPattern;
 
-    let captures = context.syntax.expressions.match_captures(match_expr);
+    let captures = context.syntax.expressions.match_captures(match_expression);
     if captures.len() != 1 {
         return Err(
             Unserved::Expression("contract match requires a single subject")
                 .at_machine(scope.machine_id),
         );
     }
-    let subject_expr = context
+    let subject_expression = context
         .syntax
         .expressions
         .match_subject(captures[0])
         .subject;
-    let arms = context.syntax.expressions.match_arms(match_expr.arms);
+    let arms = context.syntax.expressions.match_arms(match_expression.arms);
     if arms.is_empty() {
         return Err(
             Unserved::Expression("contract match requires at least one arm")
                 .at_machine(scope.machine_id),
         );
     }
-    let subject = lower_contract_match_subject(context, scope, subject_expr)?;
+    let subject = lower_contract_match_subject(context, scope, subject_expression)?;
     let mut prior_conditions = Vec::new();
     let mut clauses = Vec::new();
     for arm in arms {
@@ -590,12 +617,13 @@ fn lower_match_comparison(
             push_flattened_proposition(&mut guard.clone(), &mut arm_scope.premises);
             arm_premises.push(guard);
         }
-        let (lhs, rhs) = if match_on_left {
-            (arm.value, other_expr)
+        let (left_operand, right_operand) = if match_on_left {
+            (arm.value, other_expression)
         } else {
-            (other_expr, arm.value)
+            (other_expression, arm.value)
         };
-        let mut body = lower_binary_comparison(context, &arm_scope, operator, lhs, rhs)?;
+        let mut body =
+            lower_binary_comparison(context, &arm_scope, operator, left_operand, right_operand)?;
         let mut body_clauses = Vec::new();
         push_flattened_proposition(&mut body, &mut body_clauses);
         if arm_premises.is_empty() {
@@ -617,7 +645,7 @@ fn resolve_contract_match_case_index(
     context: &SideTableContext<'_>,
     machine_id: MachineId,
     record_id: StructuralTypeId,
-    pattern_expr: ExpressionHandle,
+    pattern_expression: ExpressionHandle,
 ) -> Checked<usize> {
     let metadata = context.record_metadata_for(record_id).ok_or_else(|| {
         Unserved::Expression("missing sum metadata in contract match").at_machine(machine_id)
@@ -625,10 +653,10 @@ fn resolve_contract_match_case_index(
     if let ExpressionNode::Name {
         members,
         application,
-    } = context.syntax.expressions.expression(pattern_expr)
+    } = context.syntax.expressions.expression(pattern_expression)
     {
         if let Some((owner, ordinal)) = context
-            .effective_expression_symbol(None, pattern_expr)
+            .effective_expression_symbol(None, pattern_expression)
             .and_then(|symbol| context.resolved.variant_owner(symbol))
         {
             let owner_matches = metadata.owner == Some(owner)
@@ -672,23 +700,23 @@ fn resolve_contract_match_case_index(
 fn lower_match_proposition(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    match_expr: syntax_trees::expression::TableMatchExpression,
+    match_expression: syntax_trees::expression::TableMatchExpression,
 ) -> Checked<Proposition> {
     use syntax_trees::expression::{MatchFieldAction, MatchPattern};
 
-    let captures = context.syntax.expressions.match_captures(match_expr);
+    let captures = context.syntax.expressions.match_captures(match_expression);
     if captures.len() != 1 {
         return Err(
             Unserved::Expression("contract match requires a single subject")
                 .at_machine(scope.machine_id),
         );
     }
-    let subject_expr = context
+    let subject_expression = context
         .syntax
         .expressions
         .match_subject(captures[0])
         .subject;
-    let arms = context.syntax.expressions.match_arms(match_expr.arms);
+    let arms = context.syntax.expressions.match_arms(match_expression.arms);
     if arms.is_empty() {
         return Err(
             Unserved::Expression("contract match requires at least one arm")
@@ -697,7 +725,7 @@ fn lower_match_proposition(
     }
     let mut clauses = Vec::new();
     if let Some((subject_place, subject_path, subject_record_id)) =
-        resolve_structural_place(context, scope, subject_expr)
+        resolve_structural_place(context, scope, subject_expression)
     {
         let record = context.records.get(subject_record_id).ok_or_else(|| {
             Unserved::Expression("missing record definition in contract match")
@@ -938,7 +966,7 @@ fn lower_match_proposition(
         return crate::canonical::conjunction(clauses, scope.machine_id);
     }
 
-    let (subject_term, subject_ty) = lower_scalar_term(context, scope, subject_expr, None)?;
+    let (subject_term, subject_type) = lower_scalar_term(context, scope, subject_expression, None)?;
     let mut prior_conditions = Vec::new();
     for arm in arms {
         let patterns = context.syntax.expressions.match_patterns(arm.patterns);
@@ -955,7 +983,8 @@ fn lower_match_proposition(
             .collect();
         match &patterns[0] {
             MatchPattern::Value(val_expr) => {
-                let (val_term, _) = lower_scalar_term(context, scope, *val_expr, Some(subject_ty))?;
+                let (val_term, _) =
+                    lower_scalar_term(context, scope, *val_expr, Some(subject_type))?;
                 let matched =
                     crate::canonical::equal(subject_term.clone(), val_term, scope.machine_id)?;
                 prior_conditions.push(matched.clone());
@@ -996,21 +1025,21 @@ fn lower_match_proposition(
 pub(super) fn infer_operand_scalar_hint(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> Option<ScalarType> {
-    if let Some(raw_ty) = context.effective_expression_type(None, expr_handle) {
+    if let Some(raw_ty) = context.effective_expression_type(None, expression_handle) {
         let concrete = substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
         if let Some(scalar) = scalar_type_from_type_id(context, concrete) {
             return Some(scalar);
         }
     }
-    match context.syntax.expressions.expression(expr_handle) {
+    match context.syntax.expressions.expression(expression_handle) {
         ExpressionNode::Call(call) => {
             let machine = resolved_inline_machine(
                 context,
                 scope.conformance,
                 scope.spec_type_args,
-                expr_handle,
+                expression_handle,
                 call,
             )?;
             let [entry] = context.syntax.items.state_handles(machine.states) else {
@@ -1097,9 +1126,9 @@ pub(super) fn infer_operand_scalar_hint(
             field_ty.scalar()
         }
         ExpressionNode::Indexed(indexed) => {
-            let (_, elem_ty) =
+            let (_, element_type) =
                 resolve_indexed_place(context, scope, indexed.collection, indexed.index)?;
-            elem_ty.scalar()
+            element_type.scalar()
         }
         ExpressionNode::Boolean(_) => Some(ScalarType::Boolean),
         _ => None,
@@ -1736,9 +1765,9 @@ pub(super) fn binary_arithmetic_policy(
 pub(super) fn infer_operand_arithmetic_policy(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> Option<crate::body::Policy> {
-    if let Some(raw_ty) = context.effective_expression_type(None, expr_handle) {
+    if let Some(raw_ty) = context.effective_expression_type(None, expression_handle) {
         let concrete = substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
         if let Some(row) = context.typed.type_pool.row(concrete)
             && row.kind == TypeKind::PolicyInteger
@@ -1750,7 +1779,7 @@ pub(super) fn infer_operand_arithmetic_policy(
             };
         }
     }
-    match context.syntax.expressions.expression(expr_handle) {
+    match context.syntax.expressions.expression(expression_handle) {
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() != 1 {
@@ -1793,9 +1822,9 @@ pub(super) fn infer_operand_arithmetic_policy(
         }
         ExpressionNode::Member(member_handle) => {
             let member = context.syntax.expressions.member(*member_handle);
-            let (_, field_ty) =
+            let (_, field_type) =
                 resolve_member_place(context, scope, member.receiver, &member.member)?;
-            match field_ty {
+            match field_type {
                 ValueType::Scalar(_, qual) => qual.policy,
                 _ => None,
             }
@@ -1843,14 +1872,14 @@ pub(super) fn scalar_field_term(
 pub(super) fn resolve_structural_place(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> Option<(
     PlaceId,
     Vec<CanonicalStructuralPathSegment>,
     StructuralTypeId,
 )> {
     let (root, path, ValueType::Record(record, _, _)) =
-        resolve_contract_place(context, scope, expr_handle)?
+        resolve_contract_place(context, scope, expression_handle)?
     else {
         return None;
     };
@@ -1862,9 +1891,9 @@ pub(super) fn resolve_structural_place(
 pub(super) fn resolve_contract_place(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> Option<(PlaceId, Vec<CanonicalStructuralPathSegment>, ValueType)> {
-    match context.syntax.expressions.expression(expr_handle) {
+    match context.syntax.expressions.expression(expression_handle) {
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() != 1 {
@@ -1906,25 +1935,26 @@ pub(super) fn resolve_contract_place(
             }
         }
         ExpressionNode::Call(call)
-            if intrinsic_expression(context, expr_handle) == Some(IntrinsicDeclaration::Old) =>
+            if intrinsic_expression(context, expression_handle)
+                == Some(IntrinsicDeclaration::Old) =>
         {
-            let args = context
+            let arguments = context
                 .syntax
                 .expressions
                 .expression_handles(call.arguments);
-            if args.len() == 1 {
-                resolve_contract_place(context, scope, args[0])
+            if arguments.len() == 1 {
+                resolve_contract_place(context, scope, arguments[0])
             } else {
                 None
             }
         }
         ExpressionNode::SavedSubject(saved) => {
-            let subject_expr = context
+            let subject_expression = context
                 .syntax
                 .expressions
                 .match_subject(saved.capture)
                 .subject;
-            resolve_contract_place(context, scope, subject_expr)
+            resolve_contract_place(context, scope, subject_expression)
         }
         ExpressionNode::Borrow(borrow) => resolve_contract_place(context, scope, borrow.target),
         ExpressionNode::Member(inner_handle) => {
@@ -1953,15 +1983,18 @@ pub(super) fn resolve_contract_place(
                 parameters,
                 expression: body_expr,
                 ..
-            } = resolve_inline_callable_body(context, scope, expr_handle, call)?;
-            let args = context
+            } = resolve_inline_callable_body(context, scope, expression_handle, call)?;
+            let arguments = context
                 .syntax
                 .expressions
                 .expression_handles(call.arguments);
-            if parameters.len() != args.len() {
+            if parameters.len() != arguments.len() {
                 return None;
             }
-            let bindings = parameters.into_iter().zip(args.iter().copied()).collect();
+            let bindings = parameters
+                .into_iter()
+                .zip(arguments.iter().copied())
+                .collect();
             let inlined_scope = scope.push_arg_substitutions(bindings)?;
             resolve_contract_place(context, &inlined_scope, body_expr)
         }
@@ -1972,18 +2005,18 @@ pub(super) fn resolve_contract_place(
 pub(super) fn resolve_indexed_place(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    collection_expr: ExpressionHandle,
-    index_expr: ExpressionHandle,
+    collection_expression: ExpressionHandle,
+    index_expression: ExpressionHandle,
 ) -> Option<((PlaceId, Vec<CanonicalStructuralPathSegment>), ValueType)> {
     let (root_place, mut path, owner_record) =
-        resolve_structural_place(context, scope, collection_expr)?;
+        resolve_structural_place(context, scope, collection_expression)?;
     let record = context.records.get(owner_record)?;
     if !matches!(record.shape, StorageShape::FixedArray { .. }) {
         return None;
     }
-    let raw_index = match context.syntax.expressions.expression(index_expr) {
+    let raw_index = match context.syntax.expressions.expression(index_expression) {
         ExpressionNode::Integer(literal) => literal.value_u64()?,
-        _ => u64::try_from(try_eval_const_int_expr(context, scope, index_expr)?).ok()?,
+        _ => u64::try_from(try_eval_const_int_expr(context, scope, index_expression)?).ok()?,
     };
     path.push(CanonicalStructuralPathSegment::FixedIndex(raw_index));
     Some((
@@ -2032,27 +2065,27 @@ pub(super) fn collection_element_type(
 pub(super) fn resolve_member_place(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    object_expr: ExpressionHandle,
+    object_expression: ExpressionHandle,
     field_ident: &Identifier,
 ) -> Option<((PlaceId, Vec<CanonicalStructuralPathSegment>), ValueType)> {
     let (root_place, mut path, owner_record) =
-        resolve_structural_place(context, scope, object_expr)?;
-    let field_ty = project_member(
+        resolve_structural_place(context, scope, object_expression)?;
+    let field_type = project_member(
         context,
         scope,
-        object_expr,
+        object_expression,
         field_ident,
         owner_record,
         &mut path,
     )?;
-    Some(((root_place, path), field_ty))
+    Some(((root_place, path), field_type))
 }
 
 // Static places and indexed reads use the same field, case and borrow paths.
 pub(super) fn project_member<Segment: From<CanonicalStructuralPathSegment>>(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    object_expr: ExpressionHandle,
+    object_expression: ExpressionHandle,
     field_ident: &Identifier,
     owner_record: StructuralTypeId,
     path: &mut Vec<Segment>,
@@ -2071,7 +2104,7 @@ pub(super) fn project_member<Segment: From<CanonicalStructuralPathSegment>>(
         _ => owner_record,
     };
     let effective_case = if let ExpressionNode::SavedSubject(saved) =
-        context.syntax.expressions.expression(object_expr)
+        context.syntax.expressions.expression(object_expression)
         && saved.pattern_head.is_valid()
         && let Some(StorageShape::Sum(cases)) = context
             .records
@@ -2089,10 +2122,10 @@ pub(super) fn project_member<Segment: From<CanonicalStructuralPathSegment>>(
     } else {
         scope.active_case
     };
-    let (extra_segments, field_ty) =
+    let (extra_segments, field_type) =
         lookup_record_or_sum_field(context, owner_record, field_name, effective_case)?;
     path.extend(extra_segments.into_iter().map(Segment::from));
-    Some(field_ty)
+    Some(field_type)
 }
 
 pub(super) fn active_case_from_proposition(prop: &Proposition) -> Option<StructuralCaseId> {
@@ -2310,12 +2343,16 @@ pub(super) fn try_eval_compile_time_contract_call(
 
 pub(super) fn const_bindings_from_type_params(
     context: &SideTableContext<'_>,
-    type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
-    spec_type_args: &[u32],
+    type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    spec_type_arguments: &[u32],
 ) -> Vec<(Arc<str>, ScalarTerm, ScalarType)> {
     let mut bindings = Vec::new();
-    let params = context.syntax.items.type_parameters(type_params);
-    for (param_idx, (param, &raw_arg)) in params.iter().zip(spec_type_args.iter()).enumerate() {
+    let parameters = context.syntax.items.type_parameters(type_parameters);
+    for (param_idx, (param, &raw_arg)) in parameters
+        .iter()
+        .zip(spec_type_arguments.iter())
+        .enumerate()
+    {
         // `TypeParameterKind::Value` binders are lowered as real runtime formals in
         // `declarations.rs` / `bodies.rs` / `ClauseScope::formal_names`, not compile-time literals.
         if matches!(param.kind, TypeParameterKind::Value { .. })
@@ -2324,7 +2361,7 @@ pub(super) fn const_bindings_from_type_params(
         {
             continue;
         }
-        let carrier_from_param = match param.kind {
+        let carrier_from_parameter = match param.kind {
             TypeParameterKind::Const { type_reference } => context
                 .type_reference_type(type_reference)
                 .and_then(|ty| scalar_type_from_type_id(context, ty)),
@@ -2335,7 +2372,7 @@ pub(super) fn const_bindings_from_type_params(
             .iter()
             .find(|&&(ci, _)| ci == param_idx)
         {
-            let int_ty = match carrier_from_param {
+            let integer_type = match carrier_from_parameter {
                 Some(ScalarType::Integer(ty)) => ty,
                 _ => match IntegerType::new(IntegerSign::Unsigned, 64) {
                     Ok(ty) => ty,
@@ -2343,12 +2380,12 @@ pub(super) fn const_bindings_from_type_params(
                 },
             };
             if let Ok(term) =
-                ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(override_val))
+                ScalarTerm::integer_literal(integer_type, bignum::BigInt::from(override_val))
             {
                 bindings.push((
                     Arc::from(param.name.as_str(context.syntax)),
                     term,
-                    ScalarType::Integer(int_ty),
+                    ScalarType::Integer(integer_type),
                 ));
             }
             continue;
@@ -2356,7 +2393,7 @@ pub(super) fn const_bindings_from_type_params(
         if prepared_source::side_table::decode_spec_const_value(raw_arg).is_some() {
             if let Some(const_val) = context.resolve_spec_const_value(raw_arg)
                 && let Some((term, scalar_ty)) =
-                    scalar_term_from_prepared_const(const_val, carrier_from_param)
+                    scalar_term_from_prepared_const(const_val, carrier_from_parameter)
             {
                 bindings.push((
                     Arc::from(param.name.as_str(context.syntax)),
@@ -2370,22 +2407,24 @@ pub(super) fn const_bindings_from_type_params(
             && let Some(row) = context.typed.type_pool.row(type_id)
             && row.kind == TypeKind::ConstInteger
         {
-            let carrier_from_arg = TypeId::new(row.data_first)
+            let carrier_from_argument = TypeId::new(row.data_first)
                 .and_then(|carrier_id| scalar_type_from_type_id(context, carrier_id));
-            let Some(ScalarType::Integer(int_ty)) = carrier_from_arg.or(carrier_from_param) else {
+            let Some(ScalarType::Integer(integer_type)) =
+                carrier_from_argument.or(carrier_from_parameter)
+            else {
                 continue;
             };
             let raw_bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
-            let value_big = if int_ty.sign() == IntegerSign::Signed {
+            let value_big = if integer_type.sign() == IntegerSign::Signed {
                 bignum::BigInt::from(raw_bits as i64)
             } else {
                 bignum::BigInt::from(raw_bits)
             };
-            if let Ok(term) = ScalarTerm::integer_literal(int_ty, value_big) {
+            if let Ok(term) = ScalarTerm::integer_literal(integer_type, value_big) {
                 bindings.push((
                     Arc::from(param.name.as_str(context.syntax)),
                     term,
-                    ScalarType::Integer(int_ty),
+                    ScalarType::Integer(integer_type),
                 ));
             }
             continue;
@@ -2397,18 +2436,20 @@ pub(super) fn const_bindings_from_type_params(
             TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
         ) && (raw_arg & 0x4000_0000) == 0
         {
-            let int_ty = match carrier_from_param {
+            let integer_type = match carrier_from_parameter {
                 Some(ScalarType::Integer(ty)) => ty,
                 _ => match IntegerType::new(IntegerSign::Unsigned, 64) {
                     Ok(ty) => ty,
                     Err(_) => continue,
                 },
             };
-            if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(raw_arg)) {
+            if let Ok(term) =
+                ScalarTerm::integer_literal(integer_type, bignum::BigInt::from(raw_arg))
+            {
                 bindings.push((
                     Arc::from(param.name.as_str(context.syntax)),
                     term,
-                    ScalarType::Integer(int_ty),
+                    ScalarType::Integer(integer_type),
                 ));
             }
         }
@@ -2418,12 +2459,12 @@ pub(super) fn const_bindings_from_type_params(
 
 pub(super) fn composite_const_bindings_from_type_params(
     context: &SideTableContext<'_>,
-    type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
-    spec_type_args: &[u32],
+    type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    spec_type_arguments: &[u32],
 ) -> Vec<(Arc<str>, prepared_source::side_table::ConstValueId)> {
     let mut bindings = Vec::new();
-    let params = context.syntax.items.type_parameters(type_params);
-    for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+    let parameters = context.syntax.items.type_parameters(type_parameters);
+    for (param, &raw_arg) in parameters.iter().zip(spec_type_arguments.iter()) {
         if !matches!(
             param.kind,
             TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
@@ -2460,11 +2501,11 @@ pub(super) fn try_lower_composite_const_member(
     if idents.len() != 1 {
         return None;
     }
-    let param_name = idents[0].as_str(context.syntax);
+    let parameter_name = idents[0].as_str(context.syntax);
     let &(_, const_id) = scope
         .composite_const_bindings
         .iter()
-        .find(|(name, _)| name.as_ref() == param_name)?;
+        .find(|(name, _)| name.as_ref() == parameter_name)?;
     let field_val = context.prepared.const_record_field(const_id, member_name)?;
     scalar_term_from_prepared_const(field_val, expected_scalar)
 }
@@ -2473,10 +2514,12 @@ pub(super) fn try_lower_composite_const_indexed(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     collection: ExpressionHandle,
-    index_expr: ExpressionHandle,
+    index_expression: ExpressionHandle,
     expected_scalar: Option<ScalarType>,
 ) -> Option<(ScalarTerm, ScalarType)> {
-    if scope.composite_const_bindings.is_empty() || !collection.is_valid() || !index_expr.is_valid()
+    if scope.composite_const_bindings.is_empty()
+        || !collection.is_valid()
+        || !index_expression.is_valid()
     {
         return None;
     }
@@ -2488,12 +2531,12 @@ pub(super) fn try_lower_composite_const_indexed(
     if idents.len() != 1 {
         return None;
     }
-    let param_name = idents[0].as_str(context.syntax);
+    let parameter_name = idents[0].as_str(context.syntax);
     let &(_, const_id) = scope
         .composite_const_bindings
         .iter()
-        .find(|(name, _)| name.as_ref() == param_name)?;
-    let index_val = match context.syntax.expressions.expression(index_expr) {
+        .find(|(name, _)| name.as_ref() == parameter_name)?;
+    let index_val = match context.syntax.expressions.expression(index_expression) {
         ExpressionNode::Integer(lit) => lit
             .value_u64()
             .and_then(|index_value| usize::try_from(index_value).ok()),
@@ -2505,12 +2548,12 @@ pub(super) fn try_lower_composite_const_indexed(
 
 pub(super) fn type_param_bindings_from_type_params(
     context: &SideTableContext<'_>,
-    type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
-    spec_type_args: &[u32],
+    type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    spec_type_arguments: &[u32],
 ) -> Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)> {
     let mut bindings = Vec::new();
-    let params = context.syntax.items.type_parameters(type_params);
-    for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+    let parameters = context.syntax.items.type_parameters(type_parameters);
+    for (param, &raw_arg) in parameters.iter().zip(spec_type_arguments.iter()) {
         if matches!(param.kind, TypeParameterKind::Value { .. })
             || matches!(param.kind, TypeParameterKind::Const { type_reference }
                 if (raw_arg & 0x4000_0000) == 0 && context.service_implementation(raw_arg, type_reference).is_none() && context.static_conformance(raw_arg).is_none())
@@ -2560,9 +2603,9 @@ pub(in super::super) fn is_mere_call(
 
 pub(super) fn is_address_bound_expr(
     context: &SideTableContext<'_>,
-    expr_handle: ExpressionHandle,
+    expression_handle: ExpressionHandle,
 ) -> bool {
-    match context.syntax.expressions.expression(expr_handle) {
+    match context.syntax.expressions.expression(expression_handle) {
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             idents.len() == 2

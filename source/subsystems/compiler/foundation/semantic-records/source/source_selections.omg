@@ -1,7 +1,7 @@
 // Product targets, composition mode, wire-compatibility facts, and selection purpose vocabulary.
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/source/source_selections/source_selections.rs` 1:1.
 
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 
 // ProductTarget canonical codes (0..=18).
 public const TARGET_LINUX_ARM64: u8 = 0u8;
@@ -182,12 +182,12 @@ public machine product_target_write_canonical_name(
     target: u8,
     out: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires position <= out.length
 {
     let target_index: u64 = target as u64;
     transition target_index < (TARGET_COUNT as u64) {
-        false -> |cb|::WriteResult { ok: false, next_pos: position },
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         true -> write_slice(target_index, out, position)
     }
 
@@ -195,12 +195,12 @@ public machine product_target_write_canonical_name(
         target_index: u64,
         out: @mutable [u8],
         position: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires target_index < (TARGET_COUNT as u64) && position <= out.length
     {
         let start: u64 = TARGET_NAME_START[target_index];
         let byte_length: u64 = TARGET_NAME_LEN[target_index];
-        |cb|::write_bytes(out, position, @TARGET_NAME_POOL[start..(start + byte_length)])
+        |codec_bytes|::write_bytes(out, position, @TARGET_NAME_POOL[start..(start + byte_length)])
     }
 }
 
@@ -208,12 +208,12 @@ public machine product_target_write_source_case(
     target: u8,
     out: @mutable [u8],
     position: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires position <= out.length
 {
     let target_index: u64 = target as u64;
     transition target_index < (TARGET_COUNT as u64) {
-        false -> |cb|::WriteResult { ok: false, next_pos: position },
+        false -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
         true -> write_slice(target_index, out, position)
     }
 
@@ -221,12 +221,12 @@ public machine product_target_write_source_case(
         target_index: u64,
         out: @mutable [u8],
         position: u64
-    ) -> |cb|::WriteResult
+    ) -> |codec_bytes|::WriteResult
         requires target_index < (TARGET_COUNT as u64) && position <= out.length
     {
         let start: u64 = TARGET_CASE_START[target_index];
         let byte_length: u64 = TARGET_CASE_LEN[target_index];
-        |cb|::write_bytes(out, position, @TARGET_CASE_POOL[start..(start + byte_length)])
+        |codec_bytes|::write_bytes(out, position, @TARGET_CASE_POOL[start..(start + byte_length)])
     }
 }
 

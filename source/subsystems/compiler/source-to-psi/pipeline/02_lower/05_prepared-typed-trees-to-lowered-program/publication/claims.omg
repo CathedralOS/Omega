@@ -1064,13 +1064,13 @@ public machine propagate_claim_bearing_types_bfs_csr(
                 true
             },
             false -> {
-                let deg: u64 = cursors[index];
-                match deg <= edge_limit - running {
+                let degree: u64 = cursors[index];
+                match degree <= edge_limit - running {
                     false -> false,
                     true -> {
                         offsets[index] = running;
                         cursors[index] = running;
-                        build_offsets(type_count, edge_limit, offsets, cursors, index + 1u64, running + deg)
+                        build_offsets(type_count, edge_limit, offsets, cursors, index + 1u64, running + degree)
                     }
                 }
             }

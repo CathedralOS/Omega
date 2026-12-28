@@ -117,9 +117,9 @@ pub fn accessor_scalar_boundary_demand(
         let id = value_leaf
             .as_structural()
             .ok_or_else(|| "placed field has no exact value carrier".to_owned())?;
-        let ty = unique_structural_type(declarations, id)
+        let value_type = unique_structural_type(declarations, id)
             .ok_or_else(|| "placed field lost its structural value".to_owned())?;
-        if operation == TerminalAccessorKind::Read && !ty.is_copyable() {
+        if operation == TerminalAccessorKind::Read && !value_type.is_copyable() {
             return Err("placed read cannot copy a non-copyable resident".to_owned());
         }
         AccessorValue::Structural(id)
@@ -211,8 +211,8 @@ mod tests {
     #[test]
     fn unique_structural_type_rejects_duplicate_ids() {
         let id = StructuralTypeId::new(1).unwrap();
-        let decl = record_decl(1);
-        assert!(unique_structural_type(std::slice::from_ref(&decl), id).is_some());
-        assert!(unique_structural_type(&[decl.clone(), decl], id).is_none());
+        let declaration = record_decl(1);
+        assert!(unique_structural_type(std::slice::from_ref(&declaration), id).is_some());
+        assert!(unique_structural_type(&[declaration.clone(), declaration], id).is_none());
     }
 }

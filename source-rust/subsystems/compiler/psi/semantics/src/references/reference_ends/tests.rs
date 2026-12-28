@@ -246,13 +246,13 @@ fn sparse_block_ranges_keep_backedges_and_unknown_entries_conservative() {
 
 fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalModule {
     let m_id = MachineId::new(1).unwrap();
-    let scalar_ty = StructuralTypeId::new(1).unwrap();
-    let ref_ty = StructuralTypeId::new(2).unwrap();
-    let scalar_decl = StructuralTypeDeclaration {
+    let scalar_type = StructuralTypeId::new(1).unwrap();
+    let reference_type = StructuralTypeId::new(2).unwrap();
+    let scalar_declaration = StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
-        id: scalar_ty,
+        id: scalar_type,
         identity: TerminalIdentityIndex(1),
         owns_linear_claim: false,
         no_code_affine_cleanup: true,
@@ -265,14 +265,14 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         )),
         scalar_restriction: None,
     };
-    let ref_decl = StructuralTypeDeclaration {
-        id: ref_ty,
+    let ref_declaration = StructuralTypeDeclaration {
+        id: reference_type,
         identity: TerminalIdentityIndex(2),
         shape: StructuralTypeShape::Reference {
-            referent: scalar_ty,
+            referent: scalar_type,
             access: StructuralAccess::SharedBorrow,
         },
-        ..scalar_decl.clone()
+        ..scalar_declaration.clone()
     };
 
     let p_in = PlaceId::new(1).unwrap();
@@ -308,7 +308,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             id,
             OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
                 place: dst,
-                structural_type: ref_ty,
+                structural_type: reference_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 qualifications: Vec::new(),
                 projected_qualifications: Vec::new(),
@@ -364,7 +364,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         StructuralParameterDeclaration {
             place: p_a,
             position: 0,
-            structural_type: ref_ty,
+            structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
             qualifications: Vec::new(),
@@ -374,7 +374,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         StructuralParameterDeclaration {
             place: p_b,
             position: 1,
-            structural_type: ref_ty,
+            structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
             qualifications: Vec::new(),
@@ -408,7 +408,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
         },
     );
 
-    let (back_b_op, back_b_args) = if cyclic {
+    let (back_b_op, back_b_arguments) = if cyclic {
         (
             reborrow(op_reborrow_b, p_b, p_sub_b),
             vec![owned(p_sub_b), owned(p_b)],
@@ -428,7 +428,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             arguments: Vec::new(),
             erased_arguments: Vec::new(),
             erased_proof_arguments: Vec::new(),
-            structural_arguments: back_b_args,
+            structural_arguments: back_b_arguments,
             cleanup_actions: Vec::new(),
         },
     );
@@ -469,7 +469,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                 id: p_init_sub,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: op_init,
-                    structural_type: ref_ty,
+                    structural_type: reference_type,
                 },
             },
             StructuralPlaceDeclaration {
@@ -490,14 +490,14 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
                 id: p_sub_a,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: op_reborrow_a,
-                    structural_type: ref_ty,
+                    structural_type: reference_type,
                 },
             },
             StructuralPlaceDeclaration {
                 id: p_sub_b,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: op_reborrow_b,
-                    structural_type: ref_ty,
+                    structural_type: reference_type,
                 },
             },
         ]
@@ -534,7 +534,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
             structural_parameters: vec![StructuralParameterDeclaration {
                 place: p_in,
                 position: 0,
-                structural_type: ref_ty,
+                structural_type: reference_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
                 qualifications: Vec::new(),
@@ -551,7 +551,7 @@ fn cyclic_ancestry_module(cyclic: bool, with_exit_operation: bool) -> TerminalMo
     };
     let _ = &mut machine;
     let mut module = TerminalModule::for_entry(m_id);
-    module.types.structural_types = vec![scalar_decl, ref_decl];
+    module.types.structural_types = vec![scalar_declaration, ref_declaration];
     module.machines = vec![machine];
     module
 }
@@ -651,19 +651,22 @@ fn reference_end_workers_preserve_candidates_and_first_cyclic_ancestry() {
 #[test]
 fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
     let mut two_machine = cyclic_ancestry_module(false, false);
-    let m1 = MachineId::new(1).unwrap();
-    let m2 = MachineId::new(2).unwrap();
+    let machine_1 = MachineId::new(1).unwrap();
+    let machine_2 = MachineId::new(2).unwrap();
     let mut second = two_machine.machines[0].clone();
-    second.id = m2;
+    second.id = machine_2;
     two_machine.machines.push(second);
 
     // Cold analyses fail closed to full scan when summary-changed edits
     // exist and another borrowed-storage machine has no warm row yet.
     let cold = crate::ModuleAnalyses::new(&two_machine).unwrap();
-    assert_eq!(cold.reference_end_affected_machines(&[], &[m1]), None);
     assert_eq!(
-        cold.reference_end_affected_machines(&[m1], &[]),
-        Some(vec![m1])
+        cold.reference_end_affected_machines(&[], &[machine_1]),
+        None
+    );
+    assert_eq!(
+        cold.reference_end_affected_machines(&[machine_1], &[]),
+        Some(vec![machine_1])
     );
 
     // After warming via a full pass, summary-changed edits with no callers
@@ -672,14 +675,14 @@ fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
         .ok()
         .expect("full pass must succeed on acyclic module");
     assert_eq!(
-        cold.reference_end_affected_machines(&[], &[m1]),
-        Some(vec![m1])
+        cold.reference_end_affected_machines(&[], &[machine_1]),
+        Some(vec![machine_1])
     );
-    let scoped = candidates_for_machines_in(&cold, Some(&[m1]))
+    let scoped = candidates_for_machines_in(&cold, Some(&[machine_1]))
         .ok()
         .expect("scoped pass must succeed on acyclic module");
-    assert_eq!(scoped.get(m1), full.get(m1));
-    assert!(scoped.get(m2).unwrap().is_empty());
+    assert_eq!(scoped.get(machine_1), full.get(machine_1));
+    assert!(scoped.get(machine_2).unwrap().is_empty());
 
     // Negative control: excluding a cyclic machine skips its walk while
     // selecting it reports the exact cyclic-ancestry error.
@@ -688,8 +691,8 @@ fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
     let skipped = candidates_for_machines_in(&cyclic_analyses, Some(&[]))
         .ok()
         .expect("skipping cyclic machine must succeed");
-    assert!(skipped.get(m1).unwrap().is_empty());
-    let Err(selected_err) = candidates_for_machines_in(&cyclic_analyses, Some(&[m1])) else {
+    assert!(skipped.get(machine_1).unwrap().is_empty());
+    let Err(selected_err) = candidates_for_machines_in(&cyclic_analyses, Some(&[machine_1])) else {
         panic!("selecting cyclic machine must still report its error");
     };
     assert_eq!(selected_err.kind, ErrorKind::CyclicAncestry);
@@ -698,14 +701,14 @@ fn candidates_for_machines_in_scopes_work_and_falls_back_when_cold() {
 #[test]
 fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates() {
     let m_id = MachineId::new(1).unwrap();
-    let scalar_ty = StructuralTypeId::new(1).unwrap();
-    let ref_ty = StructuralTypeId::new(2).unwrap();
-    let array_ty = StructuralTypeId::new(3).unwrap();
-    let scalar_decl = StructuralTypeDeclaration {
+    let scalar_type = StructuralTypeId::new(1).unwrap();
+    let reference_type = StructuralTypeId::new(2).unwrap();
+    let array_type = StructuralTypeId::new(3).unwrap();
+    let scalar_declaration = StructuralTypeDeclaration {
         declaration_identity: Default::default(),
         requires: Vec::new(),
         quotient_carrier: None,
-        id: scalar_ty,
+        id: scalar_type,
         identity: TerminalIdentityIndex(1),
         owns_linear_claim: false,
         no_code_affine_cleanup: true,
@@ -718,23 +721,23 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
         )),
         scalar_restriction: None,
     };
-    let ref_decl = StructuralTypeDeclaration {
-        id: ref_ty,
+    let ref_declaration = StructuralTypeDeclaration {
+        id: reference_type,
         identity: TerminalIdentityIndex(2),
         shape: StructuralTypeShape::Reference {
-            referent: scalar_ty,
+            referent: scalar_type,
             access: StructuralAccess::SharedBorrow,
         },
-        ..scalar_decl.clone()
+        ..scalar_declaration.clone()
     };
-    let array_decl = StructuralTypeDeclaration {
-        id: array_ty,
+    let array_declaration = StructuralTypeDeclaration {
+        id: array_type,
         identity: TerminalIdentityIndex(3),
         shape: StructuralTypeShape::FixedArray {
-            element: ref_ty,
+            element: reference_type,
             length: terminal_psi::ArrayExtent::Literal(32),
         },
-        ..scalar_decl.clone()
+        ..scalar_declaration.clone()
     };
 
     let p_arr = PlaceId::new(1).unwrap();
@@ -757,7 +760,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
         op_read_3,
         OperationResult::Structural(std::sync::Arc::new(StructuralOperationResult {
             place: p_copy,
-            structural_type: ref_ty,
+            structural_type: reference_type,
             multiplicity: StructuralMultiplicity::Unrestricted,
             qualifications: Vec::new(),
             projected_qualifications: Vec::new(),
@@ -793,7 +796,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
                 id: p_copy,
                 kind: StructuralPlaceKind::OperationResult {
                     producer: op_read_3,
-                    structural_type: ref_ty,
+                    structural_type: reference_type,
                 },
             },
         ]
@@ -811,7 +814,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
             structural_parameters: vec![StructuralParameterDeclaration {
                 place: p_arr,
                 position: 0,
-                structural_type: array_ty,
+                structural_type: array_type,
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 access: StructuralAccess::Owned,
                 qualifications: Vec::new(),
@@ -823,7 +826,7 @@ fn fixed_array_symmetry_collapsing_preserves_explicit_and_symmetric_candidates()
         },
     };
     let mut module = TerminalModule::for_entry(m_id);
-    module.types.structural_types = vec![scalar_decl, ref_decl, array_decl];
+    module.types.structural_types = vec![scalar_declaration, ref_declaration, array_declaration];
     module.machines = vec![machine];
 
     let table = candidates(&module)

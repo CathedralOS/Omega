@@ -442,9 +442,9 @@ machine apply_segment_reload_slice(
             },
         false -> {
             let descriptor_value: u64 = gdt_entries[slot_index];
-            let descriptor_byte_5: u64 = (descriptor_value >> 40u64) & 255u64;
-            let descriptor_byte_6: u64 = (descriptor_value >> 48u64) & 255u64;
-            let descriptor_valid: bool8 = check_segment_descriptor(reload_kind, descriptor_byte_5, descriptor_byte_6);
+            let descriptor_access: u64 = (descriptor_value >> 40u64) & 255u64;
+            let descriptor_flags_and_limit: u64 = (descriptor_value >> 48u64) & 255u64;
+            let descriptor_valid: bool8 = check_segment_descriptor(reload_kind, descriptor_access, descriptor_flags_and_limit);
             match (!descriptor_valid) {
                 true -> ProcessorSliceUpdateResult {
                         status: PROC_OK,
@@ -574,17 +574,17 @@ machine apply_tss_activation_slice(
                     let descriptor_low: u64 = gdt_entries[slot_index];
                     let descriptor_high: u64 = gdt_entries[next_slot_index];
                     let descriptor_limit: u64 = descriptor_low & 65535u64;
-                    let byte_2: u64 = (descriptor_low >> 16u64) & 255u64;
-                    let byte_3: u64 = (descriptor_low >> 24u64) & 255u64;
-                    let byte_4: u64 = (descriptor_low >> 32u64) & 255u64;
-                    let byte_5: u64 = (descriptor_low >> 40u64) & 255u64;
-                    let byte_6: u64 = (descriptor_low >> 48u64) & 255u64;
-                    let byte_7: u64 = (descriptor_low >> 56u64) & 255u64;
+                    let base_low_byte: u64 = (descriptor_low >> 16u64) & 255u64;
+                    let base_second_byte: u64 = (descriptor_low >> 24u64) & 255u64;
+                    let base_third_byte: u64 = (descriptor_low >> 32u64) & 255u64;
+                    let descriptor_access: u64 = (descriptor_low >> 40u64) & 255u64;
+                    let descriptor_flags_and_limit: u64 = (descriptor_low >> 48u64) & 255u64;
+                    let base_fourth_byte: u64 = (descriptor_low >> 56u64) & 255u64;
                     let high_base: u64 = descriptor_high & 4294967295u64;
                     let reserved_upper: u64 = (descriptor_high >> 32u64) & 4294967295u64;
-                    let decoded_base: u64 = byte_2 | (byte_3 << 8u64) | (byte_4 << 16u64) | (byte_7 << 24u64) | (high_base << 32u64);
-                    let descriptor_valid: bool8 = descriptor_limit == 103u64 && (byte_5 & 159u64) == 137u64 && (byte_6 & 239u64) == 0u64 && reserved_upper == 0u64
-                        && decoded_base == tss_base;
+                    let decoded_base: u64 = base_low_byte | (base_second_byte << 8u64) | (base_third_byte << 16u64) | (base_fourth_byte << 24u64) | (high_base << 32u64);
+                    let descriptor_valid: bool8 = descriptor_limit == 103u64 && (descriptor_access & 159u64) == 137u64 && (descriptor_flags_and_limit & 239u64) == 0u64
+                        && reserved_upper == 0u64 && decoded_base == tss_base;
                     match (!descriptor_valid) {
                         true -> ProcessorSliceUpdateResult {
                                 status: PROC_OK,

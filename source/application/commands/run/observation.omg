@@ -2,16 +2,16 @@
 // Only a completed interpreter observation owns streams. Publish termination
 // last so a failed write cannot leave a record claiming the run completed.
 use project_build/inputs/build_lease.omg as files;
-use filesystem_error.omg as fs_errors;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use filesystem_error.omg;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {omega_source}/source.omg as src;
+use {omega_source}/source.omg as source_tools;
 use {system}/arguments/arguments.omg as argv;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/console/console.omg as out;
-use {system}/console/stderr.omg as err;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
 use {cli_execution}/run.omg as policy;
 
 public machine work_exhausted(
@@ -23,9 +23,9 @@ public machine work_exhausted(
 ) -> u64
     ensures result <= output.length
 {
-    let start: u64 = |src|::append_bytes(output, 0, "Work budget exhausted: ");
-    let count: u64 = |src|::append_u64_decimal(output, start, used);
-    let units: u64 = |src|::append_bytes(
+    let start: u64 = |source_tools|::append_bytes(output, 0, "Work budget exhausted: ");
+    let count: u64 = |source_tools|::append_u64_decimal(output, start, used);
+    let units: u64 = |source_tools|::append_bytes(
         output,
         count,
         match used == 1 {
@@ -33,12 +33,12 @@ public machine work_exhausted(
             false -> " units used, "
         }
     );
-    let left: u64 = |src|::append_u64_decimal(output, units, remaining);
-    let charge: u64 = |src|::append_bytes(output, left, " remaining; next charge requires ");
-    let cost: u64 = |src|::append_u64_decimal(output, charge, required);
-    let marker: u64 = |src|::append_bytes(output, cost, " (schedule ");
-    let end: u64 = |src|::append_u64_decimal(output, marker, schedule);
-    |src|::append_bytes(output, end, ")")
+    let left: u64 = |source_tools|::append_u64_decimal(output, units, remaining);
+    let charge: u64 = |source_tools|::append_bytes(output, left, " remaining; next charge requires ");
+    let cost: u64 = |source_tools|::append_u64_decimal(output, charge, required);
+    let marker: u64 = |source_tools|::append_bytes(output, cost, " (schedule ");
+    let end: u64 = |source_tools|::append_u64_decimal(output, marker, schedule);
+    |source_tools|::append_bytes(output, end, ")")
 }
 
 public machine write(
@@ -48,7 +48,7 @@ public machine write(
     record: @[u8],
     complete: bool8
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -67,24 +67,24 @@ public machine write(
 
 machine create_directory(
     path: @[u8]
-) -> |fs|::UnitResult
-    reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+) -> |filesystem|::UnitResult
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
 {
-    let outcome: |fs|::UnitResult = match |bytes|::no_nul(path) {
+    let outcome: |filesystem|::UnitResult = match |bytes|::no_nul(path) {
         true -> blocks? create(path),
-        false -> |fs|::UnitResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
     };
     outcome
 
     machine create(
         input: @[u8]
-    ) -> |fs|::UnitResult
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    ) -> |filesystem|::UnitResult
+        reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         blocks?
         requires |bytes|::no_nul(input)
     {
-        blocks? |fs|::Filesystem::create_dir(input as + |paths|::Path)
+        blocks? |filesystem|::Filesystem::create_dir(input as + |paths|::Path)
     }
 }
 
@@ -95,13 +95,13 @@ machine publish(
     record: @[u8],
     complete: bool8
 ) -> i32
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let outcome: i32 = match blocks? create_directory(directory) {
-        |fs|::UnitResult::Error { kind } -> failed(directory, |fs_errors|::message(kind, "cannot create directory")),
-        |fs|::UnitResult::Ok -> {
+        |filesystem|::UnitResult::Error { kind } -> failed(directory, |filesystem_error|::message(kind, "cannot create directory")),
+        |filesystem|::UnitResult::Ok -> {
             match {
                 !(blocks? write_file(directory, "/stdout", stdout)) -> failed(directory, "cannot write stdout"),
                 !(blocks? write_file(directory, "/stderr", stderr)) -> failed(directory, "cannot write stderr"),
@@ -118,13 +118,13 @@ machine write_file(
     suffix: @[u8],
     contents: @[u8]
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     mutable path: [u8; 4128];
-    let start: u64 = |src|::append_bytes(@mutable path[..], 0, directory);
-    let end: u64 = |src|::append_bytes(@mutable path[..], start, suffix);
+    let start: u64 = |source_tools|::append_bytes(@mutable path[..], 0, directory);
+    let end: u64 = |source_tools|::append_bytes(@mutable path[..], start, suffix);
     transition start == directory.length && end >= start && end - start == suffix.length {
         true -> blocks? |files|::write_new(@path[..end], contents),
         false -> false
@@ -137,29 +137,29 @@ machine failed(
 ) -> i32
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("cannot write execution observation in ");
-    |err|::ErrorConsole::write(directory);
-    |err|::ErrorConsole::write(": ");
-    |err|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write("cannot write execution observation in ");
+    |stderr|::ErrorConsole::write(directory);
+    |stderr|::ErrorConsole::write(": ");
+    |stderr|::ErrorConsole::write_line(reason);
     |policy|::RUN_FAILURE_EXIT
 }
 
 machine io_error_reason(
-    kind: |fs|::ErrorKind
+    kind: |filesystem|::ErrorKind
 ) -> @[u8] {
     transition kind {
-        |fs|::ErrorKind::Other -> "other I/O error",
-        |fs|::ErrorKind::NotFound -> "not found",
-        |fs|::ErrorKind::PermissionDenied -> "permission denied",
-        |fs|::ErrorKind::AlreadyExists -> "already exists",
-        |fs|::ErrorKind::BadDescriptor -> "bad descriptor",
-        |fs|::ErrorKind::IsADirectory -> "is a directory",
-        |fs|::ErrorKind::WouldBlock -> "would block",
-        |fs|::ErrorKind::Unsupported -> "unsupported",
-        |fs|::ErrorKind::InvalidInput -> "invalid input",
-        |fs|::ErrorKind::WriteZero -> "write zero",
-        |fs|::ErrorKind::BrokenPipe -> "broken pipe",
-        |fs|::ErrorKind::Interrupted -> "interrupted"
+        |filesystem|::ErrorKind::Other -> "other I/O error",
+        |filesystem|::ErrorKind::NotFound -> "not found",
+        |filesystem|::ErrorKind::PermissionDenied -> "permission denied",
+        |filesystem|::ErrorKind::AlreadyExists -> "already exists",
+        |filesystem|::ErrorKind::BadDescriptor -> "bad descriptor",
+        |filesystem|::ErrorKind::IsADirectory -> "is a directory",
+        |filesystem|::ErrorKind::WouldBlock -> "would block",
+        |filesystem|::ErrorKind::Unsupported -> "unsupported",
+        |filesystem|::ErrorKind::InvalidInput -> "invalid input",
+        |filesystem|::ErrorKind::WriteZero -> "write zero",
+        |filesystem|::ErrorKind::BrokenPipe -> "broken pipe",
+        |filesystem|::ErrorKind::Interrupted -> "interrupted"
     }
 }
 
@@ -168,8 +168,8 @@ machine forward_failed(
 ) -> i32
     reaches |process|::StandardError
 {
-    |err|::ErrorConsole::write("cannot forward program output: ");
-    |err|::ErrorConsole::write_line(reason);
+    |stderr|::ErrorConsole::write("cannot forward program output: ");
+    |stderr|::ErrorConsole::write_line(reason);
     |policy|::RUN_FAILURE_EXIT
 }
 
@@ -181,15 +181,15 @@ public machine forward_output(
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError
 {
-    let outcome: i32 = match |out|::Console::write_stdout_bytes(stdout) {
-        |fs|::IoResult::Error { kind } -> forward_failed(io_error_reason(kind)),
-        |fs|::IoResult::Ok { count as out_count } ->
+    let outcome: i32 = match |console|::Console::write_stdout_bytes(stdout) {
+        |filesystem|::IoResult::Error { kind } -> forward_failed(io_error_reason(kind)),
+        |filesystem|::IoResult::Ok { count as out_count } ->
             match out_count == stdout.length {
                 false -> forward_failed("short write to stdout"),
                 true ->
-                    match |err|::ErrorConsole::write_stderr_bytes(stderr) {
-                        |fs|::IoResult::Error { kind } -> forward_failed(io_error_reason(kind)),
-                        |fs|::IoResult::Ok { count as err_count } -> {
+                    match |stderr|::ErrorConsole::write_stderr_bytes(stderr) {
+                        |filesystem|::IoResult::Error { kind } -> forward_failed(io_error_reason(kind)),
+                        |filesystem|::IoResult::Ok { count as err_count } -> {
                             let status: i32 = |policy|::forwarded_output_exit_status(true, out_count, stdout.length, true, err_count, stderr.length);
                             match status == |policy|::RUN_OK_EXIT {
                                 true -> status,
@@ -215,24 +215,24 @@ machine lower_hex_digit(
 
 machine encode_hex_chunk_loop(
     source: @[u8],
-    dst: @mutable [u8],
-    out_pos: u64,
+    destination: @mutable [u8],
+    output_position: u64,
     index: u64
 ) -> u64
-    requires out_pos <= dst.length && index <= source.length
-    ensures result <= dst.length
+    requires output_position <= destination.length && index <= source.length
+    ensures result <= destination.length
     terminates by source.length - index
 {
     let outcome: u64 = match index < source.length {
-        false -> out_pos,
+        false -> output_position,
         true ->
-            match dst.length >= 2u64 && out_pos <= dst.length - 2u64 {
-                false -> out_pos,
+            match destination.length >= 2u64 && output_position <= destination.length - 2u64 {
+                false -> output_position,
                 true -> {
                     let byte: u8 = source[index];
-                    dst[out_pos] = lower_hex_digit((byte >> 4u8) & 15u8);
-                    dst[out_pos + 1u64] = lower_hex_digit(byte & 15u8);
-                    encode_hex_chunk_loop(source, dst, out_pos + 2u64, index + 1u64)
+                    destination[output_position] = lower_hex_digit((byte >> 4u8) & 15u8);
+                    destination[output_position + 1u64] = lower_hex_digit(byte & 15u8);
+                    encode_hex_chunk_loop(source, destination, output_position + 2u64, index + 1u64)
                 }
             }
     };
@@ -244,9 +244,9 @@ machine write_stderr_exact(
 ) -> bool8
     reaches |process|::StandardError
 {
-    let outcome: bool8 = match |err|::ErrorConsole::write_stderr_bytes(bytes) {
-        |fs|::IoResult::Error { kind as _ } -> false,
-        |fs|::IoResult::Ok { count } -> count == bytes.length
+    let outcome: bool8 = match |stderr|::ErrorConsole::write_stderr_bytes(bytes) {
+        |filesystem|::IoResult::Error { kind as _ } -> false,
+        |filesystem|::IoResult::Ok { count } -> count == bytes.length
     };
     outcome
 }
@@ -263,16 +263,16 @@ machine stream_hex_bytes(
         true -> true,
         false -> {
             let remaining: u64 = contents.length - offset;
-            let chunk_len: u64 = match remaining <= 128u64 {
+            let chunk_length: u64 = match remaining <= 128u64 {
                 true -> remaining,
                 false -> 128u64
             };
             mutable hex_chunk: [u8; 256];
             let source_tail: @[u8] = @contents[offset..contents.length];
-            let encoded_len: u64 = encode_hex_chunk_loop(@source_tail[0u64..chunk_len], @mutable hex_chunk[..], 0u64, 0u64);
-            match write_stderr_exact(@hex_chunk[0u64..encoded_len]) {
+            let encoded_length: u64 = encode_hex_chunk_loop(@source_tail[0u64..chunk_length], @mutable hex_chunk[..], 0u64, 0u64);
+            match write_stderr_exact(@hex_chunk[0u64..encoded_length]) {
                 false -> false,
-                true -> stream_hex_bytes(contents, offset + chunk_len)
+                true -> stream_hex_bytes(contents, offset + chunk_length)
             }
         }
     };
@@ -288,11 +288,11 @@ public machine print_private_entry_ram_row(
     reaches |process|::StandardError
 {
     mutable header: [u8; 32];
-    let after_prefix: u64 = |src|::append_bytes(@mutable header[..], 0u64, "entry RAM ");
-    let after_pos: u64 = |src|::append_u64_decimal(@mutable header[..], after_prefix, position as u64);
-    let header_len: u64 = |src|::append_bytes(@mutable header[..], after_pos, ": ");
+    let after_prefix: u64 = |source_tools|::append_bytes(@mutable header[..], 0u64, "entry RAM ");
+    let after_position: u64 = |source_tools|::append_u64_decimal(@mutable header[..], after_prefix, position as u64);
+    let header_length: u64 = |source_tools|::append_bytes(@mutable header[..], after_position, ": ");
     let newline: [u8; 1] = [10u8];
-    let outcome: bool8 = match write_stderr_exact(@header[0u64..header_len]) {
+    let outcome: bool8 = match write_stderr_exact(@header[0u64..header_length]) {
         false -> false,
         true ->
             match stream_hex_bytes(contents, 0u64) {

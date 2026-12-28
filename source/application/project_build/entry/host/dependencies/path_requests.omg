@@ -50,26 +50,26 @@ public machine external_candidate(
 
 machine select(
     host: @|requests|::Host,
-    host_bufs: @|requests|::HostBuffers,
+    host_buffers: @|requests|::HostBuffers,
     identity: u64,
     structural_type: u64,
     absolute_root: bool8,
-    base_dir: @[u8],
+    base_directory: @[u8],
     output: @mutable [u8]
 ) -> Resolution {
-    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
-    let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    let host_text: @[u8] = |requests|::text_slice(host_bufs);
+    let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_buffers);
+    let host_dependencies: @[|requests|::Dependency] = |requests|::dependencies_slice(host_buffers);
+    let host_text: @[u8] = |requests|::text_slice(host_buffers);
     let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, host_issued, identity, structural_type);
     let outcome: Resolution = match found {
         |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
             let count: u64 = host.registrations.count;
             match {
                 prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != slot -> Resolution::InvalidRequest,
-                count != host.registrations.product_count || slot >= count || count > host_deps.length || host.used > host_text.length ->
+                count != host.registrations.product_count || slot >= count || count > host_dependencies.length || host.used > host_text.length ->
                     Resolution::InvalidRequest,
                 _ -> {
-                    let row: |requests|::Dependency = host_deps[slot];
+                    let row: |requests|::Dependency = host_dependencies[slot];
                     let first: u64 = row.alias.offset;
                     let start: u64 = row.locator.offset;
                     let end: u64 = start +| row.locator.length;
@@ -79,10 +79,10 @@ machine select(
                         row.revision.length != 0 || row.package_name.length != 0 -> Resolution::InvalidRequest,
                         first > start || start >= end || start > host_text.length || end > host.used || end > host_text.length -> Resolution::InvalidRequest,
                         start - first != row.alias.length || end - start != row.locator.length -> Resolution::InvalidRequest,
-                        !owns_span(@host_deps[..count], slot, first, end, host.used) -> Resolution::InvalidRequest,
+                        !owns_span(@host_dependencies[..count], slot, first, end, host.used) -> Resolution::InvalidRequest,
                         first != start && !|declarations|::project_name_is_valid(@host_text[first..start]) -> Resolution::InvalidRequest,
-                        absolute_root -> local_root(base_dir, @host_text[start..end], output, slot, row.alias),
-                        _ -> normalize(base_dir, @host_text[start..end], output, slot, row.alias)
+                        absolute_root -> local_root(base_directory, @host_text[start..end], output, slot, row.alias),
+                        _ -> normalize(base_directory, @host_text[start..end], output, slot, row.alias)
                     }
                 }
             }
@@ -119,18 +119,18 @@ machine owns_span(
 }
 
 machine normalize(
-    base_dir: @[u8],
+    base_directory: @[u8],
     locator: @[u8],
     output: @mutable [u8],
     slot: u64,
     alias: |views|::FieldSpan
 ) -> Resolution {
     let outcome: Resolution = match {
-        !|selection|::source_snapshot_path_is_canonical(base_dir, true) -> Resolution::InvalidBase,
+        !|selection|::source_snapshot_path_is_canonical(base_directory, true) -> Resolution::InvalidBase,
         _ -> {
             // Additional parent depth would authorize components absent
             // from the held root. A capture request has no such authority.
-            let path: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(base_dir, 0, locator, output);
+            let path: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(base_directory, 0, locator, output);
             let length: u64 = path.normalized_len;
             match {
                 path.status == |planner|::PLAN_ERR_DEPENDENCY_PATH_ESCAPE -> Resolution::EscapesRoot,
@@ -263,14 +263,14 @@ machine local_root(
     slot: u64,
     alias: |views|::FieldSpan
 ) -> Resolution {
-    let req_prefix: u64 = root_prefix_length(requester);
+    let request_prefix: u64 = root_prefix_length(requester);
     let loc_prefix: u64 = root_prefix_length(locator);
     let outcome: Resolution = match {
-        req_prefix == 0 || !|declarations|::is_valid_utf8(requester) -> Resolution::InvalidBase,
+        request_prefix == 0 || !|declarations|::is_valid_utf8(requester) -> Resolution::InvalidBase,
         locator.length == 0 || !printable(locator, 0) || !|declarations|::is_valid_utf8(locator) -> Resolution::InvalidPath,
         loc_prefix > 0 -> copy_path(output, 0, locator, slot, alias),
         _ -> {
-            let strip_extended: bool8 = req_prefix == 7 && requester.length >= 7 && requester[0] == 92 && requester[1] == 92 && requester[2] == 63
+            let strip_extended: bool8 = request_prefix == 7 && requester.length >= 7 && requester[0] == 92 && requester[1] == 92 && requester[2] == 63
                 && requester[3] == 92;
             let base: @[u8] = match strip_extended {
                 true -> @requester[4..],
@@ -294,13 +294,13 @@ machine local_root(
     outcome
 
     machine copy_path(
-        out: @mutable [u8],
+        output_buffer: @mutable [u8],
         offset: u64,
         text: @[u8],
         at: u64,
         name: |views|::FieldSpan
     ) -> Resolution {
-        let part: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, text);
+        let part: |bytes|::WriteResult = |bytes|::write_bytes(output_buffer, offset, text);
         transition part.ok {
             true -> Resolution::Selected { slot: at, alias: name, length: part.next_pos },
             false -> Resolution::Capacity

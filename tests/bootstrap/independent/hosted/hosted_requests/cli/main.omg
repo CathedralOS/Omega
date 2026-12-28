@@ -1,15 +1,15 @@
-use {compiled_bootstrap}/process.omg as process_lib;
-use {compiled_bootstrap}/requests.omg as requests_lib;
-use {compiler_cases}/buffer.omg as buffer_lib;
-use {compiler_cases}/sources.omg as source_lib;
+use {compiled_bootstrap}/process.omg;
+use {compiled_bootstrap}/requests.omg;
+use {compiler_cases}/buffer.omg;
+use {compiler_cases}/sources.omg;
 use {construct_host}/cli_io.omg;
 use {hosted_host}/replay_loader.omg;
 use {hosted_lib}/packet_projection.omg;
-use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
-use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
+use {omega}/language/core/authority/process_authority.omg;
 use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {omega}/language/core/process/program_launch.omg;
 use {services_lib}/packet_helpers.omg as helpers;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg as stderr_console;
@@ -27,11 +27,11 @@ data RequestsCliOptions [linear] {
     use_evaluator: bool8;
     use_constructor: bool8;
     timeout_seconds: u64;
-    replay_dir: |buffer_lib|::ByteBuffer;
-    output_dir: |buffer_lib|::ByteBuffer;
-    runner_path: |buffer_lib|::ByteBuffer;
-    repo_root: |buffer_lib|::ByteBuffer;
-    error_message: |buffer_lib|::ByteBuffer;
+    replay_dir: |buffer|::ByteBuffer;
+    output_dir: |buffer|::ByteBuffer;
+    runner_path: |buffer|::ByteBuffer;
+    repo_root: |buffer|::ByteBuffer;
+    error_message: |buffer|::ByteBuffer;
 }
 
 machine close_options(
@@ -39,7 +39,8 @@ machine close_options(
 )
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let RequestsCliOptions {
         valid as _,
         show_help as _,
@@ -53,25 +54,26 @@ machine close_options(
         repo_root,
         error_message
     } = move options;
-    |buffer_lib|::buffer_close(move error_message);
-    |buffer_lib|::buffer_close(move repo_root);
-    |buffer_lib|::buffer_close(move runner_path);
-    |buffer_lib|::buffer_close(move output_dir);
-    |buffer_lib|::buffer_close(move replay_dir);
+    |buffer|::buffer_close(move error_message);
+    |buffer|::buffer_close(move repo_root);
+    |buffer|::buffer_close(move runner_path);
+    |buffer|::buffer_close(move output_dir);
+    |buffer|::buffer_close(move replay_dir);
 }
 
 machine replace_buffer_text(
-    existing: |buffer_lib|::ByteBuffer,
+    existing: |buffer|::ByteBuffer,
     text: @[u8]
-) -> |buffer_lib|::ByteBuffer
+) -> |buffer|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    mutable active: |buffer_lib|::ByteBuffer = move existing;
-    |buffer_lib|::buffer_clear(@mutable active);
-    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move active, text) {
-        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
-        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    crashes? Abort
+{
+    mutable active: |buffer|::ByteBuffer = move existing;
+    |buffer|::buffer_clear(@mutable active);
+    let outcome: |buffer|::ByteBuffer = match |buffer|::buffer_push_slice(move active, text) {
+        |buffer|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
     };
     outcome
 }
@@ -79,9 +81,10 @@ machine replace_buffer_text(
 machine main()
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     match |cli_io|::collect_all_arguments() {
         |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
             |cli_io|::argument_table_close(move table);
@@ -119,67 +122,89 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort
-        terminates by arg_total - arg_index {
+        terminates by arg_total - arg_index
+    {
         transition arg_index == arg_total || !options.valid || options.show_help {
             true -> finalize_validation(move options),
             false -> parse_args_advance(table, arg_index, arg_total, move options)
         }
 
-        machine parse_args_advance(table: @|cli_io|::ArgumentTable, arg_index: u64, arg_total: u64, options: RequestsCliOptions) -> RequestsCliOptions
-        requires arg_index <= arg_total
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by arg_total - arg_index {
-                let scratch: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, arg_index, move scratch);
-                transition selected_branch {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> parse_args_step_2(arg_index, arg_total, move options, move kept),
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> parse_args_step_3(table, arg_index, arg_total, move options, move argument_buffer)
-                }
-
-                machine parse_args_step_2(arg_index: u64, arg_total: u64, options: RequestsCliOptions, kept: |buffer_lib|::ByteBuffer) -> RequestsCliOptions
-        requires arg_index <= arg_total
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by arg_total - arg_index {
-                        |buffer_lib|::buffer_close(move kept);
-                        fail_option(move options, "failed copying CLI argument")
-                    }
-
-                machine parse_args_step_3(table: @|cli_io|::ArgumentTable, arg_index: u64, arg_total: u64, options: RequestsCliOptions, argument_buffer: |buffer_lib|::ByteBuffer) -> RequestsCliOptions
-        requires arg_index <= arg_total
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort
-        terminates by arg_total - arg_index {
-                        let takes_value: bool8 = is_value_flag(@argument_buffer);
-                        let next_options: RequestsCliOptions = consume_arg(table, arg_index, arg_total, @argument_buffer, move options);
-                        |buffer_lib|::buffer_close(move argument_buffer);
-                        let remaining: u64 = arg_total - arg_index;
-                        transition takes_value && next_options.valid && !next_options.show_help && remaining >= 2u64 {
-                            true -> parse_args(table, arg_index + 2u64, arg_total, move next_options),
-                            false -> parse_args(table, arg_index + 1u64, arg_total, move next_options)
-                        }
-                    }
+        machine parse_args_advance(
+            table: @|cli_io|::ArgumentTable,
+            arg_index: u64,
+            arg_total: u64,
+            options: RequestsCliOptions
+        ) -> RequestsCliOptions
+            requires arg_index <= arg_total
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by arg_total - arg_index
+        {
+            let scratch: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+            let selected_branch: |buffer|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, arg_index, move scratch);
+            transition selected_branch {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> parse_args_step_2(arg_index, arg_total, move options, move kept),
+                |buffer|::BufferGrowOutcome::Ok { buffer as argument_buffer } ->
+                    parse_args_step_3(table, arg_index, arg_total, move options, move argument_buffer)
             }
+
+            machine parse_args_step_2(
+                arg_index: u64,
+                arg_total: u64,
+                options: RequestsCliOptions,
+                kept: |buffer|::ByteBuffer
+            ) -> RequestsCliOptions
+                requires arg_index <= arg_total
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                terminates by arg_total - arg_index
+            {
+                |buffer|::buffer_close(move kept);
+                fail_option(move options, "failed copying CLI argument")
+            }
+
+            machine parse_args_step_3(
+                table: @|cli_io|::ArgumentTable,
+                arg_index: u64,
+                arg_total: u64,
+                options: RequestsCliOptions,
+                argument_buffer: |buffer|::ByteBuffer
+            ) -> RequestsCliOptions
+                requires arg_index <= arg_total
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                terminates by arg_total - arg_index
+            {
+                let takes_value: bool8 = is_value_flag(@argument_buffer);
+                let next_options: RequestsCliOptions = consume_arg(table, arg_index, arg_total, @argument_buffer, move options);
+                |buffer|::buffer_close(move argument_buffer);
+                let remaining: u64 = arg_total - arg_index;
+                transition takes_value && next_options.valid && !next_options.show_help && remaining >= 2u64 {
+                    true -> parse_args(table, arg_index + 2u64, arg_total, move next_options),
+                    false -> parse_args(table, arg_index + 1u64, arg_total, move next_options)
+                }
+            }
+        }
     }
 
     machine is_value_flag(
-        argument_buffer: @|buffer_lib|::ByteBuffer
+        argument_buffer: @|buffer|::ByteBuffer
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
         let arg_length: u64 = argument_buffer.length;
         let outcome: bool8 = match arg_length <= storage.length {
             false -> false,
             true -> {
                 let argument: @[u8] = @storage[0..arg_length];
-                |buffer_lib|::bytes_equal(argument, "--evaluator") || |buffer_lib|::bytes_equal(argument, "--constructor") || |buffer_lib|::bytes_equal(
+                |buffer|::bytes_equal(argument, "--evaluator") || |buffer|::bytes_equal(argument, "--constructor") || |buffer|::bytes_equal(
                     argument,
                     "--repo-root"
-                ) || |buffer_lib|::bytes_equal(argument, "--seconds")
+                ) || |buffer|::bytes_equal(argument, "--seconds")
             }
         };
         outcome
@@ -189,23 +214,24 @@ machine main()
         table: @|cli_io|::ArgumentTable,
         arg_index: u64,
         arg_total: u64,
-        argument_buffer: @|buffer_lib|::ByteBuffer,
+        argument_buffer: @|buffer|::ByteBuffer,
         options: RequestsCliOptions
     ) -> RequestsCliOptions
         requires arg_index < arg_total
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
         let arg_length: u64 = argument_buffer.length;
         let outcome: RequestsCliOptions = match arg_length <= storage.length {
             false -> fail_option(move options, "corrupt CLI argument slice"),
             true -> {
                 let argument: @[u8] = @storage[0..arg_length];
-                match |buffer_lib|::bytes_equal(argument, "-h") || |buffer_lib|::bytes_equal(argument, "--help") {
+                match |buffer|::bytes_equal(argument, "-h") || |buffer|::bytes_equal(argument, "--help") {
                     true -> set_help(move options),
                     false ->
-                        match |buffer_lib|::bytes_equal(argument, "--prepare") {
+                        match |buffer|::bytes_equal(argument, "--prepare") {
                             true -> set_prepare(move options),
                             false ->
                                 match arg_length > 0u64 && argument[0] == 45u8 {
@@ -229,19 +255,20 @@ machine main()
         requires arg_index < arg_total
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: RequestsCliOptions = match arg_index + 1u64 >= arg_total {
             true -> fail_option(move options, "unrecognized or incomplete CLI flag"),
             false -> {
-                let value_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                let value_init: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
                 match |cli_io|::argument_table_copy_at(table, arg_index + 1u64, move value_init) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer|::buffer_close(move kept);
                         fail_option(move options, "failed reading CLI flag value")
                     },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
+                    |buffer|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
                         let updated: RequestsCliOptions = apply_flag(flag_name, @value_buffer, move options);
-                        |buffer_lib|::buffer_close(move value_buffer);
+                        |buffer|::buffer_close(move value_buffer);
                         move updated
                     }
                 }
@@ -252,12 +279,13 @@ machine main()
 
     machine apply_flag(
         flag_name: @[u8],
-        value_buffer: @|buffer_lib|::ByteBuffer,
+        value_buffer: @|buffer|::ByteBuffer,
         options: RequestsCliOptions
     ) -> RequestsCliOptions
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
         let value_length: u64 = value_buffer.length;
         let outcome: RequestsCliOptions = match value_length <= storage.length {
@@ -277,7 +305,7 @@ machine main()
                     repo_root,
                     error_message
                 } = move options;
-                match |buffer_lib|::bytes_equal(flag_name, "--evaluator") {
+                match |buffer|::bytes_equal(flag_name, "--evaluator") {
                     true ->
                         RequestsCliOptions {
                             valid: valid,
@@ -293,7 +321,7 @@ machine main()
                             error_message: move error_message
                         },
                     false ->
-                        match |buffer_lib|::bytes_equal(flag_name, "--constructor") {
+                        match |buffer|::bytes_equal(flag_name, "--constructor") {
                             true ->
                                 RequestsCliOptions {
                                     valid: valid,
@@ -309,7 +337,7 @@ machine main()
                                     error_message: move error_message
                                 },
                             false ->
-                                match |buffer_lib|::bytes_equal(flag_name, "--repo-root") {
+                                match |buffer|::bytes_equal(flag_name, "--repo-root") {
                                     true ->
                                         RequestsCliOptions {
                                             valid: valid,
@@ -325,7 +353,7 @@ machine main()
                                             error_message: move error_message
                                         },
                                     false ->
-                                        match |buffer_lib|::bytes_equal(flag_name, "--seconds") {
+                                        match |buffer|::bytes_equal(flag_name, "--seconds") {
                                             true -> {
                                                 let parsed_secs: |packet_projection|::JsonU64Outcome = |packet_projection|::parse_slice_u64(value);
                                                 match parsed_secs.valid && parsed_secs.value > 0u64 {
@@ -388,7 +416,8 @@ machine main()
     ) -> RequestsCliOptions
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let RequestsCliOptions {
             valid,
             show_help,
@@ -455,7 +484,8 @@ machine main()
     machine set_help(
         options: RequestsCliOptions
     ) -> RequestsCliOptions
-        reaches none {
+        reaches none
+    {
         let RequestsCliOptions {
             valid,
             show_help as _,
@@ -487,7 +517,8 @@ machine main()
     machine set_prepare(
         options: RequestsCliOptions
     ) -> RequestsCliOptions
-        reaches none {
+        reaches none
+    {
         let RequestsCliOptions {
             valid,
             show_help,
@@ -522,7 +553,8 @@ machine main()
     ) -> RequestsCliOptions
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let RequestsCliOptions {
             valid as _,
             show_help,
@@ -556,7 +588,8 @@ machine main()
     ) -> RequestsCliOptions
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let mode_count: u64 = (
             match options.prepare_only {
                 true -> 1u64,
@@ -590,9 +623,10 @@ machine main()
     )
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         match options.show_help {
             true -> {
                 close_options(move options);
@@ -616,31 +650,32 @@ machine main()
     )
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let root_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+        crashes? Abort
+    {
+        let root_init: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
         let explicit_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
         let explicit_len: u64 = options.repo_root.length;
         match explicit_len <= explicit_storage.length {
             false -> {
-                |buffer_lib|::buffer_close(move root_init);
+                |buffer|::buffer_close(move root_init);
                 close_options(move options);
                 |stderr_console|::ErrorConsole::write_line("corrupt repo root argument");
                 |process_exit|::ProcessExit::exit_process(1)
             },
             true -> {
-                let resolved: |source_lib|::RootOutcome = blocks? |cli_io|::resolve_repo_root_buffer(@explicit_storage[0..explicit_len], move root_init);
+                let resolved: |sources|::RootOutcome = blocks? |cli_io|::resolve_repo_root_buffer(@explicit_storage[0..explicit_len], move root_init);
                 match move resolved {
-                    |source_lib|::RootOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
+                    |sources|::RootOutcome::Failed { buffer as kept } -> {
+                        |buffer|::buffer_close(move kept);
                         close_options(move options);
                         |stderr_console|::ErrorConsole::write_line("cannot locate Omega repository root");
                         |process_exit|::ProcessExit::exit_process(1)
                     },
-                    |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+                    |sources|::RootOutcome::Ok { buffer as root_buffer } -> {
                         let exit_code: i32 = blocks? run_in_root(@root_buffer, @options);
-                        |buffer_lib|::buffer_close(move root_buffer);
+                        |buffer|::buffer_close(move root_buffer);
                         close_options(move options);
                         |process_exit|::ProcessExit::exit_process(exit_code)
                     }
@@ -650,14 +685,15 @@ machine main()
     }
 
     machine run_in_root(
-        root_buffer: @|buffer_lib|::ByteBuffer,
+        root_buffer: @|buffer|::ByteBuffer,
         options: @RequestsCliOptions
     ) -> i32
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
         let replay_storage: @[u8] = |pages|::as_slice::<u8>(@options.replay_dir.run);
         let out_storage: @[u8] = |pages|::as_slice::<u8>(@options.output_dir.run);
@@ -692,9 +728,10 @@ machine main()
     ) -> i32
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let bundle: |replay_loader|::ReplayBundle = blocks? |replay_loader|::load_replay_bundle(replay_dir, true, true);
         let outcome: i32 = match bundle.valid {
             false -> {
@@ -703,23 +740,23 @@ machine main()
                 1i32
             },
             true -> {
-                let roots_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::load_packet_roots_for_bundle(
+                let roots_res: |sources|::ReadFileOutcome = blocks? |replay_loader|::load_packet_roots_for_bundle(
                     repo_root,
                     @bundle.result_json,
                     @bundle.packet_bytes
                 );
                 match move roots_res {
-                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
+                    |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer|::buffer_close(move kept);
                         |replay_loader|::replay_bundle_close(move bundle);
                         |stderr_console|::ErrorConsole::write_line("failed mapping replay packet package roots");
                         1i32
                     },
-                    |source_lib|::ReadFileOutcome::Ok { buffer as roots_buffer } -> {
+                    |sources|::ReadFileOutcome::Ok { buffer as roots_buffer } -> {
                         let scope_ok: bool8 = |replay_loader|::verify_hosted_scope_buffer_with_roots(@bundle.packet_bytes, @roots_buffer);
                         match scope_ok {
                             false -> {
-                                |buffer_lib|::buffer_close(move roots_buffer);
+                                |buffer|::buffer_close(move roots_buffer);
                                 |replay_loader|::replay_bundle_close(move bundle);
                                 |stderr_console|::ErrorConsole::write_line("replay packet missing scoped Product sources");
                                 1i32
@@ -735,7 +772,7 @@ machine main()
                                     @bundle,
                                     @roots_buffer
                                 );
-                                |buffer_lib|::buffer_close(move roots_buffer);
+                                |buffer|::buffer_close(move roots_buffer);
                                 |replay_loader|::replay_bundle_close(move bundle);
                                 exit_code
                             }
@@ -755,13 +792,14 @@ machine main()
         use_evaluator: bool8,
         timeout_seconds: u64,
         bundle: @|replay_loader|::ReplayBundle,
-        roots_buffer: @|buffer_lib|::ByteBuffer
+        roots_buffer: @|buffer|::ByteBuffer
     ) -> i32
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@bundle.packet_bytes.run);
         let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
         let plan_storage: @[u8] = |pages|::as_slice::<u8>(@bundle.frozen_plan.run);
@@ -769,7 +807,8 @@ machine main()
         let roots_len: u64 = roots_buffer.length;
         let plan_len: u64 = bundle.frozen_plan.length;
         let opt_mask: |packet_projection|::JsonU64Outcome = |replay_loader|::extract_json_u64_buffer(@bundle.result_json, "optimization_mask");
-        let outcome: i32 = match pkt_len <= pkt_storage.length && roots_len <= roots_storage.length && plan_len <= plan_storage.length && opt_mask.valid && opt_mask.value <= 0xFFFFFFFFu64 {
+        let outcome: i32 = match pkt_len <= pkt_storage.length && roots_len <= roots_storage.length && plan_len <= plan_storage.length && opt_mask.valid
+                && opt_mask.value <= 0xFFFFFFFFu64 {
             false -> {
                 |stderr_console|::ErrorConsole::write_line("invalid replay bundle buffers or missing optimization_mask");
                 1i32
@@ -816,16 +855,17 @@ machine main()
         use_evaluator: bool8,
         timeout_seconds: u64,
         bundle: @|replay_loader|::ReplayBundle,
-        roots_buffer: @|buffer_lib|::ByteBuffer,
-        projected_packet: @|buffer_lib|::ByteBuffer,
+        roots_buffer: @|buffer|::ByteBuffer,
+        projected_packet: @|buffer|::ByteBuffer,
         expected_opt_mask: u32
     ) -> i32
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let driver_res: |source_lib|::ReadFileOutcome = blocks? |replay_loader|::build_deployment_observer_driver(
+        crashes? Abort
+    {
+        let driver_res: |sources|::ReadFileOutcome = blocks? |replay_loader|::build_deployment_observer_driver(
             repo_root,
             projected_packet,
             roots_buffer,
@@ -835,15 +875,15 @@ machine main()
             false
         );
         let outcome: i32 = match move driver_res {
-            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
+            |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer|::buffer_close(move kept);
                 |stderr_console|::ErrorConsole::write_line("failed preparing hosted_requests observer.epsilon");
                 1i32
             },
-            |source_lib|::ReadFileOutcome::Ok { buffer as driver_buffer } -> {
-                match blocks? |source_lib|::host_ensure_dir(output_dir) {
+            |sources|::ReadFileOutcome::Ok { buffer as driver_buffer } -> {
+                match blocks? |sources|::host_ensure_dir(output_dir) {
                     false -> {
-                        |buffer_lib|::buffer_close(move driver_buffer);
+                        |buffer|::buffer_close(move driver_buffer);
                         |stderr_console|::ErrorConsole::write_line("failed creating output directory");
                         1i32
                     },
@@ -853,13 +893,13 @@ machine main()
                         let wrote_omega: bool8 = blocks? write_omega_epsilon_pack(repo_root, output_dir);
                         match wrote_driver && wrote_packet && wrote_omega {
                             false -> {
-                                |buffer_lib|::buffer_close(move driver_buffer);
+                                |buffer|::buffer_close(move driver_buffer);
                                 1i32
                             },
                             true ->
                                 match prepare_only {
                                     true -> {
-                                        |buffer_lib|::buffer_close(move driver_buffer);
+                                        |buffer|::buffer_close(move driver_buffer);
                                         match blocks? write_support_pack(repo_root, output_dir) {
                                             false -> 1i32,
                                             true -> {
@@ -881,7 +921,7 @@ machine main()
                                             projected_packet,
                                             expected_opt_mask
                                         );
-                                        |buffer_lib|::buffer_close(move driver_buffer);
+                                        |buffer|::buffer_close(move driver_buffer);
                                         match ran_ok {
                                             false -> 1i32,
                                             true -> {
@@ -905,17 +945,18 @@ machine main()
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match blocks? |replay_loader|::pack_sources_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources") {
-            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
+            |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer|::buffer_close(move kept);
                 false
             },
-            |source_lib|::ReadFileOutcome::Ok { buffer as omega_buffer } -> {
+            |sources|::ReadFileOutcome::Ok { buffer as omega_buffer } -> {
                 let wrote: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, "omega.epsilon", @omega_buffer);
-                |buffer_lib|::buffer_close(move omega_buffer);
+                |buffer|::buffer_close(move omega_buffer);
                 wrote
             }
         };
@@ -928,17 +969,18 @@ machine main()
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let outcome: bool8 = match blocks? |replay_loader|::pack_sources_manifest(repo_root, "bootstrap/delta/compiler/support/support.gamma.sources") {
-            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
+            |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer|::buffer_close(move kept);
                 false
             },
-            |source_lib|::ReadFileOutcome::Ok { buffer as support_buffer } -> {
+            |sources|::ReadFileOutcome::Ok { buffer as support_buffer } -> {
                 let wrote: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, "support.bin", @support_buffer);
-                |buffer_lib|::buffer_close(move support_buffer);
+                |buffer|::buffer_close(move support_buffer);
                 wrote
             }
         };
@@ -952,16 +994,17 @@ machine main()
         use_evaluator: bool8,
         timeout_seconds: u64,
         bundle: @|replay_loader|::ReplayBundle,
-        roots_buffer: @|buffer_lib|::ByteBuffer,
-        driver_buffer: @|buffer_lib|::ByteBuffer,
-        projected_packet: @|buffer_lib|::ByteBuffer,
+        roots_buffer: @|buffer|::ByteBuffer,
+        driver_buffer: @|buffer|::ByteBuffer,
+        projected_packet: @|buffer|::ByteBuffer,
         expected_opt_mask: u32
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let packet_storage: @[u8] = |pages|::as_slice::<u8>(@projected_packet.run);
         let packet_len: u64 = projected_packet.length;
         let outcome: bool8 = match packet_len <= packet_storage.length && packet_len > 0u64 {
@@ -971,15 +1014,15 @@ machine main()
                 match use_evaluator {
                     true -> {
                         match blocks? |replay_loader|::pack_sources_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources") {
-                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                                |buffer_lib|::buffer_close(move kept);
+                            |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                |buffer|::buffer_close(move kept);
                                 false
                             },
-                            |source_lib|::ReadFileOutcome::Ok { buffer as closure_buffer } -> {
+                            |sources|::ReadFileOutcome::Ok { buffer as closure_buffer } -> {
                                 let wrote_eval: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, "evaluator.delta", @closure_buffer);
                                 match wrote_eval {
                                     false -> {
-                                        |buffer_lib|::buffer_close(move closure_buffer);
+                                        |buffer|::buffer_close(move closure_buffer);
                                         false
                                     },
                                     true -> {
@@ -994,7 +1037,7 @@ machine main()
                                             packet_slice,
                                             expected_opt_mask
                                         );
-                                        |buffer_lib|::buffer_close(move closure_buffer);
+                                        |buffer|::buffer_close(move closure_buffer);
                                         obs_ok
                                     }
                                 }
@@ -1004,7 +1047,7 @@ machine main()
                     false -> {
                         let empty_args: [@[u8]; 0] = [];
                         let empty_env: [@[u8]; 0] = [];
-                        let trunc_res: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(
+                        let trunc_res: |process|::ProcessRunResult = blocks? |process|::execute_process(
                             runner_path,
                             @empty_args[..],
                             "",
@@ -1013,14 +1056,14 @@ machine main()
                             timeout_seconds
                         );
                         let trunc_ok: bool8 = is_malformed_framing_result(@trunc_res);
-                        |process_lib|::process_run_result_close(move trunc_res);
+                        |process|::process_run_result_close(move trunc_res);
                         match trunc_ok {
                             false -> {
                                 |stderr_console|::ErrorConsole::write_line("constructor accepted truncated scoped packet");
                                 false
                             },
                             true -> {
-                                let run_res: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(
+                                let run_res: |process|::ProcessRunResult = blocks? |process|::execute_process(
                                     runner_path,
                                     @empty_args[..],
                                     "",
@@ -1040,7 +1083,7 @@ machine main()
                                     expected_opt_mask,
                                     @run_res
                                 );
-                                |process_lib|::process_run_result_close(move run_res);
+                                |process|::process_run_result_close(move run_res);
                                 obs_ok
                             }
                         }
@@ -1056,17 +1099,18 @@ machine main()
         runner_path: @[u8],
         timeout_seconds: u64,
         bundle: @|replay_loader|::ReplayBundle,
-        roots_buffer: @|buffer_lib|::ByteBuffer,
-        closure_buffer: @|buffer_lib|::ByteBuffer,
-        driver_buffer: @|buffer_lib|::ByteBuffer,
+        roots_buffer: @|buffer|::ByteBuffer,
+        closure_buffer: @|buffer|::ByteBuffer,
+        driver_buffer: @|buffer|::ByteBuffer,
         packet_slice: @[u8],
         expected_opt_mask: u32
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let closure_storage: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
         let driver_storage: @[u8] = |pages|::as_slice::<u8>(@driver_buffer.run);
         let closure_len: u64 = closure_buffer.length;
@@ -1074,13 +1118,13 @@ machine main()
         let outcome: bool8 = match closure_len <= closure_storage.length && driver_len <= driver_storage.length {
             false -> false,
             true -> {
-                let frame_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-                match |requests_lib|::frame_epsilon_request(@closure_storage[0..closure_len], @driver_storage[0..driver_len], packet_slice, move frame_init) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
+                let frame_init: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                match |requests|::frame_epsilon_request(@closure_storage[0..closure_len], @driver_storage[0..driver_len], packet_slice, move frame_init) {
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer|::buffer_close(move kept);
                         false
                     },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as frame_buffer } -> {
+                    |buffer|::BufferGrowOutcome::Ok { buffer as frame_buffer } -> {
                         let obs_ok: bool8 = blocks? run_framed_and_check(
                             output_dir,
                             runner_path,
@@ -1092,7 +1136,7 @@ machine main()
                             @frame_buffer,
                             expected_opt_mask
                         );
-                        |buffer_lib|::buffer_close(move frame_buffer);
+                        |buffer|::buffer_close(move frame_buffer);
                         obs_ok
                     }
                 }
@@ -1105,17 +1149,18 @@ machine main()
             runner_path: @[u8],
             timeout_seconds: u64,
             bundle: @|replay_loader|::ReplayBundle,
-            roots_buffer: @|buffer_lib|::ByteBuffer,
-            driver_buffer: @|buffer_lib|::ByteBuffer,
+            roots_buffer: @|buffer|::ByteBuffer,
+            driver_buffer: @|buffer|::ByteBuffer,
             packet_slice: @[u8],
-            frame_buffer: @|buffer_lib|::ByteBuffer,
+            frame_buffer: @|buffer|::ByteBuffer,
             expected_opt_mask: u32
         ) -> bool8
             blocks?
             terminates?
-            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let frame_storage: @[u8] = |pages|::as_slice::<u8>(@frame_buffer.run);
             let frame_len: u64 = frame_buffer.length;
             let outcome: bool8 = match frame_len <= frame_storage.length {
@@ -1124,7 +1169,7 @@ machine main()
                     let empty_args: [@[u8]; 0] = [];
                     let empty_env: [@[u8]; 0] = [];
                     let frame_slice: @[u8] = @frame_storage[0..frame_len];
-                    let run_res: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(
+                    let run_res: |process|::ProcessRunResult = blocks? |process|::execute_process(
                         runner_path,
                         @empty_args[..],
                         "",
@@ -1144,7 +1189,7 @@ machine main()
                         expected_opt_mask,
                         @run_res
                     );
-                    |process_lib|::process_run_result_close(move run_res);
+                    |process|::process_run_result_close(move run_res);
                     obs_ok
                 }
             };
@@ -1153,9 +1198,10 @@ machine main()
     }
 
     machine is_malformed_framing_result(
-        run_res: @|process_lib|::ProcessRunResult
+        run_res: @|process|::ProcessRunResult
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let storage: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout_buffer.run);
         let stdout_length: u64 = run_res.stdout_buffer.length;
         run_res.ok && run_res.exited && run_res.exit_code == 0u32 && stdout_length == 5u64 && stdout_length <= storage.length && storage[0] == 0u8
@@ -1167,18 +1213,19 @@ machine main()
         runner_path: @[u8],
         use_evaluator: bool8,
         bundle: @|replay_loader|::ReplayBundle,
-        roots_buffer: @|buffer_lib|::ByteBuffer,
-        driver_buffer: @|buffer_lib|::ByteBuffer,
+        roots_buffer: @|buffer|::ByteBuffer,
+        driver_buffer: @|buffer|::ByteBuffer,
         projected_slice: @[u8],
         request_slice: @[u8],
         expected_opt_mask: u32,
-        run_res: @|process_lib|::ProcessRunResult
+        run_res: @|process|::ProcessRunResult
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let out_storage: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout_buffer.run);
         let out_len: u64 = run_res.stdout_buffer.length;
         let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
@@ -1210,7 +1257,7 @@ machine main()
                             },
                             true -> {
                                 let |packet_projection|::VerificationBufferOutcome { valid as _, output_buffer, error_message } = move verified;
-                                |buffer_lib|::buffer_close(move error_message);
+                                |buffer|::buffer_close(move error_message);
                                 let wrote_json: bool8 = blocks? write_requests_result_json(
                                     output_dir,
                                     runner_path,
@@ -1222,7 +1269,7 @@ machine main()
                                     @out_storage[0..out_len],
                                     @output_buffer
                                 );
-                                |buffer_lib|::buffer_close(move output_buffer);
+                                |buffer|::buffer_close(move output_buffer);
                                 wrote_json
                             }
                         }
@@ -1238,68 +1285,69 @@ machine main()
         runner_path: @[u8],
         use_evaluator: bool8,
         bundle: @|replay_loader|::ReplayBundle,
-        driver_buffer: @|buffer_lib|::ByteBuffer,
+        driver_buffer: @|buffer|::ByteBuffer,
         projected_slice: @[u8],
         request_slice: @[u8],
         observation_slice: @[u8],
-        packages_json_buffer: @|buffer_lib|::ByteBuffer
+        packages_json_buffer: @|buffer|::ByteBuffer
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
-        crashes? Abort {
-        let runner_read_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-        let outcome: bool8 = match blocks? |process_lib|::read_host_file_exact(runner_path, move runner_read_init) {
-            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
+        crashes? Abort
+    {
+        let runner_read_init: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+        let outcome: bool8 = match blocks? |process|::read_host_file_exact(runner_path, move runner_read_init) {
+            |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer|::buffer_close(move kept);
                 false
             },
-            |source_lib|::ReadFileOutcome::Ok { buffer as runner_bytes } -> {
-                let runner_sha: |source_lib|::ReadFileOutcome = |replay_loader|::sha256_hex_buffer(@runner_bytes);
-                |buffer_lib|::buffer_close(move runner_bytes);
-                let json_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("{\"revision\":\"");
-                let json_s1: |buffer_lib|::BufferGrowOutcome = append_json_key_outcome(
+            |sources|::ReadFileOutcome::Ok { buffer as runner_bytes } -> {
+                let runner_sha: |sources|::ReadFileOutcome = |replay_loader|::sha256_hex_buffer(@runner_bytes);
+                |buffer|::buffer_close(move runner_bytes);
+                let json_init: |buffer|::ByteBuffer = |helpers|::open_buffer_from_slice("{\"revision\":\"");
+                let json_s1: |buffer|::BufferGrowOutcome = append_json_key_outcome(
                     move json_init,
                     |replay_loader|::extract_json_string_buffer(@bundle.result_json, "revision"),
                     "\",\"complete_deployment\":\""
                 );
-                let json_s2: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s2: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s1,
                     |replay_loader|::extract_json_string_buffer(@bundle.result_json, "packet_sha256"),
                     "\",\"scoped_deployment\":\""
                 );
-                let json_s3: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s3: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s2,
                     |replay_loader|::sha256_hex_slice_buffer(projected_slice),
                     "\",\"request\":\""
                 );
-                let json_s4: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s4: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s3,
                     |replay_loader|::sha256_hex_slice_buffer(request_slice),
                     "\",\"observer_source\":\""
                 );
-                let json_s5: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s5: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s4,
                     |replay_loader|::sha256_hex_buffer(driver_buffer),
                     "\",\"observation\":\""
                 );
-                let json_s6: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s6: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s5,
                     |replay_loader|::sha256_hex_slice_buffer(observation_slice),
                     "\",\"ordinary_graph\":\""
                 );
-                let json_s7: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s7: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s6,
                     |replay_loader|::extract_json_string_buffer(@bundle.result_json, "plan_sha256"),
                     "\",\"ordinary_groups\":\""
                 );
-                let json_s8: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s8: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s7,
                     |replay_loader|::extract_json_string_buffer(@bundle.result_json, "test_group_requests_sha256"),
                     "\",\"ordinary_reach\":\""
                 );
-                let json_s9: |buffer_lib|::BufferGrowOutcome = append_grow_outcome(
+                let json_s9: |buffer|::BufferGrowOutcome = append_grow_outcome(
                     move json_s8,
                     |replay_loader|::extract_json_string_buffer(@bundle.result_json, "dependency_reach_sha256"),
                     "\",\"packages\":"
@@ -1308,15 +1356,15 @@ machine main()
                     true -> ",\"evaluator\":\"",
                     false -> ",\"constructor\":\""
                 };
-                let json_s10: |buffer_lib|::BufferGrowOutcome = append_packages_and_runner(move json_s9, packages_json_buffer, runner_key, move runner_sha);
+                let json_s10: |buffer|::BufferGrowOutcome = append_packages_and_runner(move json_s9, packages_json_buffer, runner_key, move runner_sha);
                 match move json_s10 {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
+                    |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer|::buffer_close(move kept);
                         false
                     },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as final_json } -> {
+                    |buffer|::BufferGrowOutcome::Ok { buffer as final_json } -> {
                         let wrote: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, "result.json", @final_json);
-                        |buffer_lib|::buffer_close(move final_json);
+                        |buffer|::buffer_close(move final_json);
                         wrote
                     }
                 }
@@ -1325,39 +1373,41 @@ machine main()
         outcome
 
         machine append_grow_outcome(
-            previous: |buffer_lib|::BufferGrowOutcome,
-            next_outcome: |source_lib|::ReadFileOutcome,
+            previous: |buffer|::BufferGrowOutcome,
+            next_outcome: |sources|::ReadFileOutcome,
             suffix: @[u8]
-        ) -> |buffer_lib|::BufferGrowOutcome
+        ) -> |buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: |buffer_lib|::BufferGrowOutcome = match move previous {
-                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            crashes? Abort
+        {
+            let outcome: |buffer|::BufferGrowOutcome = match move previous {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     close_outcome(move next_outcome);
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept }
+                    |buffer|::BufferGrowOutcome::Failed { buffer: move kept }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as dest } -> append_json_key_outcome(move dest, move next_outcome, suffix)
+                |buffer|::BufferGrowOutcome::Ok { buffer as dest } -> append_json_key_outcome(move dest, move next_outcome, suffix)
             };
             outcome
         }
 
         machine append_json_key_outcome(
-            dest: |buffer_lib|::ByteBuffer,
-            next_outcome: |source_lib|::ReadFileOutcome,
+            dest: |buffer|::ByteBuffer,
+            next_outcome: |sources|::ReadFileOutcome,
             suffix: @[u8]
-        ) -> |buffer_lib|::BufferGrowOutcome
+        ) -> |buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: |buffer_lib|::BufferGrowOutcome = match move next_outcome {
-                |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                    |buffer_lib|::buffer_close(move kept);
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move dest }
+            crashes? Abort
+        {
+            let outcome: |buffer|::BufferGrowOutcome = match move next_outcome {
+                |sources|::ReadFileOutcome::Failed { buffer as kept } -> {
+                    |buffer|::buffer_close(move kept);
+                    |buffer|::BufferGrowOutcome::Failed { buffer: move dest }
                 },
-                |source_lib|::ReadFileOutcome::Ok { buffer as value_buffer } -> {
-                    let appended: |buffer_lib|::BufferGrowOutcome = append_buffer_and_suffix(move dest, @value_buffer, suffix);
-                    |buffer_lib|::buffer_close(move value_buffer);
+                |sources|::ReadFileOutcome::Ok { buffer as value_buffer } -> {
+                    let appended: |buffer|::BufferGrowOutcome = append_buffer_and_suffix(move dest, @value_buffer, suffix);
+                    |buffer|::buffer_close(move value_buffer);
                     move appended
                 }
             };
@@ -1365,48 +1415,50 @@ machine main()
         }
 
         machine append_buffer_and_suffix(
-            dest: |buffer_lib|::ByteBuffer,
-            value_ref: @|buffer_lib|::ByteBuffer,
+            dest: |buffer|::ByteBuffer,
+            value_ref: @|buffer|::ByteBuffer,
             suffix: @[u8]
-        ) -> |buffer_lib|::BufferGrowOutcome
+        ) -> |buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let value_storage: @[u8] = |pages|::as_slice::<u8>(@value_ref.run);
             let value_len: u64 = value_ref.length;
-            let outcome: |buffer_lib|::BufferGrowOutcome = match value_len <= value_storage.length {
-                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move dest },
+            let outcome: |buffer|::BufferGrowOutcome = match value_len <= value_storage.length {
+                false -> |buffer|::BufferGrowOutcome::Failed { buffer: move dest },
                 true ->
-                    match |buffer_lib|::buffer_push_slice(move dest, @value_storage[0..value_len]) {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid } -> |buffer_lib|::buffer_push_slice(move mid, suffix)
+                    match |buffer|::buffer_push_slice(move dest, @value_storage[0..value_len]) {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |buffer|::BufferGrowOutcome::Ok { buffer as mid } -> |buffer|::buffer_push_slice(move mid, suffix)
                     }
             };
             outcome
         }
 
         machine append_packages_and_runner(
-            previous: |buffer_lib|::BufferGrowOutcome,
-            packages_json_buffer: @|buffer_lib|::ByteBuffer,
+            previous: |buffer|::BufferGrowOutcome,
+            packages_json_buffer: @|buffer|::ByteBuffer,
             runner_key: @[u8],
-            runner_sha: |source_lib|::ReadFileOutcome
-        ) -> |buffer_lib|::BufferGrowOutcome
+            runner_sha: |sources|::ReadFileOutcome
+        ) -> |buffer|::BufferGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
-            let outcome: |buffer_lib|::BufferGrowOutcome = match move previous {
-                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            crashes? Abort
+        {
+            let outcome: |buffer|::BufferGrowOutcome = match move previous {
+                |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     close_outcome(move runner_sha);
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept }
+                    |buffer|::BufferGrowOutcome::Failed { buffer: move kept }
                 },
-                |buffer_lib|::BufferGrowOutcome::Ok { buffer as dest } -> {
-                    let with_pkgs: |buffer_lib|::BufferGrowOutcome = append_buffer_and_suffix(move dest, packages_json_buffer, runner_key);
+                |buffer|::BufferGrowOutcome::Ok { buffer as dest } -> {
+                    let with_pkgs: |buffer|::BufferGrowOutcome = append_buffer_and_suffix(move dest, packages_json_buffer, runner_key);
                     match move with_pkgs {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             close_outcome(move runner_sha);
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept }
+                            |buffer|::BufferGrowOutcome::Failed { buffer: move kept }
                         },
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_key } -> append_json_key_outcome(move with_key, move runner_sha, "\"}\n")
+                        |buffer|::BufferGrowOutcome::Ok { buffer as with_key } -> append_json_key_outcome(move with_key, move runner_sha, "\"}\n")
                     }
                 }
             };
@@ -1414,14 +1466,15 @@ machine main()
         }
 
         machine close_outcome(
-            outcome: |source_lib|::ReadFileOutcome
+            outcome: |sources|::ReadFileOutcome
         )
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             transition move outcome {
-                |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |buffer_lib|::buffer_close(move kept),
-                |source_lib|::ReadFileOutcome::Ok { buffer as kept } -> |buffer_lib|::buffer_close(move kept)
+                |sources|::ReadFileOutcome::Failed { buffer as kept } -> |buffer|::buffer_close(move kept),
+                |sources|::ReadFileOutcome::Ok { buffer as kept } -> |buffer|::buffer_close(move kept)
             }
         }
     }

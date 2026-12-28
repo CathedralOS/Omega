@@ -1,8 +1,8 @@
-use boundary_effects_test.omg as be_test;
+use boundary_effects_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_embedding_boundary_effects" };
-    _ = builder.tests.group::<|be_test|::InterpreterEmbeddingBoundaryEffectsTests::run>();
+    _ = builder.tests.group::<|boundary_effects_test|::InterpreterEmbeddingBoundaryEffectsTests::run>();
 }

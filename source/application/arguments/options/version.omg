@@ -50,17 +50,17 @@ machine copy_slice(
 }
 
 machine append_literal(
-    out: @mutable [u8],
+    output_buffer: @mutable [u8],
     position: u64,
     text: @[u8]
 ) -> VersionWriteResult
-    requires position <= out.length
-    ensures result.len <= out.length
+    requires position <= output_buffer.length
+    ensures result.len <= output_buffer.length
 {
-    let outcome: VersionWriteResult = match text.length <= out.length - position && position <= U64_MAX - text.length {
+    let outcome: VersionWriteResult = match text.length <= output_buffer.length - position && position <= U64_MAX - text.length {
         false -> VersionWriteResult { ok: false, len: position },
         true -> {
-            copy_slice(out, position, text, 0u64);
+            copy_slice(output_buffer, position, text, 0u64);
             VersionWriteResult { ok: true, len: position + text.length }
         }
     };
@@ -68,16 +68,16 @@ machine append_literal(
 }
 
 machine append_if_ok(
-    out: @mutable [u8],
+    output_buffer: @mutable [u8],
     prior: VersionWriteResult,
     text: @[u8]
 ) -> VersionWriteResult
-    requires prior.len <= out.length
-    ensures result.len <= out.length
+    requires prior.len <= output_buffer.length
+    ensures result.len <= output_buffer.length
 {
     transition prior.ok {
         false -> prior,
-        true -> append_literal(out, prior.len, text)
+        true -> append_literal(output_buffer, prior.len, text)
     }
 }
 

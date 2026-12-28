@@ -46,13 +46,13 @@ public data WitnessCheckOutcome [copy] {
 
 public machine empty_witness(
 ) -> ArrivalWitnessSpec {
-    let param_count: NominalPremiseRow = NominalPremiseRow {
+    let parameter_count: NominalPremiseRow = NominalPremiseRow {
         path_root: 0u64,
         occ_symbol: 0u64,
         occ_ordinal: 0u64,
         member_span_valid: true
     };
-    let dm: DischargedMachineRow = DischargedMachineRow {
+    let discharged_machine_row: DischargedMachineRow = DischargedMachineRow {
         is_requirement: false,
         unproved_count: 0u64,
         has_other_verdict_err: false,
@@ -62,12 +62,22 @@ public machine empty_witness(
     };
     ArrivalWitnessSpec {
         input_err: false,
-        nominal_premises: [param_count, param_count, param_count, param_count],
+        nominal_premises: [
+            parameter_count,
+            parameter_count,
+            parameter_count,
+            parameter_count
+        ],
         nominal_count: 0u64,
         required_input_symbols: [0u64, 0u64, 0u64, 0u64],
         required_input_count: 0u64,
         discharge_err: false,
-        machines: [dm, dm, dm, dm],
+        machines: [
+            discharged_machine_row,
+            discharged_machine_row,
+            discharged_machine_row,
+            discharged_machine_row
+        ],
         machine_count: 0u64
     }
 }

@@ -35,22 +35,22 @@ machine identity_bucket(
     {
         let outcome: u64 in |numeric_policy|::Wrapping = match {
             bytes.length >= 4u64 && position <= bytes.length - 4u64 -> {
-                let p4: u64 in |numeric_policy|::Wrapping = 1874161u64 as + |numeric_policy|::Wrapping;
-                let p3: u64 in |numeric_policy|::Wrapping = 50653u64 as + |numeric_policy|::Wrapping;
-                let p2: u64 in |numeric_policy|::Wrapping = 1369u64 as + |numeric_policy|::Wrapping;
-                let second_param: u64 in |numeric_policy|::Wrapping = 37u64 as + |numeric_policy|::Wrapping;
+                let wrapping: u64 in |numeric_policy|::Wrapping = 1874161u64 as + |numeric_policy|::Wrapping;
+                let wrapping_2: u64 in |numeric_policy|::Wrapping = 50653u64 as + |numeric_policy|::Wrapping;
+                let wrapping_3: u64 in |numeric_policy|::Wrapping = 1369u64 as + |numeric_policy|::Wrapping;
+                let wrapping_4: u64 in |numeric_policy|::Wrapping = 37u64 as + |numeric_policy|::Wrapping;
                 let b0: u64 in |numeric_policy|::Wrapping = (bytes[position] as u64) as + |numeric_policy|::Wrapping;
-                let b1: u64 in |numeric_policy|::Wrapping = (bytes[position + 1u64] as u64) as + |numeric_policy|::Wrapping;
-                let b2: u64 in |numeric_policy|::Wrapping = (bytes[position + 2u64] as u64) as + |numeric_policy|::Wrapping;
-                let b3: u64 in |numeric_policy|::Wrapping = (bytes[position + 3u64] as u64) as + |numeric_policy|::Wrapping;
-                let t0: u64 in |numeric_policy|::Wrapping = accumulator * p4;
-                let t1: u64 in |numeric_policy|::Wrapping = b0 * p3;
-                let t2: u64 in |numeric_policy|::Wrapping = b1 * p2;
-                let t3: u64 in |numeric_policy|::Wrapping = b2 * second_param;
-                let s0: u64 in |numeric_policy|::Wrapping = t0 + t1;
-                let s1: u64 in |numeric_policy|::Wrapping = t2 + t3;
-                let s2: u64 in |numeric_policy|::Wrapping = s0 + s1;
-                let next: u64 in |numeric_policy|::Wrapping = s2 + b3;
+                let wrapping_5: u64 in |numeric_policy|::Wrapping = (bytes[position + 1u64] as u64) as + |numeric_policy|::Wrapping;
+                let wrapping_6: u64 in |numeric_policy|::Wrapping = (bytes[position + 2u64] as u64) as + |numeric_policy|::Wrapping;
+                let wrapping_7: u64 in |numeric_policy|::Wrapping = (bytes[position + 3u64] as u64) as + |numeric_policy|::Wrapping;
+                let wrapping_8: u64 in |numeric_policy|::Wrapping = accumulator * wrapping;
+                let wrapping_9: u64 in |numeric_policy|::Wrapping = b0 * wrapping_2;
+                let wrapping_10: u64 in |numeric_policy|::Wrapping = wrapping_5 * wrapping_3;
+                let wrapping_11: u64 in |numeric_policy|::Wrapping = wrapping_6 * wrapping_4;
+                let wrapping_12: u64 in |numeric_policy|::Wrapping = wrapping_8 + wrapping_9;
+                let wrapping_13: u64 in |numeric_policy|::Wrapping = wrapping_10 + wrapping_11;
+                let wrapping_14: u64 in |numeric_policy|::Wrapping = wrapping_12 + wrapping_13;
+                let next: u64 in |numeric_policy|::Wrapping = wrapping_14 + wrapping_7;
                 step_wrap(bytes, position + 4u64, next)
             },
             position < bytes.length -> {
@@ -120,12 +120,12 @@ machine intern_identity(
         previous: u32
     ) -> u32 {
         let count: u64 = scratch.identity_count;
-        let text_len: u64 = scratch.identity_text_len;
-        let outcome: u32 = match bucket < scratch.identity_heads.length && count < |canon|::CANONICAL_MAX_IDENTITIES && text_len <= |canon|::CANONICAL_MAX_ID_TEXT
-                && text.length <= |canon|::CANONICAL_MAX_ID_TEXT - text_len {
+        let text_length: u64 = scratch.identity_text_len;
+        let outcome: u32 = match bucket < scratch.identity_heads.length && count < |canon|::CANONICAL_MAX_IDENTITIES && text_length <= |canon|::CANONICAL_MAX_ID_TEXT
+                && text.length <= |canon|::CANONICAL_MAX_ID_TEXT - text_length {
             true -> {
-                |publication_lists|::copy_bytes(@mutable scratch.identity_text[..], text_len, text, 0u64);
-                scratch.identity_slots[count] = |prefix|::IdentitySlot { start: text_len, end: text_len + text.length };
+                |publication_lists|::copy_bytes(@mutable scratch.identity_text[..], text_length, text, 0u64);
+                scratch.identity_slots[count] = |prefix|::IdentitySlot { start: text_length, end: text_length + text.length };
                 scratch.identity_links[count] = |canon|::IdentityLink {
                     bucket: bucket as u32,
                     previous: previous,
@@ -133,7 +133,7 @@ machine intern_identity(
                 };
                 scratch.identity_heads[bucket] = (count + 1) as u32;
                 scratch.identity_count = count + 1u64;
-                scratch.identity_text_len = text_len + text.length;
+                scratch.identity_text_len = text_length + text.length;
                 (count + 1u64) as u32
             },
             false -> 0u32
@@ -312,8 +312,15 @@ machine mixed_parameter_coordinates(
                             writer.ok = false;
                         },
                         true -> {
-                            let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
-                            storage_parameter_coordinate(input, sp.structural_type, sp.access, sp.is_mutable, output, writer);
+                            let published_structural_parameter: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
+                            storage_parameter_coordinate(
+                                input,
+                                published_structural_parameter.structural_type,
+                                published_structural_parameter.access,
+                                published_structural_parameter.is_mutable,
+                                output,
+                                writer
+                            );
                             mixed_parameter_coordinates(input, spec, order_first, order_count, order_off + 1u64, scalar_off, struct_off + 1u64, output, writer)
                         }
                     }
@@ -356,10 +363,10 @@ machine intern_formals(
         let outcome: bool8 = match param_offset == count {
             true -> true,
             false -> {
-                let param_index: u64 = first_param + param_offset;
-                let type_idx: u32 = intern_scalar_type(scratch, input.params[param_index].value.scalar_type);
-                scratch.param_type_idx[param_index] = type_idx;
-                match type_idx != 0u32 {
+                let parameter_index: u64 = first_param + param_offset;
+                let type_index: u32 = intern_scalar_type(scratch, input.params[parameter_index].value.scalar_type);
+                scratch.param_type_idx[parameter_index] = type_index;
+                match type_index != 0u32 {
                     true -> intern_params(input, scratch, first_param, count, param_offset + 1u64),
                     false -> false
                 }

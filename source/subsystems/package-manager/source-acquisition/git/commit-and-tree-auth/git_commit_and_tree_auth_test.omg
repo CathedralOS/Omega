@@ -67,18 +67,18 @@ public machine test_revision_and_commit_header_validation()
 
     // 2. Commit payload header extraction & algorithm/edge cross-check.
     let valid_sha1_payload: @[u8] = "tree bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n";
-    let ok1: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header_slice(sha1_lower, true, sha1_other, valid_sha1_payload);
-    assert_eq(ok1.err, |auth|::AUTH_OK);
-    assert_eq(ok1.algorithm, |auth|::ALG_SHA1);
-    assert_eq(ok1.tree_oid_start, 5u64);
-    assert_eq(ok1.tree_oid_len, 40u64);
+    let commit_header_result: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header_slice(sha1_lower, true, sha1_other, valid_sha1_payload);
+    assert_eq(commit_header_result.err, |auth|::AUTH_OK);
+    assert_eq(commit_header_result.algorithm, |auth|::ALG_SHA1);
+    assert_eq(commit_header_result.tree_oid_start, 5u64);
+    assert_eq(commit_header_result.tree_oid_len, 40u64);
 
     // SHA-256 commit without newline and without reported_tree
     let valid_sha256_payload: @[u8] = "tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let ok2: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header_slice(sha256_a, false, "", valid_sha256_payload);
-    assert_eq(ok2.err, |auth|::AUTH_OK);
-    assert_eq(ok2.algorithm, |auth|::ALG_SHA256);
-    assert_eq(ok2.tree_oid_len, 64u64);
+    let commit_header_result_2: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header_slice(sha256_a, false, "", valid_sha256_payload);
+    assert_eq(commit_header_result_2.err, |auth|::AUTH_OK);
+    assert_eq(commit_header_result_2.algorithm, |auth|::ALG_SHA256);
+    assert_eq(commit_header_result_2.tree_oid_len, 64u64);
 
     // Reported tree uses wrong algorithm (SHA-256 reported for SHA-1 commit)
     let alg_err: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header_slice(sha1_lower, true, sha256_a, valid_sha1_payload);
@@ -118,36 +118,56 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
 
     // 2. Sorted ascending inserts take O(1) fast-append path (zero binary searches).
     mutable slots: [|auth|::DirectorySlot; 8];
-    let h0: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
-    let second_value: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], h0, 10u64, true);
-    assert_eq(second_value.err, |auth|::AUTH_OK);
-    assert_eq(second_value.found_index, 0u64);
+    let directory_table_header: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
+    let insert_directory_entry_in_slice_result: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(
+        @mutable slots[..],
+        directory_table_header,
+        10u64,
+        true
+    );
+    assert_eq(insert_directory_entry_in_slice_result.err, |auth|::AUTH_OK);
+    assert_eq(insert_directory_entry_in_slice_result.found_index, 0u64);
 
-    let r2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], second_value.header, 20u64, false);
-    assert_eq(r2.err, |auth|::AUTH_OK);
-    assert_eq(r2.found_index, 1u64);
-    assert_eq(r2.header.fast_append_hits, 2u64);
-    assert_eq(r2.header.binary_search_hits, 0u64);
+    let slice_insert_outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(
+        @mutable slots[..],
+        insert_directory_entry_in_slice_result.header,
+        20u64,
+        false
+    );
+    assert_eq(slice_insert_outcome.err, |auth|::AUTH_OK);
+    assert_eq(slice_insert_outcome.found_index, 1u64);
+    assert_eq(slice_insert_outcome.header.fast_append_hits, 2u64);
+    assert_eq(slice_insert_outcome.header.binary_search_hits, 0u64);
 
     // 3. Out-of-order insert uses binary search and preserves sorted order [10, 15, 20].
-    let r3: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], r2.header, 15u64, true);
-    assert_eq(r3.err, |auth|::AUTH_OK);
-    assert_eq(r3.found_index, 1u64);
-    assert_eq(r3.header.binary_search_hits, 1u64);
+    let slice_insert_outcome_2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(
+        @mutable slots[..],
+        slice_insert_outcome.header,
+        15u64,
+        true
+    );
+    assert_eq(slice_insert_outcome_2.err, |auth|::AUTH_OK);
+    assert_eq(slice_insert_outcome_2.found_index, 1u64);
+    assert_eq(slice_insert_outcome_2.header.binary_search_hits, 1u64);
     assert_eq(slots[0u64].key, 10u64);
     assert_eq(slots[1u64].key, 15u64);
     assert_eq(slots[2u64].key, 20u64);
 
     // 4. Duplicate path refused.
-    let dup: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], r3.header, 15u64, false);
-    assert_eq(dup.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+    let slice_insert_outcome_3: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(
+        @mutable slots[..],
+        slice_insert_outcome_2.header,
+        15u64,
+        false
+    );
+    assert_eq(slice_insert_outcome_3.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
 
     // 5. Empty path refused.
-    let empty_err: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], r3.header, 0u64, false);
+    let empty_err: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], slice_insert_outcome_2.header, 0u64, false);
     assert_eq(empty_err.err, |auth|::INSERT_ERR_EMPTY_ENTRY);
 
     // 6. Parent-tree descent: last entry is blob (20) -> fast_parent_hits++ and refuses blob traversal.
-    let blob_desc: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], r3.header, 20u64);
+    let blob_desc: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], slice_insert_outcome_2.header, 20u64);
     assert_eq(blob_desc.err, |auth|::INSERT_ERR_TRAVERSES_BLOB);
     assert_eq(blob_desc.header.fast_parent_hits, 1u64);
 
@@ -157,8 +177,8 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     assert_eq(tree_desc.found_index, 0u64);
 
     // Append tree at key 30 -> next parent descent into 30 hits O(1) last-parent fast path!
-    let r4: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], tree_desc.header, 30u64, true);
-    let fast_desc: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], r4.header, 30u64);
+    let slice_insert_outcome_4: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], tree_desc.header, 30u64, true);
+    let fast_desc: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], slice_insert_outcome_4.header, 30u64);
     assert_eq(fast_desc.err, |auth|::AUTH_OK);
     assert_eq(fast_desc.found_index, 3u64);
     assert_eq(fast_desc.header.fast_parent_hits, 2u64);
@@ -168,13 +188,13 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     assert_eq(missing.err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
 
     // Out-of-bounds header.len (> slots.length) fails closed instead of wrapping onto slots[0].
-    let corrupt_hdr: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
+    let corrupt_header: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
         len: 9u64,
         fast_append_hits: 0u64,
         fast_parent_hits: 0u64,
         binary_search_hits: 0u64
     };
-    let oob_desc: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], corrupt_hdr, 10u64);
+    let oob_desc: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], corrupt_header, 10u64);
     assert_eq(oob_desc.err, |auth|::INSERT_ERR_CAPACITY_FULL);
 
     // 7. Two-phase directory auth verifies children first with 1 shared scratch buffer.
@@ -199,14 +219,14 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     mutable unsorted_slots: [|auth|::DirectorySlot; 4];
     unsorted_slots[0u64] = |auth|::DirectorySlot { key: 20u64, is_tree: true };
     unsorted_slots[1u64] = |auth|::DirectorySlot { key: 10u64, is_tree: true };
-    let unsorted_hdr: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
+    let unsorted_header: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
         len: 2u64,
         fast_append_hits: 0u64,
         fast_parent_hits: 0u64,
         binary_search_hits: 0u64
     };
-    assert_eq(|auth|::insert_directory_entry_in_slice(@mutable unsorted_slots[..], unsorted_hdr, 20u64, false).err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
-    assert_eq(|auth|::resolve_parent_directory_in_slice(@unsorted_slots[..], unsorted_hdr, 10u64).err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
+    assert_eq(|auth|::insert_directory_entry_in_slice(@mutable unsorted_slots[..], unsorted_header, 20u64, false).err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory_in_slice(@unsorted_slots[..], unsorted_header, 10u64).err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
 }
 
 machine fill_slice_bytes_loop(
@@ -230,7 +250,7 @@ machine fill_slice_bytes_loop(
 
 machine insert_ascending_even_32_loop(
     slots: @mutable [|auth|::DirectorySlot],
-    hdr: |auth|::DirectoryTableHeader,
+    directory_table_header: |auth|::DirectoryTableHeader,
     index: u64
 ) -> |auth|::DirectoryTableHeader
     requires index <= 32u64
@@ -238,11 +258,11 @@ machine insert_ascending_even_32_loop(
     crashes? Trap
 {
     let selected_outcome: |auth|::DirectoryTableHeader = match (index < 32u64) {
-        false -> hdr,
+        false -> directory_table_header,
         true -> {
             let key: u64 = (index + 1u64) * 10u64;
             let is_tree: bool8 = (index % 2u64) == 0u64;
-            let outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, is_tree);
+            let outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, directory_table_header, key, is_tree);
             assert_eq(outcome.err, |auth|::AUTH_OK);
             assert_eq(outcome.found_index, index);
             insert_ascending_even_32_loop(slots, outcome.header, index + 1u64)
@@ -253,7 +273,7 @@ machine insert_ascending_even_32_loop(
 
 machine insert_interleaved_8_loop(
     slots: @mutable [|auth|::DirectorySlot],
-    hdr: |auth|::DirectoryTableHeader,
+    directory_table_header: |auth|::DirectoryTableHeader,
     index: u64
 ) -> |auth|::DirectoryTableHeader
     requires index <= 8u64
@@ -261,10 +281,10 @@ machine insert_interleaved_8_loop(
     crashes? Trap
 {
     let selected_outcome: |auth|::DirectoryTableHeader = match (index < 8u64) {
-        false -> hdr,
+        false -> directory_table_header,
         true -> {
             let key: u64 = ((index + 1u64) * 10u64) + 5u64;
-            let outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, hdr, key, true);
+            let outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(slots, directory_table_header, key, true);
             assert_eq(outcome.err, |auth|::AUTH_OK);
             insert_interleaved_8_loop(slots, outcome.header, index + 1u64)
         }
@@ -326,24 +346,24 @@ public machine test_unbounded_slice_commit_and_directory_table_40()
 
     // 3. 40-slot slice-backed DirectoryTable (5x legacy 8-slot cap): 32 fast-append + 8 bsearch inserts.
     mutable slots: [|auth|::DirectorySlot; 40];
-    let h0: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
-    let h32: |auth|::DirectoryTableHeader = insert_ascending_even_32_loop(@mutable slots[..], h0, 0u64);
-    assert_eq(h32.len, 32u64);
-    assert_eq(h32.fast_append_hits, 32u64);
-    assert_eq(h32.binary_search_hits, 0u64);
+    let directory_table_header: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
+    let directory_table_header_2: |auth|::DirectoryTableHeader = insert_ascending_even_32_loop(@mutable slots[..], directory_table_header, 0u64);
+    assert_eq(directory_table_header_2.len, 32u64);
+    assert_eq(directory_table_header_2.fast_append_hits, 32u64);
+    assert_eq(directory_table_header_2.binary_search_hits, 0u64);
 
-    let h40: |auth|::DirectoryTableHeader = insert_interleaved_8_loop(@mutable slots[..], h32, 0u64);
-    assert_eq(h40.len, 40u64);
-    assert_eq(h40.fast_append_hits, 32u64);
-    assert_eq(h40.binary_search_hits, 8u64);
+    let directory_table_header_3: |auth|::DirectoryTableHeader = insert_interleaved_8_loop(@mutable slots[..], directory_table_header_2, 0u64);
+    assert_eq(directory_table_header_3.len, 40u64);
+    assert_eq(directory_table_header_3.fast_append_hits, 32u64);
+    assert_eq(directory_table_header_3.binary_search_hits, 8u64);
     verify_strictly_ascending_40_loop(@slots[..], 0u64);
 
     // 41st insert fails closed with capacity full.
-    let full: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], h40, 999u64, true);
+    let full: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice(@mutable slots[..], directory_table_header_3, 999u64, true);
     assert_eq(full.err, |auth|::INSERT_ERR_CAPACITY_FULL);
 
     // Last-entry parent resolution (key 320, blob) hits O(1) fast_parent_hits and refuses blob traversal.
-    let last_blob: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], h40, 320u64);
+    let last_blob: |auth|::SliceInsertOutcome = |auth|::resolve_parent_directory_in_slice(@slots[..], directory_table_header_3, 320u64);
     assert_eq(last_blob.err, |auth|::INSERT_ERR_TRAVERSES_BLOB);
     assert_eq(last_blob.found_index, 39u64);
     assert_eq(last_blob.header.fast_parent_hits, 1u64);
@@ -392,40 +412,60 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
 
     // Negative twins: duplicate key and empty (0) key fail closed.
     rev_slots[39u64].key = rev_slots[12u64].key;
-    let dup_res: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
-    assert_eq(dup_res.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+    let duplicate_result: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
+    assert_eq(duplicate_result.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
     rev_slots[5u64].key = 0u64;
-    let empty_res: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
-    assert_eq(empty_res.err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+    let empty_result: |auth|::SliceInsertOutcome = |auth|::build_directory_entries_sorted_in_slice(@mutable rev_slots[..], 40u64);
+    assert_eq(empty_result.err, |auth|::INSERT_ERR_EMPTY_ENTRY);
 
     // 2. Trusted O(1) append + O(log N) binary insert without per-call O(N) sortedness rescan.
     mutable trusted_slots: [|auth|::DirectorySlot; 4] = zero_value::<[|auth|::DirectorySlot; 4]>();
-    let t0: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
-    let t1: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t0, 20u64, true);
-    assert_eq(t1.err, |auth|::AUTH_OK);
-    assert_eq(t1.header.fast_append_hits, 1u64);
-    let t2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t1.header, 40u64, false);
-    assert_eq(t2.err, |auth|::AUTH_OK);
-    assert_eq(t2.header.fast_append_hits, 2u64);
-    let t3: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t2.header, 10u64, true);
-    assert_eq(t3.err, |auth|::AUTH_OK);
-    assert_eq(t3.found_index, 0u64);
-    assert_eq(t3.header.binary_search_hits, 1u64);
-    let t_dup: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(@mutable trusted_slots[..], t3.header, 20u64, true);
+    let directory_table_header: |auth|::DirectoryTableHeader = |auth|::empty_directory_header();
+    let slice_insert_outcome: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(
+        @mutable trusted_slots[..],
+        directory_table_header,
+        20u64,
+        true
+    );
+    assert_eq(slice_insert_outcome.err, |auth|::AUTH_OK);
+    assert_eq(slice_insert_outcome.header.fast_append_hits, 1u64);
+    let slice_insert_outcome_2: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(
+        @mutable trusted_slots[..],
+        slice_insert_outcome.header,
+        40u64,
+        false
+    );
+    assert_eq(slice_insert_outcome_2.err, |auth|::AUTH_OK);
+    assert_eq(slice_insert_outcome_2.header.fast_append_hits, 2u64);
+    let slice_insert_outcome_3: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(
+        @mutable trusted_slots[..],
+        slice_insert_outcome_2.header,
+        10u64,
+        true
+    );
+    assert_eq(slice_insert_outcome_3.err, |auth|::AUTH_OK);
+    assert_eq(slice_insert_outcome_3.found_index, 0u64);
+    assert_eq(slice_insert_outcome_3.header.binary_search_hits, 1u64);
+    let t_dup: |auth|::SliceInsertOutcome = |auth|::insert_directory_entry_in_slice_trusted(
+        @mutable trusted_slots[..],
+        slice_insert_outcome_3.header,
+        20u64,
+        true
+    );
     assert_eq(t_dup.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
 
     // Parent key 0 fails closed with INSERT_ERR_EMPTY_ENTRY even if a corrupt zero-keyed tree slot exists.
     mutable zero_key_slots: [|auth|::DirectorySlot; 2] = zero_value::<[|auth|::DirectorySlot; 2]>();
     zero_key_slots[0u64] = |auth|::DirectorySlot { key: 0u64, is_tree: true };
-    let zero_hdr: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
+    let zero_header: |auth|::DirectoryTableHeader = |auth|::DirectoryTableHeader {
         len: 1u64,
         fast_append_hits: 0u64,
         fast_parent_hits: 0u64,
         binary_search_hits: 0u64
     };
-    assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@zero_key_slots[..], zero_hdr, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
-    assert_eq(|auth|::resolve_parent_directory_in_slice(@zero_key_slots[..], zero_hdr, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
-    assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@trusted_slots[..], t3.header, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@zero_key_slots[..], zero_header, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory_in_slice(@zero_key_slots[..], zero_header, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory_in_slice_trusted(@trusted_slots[..], slice_insert_outcome_3.header, 0u64).err, |auth|::INSERT_ERR_EMPTY_ENTRY);
 
     machine seed_rev_40(
         destination: @mutable [|auth|::DirectorySlot],

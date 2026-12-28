@@ -185,20 +185,20 @@ machine u64_slice_is_sorted(
 
 machine sift_down_u64(
     values: @mutable [u64],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= values.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= values.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match values[right_child] > values[left_child] {
                         true -> right_child,
                         false -> left_child
@@ -206,12 +206,12 @@ machine sift_down_u64(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && values[best_child] > values[root_index] {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && values[best_child] > values[root_index] {
                 true -> {
                     let saved_root: u64 = values[root_index];
                     values[root_index] = values[best_child];
                     values[best_child] = saved_root;
-                    sift_down_u64(values, heap_len, best_child)
+                    sift_down_u64(values, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -240,14 +240,14 @@ machine build_u64_heap(
 
 machine extract_u64_heap(
     values: @mutable [u64],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= values.length
-    terminates by heap_len
+    requires heap_length <= values.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_value: u64 = values[0u64];
             values[0u64] = values[last_index];
             values[last_index] = top_value;
@@ -313,20 +313,20 @@ machine boundaries_are_sorted(
 
 machine sift_down_boundaries(
     boundaries: @mutable [BoundaryRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= boundaries.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= boundaries.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match boundaries[right_child].boundary_id > boundaries[left_child].boundary_id {
                         true -> right_child,
                         false -> left_child
@@ -334,12 +334,12 @@ machine sift_down_boundaries(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && boundaries[best_child].boundary_id > boundaries[root_index].boundary_id {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && boundaries[best_child].boundary_id > boundaries[root_index].boundary_id {
                 true -> {
                     let saved_root: BoundaryRow = boundaries[root_index];
                     boundaries[root_index] = boundaries[best_child];
                     boundaries[best_child] = saved_root;
-                    sift_down_boundaries(boundaries, heap_len, best_child)
+                    sift_down_boundaries(boundaries, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -368,14 +368,14 @@ machine build_boundaries_heap(
 
 machine extract_boundaries_heap(
     boundaries: @mutable [BoundaryRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= boundaries.length
-    terminates by heap_len
+    requires heap_length <= boundaries.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: BoundaryRow = boundaries[0u64];
             boundaries[0u64] = boundaries[last_index];
             boundaries[last_index] = top_row;
@@ -472,20 +472,20 @@ machine mechanisms_are_sorted(
 
 machine sift_down_mechanisms(
     mechanisms: @mutable [MechanismIndexRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= mechanisms.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= mechanisms.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match mechanisms[right_child].boundary_id > mechanisms[left_child].boundary_id {
                         true -> right_child,
                         false -> left_child
@@ -493,12 +493,12 @@ machine sift_down_mechanisms(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && mechanisms[best_child].boundary_id > mechanisms[root_index].boundary_id {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && mechanisms[best_child].boundary_id > mechanisms[root_index].boundary_id {
                 true -> {
                     let saved_root: MechanismIndexRow = mechanisms[root_index];
                     mechanisms[root_index] = mechanisms[best_child];
                     mechanisms[best_child] = saved_root;
-                    sift_down_mechanisms(mechanisms, heap_len, best_child)
+                    sift_down_mechanisms(mechanisms, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -527,14 +527,14 @@ machine build_mechanisms_heap(
 
 machine extract_mechanisms_heap(
     mechanisms: @mutable [MechanismIndexRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= mechanisms.length
-    terminates by heap_len
+    requires heap_length <= mechanisms.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: MechanismIndexRow = mechanisms[0u64];
             mechanisms[0u64] = mechanisms[last_index];
             mechanisms[last_index] = top_row;
@@ -652,9 +652,9 @@ machine collect_boundary_identities(
     boundaries: @[BoundaryRow],
     row_index: u64,
     boundary_count: u64,
-    out_identities: @mutable [u64]
+    output_identities: @mutable [u64]
 ) -> bool8
-    requires row_index <= boundary_count && boundary_count <= boundaries.length && boundary_count <= out_identities.length
+    requires row_index <= boundary_count && boundary_count <= boundaries.length && boundary_count <= output_identities.length
     terminates by boundary_count - row_index
 {
     let outcome: bool8 = match row_index < boundary_count {
@@ -662,8 +662,8 @@ machine collect_boundary_identities(
             match boundaries[row_index].identity == 0 {
                 true -> false,
                 false -> {
-                    out_identities[row_index] = boundaries[row_index].identity;
-                    collect_boundary_identities(boundaries, row_index + 1, boundary_count, out_identities)
+                    output_identities[row_index] = boundaries[row_index].identity;
+                    collect_boundary_identities(boundaries, row_index + 1, boundary_count, output_identities)
                 }
             },
         false -> true
@@ -675,15 +675,15 @@ machine fill_mechanism_map(
     source_mechanisms: @[MechanismInputRow],
     row_index: u64,
     mechanism_count: u64,
-    out_mechanisms: @mutable [MechanismIndexRow]
+    output_mechanisms: @mutable [MechanismIndexRow]
 )
-    requires row_index <= mechanism_count && mechanism_count <= source_mechanisms.length && mechanism_count <= out_mechanisms.length
+    requires row_index <= mechanism_count && mechanism_count <= source_mechanisms.length && mechanism_count <= output_mechanisms.length
     terminates by mechanism_count - row_index
 {
     match row_index < mechanism_count {
         true -> {
             let row: MechanismInputRow = source_mechanisms[row_index];
-            out_mechanisms[row_index] = MechanismIndexRow {
+            output_mechanisms[row_index] = MechanismIndexRow {
                 boundary_id: row.boundary_id,
                 mech_kind: row.mech_kind,
                 syscall_number: row.syscall_number,
@@ -695,7 +695,7 @@ machine fill_mechanism_map(
                 native_exec_id: 0,
                 native_schema_digest: 0
             };
-            fill_mechanism_map(source_mechanisms, row_index + 1, mechanism_count, out_mechanisms)
+            fill_mechanism_map(source_mechanisms, row_index + 1, mechanism_count, output_mechanisms)
         },
         false -> {}
     };
@@ -705,21 +705,24 @@ machine collect_active_components(
     source_components: @[ComponentSettlementRow],
     row_index: u64,
     component_count: u64,
-    out_components: @mutable [ComponentSettlementRow],
+    output_components: @mutable [ComponentSettlementRow],
     write_index: u64
 ) -> u64
-    requires row_index <= component_count && component_count <= source_components.length && write_index <= row_index && component_count <= out_components.length
-    ensures result <= component_count && result <= out_components.length
+    requires row_index <= component_count
+        && component_count <= source_components.length
+        && write_index <= row_index
+        && component_count <= output_components.length
+    ensures result <= component_count && result <= output_components.length
     terminates by component_count - row_index
 {
     let outcome: u64 = match row_index < component_count {
         true ->
             match source_components[row_index].is_component {
                 true -> {
-                    out_components[write_index] = source_components[row_index];
-                    collect_active_components(source_components, row_index + 1, component_count, out_components, write_index + 1)
+                    output_components[write_index] = source_components[row_index];
+                    collect_active_components(source_components, row_index + 1, component_count, output_components, write_index + 1)
                 },
-                false -> collect_active_components(source_components, row_index + 1, component_count, out_components, write_index)
+                false -> collect_active_components(source_components, row_index + 1, component_count, output_components, write_index)
             },
         false -> write_index
     };
@@ -747,20 +750,20 @@ machine components_are_sorted(
 
 machine sift_down_components(
     components: @mutable [ComponentSettlementRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= components.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= components.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match components[right_child].receiving_boundary > components[left_child].receiving_boundary {
                         true -> right_child,
                         false -> left_child
@@ -768,12 +771,12 @@ machine sift_down_components(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && components[best_child].receiving_boundary > components[root_index].receiving_boundary {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && components[best_child].receiving_boundary > components[root_index].receiving_boundary {
                 true -> {
                     let saved_root: ComponentSettlementRow = components[root_index];
                     components[root_index] = components[best_child];
                     components[best_child] = saved_root;
-                    sift_down_components(components, heap_len, best_child)
+                    sift_down_components(components, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -802,14 +805,14 @@ machine build_components_heap(
 
 machine extract_components_heap(
     components: @mutable [ComponentSettlementRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= components.length
-    terminates by heap_len
+    requires heap_length <= components.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: ComponentSettlementRow = components[0u64];
             components[0u64] = components[last_index];
             components[last_index] = top_row;
@@ -894,20 +897,20 @@ machine candidates_are_sorted(
 
 machine sift_down_candidates(
     candidates: @mutable [InstalledCandidateRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= candidates.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= candidates.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match candidates[right_child].requirement_id > candidates[left_child].requirement_id {
                         true -> right_child,
                         false -> left_child
@@ -915,12 +918,12 @@ machine sift_down_candidates(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && candidates[best_child].requirement_id > candidates[root_index].requirement_id {
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && candidates[best_child].requirement_id > candidates[root_index].requirement_id {
                 true -> {
                     let saved_root: InstalledCandidateRow = candidates[root_index];
                     candidates[root_index] = candidates[best_child];
                     candidates[best_child] = saved_root;
-                    sift_down_candidates(candidates, heap_len, best_child)
+                    sift_down_candidates(candidates, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -949,14 +952,14 @@ machine build_candidates_heap(
 
 machine extract_candidates_heap(
     candidates: @mutable [InstalledCandidateRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= candidates.length
-    terminates by heap_len
+    requires heap_length <= candidates.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: InstalledCandidateRow = candidates[0u64];
             candidates[0u64] = candidates[last_index];
             candidates[last_index] = top_row;
@@ -1134,17 +1137,17 @@ machine attach_settlements_loop(
 
 machine copy_boundary_rows_loop(
     source_rows: @[BoundaryRow],
-    dest_rows: @mutable [BoundaryRow],
+    destination_rows: @mutable [BoundaryRow],
     row_index: u64,
     row_count: u64
 )
-    requires row_index <= row_count && row_count <= source_rows.length && row_count <= dest_rows.length
+    requires row_index <= row_count && row_count <= source_rows.length && row_count <= destination_rows.length
     terminates by row_count - row_index
 {
     match row_index < row_count {
         true -> {
-            dest_rows[row_index] = source_rows[row_index];
-            copy_boundary_rows_loop(source_rows, dest_rows, row_index + 1, row_count)
+            destination_rows[row_index] = source_rows[row_index];
+            copy_boundary_rows_loop(source_rows, destination_rows, row_index + 1, row_count)
         },
         false -> {}
     };
@@ -1152,17 +1155,17 @@ machine copy_boundary_rows_loop(
 
 machine copy_candidate_rows_loop(
     source_rows: @[InstalledCandidateRow],
-    dest_rows: @mutable [InstalledCandidateRow],
+    destination_rows: @mutable [InstalledCandidateRow],
     row_index: u64,
     row_count: u64
 )
-    requires row_index <= row_count && row_count <= source_rows.length && row_count <= dest_rows.length
+    requires row_index <= row_count && row_count <= source_rows.length && row_count <= destination_rows.length
     terminates by row_count - row_index
 {
     match row_index < row_count {
         true -> {
-            dest_rows[row_index] = source_rows[row_index];
-            copy_candidate_rows_loop(source_rows, dest_rows, row_index + 1, row_count)
+            destination_rows[row_index] = source_rows[row_index];
+            copy_candidate_rows_loop(source_rows, destination_rows, row_index + 1, row_count)
         },
         false -> {}
     };
@@ -1694,20 +1697,20 @@ machine primitive_lifecycles_are_sorted(
 
 machine sift_down_primitive_lifecycles(
     lifecycles: @mutable [PrimitiveLifecycleIndexRow],
-    heap_len: u64,
+    heap_length: u64,
     root_index: u64
 )
-    requires heap_len <= lifecycles.length && root_index < heap_len
-    terminates by heap_len - root_index
+    requires heap_length <= lifecycles.length && root_index < heap_length
+    terminates by heap_length - root_index
 {
-    let tail_count: u64 = heap_len - root_index;
+    let tail_count: u64 = heap_length - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_len - rem_after_left;
+            let left_child: u64 = heap_length - rem_after_left;
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    let right_child: u64 = heap_length - (rem_after_left - 1u64);
                     match primitive_lifecycle_greater(lifecycles[right_child], lifecycles[left_child]) {
                         true -> right_child,
                         false -> left_child
@@ -1715,7 +1718,7 @@ machine sift_down_primitive_lifecycles(
                 },
                 false -> left_child
             };
-            match best_child > root_index && heap_len - best_child < heap_len - root_index && primitive_lifecycle_greater(
+            match best_child > root_index && heap_length - best_child < heap_length - root_index && primitive_lifecycle_greater(
                     lifecycles[best_child],
                     lifecycles[root_index]
                 ) {
@@ -1723,7 +1726,7 @@ machine sift_down_primitive_lifecycles(
                     let saved_root: PrimitiveLifecycleIndexRow = lifecycles[root_index];
                     lifecycles[root_index] = lifecycles[best_child];
                     lifecycles[best_child] = saved_root;
-                    sift_down_primitive_lifecycles(lifecycles, heap_len, best_child)
+                    sift_down_primitive_lifecycles(lifecycles, heap_length, best_child)
                 },
                 false -> {}
             }
@@ -1752,14 +1755,14 @@ machine build_primitive_lifecycles_heap(
 
 machine extract_primitive_lifecycles_heap(
     lifecycles: @mutable [PrimitiveLifecycleIndexRow],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= lifecycles.length
-    terminates by heap_len
+    requires heap_length <= lifecycles.length
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last_index: u64 = heap_len - 1u64;
+            let last_index: u64 = heap_length - 1u64;
             let top_row: PrimitiveLifecycleIndexRow = lifecycles[0u64];
             lifecycles[0u64] = lifecycles[last_index];
             lifecycles[last_index] = top_row;
@@ -1789,29 +1792,29 @@ machine collect_primitive_lifecycles(
     plans: @[PrimitiveLifecycleInputRow],
     plan_index: u64,
     plan_count: u64,
-    out_lifecycles: @mutable [PrimitiveLifecycleIndexRow],
+    output_lifecycles: @mutable [PrimitiveLifecycleIndexRow],
     write_index: u64
 ) -> StatusCountResult
-    requires plan_index <= plan_count && plan_count <= plans.length && write_index <= out_lifecycles.length
-    ensures result.count <= out_lifecycles.length
+    requires plan_index <= plan_count && plan_count <= plans.length && write_index <= output_lifecycles.length
+    ensures result.count <= output_lifecycles.length
     terminates by plan_count - plan_index
 {
     let outcome: StatusCountResult = match plan_index < plan_count {
         true ->
             match plans[plan_index].is_compiler_primitive {
                 true ->
-                    match write_index >= out_lifecycles.length {
+                    match write_index >= output_lifecycles.length {
                         true -> StatusCountResult { status: RC_ERR_CAPACITY, count: 0 },
                         false -> {
-                            out_lifecycles[write_index] = PrimitiveLifecycleIndexRow {
+                            output_lifecycles[write_index] = PrimitiveLifecycleIndexRow {
                                 boundary_id: plans[plan_index].boundary_id,
                                 operation: plans[plan_index].operation,
                                 source_index: plan_index
                             };
-                            collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index + 1)
+                            collect_primitive_lifecycles(plans, plan_index + 1, plan_count, output_lifecycles, write_index + 1)
                         }
                     },
-                false -> collect_primitive_lifecycles(plans, plan_index + 1, plan_count, out_lifecycles, write_index)
+                false -> collect_primitive_lifecycles(plans, plan_index + 1, plan_count, output_lifecycles, write_index)
             },
         false -> StatusCountResult { status: RC_OK, count: write_index }
     };

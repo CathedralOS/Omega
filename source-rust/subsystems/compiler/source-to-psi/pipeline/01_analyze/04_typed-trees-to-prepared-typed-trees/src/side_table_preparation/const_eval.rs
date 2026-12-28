@@ -1161,7 +1161,7 @@ pub(super) fn fold_body_expression_const(
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
     expression_slot: u32,
-    expr_node: &ExpressionNode,
+    expression_node: &ExpressionNode,
     scope: BodyConstEvalScope<'_>,
 ) -> Option<ConstValueId> {
     let BodyConstEvalScope {
@@ -1181,7 +1181,7 @@ pub(super) fn fold_body_expression_const(
         index,
     } = inputs;
 
-    let folded_value: Option<PreparedConstValue> = match expr_node {
+    let folded_value: Option<PreparedConstValue> = match expression_node {
         ExpressionNode::Match(_)
         | ExpressionNode::SavedSubject(_)
         | ExpressionNode::Atomic(_)

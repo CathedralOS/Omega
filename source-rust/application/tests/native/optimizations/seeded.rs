@@ -1,7 +1,7 @@
 //! Set OMEGA_DIFF_SEED and OMEGA_DIFF_COUNT for a consecutive sweep.
 //! A seed alone replays one program, including its single contract mutation.
 use super::{
-    HEX_OUTPUT, OptimizationProfile, SeededGenerator, composable_full_opt_rules,
+    HEX_OUTPUT, OptimizationProfile, SeededGenerator, composable_optimization_rules,
     output_declaration, render_build_file,
 };
 use crate::project;
@@ -255,7 +255,7 @@ fn verify(seed: u64, build: &str, declaration: &str) {
 #[test]
 fn seeded_compositions() {
     let host = TargetProfile::host();
-    let rules = composable_full_opt_rules(host, OptimizationProfile::FullPipeline);
+    let rules = composable_optimization_rules(host, OptimizationProfile::FullPipeline);
     let build = render_build_file("seeded", host, &rules);
     let declaration = output_declaration(host);
     let first = std::env::var("OMEGA_DIFF_SEED").ok();

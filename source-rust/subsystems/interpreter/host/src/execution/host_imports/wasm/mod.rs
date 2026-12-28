@@ -165,22 +165,22 @@ impl<'host> WasmHostState<'host> {
         Ok(base)
     }
 
-    fn cabi_alloc_index(&self, addr: u32) -> Option<usize> {
+    fn cabi_alloc_index(&self, address: u32) -> Option<usize> {
         let &(first_base, _) = self.cabi_allocs.first()?;
-        if addr < first_base {
+        if address < first_base {
             return None;
         }
         let last_index = self.cabi_allocs.len() - 1;
         if last_index == 0 {
             return Some(0);
         }
-        if addr >= self.cabi_allocs[last_index].0 {
+        if address >= self.cabi_allocs[last_index].0 {
             return Some(last_index);
         }
         if last_index <= 1 {
             return Some(0);
         }
-        Some(self.cabi_allocs[1..last_index].partition_point(|(base, _)| *base <= addr))
+        Some(self.cabi_allocs[1..last_index].partition_point(|(base, _)| *base <= address))
     }
 
     fn read_cabi_bytes(&self, address: u64, len: usize) -> Option<Vec<u8>> {
@@ -413,11 +413,11 @@ impl<'host> WasmHostState<'host> {
 }
 
 fn scalar_int<T: TryFrom<i128> + TryFrom<u128>>(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
     name: &str,
 ) -> Result<T, TerminalEffectRejection> {
-    match args.get(argument_index) {
+    match arguments.get(argument_index) {
         Some(TerminalScalarValue::Integer { scalar_type, value }) => {
             if !scalar_type.admits(*value) {
                 return Err(TerminalEffectRejection::new(format!(
@@ -456,24 +456,24 @@ fn int_result(
 }
 
 pub(in crate::execution::host_imports) fn scalar_i32(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<i32, TerminalEffectRejection> {
-    scalar_int(args, argument_index, "i32")
+    scalar_int(arguments, argument_index, "i32")
 }
 
 pub(in crate::execution::host_imports) fn scalar_u32(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u32, TerminalEffectRejection> {
-    scalar_int(args, argument_index, "u32")
+    scalar_int(arguments, argument_index, "u32")
 }
 
 pub(in crate::execution::host_imports) fn scalar_u64(
-    args: &[TerminalScalarValue],
+    arguments: &[TerminalScalarValue],
     argument_index: usize,
 ) -> Result<u64, TerminalEffectRejection> {
-    scalar_int(args, argument_index, "u64")
+    scalar_int(arguments, argument_index, "u64")
 }
 
 pub(in crate::execution::host_imports) fn i32_result(

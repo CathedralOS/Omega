@@ -1,11 +1,11 @@
 // Unit tests for interpreter/element-views: immutable sequences, typed element
 // views, representation byte windows/positions, and element view subslice/custody.
 
-use element_views.omg as ev;
+use element_views.omg;
 use element_views.omg as entry;
-use immutable_sequence.omg as im;
-use representation_views.omg as rv;
-use typed_views.omg as tv;
+use immutable_sequence.omg;
+use representation_views.omg;
+use typed_views.omg;
 use {wire}/codec_bytes.omg as codec;
 
 public trait InterpreterElementViewsTests {
@@ -30,7 +30,7 @@ public machine test_immutable_sequence_and_typed_selection()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let first_value: |im|::StructuralValueSummary = |im|::StructuralValueSummary {
+    let first_value: |immutable_sequence|::StructuralValueSummary = |immutable_sequence|::StructuralValueSummary {
         opaque_identity: 10u64,
         structural_type: 1u64,
         path_len: 0u64,
@@ -39,7 +39,7 @@ public machine test_immutable_sequence_and_typed_selection()
         qual_count: 0u64,
         projected_qual_count: 0u64
     };
-    let v_bad: |im|::StructuralValueSummary = |im|::StructuralValueSummary {
+    let v_bad: |immutable_sequence|::StructuralValueSummary = |immutable_sequence|::StructuralValueSummary {
         opaque_identity: 11u64,
         structural_type: 1u64,
         path_len: 1u64,
@@ -48,35 +48,63 @@ public machine test_immutable_sequence_and_typed_selection()
         qual_count: 0u64,
         projected_qual_count: 0u64
     };
-    let good_vals: [|im|::StructuralValueSummary; 2] = [first_value, first_value];
-    let bad_vals: [|im|::StructuralValueSummary; 2] = [first_value, v_bad];
-    mutable seq_out: [|im|::StructuralValueSummary; 2];
+    let good_values: [|immutable_sequence|::StructuralValueSummary; 2] = [first_value, first_value];
+    let bad_values: [|immutable_sequence|::StructuralValueSummary; 2] = [first_value, v_bad];
+    mutable sequence_output: [|immutable_sequence|::StructuralValueSummary; 2];
 
-    let ok_seq: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 2u64, 64u64, 256u64, @good_vals[..], @mutable seq_out[..]);
-    let over_budget: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 2u64, 64u64, 100u64, @good_vals[..], @mutable seq_out[..]);
-    let bad_path: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 2u64, 64u64, 256u64, @bad_vals[..], @mutable seq_out[..]);
-    let wrong_count: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 3u64, 64u64, 256u64, @good_vals[..], @mutable seq_out[..]);
+    let ok_sequence: |immutable_sequence|::ImmutableSequenceSliceOutcome = |immutable_sequence|::build_immutable_sequence_slice(
+        2u64,
+        2u64,
+        64u64,
+        256u64,
+        @good_values[..],
+        @mutable sequence_output[..]
+    );
+    let over_budget: |immutable_sequence|::ImmutableSequenceSliceOutcome = |immutable_sequence|::build_immutable_sequence_slice(
+        2u64,
+        2u64,
+        64u64,
+        100u64,
+        @good_values[..],
+        @mutable sequence_output[..]
+    );
+    let bad_path: |immutable_sequence|::ImmutableSequenceSliceOutcome = |immutable_sequence|::build_immutable_sequence_slice(
+        2u64,
+        2u64,
+        64u64,
+        256u64,
+        @bad_values[..],
+        @mutable sequence_output[..]
+    );
+    let wrong_count: |immutable_sequence|::ImmutableSequenceSliceOutcome = |immutable_sequence|::build_immutable_sequence_slice(
+        2u64,
+        3u64,
+        64u64,
+        256u64,
+        @good_values[..],
+        @mutable sequence_output[..]
+    );
 
-    assert_true(ok_seq.ok && ok_seq.len == 2u64 && ok_seq.reserved_bytes == 128u64);
-    assert_true(|im|::sequence_element_at_slice(ok_seq.ok, ok_seq.len, @seq_out[..], 0u64).opaque_identity == 10u64);
+    assert_true(ok_sequence.ok && ok_sequence.len == 2u64 && ok_sequence.reserved_bytes == 128u64);
+    assert_true(|immutable_sequence|::sequence_element_at_slice(ok_sequence.ok, ok_sequence.len, @sequence_output[..], 0u64).opaque_identity == 10u64);
     assert_true(!over_budget.ok && !bad_path.ok && !wrong_count.ok);
 
-    let s0: |tv|::TypedLeaf = |tv|::TypedLeaf {
+    let s0: |typed_views|::TypedLeaf = |typed_views|::TypedLeaf {
         path_tag: 100u64,
         scalar_type_tag: 8u64,
         has_bounds: true,
         min_value: 1u64,
         max_value: 10u64
     };
-    let t0: |tv|::TypedLeaf = |tv|::TypedLeaf {
+    let t0: |typed_views|::TypedLeaf = |typed_views|::TypedLeaf {
         path_tag: 200u64,
         scalar_type_tag: 16u64,
         has_bounds: true,
         min_value: 1u64,
         max_value: 10u64
     };
-    let element: |tv|::TypedLeaf = |tv|::empty_typed_leaf();
-    let srcs: [|tv|::TypedLeaf; 8] = [
+    let element: |typed_views|::TypedLeaf = |typed_views|::empty_typed_leaf();
+    let srcs: [|typed_views|::TypedLeaf; 8] = [
         s0,
         element,
         element,
@@ -86,7 +114,7 @@ public machine test_immutable_sequence_and_typed_selection()
         element,
         element
     ];
-    let tgts: [|tv|::TypedLeaf; 8] = [
+    let tgts: [|typed_views|::TypedLeaf; 8] = [
         t0,
         element,
         element,
@@ -96,50 +124,77 @@ public machine test_immutable_sequence_and_typed_selection()
         element,
         element
     ];
-    let dup_tgts: [|tv|::TypedLeaf; 8] = [t0, t0, element, element, element, element, element, element];
+    let dup_tgts: [|typed_views|::TypedLeaf; 8] = [t0, t0, element, element, element, element, element, element];
 
-    let sel_ok: |tv|::TypedSelectionResult = |tv|::select_typed_element_slices(@srcs[..], @tgts[..], 1u64, 3u64, 7u64, 2u64, 200u64, 16u64);
-    let sel_oob: |tv|::TypedSelectionResult = |tv|::select_typed_element_slices(@srcs[..], @tgts[..], 1u64, 3u64, 7u64, 4u64, 200u64, 16u64);
-    let sel_dup: |tv|::TypedSelectionResult = |tv|::select_typed_element_slices(@srcs[..], @dup_tgts[..], 2u64, 3u64, 7u64, 1u64, 200u64, 16u64);
+    let selected_ok: |typed_views|::TypedSelectionResult = |typed_views|::select_typed_element_slices(
+        @srcs[..],
+        @tgts[..],
+        1u64,
+        3u64,
+        7u64,
+        2u64,
+        200u64,
+        16u64
+    );
+    let selected_oob: |typed_views|::TypedSelectionResult = |typed_views|::select_typed_element_slices(
+        @srcs[..],
+        @tgts[..],
+        1u64,
+        3u64,
+        7u64,
+        4u64,
+        200u64,
+        16u64
+    );
+    let selected_dup: |typed_views|::TypedSelectionResult = |typed_views|::select_typed_element_slices(
+        @srcs[..],
+        @dup_tgts[..],
+        2u64,
+        3u64,
+        7u64,
+        1u64,
+        200u64,
+        16u64
+    );
 
-    assert_true(sel_ok.ok && sel_ok.position == 5u64 && sel_ok.source_leaf.path_tag == 100u64);
-    assert_true(!sel_oob.ok && !sel_dup.ok);
-    assert_true(|tv|::checked_typed_value(8u64, 5u64, true, s0));
-    assert_true(!|tv|::checked_typed_value(8u64, 11u64, true, s0));
+    assert_true(selected_ok.ok && selected_ok.position == 5u64 && selected_ok.source_leaf.path_tag == 100u64);
+    assert_true(!selected_oob.ok && !selected_dup.ok);
+    assert_true(|typed_views|::checked_typed_value(8u64, 5u64, true, s0));
+    assert_true(!|typed_views|::checked_typed_value(8u64, 11u64, true, s0));
 }
 
 public machine test_representation_views_windows_and_leaves()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let l0: |rv|::RepLeaf = |rv|::RepLeaf {
+    let l0: |representation_views|::RepLeaf = |representation_views|::RepLeaf {
         path_tag: 1u64,
         scalar_type_tag: 32u64,
-        closed_kind: |rv|::CLOSED_SCALAR_INT,
+        closed_kind: |representation_views|::CLOSED_SCALAR_INT,
         closed_bits: 32u64,
         closed_is_address: false,
         offset: 0u64
     };
-    let l1: |rv|::RepLeaf = |rv|::RepLeaf {
+    let l1: |representation_views|::RepLeaf = |representation_views|::RepLeaf {
         path_tag: 2u64,
         scalar_type_tag: 8u64,
-        closed_kind: |rv|::CLOSED_SCALAR_INT,
+        closed_kind: |representation_views|::CLOSED_SCALAR_INT,
         closed_bits: 8u64,
         closed_is_address: false,
         offset: 4u64
     };
-    let leaves: [|rv|::RepLeaf; 2] = [l0, l1];
+    let leaves: [|representation_views|::RepLeaf; 2] = [l0, l1];
 
-    let rep: |rv|::RepresentationViewHeader = |rv|::of_provider_bytes_header(9u64, 16u64, 25u64, 5u64, 2u64);
-    assert_true(rep.storage_kind == |rv|::REP_STORAGE_PROVIDER && rep.length == 5u64);
+    let rep: |representation_views|::RepresentationViewHeader = |representation_views|::of_provider_bytes_header(9u64, 16u64, 25u64, 5u64, 2u64);
+    assert_true(rep.storage_kind == |representation_views|::REP_STORAGE_PROVIDER && rep.length == 5u64);
 
-    let bad_rep: |rv|::RepresentationViewHeader = |rv|::of_provider_bytes_header(9u64, 16u64, 24u64, 5u64, 2u64);
-    assert_true(bad_rep.storage_kind == |rv|::REP_STORAGE_EMPTY);
+    let bad_rep: |representation_views|::RepresentationViewHeader = |representation_views|::of_provider_bytes_header(9u64, 16u64, 24u64, 5u64, 2u64);
+    assert_true(bad_rep.storage_kind == |representation_views|::REP_STORAGE_EMPTY);
 
-    let win: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep, 1u64, 4u64);
+    let win: |representation_views|::ProviderByteWindow = |representation_views|::provider_byte_window_header(rep, 1u64, 4u64);
     assert_true(win.ok && win.has_window && win.allocation_id == 9u64 && win.byte_offset == 21u64 && win.byte_len == 15u64);
 
-    let position: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(
+    let position: |representation_views|::ScalarPositionResult = |representation_views|::rep_scalar_position_slice(
         rep,
         @leaves[..],
         1u64,
@@ -147,27 +202,32 @@ public machine test_representation_views_windows_and_leaves()
         2u64,
         2u64,
         8u64,
-        |rv|::CLOSED_SCALAR_INT,
+        |representation_views|::CLOSED_SCALAR_INT,
         8u64,
         false
     );
     assert_true(position.ok && position.byte_position == 19u64 && position.width == 1u64 && position.leaf_idx == 1u64);
 
-    assert_true(|rv|::find_leaf_at_offset_slice(@leaves[..], 2u64, 2u64) == 0u64);
-    assert_true(|rv|::find_leaf_at_offset_slice(@leaves[..], 2u64, 4u64) == 1u64);
-    let wlen_ok: |rv|::CheckedMulRep = |rv|::whole_rep_view_length(true, 4u64, 8u64, 2u64);
+    assert_true(|representation_views|::find_leaf_at_offset_slice(@leaves[..], 2u64, 2u64) == 0u64);
+    assert_true(|representation_views|::find_leaf_at_offset_slice(@leaves[..], 2u64, 4u64) == 1u64);
+    let wlen_ok: |representation_views|::CheckedMulRep = |representation_views|::whole_rep_view_length(true, 4u64, 8u64, 2u64);
     assert_true(wlen_ok.ok && wlen_ok.value == 16u64);
-    let wlen_max: |rv|::CheckedMulRep = |rv|::whole_rep_view_length(true, |rv|::U64_MAX_REP, 1u64, 1u64);
-    assert_true(wlen_max.ok && wlen_max.value == |rv|::U64_MAX_REP);
-    assert_true(!|rv|::whole_rep_view_length(false, 4u64, 8u64, 2u64).ok);
+    let wlen_maximum: |representation_views|::CheckedMulRep = |representation_views|::whole_rep_view_length(
+        true,
+        |representation_views|::U64_MAX_REP,
+        1u64,
+        1u64
+    );
+    assert_true(wlen_maximum.ok && wlen_maximum.value == |representation_views|::U64_MAX_REP);
+    assert_true(!|representation_views|::whole_rep_view_length(false, 4u64, 8u64, 2u64).ok);
 }
 
 public machine test_element_view_subslice_custody_and_relocation()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let base: |ev|::ElementViewMeta = |ev|::ElementViewMeta {
-        backing_kind: |ev|::BACKING_STRUCTURAL,
+    let base: |element_views|::ElementViewMeta = |element_views|::ElementViewMeta {
+        backing_kind: |element_views|::BACKING_STRUCTURAL,
         collection_identity: 42u64,
         collection_type: 7u64,
         collection_path_tag: 10u64,
@@ -180,65 +240,65 @@ public machine test_element_view_subslice_custody_and_relocation()
         descriptor_identity: 50u64,
         descriptor_type: 9u64,
         descriptor_path_tag: 12u64,
-        access: |ev|::ACCESS_MUTABLE_BORROW
+        access: |element_views|::ACCESS_MUTABLE_BORROW
     };
 
-    let sub: |ev|::SubsliceResult = |ev|::element_view_subslice(base, 1u64, 4u64, |ev|::ACCESS_SHARED_BORROW);
+    let sub: |element_views|::SubsliceResult = |element_views|::element_view_subslice(base, 1u64, 4u64, |element_views|::ACCESS_SHARED_BORROW);
     assert_true(sub.ok && sub.view.window_start == 3u64 && sub.view.window_end == 6u64 && !sub.view.has_descriptor_home);
 
-    let bad_upgrade: |ev|::SubsliceResult = |ev|::element_view_subslice(sub.view, 0u64, 2u64, |ev|::ACCESS_MUTABLE_BORROW);
+    let bad_upgrade: |element_views|::SubsliceResult = |element_views|::element_view_subslice(sub.view, 0u64, 2u64, |element_views|::ACCESS_MUTABLE_BORROW);
     assert_true(!bad_upgrade.ok);
 
-    let reborrowed: |ev|::SubsliceResult = |ev|::exclusive_reborrow(sub.view);
-    assert_true(reborrowed.ok && reborrowed.view.access == |ev|::ACCESS_MUTABLE_BORROW);
+    let reborrowed: |element_views|::SubsliceResult = |element_views|::exclusive_reborrow(sub.view);
+    assert_true(reborrowed.ok && reborrowed.view.access == |element_views|::ACCESS_MUTABLE_BORROW);
 
-    assert_true(|ev|::lends_same_array_storage(base, base));
-    assert_true(!|ev|::lends_same_array_storage(sub.view, base));
+    assert_true(|element_views|::lends_same_array_storage(base, base));
+    assert_true(!|element_views|::lends_same_array_storage(sub.view, base));
 
-    assert_true(|ev|::lends_structural_storage(base, 42u64, true, true, 5u64));
-    assert_true(!|ev|::lends_structural_storage(base, 42u64, true, true, 1u64));
-    assert_true(!|ev|::lends_structural_storage(sub.view, 42u64, true, true, 4u64));
+    assert_true(|element_views|::lends_structural_storage(base, 42u64, true, true, 5u64));
+    assert_true(!|element_views|::lends_structural_storage(base, 42u64, true, true, 1u64));
+    assert_true(!|element_views|::lends_structural_storage(sub.view, 42u64, true, true, 4u64));
 
-    let cap_idx: |ev|::IndexedResult = |ev|::captured_structural_index(base, 42u64, true, true, 5u64);
-    assert_true(cap_idx.ok && cap_idx.position == 3u64);
+    let capacity_index: |element_views|::IndexedResult = |element_views|::captured_structural_index(base, 42u64, true, true, 5u64);
+    assert_true(capacity_index.ok && capacity_index.position == 3u64);
 
-    let reloc: |ev|::SubsliceResult = |ev|::relocated_descriptor(base, 50u64, 12u64, 99u64, 22u64);
-    let reloc_bad: |ev|::SubsliceResult = |ev|::relocated_descriptor(base, 51u64, 12u64, 99u64, 22u64);
+    let reloc: |element_views|::SubsliceResult = |element_views|::relocated_descriptor(base, 50u64, 12u64, 99u64, 22u64);
+    let reloc_bad: |element_views|::SubsliceResult = |element_views|::relocated_descriptor(base, 51u64, 12u64, 99u64, 22u64);
     assert_true(reloc.ok && reloc.view.descriptor_identity == 99u64 && reloc.view.descriptor_path_tag == 22u64);
     assert_true(!reloc_bad.ok);
 
-    assert_true(|ev|::owned_multiplicity(base, false, |ev|::MULT_UNRESTRICTED) == |ev|::MULT_AFFINE);
-    assert_true(|ev|::owned_multiplicity(sub.view, false, |ev|::MULT_UNRESTRICTED) == |ev|::MULT_UNRESTRICTED);
+    assert_true(|element_views|::owned_multiplicity(base, false, |element_views|::MULT_UNRESTRICTED) == |element_views|::MULT_AFFINE);
+    assert_true(|element_views|::owned_multiplicity(sub.view, false, |element_views|::MULT_UNRESTRICTED) == |element_views|::MULT_UNRESTRICTED);
 
     // ACCESS_OWNED and unknown access tags fail closed in access_admits_referent.
-    assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_OWNED, |ev|::ACCESS_OWNED));
-    assert_true(!|ev|::access_admits_referent(99u8, 99u8));
-    assert_true(|ev|::access_admits_referent(|ev|::ACCESS_WRITE_ONLY_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_WRITE_ONLY_BORROW));
-    assert_true(!|ev|::access_admits_referent(|ev|::ACCESS_WRITE_ONLY_BORROW, |ev|::ACCESS_SHARED_BORROW));
+    assert_true(!|element_views|::access_admits_referent(|element_views|::ACCESS_OWNED, |element_views|::ACCESS_OWNED));
+    assert_true(!|element_views|::access_admits_referent(99u8, 99u8));
+    assert_true(|element_views|::access_admits_referent(|element_views|::ACCESS_WRITE_ONLY_BORROW, |element_views|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|element_views|::access_admits_referent(|element_views|::ACCESS_SHARED_BORROW, |element_views|::ACCESS_WRITE_ONLY_BORROW));
+    assert_true(!|element_views|::access_admits_referent(|element_views|::ACCESS_WRITE_ONLY_BORROW, |element_views|::ACCESS_SHARED_BORROW));
     // Unknown declared_owned_mult fails closed to MULT_NONE.
-    mutable imm_view: |ev|::ElementViewMeta = sub.view;
-    imm_view.backing_kind = |ev|::BACKING_IMMUTABLE_SEQUENCE;
-    assert_true(|ev|::owned_multiplicity(imm_view, true, 99u8) == |ev|::MULT_NONE);
+    mutable immediate_view: |element_views|::ElementViewMeta = sub.view;
+    immediate_view.backing_kind = |element_views|::BACKING_IMMUTABLE_SEQUENCE;
+    assert_true(|element_views|::owned_multiplicity(immediate_view, true, 99u8) == |element_views|::MULT_NONE);
 }
 
 public machine test_provider_window_scales_only_element_indices()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let leaf: |rv|::RepLeaf = |rv|::RepLeaf {
+    let leaf: |representation_views|::RepLeaf = |representation_views|::RepLeaf {
         path_tag: 1u64,
         scalar_type_tag: 32u64,
-        closed_kind: |rv|::CLOSED_SCALAR_INT,
+        closed_kind: |representation_views|::CLOSED_SCALAR_INT,
         closed_bits: 32u64,
         closed_is_address: false,
         offset: 0u64
     };
-    let leaves: [|rv|::RepLeaf; 1] = [leaf];
-    mutable rep: |rv|::RepresentationViewHeader = |rv|::of_provider_bytes_header(9u64, 20u64, 24u64, 4u64, 1u64);
+    let leaves: [|representation_views|::RepLeaf; 1] = [leaf];
+    mutable rep: |representation_views|::RepresentationViewHeader = |representation_views|::of_provider_bytes_header(9u64, 20u64, 24u64, 4u64, 1u64);
     rep.start = 2u64;
     rep.length = 3u64;
-    let position: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(
+    let position: |representation_views|::ScalarPositionResult = |representation_views|::rep_scalar_position_slice(
         rep,
         @leaves[..],
         1u64,
@@ -246,49 +306,55 @@ public machine test_provider_window_scales_only_element_indices()
         0u64,
         1u64,
         32u64,
-        |rv|::CLOSED_SCALAR_INT,
+        |representation_views|::CLOSED_SCALAR_INT,
         32u64,
         false
     );
     assert_true(position.ok && position.byte_position == 6u64);
-    let win: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep, 1u64, 3u64);
+    let win: |representation_views|::ProviderByteWindow = |representation_views|::provider_byte_window_header(rep, 1u64, 3u64);
     assert_true(win.ok && win.has_window && win.allocation_id == 9u64 && win.byte_offset == 26u64 && win.byte_len == 8u64);
     assert_true(position.byte_position == 6u64 && win.byte_offset == 20u64 + position.byte_position);
-    let end: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep, 3u64, 3u64);
+    let end: |representation_views|::ProviderByteWindow = |representation_views|::provider_byte_window_header(rep, 3u64, 3u64);
     assert_true(end.ok && end.byte_offset == 34u64 && end.byte_len == 0u64);
-    assert_true(!|rv|::provider_byte_window_header(rep, 0u64, 4u64).ok);
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 0u64, 4u64).ok);
 }
 
 public machine test_provider_window_rejects_invalid_extents()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    mutable rep: |rv|::RepresentationViewHeader = |rv|::of_provider_bytes_header(9u64, |rv|::U64_MAX_REP - 4u64, 8u64, 4u64, 0u64);
-    assert_true(|rv|::provider_byte_window_header(rep, 0u64, 1u64).ok);
-    assert_true(!|rv|::provider_byte_window_header(rep, 0u64, 2u64).ok);
+    mutable rep: |representation_views|::RepresentationViewHeader = |representation_views|::of_provider_bytes_header(
+        9u64,
+        |representation_views|::U64_MAX_REP - 4u64,
+        8u64,
+        4u64,
+        0u64
+    );
+    assert_true(|representation_views|::provider_byte_window_header(rep, 0u64, 1u64).ok);
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 0u64, 2u64).ok);
     rep.storage_offset = 0u64;
-    assert_true(!|rv|::provider_byte_window_header(rep, 2u64, 1u64).ok);
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 2u64, 1u64).ok);
     rep.start = 1u64;
-    assert_true(!|rv|::provider_byte_window_header(rep, 0u64, 2u64).ok);
-    rep.storage_byte_len = |rv|::U64_MAX_REP;
-    rep.start = |rv|::U64_MAX_REP - 3u64;
-    assert_true(!|rv|::provider_byte_window_header(rep, 0u64, 1u64).ok);
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 0u64, 2u64).ok);
+    rep.storage_byte_len = |representation_views|::U64_MAX_REP;
+    rep.start = |representation_views|::U64_MAX_REP - 3u64;
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 0u64, 1u64).ok);
     rep.start = 0u64;
-    rep.length = |rv|::U64_MAX_REP;
-    assert_true(!|rv|::provider_byte_window_header(rep, 0u64, |rv|::U64_MAX_REP).ok);
+    rep.length = |representation_views|::U64_MAX_REP;
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 0u64, |representation_views|::U64_MAX_REP).ok);
 }
 
 machine packed_provider_header(
-) -> |rv|::RepresentationViewHeader {
-    |rv|::of_provider_bytes_header(3u64, 2u64, 12u64, 4u64, 1u64)
+) -> |representation_views|::RepresentationViewHeader {
+    |representation_views|::of_provider_bytes_header(3u64, 2u64, 12u64, 4u64, 1u64)
 }
 
 machine packed_provider_leaf(
-) -> |rv|::RepLeaf {
-    |rv|::RepLeaf {
+) -> |representation_views|::RepLeaf {
+    |representation_views|::RepLeaf {
         path_tag: 7u64,
         scalar_type_tag: 42u64,
-        closed_kind: |rv|::CLOSED_SCALAR_INT,
+        closed_kind: |representation_views|::CLOSED_SCALAR_INT,
         closed_bits: 16u64,
         closed_is_address: false,
         offset: 1u64
@@ -299,9 +365,9 @@ public machine test_provider_scalar_rejects_conflicting_width()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    let leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    let field: |rv|::ScalarPositionResult = |rv|::rep_scalar_position_slice(
+    let rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    let leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    let field: |representation_views|::ScalarPositionResult = |representation_views|::rep_scalar_position_slice(
         rep,
         @leaves[..],
         1u64,
@@ -309,29 +375,51 @@ public machine test_provider_scalar_rejects_conflicting_width()
         0u64,
         7u64,
         42u64,
-        |rv|::CLOSED_SCALAR_INT,
+        |representation_views|::CLOSED_SCALAR_INT,
         16u64,
         false
     );
     assert_true(field.ok && field.byte_position == 5u64 && field.width == 2u64);
-    assert_true(!|rv|::rep_scalar_position_slice(rep, @leaves[..], 1u64, 3u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 8u64, false).ok);
+    assert_true(!|representation_views|::rep_scalar_position_slice(
+        rep,
+        @leaves[..],
+        1u64,
+        3u64,
+        0u64,
+        7u64,
+        42u64,
+        |representation_views|::CLOSED_SCALAR_INT,
+        8u64,
+        false
+    ).ok);
 }
 
 public machine test_provider_scalar_rejects_overlong_window()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    let leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    assert_true(!|rv|::provider_byte_window_header(rep, 1u64, 4u64).ok);
-    assert_true(!|rv|::rep_scalar_position_slice(rep, @leaves[..], 1u64, 4u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 16u64, false).ok);
+    let rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    let leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    assert_true(!|representation_views|::provider_byte_window_header(rep, 1u64, 4u64).ok);
+    assert_true(!|representation_views|::rep_scalar_position_slice(
+        rep,
+        @leaves[..],
+        1u64,
+        4u64,
+        0u64,
+        7u64,
+        42u64,
+        |representation_views|::CLOSED_SCALAR_INT,
+        16u64,
+        false
+    ).ok);
 }
 
 machine provider_elements(
     access: u8
-) -> |ev|::ElementViewMeta {
-    mutable view: |ev|::ElementViewMeta;
-    view.backing_kind = |ev|::BACKING_REPRESENTATION;
+) -> |element_views|::ElementViewMeta {
+    mutable view: |element_views|::ElementViewMeta;
+    view.backing_kind = |element_views|::BACKING_REPRESENTATION;
     view.access = access;
     view.window_start = 1u64;
     view.window_end = 3u64;
@@ -342,50 +430,60 @@ public machine test_packed_provider_read_and_write()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    let leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
+    let rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    let leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    let view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
     mutable bytes: [u8; 16];
     bytes[6u64] = 11u8;
     bytes[7u64] = 52u8;
     bytes[8u64] = 18u8;
     bytes[9u64] = 22u8;
-    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
-    let shared: |ev|::SubsliceResult = |ev|::element_view_subslice(view, 0u64, 1u64, |ev|::ACCESS_SHARED_BORROW);
+    let allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 3u64, live: true };
+    let shared: |element_views|::SubsliceResult = |element_views|::element_view_subslice(view, 0u64, 1u64, |element_views|::ACCESS_SHARED_BORROW);
     assert_true(shared.ok);
-    let read: |codec|::OptU64 = |rv|::read_provider_element_slice(shared.view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64);
+    let read: |codec|::OptU64 = |representation_views|::read_provider_element_slice(shared.view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64);
     assert_true(read.some && read.value == 0x1234u64);
-    assert_true(!|rv|::read_provider_element_slice(shared.view, rep, @leaves[..], allocation, @bytes[..], 1u64, 7u64, 42u64).some);
-    let write: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0xFEDCu64);
+    assert_true(!|representation_views|::read_provider_element_slice(shared.view, rep, @leaves[..], allocation, @bytes[..], 1u64, 7u64, 42u64).some);
+    let write: bool8 = |representation_views|::write_provider_element_slice(
+        view,
+        rep,
+        @leaves[..],
+        allocation,
+        @mutable bytes[..],
+        0u64,
+        7u64,
+        42u64,
+        0xFEDCu64
+    );
     assert_true(write && bytes[7u64] == 220u8 && bytes[8u64] == 254u8);
     assert_true(bytes[6u64] == 11u8 && bytes[9u64] == 22u8);
-    let next: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 1u64, 7u64, 42u64, 0x8000u64);
+    let next: bool8 = |representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 1u64, 7u64, 42u64, 0x8000u64);
     assert_true(next && bytes[12u64] == 128u8 && bytes[8u64] == 254u8);
-    assert_true(|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 1u64, 7u64, 42u64).value == 0x8000u64);
+    assert_true(|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 1u64, 7u64, 42u64).value == 0x8000u64);
 }
 
 public machine test_provider_element_preserves_float_bits()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    mutable rep: |rv|::RepresentationViewHeader = packed_provider_header();
+    mutable rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
     rep.storage_offset = 24u64;
     rep.stride = 8u64;
     rep.storage_byte_len = 8u64;
     rep.length = 1u64;
-    mutable leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
+    mutable leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
     leaves[0u64].offset = 0u64;
-    leaves[0u64].closed_kind = |rv|::CLOSED_SCALAR_FLOAT64;
+    leaves[0u64].closed_kind = |representation_views|::CLOSED_SCALAR_FLOAT64;
     leaves[0u64].closed_bits = 64u64;
-    mutable view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
+    mutable view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
     view.window_start = 0u64;
     view.window_end = 1u64;
-    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
+    let allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 32];
     let payload: u64 = 0xFFF0000000000001u64;
-    let write: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, payload);
+    let write: bool8 = |representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, payload);
     assert_true(write && bytes[24u64] == 1u8 && bytes[30u64] == 240u8 && bytes[31u64] == 255u8);
-    let read: |codec|::OptU64 = |rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64);
+    let read: |codec|::OptU64 = |representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64);
     assert_true(read.some && read.value == payload);
 }
 
@@ -393,85 +491,95 @@ public machine test_provider_element_rejects_invalid_access()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    let rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    let leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
-    let shared: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_SHARED_BORROW);
-    let write_only: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_WRITE_ONLY_BORROW);
-    let owned: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_OWNED);
-    mutable allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
+    let rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    let leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    let view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
+    let shared: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_SHARED_BORROW);
+    let write_only: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_WRITE_ONLY_BORROW);
+    let owned: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_OWNED);
+    mutable allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
     bytes[7u64] = 63u8;
-    assert_true(|rv|::read_provider_element_slice(owned, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some == true);
-    assert_true(!|rv|::read_provider_element_slice(write_only, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
-    let denied: bool8 = |rv|::write_provider_element_slice(shared, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64);
+    assert_true(|representation_views|::read_provider_element_slice(owned, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some == true);
+    assert_true(!|representation_views|::read_provider_element_slice(write_only, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    let denied: bool8 = |representation_views|::write_provider_element_slice(shared, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64);
     assert_true(!denied && bytes[7u64] == 63u8);
-    assert_true(!|rv|::write_provider_element_slice(owned, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
-    assert_true(!|rv|::write_provider_element_slice(write_only, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 8u64, 42u64).some);
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 41u64, 1u64));
-    let wide: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 65536u64);
+    assert_true(!|representation_views|::write_provider_element_slice(owned, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::write_provider_element_slice(write_only, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 8u64, 42u64).some);
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 41u64, 1u64));
+    let wide: bool8 = |representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 65536u64);
     assert_true(!wide && bytes[7u64] == 63u8 && bytes[8u64] == 0u8);
     allocation.allocation_id = 4u64;
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0u64));
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0u64));
     allocation.allocation_id = 3u64;
     allocation.live = false;
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
 }
 
 public machine test_provider_element_checks_both_storage_extents()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    mutable rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    mutable leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
-    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
+    mutable rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    mutable leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    let view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
+    let allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
     bytes[7u64] = 99u8;
-    let short: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..8u64], 0u64, 7u64, 42u64, 1u64);
+    let short: bool8 = |representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..8u64], 0u64, 7u64, 42u64, 1u64);
     assert_true(!short && bytes[7u64] == 99u8);
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..8u64], 0u64, 7u64, 42u64).some);
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..8u64], 0u64, 7u64, 42u64).some);
     rep.storage_byte_len = 6u64;
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
     rep.storage_byte_len = 12u64;
-    rep.storage_offset = |rv|::U64_MAX_REP;
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    rep.storage_offset = |representation_views|::U64_MAX_REP;
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
     rep.storage_offset = 2u64;
     leaves[0u64].closed_is_address = true;
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
 }
 
 public machine test_provider_element_width_and_backing_checks()
     satisfies InterpreterElementViewsTests::run
     crashes? Trap
 {
-    mutable rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    mutable leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    mutable view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
-    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
+    mutable rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    mutable leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    mutable view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
+    let allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
     leaves[0u64].closed_bits = 8u64;
-    let byte: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 255u64);
+    let byte: bool8 = |representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 255u64);
     assert_true(byte && bytes[7u64] == 255u8 && bytes[8u64] == 0u8);
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 256u64));
-    leaves[0u64].closed_kind = |rv|::CLOSED_SCALAR_FLOAT32;
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 256u64));
+    leaves[0u64].closed_kind = |representation_views|::CLOSED_SCALAR_FLOAT32;
     leaves[0u64].closed_bits = 32u64;
     // Offset one leaves only three bytes in this element.
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
     leaves[0u64].offset = 0u64;
-    let zero: bool8 = |rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 0x80000000u64);
+    let zero: bool8 = |representation_views|::write_provider_element_slice(
+        view,
+        rep,
+        @leaves[..],
+        allocation,
+        @mutable bytes[..],
+        0u64,
+        7u64,
+        42u64,
+        0x80000000u64
+    );
     assert_true(zero && bytes[9u64] == 128u8);
-    assert_true(|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).value == 0x80000000u64);
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 4294967296u64));
-    rep.storage_kind = |rv|::REP_STORAGE_IMMUTABLE;
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
-    rep.storage_kind = |rv|::REP_STORAGE_PROVIDER;
-    view.backing_kind = |ev|::BACKING_STRUCTURAL;
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).value == 0x80000000u64);
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 4294967296u64));
+    rep.storage_kind = |representation_views|::REP_STORAGE_IMMUTABLE;
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    rep.storage_kind = |representation_views|::REP_STORAGE_PROVIDER;
+    view.backing_kind = |element_views|::BACKING_STRUCTURAL;
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
 }
 
 public machine test_unified_element_views_entrypoints()
@@ -479,30 +587,44 @@ public machine test_unified_element_views_entrypoints()
     crashes? Trap
 {
     // element_views: access referent admission positive + fail-closed invalid access.
-    assert_true(|entry|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|entry|::access_admits_referent(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
+    assert_true(|entry|::access_admits_referent(|element_views|::ACCESS_SHARED_BORROW, |element_views|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|entry|::access_admits_referent(|element_views|::ACCESS_MUTABLE_BORROW, |element_views|::ACCESS_SHARED_BORROW));
 
     // immutable_sequence: build sequence within budget vs fail-closed length mismatch.
-    let text: |im|::StructuralValueSummary = |entry|::empty_structural_summary();
-    let vals: [|im|::StructuralValueSummary; 2] = [text, text];
-    mutable seq_out: [|im|::StructuralValueSummary; 2];
-    let ok_seq: |im|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(2u64, 2u64, 8u64, 64u64, @vals[..], @mutable seq_out[..]);
-    let bad_seq: |im|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(2u64, 1u64, 8u64, 64u64, @vals[..], @mutable seq_out[..]);
-    assert_true(ok_seq.ok && ok_seq.len == 2u64);
-    assert_true(!bad_seq.ok);
+    let text: |immutable_sequence|::StructuralValueSummary = |entry|::empty_structural_summary();
+    let vals: [|immutable_sequence|::StructuralValueSummary; 2] = [text, text];
+    mutable sequence_output: [|immutable_sequence|::StructuralValueSummary; 2];
+    let ok_sequence: |immutable_sequence|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(
+        2u64,
+        2u64,
+        8u64,
+        64u64,
+        @vals[..],
+        @mutable sequence_output[..]
+    );
+    let bad_sequence: |immutable_sequence|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(
+        2u64,
+        1u64,
+        8u64,
+        64u64,
+        @vals[..],
+        @mutable sequence_output[..]
+    );
+    assert_true(ok_sequence.ok && ok_sequence.len == 2u64);
+    assert_true(!bad_sequence.ok);
 
     // representation_views: scalar width positive + fail-closed zero-bit width.
-    assert_true(|entry|::rep_scalar_width(|rv|::CLOSED_SCALAR_INT, 32u64, false) == 4u64);
+    assert_true(|entry|::rep_scalar_width(|representation_views|::CLOSED_SCALAR_INT, 32u64, false) == 4u64);
     assert_true(|entry|::rep_scalar_width(99u8, 32u64, false) == 0u64);
 
     // typed_views: empty leaf value check positive + fail-closed mismatched tag.
-    let leaf: |tv|::TypedLeaf = |entry|::empty_typed_leaf();
+    let leaf: |typed_views|::TypedLeaf = |entry|::empty_typed_leaf();
     assert_true(!|entry|::checked_typed_value(1u64, 0u64, false, leaf));
     assert_true(!|entry|::checked_typed_value(99u64, 0u64, true, leaf));
 }
 
 machine populate_seq_values_12(
-    values: @mutable [|im|::StructuralValueSummary],
+    values: @mutable [|immutable_sequence|::StructuralValueSummary],
     element_index: u64,
     element_count: u64
 )
@@ -514,7 +636,7 @@ machine populate_seq_values_12(
     match element_index < element_count {
         false -> {},
         true -> {
-            values[element_index] = |im|::StructuralValueSummary {
+            values[element_index] = |immutable_sequence|::StructuralValueSummary {
                 opaque_identity: 100u64 + element_index,
                 structural_type: 50u64,
                 path_len: 0u64,
@@ -529,8 +651,8 @@ machine populate_seq_values_12(
 }
 
 machine populate_typed_leaves_12(
-    source_leaves: @mutable [|tv|::TypedLeaf],
-    target_leaves: @mutable [|tv|::TypedLeaf],
+    source_leaves: @mutable [|typed_views|::TypedLeaf],
+    target_leaves: @mutable [|typed_views|::TypedLeaf],
     leaf_index: u64,
     leaf_count: u64
 )
@@ -543,14 +665,14 @@ machine populate_typed_leaves_12(
     match leaf_index < leaf_count {
         false -> {},
         true -> {
-            source_leaves[leaf_index] = |tv|::TypedLeaf {
+            source_leaves[leaf_index] = |typed_views|::TypedLeaf {
                 path_tag: 200u64 + leaf_index,
                 scalar_type_tag: 10u64 + leaf_index,
                 has_bounds: false,
                 min_value: 0u64,
                 max_value: 0u64
             };
-            target_leaves[leaf_index] = |tv|::TypedLeaf {
+            target_leaves[leaf_index] = |typed_views|::TypedLeaf {
                 path_tag: 300u64 + leaf_index,
                 scalar_type_tag: 10u64 + leaf_index,
                 has_bounds: true,
@@ -563,7 +685,7 @@ machine populate_typed_leaves_12(
 }
 
 machine populate_rep_leaves_12(
-    leaves: @mutable [|rv|::RepLeaf],
+    leaves: @mutable [|representation_views|::RepLeaf],
     leaf_index: u64,
     leaf_count: u64
 )
@@ -575,12 +697,12 @@ machine populate_rep_leaves_12(
     match leaf_index < leaf_count {
         false -> {},
         true -> {
-            leaves[leaf_index] = |rv|::RepLeaf {
+            leaves[leaf_index] = |representation_views|::RepLeaf {
                 path_tag: 400u64 + leaf_index,
                 scalar_type_tag: 64u64,
                 closed_bits: 32u64,
                 offset: leaf_index * 4u64,
-                closed_kind: |rv|::CLOSED_SCALAR_INT,
+                closed_kind: |representation_views|::CLOSED_SCALAR_INT,
                 closed_is_address: false
             };
             populate_rep_leaves_12(leaves, leaf_index + 1u64, leaf_count)
@@ -593,39 +715,44 @@ public machine test_element_views_unbounded_slices()
     crashes? Trap
 {
     // 1. Immutable sequence with 12 elements (> legacy MAX_SEQ_LEN = 8).
-    mutable seq_in_12: [|im|::StructuralValueSummary; 12];
-    mutable seq_out_12: [|im|::StructuralValueSummary; 12];
-    populate_seq_values_12(@mutable seq_in_12[..], 0u64, 12u64);
-    let seq_ok: |im|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(
+    mutable sequence_in_12: [|immutable_sequence|::StructuralValueSummary; 12];
+    mutable sequence_output_12: [|immutable_sequence|::StructuralValueSummary; 12];
+    populate_seq_values_12(@mutable sequence_in_12[..], 0u64, 12u64);
+    let sequence_ok: |immutable_sequence|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(
         12u64,
         12u64,
         16u64,
         256u64,
-        @seq_in_12[..],
-        @mutable seq_out_12[..]
+        @sequence_in_12[..],
+        @mutable sequence_output_12[..]
     );
-    assert_true(seq_ok.ok && seq_ok.len == 12u64 && seq_ok.reserved_bytes == 192u64);
-    let elem_11: |im|::StructuralValueSummary = |im|::sequence_element_at_slice(seq_ok.ok, seq_ok.len, @seq_out_12[..], 11u64);
-    assert_true(elem_11.opaque_identity == 111u64);
+    assert_true(sequence_ok.ok && sequence_ok.len == 12u64 && sequence_ok.reserved_bytes == 192u64);
+    let element_11: |immutable_sequence|::StructuralValueSummary = |immutable_sequence|::sequence_element_at_slice(
+        sequence_ok.ok,
+        sequence_ok.len,
+        @sequence_output_12[..],
+        11u64
+    );
+    assert_true(element_11.opaque_identity == 111u64);
     // Negative twin: element 11 carrying a qualification is rejected.
-    seq_in_12[11u64].qual_count = 1u64;
-    let seq_bad: |im|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(
+    sequence_in_12[11u64].qual_count = 1u64;
+    let sequence_bad: |immutable_sequence|::ImmutableSequenceSliceOutcome = |entry|::build_immutable_sequence_slice(
         12u64,
         12u64,
         16u64,
         256u64,
-        @seq_in_12[..],
-        @mutable seq_out_12[..]
+        @sequence_in_12[..],
+        @mutable sequence_output_12[..]
     );
-    assert_true(!seq_bad.ok);
+    assert_true(!sequence_bad.ok);
 
     // 2. Typed views over 12 leaves (> legacy MAX_LEAVES = 8): select unique leaf 11 + duplicate fail-closed.
-    mutable src_leaves_12: [|tv|::TypedLeaf; 12];
-    mutable dst_leaves_12: [|tv|::TypedLeaf; 12];
-    populate_typed_leaves_12(@mutable src_leaves_12[..], @mutable dst_leaves_12[..], 0u64, 12u64);
-    let typed_ok: |tv|::TypedSelectionResult = |entry|::select_typed_element_slices(
-        @src_leaves_12[..],
-        @dst_leaves_12[..],
+    mutable source_leaves_12: [|typed_views|::TypedLeaf; 12];
+    mutable destination_leaves_12: [|typed_views|::TypedLeaf; 12];
+    populate_typed_leaves_12(@mutable source_leaves_12[..], @mutable destination_leaves_12[..], 0u64, 12u64);
+    let typed_ok: |typed_views|::TypedSelectionResult = |entry|::select_typed_element_slices(
+        @source_leaves_12[..],
+        @destination_leaves_12[..],
         12u64,
         10u64,
         20u64,
@@ -635,10 +762,10 @@ public machine test_element_views_unbounded_slices()
     );
     assert_true(typed_ok.ok && typed_ok.position == 15u64 && typed_ok.source_leaf.path_tag == 211u64);
     // Duplicate target leaf makes selection ambiguous -> fails closed.
-    dst_leaves_12[0u64] = dst_leaves_12[11u64];
-    let typed_dup: |tv|::TypedSelectionResult = |entry|::select_typed_element_slices(
-        @src_leaves_12[..],
-        @dst_leaves_12[..],
+    destination_leaves_12[0u64] = destination_leaves_12[11u64];
+    let typed_dup: |typed_views|::TypedSelectionResult = |entry|::select_typed_element_slices(
+        @source_leaves_12[..],
+        @destination_leaves_12[..],
         12u64,
         10u64,
         20u64,
@@ -649,18 +776,18 @@ public machine test_element_views_unbounded_slices()
     assert_true(!typed_dup.ok);
 
     // 3. Representation views over 12 4-byte leaves (48-byte stride, > legacy MAX_REP_LEAVES = 8).
-    mutable rep_leaves_12: [|rv|::RepLeaf; 12];
+    mutable rep_leaves_12: [|representation_views|::RepLeaf; 12];
     populate_rep_leaves_12(@mutable rep_leaves_12[..], 0u64, 12u64);
-    let rep_header: |rv|::RepresentationViewHeader = |rv|::of_provider_bytes_header(9u64, 8u64, 96u64, 48u64, 12u64);
-    let win_ok: |rv|::ProviderByteWindow = |rv|::provider_byte_window_header(rep_header, 1u64, 2u64);
+    let rep_header: |representation_views|::RepresentationViewHeader = |representation_views|::of_provider_bytes_header(9u64, 8u64, 96u64, 48u64, 12u64);
+    let win_ok: |representation_views|::ProviderByteWindow = |representation_views|::provider_byte_window_header(rep_header, 1u64, 2u64);
     assert_true(win_ok.ok && win_ok.has_window && win_ok.byte_offset == 56u64 && win_ok.byte_len == 48u64);
     assert_true(|entry|::find_leaf_at_offset_slice(@rep_leaves_12[..], 12u64, 46u64) == 11u64);
     assert_true(|entry|::find_leaf_at_offset_slice(@rep_leaves_12[..], 12u64, 48u64) == 12u64);
 
-    mutable view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
+    mutable view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
     view.window_start = 1u64;
     view.window_end = 2u64;
-    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 9u64, live: true };
+    let allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 9u64, live: true };
     mutable bytes_128: [u8; 128];
     let wrote: bool8 = |entry|::write_provider_element_slice(
         view,
@@ -683,9 +810,9 @@ public machine test_element_views_hardened_atomicity_windows_and_overflow()
     crashes? Trap
 {
     // 1. build_immutable_sequence_slice leaves out_elements untouched when a late element fails validation.
-    mutable seq_in: [|im|::StructuralValueSummary; 4];
-    mutable seq_out: [|im|::StructuralValueSummary; 4];
-    seq_in[0u64] = |im|::StructuralValueSummary {
+    mutable sequence_in: [|immutable_sequence|::StructuralValueSummary; 4];
+    mutable sequence_output: [|immutable_sequence|::StructuralValueSummary; 4];
+    sequence_in[0u64] = |immutable_sequence|::StructuralValueSummary {
         opaque_identity: 10u64,
         structural_type: 1u64,
         path_len: 0u64,
@@ -694,7 +821,7 @@ public machine test_element_views_hardened_atomicity_windows_and_overflow()
         qual_count: 0u64,
         projected_qual_count: 0u64
     };
-    seq_in[1u64] = |im|::StructuralValueSummary {
+    sequence_in[1u64] = |immutable_sequence|::StructuralValueSummary {
         opaque_identity: 20u64,
         structural_type: 1u64,
         path_len: 1u64,
@@ -703,7 +830,7 @@ public machine test_element_views_hardened_atomicity_windows_and_overflow()
         qual_count: 0u64,
         projected_qual_count: 0u64
     };
-    seq_out[0u64] = |im|::StructuralValueSummary {
+    sequence_output[0u64] = |immutable_sequence|::StructuralValueSummary {
         opaque_identity: 999u64,
         structural_type: 77u64,
         path_len: 0u64,
@@ -712,28 +839,35 @@ public machine test_element_views_hardened_atomicity_windows_and_overflow()
         qual_count: 0u64,
         projected_qual_count: 0u64
     };
-    let seq_fail: |im|::ImmutableSequenceSliceOutcome = |im|::build_immutable_sequence_slice(2u64, 2u64, 16u64, 64u64, @seq_in[..], @mutable seq_out[..]);
-    assert_true(!seq_fail.ok && seq_out[0u64].opaque_identity == 999u64 && seq_out[0u64].structural_type == 77u64);
+    let sequence_fail: |immutable_sequence|::ImmutableSequenceSliceOutcome = |immutable_sequence|::build_immutable_sequence_slice(
+        2u64,
+        2u64,
+        16u64,
+        64u64,
+        @sequence_in[..],
+        @mutable sequence_output[..]
+    );
+    assert_true(!sequence_fail.ok && sequence_output[0u64].opaque_identity == 999u64 && sequence_output[0u64].structural_type == 77u64);
 
     // 2. Inverted windows fail closed in subslice, lends_same_array_storage, and exclusive_reborrow.
-    mutable inverted: |ev|::ElementViewMeta;
-    inverted.backing_kind = |ev|::BACKING_STRUCTURAL;
+    mutable inverted: |element_views|::ElementViewMeta;
+    inverted.backing_kind = |element_views|::BACKING_STRUCTURAL;
     inverted.collection_identity = 42u64;
     inverted.collection_type = 7u64;
     inverted.window_start = 8u64;
     inverted.window_end = 2u64;
-    inverted.access = |ev|::ACCESS_SHARED_BORROW;
-    assert_true(!|ev|::element_view_subslice(inverted, 0u64, 0u64, |ev|::ACCESS_SHARED_BORROW).ok);
-    assert_true(!|ev|::lends_same_array_storage(inverted, inverted));
-    assert_true(!|ev|::exclusive_reborrow(inverted).ok);
+    inverted.access = |element_views|::ACCESS_SHARED_BORROW;
+    assert_true(!|element_views|::element_view_subslice(inverted, 0u64, 0u64, |element_views|::ACCESS_SHARED_BORROW).ok);
+    assert_true(!|element_views|::lends_same_array_storage(inverted, inverted));
+    assert_true(!|element_views|::exclusive_reborrow(inverted).ok);
 
     // 3. Provider scalar position rejects end-of-width u64 overflow even when storage_offset + start fits.
-    mutable rep: |rv|::RepresentationViewHeader = packed_provider_header();
-    let leaves: [|rv|::RepLeaf; 1] = [packed_provider_leaf()];
-    rep.storage_offset = |rv|::U64_MAX_REP - 5u64;
-    let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
-    let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
+    mutable rep: |representation_views|::RepresentationViewHeader = packed_provider_header();
+    let leaves: [|representation_views|::RepLeaf; 1] = [packed_provider_leaf()];
+    rep.storage_offset = |representation_views|::U64_MAX_REP - 5u64;
+    let view: |element_views|::ElementViewMeta = provider_elements(|element_views|::ACCESS_MUTABLE_BORROW);
+    let allocation: |representation_views|::ProviderAllocation = |representation_views|::ProviderAllocation { allocation_id: 3u64, live: true };
     mutable bytes: [u8; 16];
-    assert_true(!|rv|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
-    assert_true(!|rv|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
+    assert_true(!|representation_views|::read_provider_element_slice(view, rep, @leaves[..], allocation, @bytes[..], 0u64, 7u64, 42u64).some);
+    assert_true(!|representation_views|::write_provider_element_slice(view, rep, @leaves[..], allocation, @mutable bytes[..], 0u64, 7u64, 42u64, 1u64));
 }

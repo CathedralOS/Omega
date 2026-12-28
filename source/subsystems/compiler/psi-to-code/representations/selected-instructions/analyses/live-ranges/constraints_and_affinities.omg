@@ -1,7 +1,7 @@
 // Copy affinities, consecutive register tuples, tied-pair validation, and single-pass receipt counts.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/dataflow/live_ranges/{compute/{copy_affinities.rs,constraints.rs},validate/{counts.rs,receipt.rs}}` 1:1.
 
-use ranges/fragments.omg as fr;
+use ranges/fragments.omg;
 
 public const INST_OTHER: u8 = 0u8;
 public const INST_COPY_PAIR: u8 = 1u8;
@@ -185,7 +185,7 @@ public machine validate_tied_pair(
     def_op: TiedOperandSpec,
     use_op: TiedOperandSpec
 ) -> u8 {
-    let invalid: bool8 = !def_op.has_tied_to || def_op.tied_to != use_op.operand || def_op.access != |fr|::ACCESS_DEF || use_op.access != |fr|::ACCESS_USE
+    let invalid: bool8 = !def_op.has_tied_to || def_op.tied_to != use_op.operand || def_op.access != |fragments|::ACCESS_DEF || use_op.access != |fragments|::ACCESS_USE
         || def_op.operand <= use_op.operand || def_op.virtual_register == use_op.virtual_register || def_op.class_id != use_op.class_id || use_op.has_tied_to;
     transition (invalid) {
         true -> TIE_ERR_UNSUPPORTED,
@@ -197,24 +197,24 @@ machine accumulate_receipt_loop(
     fresh: @[LiveRangeFunctionCounts],
     carried: @[bool8],
     previous: @[LiveRangeFunctionCounts],
-    fn_len: u64,
+    function_length: u64,
     index: u64,
-    acc_regs: u64,
-    acc_frags: u64
+    acc_registers: u64,
+    acc_fragments: u64
 ) -> LiveRangeFunctionCounts
     requires index <= fresh.length
     terminates by fresh.length - index
 {
-    let outcome: LiveRangeFunctionCounts = match (index >= fn_len || index >= fresh.length) {
+    let outcome: LiveRangeFunctionCounts = match (index >= function_length || index >= fresh.length) {
         true -> LiveRangeFunctionCounts {
-                virtual_register_count: acc_regs,
-                virtual_fragment_count: acc_frags
+                virtual_register_count: acc_registers,
+                virtual_fragment_count: acc_fragments
             },
         false -> {
             let row: LiveRangeFunctionCounts = pick_function_counts(fresh, carried, previous, index);
-            let next_regs: u64 = sat_add_u64(acc_regs, row.virtual_register_count);
-            let next_frags: u64 = sat_add_u64(acc_frags, row.virtual_fragment_count);
-            accumulate_receipt_loop(fresh, carried, previous, fn_len, index + 1u64, next_regs, next_frags)
+            let next_registers: u64 = sat_add_u64(acc_registers, row.virtual_register_count);
+            let next_fragments: u64 = sat_add_u64(acc_fragments, row.virtual_fragment_count);
+            accumulate_receipt_loop(fresh, carried, previous, function_length, index + 1u64, next_registers, next_fragments)
         }
     };
     outcome
@@ -362,37 +362,37 @@ machine dedup_unit_list_loop(
     cursor_index: u64,
     seen_low_bits: u64,
     seen_mid_bits: u64,
-    out_units: @mutable [u16],
-    out_count: u64
+    output_units: @mutable [u16],
+    output_count: u64
 ) -> u64
-    requires unit_count <= units.length && cursor_index <= unit_count && out_count <= out_units.length
-    ensures result <= out_units.length
+    requires unit_count <= units.length && cursor_index <= unit_count && output_count <= output_units.length
+    ensures result <= output_units.length
     terminates by unit_count - cursor_index
 {
     let outcome: u64 = match (cursor_index >= unit_count) {
-        true -> out_count,
+        true -> output_count,
         false -> {
             let unit_id: u16 = units[cursor_index];
             match unit_id < 64u16 {
                 true -> {
                     let bit_mask: u64 = 1u64 << (unit_id as u64);
                     match (seen_low_bits & bit_mask) != 0u64 {
-                        true -> dedup_unit_list_loop(units, unit_count, cursor_index + 1u64, seen_low_bits, seen_mid_bits, out_units, out_count),
+                        true -> dedup_unit_list_loop(units, unit_count, cursor_index + 1u64, seen_low_bits, seen_mid_bits, output_units, output_count),
                         false -> {
-                            match out_count < out_units.length {
+                            match output_count < output_units.length {
                                 true -> {
-                                    out_units[out_count] = unit_id;
+                                    output_units[output_count] = unit_id;
                                     dedup_unit_list_loop(
                                         units,
                                         unit_count,
                                         cursor_index + 1u64,
                                         seen_low_bits | bit_mask,
                                         seen_mid_bits,
-                                        out_units,
-                                        out_count + 1u64
+                                        output_units,
+                                        output_count + 1u64
                                     )
                                 },
-                                false -> out_count
+                                false -> output_count
                             }
                         }
                     }
@@ -403,44 +403,44 @@ machine dedup_unit_list_loop(
                             let shift_amount: u16 = unit_id - 64u16;
                             let bit_mask: u64 = 1u64 << (shift_amount as u64);
                             match (seen_mid_bits & bit_mask) != 0u64 {
-                                true -> dedup_unit_list_loop(units, unit_count, cursor_index + 1u64, seen_low_bits, seen_mid_bits, out_units, out_count),
+                                true -> dedup_unit_list_loop(units, unit_count, cursor_index + 1u64, seen_low_bits, seen_mid_bits, output_units, output_count),
                                 false -> {
-                                    match out_count < out_units.length {
+                                    match output_count < output_units.length {
                                         true -> {
-                                            out_units[out_count] = unit_id;
+                                            output_units[output_count] = unit_id;
                                             dedup_unit_list_loop(
                                                 units,
                                                 unit_count,
                                                 cursor_index + 1u64,
                                                 seen_low_bits,
                                                 seen_mid_bits | bit_mask,
-                                                out_units,
-                                                out_count + 1u64
+                                                output_units,
+                                                output_count + 1u64
                                             )
                                         },
-                                        false -> out_count
+                                        false -> output_count
                                     }
                                 }
                             }
                         },
                         false -> {
                             match slice_contains_unit_loop(units, cursor_index, unit_id, 0u64) {
-                                true -> dedup_unit_list_loop(units, unit_count, cursor_index + 1u64, seen_low_bits, seen_mid_bits, out_units, out_count),
+                                true -> dedup_unit_list_loop(units, unit_count, cursor_index + 1u64, seen_low_bits, seen_mid_bits, output_units, output_count),
                                 false -> {
-                                    match out_count < out_units.length {
+                                    match output_count < output_units.length {
                                         true -> {
-                                            out_units[out_count] = unit_id;
+                                            output_units[output_count] = unit_id;
                                             dedup_unit_list_loop(
                                                 units,
                                                 unit_count,
                                                 cursor_index + 1u64,
                                                 seen_low_bits,
                                                 seen_mid_bits,
-                                                out_units,
-                                                out_count + 1u64
+                                                output_units,
+                                                output_count + 1u64
                                             )
                                         },
-                                        false -> out_count
+                                        false -> output_count
                                     }
                                 }
                             }
@@ -548,26 +548,26 @@ public machine fixed_constraints_push(
                 },
                 false -> {}
             };
-            let node_idx: u64 = builder.node_count;
-            let node_id: u32 = node_idx as u32;
-            let prev_tail: u32 = fixed_tail[reg_index];
-            match (prev_tail == EMPTY_FIXED_NODE_U32) {
+            let node_index: u64 = builder.node_count;
+            let node_id: u32 = node_index as u32;
+            let previous_tail: u32 = fixed_tail[reg_index];
+            match (previous_tail == EMPTY_FIXED_NODE_U32) {
                 true -> {
-                    fixed_nodes[node_idx] = FixedConstraintNode { item: item, next_node: EMPTY_FIXED_NODE_U32 };
+                    fixed_nodes[node_index] = FixedConstraintNode { item: item, next_node: EMPTY_FIXED_NODE_U32 };
                     fixed_head[reg_index] = node_id;
                     fixed_tail[reg_index] = node_id;
-                    builder.node_count = node_idx + 1u64;
+                    builder.node_count = node_index + 1u64;
                     true
                 },
                 false -> {
-                    let tail_slot: u64 = prev_tail as u64;
-                    match (tail_slot < node_idx) {
+                    let tail_slot: u64 = previous_tail as u64;
+                    match (tail_slot < node_index) {
                         false -> false,
                         true -> {
-                            fixed_nodes[node_idx] = FixedConstraintNode { item: item, next_node: EMPTY_FIXED_NODE_U32 };
+                            fixed_nodes[node_index] = FixedConstraintNode { item: item, next_node: EMPTY_FIXED_NODE_U32 };
                             fixed_nodes[tail_slot].next_node = node_id;
                             fixed_tail[reg_index] = node_id;
-                            builder.node_count = node_idx + 1u64;
+                            builder.node_count = node_index + 1u64;
                             true
                         }
                     }
@@ -583,12 +583,12 @@ machine materialize_fixed_chain_loop(
     node_count: u64,
     skip_entry: bool8,
     cursor: u32,
-    out_items: @mutable [FixedConstraintItem],
+    output_items: @mutable [FixedConstraintItem],
     written: u64,
     budget: u64
 ) -> FixedMaterializeOutcome
-    requires node_count <= fixed_nodes.length && written <= out_items.length
-    ensures result.count <= out_items.length
+    requires node_count <= fixed_nodes.length && written <= output_items.length
+    ensures result.count <= output_items.length
     terminates by budget
 {
     let outcome: FixedMaterializeOutcome = match (cursor == EMPTY_FIXED_NODE_U32) {
@@ -603,18 +603,18 @@ machine materialize_fixed_chain_loop(
                         true -> {
                             let node: FixedConstraintNode = fixed_nodes[slot];
                             match (skip_entry && node.item.site_kind == FIXED_SITE_ENTRY) {
-                                true -> materialize_fixed_chain_loop(fixed_nodes, node_count, skip_entry, node.next_node, out_items, written, budget - 1u64),
+                                true -> materialize_fixed_chain_loop(fixed_nodes, node_count, skip_entry, node.next_node, output_items, written, budget - 1u64),
                                 false -> {
-                                    match (written < out_items.length) {
+                                    match (written < output_items.length) {
                                         false -> FixedMaterializeOutcome { ok: false, count: 0u64 },
                                         true -> {
-                                            out_items[written] = node.item;
+                                            output_items[written] = node.item;
                                             materialize_fixed_chain_loop(
                                                 fixed_nodes,
                                                 node_count,
                                                 skip_entry,
                                                 node.next_node,
-                                                out_items,
+                                                output_items,
                                                 written + 1u64,
                                                 budget - 1u64
                                             )

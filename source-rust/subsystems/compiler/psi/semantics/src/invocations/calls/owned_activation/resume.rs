@@ -44,12 +44,12 @@ fn field<'a>(
 
 fn operands<'a>(
     module: &'a TerminalModule,
-    ty: &StructuralTypeDeclaration,
+    value_type: &StructuralTypeDeclaration,
     family: &str,
 ) -> Result<Vec<&'a str>, &'static str> {
     let identity = module
         .identities
-        .text(ty.identity)
+        .text(value_type.identity)
         .ok_or("resume carrier has no identity")?;
     application_identity::type_identity::named_application_operands(
         identity,

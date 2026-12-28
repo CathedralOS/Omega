@@ -9,9 +9,9 @@
 //   - execution-capabilities
 
 use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
-use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
-use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_exec;
-use {interpreter_embedding_instance_and_program}/instance_errors.omg as inst_err;
+use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg;
+use {interpreter_embedding_instance_and_program}/program_execution.omg;
+use {interpreter_embedding_instance_and_program}/instance_errors.omg;
 use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
 use {interpreter_embedding_boundary_inputs}/boundary_inputs.omg as binputs_ep;
 use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
@@ -22,14 +22,14 @@ use {interpreter_embedding_boundary_values}/memory_ordering_and_layouts.omg as b
 use {interpreter_embedding_boundary_values}/result_custody_and_entry_results.omg as bvalues_custody;
 use {interpreter_embedding_boundary_effects}/boundary_effects.omg as beffects_ep;
 use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
-use {interpreter_embedding_boundary_effects}/boundary_results.omg as beffects_res;
-use {interpreter_embedding_boundary_effects}/original_storage.omg as beffects_os;
+use {interpreter_embedding_boundary_effects}/boundary_results.omg;
+use {interpreter_embedding_boundary_effects}/original_storage.omg;
 use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as beffects_proc;
 use {interpreter_activation_funding}/activation_funding.omg as funding;
 use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
 use {interpreter_activation_funding}/step_control_and_spills.omg as funding_step;
 use {interpreter_execution_capabilities}/execution_capabilities.omg as caps;
-use {interpreter_execution_capabilities}/execution_state_and_loop.omg as exec_loop;
+use {interpreter_execution_capabilities}/execution_state_and_loop.omg;
 
 public const ADMISSION_OK: u8 = 0u8;
 public const ADMISSION_ERR_ENTRY_REJECTED: u8 = 1u8;
@@ -55,13 +55,13 @@ public const ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM: u8 = 20u8;
 
 public data InstanceAdmissionRequest [copy] {
     entry_input: |prog_facade|::EntryResolutionInput;
-    supply_check: |prog_exec|::RuntimeSupplyRequestCheck;
+    supply_check: |program_execution|::RuntimeSupplyRequestCheck;
     layout_input: |prog_facade|::LayoutSelectionValidationInput;
-    import_binding: |decl_inst|::InstanceImportBindingCheck;
+    import_binding: |declarations_and_instance|::InstanceImportBindingCheck;
     active_invocations: u64;
     instance_error_kind: u8;
     has_exhaustion_chain: bool8;
-    exhaustion_chain_node: |inst_err|::ExecutionErrorChainNode;
+    exhaustion_chain_node: |instance_errors|::ExecutionErrorChainNode;
 }
 
 public data InstanceAdmissionOutcome [copy] {
@@ -106,7 +106,7 @@ public data ExecutionCapabilityRequest [copy] {
     supply_kind: u32;
     service_reach_installation_bound: bool8;
     program_has_provider: bool8;
-    step_precheck: |exec_loop|::OperationStepPrecheck;
+    step_precheck: |execution_state_and_loop|::OperationStepPrecheck;
     has_sticky_failure: bool8;
     has_external_completion: bool8;
     has_result: bool8;
@@ -138,7 +138,7 @@ public data BoundaryMarshalingRequest [copy] {
     current_byte_head: u8;
     scalar_param_tag: u64;
     scalar_argument: |beffects_pred|::ScalarArgumentSummary;
-    crash_request: |beffects_res|::BoundaryCrashAdmissionRequest;
+    crash_request: |boundary_results|::BoundaryCrashAdmissionRequest;
     backing_identity: u64;
     retained_payload_bytes: u64;
     entry_value_id: u32;
@@ -169,8 +169,8 @@ public machine admit_embedded_instance_entry(
                 sponsor_exhaustion_code: 0u32
             },
         false -> {
-            let supply_status: u32 = |prog_exec|::admit_runtime_supply_request(request.supply_check);
-            match supply_status != |prog_exec|::EXEC_OK {
+            let supply_status: u32 = |program_execution|::admit_runtime_supply_request(request.supply_check);
+            match supply_status != |program_execution|::EXEC_OK {
                 true ->
                     InstanceAdmissionOutcome {
                         status: ADMISSION_ERR_SUPPLY_REJECTED,
@@ -189,8 +189,8 @@ public machine admit_embedded_instance_entry(
                                 sponsor_exhaustion_code: 0u32
                             },
                         false -> {
-                            let bind_status: u8 = |decl_inst|::validate_instance_import_binding(request.import_binding);
-                            match bind_status != |decl_inst|::BIND_IMPORT_OK {
+                            let bind_status: u8 = |declarations_and_instance|::validate_instance_import_binding(request.import_binding);
+                            match bind_status != |declarations_and_instance|::BIND_IMPORT_OK {
                                 true ->
                                     InstanceAdmissionOutcome {
                                         status: ADMISSION_ERR_IMPORT_BINDING_REJECTED,
@@ -199,8 +199,8 @@ public machine admit_embedded_instance_entry(
                                         sponsor_exhaustion_code: 0u32
                                     },
                                 false -> {
-                                    let close_status: u8 = |inst_err|::instance_close_check(request.active_invocations);
-                                    match close_status != |inst_err|::CLOSE_ERR_OK {
+                                    let close_status: u8 = |instance_errors|::instance_close_check(request.active_invocations);
+                                    match close_status != |instance_errors|::CLOSE_ERR_OK {
                                         true ->
                                             InstanceAdmissionOutcome {
                                                 status: ADMISSION_ERR_INSTANCE_BUSY_OR_CLOSED,
@@ -211,8 +211,8 @@ public machine admit_embedded_instance_entry(
                                         false ->
                                             match request.has_exhaustion_chain {
                                                 true -> {
-                                                    let error_chain: [|inst_err|::ExecutionErrorChainNode; 1] = [request.exhaustion_chain_node];
-                                                    let exhaustion: |inst_err|::SponsorExhaustionResult = |inst_err|::instance_error_sponsor_exhaustion(
+                                                    let error_chain: [|instance_errors|::ExecutionErrorChainNode; 1] = [request.exhaustion_chain_node];
+                                                    let exhaustion: |instance_errors|::SponsorExhaustionResult = |instance_errors|::instance_error_sponsor_exhaustion(
                                                         request.instance_error_kind,
                                                         @error_chain[..],
                                                         0u64
@@ -259,8 +259,8 @@ public machine admit_embedded_instance_entry(
 public machine fund_and_admit_activation(
     request: @ActivationFundingRequest
 ) -> ActivationFundingOutcome {
-    let entry_params: [|funding|::TaskValueRow; 1] = [|funding|::TaskValueRow { kind: |funding|::VALUE_SCALAR_INT, size_or_bits: request.entry_scalar_bits, known: true, is_opaque: false }];
-    let entry_prepare: |funding|::SizeOption = |funding|::entry_prepare_bytes(@entry_params[..]);
+    let entry_parameters: [|funding|::TaskValueRow; 1] = [|funding|::TaskValueRow { kind: |funding|::VALUE_SCALAR_INT, size_or_bits: request.entry_scalar_bits, known: true, is_opaque: false }];
+    let entry_prepare: |funding|::SizeOption = |funding|::entry_prepare_bytes(@entry_parameters[..]);
     let outcome: ActivationFundingOutcome = match !entry_prepare.valid {
         true ->
             ActivationFundingOutcome {
@@ -442,8 +442,8 @@ public machine authorize_execution_operation(
                 status: ADMISSION_ERR_CAPABILITY_DENIED,
                 detail_code: capability_status,
                 boundary_route: |caps|::BOUNDARY_ROUTE_MALFORMED,
-                step_decision: |exec_loop|::STEP_DECISION_ERROR_MALFORMED,
-                resume_action: |exec_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE,
+                step_decision: |execution_state_and_loop|::STEP_DECISION_ERROR_MALFORMED,
+                resume_action: |execution_state_and_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE,
                 admitted_rflags: 0u64
             },
         false -> {
@@ -460,21 +460,21 @@ public machine authorize_execution_operation(
                         status: ADMISSION_ERR_BOUNDARY_ROUTE_REJECTED,
                         detail_code: route_outcome.route_kind,
                         boundary_route: route_outcome.route_kind,
-                        step_decision: |exec_loop|::STEP_DECISION_ERROR_MALFORMED,
-                        resume_action: |exec_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE,
+                        step_decision: |execution_state_and_loop|::STEP_DECISION_ERROR_MALFORMED,
+                        resume_action: |execution_state_and_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE,
                         admitted_rflags: 0u64
                     },
                 false -> {
-                    let resume_action: u32 = |exec_loop|::classify_resume_entry_action(
+                    let resume_action: u32 = |execution_state_and_loop|::classify_resume_entry_action(
                         request.has_sticky_failure,
                         request.has_external_completion,
                         request.has_result,
                         request.has_crash,
                         request.unbound_external_demands
                     );
-                    let step_decision: u32 = |exec_loop|::decide_operation_step_path(request.step_precheck);
-                    match resume_action == |exec_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE || resume_action == |exec_loop|::RESUME_ACTION_ERROR_UNBOUND_EXTERNAL
-                            || step_decision == |exec_loop|::STEP_DECISION_ERROR_MALFORMED || step_decision == |exec_loop|::STEP_DECISION_METER_EXHAUSTED {
+                    let step_decision: u32 = |execution_state_and_loop|::decide_operation_step_path(request.step_precheck);
+                    match resume_action == |execution_state_and_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE || resume_action == |execution_state_and_loop|::RESUME_ACTION_ERROR_UNBOUND_EXTERNAL
+                            || step_decision == |execution_state_and_loop|::STEP_DECISION_ERROR_MALFORMED || step_decision == |execution_state_and_loop|::STEP_DECISION_METER_EXHAUSTED {
                         true ->
                             ExecutionCapabilityOutcome {
                                 status: ADMISSION_ERR_STEP_PRECHECK_REJECTED,
@@ -575,13 +575,13 @@ public machine admit_boundary_marshaling_and_effect(
                                 observed_word: 0u64
                             },
                         false -> {
-                            let param_tags: [u64; 1] = [request.scalar_param_tag];
-                            let scalar_args: [|beffects_pred|::ScalarArgumentSummary; 1] = [request.scalar_argument];
+                            let parameter_tags: [u64; 1] = [request.scalar_param_tag];
+                            let scalar_arguments: [|beffects_pred|::ScalarArgumentSummary; 1] = [request.scalar_argument];
                             mutable bound_entries: [|beffects_pred|::BoundScalarEntry; 1] = [|beffects_pred|::BoundScalarEntry { is_undetermined_nan: false, nan_format: |beffects_pred|::FLOAT_FORMAT_NONE, type_tag: 0u64, raw_bits: 0u64 }];
                             let bind_outcome: |beffects_pred|::ScalarBindingsOutcome = |beffects_pred|::validate_scalar_bindings(
-                                @param_tags[..],
+                                @parameter_tags[..],
                                 1u64,
-                                @scalar_args[..],
+                                @scalar_arguments[..],
                                 1u64,
                                 @mutable bound_entries[..]
                             );
@@ -595,8 +595,8 @@ public machine admit_boundary_marshaling_and_effect(
                                         observed_word: 0u64
                                     },
                                 false -> {
-                                    let crash_status: u32 = |beffects_res|::validate_boundary_crash_admission(request.crash_request);
-                                    match crash_status != |beffects_res|::RESULT_OK {
+                                    let crash_status: u32 = |boundary_results|::validate_boundary_crash_admission(request.crash_request);
+                                    match crash_status != |boundary_results|::RESULT_OK {
                                         true ->
                                             BoundaryMarshalingOutcome {
                                                 status: ADMISSION_ERR_BOUNDARY_CRASH_REJECTED,
@@ -677,41 +677,41 @@ public machine verify_embedding_boundary_subsystems(
     replace_capacity: u64,
     replace_length: u64,
     rflags_image: u64,
-    storage_root: |beffects_os|::TerminalOriginalStorageRoot,
+    storage_root: |original_storage|::TerminalOriginalStorageRoot,
     array_element: |bvalues_ap|::IndexedNodeSummary,
     array_length: u64,
     target_arch: u8,
     payload_bytes: u64
 ) -> EmbeddingBoundarySubsystemSummary {
     let covers: bool8 = |binputs_ep|::bi_access_view_source_covers_target(source_access, target_access);
-    let ref_sel: u8 = |binputs_ep|::bi_validate_storage_buffer_reference_selection(buffer_kind, source_access, target_access);
+    let ref_selected: u8 = |binputs_ep|::bi_validate_storage_buffer_reference_selection(buffer_kind, source_access, target_access);
     let eff_acc: u8 = |beffects_ep|::be_effective_parameter_access(source_access, true, target_access);
     let rep_status: u8 = |beffects_ep|::be_validate_byte_buffer_replace_request(write_scope, replace_capacity, replace_length);
-    let alloc_id: u64 = |beffects_ep|::be_root_allocation(storage_root);
+    let allocation_id: u64 = |beffects_ep|::be_root_allocation(storage_root);
     let flags_res: |beffects_proc|::X86FlagsAdmitResult = |beffects_ep|::be_admit_x86_flags_environment(rflags_image);
-    let arr_sum: |bvalues_ap|::AggregateSummaryResult = |bvalues_ep|::bv_summarize_fixed_array_aggregate(array_element, array_length);
-    let ord_opt: |bvalues_mol|::MemoryOrderingOption = |bvalues_ep|::bv_private_sequential_memory_ordering(target_arch);
+    let array_sum: |bvalues_ap|::AggregateSummaryResult = |bvalues_ep|::bv_summarize_fixed_array_aggregate(array_element, array_length);
+    let ord_option: |bvalues_mol|::MemoryOrderingOption = |bvalues_ep|::bv_private_sequential_memory_ordering(target_arch);
     let totals: |bvalues_custody|::CustodyTotals = |bvalues_ep|::bv_add_custody_payload_bytes(|bvalues_custody|::new_custody_totals(), payload_bytes);
-    let all_ok: bool8 = covers && ref_sel == 0u8 && rep_status == 0u8 && flags_res.status == |beffects_proc|::STATE_OK && arr_sum.has_count && ord_opt.has_environment
-        && totals.status == |bvalues_custody|::CUSTODY_STATUS_OK;
+    let all_ok: bool8 = covers && ref_selected == 0u8 && rep_status == 0u8 && flags_res.status == |beffects_proc|::STATE_OK && array_sum.has_count
+        && ord_option.has_environment && totals.status == |bvalues_custody|::CUSTODY_STATUS_OK;
     transition all_ok {
         true ->
             EmbeddingBoundarySubsystemSummary {
                 status: ADMISSION_OK,
                 effective_access: eff_acc,
-                root_allocation_id: alloc_id,
-                fixed_array_leaves: arr_sum.leaf_count,
+                root_allocation_id: allocation_id,
+                fixed_array_leaves: array_sum.leaf_count,
                 custody_payload_bytes: totals.payload_byte_count,
-                ordering_target_arch: ord_opt.environment.target_architecture
+                ordering_target_arch: ord_option.environment.target_architecture
             },
         false ->
             EmbeddingBoundarySubsystemSummary {
                 status: ADMISSION_ERR_EMBEDDING_BOUNDARY_SUBSYSTEM,
                 effective_access: eff_acc,
-                root_allocation_id: alloc_id,
-                fixed_array_leaves: arr_sum.leaf_count,
+                root_allocation_id: allocation_id,
+                fixed_array_leaves: array_sum.leaf_count,
                 custody_payload_bytes: totals.payload_byte_count,
-                ordering_target_arch: ord_opt.environment.target_architecture
+                ordering_target_arch: ord_option.environment.target_architecture
             }
     }
 }

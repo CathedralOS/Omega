@@ -9,10 +9,10 @@ const FIXTURE: &str = "source-rust/subsystems/compiler/tests/fixtures/build/fail
 
 /// `omega --check --target <target>` over a `build.omg` and `main.omg`.
 /// Returns whether it succeeded and what it printed.
-fn check(target: &str, build: &str, main: &str) -> (bool, String) {
+fn check(target: &str, build: &str, main_source: &str) -> (bool, String) {
     let scratch = project::stage(
         "entry-rows-every-target",
-        &[("main.omg", main), ("build.omg", build)],
+        &[("main.omg", main_source), ("build.omg", build)],
     );
     let output = project::omega(
         scratch.path(),
@@ -36,8 +36,8 @@ fn check(target: &str, build: &str, main: &str) -> (bool, String) {
 fn check_fixture(target: &str, edit: impl Fn(String) -> String) -> (bool, String) {
     let fixture = support::repository_root().join(FIXTURE);
     let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
-    let main = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
-    check(target, &edit(build), &main)
+    let main_source = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
+    check(target, &edit(build), &main_source)
 }
 
 // Per `wiki/spec/build/configuration.md` ("Multi-target compilation"), an
@@ -84,8 +84,9 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::launch);
 }";
     for established in [true, false] {
-        let main = format!("machine main() {{}} machine launch() requires {established} {{}}");
-        let (success, text) = check("linux_x86_64", build, &main);
+        let main_source =
+            format!("machine main() {{}} machine launch() requires {established} {{}}");
+        let (success, text) = check("linux_x86_64", build, &main_source);
         assert_eq!(success, established, "{text}");
         if !established {
             assert!(
@@ -106,7 +107,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 machine select_provider(source: @[u8]) {}
 "#;
-    let main = r#"data Reply { value: u64; }
+    let main_source = r#"data Reply { value: u64; }
 boundary trait Supply { machine probe() -> u64 reaches none; }
 Local satisfies Supply {
     machine probe() -> u64 reaches none {
@@ -117,7 +118,7 @@ Local satisfies Supply {
 }
 machine main() {}
 "#;
-    let (success, text) = check("linux_x86_64", build, main);
+    let (success, text) = check("linux_x86_64", build, main_source);
     assert!(success, "{text}");
 }
 
@@ -156,9 +157,9 @@ machine main() crashes? Trap {{
 
 #[test]
 fn a_provider_cycle_in_another_row_is_refused() {
-    let main = cycle_main("forwarded(input)");
+    let main_source = cycle_main("forwarded(input)");
     for target in ["linux_x86_64", "windows_x86_64"] {
-        let (success, text) = check(target, CYCLE_BUILD, &main);
+        let (success, text) = check(target, CYCLE_BUILD, &main_source);
         assert!(
             !success,
             "{target}: the Windows row selects a cycle\n{text}"
@@ -168,7 +169,7 @@ fn a_provider_cycle_in_another_row_is_refused() {
             "{target}: {text}"
         );
     }
-    let (_, text) = check("linux_x86_64", CYCLE_BUILD, &main);
+    let (_, text) = check("linux_x86_64", CYCLE_BUILD, &main_source);
     assert!(text.contains("the `windows_x86_64` Build row:"), "{text}");
 }
 
@@ -184,19 +185,19 @@ fn an_unfilled_inactive_requirement_still_checks_the_providers_that_row_selects(
         "    Build::bind(builder, windows_x86_64",
         "    Build::select_provider::<|app|::Other, |app|::SelectedOther>(builder, linux_x86_64);\n    Build::bind(builder, windows_x86_64",
     );
-    let main = |body: &str| {
-        let mut main = String::from(
+    let make_main_source = |body: &str| {
+        let mut main_source = String::from(
             "boundary trait Other { machine value() -> u64 reaches none ensures result == 0; }\nSelectedOther satisfies Other { machine value() -> u64 reaches none ensures result == 0 { 0 } }\n",
         );
-        main.push_str(&cycle_main(body).replace(
+        main_source.push_str(&cycle_main(body).replace(
             "transition value == 7",
             "let other: u64 = Other::value();\n    transition value == 7 && other == 0",
         ));
-        main
+        main_source
     };
-    let (success, text) = check("linux_x86_64", &build, &main("7"));
+    let (success, text) = check("linux_x86_64", &build, &make_main_source("7"));
     assert!(success, "{text}");
-    let (success, text) = check("windows_x86_64", &build, &main("7"));
+    let (success, text) = check("windows_x86_64", &build, &make_main_source("7"));
     assert!(!success, "{text}");
     assert!(
         text.contains(
@@ -208,7 +209,7 @@ fn an_unfilled_inactive_requirement_still_checks_the_providers_that_row_selects(
         let body = format!(
             "let size: u64 = size_of::<Pair>(); let align: u64 = align_of::<Pair>(); let difference: u64 = size - (align * {scale}u64); 7"
         );
-        let source = format!("data Pair {{ lo: u64; }}\n{}", main(&body));
+        let source = format!("data Pair {{ lo: u64; }}\n{}", make_main_source(&body));
         let (success, text) = check("linux_x86_64", &build, &source);
         assert_eq!(success, expected_success, "{text}");
         if !success {
@@ -216,7 +217,11 @@ fn an_unfilled_inactive_requirement_still_checks_the_providers_that_row_selects(
             assert!(text.contains("bounds [-8, -8] lie outside"), "{text}");
         }
     }
-    let (success, text) = check("linux_x86_64", &build, &main("forwarded(input)"));
+    let (success, text) = check(
+        "linux_x86_64",
+        &build,
+        &make_main_source("forwarded(input)"),
+    );
     assert!(!success, "{text}");
     assert!(text.contains("the `windows_x86_64` Build row:"), "{text}");
     assert!(

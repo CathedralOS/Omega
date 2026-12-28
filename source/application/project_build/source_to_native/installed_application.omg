@@ -1,7 +1,7 @@
 // An application carries the installed calling policy with it.
 // Keep the checked source projection alive until its program is appended.
 // Only the final, combined publication may supply bytes to the saved path.
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {compiler_facade_installed_entry}/entry_candidates.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_facade}/publication/installed_publication.omg as publication;
@@ -17,7 +17,7 @@ machine stage_policy(
     projection: @mutable |installed|::InstalledProjection,
     workspace: @mutable |frontend|::CanonicalPsiartWorkspace
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let base: u64 = |publication|::target_input(workspace).machine_count;
@@ -76,7 +76,7 @@ public machine publish_staged(
     workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };

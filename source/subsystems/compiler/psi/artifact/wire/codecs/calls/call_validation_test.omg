@@ -1,29 +1,29 @@
 // Unit & parity tests for `task_activation.omg` and `installed_interrupts.omg`.
 
-use {omega_arena}/direct_probe.omg as dp;
-use codecs/machines/task_activation.omg as ta;
-use codecs/providers/installed_interrupts.omg as ii;
+use {omega_arena}/direct_probe.omg;
+use codecs/machines/task_activation.omg;
+use codecs/providers/installed_interrupts.omg;
 
 data TaskActivationFixture {
-    demands: [|ta|::ActivationDemandSpec; 4];
+    demands: [|task_activation|::ActivationDemandSpec; 4];
     demands_len: u64;
-    frames: [|ta|::ActivationFrameSpec; 8];
+    frames: [|task_activation|::ActivationFrameSpec; 8];
     frames_len: u64;
     states: [u32; 8];
     states_len: u64;
     calls: [u64; 8];
     calls_len: u64;
-    unresolved: [|ta|::ActivationUnresolvedCall; 8];
+    unresolved: [|task_activation|::ActivationUnresolvedCall; 8];
     unresolved_len: u64;
-    crossings: [|ta|::ActivationCrossingSpec; 4];
+    crossings: [|task_activation|::ActivationCrossingSpec; 4];
     crossings_len: u64;
-    live_carry: [|ta|::ActivationLiveCarry; 8];
+    live_carry: [|task_activation|::ActivationLiveCarry; 8];
     live_carry_len: u64;
-    owned_preps: [|dp|::DirectProbeSlotU32Tag; 16];
-    frame_keys: [|ta|::FrameKeyEntry; 8];
-    frame_states: [|dp|::DirectProbeSlotU32Tag; 16];
-    coords: [|ta|::ActivationUnresolvedCall; 8];
-    places: [|dp|::DirectProbeSlotU32Tag; 16];
+    owned_preps: [|direct_probe|::DirectProbeSlotU32Tag; 16];
+    frame_keys: [|task_activation|::FrameKeyEntry; 8];
+    frame_states: [|direct_probe|::DirectProbeSlotU32Tag; 16];
+    coords: [|task_activation|::ActivationUnresolvedCall; 8];
+    places: [|direct_probe|::DirectProbeSlotU32Tag; 16];
 }
 
 public trait CallValidationTests {
@@ -52,9 +52,9 @@ machine validate_ta_fixture(
 {
     transition mask.demands_len > 4u64 || mask.frames_len > 8u64 || mask.states_len > 8u64 || mask.calls_len > 8u64 || mask.unresolved_len > 8u64
             || mask.crossings_len > 4u64 || mask.live_carry_len > 8u64 {
-        true -> |ta|::TA_ERR_OVERFLOW,
+        true -> |task_activation|::TA_ERR_OVERFLOW,
         _ ->
-            |ta|::ta_validate_module_slice(
+            |task_activation|::ta_validate_module_slice(
                 @mask.demands[..mask.demands_len],
                 @mask.frames[..mask.frames_len],
                 @mask.states[..mask.states_len],
@@ -78,7 +78,7 @@ public machine test_task_activation_validation_and_refusals()
     mutable ta_mod: TaskActivationFixture = zero_value::<TaskActivationFixture>();
     // Empty demands fast path.
     ta_mod.demands_len = 0u64;
-    assert_ok(validate_ta_fixture(@mutable ta_mod) == |ta|::TA_OK);
+    assert_ok(validate_ta_fixture(@mutable ta_mod) == |task_activation|::TA_OK);
 
     // Valid demand: root frame (id=100, may_suspend=true, states=[10, 11], calls=[200], unresolved=[(10, 0, 0)]),
     // helper frame (id=200, may_suspend=false, states=[20]), crossing (id=55, live_carry=[place=1, place=2]).
@@ -90,10 +90,10 @@ public machine test_task_activation_validation_and_refusals()
     ta_mod.calls[0u64] = 200u64;
     ta_mod.calls_len = 1u64;
 
-    ta_mod.unresolved[0u64] = |ta|::ActivationUnresolvedCall { state: 10u32, statement_index: 0u32, call_ordinal: 0u32 };
+    ta_mod.unresolved[0u64] = |task_activation|::ActivationUnresolvedCall { state: 10u32, statement_index: 0u32, call_ordinal: 0u32 };
     ta_mod.unresolved_len = 1u64;
 
-    ta_mod.frames[0u64] = |ta|::ActivationFrameSpec {
+    ta_mod.frames[0u64] = |task_activation|::ActivationFrameSpec {
         identity: 100u64,
         machine_callable_identity: 1u32,
         entry: 10u32,
@@ -105,7 +105,7 @@ public machine test_task_activation_validation_and_refusals()
         unresolved_start: 0u32,
         unresolved_len: 1u32
     };
-    ta_mod.frames[1u64] = |ta|::ActivationFrameSpec {
+    ta_mod.frames[1u64] = |task_activation|::ActivationFrameSpec {
         identity: 200u64,
         machine_callable_identity: 2u32,
         entry: 20u32,
@@ -119,14 +119,14 @@ public machine test_task_activation_validation_and_refusals()
     };
     ta_mod.frames_len = 2u64;
 
-    ta_mod.live_carry[0u64] = |ta|::ActivationLiveCarry { place: 1u32, value_type: 5u32, has_zero_claim: false };
-    ta_mod.live_carry[1u64] = |ta|::ActivationLiveCarry { place: 2u32, value_type: 6u32, has_zero_claim: false };
+    ta_mod.live_carry[0u64] = |task_activation|::ActivationLiveCarry { place: 1u32, value_type: 5u32, has_zero_claim: false };
+    ta_mod.live_carry[1u64] = |task_activation|::ActivationLiveCarry { place: 2u32, value_type: 6u32, has_zero_claim: false };
     ta_mod.live_carry_len = 2u64;
 
-    ta_mod.crossings[0u64] = |ta|::ActivationCrossingSpec { identity: 55u64, live_start: 0u32, live_len: 2u32 };
+    ta_mod.crossings[0u64] = |task_activation|::ActivationCrossingSpec { identity: 55u64, live_start: 0u32, live_len: 2u32 };
     ta_mod.crossings_len = 1u64;
 
-    ta_mod.demands[0u64] = |ta|::ActivationDemandSpec {
+    ta_mod.demands[0u64] = |task_activation|::ActivationDemandSpec {
         is_caller_origin: true,
         preparation: 7u32,
         machine_callable_identity: 1u32,
@@ -146,26 +146,26 @@ public machine test_task_activation_validation_and_refusals()
     ta_mod.demands_len = 1u64;
 
     // Positive twin: complete valid task activation passes.
-    assert_ok(validate_ta_fixture(@mutable ta_mod) == |ta|::TA_OK);
+    assert_ok(validate_ta_fixture(@mutable ta_mod) == |task_activation|::TA_OK);
 
     // Negative twin 1: duplicate caller preparation refused.
     ta_mod.demands[1u64] = ta_mod.demands[0u64];
     ta_mod.demands_len = 2u64;
-    assert_ok(validate_ta_fixture(@mutable ta_mod) == |ta|::TA_ERR_DUP_PREPARATION);
+    assert_ok(validate_ta_fixture(@mutable ta_mod) == |task_activation|::TA_ERR_DUP_PREPARATION);
     ta_mod.demands_len = 1u64;
 
     // Negative twin 2: non-suspending frame calling suspending frame refused.
     ta_mod.demands[0u64].may_suspend = false;
     ta_mod.frames[0u64].may_suspend = false;
     ta_mod.frames[1u64].may_suspend = true;
-    assert_ok(validate_ta_fixture(@mutable ta_mod) == |ta|::TA_ERR_SUSPEND_VIOLATION);
+    assert_ok(validate_ta_fixture(@mutable ta_mod) == |task_activation|::TA_ERR_SUSPEND_VIOLATION);
     ta_mod.demands[0u64].may_suspend = true;
     ta_mod.frames[0u64].may_suspend = true;
     ta_mod.frames[1u64].may_suspend = false;
 
     // Negative twin 3: duplicate live_carry place refused.
     ta_mod.live_carry[1u64].place = 1u32;
-    assert_ok(validate_ta_fixture(@mutable ta_mod) == |ta|::TA_ERR_LIVE_CARRY);
+    assert_ok(validate_ta_fixture(@mutable ta_mod) == |task_activation|::TA_ERR_LIVE_CARRY);
 }
 
 public machine test_task_activation_unbounded_slices()
@@ -178,13 +178,13 @@ public machine test_task_activation_unbounded_slices()
     // - 40 states, 40 calls, 40 unresolved coords on frame 0 (> 32 each)
     // - 20 crossings on demand 0 (> 16 crossings)
     // - 40 live_carry places on crossing 0 (> 32 live_carry / places)
-    mutable demands: [|ta|::ActivationDemandSpec; 40] = zero_value::<[|ta|::ActivationDemandSpec; 40]>();
-    mutable frames: [|ta|::ActivationFrameSpec; 80] = zero_value::<[|ta|::ActivationFrameSpec; 80]>();
+    mutable demands: [|task_activation|::ActivationDemandSpec; 40] = zero_value::<[|task_activation|::ActivationDemandSpec; 40]>();
+    mutable frames: [|task_activation|::ActivationFrameSpec; 80] = zero_value::<[|task_activation|::ActivationFrameSpec; 80]>();
     mutable states: [u32; 80] = zero_value::<[u32; 80]>();
     mutable calls: [u64; 40] = zero_value::<[u64; 40]>();
-    mutable unresolved: [|ta|::ActivationUnresolvedCall; 40] = zero_value::<[|ta|::ActivationUnresolvedCall; 40]>();
-    mutable crossings: [|ta|::ActivationCrossingSpec; 20] = zero_value::<[|ta|::ActivationCrossingSpec; 20]>();
-    mutable live_carry: [|ta|::ActivationLiveCarry; 40] = zero_value::<[|ta|::ActivationLiveCarry; 40]>();
+    mutable unresolved: [|task_activation|::ActivationUnresolvedCall; 40] = zero_value::<[|task_activation|::ActivationUnresolvedCall; 40]>();
+    mutable crossings: [|task_activation|::ActivationCrossingSpec; 20] = zero_value::<[|task_activation|::ActivationCrossingSpec; 20]>();
+    mutable live_carry: [|task_activation|::ActivationLiveCarry; 40] = zero_value::<[|task_activation|::ActivationLiveCarry; 40]>();
 
     // Populate 40 states (reverse order to test sorted insertion) for frame 0,
     // plus 40 single-state entries for helper frames 1..39 and demands 1..39.
@@ -196,14 +196,14 @@ public machine test_task_activation_unbounded_slices()
     init_frames(@mutable frames[..], 0u64);
     init_demands(@mutable demands[..], 0u64);
 
-    mutable owned_preps: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
-    mutable frame_keys: [|ta|::FrameKeyEntry; 40] = zero_value::<[|ta|::FrameKeyEntry; 40]>();
-    mutable frame_states: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
-    mutable coords: [|ta|::ActivationUnresolvedCall; 40] = zero_value::<[|ta|::ActivationUnresolvedCall; 40]>();
-    mutable places: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
+    mutable owned_preps: [|direct_probe|::DirectProbeSlotU32Tag; 128] = zero_value::<[|direct_probe|::DirectProbeSlotU32Tag; 128]>();
+    mutable frame_keys: [|task_activation|::FrameKeyEntry; 40] = zero_value::<[|task_activation|::FrameKeyEntry; 40]>();
+    mutable frame_states: [|direct_probe|::DirectProbeSlotU32Tag; 128] = zero_value::<[|direct_probe|::DirectProbeSlotU32Tag; 128]>();
+    mutable coords: [|task_activation|::ActivationUnresolvedCall; 40] = zero_value::<[|task_activation|::ActivationUnresolvedCall; 40]>();
+    mutable places: [|direct_probe|::DirectProbeSlotU32Tag; 128] = zero_value::<[|direct_probe|::DirectProbeSlotU32Tag; 128]>();
 
     // Positive: full 40-demand / 40-frame / 40-state / 40-call / 40-coord / 20-crossing / 40-place module passes.
-    assert_ok(|ta|::ta_validate_module_slice(
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -216,10 +216,10 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..],
         @mutable places[..]
-    ) == |ta|::TA_OK);
+    ) == |task_activation|::TA_OK);
 
     // Fail-closed on undersized scratch slices (39 < 40).
-    assert_ok(|ta|::ta_validate_module_slice(
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -232,8 +232,8 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..],
         @mutable places[..]
-    ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|ta|::ta_validate_module_slice(
+    ) == |task_activation|::TA_ERR_OVERFLOW);
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -246,8 +246,8 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..],
         @mutable places[..]
-    ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|ta|::ta_validate_module_slice(
+    ) == |task_activation|::TA_ERR_OVERFLOW);
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -260,8 +260,8 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..64u64],
         @mutable coords[..],
         @mutable places[..]
-    ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|ta|::ta_validate_module_slice(
+    ) == |task_activation|::TA_ERR_OVERFLOW);
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -274,8 +274,8 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..39u64],
         @mutable places[..]
-    ) == |ta|::TA_ERR_OVERFLOW);
-    assert_ok(|ta|::ta_validate_module_slice(
+    ) == |task_activation|::TA_ERR_OVERFLOW);
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -288,12 +288,12 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..],
         @mutable places[..64u64]
-    ) == |ta|::TA_ERR_OVERFLOW);
+    ) == |task_activation|::TA_ERR_OVERFLOW);
 
     // Negative: duplicate unresolved coord beyond index 32 is rejected by sorted lookup.
-    let saved_coord: |ta|::ActivationUnresolvedCall = unresolved[38u64];
+    let saved_coord: |task_activation|::ActivationUnresolvedCall = unresolved[38u64];
     unresolved[38u64] = unresolved[5u64];
-    assert_ok(|ta|::ta_validate_module_slice(
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -306,12 +306,12 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..],
         @mutable places[..]
-    ) == |ta|::TA_ERR_UNRESOLVED_COORD);
+    ) == |task_activation|::TA_ERR_UNRESOLVED_COORD);
     unresolved[38u64] = saved_coord;
 
     // Negative: duplicate caller preparation beyond index 32 is rejected.
     demands[39u64].preparation = demands[10u64].preparation;
-    assert_ok(|ta|::ta_validate_module_slice(
+    assert_ok(|task_activation|::ta_validate_module_slice(
         @demands[..],
         @frames[..],
         @states[..],
@@ -324,7 +324,7 @@ public machine test_task_activation_unbounded_slices()
         @mutable frame_states[..],
         @mutable coords[..],
         @mutable places[..]
-    ) == |ta|::TA_ERR_DUP_PREPARATION);
+    ) == |task_activation|::TA_ERR_DUP_PREPARATION);
 
     machine init_states(
         states: @mutable [u32],
@@ -359,7 +359,7 @@ public machine test_task_activation_unbounded_slices()
     }
 
     machine init_unresolved(
-        unresolved: @mutable [|ta|::ActivationUnresolvedCall],
+        unresolved: @mutable [|task_activation|::ActivationUnresolvedCall],
         index: u64
     )
         requires index <= unresolved.length && unresolved.length == 40u64
@@ -368,7 +368,7 @@ public machine test_task_activation_unbounded_slices()
         match index >= unresolved.length {
             true -> {},
             false -> {
-                unresolved[index] = |ta|::ActivationUnresolvedCall {
+                unresolved[index] = |task_activation|::ActivationUnresolvedCall {
                     state: (1000u64 - (index % 40u64)) as u32,
                     statement_index: (50u64 - index) as u32,
                     call_ordinal: index as u32
@@ -379,7 +379,7 @@ public machine test_task_activation_unbounded_slices()
     }
 
     machine init_live_carry(
-        live_carry: @mutable [|ta|::ActivationLiveCarry],
+        live_carry: @mutable [|task_activation|::ActivationLiveCarry],
         index: u64
     )
         requires index <= live_carry.length && live_carry.length == 40u64
@@ -388,7 +388,7 @@ public machine test_task_activation_unbounded_slices()
         match index >= live_carry.length {
             true -> {},
             false -> {
-                live_carry[index] = |ta|::ActivationLiveCarry {
+                live_carry[index] = |task_activation|::ActivationLiveCarry {
                     place: (500u64 - index) as u32,
                     value_type: 7u32,
                     has_zero_claim: false
@@ -399,7 +399,7 @@ public machine test_task_activation_unbounded_slices()
     }
 
     machine init_crossings(
-        crossings: @mutable [|ta|::ActivationCrossingSpec],
+        crossings: @mutable [|task_activation|::ActivationCrossingSpec],
         index: u64
     )
         requires index <= crossings.length && crossings.length == 20u64
@@ -408,7 +408,7 @@ public machine test_task_activation_unbounded_slices()
         match index >= crossings.length {
             true -> {},
             false -> {
-                crossings[index] = |ta|::ActivationCrossingSpec {
+                crossings[index] = |task_activation|::ActivationCrossingSpec {
                     identity: 900u64 + index,
                     live_start: 0u32,
                     live_len: match index == 0u64 {
@@ -422,7 +422,7 @@ public machine test_task_activation_unbounded_slices()
     }
 
     machine init_frames(
-        frames: @mutable [|ta|::ActivationFrameSpec],
+        frames: @mutable [|task_activation|::ActivationFrameSpec],
         index: u64
     )
         requires index <= frames.length && frames.length == 80u64
@@ -432,7 +432,7 @@ public machine test_task_activation_unbounded_slices()
             true -> {},
             false -> {
                 let is_root0: bool8 = index == 0u64;
-                frames[index] = |ta|::ActivationFrameSpec {
+                frames[index] = |task_activation|::ActivationFrameSpec {
                     identity: 2000u64 - index,
                     machine_callable_identity: (index + 1u64) as u32,
                     entry: (1000u64 - index) as u32,
@@ -462,7 +462,7 @@ public machine test_task_activation_unbounded_slices()
     }
 
     machine init_demands(
-        demands: @mutable [|ta|::ActivationDemandSpec],
+        demands: @mutable [|task_activation|::ActivationDemandSpec],
         index: u64
     )
         requires index <= demands.length && demands.length == 40u64
@@ -476,7 +476,7 @@ public machine test_task_activation_unbounded_slices()
                     true -> 0u64,
                     false -> 40u64 + index
                 };
-                demands[index] = |ta|::ActivationDemandSpec {
+                demands[index] = |task_activation|::ActivationDemandSpec {
                     is_caller_origin: true,
                     preparation: (300u64 - index) as u32,
                     machine_callable_identity: (frame_idx + 1u64) as u32,
@@ -509,15 +509,15 @@ public machine test_installed_interrupts_validation_and_refusals()
     satisfies CallValidationTests::run
     crashes? Trap
 {
-    mutable ii_calls: [|ii|::InterruptInstallCall; 4] = zero_value::<[|ii|::InterruptInstallCall; 4]>();
+    mutable ii_calls: [|installed_interrupts|::InterruptInstallCall; 4] = zero_value::<[|installed_interrupts|::InterruptInstallCall; 4]>();
     mutable ii_existing_cbs: [u32; 4] = zero_value::<[u32; 4]>();
-    mutable ii_regs: [|ii|::InterruptRegistrationSpec; 4] = zero_value::<[|ii|::InterruptRegistrationSpec; 4]>();
-    mutable ii_cbs: [|ii|::InterruptCallbackSpec; 4] = zero_value::<[|ii|::InterruptCallbackSpec; 4]>();
-    mutable scratch_calls: [|ii|::InterruptInstallCall; 4] = zero_value::<[|ii|::InterruptInstallCall; 4]>();
+    mutable ii_regs: [|installed_interrupts|::InterruptRegistrationSpec; 4] = zero_value::<[|installed_interrupts|::InterruptRegistrationSpec; 4]>();
+    mutable ii_cbs: [|installed_interrupts|::InterruptCallbackSpec; 4] = zero_value::<[|installed_interrupts|::InterruptCallbackSpec; 4]>();
+    mutable scratch_calls: [|installed_interrupts|::InterruptInstallCall; 4] = zero_value::<[|installed_interrupts|::InterruptInstallCall; 4]>();
     mutable scratch_matched: [bool8; 4] = zero_value::<[bool8; 4]>();
-    mutable scratch_cb_ids: [|dp|::DirectProbeSlotU32Tag; 16] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 16]>();
+    mutable scratch_cb_ids: [|direct_probe|::DirectProbeSlotU32Tag; 16] = zero_value::<[|direct_probe|::DirectProbeSlotU32Tag; 16]>();
     // Fast path: 0 calls and 0 registrations passes immediately.
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @ii_calls[0u64..0u64],
         @ii_existing_cbs[0u64..0u64],
         @ii_regs[0u64..0u64],
@@ -525,15 +525,15 @@ public machine test_installed_interrupts_validation_and_refusals()
         @mutable scratch_calls[..],
         @mutable scratch_matched[..],
         @mutable scratch_cb_ids[..]
-    ) == |ii|::II_OK);
+    ) == |installed_interrupts|::II_OK);
 
     // Two install calls inserted out of order: (2, 5) -> boundary 10, (1, 3) -> boundary 9.
-    ii_calls[0u64] = |ii|::InterruptInstallCall {
+    ii_calls[0u64] = |installed_interrupts|::InterruptInstallCall {
         machine_id: 2u32,
         operation_id: 5u32,
         installer_boundary: 10u32
     };
-    ii_calls[1u64] = |ii|::InterruptInstallCall {
+    ii_calls[1u64] = |installed_interrupts|::InterruptInstallCall {
         machine_id: 1u32,
         operation_id: 3u32,
         installer_boundary: 9u32
@@ -541,32 +541,32 @@ public machine test_installed_interrupts_validation_and_refusals()
     ii_existing_cbs[0u64] = 100u32;
 
     // Matching strictly-increasing registrations with disjoint callbacks 101, 102, 103.
-    ii_cbs[0u64] = |ii|::InterruptCallbackSpec {
+    ii_cbs[0u64] = |installed_interrupts|::InterruptCallbackSpec {
         registrar_machine: 1u32,
         registrar_operation: 3u32,
         application_index: 101u32,
         entry_admitted: true
     };
-    ii_cbs[1u64] = |ii|::InterruptCallbackSpec {
+    ii_cbs[1u64] = |installed_interrupts|::InterruptCallbackSpec {
         registrar_machine: 1u32,
         registrar_operation: 3u32,
         application_index: 102u32,
         entry_admitted: true
     };
-    ii_cbs[2u64] = |ii|::InterruptCallbackSpec {
+    ii_cbs[2u64] = |installed_interrupts|::InterruptCallbackSpec {
         registrar_machine: 2u32,
         registrar_operation: 5u32,
         application_index: 103u32,
         entry_admitted: true
     };
-    ii_regs[0u64] = |ii|::InterruptRegistrationSpec {
+    ii_regs[0u64] = |installed_interrupts|::InterruptRegistrationSpec {
         machine_id: 1u32,
         operation_id: 3u32,
         installer_boundary: 9u32,
         callbacks_start: 0u32,
         callbacks_len: 2u32
     };
-    ii_regs[1u64] = |ii|::InterruptRegistrationSpec {
+    ii_regs[1u64] = |installed_interrupts|::InterruptRegistrationSpec {
         machine_id: 2u32,
         operation_id: 5u32,
         installer_boundary: 10u32,
@@ -575,7 +575,7 @@ public machine test_installed_interrupts_validation_and_refusals()
     };
 
     // Positive twin: exact 1:1 call matching and disjoint callbacks pass.
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @ii_calls[0u64..2u64],
         @ii_existing_cbs[0u64..1u64],
         @ii_regs[0u64..2u64],
@@ -583,10 +583,10 @@ public machine test_installed_interrupts_validation_and_refusals()
         @mutable scratch_calls[..],
         @mutable scratch_matched[..],
         @mutable scratch_cb_ids[..]
-    ) == |ii|::II_OK);
+    ) == |installed_interrupts|::II_OK);
 
     // Negative twin 1: leftover unmatched install call refused.
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @ii_calls[0u64..2u64],
         @ii_existing_cbs[0u64..1u64],
         @ii_regs[0u64..1u64],
@@ -594,11 +594,11 @@ public machine test_installed_interrupts_validation_and_refusals()
         @mutable scratch_calls[..],
         @mutable scratch_matched[..],
         @mutable scratch_cb_ids[..]
-    ) == |ii|::II_ERR_UNMATCHED_INSTALL_CALL);
+    ) == |installed_interrupts|::II_ERR_UNMATCHED_INSTALL_CALL);
 
     // Negative twin 2: callback colliding with existing callback application 100 refused.
     ii_cbs[0u64].application_index = 100u32;
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @ii_calls[0u64..2u64],
         @ii_existing_cbs[0u64..1u64],
         @ii_regs[0u64..2u64],
@@ -606,7 +606,7 @@ public machine test_installed_interrupts_validation_and_refusals()
         @mutable scratch_calls[..],
         @mutable scratch_matched[..],
         @mutable scratch_cb_ids[..]
-    ) == |ii|::II_ERR_BAD_CALLBACK);
+    ) == |installed_interrupts|::II_ERR_BAD_CALLBACK);
 }
 
 public machine test_installed_interrupts_unbounded_slices()
@@ -614,84 +614,84 @@ public machine test_installed_interrupts_unbounded_slices()
     crashes? Trap
 {
     // 48 out-of-order install calls (> 32 legacy cap), 10 existing callbacks + 48 new callbacks = 58 total (> 32).
-    mutable install_calls: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
+    mutable install_calls: [|installed_interrupts|::InterruptInstallCall; 48] = zero_value::<[|installed_interrupts|::InterruptInstallCall; 48]>();
     mutable existing_cbs: [u32; 10] = zero_value::<[u32; 10]>();
-    mutable registers: [|ii|::InterruptRegistrationSpec; 48] = zero_value::<[|ii|::InterruptRegistrationSpec; 48]>();
-    mutable cbs: [|ii|::InterruptCallbackSpec; 48] = zero_value::<[|ii|::InterruptCallbackSpec; 48]>();
+    mutable registers: [|installed_interrupts|::InterruptRegistrationSpec; 48] = zero_value::<[|installed_interrupts|::InterruptRegistrationSpec; 48]>();
+    mutable cbs: [|installed_interrupts|::InterruptCallbackSpec; 48] = zero_value::<[|installed_interrupts|::InterruptCallbackSpec; 48]>();
 
     init_install_calls_rev(@mutable install_calls[..], 0u64);
     init_existing_cbs(@mutable existing_cbs[..], 0u64);
     init_regs_and_cbs(@mutable registers[..], @mutable cbs[..], 0u64);
 
-    mutable calls_buf: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
+    mutable calls_buffer: [|installed_interrupts|::InterruptInstallCall; 48] = zero_value::<[|installed_interrupts|::InterruptInstallCall; 48]>();
     mutable calls_matched: [bool8; 48] = zero_value::<[bool8; 48]>();
-    mutable cb_ids_buf: [|dp|::DirectProbeSlotU32Tag; 128] = zero_value::<[|dp|::DirectProbeSlotU32Tag; 128]>();
+    mutable cb_ids_buffer: [|direct_probe|::DirectProbeSlotU32Tag; 128] = zero_value::<[|direct_probe|::DirectProbeSlotU32Tag; 128]>();
 
     // Positive: 48 calls + 58 callback IDs pass.
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @registers[..],
         @cbs[..],
-        @mutable calls_buf[..],
+        @mutable calls_buffer[..],
         @mutable calls_matched[..],
-        @mutable cb_ids_buf[..]
-    ) == |ii|::II_OK);
+        @mutable cb_ids_buffer[..]
+    ) == |installed_interrupts|::II_OK);
 
     // Fail-closed on undersized calls_buf, calls_matched, or callback_ids_buf.
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @registers[..],
         @cbs[..],
-        @mutable calls_buf[..47u64],
+        @mutable calls_buffer[..47u64],
         @mutable calls_matched[..],
-        @mutable cb_ids_buf[..]
-    ) == |ii|::II_ERR_OVERFLOW);
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @mutable cb_ids_buffer[..]
+    ) == |installed_interrupts|::II_ERR_OVERFLOW);
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @registers[..],
         @cbs[..],
-        @mutable calls_buf[..],
+        @mutable calls_buffer[..],
         @mutable calls_matched[..47u64],
-        @mutable cb_ids_buf[..]
-    ) == |ii|::II_ERR_OVERFLOW);
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+        @mutable cb_ids_buffer[..]
+    ) == |installed_interrupts|::II_ERR_OVERFLOW);
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @registers[..],
         @cbs[..],
-        @mutable calls_buf[..],
+        @mutable calls_buffer[..],
         @mutable calls_matched[..],
-        @mutable cb_ids_buf[..64u64]
-    ) == |ii|::II_ERR_OVERFLOW);
+        @mutable cb_ids_buffer[..64u64]
+    ) == |installed_interrupts|::II_ERR_OVERFLOW);
 
     // Negative: leftover unmatched install call beyond index 32.
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @registers[..47u64],
         @cbs[..47u64],
-        @mutable calls_buf[..],
+        @mutable calls_buffer[..],
         @mutable calls_matched[..],
-        @mutable cb_ids_buf[..]
-    ) == |ii|::II_ERR_UNMATCHED_INSTALL_CALL);
+        @mutable cb_ids_buffer[..]
+    ) == |installed_interrupts|::II_ERR_UNMATCHED_INSTALL_CALL);
 
     // Negative: callback at index 45 colliding with existing callback ID is rejected.
     cbs[45u64].application_index = existing_cbs[5u64];
-    assert_ok(|ii|::ii_validate_installed_interrupts_slice(
+    assert_ok(|installed_interrupts|::ii_validate_installed_interrupts_slice(
         @install_calls[..],
         @existing_cbs[..],
         @registers[..],
         @cbs[..],
-        @mutable calls_buf[..],
+        @mutable calls_buffer[..],
         @mutable calls_matched[..],
-        @mutable cb_ids_buf[..]
-    ) == |ii|::II_ERR_BAD_CALLBACK);
+        @mutable cb_ids_buffer[..]
+    ) == |installed_interrupts|::II_ERR_BAD_CALLBACK);
 
     machine init_install_calls_rev(
-        destination: @mutable [|ii|::InterruptInstallCall],
+        destination: @mutable [|installed_interrupts|::InterruptInstallCall],
         index: u64
     )
         requires index <= destination.length && destination.length == 48u64
@@ -701,7 +701,7 @@ public machine test_installed_interrupts_unbounded_slices()
             true -> {},
             false -> {
                 let key: u64 = 47u64 - index;
-                destination[index] = |ii|::InterruptInstallCall {
+                destination[index] = |installed_interrupts|::InterruptInstallCall {
                     machine_id: (key / 4u64 + 1u64) as u32,
                     operation_id: (key % 4u64 + 1u64) as u32,
                     installer_boundary: (100u64 + key) as u32
@@ -728,8 +728,8 @@ public machine test_installed_interrupts_unbounded_slices()
     }
 
     machine init_regs_and_cbs(
-        registers: @mutable [|ii|::InterruptRegistrationSpec],
-        cbs: @mutable [|ii|::InterruptCallbackSpec],
+        registers: @mutable [|installed_interrupts|::InterruptRegistrationSpec],
+        cbs: @mutable [|installed_interrupts|::InterruptCallbackSpec],
         index: u64
     )
         requires index <=
@@ -743,14 +743,14 @@ public machine test_installed_interrupts_unbounded_slices()
             false -> {
                 let m_id: u32 = (index / 4u64 + 1u64) as u32;
                 let op_id: u32 = (index % 4u64 + 1u64) as u32;
-                registers[index] = |ii|::InterruptRegistrationSpec {
+                registers[index] = |installed_interrupts|::InterruptRegistrationSpec {
                     machine_id: m_id,
                     operation_id: op_id,
                     installer_boundary: (100u64 + index) as u32,
                     callbacks_start: index as u32,
                     callbacks_len: 1u32
                 };
-                cbs[index] = |ii|::InterruptCallbackSpec {
+                cbs[index] = |installed_interrupts|::InterruptCallbackSpec {
                     registrar_machine: m_id,
                     registrar_operation: op_id,
                     application_index: (1000u64 + index) as u32,

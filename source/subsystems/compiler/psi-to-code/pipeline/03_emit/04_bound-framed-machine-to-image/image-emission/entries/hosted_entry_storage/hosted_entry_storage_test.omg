@@ -1,5 +1,5 @@
 use {physical_recipes}/frame_and_imports.omg as recipe;
-use hosted_entry_storage.omg as hes;
+use hosted_entry_storage.omg;
 
 public data HostedEntryStorageTestFn = machine() crashes? Trap;
 
@@ -15,11 +15,11 @@ public machine run_hosted_entry_storage_test<const Test: HostedEntryStorageTestF
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -43,27 +43,39 @@ public machine test_hosted_entry_placement_and_alignment()
             observation_header_bytes: 16u64
         }
     ];
-    mutable placements: [|hes|::PrivateRamPlacement; 2];
+    mutable placements: [|hosted_entry_storage|::PrivateRamPlacement; 2];
 
     // Existing BSS = 5 bytes -> saved_continuation at 16, stack at 32..288 (256 bytes)
     // Recipe 0: aligned to 64 -> 320..448, header 448..472
     // Recipe 1: aligned to 32 -> 480..520, header 520..536
-    let outcome: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(256u64, 5u64, @recipes[..], |hes|::Placement::Write, @mutable placements[..]);
-    assert_true(outcome.status == |hes|::STATUS_OK && outcome.placement_count == 2u64);
+    let outcome: |hosted_entry_storage|::PlaceResult = |hosted_entry_storage|::place_hosted_entry_partitions(
+        256u64,
+        5u64,
+        @recipes[..],
+        |hosted_entry_storage|::Placement::Write,
+        @mutable placements[..]
+    );
+    assert_true(outcome.status == |hosted_entry_storage|::STATUS_OK && outcome.placement_count == 2u64);
     assert_true(outcome.partitions.saved_continuation_offset == 16u64);
     assert_true(outcome.partitions.stack_offset == 32u64);
     assert_true(outcome.partitions.allocation_offset == 288u64);
     assert_true(outcome.partitions.end_offset == 536u64);
     assert_true(placements[0u64].offset == 320u64 && placements[0u64].header_offset == 448u64 && placements[0u64].end == 472u64);
     assert_true(placements[1u64].offset == 480u64 && placements[1u64].header_offset == 520u64 && placements[1u64].end == 536u64);
-    assert_true(|hes|::compute_bss_alignment(@recipes[..], 8u64) == 64u64);
+    assert_true(|hosted_entry_storage|::compute_bss_alignment(@recipes[..], 8u64) == 64u64);
 
-    let measured: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(256, 5, @recipes[..], |hes|::Placement::Measure, @mutable placements[..0]);
-    assert_true(measured.status == |hes|::STATUS_OK && measured.partitions.end_offset == outcome.partitions.end_offset);
-    assert_true(|hes|::place_hosted_entry_partitions(256, 5, @recipes[..], |hes|::Placement::Write, @mutable placements[..1]).status == |hes|::ERR_INVALID_BACKING);
+    let measured: |hosted_entry_storage|::PlaceResult = |hosted_entry_storage|::place_hosted_entry_partitions(
+        256,
+        5,
+        @recipes[..],
+        |hosted_entry_storage|::Placement::Measure,
+        @mutable placements[..0]
+    );
+    assert_true(measured.status == |hosted_entry_storage|::STATUS_OK && measured.partitions.end_offset == outcome.partitions.end_offset);
+    assert_true(|hosted_entry_storage|::place_hosted_entry_partitions(256, 5, @recipes[..], |hosted_entry_storage|::Placement::Write, @mutable placements[..1]).status == |hosted_entry_storage|::ERR_INVALID_BACKING);
 
     // Validate partitions against aligned BSS base
-    assert_true(|hes|::validate_hosted_entry_partitions(true, 192u64, outcome.partitions, 5u64, 536u64, 0x4000u64) == |hes|::STATUS_OK);
+    assert_true(|hosted_entry_storage|::validate_hosted_entry_partitions(true, 192u64, outcome.partitions, 5u64, 536u64, 0x4000u64) == |hosted_entry_storage|::STATUS_OK);
 }
 
 public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
@@ -72,22 +84,40 @@ public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
 {
     // Non-power-of-two alignment fails closed
     let bad_recipes: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 24u64, contents_bytes: 16u64, observation_header_bytes: 8u64 }];
-    mutable placements: [|hes|::PrivateRamPlacement; 1];
-    assert_true(|hes|::place_hosted_entry_partitions(128u64, 0u64, @bad_recipes[..], |hes|::Placement::Measure, @mutable placements[..]).status == |hes|::ERR_INVALID_BACKING);
+    mutable placements: [|hosted_entry_storage|::PrivateRamPlacement; 1];
+    assert_true(|hosted_entry_storage|::place_hosted_entry_partitions(
+        128u64,
+        0u64,
+        @bad_recipes[..],
+        |hosted_entry_storage|::Placement::Measure,
+        @mutable placements[..]
+    ).status == |hosted_entry_storage|::ERR_INVALID_BACKING);
 
     let ok_recipes: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 16u64, contents_bytes: 16u64, observation_header_bytes: 16u64 }];
-    let outcome: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(128u64, 0u64, @ok_recipes[..], |hes|::Placement::Measure, @mutable placements[..]);
-    assert_true(outcome.status == |hes|::STATUS_OK);
+    let outcome: |hosted_entry_storage|::PlaceResult = |hosted_entry_storage|::place_hosted_entry_partitions(
+        128u64,
+        0u64,
+        @ok_recipes[..],
+        |hosted_entry_storage|::Placement::Measure,
+        @mutable placements[..]
+    );
+    assert_true(outcome.status == |hosted_entry_storage|::STATUS_OK);
 
     // Unknown stack demand must report ERR_UNKNOWN_STACK_DEMAND
-    assert_true(|hes|::validate_hosted_entry_partitions(false, 0u64, outcome.partitions, 0u64, outcome.partitions.end_offset, 0x1000u64) == |hes|::ERR_UNKNOWN_STACK_DEMAND);
+    assert_true(|hosted_entry_storage|::validate_hosted_entry_partitions(false, 0u64, outcome.partitions, 0u64, outcome.partitions.end_offset, 0x1000u64) == |hosted_entry_storage|::ERR_UNKNOWN_STACK_DEMAND);
     // Demand exceeding stack_byte_count fails closed
-    assert_true(|hes|::validate_hosted_entry_partitions(true, 256u64, outcome.partitions, 0u64, outcome.partitions.end_offset, 0x1000u64) == |hes|::ERR_INVALID_BACKING);
+    assert_true(|hosted_entry_storage|::validate_hosted_entry_partitions(true, 256u64, outcome.partitions, 0u64, outcome.partitions.end_offset, 0x1000u64) == |hosted_entry_storage|::ERR_INVALID_BACKING);
     // Misaligned BSS base fails closed
-    assert_true(|hes|::validate_hosted_entry_partitions(true, 64u64, outcome.partitions, 0u64, outcome.partitions.end_offset, 0x1008u64) == |hes|::ERR_INVALID_BACKING);
+    assert_true(|hosted_entry_storage|::validate_hosted_entry_partitions(true, 64u64, outcome.partitions, 0u64, outcome.partitions.end_offset, 0x1008u64) == |hosted_entry_storage|::ERR_INVALID_BACKING);
 
     // Unaligned stack_byte_count fails closed.
-    assert_true(|hes|::place_hosted_entry_partitions(120u64, 0u64, @ok_recipes[..], |hes|::Placement::Measure, @mutable placements[..]).status == |hes|::ERR_INVALID_BACKING);
+    assert_true(|hosted_entry_storage|::place_hosted_entry_partitions(
+        120u64,
+        0u64,
+        @ok_recipes[..],
+        |hosted_entry_storage|::Placement::Measure,
+        @mutable placements[..]
+    ).status == |hosted_entry_storage|::ERR_INVALID_BACKING);
 
     // Error on a later recipe leaves out_placements completely untouched.
     let mixed_recipes: [|recipe|::PrivateRamExtent; 2] = [
@@ -102,22 +132,22 @@ public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
             observation_header_bytes: 16u64
         }
     ];
-    mutable guard_placements: [|hes|::PrivateRamPlacement; 2] = [
-        |hes|::PrivateRamPlacement { offset: 999u64, header_offset: 888u64, end: 777u64 },
-        |hes|::PrivateRamPlacement { offset: 666u64, header_offset: 555u64, end: 444u64 }
+    mutable guard_placements: [|hosted_entry_storage|::PrivateRamPlacement; 2] = [
+        |hosted_entry_storage|::PrivateRamPlacement { offset: 999u64, header_offset: 888u64, end: 777u64 },
+        |hosted_entry_storage|::PrivateRamPlacement { offset: 666u64, header_offset: 555u64, end: 444u64 }
     ];
-    let bad_mix: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(
+    let bad_mix: |hosted_entry_storage|::PlaceResult = |hosted_entry_storage|::place_hosted_entry_partitions(
         128u64,
         0u64,
         @mixed_recipes[..],
-        |hes|::Placement::Write,
+        |hosted_entry_storage|::Placement::Write,
         @mutable guard_placements[..]
     );
-    assert_true(bad_mix.status == |hes|::ERR_INVALID_BACKING && guard_placements[0u64].offset == 999u64 && guard_placements[1u64].offset == 666u64);
+    assert_true(bad_mix.status == |hosted_entry_storage|::ERR_INVALID_BACKING && guard_placements[0u64].offset == 999u64 && guard_placements[1u64].offset == 666u64);
 
     // Non-power-of-two recipe or previous alignment returns 0 from compute_bss_alignment.
-    assert_true(|hes|::compute_bss_alignment(@mixed_recipes[..], 16u64) == 0u64);
-    assert_true(|hes|::compute_bss_alignment(@ok_recipes[..], 24u64) == 0u64);
+    assert_true(|hosted_entry_storage|::compute_bss_alignment(@mixed_recipes[..], 16u64) == 0u64);
+    assert_true(|hosted_entry_storage|::compute_bss_alignment(@ok_recipes[..], 24u64) == 0u64);
 }
 
 public machine test_checked_storage_boundaries()
@@ -128,21 +158,47 @@ public machine test_checked_storage_boundaries()
         |recipe|::PrivateRamExtent { alignment: 1, contents_bytes: 8, observation_header_bytes: 8 },
         |recipe|::PrivateRamExtent { alignment: 1, contents_bytes: 8, observation_header_bytes: 8 }
     ];
-    mutable placed: [|hes|::PrivateRamPlacement; 2];
+    mutable placed: [|hosted_entry_storage|::PrivateRamPlacement; 2];
     placed[0].offset = 17;
     // The second header overflows after the first placement succeeds.
-    assert_true(!|hes|::place_private_ram(|hes|::MAX_U64 - 31, @extents[..], |hes|::Placement::Write, @mutable placed[..]).ok);
+    assert_true(!|hosted_entry_storage|::place_private_ram(
+        |hosted_entry_storage|::MAX_U64 - 31,
+        @extents[..],
+        |hosted_entry_storage|::Placement::Write,
+        @mutable placed[..]
+    ).ok);
     assert_true(placed[0].offset == 17);
     extents[1].alignment = 64;
-    assert_true(!|hes|::place_private_ram(|hes|::MAX_U64 - 32, @extents[..], |hes|::Placement::Write, @mutable placed[..]).ok);
+    assert_true(!|hosted_entry_storage|::place_private_ram(
+        |hosted_entry_storage|::MAX_U64 - 32,
+        @extents[..],
+        |hosted_entry_storage|::Placement::Write,
+        @mutable placed[..]
+    ).ok);
     assert_true(placed[0].offset == 17);
     extents[1].alignment = 1;
-    assert_true(|hes|::place_private_ram(|hes|::MAX_U64 - 32, @extents[..], |hes|::Placement::RequireEnd { end: |hes|::MAX_U64 }, @mutable placed[..]).ok);
-    assert_true(placed[1].end == |hes|::MAX_U64);
+    assert_true(|hosted_entry_storage|::place_private_ram(
+        |hosted_entry_storage|::MAX_U64 - 32,
+        @extents[..],
+        |hosted_entry_storage|::Placement::RequireEnd { end: |hosted_entry_storage|::MAX_U64 },
+        @mutable placed[..]
+    ).ok);
+    assert_true(placed[1].end == |hosted_entry_storage|::MAX_U64);
     placed[1].end = 42u64;
-    assert_true(!|hes|::place_private_ram(|hes|::MAX_U64 - 32, @extents[..], |hes|::Placement::RequireEnd { end: |hes|::MAX_U64 - 1u64 }, @mutable placed[..]).ok);
+    assert_true(!|hosted_entry_storage|::place_private_ram(
+        |hosted_entry_storage|::MAX_U64 - 32,
+        @extents[..],
+        |hosted_entry_storage|::Placement::RequireEnd { end: |hosted_entry_storage|::MAX_U64 - 1u64 },
+        @mutable placed[..]
+    ).ok);
     assert_true(placed[1].end == 42u64);
-    placed[1].end = |hes|::MAX_U64;
-    assert_true(|hes|::place_hosted_entry_partitions(16, |hes|::MAX_U64 - 15, @extents[..], |hes|::Placement::Write, @mutable placed[..]).status == |hes|::ERR_INVALID_BACKING);
-    assert_true(placed[1].end == |hes|::MAX_U64);
+    placed[1].end = |hosted_entry_storage|::MAX_U64;
+    assert_true(|hosted_entry_storage|::place_hosted_entry_partitions(
+        16,
+        |hosted_entry_storage|::MAX_U64 - 15,
+        @extents[..],
+        |hosted_entry_storage|::Placement::Write,
+        @mutable placed[..]
+    ).status == |hosted_entry_storage|::ERR_INVALID_BACKING);
+    assert_true(placed[1].end == |hosted_entry_storage|::MAX_U64);
 }

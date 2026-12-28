@@ -140,9 +140,9 @@ fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Optio
     Some(needs)
 }
 
-fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
+fn type_flag(flags: &[bool], type_id: StructuralTypeId) -> bool {
     // Conservatively assume claims may be produced when the type index is absent.
-    flags.get((ty.get() as usize).wrapping_sub(1)).copied() != Some(false)
+    flags.get((type_id.get() as usize).wrapping_sub(1)).copied() != Some(false)
 }
 
 /// Conservative static check for whether `machine` can produce any non-empty
@@ -652,7 +652,7 @@ mod tests {
         }
     }
 
-    fn unit_machine(machine_id: u64, ops: Vec<Operation>) -> TerminalMachine {
+    fn unit_machine(machine_id: u64, operations: Vec<Operation>) -> TerminalMachine {
         let mut block = Block::plain(
             id::<BlockId>(1),
             Vec::new(),
@@ -661,7 +661,7 @@ mod tests {
                 cleanup_actions: Vec::new(),
             },
         );
-        block.operations = ops.into();
+        block.operations = operations.into();
         TerminalMachine {
             call_formations: Default::default(),
             assembly_target_requirement: Default::default(),
@@ -880,7 +880,7 @@ mod tests {
     #[test]
     fn machine_needs_claim_walk_distinguishes_claim_free_from_claim_bearing_machines() {
         use semantic_vocabulary::StructuralFieldId;
-        let plain_ty = structural_type(
+        let plain_type = structural_type(
             1,
             StructuralMultiplicity::Unrestricted,
             true,
@@ -918,7 +918,7 @@ mod tests {
                 storage: StructuralRecordStorage::Packed,
             },
         );
-        let flags = type_needs_claims(&[plain_ty, claimed_leaf, wrapper]).expect("dense types");
+        let flags = type_needs_claims(&[plain_type, claimed_leaf, wrapper]).expect("dense types");
         assert_eq!(flags, vec![false, true, true]);
 
         let plain = unit_machine(1, Vec::new());

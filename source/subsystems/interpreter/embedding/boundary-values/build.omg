@@ -1,12 +1,12 @@
 use {omega}/build/dependency.omg;
-use {system}/virtual_memory/virtual_memory.omg as vm;
-use boundary_values_test.omg as bv_test;
+use {system}/virtual_memory/virtual_memory.omg;
+use boundary_values_test.omg;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_embedding_boundary_values" };
-    let services: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    let services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @services[..]);
-    _ = builder.tests.group::<|bv_test|::InterpreterEmbeddingBoundaryValuesTests::run>();
+    _ = builder.tests.group::<|boundary_values_test|::InterpreterEmbeddingBoundaryValuesTests::run>();
 }

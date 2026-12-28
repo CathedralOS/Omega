@@ -1,6 +1,6 @@
-use primitive_operators.omg as po;
-use declaration_visibility.omg as dv;
-use primitive_operators_and_visibility.omg as ep;
+use primitive_operators.omg;
+use declaration_visibility.omg;
+use primitive_operators_and_visibility.omg;
 
 public trait PrimitiveOperatorsAndVisibilityTests {
     machine run()
@@ -26,45 +26,112 @@ public machine test_primitive_integer_float_and_boundary_identity()
     crashes? Trap
 {
     // Integer + Addr arithmetic carrier rules.
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_ADDR, |po|::PRIM_U64) == |po|::PRIM_ADDR);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_U64, |po|::PRIM_ADDR) == |po|::PRIM_ADDR);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_SUB, |po|::PRIM_ADDR, |po|::PRIM_U64) == |po|::PRIM_ADDR);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_SUB, |po|::PRIM_ADDR, |po|::PRIM_ADDR) == |po|::PRIM_U64);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_ADDR, |po|::PRIM_ADDR) == |po|::PRIM_NONE);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_SHL, |po|::PRIM_I32, |po|::PRIM_U32) == |po|::PRIM_I32);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_MUL, |po|::PRIM_U32, |po|::PRIM_U32) == |po|::PRIM_U32);
-    require_true(|po|::builtin_integer_result_carrier(|po|::OP_MUL, |po|::PRIM_U32, |po|::PRIM_U64) == |po|::PRIM_NONE);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_ADD,
+        |primitive_operators|::PRIM_ADDR,
+        |primitive_operators|::PRIM_U64
+    ) == |primitive_operators|::PRIM_ADDR);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_ADD,
+        |primitive_operators|::PRIM_U64,
+        |primitive_operators|::PRIM_ADDR
+    ) == |primitive_operators|::PRIM_ADDR);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_SUB,
+        |primitive_operators|::PRIM_ADDR,
+        |primitive_operators|::PRIM_U64
+    ) == |primitive_operators|::PRIM_ADDR);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_SUB,
+        |primitive_operators|::PRIM_ADDR,
+        |primitive_operators|::PRIM_ADDR
+    ) == |primitive_operators|::PRIM_U64);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_ADD,
+        |primitive_operators|::PRIM_ADDR,
+        |primitive_operators|::PRIM_ADDR
+    ) == |primitive_operators|::PRIM_NONE);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_SHL,
+        |primitive_operators|::PRIM_I32,
+        |primitive_operators|::PRIM_U32
+    ) == |primitive_operators|::PRIM_I32);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_MUL,
+        |primitive_operators|::PRIM_U32,
+        |primitive_operators|::PRIM_U32
+    ) == |primitive_operators|::PRIM_U32);
+    require_true(|primitive_operators|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_MUL,
+        |primitive_operators|::PRIM_U32,
+        |primitive_operators|::PRIM_U64
+    ) == |primitive_operators|::PRIM_NONE);
 
-    require_true(|po|::integer_peer_operand_carrier(|po|::OP_ADD, |po|::PRIM_ADDR, false) == |po|::PRIM_U64);
-    require_true(|po|::integer_peer_operand_carrier(|po|::OP_SUB, |po|::PRIM_ADDR, true) == |po|::PRIM_U64);
-    require_true(|po|::integer_peer_operand_carrier(|po|::OP_SUB, |po|::PRIM_ADDR, false) == |po|::PRIM_ADDR);
+    require_true(|primitive_operators|::integer_peer_operand_carrier(|primitive_operators|::OP_ADD, |primitive_operators|::PRIM_ADDR, false) == |primitive_operators|::PRIM_U64);
+    require_true(|primitive_operators|::integer_peer_operand_carrier(|primitive_operators|::OP_SUB, |primitive_operators|::PRIM_ADDR, true) == |primitive_operators|::PRIM_U64);
+    require_true(|primitive_operators|::integer_peer_operand_carrier(|primitive_operators|::OP_SUB, |primitive_operators|::PRIM_ADDR, false) == |primitive_operators|::PRIM_ADDR);
 
     // Float binary semantics.
-    require_true(|po|::primitive_float_binary_format(true, true, |po|::OP_ADD, |po|::PRIM_F32, |po|::PRIM_F32, |po|::PRIM_F32) == |po|::FLOAT_FMT_F32);
-    require_true(|po|::primitive_float_binary_format(true, true, |po|::OP_LT, |po|::PRIM_F64, |po|::PRIM_F64, |po|::PRIM_BOOL) == |po|::FLOAT_FMT_F64);
-    require_true(|po|::primitive_float_binary_format(true, true, |po|::OP_LT, |po|::PRIM_F64, |po|::PRIM_F64, |po|::PRIM_F64) == |po|::FLOAT_FMT_NONE);
-    require_true(|po|::primitive_float_binary_format(false, true, |po|::OP_ADD, |po|::PRIM_F32, |po|::PRIM_F32, |po|::PRIM_F32) == |po|::FLOAT_FMT_NONE);
+    require_true(|primitive_operators|::primitive_float_binary_format(
+        true,
+        true,
+        |primitive_operators|::OP_ADD,
+        |primitive_operators|::PRIM_F32,
+        |primitive_operators|::PRIM_F32,
+        |primitive_operators|::PRIM_F32
+    ) == |primitive_operators|::FLOAT_FMT_F32);
+    require_true(|primitive_operators|::primitive_float_binary_format(
+        true,
+        true,
+        |primitive_operators|::OP_LT,
+        |primitive_operators|::PRIM_F64,
+        |primitive_operators|::PRIM_F64,
+        |primitive_operators|::PRIM_BOOL
+    ) == |primitive_operators|::FLOAT_FMT_F64);
+    require_true(|primitive_operators|::primitive_float_binary_format(
+        true,
+        true,
+        |primitive_operators|::OP_LT,
+        |primitive_operators|::PRIM_F64,
+        |primitive_operators|::PRIM_F64,
+        |primitive_operators|::PRIM_F64
+    ) == |primitive_operators|::FLOAT_FMT_NONE);
+    require_true(|primitive_operators|::primitive_float_binary_format(
+        false,
+        true,
+        |primitive_operators|::OP_ADD,
+        |primitive_operators|::PRIM_F32,
+        |primitive_operators|::PRIM_F32,
+        |primitive_operators|::PRIM_F32
+    ) == |primitive_operators|::FLOAT_FMT_NONE);
 
     // Single-buffer boundary operator identity: "operator::A::b(x,y)->unit"
     // pool: "A"(0..1) "b"(1..2) "x"(2..3) "y"(3..4)
     let pool: [u8; 4] = [65u8, 98u8, 120u8, 121u8];
-    let path_spans: [|po|::TextSpan; 2] = [
-        |po|::TextSpan { start: 0u32, len: 1u32 },
-        |po|::TextSpan { start: 1u32, len: 1u32 }
+    let path_spans: [|primitive_operators|::TextSpan; 2] = [
+        |primitive_operators|::TextSpan { start: 0u32, len: 1u32 },
+        |primitive_operators|::TextSpan { start: 1u32, len: 1u32 }
     ];
-    let param_spans: [|po|::TextSpan; 2] = [
-        |po|::TextSpan { start: 2u32, len: 1u32 },
-        |po|::TextSpan { start: 3u32, len: 1u32 }
+    let parameter_spans: [|primitive_operators|::TextSpan; 2] = [
+        |primitive_operators|::TextSpan { start: 2u32, len: 1u32 },
+        |primitive_operators|::TextSpan { start: 3u32, len: 1u32 }
     ];
-    let unused_ret: |po|::TextSpan = |po|::TextSpan { start: 0u32, len: 0u32 };
-    mutable out: [u8; 32] = [
+    let unused_return: |primitive_operators|::TextSpan = |primitive_operators|::TextSpan { start: 0u32, len: 0u32 };
+    mutable output_buffer: [u8; 32] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
     ];
-    let length: u64 = |po|::write_boundary_operator_identity(@pool[..], @path_spans[..], @param_spans[..], false, unused_ret, @mutable out[..]);
+    let length: u64 = |primitive_operators|::write_boundary_operator_identity(
+        @pool[..],
+        @path_spans[..],
+        @parameter_spans[..],
+        false,
+        unused_return,
+        @mutable output_buffer[..]
+    );
     // "operator::A::b(x,y)->unit" = 25 bytes
-    require_true(length == 25u64 && out[0u64] == 111u8 && out[10u64] == 65u8 && out[13u64] == 98u8 && out[14u64] == 40u8 && out[15u64] == 120u8
-        && out[16u64] == 44u8 && out[17u64] == 121u8 && out[21u64] == 117u8 && out[24u64] == 116u8);
+    require_true(length == 25u64 && output_buffer[0u64] == 111u8 && output_buffer[10u64] == 65u8 && output_buffer[13u64] == 98u8 && output_buffer[14u64] == 40u8
+        && output_buffer[15u64] == 120u8 && output_buffer[16u64] == 44u8 && output_buffer[17u64] == 121u8 && output_buffer[21u64] == 117u8 && output_buffer[24u64] == 116u8);
 }
 
 public machine test_declaration_visibility_and_authored_selection()
@@ -82,97 +149,121 @@ public machine test_declaration_visibility_and_authored_selection()
     // 7: MachineParameter -> parent 0
     // 8: Field -> parent 7 (climbs past MachineParameter to Machine 0)
     // 9: Measure (always private when retained)
-    let symbols: [|dv|::SymbolEntry; 10] = [
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_MACHINE,
-            parent: |dv|::INVALID_SYM,
-            declaration_owner: |dv|::INVALID_SYM,
+    let symbols: [|declaration_visibility|::SymbolEntry; 10] = [
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_MACHINE,
+            parent: |declaration_visibility|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: true,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_STATE,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_STATE,
             parent: 0u32,
-            declaration_owner: |dv|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_MACHINE,
-            parent: |dv|::INVALID_SYM,
-            declaration_owner: |dv|::INVALID_SYM,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_MACHINE,
+            parent: |declaration_visibility|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
             instantiation_template: 0u32
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_STATE,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_STATE,
             parent: 2u32,
-            declaration_owner: |dv|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_CONFORMANCE,
-            parent: |dv|::INVALID_SYM,
-            declaration_owner: |dv|::INVALID_SYM,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_CONFORMANCE,
+            parent: |declaration_visibility|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_MACHINE,
-            parent: |dv|::INVALID_SYM,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_MACHINE,
+            parent: |declaration_visibility|::INVALID_SYM,
             declaration_owner: 4u32,
             machine_retained: true,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_DATA,
-            parent: |dv|::INVALID_SYM,
-            declaration_owner: |dv|::INVALID_SYM,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_DATA,
+            parent: |declaration_visibility|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_MACHINE_PARAM,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_MACHINE_PARAM,
             parent: 0u32,
-            declaration_owner: |dv|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_FIELD,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_FIELD,
             parent: 7u32,
-            declaration_owner: |dv|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         },
-        |dv|::SymbolEntry {
-            kind: |dv|::KIND_MEASURE,
-            parent: |dv|::INVALID_SYM,
-            declaration_owner: |dv|::INVALID_SYM,
+        |declaration_visibility|::SymbolEntry {
+            kind: |declaration_visibility|::KIND_MEASURE,
+            parent: |declaration_visibility|::INVALID_SYM,
+            declaration_owner: |declaration_visibility|::INVALID_SYM,
             machine_retained: false,
-            instantiation_template: |dv|::INVALID_SYM
+            instantiation_template: |declaration_visibility|::INVALID_SYM
         }
     ];
-    let headers: [|dv|::RetainedHeader; 6] = [
-        |dv|::RetainedHeader { symbol: 0u32, kind: |dv|::KIND_MACHINE, is_public: true },
-        |dv|::RetainedHeader { symbol: 0u32, kind: |dv|::KIND_MACHINE, is_public: true },
-        |dv|::RetainedHeader { symbol: 4u32, kind: |dv|::KIND_CONFORMANCE, is_public: false },
-        |dv|::RetainedHeader { symbol: 6u32, kind: |dv|::KIND_DATA, is_public: true },
-        |dv|::RetainedHeader { symbol: 6u32, kind: |dv|::KIND_DATA, is_public: false },
-        |dv|::RetainedHeader { symbol: 9u32, kind: |dv|::KIND_MEASURE, is_public: true }
+    let headers: [|declaration_visibility|::RetainedHeader; 6] = [
+        |declaration_visibility|::RetainedHeader {
+            symbol: 0u32,
+            kind: |declaration_visibility|::KIND_MACHINE,
+            is_public: true
+        },
+        |declaration_visibility|::RetainedHeader {
+            symbol: 0u32,
+            kind: |declaration_visibility|::KIND_MACHINE,
+            is_public: true
+        },
+        |declaration_visibility|::RetainedHeader {
+            symbol: 4u32,
+            kind: |declaration_visibility|::KIND_CONFORMANCE,
+            is_public: false
+        },
+        |declaration_visibility|::RetainedHeader {
+            symbol: 6u32,
+            kind: |declaration_visibility|::KIND_DATA,
+            is_public: true
+        },
+        |declaration_visibility|::RetainedHeader {
+            symbol: 6u32,
+            kind: |declaration_visibility|::KIND_DATA,
+            is_public: false
+        },
+        |declaration_visibility|::RetainedHeader {
+            symbol: 9u32,
+            kind: |declaration_visibility|::KIND_MEASURE,
+            is_public: true
+        }
     ];
 
-    require_true(|dv|::owning_machine_is_retained(@symbols[..], 1u32));
-    require_true(!|dv|::owning_machine_is_retained(@symbols[..], 3u32));
-    require_true(|dv|::declaration_visibility(@symbols[..], @headers[..], 1u32) == |dv|::VIS_PUBLIC);
-    require_true(|dv|::declaration_visibility(@symbols[..], @headers[..], 8u32) == |dv|::VIS_PUBLIC);
-    require_true(|dv|::declaration_visibility(@symbols[..], @headers[..], 6u32) == |dv|::VIS_NONE);
-    require_true(|dv|::declaration_visibility(@symbols[..], @headers[..], 9u32) == |dv|::VIS_PRIVATE);
+    require_true(|declaration_visibility|::owning_machine_is_retained(@symbols[..], 1u32));
+    require_true(!|declaration_visibility|::owning_machine_is_retained(@symbols[..], 3u32));
+    require_true(|declaration_visibility|::declaration_visibility(@symbols[..], @headers[..], 1u32) == |declaration_visibility|::VIS_PUBLIC);
+    require_true(|declaration_visibility|::declaration_visibility(@symbols[..], @headers[..], 8u32) == |declaration_visibility|::VIS_PUBLIC);
+    require_true(|declaration_visibility|::declaration_visibility(@symbols[..], @headers[..], 6u32) == |declaration_visibility|::VIS_NONE);
+    require_true(|declaration_visibility|::declaration_visibility(@symbols[..], @headers[..], 9u32) == |declaration_visibility|::VIS_PRIVATE);
 
     mutable visited: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    require_true(|dv|::authored_selection_visibility(@symbols[..], @headers[..], 3u32, @mutable visited[..]) == |dv|::VIS_PUBLIC);
-    require_true(|dv|::authored_selection_visibility(@symbols[..], @headers[..], 5u32, @mutable visited[..]) == |dv|::VIS_PRIVATE);
+    require_true(|declaration_visibility|::authored_selection_visibility(@symbols[..], @headers[..], 3u32, @mutable visited[..]) == |declaration_visibility|::VIS_PUBLIC);
+    require_true(|declaration_visibility|::authored_selection_visibility(@symbols[..], @headers[..], 5u32, @mutable visited[..]) == |declaration_visibility|::VIS_PRIVATE);
 }
 
 public machine test_wired_all_primitive_operators_and_visibility_entrypoints()
@@ -180,14 +271,22 @@ public machine test_wired_all_primitive_operators_and_visibility_entrypoints()
     crashes? Trap
 {
     // declaration_visibility.omg through facade
-    require_true(|ep|::requires_declaration_visibility(|dv|::KIND_MACHINE));
-    require_true(!|ep|::requires_declaration_visibility(|dv|::KIND_OTHER));
+    require_true(|primitive_operators_and_visibility|::requires_declaration_visibility(|declaration_visibility|::KIND_MACHINE));
+    require_true(!|primitive_operators_and_visibility|::requires_declaration_visibility(|declaration_visibility|::KIND_OTHER));
 
     // primitive_operators.omg through facade
-    require_true(|ep|::accepts_integer_literal(|po|::PRIM_U64));
-    require_true(!|ep|::accepts_integer_literal(|po|::PRIM_BOOL));
-    require_true(|ep|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_U64, |po|::PRIM_U64) == |po|::PRIM_U64);
-    require_true(|ep|::builtin_integer_result_carrier(|po|::OP_LT, |po|::PRIM_U64, |po|::PRIM_U64) == |po|::PRIM_NONE);
-    require_true(|ep|::float_operation_returns_boolean(|po|::OP_EQ));
-    require_true(!|ep|::float_operation_returns_boolean(|po|::OP_ADD));
+    require_true(|primitive_operators_and_visibility|::accepts_integer_literal(|primitive_operators|::PRIM_U64));
+    require_true(!|primitive_operators_and_visibility|::accepts_integer_literal(|primitive_operators|::PRIM_BOOL));
+    require_true(|primitive_operators_and_visibility|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_ADD,
+        |primitive_operators|::PRIM_U64,
+        |primitive_operators|::PRIM_U64
+    ) == |primitive_operators|::PRIM_U64);
+    require_true(|primitive_operators_and_visibility|::builtin_integer_result_carrier(
+        |primitive_operators|::OP_LT,
+        |primitive_operators|::PRIM_U64,
+        |primitive_operators|::PRIM_U64
+    ) == |primitive_operators|::PRIM_NONE);
+    require_true(|primitive_operators_and_visibility|::float_operation_returns_boolean(|primitive_operators|::OP_EQ));
+    require_true(!|primitive_operators_and_visibility|::float_operation_returns_boolean(|primitive_operators|::OP_ADD));
 }

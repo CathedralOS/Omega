@@ -1,4 +1,4 @@
-use {system}/virtual_memory/virtual_memory.omg as os_vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use product/declarations/imported_member_test.omg as fixture;
 use product/declarations/provider_declarations.omg as declarations;
 use activation/returned_providers.omg as providers;
@@ -13,7 +13,7 @@ public trait ProviderDeclarationTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        reaches |os_vm|::OsPageMemory
+        reaches |virtual_memory|::OsPageMemory
         crashes? Trap;
 }
 
@@ -38,7 +38,7 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ProviderDeclarationTests::run
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     match |companion_names|::companion_names_create() {
@@ -57,7 +57,7 @@ machine run_provider_selection_checks(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     names: @mutable |companion_names|::CompanionNames
 )
-    reaches |os_vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
     crashes? Trap
 {
     let build: @[u8] = "select::<|app|::Provider, |app|::Actual>";

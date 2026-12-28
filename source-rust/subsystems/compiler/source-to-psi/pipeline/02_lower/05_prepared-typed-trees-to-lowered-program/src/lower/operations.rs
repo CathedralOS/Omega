@@ -164,15 +164,15 @@ impl Lowering<'_> {
             let mut chunk = 0u128;
             for bit_offset in (0..CHUNK_BITS).step_by(64) {
                 let bit = start_bit + bit_offset;
-                let word_idx = bit / 64;
+                let word_index = bit / 64;
                 let shift = bit % 64;
-                let mut piece = if word_idx < words.len() {
-                    u128::from(words[word_idx] >> shift)
+                let mut piece = if word_index < words.len() {
+                    u128::from(words[word_index] >> shift)
                 } else {
                     0
                 };
-                if shift != 0 && word_idx + 1 < words.len() {
-                    piece |= u128::from(words[word_idx + 1]) << (64 - shift);
+                if shift != 0 && word_index + 1 < words.len() {
+                    piece |= u128::from(words[word_index + 1]) << (64 - shift);
                 }
                 let remaining = CHUNK_BITS - bit_offset;
                 if remaining < 64 {

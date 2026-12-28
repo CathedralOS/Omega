@@ -68,26 +68,26 @@ machine host_lower_bound(
     hosts: @[u64],
     count: u64,
     key: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
     requires count <= hosts.length
-    requires lo <= count
-    requires span <= count - lo
+    requires lower_bound <= count
+    requires span <= count - lower_bound
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
-        true -> lo,
+        true -> lower_bound,
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> lo,
+            match half <= span_minus_one && half < count - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match hosts[mid] < key {
-                        true -> host_lower_bound(hosts, count, key, mid + 1u64, span_minus_one - half),
-                        false -> host_lower_bound(hosts, count, key, lo, half)
+                    let midpoint: u64 = lower_bound + half;
+                    match hosts[midpoint] < key {
+                        true -> host_lower_bound(hosts, count, key, midpoint + 1u64, span_minus_one - half),
+                        false -> host_lower_bound(hosts, count, key, lower_bound, half)
                     }
                 }
             }
@@ -301,26 +301,26 @@ machine alloc_upper_bound(
     allocs: @[AllocationEntry],
     count: u64,
     base: u64,
-    lo: u64,
+    low: u64,
     span: u64
 ) -> u64
     requires count <= allocs.length
-    requires lo <= count
-    requires span <= count - lo
+    requires low <= count
+    requires span <= count - low
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
-        true -> lo,
+        true -> low,
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> lo,
+            match half <= span_minus_one && half < count - low {
+                false -> low,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match allocs[mid].address <= base {
-                        true -> alloc_upper_bound(allocs, count, base, mid + 1u64, span_minus_one - half),
-                        false -> alloc_upper_bound(allocs, count, base, lo, half)
+                    let midpoint: u64 = low + half;
+                    match allocs[midpoint].address <= base {
+                        true -> alloc_upper_bound(allocs, count, base, midpoint + 1u64, span_minus_one - half),
+                        false -> alloc_upper_bound(allocs, count, base, low, half)
                     }
                 }
             }
@@ -334,26 +334,26 @@ machine alloc_lower_bound(
     allocs: @[AllocationEntry],
     count: u64,
     address: u64,
-    lo: u64,
+    lower_bound: u64,
     span: u64
 ) -> u64
     requires count <= allocs.length
-    requires lo <= count
-    requires span <= count - lo
+    requires lower_bound <= count
+    requires span <= count - lower_bound
     terminates by span
 {
     let outcome: u64 = match span == 0u64 {
-        true -> lo,
+        true -> lower_bound,
         false -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> lo,
+            match half <= span_minus_one && half < count - lower_bound {
+                false -> lower_bound,
                 true -> {
-                    let mid: u64 = lo + half;
-                    match allocs[mid].address < address {
-                        true -> alloc_lower_bound(allocs, count, address, mid + 1u64, span_minus_one - half),
-                        false -> alloc_lower_bound(allocs, count, address, lo, half)
+                    let midpoint: u64 = lower_bound + half;
+                    match allocs[midpoint].address < address {
+                        true -> alloc_lower_bound(allocs, count, address, midpoint + 1u64, span_minus_one - half),
+                        false -> alloc_lower_bound(allocs, count, address, lower_bound, half)
                     }
                 }
             }
@@ -451,22 +451,22 @@ public machine emulated_range_overlaps(
         false -> false,
         true -> {
             let insertion_index: u64 = alloc_lower_bound(allocs, alloc_count, start, 0u64, alloc_count);
-            let overlaps_prev: bool8 = match insertion_index > 0u64 && insertion_index <= alloc_count {
+            let overlaps_previous: bool8 = match insertion_index > 0u64 && insertion_index <= alloc_count {
                 false -> false,
                 true -> {
-                    let prev: AllocationEntry = allocs[insertion_index - 1u64];
-                    let prev_span: u64 = match prev.length == 0u64 {
+                    let previous: AllocationEntry = allocs[insertion_index - 1u64];
+                    let previous_span: u64 = match previous.length == 0u64 {
                         true -> 1u64,
-                        false -> prev.length
+                        false -> previous.length
                     };
-                    let prev_end: u64 = match prev.address > 18446744073709551615u64 - prev_span {
+                    let previous_end: u64 = match previous.address > 18446744073709551615u64 - previous_span {
                         true -> 18446744073709551615u64,
-                        false -> prev.address + prev_span
+                        false -> previous.address + previous_span
                     };
-                    prev_end > start
+                    previous_end > start
                 }
             };
-            match overlaps_prev {
+            match overlaps_previous {
                 true -> true,
                 false ->
                     match insertion_index < alloc_count {
@@ -494,10 +494,11 @@ public machine allocate(
         true -> AllocateResult { err: LEDGER_ERR_OVERFLOW, address: 0u64, state: state },
         false -> {
             let length: u64 = count * width;
-            let address: u64 = match state.next_address < 16u64 {
-                true -> 16u64,
-                false -> state.next_address
-            };
+            let address: u64 = match
+            state.next_address < 16u64 {
+                true -> 16u64, false -> state.next_address
+            }
+            ;
             let span: u64 = match length == 0u64 {
                 true -> 1u64,
                 false -> length
@@ -505,11 +506,11 @@ public machine allocate(
             match address <= 18446744073709551600u64 && span <= 18446744073709551600u64 - address {
                 false -> AllocateResult { err: LEDGER_ERR_OVERFLOW, address: 0u64, state: state },
                 true -> {
-                    let next_addr: u64 = (address + span + 15u64) & 18446744073709551600u64;
-                    match host_range_overlaps(hosts, state.host_count, address, next_addr) {
+                    let next_address: u64 = (address + span + 15u64) & 18446744073709551600u64;
+                    match host_range_overlaps(hosts, state.host_count, address, next_address) {
                         true -> AllocateResult { err: LEDGER_ERR_HOST_OVERLAP, address: 0u64, state: state },
                         false -> {
-                            match emulated_range_overlaps(@allocs[..], state.alloc_count, address, next_addr) {
+                            match emulated_range_overlaps(@allocs[..], state.alloc_count, address, next_address) {
                                 true -> AllocateResult {
                                         err: LEDGER_ERR_IN_EMULATED_SPAN,
                                         address: 0u64,
@@ -536,7 +537,7 @@ public machine allocate(
                                                         state: LedgerState {
                                                             alloc_count: state.alloc_count + 1u64,
                                                             host_count: state.host_count,
-                                                            next_address: next_addr,
+                                                            next_address: next_address,
                                                             wasm_next_page: state.wasm_next_page
                                                         }
                                                     }
@@ -566,15 +567,16 @@ public machine wasm_grow_pages(
     is_32bit: bool8,
     issuer: u64
 ) -> WasmGrowResult {
-    let old_pages: u64 = match state.wasm_next_page < 1u64 {
-        true -> 1u64,
-        false -> state.wasm_next_page
-    };
-    let max_pages: u64 = match is_32bit {
+    let old_pages: u64 = match
+    state.wasm_next_page < 1u64 {
+        true -> 1u64, false -> state.wasm_next_page
+    }
+    ;
+    let maximum_pages: u64 = match is_32bit {
         true -> WASM32_MAX_PAGES,
         false -> WASM64_MAX_PAGES
     };
-    let outcome: WasmGrowResult = match old_pages > max_pages {
+    let outcome: WasmGrowResult = match old_pages > maximum_pages {
         true -> WasmGrowResult { err: LEDGER_ERR_PAGE_LIMIT, old_pages: -1i64, state: state },
         false -> {
             match delta_pages == 0u64 {
@@ -590,7 +592,7 @@ public machine wasm_grow_pages(
                         }
                     },
                 false -> {
-                    match delta_pages > max_pages - old_pages {
+                    match delta_pages > maximum_pages - old_pages {
                         true -> WasmGrowResult { err: LEDGER_ERR_PAGE_LIMIT, old_pages: -1i64, state: state },
                         false -> {
                             let new_pages: u64 = old_pages + delta_pages;
@@ -650,24 +652,24 @@ public machine wasm_grow_pages(
 
 machine find_alloc_insert_pos(
     allocs: @[AllocationEntry],
-    alloc_count: u64,
+    allocation_count: u64,
     address: u64
 ) -> u64
-    requires alloc_count <= allocs.length
+    requires allocation_count <= allocs.length
 {
-    let outcome: u64 = match alloc_count == 0u64 {
+    let outcome: u64 = match allocation_count == 0u64 {
         true -> 0u64,
         false -> {
-            let last_index: u64 = alloc_count - 1u64;
+            let last_index: u64 = allocation_count - 1u64;
             match allocs[last_index].address < address {
-                true -> alloc_count,
+                true -> allocation_count,
                 false ->
                     match address <= allocs[0u64].address {
                         true -> 0u64,
                         false ->
                             match last_index <= 1u64 {
                                 true -> 1u64,
-                                false -> alloc_lower_bound(allocs, alloc_count, address, 1u64, last_index - 1u64)
+                                false -> alloc_lower_bound(allocs, allocation_count, address, 1u64, last_index - 1u64)
                             }
                     }
             }
@@ -678,29 +680,29 @@ machine find_alloc_insert_pos(
 
 machine find_alloc_exact(
     allocs: @[AllocationEntry],
-    alloc_count: u64,
+    allocation_count: u64,
     address: u64
 ) -> u64
-    requires alloc_count <= allocs.length
+    requires allocation_count <= allocs.length
 {
-    let outcome: u64 = match alloc_count == 0u64 {
-        true -> alloc_count,
+    let outcome: u64 = match allocation_count == 0u64 {
+        true -> allocation_count,
         false -> {
-            let last_index: u64 = alloc_count - 1u64;
+            let last_index: u64 = allocation_count - 1u64;
             let last: u64 = allocs[last_index].address;
             match address == last {
                 true -> last_index,
                 false ->
                     match address > last || last_index == 0u64 {
-                        true -> alloc_count,
+                        true -> allocation_count,
                         false -> {
                             let first: u64 = allocs[0u64].address;
                             match address == first {
                                 true -> 0u64,
                                 false ->
                                     match address < first || last_index <= 1u64 {
-                                        true -> alloc_count,
-                                        false -> alloc_lower_bound(allocs, alloc_count, address, 1u64, last_index - 1u64)
+                                        true -> allocation_count,
+                                        false -> alloc_lower_bound(allocs, allocation_count, address, 1u64, last_index - 1u64)
                                     }
                             }
                         }

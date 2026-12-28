@@ -23,18 +23,19 @@ machine main(
 )
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     |console|::Console::write_line("shapes_area: circle + rectangle + triangle areas via value-returning machines");
     // Circle radius 3: r*r*3 = 27.
-    let second_arg: i32 in |numeric_policy|::Saturating = circle_area(3 as + |numeric_policy|::Saturating);
+    let circle_result: i32 in |numeric_policy|::Saturating = circle_area(3 as + |numeric_policy|::Saturating);
 
     // Rectangle 5x8: 5*8 = 40.
-    let a2: i32 in |numeric_policy|::Saturating = rect_area(5 as + |numeric_policy|::Saturating, 8 as + |numeric_policy|::Saturating);
+    let rectangle_result: i32 in |numeric_policy|::Saturating = rect_area(5 as + |numeric_policy|::Saturating, 8 as + |numeric_policy|::Saturating);
 
     // Triangle base=6, height=1: 6*1/2 = 3.
-    let a3: i32 in |numeric_policy|::Saturating = tri_area(6 as + |numeric_policy|::Saturating, 1 as + |numeric_policy|::Saturating);
+    let triangle_result: i32 in |numeric_policy|::Saturating = tri_area(6 as + |numeric_policy|::Saturating, 1 as + |numeric_policy|::Saturating);
 
-    main.total = second_arg + a2 + a3;
+    main.total = circle_result + rectangle_result + triangle_result;
 
     transition main.total == 70 {
         true -> blocks? good(main),
@@ -45,7 +46,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("PASS: areas 27+40+3 total 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -56,7 +58,8 @@ machine main(
         main: @mutable Main
     )
         terminates?
-        blocks? {
+        blocks?
+    {
         |console|::Console::write_line("FAIL: area total did not equal 70 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
@@ -68,7 +71,8 @@ machine main(
 machine circle_area(
     range_value: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating
-    terminates? {
+    terminates?
+{
     let rr: i32 in |numeric_policy|::Saturating = range_value * range_value;
     transition {
         _ -> (rr * 3)
@@ -80,7 +84,8 @@ machine rect_area(
     width: i32 in |numeric_policy|::Saturating,
     handle: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating
-    terminates? {
+    terminates?
+{
     transition {
         _ -> (width * handle)
     }
@@ -91,7 +96,8 @@ machine tri_area(
     right: i32 in |numeric_policy|::Saturating,
     handle: i32 in |numeric_policy|::Saturating
 ) -> i32 in |numeric_policy|::Saturating
-    terminates? {
+    terminates?
+{
     transition {
         _ -> (right * handle / 2)
     }
@@ -101,7 +107,8 @@ machine tri_area(
 machine entry_start()
     terminates?
     blocks?
-    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+{
     mutable entry_storage: Main;
     blocks? main(@mutable entry_storage);
 }

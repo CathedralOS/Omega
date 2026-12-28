@@ -35,14 +35,14 @@ fn capture_type(
         } => {
             let base = graph.names.insert(name(base_name));
             let lifetime_handles = graph.names.insert_many(lifetimes.iter().map(name));
-            let arg_handles = arguments
+            let argument_handles = arguments
                 .iter()
                 .map(|argument| capture_type(argument, graph))
                 .collect::<Vec<_>>();
             ProductOperandType::Generic {
                 name: base,
                 lifetimes: lifetime_handles,
-                arguments: graph.type_arguments.insert_many(arg_handles),
+                arguments: graph.type_arguments.insert_many(argument_handles),
             }
         }
         LoweredBuildType::Reference {
@@ -80,14 +80,14 @@ fn capture_type(
                     if constraint.arguments.is_empty() {
                         ProductOperandConstraint::Named(ident)
                     } else {
-                        let arg_handles = constraint
+                        let argument_handles = constraint
                             .arguments
                             .iter()
                             .map(|argument| capture_type(argument, graph))
                             .collect::<Vec<_>>();
                         ProductOperandConstraint::Domain {
                             name: ident,
-                            arguments: graph.type_arguments.insert_many(arg_handles),
+                            arguments: graph.type_arguments.insert_many(argument_handles),
                         }
                     }
                 })

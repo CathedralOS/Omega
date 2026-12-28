@@ -34,9 +34,9 @@ public data IntegerTypeMeta [copy] {
 }
 
 public machine is_computational(
-    ty: IntegerTypeMeta
+    integer_type_meta: IntegerTypeMeta
 ) -> bool8 {
-    ty.carrier == CARRIER_FIXED || ty.carrier == CARRIER_UNBOUNDED || ty.carrier == CARRIER_PARAM_WIDTH
+    integer_type_meta.carrier == CARRIER_FIXED || integer_type_meta.carrier == CARRIER_UNBOUNDED || integer_type_meta.carrier == CARRIER_PARAM_WIDTH
 }
 
 // Mirrors our zero-allocation `canonical_pair` helper in Rust.
@@ -63,18 +63,18 @@ public machine canonical_pair_shape(
 
 // Mirrors `exact_add_representability_proposition` structural shape.
 public machine exact_add_goal_shape(
-    ty: IntegerTypeMeta,
-    left_matches_ty: bool8,
-    right_matches_ty: bool8,
+    integer_type_meta: IntegerTypeMeta,
+    left_matches_type: bool8,
+    right_matches_type: bool8,
     left_is_zero: bool8,
     right_is_zero: bool8
 ) -> u8 {
-    let outcome: u8 = match (ty.carrier == CARRIER_UNBOUNDED) {
+    let outcome: u8 = match (integer_type_meta.carrier == CARRIER_UNBOUNDED) {
         true -> PROP_TRUTH,
         false -> {
-            match ((right_matches_ty && left_is_zero) || (left_matches_ty && right_is_zero)) {
+            match ((right_matches_type && left_is_zero) || (left_matches_type && right_is_zero)) {
                 true -> PROP_TRUTH,
-                false -> canonical_pair_shape(ty.sign == SIGN_SIGNED, true)
+                false -> canonical_pair_shape(integer_type_meta.sign == SIGN_SIGNED, true)
             }
         }
     };
@@ -83,16 +83,16 @@ public machine exact_add_goal_shape(
 
 // Mirrors `exact_subtract_representability_proposition` structural shape.
 public machine exact_sub_goal_shape(
-    ty: IntegerTypeMeta,
-    left_matches_ty: bool8,
+    integer_type_meta: IntegerTypeMeta,
+    left_matches_type: bool8,
     right_is_zero: bool8,
     operands_equal: bool8
 ) -> u8 {
-    let outcome: u8 = match ((left_matches_ty && right_is_zero) || operands_equal) {
+    let outcome: u8 = match ((left_matches_type && right_is_zero) || operands_equal) {
         true -> PROP_TRUTH,
         false -> {
-            let has_lower: bool8 = ty.carrier != CARRIER_UNBOUNDED;
-            let has_upper: bool8 = ty.carrier != CARRIER_UNBOUNDED && (ty.sign == SIGN_SIGNED || !left_matches_ty);
+            let has_lower: bool8 = integer_type_meta.carrier != CARRIER_UNBOUNDED;
+            let has_upper: bool8 = integer_type_meta.carrier != CARRIER_UNBOUNDED && (integer_type_meta.sign == SIGN_SIGNED || !left_matches_type);
             canonical_pair_shape(has_lower, has_upper)
         }
     };
@@ -101,18 +101,18 @@ public machine exact_sub_goal_shape(
 
 // Mirrors `exact_multiply_representability_proposition` structural shape.
 public machine exact_mul_goal_shape(
-    ty: IntegerTypeMeta,
+    integer_type_meta: IntegerTypeMeta,
     any_zero: bool8,
     any_one: bool8,
     any_neg_one: bool8
 ) -> u8 {
-    let outcome: u8 = match (!is_computational(ty)) {
+    let outcome: u8 = match (!is_computational(integer_type_meta)) {
         true -> PROP_ERR,
         false -> {
-            match (ty.carrier == CARRIER_UNBOUNDED || any_zero || any_one) {
+            match (integer_type_meta.carrier == CARRIER_UNBOUNDED || any_zero || any_one) {
                 true -> PROP_TRUTH,
                 false -> {
-                    let has_lower: bool8 = ty.sign == SIGN_SIGNED && !any_neg_one;
+                    let has_lower: bool8 = integer_type_meta.sign == SIGN_SIGNED && !any_neg_one;
                     canonical_pair_shape(has_lower, true)
                 }
             }
@@ -175,22 +175,22 @@ public machine exact_cast_goal_shape(
 
 // Mirrors `exact_shift_count_proposition`.
 public machine exact_shift_count_goal_shape(
-    value_ty: IntegerTypeMeta,
-    count_ty: IntegerTypeMeta,
+    value_type: IntegerTypeMeta,
+    count_type: IntegerTypeMeta,
     is_literal_count: bool8,
     literal_count_nonneg: bool8,
     literal_count: u64
 ) -> u8 {
-    let outcome: u8 = match ((value_ty.carrier != CARRIER_FIXED && value_ty.carrier != CARRIER_PARAM_WIDTH) || (count_ty.carrier != CARRIER_FIXED
-            && count_ty.carrier != CARRIER_PARAM_WIDTH)) {
+    let outcome: u8 = match ((value_type.carrier != CARRIER_FIXED && value_type.carrier != CARRIER_PARAM_WIDTH) || (count_type.carrier != CARRIER_FIXED
+            && count_type.carrier != CARRIER_PARAM_WIDTH)) {
         true -> PROP_ERR,
         false -> {
-            match (value_ty.carrier == CARRIER_PARAM_WIDTH || count_ty.carrier == CARRIER_PARAM_WIDTH) {
-                true -> canonical_pair_shape(count_ty.sign == SIGN_SIGNED, true),
+            match (value_type.carrier == CARRIER_PARAM_WIDTH || count_type.carrier == CARRIER_PARAM_WIDTH) {
+                true -> canonical_pair_shape(count_type.sign == SIGN_SIGNED, true),
                 false -> {
                     match (is_literal_count) {
                         true -> {
-                            match (literal_count_nonneg && literal_count < value_ty.bits) {
+                            match (literal_count_nonneg && literal_count < value_type.bits) {
                                 true -> PROP_TRUTH,
                                 false -> PROP_FALSEHOOD
                             }
@@ -198,12 +198,12 @@ public machine exact_shift_count_goal_shape(
                         false -> {
                             // The SSA count contributes an upper comparison only
                             // when width - 1 is strictly below its carrier maximum.
-                            let bounds: FixedBounds = fixed_bounds(count_ty);
+                            let bounds: FixedBounds = fixed_bounds(count_type);
                             match {
-                                value_ty.bits == 0 || count_ty.bits == 0 -> PROP_ERR,
-                                count_ty.bits > 64 -> canonical_pair_shape(count_ty.sign == SIGN_SIGNED, true),
+                                value_type.bits == 0 || count_type.bits == 0 -> PROP_ERR,
+                                count_type.bits > 64 -> canonical_pair_shape(count_type.sign == SIGN_SIGNED, true),
                                 !bounds.valid -> PROP_ERR,
-                                _ -> canonical_pair_shape(count_ty.sign == SIGN_SIGNED, (value_ty.bits as i128) <= bounds.maximum)
+                                _ -> canonical_pair_shape(count_type.sign == SIGN_SIGNED, (value_type.bits as i128) <= bounds.maximum)
                             }
                         }
                     }
@@ -216,15 +216,15 @@ public machine exact_shift_count_goal_shape(
 
 // Mirrors `nonzero_divisor_proposition`.
 public machine nonzero_divisor_goal_shape(
-    ty: IntegerTypeMeta
+    integer_type_meta: IntegerTypeMeta
 ) -> u8 {
-    let outcome: u8 = match (ty.carrier != CARRIER_FIXED && ty.carrier != CARRIER_PARAM_WIDTH) {
+    let outcome: u8 = match (integer_type_meta.carrier != CARRIER_FIXED && integer_type_meta.carrier != CARRIER_PARAM_WIDTH) {
         true -> PROP_ERR,
         false -> {
-            match (ty.sign == SIGN_UNSIGNED) {
+            match (integer_type_meta.sign == SIGN_UNSIGNED) {
                 true -> PROP_LOWER_ONLY,
                 false -> {
-                    match (ty.carrier == CARRIER_FIXED && ty.bits == 1u64) {
+                    match (integer_type_meta.carrier == CARRIER_FIXED && integer_type_meta.bits == 1u64) {
                         true -> PROP_UPPER_ONLY,
                         false -> PROP_SIGNED_NONZERO_DISJ
                     }
@@ -237,18 +237,18 @@ public machine nonzero_divisor_goal_shape(
 
 // Mirrors `exact_division_defined_proposition`.
 public machine exact_division_defined_goal_shape(
-    ty: IntegerTypeMeta
+    integer_type_meta: IntegerTypeMeta
 ) -> u8 {
-    let outcome: u8 = match (!is_computational(ty)) {
+    let outcome: u8 = match (!is_computational(integer_type_meta)) {
         true -> PROP_ERR,
         false -> {
-            match (ty.sign == SIGN_UNSIGNED) {
+            match (integer_type_meta.sign == SIGN_UNSIGNED) {
                 true -> PROP_LOWER_ONLY,
                 false -> {
-                    match (ty.carrier == CARRIER_UNBOUNDED) {
+                    match (integer_type_meta.carrier == CARRIER_UNBOUNDED) {
                         true -> PROP_SIGNED_NONZERO_DISJ,
                         false -> {
-                            match (ty.carrier == CARRIER_FIXED && ty.bits == 1u64) {
+                            match (integer_type_meta.carrier == CARRIER_FIXED && integer_type_meta.bits == 1u64) {
                                 true -> PROP_SIGNED_DIV_ONE_BIT,
                                 false -> PROP_SIGNED_DIV_THREE_WAY
                             }
@@ -292,17 +292,18 @@ public data FixedBounds [copy] {
 }
 
 public machine fixed_bounds(
-    ty: IntegerTypeMeta
+    integer_type_meta: IntegerTypeMeta
 ) -> FixedBounds {
-    let outcome: FixedBounds = match ty.carrier == CARRIER_FIXED && ty.bits > 0 && ty.bits <= 64 && (ty.sign == SIGN_UNSIGNED || ty.sign == SIGN_SIGNED) {
+    let outcome: FixedBounds = match integer_type_meta.carrier == CARRIER_FIXED && integer_type_meta.bits > 0 && integer_type_meta.bits <= 64
+            && (integer_type_meta.sign == SIGN_UNSIGNED || integer_type_meta.sign == SIGN_SIGNED) {
         false -> FixedBounds { .. },
         true -> {
-            let sign_bit: i128 = (1u64 << (ty.bits - 1)) as i128;
-            let minimum: i128 = match ty.sign == SIGN_SIGNED {
+            let sign_bit: i128 = (1u64 << (integer_type_meta.bits - 1)) as i128;
+            let minimum: i128 = match integer_type_meta.sign == SIGN_SIGNED {
                 true -> 0i128 -% sign_bit,
                 false -> 0
             };
-            let maximum: i128 = match ty.sign == SIGN_SIGNED {
+            let maximum: i128 = match integer_type_meta.sign == SIGN_SIGNED {
                 true -> sign_bit -% 1,
                 false -> (sign_bit +% sign_bit) -% 1
             };
@@ -315,14 +316,14 @@ public machine fixed_bounds(
 // Reconstruct the ordered disjunction before choosing a proof. In
 // particular i1 can express neither -2 nor +1 as a literal.
 public machine fixed_division_goal(
-    ty: IntegerTypeMeta,
+    integer_type_meta: IntegerTypeMeta,
     exact: bool8
 ) -> DivisionGoal {
     let shape: u8 = match exact {
-        true -> exact_division_defined_goal_shape(ty),
-        false -> nonzero_divisor_goal_shape(ty)
+        true -> exact_division_defined_goal_shape(integer_type_meta),
+        false -> nonzero_divisor_goal_shape(integer_type_meta)
     };
-    let bounds: FixedBounds = fixed_bounds(ty);
+    let bounds: FixedBounds = fixed_bounds(integer_type_meta);
     let outcome: DivisionGoal = match bounds.valid {
         false -> DivisionGoal { .. },
         true -> {

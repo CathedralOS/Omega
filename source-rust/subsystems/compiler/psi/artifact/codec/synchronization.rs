@@ -775,7 +775,7 @@ impl crate::ClosedTerminalModule {
 
 // Local disposal may fail, but cannot invoke another machine. A cleanup
 // with a nested call requires its own continuation before we can admit it.
-fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
+fn control_terminator(output_text: &mut String, block: &terminal_psi::Block) {
     use std::fmt::Write as _;
     use terminal_psi::TerminalAffineCleanupAction as Cleanup;
     if block.assembly_exit.is_some()
@@ -788,19 +788,19 @@ fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
             })
         })
     {
-        out.push('?');
+        output_text.push('?');
         return;
     }
     match &block.terminator {
         Terminator::Jump { edge, target, .. } => {
-            write!(out, "j:{}:{}", edge.get(), target.get()).unwrap()
+            write!(output_text, "j:{}:{}", edge.get(), target.get()).unwrap()
         }
         Terminator::Conditional {
             when_true: yes,
             when_false: no,
             ..
         } => write!(
-            out,
+            output_text,
             "q:{}:{}:{}:{}",
             yes.edge.get(),
             yes.target.get(),
@@ -809,22 +809,22 @@ fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
         )
         .unwrap(),
         Terminator::StructuralCase { cases, .. } => {
-            out.push('s');
+            output_text.push('s');
             for arm in cases {
-                write!(out, ":{}:{}", arm.edge.get(), arm.target.get()).unwrap();
+                write!(output_text, ":{}:{}", arm.edge.get(), arm.target.get()).unwrap();
             }
         }
-        Terminator::Return { .. } | Terminator::ReturnStructural { .. } => out.push('r'),
-        Terminator::ReturnUnit { .. } => out.push('u'),
-        Terminator::Crash { .. } => out.push('a'),
+        Terminator::Return { .. } | Terminator::ReturnStructural { .. } => output_text.push('r'),
+        Terminator::ReturnUnit { .. } => output_text.push('u'),
+        Terminator::Crash { .. } => output_text.push('a'),
         Terminator::ExternalCompletion {
             kind: ExternalCompletionKind::ProcessExit,
             boundary,
             ..
-        } => write!(out, "x:{}", boundary.get()).unwrap(),
+        } => write!(output_text, "x:{}", boundary.get()).unwrap(),
         Terminator::PrivilegeExit { .. }
         | Terminator::EliminateEmpty { .. }
-        | Terminator::InvokeNoNormal { .. } => out.push('?'),
+        | Terminator::InvokeNoNormal { .. } => output_text.push('?'),
     }
 }
 

@@ -5,7 +5,7 @@ use {compiler_checked_output}/counts.omg as output;
 // instruction selection's entry convention has established that value; a copy
 // cannot normalize a raw register.
 
-use graph/egraph_store.omg as eg;
+use graph/egraph_store.omg;
 
 public const VREG_ORIGIN_ENTRY_PARAMETER: u8 = 0u8;
 public const VREG_ORIGIN_INSTRUCTION_RESULT: u8 = 1u8;
@@ -28,7 +28,7 @@ public const INST_KIND_EXTEND_INTEGER_WORD: u8 = 7u8;
 
 public data CheckedParameterRange [copy] {
     source_value_id: u64;
-    range: |eg|::ValueRange;
+    range: |egraph_store|::ValueRange;
 }
 
 public data VirtualRegisterSummary [copy] {
@@ -59,34 +59,34 @@ public data EntryInstructionSummary [copy] {
 public data NormalizedEntryRangeBinding [copy] {
     source_vreg_id: u32;
     destination_vreg_id: u32;
-    range: |eg|::ValueRange;
+    range: |egraph_store|::ValueRange;
 }
 
 machine lookup_parameter_range(
     checked_params: @[CheckedParameterRange],
     param_count: u64,
     source_value_id: u64
-) -> |eg|::ValueRange
+) -> |egraph_store|::ValueRange
     requires param_count <= checked_params.length
 {
     scan(checked_params, param_count, source_value_id, 0u64)
 
     machine scan(
-        checked_params: @[CheckedParameterRange],
-        param_count: u64,
+        checked_parameters: @[CheckedParameterRange],
+        parameter_count: u64,
         source_value_id: u64,
-        param_index: u64
-    ) -> |eg|::ValueRange
-        requires param_count <= checked_params.length && param_index <= param_count
-        terminates by param_count - param_index
+        parameter_index: u64
+    ) -> |egraph_store|::ValueRange
+        requires parameter_count <= checked_parameters.length && parameter_index <= parameter_count
+        terminates by parameter_count - parameter_index
     {
-        let outcome: |eg|::ValueRange = match param_index < param_count {
+        let outcome: |egraph_store|::ValueRange = match parameter_index < parameter_count {
             true ->
-                match checked_params[param_index].source_value_id == source_value_id {
-                    true -> checked_params[param_index].range,
-                    _ -> scan(checked_params, param_count, source_value_id, param_index + 1u64)
+                match checked_parameters[parameter_index].source_value_id == source_value_id {
+                    true -> checked_parameters[parameter_index].range,
+                    _ -> scan(checked_parameters, parameter_count, source_value_id, parameter_index + 1u64)
                 },
-            _ -> |eg|::range_none()
+            _ -> |egraph_store|::range_none()
         };
         outcome
     }
@@ -112,20 +112,20 @@ machine find_vreg_summary(
     }
 
     machine scan(
-        vregs: @[VirtualRegisterSummary],
-        vreg_count: u64,
-        target_vreg_id: u32,
-        vreg_index: u64
+        virtual_registers: @[VirtualRegisterSummary],
+        virtual_register_count: u64,
+        target_virtual_register_id: u32,
+        virtual_register_index: u64
     ) -> VregLookup
-        requires vreg_count <= vregs.length && vreg_index <= vreg_count
-        ensures !result.found || result.position < vreg_count
-        terminates by vreg_count - vreg_index
+        requires virtual_register_count <= virtual_registers.length && virtual_register_index <= virtual_register_count
+        ensures !result.found || result.position < virtual_register_count
+        terminates by virtual_register_count - virtual_register_index
     {
-        let outcome: VregLookup = match vreg_index < vreg_count {
+        let outcome: VregLookup = match virtual_register_index < virtual_register_count {
             true ->
-                match vregs[vreg_index].vreg_id == target_vreg_id {
-                    true -> VregLookup { found: true, position: vreg_index },
-                    _ -> scan(vregs, vreg_count, target_vreg_id, vreg_index + 1u64)
+                match virtual_registers[virtual_register_index].vreg_id == target_virtual_register_id {
+                    true -> VregLookup { found: true, position: virtual_register_index },
+                    _ -> scan(virtual_registers, virtual_register_count, target_virtual_register_id, virtual_register_index + 1u64)
                 },
             _ -> VregLookup { found: false, position: 0u64 }
         };
@@ -139,12 +139,12 @@ public machine entry_range_incoming(
     checked_params: @[CheckedParameterRange],
     param_count: u64,
     register: VirtualRegisterSummary
-) -> |eg|::ValueRange
+) -> |egraph_store|::ValueRange
     requires param_count <= checked_params.length
 {
     transition register.origin_kind != VREG_ORIGIN_ENTRY_PARAMETER || register.scalar_kind != SCALAR_KIND_INTEGER || register.integer_bits == 0u16
             || register.integer_bits > 64u16 || (normalize && register.integer_bits < 64u16) {
-        true -> |eg|::range_none(),
+        true -> |egraph_store|::range_none(),
         _ -> lookup_parameter_range(checked_params, param_count, register.source_value_id)
     }
 }
@@ -221,52 +221,56 @@ public machine collect_normalized_entry_ranges(
     }
 
     machine walk_instructions(
-        checked_params: @[CheckedParameterRange],
-        param_count: u64,
-        vregs: @[VirtualRegisterSummary],
-        vreg_count: u64,
+        checked_parameters: @[CheckedParameterRange],
+        parameter_count: u64,
+        virtual_registers: @[VirtualRegisterSummary],
+        virtual_register_count: u64,
         entry_instructions: @[EntryInstructionSummary],
         instruction_count: u64,
-        out_bindings: @mutable [NormalizedEntryRangeBinding],
+        output_bindings: @mutable [NormalizedEntryRangeBinding],
         instruction_index: u64,
         counts: |output|::OutputCounts
     ) -> |output|::OutputCounts
-        requires param_count <= checked_params.length
-        requires vreg_count <= vregs.length
+        requires parameter_count <= checked_parameters.length
+        requires virtual_register_count <= virtual_registers.length
         requires instruction_count <= entry_instructions.length
         requires instruction_index <= instruction_count
-        requires counts.written_count <= out_bindings.length
-        ensures result.written_count <= out_bindings.length
+        requires counts.written_count <= output_bindings.length
+        ensures result.written_count <= output_bindings.length
         terminates by instruction_count - instruction_index
     {
         let outcome: |output|::OutputCounts = match instruction_index < instruction_count {
             true -> {
-                let inst: EntryInstructionSummary = entry_instructions[instruction_index];
-                let next_written: |output|::OutputCounts = match inst.operand_count == 2u8 && inst.read_reads && !inst.read_writes && inst.write_writes
-                        && !inst.write_reads {
+                let instruction: EntryInstructionSummary = entry_instructions[instruction_index];
+                let next_written: |output|::OutputCounts = match instruction.operand_count == 2u8 && instruction.read_reads && !instruction.read_writes
+                        && instruction.write_writes && !instruction.write_reads {
                     false -> counts,
                     true -> {
-                        let src_lk: VregLookup = find_vreg_summary(vregs, vreg_count, inst.read_vreg_id);
-                        let dst_lk: VregLookup = find_vreg_summary(vregs, vreg_count, inst.write_vreg_id);
-                        match src_lk.found && dst_lk.found {
+                        let source_lk: VregLookup = find_vreg_summary(virtual_registers, virtual_register_count, instruction.read_vreg_id);
+                        let destination_lk: VregLookup = find_vreg_summary(virtual_registers, virtual_register_count, instruction.write_vreg_id);
+                        match source_lk.found && destination_lk.found {
                             false -> counts,
                             true -> {
-                                let source: VirtualRegisterSummary = vregs[src_lk.position];
-                                let destination: VirtualRegisterSummary = vregs[dst_lk.position];
+                                let source: VirtualRegisterSummary = virtual_registers[source_lk.position];
+                                let destination: VirtualRegisterSummary = virtual_registers[destination_lk.position];
                                 let origins_and_types_match: bool8 = source.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER && destination.origin_kind == VREG_ORIGIN_INSTRUCTION_RESULT
-                                    && destination.origin_instruction_id == inst.instruction_id && destination.source_value_id == source.source_value_id
+                                    && destination.origin_instruction_id == instruction.instruction_id && destination.source_value_id == source.source_value_id
                                     && source.scalar_kind == SCALAR_KIND_INTEGER && destination.scalar_kind == SCALAR_KIND_INTEGER && source.integer_sign == destination.integer_sign
                                     && source.integer_bits == destination.integer_bits && source.register_class_id == destination.register_class_id
-                                    && extension_matches_integer_type(source.integer_sign, source.integer_bits, inst);
+                                    && extension_matches_integer_type(source.integer_sign, source.integer_bits, instruction);
                                 match origins_and_types_match {
                                     false -> counts,
                                     true -> {
-                                        let found_range: |eg|::ValueRange = lookup_parameter_range(checked_params, param_count, source.source_value_id);
+                                        let found_range: |egraph_store|::ValueRange = lookup_parameter_range(
+                                            checked_parameters,
+                                            parameter_count,
+                                            source.source_value_id
+                                        );
                                         match found_range.has {
                                             true -> {
-                                                match counts.written_count < out_bindings.length {
+                                                match counts.written_count < output_bindings.length {
                                                     true -> {
-                                                        out_bindings[counts.written_count] = NormalizedEntryRangeBinding {
+                                                        output_bindings[counts.written_count] = NormalizedEntryRangeBinding {
                                                             source_vreg_id: source.vreg_id,
                                                             destination_vreg_id: destination.vreg_id,
                                                             range: found_range
@@ -274,7 +278,7 @@ public machine collect_normalized_entry_ranges(
                                                     },
                                                     false -> {}
                                                 };
-                                                |output|::include_row(counts, out_bindings.length)
+                                                |output|::include_row(counts, output_bindings.length)
                                             },
                                             _ -> counts
                                         }
@@ -285,13 +289,13 @@ public machine collect_normalized_entry_ranges(
                     }
                 };
                 walk_instructions(
-                    checked_params,
-                    param_count,
-                    vregs,
-                    vreg_count,
+                    checked_parameters,
+                    parameter_count,
+                    virtual_registers,
+                    virtual_register_count,
                     entry_instructions,
                     instruction_count,
-                    out_bindings,
+                    output_bindings,
                     instruction_index + 1u64,
                     next_written
                 )
@@ -304,24 +308,24 @@ public machine collect_normalized_entry_ranges(
 
 public data SelectedRegisterRange [copy] {
     vreg_id: u32;
-    range: |eg|::ValueRange;
+    range: |egraph_store|::ValueRange;
 }
 
 public data BlockRangeRefinement [copy] {
     vreg_id: u32;
-    range: |eg|::ValueRange;
+    range: |egraph_store|::ValueRange;
 }
 
 public data SavedEntryRange [copy] {
     vreg_index: u64;
-    previous: |eg|::ValueRange;
+    previous: |egraph_store|::ValueRange;
 }
 
 machine lookup_selected_register_range(
     selected_ranges: @[SelectedRegisterRange],
     selected_count: u64,
     vreg_id: u32
-) -> |eg|::ValueRange
+) -> |egraph_store|::ValueRange
     requires selected_count <= selected_ranges.length
 {
     scan(selected_ranges, selected_count, vreg_id, 0u64)
@@ -329,19 +333,19 @@ machine lookup_selected_register_range(
     machine scan(
         selected_ranges: @[SelectedRegisterRange],
         selected_count: u64,
-        vreg_id: u32,
+        virtual_register_id: u32,
         range_index: u64
-    ) -> |eg|::ValueRange
+    ) -> |egraph_store|::ValueRange
         requires selected_count <= selected_ranges.length && range_index <= selected_count
         terminates by selected_count - range_index
     {
-        let outcome: |eg|::ValueRange = match range_index < selected_count {
+        let outcome: |egraph_store|::ValueRange = match range_index < selected_count {
             true ->
-                match selected_ranges[range_index].vreg_id == vreg_id {
+                match selected_ranges[range_index].vreg_id == virtual_register_id {
                     true -> selected_ranges[range_index].range,
-                    _ -> scan(selected_ranges, selected_count, vreg_id, range_index + 1u64)
+                    _ -> scan(selected_ranges, selected_count, virtual_register_id, range_index + 1u64)
                 },
-            _ -> |eg|::range_none()
+            _ -> |egraph_store|::range_none()
         };
         outcome
     }
@@ -357,21 +361,21 @@ machine virtual_register_matches_except_id(
 }
 
 machine next_entry_parameter_index(
-    vregs: @[VirtualRegisterSummary],
-    vreg_count: u64,
+    virtual_registers: @[VirtualRegisterSummary],
+    virtual_register_count: u64,
     start_index: u64
 ) -> u64
-    requires vreg_count <= vregs.length && start_index <= vreg_count
-    ensures result >= start_index && result <= vreg_count
-    terminates by vreg_count - start_index
+    requires virtual_register_count <= virtual_registers.length && start_index <= virtual_register_count
+    ensures result >= start_index && result <= virtual_register_count
+    terminates by virtual_register_count - start_index
 {
-    let outcome: u64 = match start_index < vreg_count {
+    let outcome: u64 = match start_index < virtual_register_count {
         true ->
-            match vregs[start_index].origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
+            match virtual_registers[start_index].origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
                 true -> start_index,
-                _ -> next_entry_parameter_index(vregs, vreg_count, start_index + 1u64)
+                _ -> next_entry_parameter_index(virtual_registers, virtual_register_count, start_index + 1u64)
             },
-        _ -> vreg_count
+        _ -> virtual_register_count
     };
     outcome
 }
@@ -414,71 +418,71 @@ public machine remap_selected_parameter_ranges(
     }
 
     machine walk_parameters(
-        before_vregs: @[VirtualRegisterSummary],
+        before_virtual_registers: @[VirtualRegisterSummary],
         before_count: u64,
         before_index: u64,
-        after_vregs: @[VirtualRegisterSummary],
+        after_virtual_registers: @[VirtualRegisterSummary],
         after_count: u64,
         after_index: u64,
         selected_ranges: @[SelectedRegisterRange],
         selected_count: u64,
-        out_remapped: @mutable [SelectedRegisterRange],
+        output_remapped: @mutable [SelectedRegisterRange],
         counts: |output|::OutputCounts
     ) -> |output|::OutputCounts
-        requires before_count <= before_vregs.length && before_index <= before_count
-        requires after_count <= after_vregs.length && after_index <= after_count
+        requires before_count <= before_virtual_registers.length && before_index <= before_count
+        requires after_count <= after_virtual_registers.length && after_index <= after_count
         requires selected_count <= selected_ranges.length
-        requires counts.written_count <= out_remapped.length
-        ensures result.written_count <= out_remapped.length
+        requires counts.written_count <= output_remapped.length
+        ensures result.written_count <= output_remapped.length
         terminates by before_count - before_index
     {
         let next_before: u64 = before_index;
         let outcome: |output|::OutputCounts = match next_before < before_count {
             true -> {
-                let original: VirtualRegisterSummary = before_vregs[next_before];
+                let original: VirtualRegisterSummary = before_virtual_registers[next_before];
                 match original.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER {
                     false ->
                         walk_parameters(
-                            before_vregs,
+                            before_virtual_registers,
                             before_count,
                             next_before + 1u64,
-                            after_vregs,
+                            after_virtual_registers,
                             after_count,
                             after_index,
                             selected_ranges,
                             selected_count,
-                            out_remapped,
+                            output_remapped,
                             counts
                         ),
                     true -> {
-                        let next_after: u64 = next_entry_parameter_index(after_vregs, after_count, after_index);
+                        let next_after: u64 = next_entry_parameter_index(after_virtual_registers, after_count, after_index);
                         match next_after < after_count {
                             false -> counts,
                             true -> {
-                                let current: VirtualRegisterSummary = after_vregs[next_after];
-                                let found_range: |eg|::ValueRange = lookup_selected_register_range(selected_ranges, selected_count, original.vreg_id);
+                                let current: VirtualRegisterSummary = after_virtual_registers[next_after];
+                                let found_range: |egraph_store|::ValueRange = lookup_selected_register_range(selected_ranges, selected_count, original.vreg_id);
                                 let next_written: |output|::OutputCounts = match found_range.has && virtual_register_matches_except_id(original, current) {
                                     true -> {
-                                        match counts.written_count < out_remapped.length {
+                                        match counts.written_count < output_remapped.length {
                                             true -> {
-                                                out_remapped[counts.written_count] = SelectedRegisterRange { vreg_id: current.vreg_id, range: found_range };
+                                                output_remapped[counts.written_count] = SelectedRegisterRange { vreg_id: current.vreg_id, range: found_range };
                                             },
                                             false -> {}
                                         };
-                                        |output|::include_row(counts, out_remapped.length)
+                                        |output|::include_row(counts, output_remapped.length)
                                     },
                                     _ -> counts
                                 };
                                 walk_parameters(
-                                    before_vregs,
+                                    before_virtual_registers,
                                     before_count,
                                     next_before + 1u64,
-                                    after_vregs,
+                                    after_virtual_registers,
                                     after_count,
                                     next_after + 1u64,
                                     selected_ranges,
                                     selected_count,
-                                    out_remapped,
+                                    output_remapped,
                                     next_written
                                 )
                             }
@@ -493,8 +497,8 @@ public machine remap_selected_parameter_ranges(
 }
 
 machine value_range_equal(
-    left: |eg|::ValueRange,
-    right: |eg|::ValueRange
+    left: |egraph_store|::ValueRange,
+    right: |egraph_store|::ValueRange
 ) -> bool8 {
     let outcome: bool8 = match left.has != right.has {
         true -> false,
@@ -515,7 +519,7 @@ public machine apply_block_local_refinements(
     refinements: @[BlockRangeRefinement],
     refinement_count: u64,
     def_counts: @[u32],
-    entry_ranges: @mutable [|eg|::ValueRange],
+    entry_ranges: @mutable [|egraph_store|::ValueRange],
     saved_out: @mutable [SavedEntryRange]
 ) -> u64
     requires refinement_count <= refinements.length
@@ -526,33 +530,33 @@ public machine apply_block_local_refinements(
     machine walk_refinements(
         refinements: @[BlockRangeRefinement],
         refinement_count: u64,
-        def_counts: @[u32],
-        entry_ranges: @mutable [|eg|::ValueRange],
-        saved_out: @mutable [SavedEntryRange],
+        definition_counts: @[u32],
+        entry_ranges: @mutable [|egraph_store|::ValueRange],
+        saved_output: @mutable [SavedEntryRange],
         refinement_index: u64,
         saved_count: u64
     ) -> u64
         requires refinement_count <= refinements.length && refinement_index <= refinement_count
-        requires saved_count <= saved_out.length
-        ensures result <= saved_out.length
+        requires saved_count <= saved_output.length
+        ensures result <= saved_output.length
         terminates by refinement_count - refinement_index
     {
         let outcome: u64 = match refinement_index < refinement_count {
             true -> {
                 let entry: BlockRangeRefinement = refinements[refinement_index];
-                let reg_index: u64 = entry.vreg_id as u64;
-                let next_saved: u64 = match entry.range.has && reg_index < def_counts.length && reg_index < entry_ranges.length {
+                let register_index: u64 = entry.vreg_id as u64;
+                let next_saved: u64 = match entry.range.has && register_index < definition_counts.length && register_index < entry_ranges.length {
                     false -> saved_count,
                     true ->
-                        match def_counts[reg_index] == 1u32 {
+                        match definition_counts[register_index] == 1u32 {
                             false -> saved_count,
                             true -> {
-                                let previous: |eg|::ValueRange = entry_ranges[reg_index];
-                                let refined: |eg|::ValueRange = |eg|::range_refine(previous, entry.range);
-                                match !value_range_equal(refined, previous) && saved_count < saved_out.length {
+                                let previous: |egraph_store|::ValueRange = entry_ranges[register_index];
+                                let refined: |egraph_store|::ValueRange = |egraph_store|::range_refine(previous, entry.range);
+                                match !value_range_equal(refined, previous) && saved_count < saved_output.length {
                                     true -> {
-                                        saved_out[saved_count] = SavedEntryRange { vreg_index: reg_index, previous: previous };
-                                        entry_ranges[reg_index] = refined;
+                                        saved_output[saved_count] = SavedEntryRange { vreg_index: register_index, previous: previous };
+                                        entry_ranges[register_index] = refined;
                                         saved_count + 1u64
                                     },
                                     _ -> saved_count
@@ -560,7 +564,7 @@ public machine apply_block_local_refinements(
                             }
                         }
                 };
-                walk_refinements(refinements, refinement_count, def_counts, entry_ranges, saved_out, refinement_index + 1u64, next_saved)
+                walk_refinements(refinements, refinement_count, definition_counts, entry_ranges, saved_output, refinement_index + 1u64, next_saved)
             },
             _ -> saved_count
         };
@@ -572,7 +576,7 @@ public machine apply_block_local_refinements(
 public machine restore_block_local_refinements(
     saved: @[SavedEntryRange],
     saved_count: u64,
-    entry_ranges: @mutable [|eg|::ValueRange]
+    entry_ranges: @mutable [|egraph_store|::ValueRange]
 )
     requires saved_count <= saved.length
 {
@@ -581,7 +585,7 @@ public machine restore_block_local_refinements(
     machine walk_reverse(
         saved: @[SavedEntryRange],
         remaining: u64,
-        entry_ranges: @mutable [|eg|::ValueRange]
+        entry_ranges: @mutable [|egraph_store|::ValueRange]
     )
         requires remaining <= saved.length
         terminates by remaining
@@ -666,26 +670,26 @@ machine prop_input_arity(
 }
 
 machine read_vreg_range(
-    ranges: @[|eg|::ValueRange],
-    vreg: u32
-) -> |eg|::ValueRange {
-    let index: u64 = vreg as u64;
-    transition vreg != NO_WATCH_VREG && index < ranges.length {
+    ranges: @[|egraph_store|::ValueRange],
+    virtual_register: u32
+) -> |egraph_store|::ValueRange {
+    let index: u64 = virtual_register as u64;
+    transition virtual_register != NO_WATCH_VREG && index < ranges.length {
         true -> ranges[index],
-        false -> |eg|::range_none()
+        false -> |egraph_store|::range_none()
     }
 }
 
 machine clamp_i64(
     value: i64,
-    lo: i64,
-    hi: i64
+    lower_bound: i64,
+    upper_bound: i64
 ) -> i64 {
-    let outcome: i64 = match value < lo {
-        true -> lo,
+    let outcome: i64 = match value < lower_bound {
+        true -> lower_bound,
         false ->
-            match value > hi {
-                true -> hi,
+            match value > upper_bound {
+                true -> upper_bound,
                 false -> value
             }
     };
@@ -694,116 +698,119 @@ machine clamp_i64(
 
 public machine derive_inst_range(
     inst: RangePropInst,
-    ranges: @[|eg|::ValueRange]
-) -> |eg|::ValueRange {
-    let i16_carrier: |eg|::ValueRange = |eg|::range_new(-32768i64, 32767i64);
-    let outcome: |eg|::ValueRange = match inst.kind {
-        1u8 -> |eg|::range_new(inst.imm_i64, inst.imm_i64),
+    ranges: @[|egraph_store|::ValueRange]
+) -> |egraph_store|::ValueRange {
+    let i16_carrier: |egraph_store|::ValueRange = |egraph_store|::range_new(-32768i64, 32767i64);
+    let outcome: |egraph_store|::ValueRange = match inst.kind {
+        1u8 -> |egraph_store|::range_new(inst.imm_i64, inst.imm_i64),
         2u8 -> read_vreg_range(ranges, inst.src0_vreg),
-        3u8 -> |eg|::low_bits_range(read_vreg_range(ranges, inst.src0_vreg), inst.width),
-        4u8 -> |eg|::range_new(-128i64, 127i64),
+        3u8 -> |egraph_store|::low_bits_range(read_vreg_range(ranges, inst.src0_vreg), inst.width),
+        4u8 -> |egraph_store|::range_new(-128i64, 127i64),
         5u8 -> i16_carrier,
-        6u8 -> |eg|::range_new(-2147483648i64, 2147483647i64),
-        7u8 -> |eg|::extracted_range(read_vreg_range(ranges, inst.src0_vreg), inst.shift, inst.width),
+        6u8 -> |egraph_store|::range_new(-2147483648i64, 2147483647i64),
+        7u8 -> |egraph_store|::extracted_range(read_vreg_range(ranges, inst.src0_vreg), inst.shift, inst.width),
         8u8 -> {
-            let ra: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
-            let rb: |eg|::ValueRange = read_vreg_range(ranges, inst.src1_vreg);
+            let ra: |egraph_store|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+            let rb: |egraph_store|::ValueRange = read_vreg_range(ranges, inst.src1_vreg);
             match ra.has && rb.has {
                 true ->
                     match ra.min_v >= 0i64 && rb.min_v >= 0i64 {
                         true -> {
-                            let hi: i64 = match ra.max_v < rb.max_v {
+                            let upper_bound: i64 = match ra.max_v < rb.max_v {
                                 true -> ra.max_v,
                                 false -> rb.max_v
                             };
-                            |eg|::range_new(0i64, hi)
+                            |egraph_store|::range_new(0i64, upper_bound)
                         },
                         false ->
                             match ra.min_v >= 0i64 {
-                                true -> |eg|::range_new(0i64, ra.max_v),
+                                true -> |egraph_store|::range_new(0i64, ra.max_v),
                                 false ->
                                     match rb.min_v >= 0i64 {
-                                        true -> |eg|::range_new(0i64, rb.max_v),
-                                        false -> |eg|::range_none()
+                                        true -> |egraph_store|::range_new(0i64, rb.max_v),
+                                        false -> |egraph_store|::range_none()
                                     }
                             }
                     },
                 false ->
                     match ra.has && ra.min_v >= 0i64 {
-                        true -> |eg|::range_new(0i64, ra.max_v),
+                        true -> |egraph_store|::range_new(0i64, ra.max_v),
                         false ->
                             match rb.has && rb.min_v >= 0i64 {
-                                true -> |eg|::range_new(0i64, rb.max_v),
-                                false -> |eg|::range_none()
+                                true -> |egraph_store|::range_new(0i64, rb.max_v),
+                                false -> |egraph_store|::range_none()
                             }
                     }
             }
         },
         9u8 ->
             match inst.shift >= 1u8 && inst.shift <= 63u8 {
-                false -> |eg|::range_none(),
+                false -> |egraph_store|::range_none(),
                 true -> {
-                    let range_value: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+                    let range_value: |egraph_store|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
                     let sh: u64 = inst.shift as u64;
                     match range_value.has && range_value.min_v >= 0i64 && range_value.max_v >= range_value.min_v {
                         true -> {
-                            let lo: i64 = ((range_value.min_v as u64) >> sh) as i64;
-                            let hi: i64 = ((range_value.max_v as u64) >> sh) as i64;
-                            |eg|::range_new(lo, hi)
+                            let lower_bound: i64 = ((range_value.min_v as u64) >> sh) as i64;
+                            let upper_bound: i64 = ((range_value.max_v as u64) >> sh) as i64;
+                            |egraph_store|::range_new(lower_bound, upper_bound)
                         },
                         false -> {
                             let max_shifted: u64 = 18446744073709551615u64 >> sh;
                             match max_shifted <= 9223372036854775807u64 {
-                                true -> |eg|::range_new(0i64, max_shifted as i64),
-                                false -> |eg|::range_none()
+                                true -> |egraph_store|::range_new(0i64, max_shifted as i64),
+                                false -> |egraph_store|::range_none()
                             }
                         }
                     }
                 }
             },
-        10u8 -> |eg|::range_new(0i64, 0i64),
-        11u8 -> |eg|::range_new(0i64, 255i64),
+        10u8 -> |egraph_store|::range_new(0i64, 0i64),
+        11u8 -> |egraph_store|::range_new(0i64, 255i64),
         12u8 -> {
-            let ra: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
-            let inter: |eg|::ValueRange = |eg|::range_intersect(ra, i16_carrier);
+            let ra: |egraph_store|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+            let inter: |egraph_store|::ValueRange = |egraph_store|::range_intersect(ra, i16_carrier);
             match inter.has {
                 true -> inter,
                 false -> i16_carrier
             }
         },
         13u8 -> {
-            let rl: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
-            let rh: |eg|::ValueRange = read_vreg_range(ranges, inst.src1_vreg);
+            let rl: |egraph_store|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+            let rh: |egraph_store|::ValueRange = read_vreg_range(ranges, inst.src1_vreg);
             match rl.has && rh.has {
                 true -> {
-                    let hull: |eg|::ValueRange = |eg|::range_union(rl, rh);
-                    |eg|::range_new(clamp_i64(hull.min_v, -32768i64, 32767i64), clamp_i64(hull.max_v, -32768i64, 32767i64))
+                    let hull: |egraph_store|::ValueRange = |egraph_store|::range_union(rl, rh);
+                    |egraph_store|::range_new(clamp_i64(hull.min_v, -32768i64, 32767i64), clamp_i64(hull.max_v, -32768i64, 32767i64))
                 },
                 false -> i16_carrier
             }
         },
-        _ -> |eg|::range_none()
+        _ -> |egraph_store|::range_none()
     };
     outcome
 }
 
 machine zero_prop_scratch_loop(
-    vreg_count: u64,
+    virtual_register_count: u64,
     index: u64,
     watch_counts: @mutable [u32],
     in_worklist: @mutable [bool8],
     pop_counts: @mutable [u8]
 )
-    requires vreg_count <= watch_counts.length && vreg_count <= in_worklist.length && vreg_count <= pop_counts.length && index <= vreg_count
-    terminates by vreg_count - index
+    requires virtual_register_count <= watch_counts.length
+        && virtual_register_count <= in_worklist.length
+        && virtual_register_count <= pop_counts.length
+        && index <= virtual_register_count
+    terminates by virtual_register_count - index
 {
-    match index < vreg_count {
+    match index < virtual_register_count {
         false -> {},
         true -> {
             watch_counts[index] = 0u32;
             in_worklist[index] = false;
             pop_counts[index] = 0u8;
-            zero_prop_scratch_loop(vreg_count, index + 1u64, watch_counts, in_worklist, pop_counts)
+            zero_prop_scratch_loop(virtual_register_count, index + 1u64, watch_counts, in_worklist, pop_counts)
         }
     };
 }
@@ -816,21 +823,21 @@ data InitialScanOutcome [copy] {
 }
 
 machine normalize_watch_vreg(
-    vreg: u32,
-    vreg_count: u64
+    virtual_register: u32,
+    virtual_register_count: u64
 ) -> u32 {
-    transition vreg != NO_WATCH_VREG && (vreg as u64) < vreg_count {
-        true -> vreg,
+    transition virtual_register != NO_WATCH_VREG && (virtual_register as u64) < virtual_register_count {
+        true -> virtual_register,
         false -> NO_WATCH_VREG
     }
 }
 
 machine initial_range_scan_loop(
-    insts: @[RangePropInst],
-    def_counts: @[u32],
-    vreg_count: u64,
-    inst_idx: u64,
-    ranges: @mutable [|eg|::ValueRange],
+    instructions: @[RangePropInst],
+    definition_counts: @[u32],
+    virtual_register_count: u64,
+    instruction_index: u64,
+    ranges: @mutable [|egraph_store|::ValueRange],
     prop_indices: @mutable [u32],
     in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
@@ -838,17 +845,17 @@ machine initial_range_scan_loop(
     q_tail: u64,
     refinements: u64
 ) -> InitialScanOutcome
-    requires inst_idx <= insts.length
-        && insts.length <= 4294967294u64
-        && vreg_count <= def_counts.length
-        && vreg_count <= ranges.length
-        && vreg_count <= in_worklist.length
+    requires instruction_index <= instructions.length
+        && instructions.length <= 4294967294u64
+        && virtual_register_count <= definition_counts.length
+        && virtual_register_count <= ranges.length
+        && virtual_register_count <= in_worklist.length
         && prop_count <= prop_indices.length
         && q_tail <= worklist.length
     ensures result.prop_count <= prop_indices.length && result.q_tail <= worklist.length
-    terminates by insts.length - inst_idx
+    terminates by instructions.length - instruction_index
 {
-    let outcome: InitialScanOutcome = match inst_idx < insts.length {
+    let outcome: InitialScanOutcome = match instruction_index < instructions.length {
         false -> InitialScanOutcome {
                 ok: true,
                 prop_count: prop_count,
@@ -856,15 +863,15 @@ machine initial_range_scan_loop(
                 refinements: refinements
             },
         true -> {
-            let inst: RangePropInst = insts[inst_idx];
-            let dst_idx: u64 = inst.dst_vreg as u64;
-            match inst.dst_vreg != NO_WATCH_VREG && dst_idx < vreg_count && def_counts[dst_idx] == 1u32 {
+            let instruction: RangePropInst = instructions[instruction_index];
+            let destination_index: u64 = instruction.dst_vreg as u64;
+            match instruction.dst_vreg != NO_WATCH_VREG && destination_index < virtual_register_count && definition_counts[destination_index] == 1u32 {
                 false ->
                     initial_range_scan_loop(
-                        insts,
-                        def_counts,
-                        vreg_count,
-                        inst_idx + 1u64,
+                        instructions,
+                        definition_counts,
+                        virtual_register_count,
+                        instruction_index + 1u64,
                         ranges,
                         prop_indices,
                         in_worklist,
@@ -874,13 +881,13 @@ machine initial_range_scan_loop(
                         refinements
                     ),
                 true -> {
-                    let arity: u8 = prop_input_arity(inst.kind);
+                    let arity: u8 = prop_input_arity(instruction.kind);
                     let src0: u32 = match arity > 0u8 {
-                        true -> normalize_watch_vreg(inst.src0_vreg, vreg_count),
+                        true -> normalize_watch_vreg(instruction.src0_vreg, virtual_register_count),
                         false -> NO_WATCH_VREG
                     };
                     let src1_raw: u32 = match arity >= 2u8 {
-                        true -> normalize_watch_vreg(inst.src1_vreg, vreg_count),
+                        true -> normalize_watch_vreg(instruction.src1_vreg, virtual_register_count),
                         false -> NO_WATCH_VREG
                     };
                     let src1: u32 = match src1_raw != src0 {
@@ -898,25 +905,25 @@ machine initial_range_scan_loop(
                         false -> {
                             let next_prop_count: u64 = match record_prop {
                                 true -> {
-                                    prop_indices[prop_count] = inst_idx as u32;
+                                    prop_indices[prop_count] = instruction_index as u32;
                                     prop_count + 1u64
                                 },
                                 false -> prop_count
                             };
-                            let derived: |eg|::ValueRange = derive_inst_range(inst, @ranges[..]);
-                            let existing: |eg|::ValueRange = ranges[dst_idx];
-                            let updated: |eg|::ValueRange = match derived.has {
-                                true -> |eg|::range_refine(existing, derived),
+                            let derived: |egraph_store|::ValueRange = derive_inst_range(instruction, @ranges[..]);
+                            let existing: |egraph_store|::ValueRange = ranges[destination_index];
+                            let updated: |egraph_store|::ValueRange = match derived.has {
+                                true -> |egraph_store|::range_refine(existing, derived),
                                 false -> existing
                             };
                             let changed: bool8 = !value_range_equal(updated, existing);
                             match !changed {
                                 true ->
                                     initial_range_scan_loop(
-                                        insts,
-                                        def_counts,
-                                        vreg_count,
-                                        inst_idx + 1u64,
+                                        instructions,
+                                        definition_counts,
+                                        virtual_register_count,
+                                        instruction_index + 1u64,
                                         ranges,
                                         prop_indices,
                                         in_worklist,
@@ -926,49 +933,50 @@ machine initial_range_scan_loop(
                                         refinements
                                     ),
                                 false -> {
-                                    ranges[dst_idx] = updated;
-                                    let next_refs: u64 = match refinements < 18446744073709551615u64 {
+                                    ranges[destination_index] = updated;
+                                    let next_references: u64 = match refinements < 18446744073709551615u64 {
                                         true -> refinements + 1u64,
                                         false -> refinements
                                     };
-                                    match in_worklist[dst_idx] {
+                                    match in_worklist[destination_index] {
                                         true ->
                                             initial_range_scan_loop(
-                                                insts,
-                                                def_counts,
-                                                vreg_count,
-                                                inst_idx + 1u64,
+                                                instructions,
+                                                definition_counts,
+                                                virtual_register_count,
+                                                instruction_index + 1u64,
                                                 ranges,
                                                 prop_indices,
                                                 in_worklist,
                                                 worklist,
                                                 next_prop_count,
                                                 q_tail,
-                                                next_refs
+                                                next_references
                                             ),
                                         false -> {
                                             match q_tail < worklist.length {
-                                                false -> InitialScanOutcome {
+                                                false ->
+                                                    InitialScanOutcome {
                                                         ok: false,
                                                         prop_count: next_prop_count,
                                                         q_tail: q_tail,
-                                                        refinements: next_refs
+                                                        refinements: next_references
                                                     },
                                                 true -> {
-                                                    in_worklist[dst_idx] = true;
-                                                    worklist[q_tail] = inst.dst_vreg;
+                                                    in_worklist[destination_index] = true;
+                                                    worklist[q_tail] = instruction.dst_vreg;
                                                     initial_range_scan_loop(
-                                                        insts,
-                                                        def_counts,
-                                                        vreg_count,
-                                                        inst_idx + 1u64,
+                                                        instructions,
+                                                        definition_counts,
+                                                        virtual_register_count,
+                                                        instruction_index + 1u64,
                                                         ranges,
                                                         prop_indices,
                                                         in_worklist,
                                                         worklist,
                                                         next_prop_count,
                                                         q_tail + 1u64,
-                                                        next_refs
+                                                        next_references
                                                     )
                                                 }
                                             }
@@ -986,17 +994,17 @@ machine initial_range_scan_loop(
 }
 
 machine count_watch_vreg(
-    vreg: u32,
-    vreg_count: u64,
+    virtual_register: u32,
+    virtual_register_count: u64,
     watch_counts: @mutable [u32]
 ) -> bool8
-    requires vreg_count <= watch_counts.length
+    requires virtual_register_count <= watch_counts.length
 {
-    let outcome: bool8 = match vreg == NO_WATCH_VREG {
+    let outcome: bool8 = match virtual_register == NO_WATCH_VREG {
         true -> true,
         false -> {
-            let index: u64 = vreg as u64;
-            match index < vreg_count {
+            let index: u64 = virtual_register as u64;
+            match index < virtual_register_count {
                 false -> false,
                 true -> {
                     let current: u32 = watch_counts[index];
@@ -1015,40 +1023,40 @@ machine count_watch_vreg(
 }
 
 machine count_watches_loop(
-    insts: @[RangePropInst],
+    instructions: @[RangePropInst],
     prop_indices: @[u32],
     prop_count: u64,
-    vreg_count: u64,
+    virtual_register_count: u64,
     p_idx: u64,
     watch_counts: @mutable [u32]
 ) -> bool8
-    requires prop_count <= prop_indices.length && p_idx <= prop_count && vreg_count <= watch_counts.length
+    requires prop_count <= prop_indices.length && p_idx <= prop_count && virtual_register_count <= watch_counts.length
     terminates by prop_count - p_idx
 {
     let outcome: bool8 = match p_idx < prop_count {
         false -> true,
         true -> {
-            let inst_pos: u64 = prop_indices[p_idx] as u64;
-            match inst_pos < insts.length {
+            let instruction_position: u64 = prop_indices[p_idx] as u64;
+            match instruction_position < instructions.length {
                 false -> false,
                 true -> {
-                    let inst: RangePropInst = insts[inst_pos];
-                    let arity: u8 = prop_input_arity(inst.kind);
+                    let instruction: RangePropInst = instructions[instruction_position];
+                    let arity: u8 = prop_input_arity(instruction.kind);
                     let src0: u32 = match arity > 0u8 {
-                        true -> normalize_watch_vreg(inst.src0_vreg, vreg_count),
+                        true -> normalize_watch_vreg(instruction.src0_vreg, virtual_register_count),
                         false -> NO_WATCH_VREG
                     };
                     let src1_raw: u32 = match arity >= 2u8 {
-                        true -> normalize_watch_vreg(inst.src1_vreg, vreg_count),
+                        true -> normalize_watch_vreg(instruction.src1_vreg, virtual_register_count),
                         false -> NO_WATCH_VREG
                     };
                     let src1: u32 = match src1_raw != src0 {
                         true -> src1_raw,
                         false -> NO_WATCH_VREG
                     };
-                    match count_watch_vreg(src0, vreg_count, watch_counts) && count_watch_vreg(src1, vreg_count, watch_counts) {
+                    match count_watch_vreg(src0, virtual_register_count, watch_counts) && count_watch_vreg(src1, virtual_register_count, watch_counts) {
                         false -> false,
-                        true -> count_watches_loop(insts, prop_indices, prop_count, vreg_count, p_idx + 1u64, watch_counts)
+                        true -> count_watches_loop(instructions, prop_indices, prop_count, virtual_register_count, p_idx + 1u64, watch_counts)
                     }
                 }
             }
@@ -1063,19 +1071,22 @@ data WatchPrefixOutcome [copy] {
 }
 
 machine build_watch_offsets_loop(
-    vreg_count: u64,
+    virtual_register_count: u64,
     index: u64,
     running: u64,
     watch_counts: @mutable [u32],
     watch_offsets: @mutable [u32]
 ) -> WatchPrefixOutcome
-    requires vreg_count <= watch_counts.length && vreg_count < watch_offsets.length && index <= vreg_count && running <= 4294967295u64
+    requires virtual_register_count <= watch_counts.length
+        && virtual_register_count < watch_offsets.length
+        && index <= virtual_register_count
+        && running <= 4294967295u64
     ensures result.total <= 4294967295u64
-    terminates by vreg_count - index
+    terminates by virtual_register_count - index
 {
-    let outcome: WatchPrefixOutcome = match index < vreg_count {
+    let outcome: WatchPrefixOutcome = match index < virtual_register_count {
         false -> {
-            watch_offsets[vreg_count] = running as u32;
+            watch_offsets[virtual_register_count] = running as u32;
             WatchPrefixOutcome { ok: true, total: running }
         },
         true -> {
@@ -1084,7 +1095,7 @@ machine build_watch_offsets_loop(
             watch_counts[index] = running as u32;
             match count <= 4294967295u64 - running {
                 false -> WatchPrefixOutcome { ok: false, total: 0u64 },
-                true -> build_watch_offsets_loop(vreg_count, index + 1u64, running + count, watch_counts, watch_offsets)
+                true -> build_watch_offsets_loop(virtual_register_count, index + 1u64, running + count, watch_counts, watch_offsets)
             }
         }
     };
@@ -1092,19 +1103,19 @@ machine build_watch_offsets_loop(
 }
 
 machine push_watch_entry(
-    vreg: u32,
+    virtual_register: u32,
     prop_u32: u32,
-    vreg_count: u64,
+    virtual_register_count: u64,
     watch_cursors: @mutable [u32],
     watch_props: @mutable [u32]
 ) -> bool8
-    requires vreg_count <= watch_cursors.length
+    requires virtual_register_count <= watch_cursors.length
 {
-    let outcome: bool8 = match vreg == NO_WATCH_VREG {
+    let outcome: bool8 = match virtual_register == NO_WATCH_VREG {
         true -> true,
         false -> {
-            let index: u64 = vreg as u64;
-            match index < vreg_count {
+            let index: u64 = virtual_register as u64;
+            match index < virtual_register_count {
                 false -> false,
                 true -> {
                     let slot: u64 = watch_cursors[index] as u64;
@@ -1124,32 +1135,32 @@ machine push_watch_entry(
 }
 
 machine fill_watches_loop(
-    insts: @[RangePropInst],
+    instructions: @[RangePropInst],
     prop_indices: @[u32],
     prop_count: u64,
-    vreg_count: u64,
+    virtual_register_count: u64,
     p_idx: u64,
     watch_cursors: @mutable [u32],
     watch_props: @mutable [u32]
 ) -> bool8
-    requires prop_count <= prop_indices.length && prop_count <= 4294967294u64 && p_idx <= prop_count && vreg_count <= watch_cursors.length
+    requires prop_count <= prop_indices.length && prop_count <= 4294967294u64 && p_idx <= prop_count && virtual_register_count <= watch_cursors.length
     terminates by prop_count - p_idx
 {
     let outcome: bool8 = match p_idx < prop_count {
         false -> true,
         true -> {
-            let inst_pos: u64 = prop_indices[p_idx] as u64;
-            match inst_pos < insts.length {
+            let instruction_position: u64 = prop_indices[p_idx] as u64;
+            match instruction_position < instructions.length {
                 false -> false,
                 true -> {
-                    let inst: RangePropInst = insts[inst_pos];
-                    let arity: u8 = prop_input_arity(inst.kind);
+                    let instruction: RangePropInst = instructions[instruction_position];
+                    let arity: u8 = prop_input_arity(instruction.kind);
                     let src0: u32 = match arity > 0u8 {
-                        true -> normalize_watch_vreg(inst.src0_vreg, vreg_count),
+                        true -> normalize_watch_vreg(instruction.src0_vreg, virtual_register_count),
                         false -> NO_WATCH_VREG
                     };
                     let src1_raw: u32 = match arity >= 2u8 {
-                        true -> normalize_watch_vreg(inst.src1_vreg, vreg_count),
+                        true -> normalize_watch_vreg(instruction.src1_vreg, virtual_register_count),
                         false -> NO_WATCH_VREG
                     };
                     let src1: u32 = match src1_raw != src0 {
@@ -1157,15 +1168,15 @@ machine fill_watches_loop(
                         false -> NO_WATCH_VREG
                     };
                     let prop_u32: u32 = p_idx as u32;
-                    match push_watch_entry(src0, prop_u32, vreg_count, watch_cursors, watch_props) && push_watch_entry(
+                    match push_watch_entry(src0, prop_u32, virtual_register_count, watch_cursors, watch_props) && push_watch_entry(
                             src1,
                             prop_u32,
-                            vreg_count,
+                            virtual_register_count,
                             watch_cursors,
                             watch_props
                         ) {
                         false -> false,
-                        true -> fill_watches_loop(insts, prop_indices, prop_count, vreg_count, p_idx + 1u64, watch_cursors, watch_props)
+                        true -> fill_watches_loop(instructions, prop_indices, prop_count, virtual_register_count, p_idx + 1u64, watch_cursors, watch_props)
                     }
                 }
             }
@@ -1181,13 +1192,13 @@ data WatchEvalOutcome [copy] {
 }
 
 machine eval_watched_props_loop(
-    insts: @[RangePropInst],
+    instructions: @[RangePropInst],
     prop_indices: @[u32],
     watch_props: @[u32],
     w_idx: u64,
     w_end: u64,
-    vreg_count: u64,
-    ranges: @mutable [|eg|::ValueRange],
+    virtual_register_count: u64,
+    ranges: @mutable [|egraph_store|::ValueRange],
     in_worklist: @mutable [bool8],
     pop_counts: @[u8],
     worklist: @mutable [u32],
@@ -1196,9 +1207,9 @@ machine eval_watched_props_loop(
 ) -> WatchEvalOutcome
     requires w_idx <= w_end
         && w_end <= watch_props.length
-        && vreg_count <= ranges.length
-        && vreg_count <= in_worklist.length
-        && vreg_count <= pop_counts.length
+        && virtual_register_count <= ranges.length
+        && virtual_register_count <= in_worklist.length
+        && virtual_register_count <= pop_counts.length
         && q_tail <= worklist.length
     ensures result.q_tail >= q_tail && result.q_tail <= worklist.length
     terminates by w_end - w_idx
@@ -1210,21 +1221,21 @@ machine eval_watched_props_loop(
             match p_idx < prop_indices.length {
                 false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: refinements },
                 true -> {
-                    let inst_pos: u64 = prop_indices[p_idx] as u64;
-                    match inst_pos < insts.length {
+                    let instruction_position: u64 = prop_indices[p_idx] as u64;
+                    match instruction_position < instructions.length {
                         false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: refinements },
                         true -> {
-                            let inst: RangePropInst = insts[inst_pos];
-                            let dst_idx: u64 = inst.dst_vreg as u64;
-                            match inst.dst_vreg != NO_WATCH_VREG && dst_idx < vreg_count {
+                            let instruction: RangePropInst = instructions[instruction_position];
+                            let destination_index: u64 = instruction.dst_vreg as u64;
+                            match instruction.dst_vreg != NO_WATCH_VREG && destination_index < virtual_register_count {
                                 false ->
                                     eval_watched_props_loop(
-                                        insts,
+                                        instructions,
                                         prop_indices,
                                         watch_props,
                                         w_idx + 1u64,
                                         w_end,
-                                        vreg_count,
+                                        virtual_register_count,
                                         ranges,
                                         in_worklist,
                                         pop_counts,
@@ -1233,22 +1244,22 @@ machine eval_watched_props_loop(
                                         refinements
                                     ),
                                 true -> {
-                                    let derived: |eg|::ValueRange = derive_inst_range(inst, @ranges[..]);
-                                    let existing: |eg|::ValueRange = ranges[dst_idx];
-                                    let updated: |eg|::ValueRange = match derived.has {
-                                        true -> |eg|::range_refine(existing, derived),
+                                    let derived: |egraph_store|::ValueRange = derive_inst_range(instruction, @ranges[..]);
+                                    let existing: |egraph_store|::ValueRange = ranges[destination_index];
+                                    let updated: |egraph_store|::ValueRange = match derived.has {
+                                        true -> |egraph_store|::range_refine(existing, derived),
                                         false -> existing
                                     };
                                     let changed: bool8 = !value_range_equal(updated, existing);
                                     match !changed {
                                         true ->
                                             eval_watched_props_loop(
-                                                insts,
+                                                instructions,
                                                 prop_indices,
                                                 watch_props,
                                                 w_idx + 1u64,
                                                 w_end,
-                                                vreg_count,
+                                                virtual_register_count,
                                                 ranges,
                                                 in_worklist,
                                                 pop_counts,
@@ -1257,46 +1268,46 @@ machine eval_watched_props_loop(
                                                 refinements
                                             ),
                                         false -> {
-                                            ranges[dst_idx] = updated;
-                                            let next_refs: u64 = match refinements < 18446744073709551615u64 {
+                                            ranges[destination_index] = updated;
+                                            let next_references: u64 = match refinements < 18446744073709551615u64 {
                                                 true -> refinements + 1u64,
                                                 false -> refinements
                                             };
-                                            match !in_worklist[dst_idx] && pop_counts[dst_idx] < 4u8 {
+                                            match !in_worklist[destination_index] && pop_counts[destination_index] < 4u8 {
                                                 false ->
                                                     eval_watched_props_loop(
-                                                        insts,
+                                                        instructions,
                                                         prop_indices,
                                                         watch_props,
                                                         w_idx + 1u64,
                                                         w_end,
-                                                        vreg_count,
+                                                        virtual_register_count,
                                                         ranges,
                                                         in_worklist,
                                                         pop_counts,
                                                         worklist,
                                                         q_tail,
-                                                        next_refs
+                                                        next_references
                                                     ),
                                                 true -> {
                                                     match q_tail < worklist.length {
-                                                        false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: next_refs },
+                                                        false -> WatchEvalOutcome { ok: false, q_tail: q_tail, refinements: next_references },
                                                         true -> {
-                                                            in_worklist[dst_idx] = true;
-                                                            worklist[q_tail] = inst.dst_vreg;
+                                                            in_worklist[destination_index] = true;
+                                                            worklist[q_tail] = instruction.dst_vreg;
                                                             eval_watched_props_loop(
-                                                                insts,
+                                                                instructions,
                                                                 prop_indices,
                                                                 watch_props,
                                                                 w_idx + 1u64,
                                                                 w_end,
-                                                                vreg_count,
+                                                                virtual_register_count,
                                                                 ranges,
                                                                 in_worklist,
                                                                 pop_counts,
                                                                 worklist,
                                                                 q_tail + 1u64,
-                                                                next_refs
+                                                                next_references
                                                             )
                                                         }
                                                     }
@@ -1316,13 +1327,13 @@ machine eval_watched_props_loop(
 }
 
 machine range_worklist_loop(
-    insts: @[RangePropInst],
+    instructions: @[RangePropInst],
     prop_indices: @[u32],
     prop_count: u64,
-    vreg_count: u64,
+    virtual_register_count: u64,
     watch_offsets: @[u32],
     watch_props: @[u32],
-    ranges: @mutable [|eg|::ValueRange],
+    ranges: @mutable [|egraph_store|::ValueRange],
     in_worklist: @mutable [bool8],
     pop_counts: @mutable [u8],
     worklist: @mutable [u32],
@@ -1331,10 +1342,10 @@ machine range_worklist_loop(
     refinements: u64,
     pops: u64
 ) -> PropagateRangesOutcome
-    requires vreg_count < watch_offsets.length
-        && vreg_count <= ranges.length
-        && vreg_count <= in_worklist.length
-        && vreg_count <= pop_counts.length
+    requires virtual_register_count < watch_offsets.length
+        && virtual_register_count <= ranges.length
+        && virtual_register_count <= in_worklist.length
+        && virtual_register_count <= pop_counts.length
         && q_head <= q_tail
         && q_tail <= worklist.length
     terminates by worklist.length - q_head
@@ -1347,19 +1358,19 @@ machine range_worklist_loop(
                 worklist_pops: pops
             },
         true -> {
-            let vreg_idx: u64 = worklist[q_head] as u64;
-            match vreg_idx < vreg_count {
+            let virtual_register_index: u64 = worklist[q_head] as u64;
+            match virtual_register_index < virtual_register_count {
                 false -> invalid_propagate_outcome(),
                 true -> {
-                    in_worklist[vreg_idx] = false;
-                    let cur_pops: u8 = pop_counts[vreg_idx];
-                    match cur_pops >= 4u8 {
+                    in_worklist[virtual_register_index] = false;
+                    let current_pops: u8 = pop_counts[virtual_register_index];
+                    match current_pops >= 4u8 {
                         true ->
                             range_worklist_loop(
-                                insts,
+                                instructions,
                                 prop_indices,
                                 prop_count,
-                                vreg_count,
+                                virtual_register_count,
                                 watch_offsets,
                                 watch_props,
                                 ranges,
@@ -1372,23 +1383,23 @@ machine range_worklist_loop(
                                 pops
                             ),
                         false -> {
-                            pop_counts[vreg_idx] = cur_pops + 1u8;
+                            pop_counts[virtual_register_index] = current_pops + 1u8;
                             let next_pops: u64 = match pops < 18446744073709551615u64 {
                                 true -> pops + 1u64,
                                 false -> pops
                             };
-                            let start: u64 = watch_offsets[vreg_idx] as u64;
-                            let end: u64 = watch_offsets[vreg_idx + 1u64] as u64;
+                            let start: u64 = watch_offsets[virtual_register_index] as u64;
+                            let end: u64 = watch_offsets[virtual_register_index + 1u64] as u64;
                             match start <= end && end <= watch_props.length {
                                 false -> invalid_propagate_outcome(),
                                 true -> {
                                     let step: WatchEvalOutcome = eval_watched_props_loop(
-                                        insts,
+                                        instructions,
                                         prop_indices,
                                         watch_props,
                                         start,
                                         end,
-                                        vreg_count,
+                                        virtual_register_count,
                                         ranges,
                                         in_worklist,
                                         @pop_counts[..],
@@ -1400,10 +1411,10 @@ machine range_worklist_loop(
                                         true -> invalid_propagate_outcome(),
                                         false ->
                                             range_worklist_loop(
-                                                insts,
+                                                instructions,
                                                 prop_indices,
                                                 prop_count,
-                                                vreg_count,
+                                                virtual_register_count,
                                                 watch_offsets,
                                                 watch_props,
                                                 ranges,
@@ -1430,7 +1441,7 @@ machine range_worklist_loop(
 public machine propagate_function_vreg_ranges_csr(
     insts: @[RangePropInst],
     def_counts: @[u32],
-    ranges: @mutable [|eg|::ValueRange],
+    ranges: @mutable [|egraph_store|::ValueRange],
     prop_indices_scratch: @mutable [u32],
     watch_counts_scratch: @mutable [u32],
     watch_offsets_scratch: @mutable [u32],
@@ -1439,16 +1450,17 @@ public machine propagate_function_vreg_ranges_csr(
     pop_counts_scratch: @mutable [u8],
     worklist_scratch: @mutable [u32]
 ) -> PropagateRangesOutcome {
-    let vreg_count: u64 = ranges.length;
-    let outcome: PropagateRangesOutcome = match vreg_count <= def_counts.length && vreg_count <= watch_counts_scratch.length && vreg_count < watch_offsets_scratch.length
-            && vreg_count <= in_worklist_scratch.length && vreg_count <= pop_counts_scratch.length && insts.length <= 4294967294u64 && prop_indices_scratch.length <= 4294967294u64 {
+    let virtual_register_count: u64 = ranges.length;
+    let outcome: PropagateRangesOutcome = match virtual_register_count <= def_counts.length && virtual_register_count <= watch_counts_scratch.length
+            && virtual_register_count < watch_offsets_scratch.length && virtual_register_count <= in_worklist_scratch.length && virtual_register_count <= pop_counts_scratch.length
+            && insts.length <= 4294967294u64 && prop_indices_scratch.length <= 4294967294u64 {
         false -> invalid_propagate_outcome(),
         true -> {
-            zero_prop_scratch_loop(vreg_count, 0u64, watch_counts_scratch, in_worklist_scratch, pop_counts_scratch);
+            zero_prop_scratch_loop(virtual_register_count, 0u64, watch_counts_scratch, in_worklist_scratch, pop_counts_scratch);
             let scanned: InitialScanOutcome = initial_range_scan_loop(
                 insts,
                 def_counts,
-                vreg_count,
+                virtual_register_count,
                 0u64,
                 ranges,
                 prop_indices_scratch,
@@ -1470,11 +1482,11 @@ public machine propagate_function_vreg_ranges_csr(
                                 worklist_pops: 0u64
                             },
                         false -> {
-                            match count_watches_loop(insts, @prop_indices_scratch[..], scanned.prop_count, vreg_count, 0u64, watch_counts_scratch) {
+                            match count_watches_loop(insts, @prop_indices_scratch[..], scanned.prop_count, virtual_register_count, 0u64, watch_counts_scratch) {
                                 false -> invalid_propagate_outcome(),
                                 true -> {
                                     let prefix: WatchPrefixOutcome = build_watch_offsets_loop(
-                                        vreg_count,
+                                        virtual_register_count,
                                         0u64,
                                         0u64,
                                         watch_counts_scratch,
@@ -1487,7 +1499,7 @@ public machine propagate_function_vreg_ranges_csr(
                                                     insts,
                                                     @prop_indices_scratch[..],
                                                     scanned.prop_count,
-                                                    vreg_count,
+                                                    virtual_register_count,
                                                     0u64,
                                                     watch_counts_scratch,
                                                     watch_props_scratch
@@ -1498,7 +1510,7 @@ public machine propagate_function_vreg_ranges_csr(
                                                         insts,
                                                         @prop_indices_scratch[..],
                                                         scanned.prop_count,
-                                                        vreg_count,
+                                                        virtual_register_count,
                                                         @watch_offsets_scratch[..],
                                                         @watch_props_scratch[..],
                                                         ranges,

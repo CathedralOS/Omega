@@ -115,14 +115,14 @@ machine resolve_callable_role_argument(
 machine resolve_declaration_role_argument(
     inp: StaticArgResolutionInputs
 ) -> u32 {
-    let local_param: u32 = match {
+    let local_parameter: u32 = match {
         inp.has_owner -> CALL_SYM_INVALID,
         inp.machine_type_param != CALL_SYM_INVALID -> inp.machine_type_param,
         inp.machine_callable_param != CALL_SYM_INVALID -> inp.machine_callable_param,
         _ -> inp.machine_conformance_param
     };
     transition {
-        local_param != CALL_SYM_INVALID -> local_param,
+        local_parameter != CALL_SYM_INVALID -> local_parameter,
         inp.top_conformance != CALL_SYM_INVALID -> inp.top_conformance,
         inp.top_const != CALL_SYM_INVALID && inp.top_builtin_or_data != CALL_SYM_INVALID -> CALL_SYM_INVALID,
         inp.top_const != CALL_SYM_INVALID -> inp.top_const,
@@ -253,13 +253,13 @@ public machine resolve_role_argument(
     runtime_subject_sym: u32,
     static_fallback_sym: u32
 ) -> RoleArgOutcome {
-    let binder_sym: u32 = match is_single_segment {
+    let binder_symbol: u32 = match is_single_segment {
         true -> find_role_binder(binders, 0u64, name_hash, role),
         false -> CALL_SYM_INVALID
     };
-    let outcome: RoleArgOutcome = match binder_sym != CALL_SYM_INVALID {
+    let outcome: RoleArgOutcome = match binder_symbol != CALL_SYM_INVALID {
         true -> RoleArgOutcome {
-                selected_symbol: binder_sym,
+                selected_symbol: binder_symbol,
                 consulted_runtime_subject: false
             },
         false ->
@@ -294,11 +294,11 @@ machine walk_proposition_scope_chain(
     let outcome: u32 = match budget == 0u64 || cur_idx == CALL_SYM_INVALID {
         true -> CALL_SYM_INVALID,
         false -> {
-            let idx_u64: u64 = cur_idx as u64;
-            match idx_u64 < scopes.length {
+            let index_u64: u64 = cur_idx as u64;
+            match index_u64 < scopes.length {
                 false -> CALL_SYM_INVALID,
                 true -> {
-                    let node: ScopeChainNode = scopes[idx_u64];
+                    let node: ScopeChainNode = scopes[index_u64];
                     match node.lexical_binder_sym != CALL_SYM_INVALID {
                         true -> node.lexical_binder_sym,
                         false -> walk_proposition_scope_chain(scopes, node.parent_idx, budget - 1u64)

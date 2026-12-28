@@ -159,12 +159,12 @@ pub fn field_matches_carrier(
 
 fn declared_operands<'a>(
     module: &'a TerminalModule,
-    ty: terminal_psi::TerminalIdentityIndex,
+    value_type: terminal_psi::TerminalIdentityIndex,
     family: &str,
 ) -> Result<Vec<&'a str>, &'static str> {
     let identity = module
         .identities
-        .text(ty)
+        .text(value_type)
         .ok_or("activation declaration lost a type")?;
     application_identity::type_identity::declared_application_operands(
         identity,
@@ -179,12 +179,12 @@ fn declared_operands<'a>(
 fn declares_worker(
     module: &TerminalModule,
     selected: terminal_psi::TerminalPreparedActivationEntry,
-    ty: terminal_psi::TerminalIdentityIndex,
+    value_type: terminal_psi::TerminalIdentityIndex,
     family: &str,
     first_argument_region: u32,
     reply: Option<&str>,
 ) -> Result<bool, &'static str> {
-    let outer = declared_operands(module, ty, family)?;
+    let outer = declared_operands(module, value_type, family)?;
     let owner_args = |identity, family| {
         application_identity::type_identity::declared_application_operands(
             identity,
@@ -603,8 +603,8 @@ fn worker_application_commitment(
     let (_, value) = terminal_psi::TerminalActivationStorage::decode_core_argument(plan)
         .ok_or("prepare storage is not the exact core enum value")?;
     let mut commitment = MachineApplicationCommitment::new(callable)?;
-    for ty in types {
-        commitment.type_argument(ty)?;
+    for value_type in types {
+        commitment.type_argument(value_type)?;
     }
     commitment.machine_argument(worker)?;
     commitment.const_argument(&value)?;

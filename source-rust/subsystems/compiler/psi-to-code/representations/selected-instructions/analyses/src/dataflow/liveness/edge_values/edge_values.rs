@@ -418,22 +418,22 @@ pub(crate) fn validate_transports_reusing(
                     | SelectedBlockOrigin::EdgeTransfer { .. } => return Err(mismatch()),
                 }
                 validate_case_transport(function_index, &index, block, edge, destination)?;
-                let target_params = index.parameters_slice(edge.block);
+                let target_parameters = index.parameters_slice(edge.block);
                 if edge.bindings.len() > 16 {
-                    let mut seen_params = Vec::with_capacity(edge.bindings.len());
+                    let mut seen_parameters = Vec::with_capacity(edge.bindings.len());
                     for binding in &edge.bindings {
-                        seen_params.push(binding.semantic.parameter);
+                        seen_parameters.push(binding.semantic.parameter);
                     }
-                    seen_params.sort_unstable();
-                    if seen_params.windows(2).any(|pair| pair[0] == pair[1]) {
+                    seen_parameters.sort_unstable();
+                    if seen_parameters.windows(2).any(|pair| pair[0] == pair[1]) {
                         return Err(mismatch());
                     }
                 }
                 let mut validated_param_mask = 0u64;
-                for (binding_idx, binding) in edge.bindings.iter().enumerate() {
+                for (binding_index, binding) in edge.bindings.iter().enumerate() {
                     if edge.bindings.len() <= 16
-                        && binding_idx > 0
-                        && edge.bindings[..binding_idx]
+                        && binding_index > 0
+                        && edge.bindings[..binding_index]
                             .iter()
                             .any(|other| other.semantic.parameter == binding.semantic.parameter)
                     {
@@ -442,7 +442,7 @@ pub(crate) fn validate_transports_reusing(
                     let mut first_dest: Option<&VirtualRegister> = None;
                     let mut first_dest_pos = 0usize;
                     let mut multi_dest = false;
-                    for (param_position, &(_, reg_pos)) in target_params.iter().enumerate() {
+                    for (param_position, &(_, reg_pos)) in target_parameters.iter().enumerate() {
                         if let Some(register) = function.virtual_registers.get(reg_pos)
                             && matches!(
                                 register.origin,
@@ -477,7 +477,7 @@ pub(crate) fn validate_transports_reusing(
                         }
                     }
                 }
-                for (param_position, &(_, reg_pos)) in target_params.iter().enumerate() {
+                for (param_position, &(_, reg_pos)) in target_parameters.iter().enumerate() {
                     if param_position < 64 && (validated_param_mask & (1u64 << param_position)) != 0
                     {
                         continue;
@@ -625,41 +625,41 @@ fn spill_reload_slot(
     use selected_instructions::{
         FrameStorageSlotId, LocalStorageSlotId, SelectedInstructionKind, SelectedMemoryAccessRole,
     };
-    let vreg = index.unique_register(pointer)?;
-    let origin_inst = vreg.origin.origin_instruction()?;
+    let virtual_register = index.unique_register(pointer)?;
+    let origin_instruction = virtual_register.origin.origin_instruction()?;
     let load_pos = block
         .instructions
         .iter()
-        .position(|inst| inst.id == origin_inst)?;
-    let load_inst = &block.instructions[load_pos];
+        .position(|inst| inst.id == origin_instruction)?;
+    let load_instruction = &block.instructions[load_pos];
     let spill_slot = if let (
         SelectedInstructionKind::Load64Frame {
             slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }),
             byte_offset: 0,
         },
         [output],
-    ) = (load_inst.kind, load_inst.operands.as_slice())
+    ) = (load_instruction.kind, load_instruction.operands.as_slice())
         && output.virtual_register == pointer
         && output.access == RegisterOperandAccess::Def
     {
         slot
     } else if let (SelectedInstructionKind::Load64 { byte_offset: 0 }, [address, output]) =
-        (load_inst.kind, load_inst.operands.as_slice())
+        (load_instruction.kind, load_instruction.operands.as_slice())
         && address.access == RegisterOperandAccess::Use
         && output.virtual_register == pointer
         && output.access == RegisterOperandAccess::Def
     {
-        let addr_vreg = index.unique_register(address.virtual_register)?;
-        let VirtualRegisterOrigin::SpillAddress { instruction, .. } = addr_vreg.origin else {
+        let address_vreg = index.unique_register(address.virtual_register)?;
+        let VirtualRegisterOrigin::SpillAddress { instruction, .. } = address_vreg.origin else {
             return None;
         };
-        let addr_pos = block.instructions[..load_pos]
+        let address_position = block.instructions[..load_pos]
             .iter()
             .position(|inst| inst.id == instruction)?;
         let SelectedInstructionKind::FrameAddress {
             slot: FrameStorageSlotId::Local(slot @ LocalStorageSlotId::Spill { .. }),
             byte_offset: 0,
-        } = block.instructions[addr_pos].kind
+        } = block.instructions[address_position].kind
         else {
             return None;
         };

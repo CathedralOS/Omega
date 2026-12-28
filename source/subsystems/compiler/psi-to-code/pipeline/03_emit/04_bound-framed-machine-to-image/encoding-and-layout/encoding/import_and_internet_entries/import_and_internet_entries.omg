@@ -84,7 +84,7 @@ machine empty_operand(
 machine empty_body(
 ) -> EncodedImportBody {
     let zeros: [u8; 32];
-    let ops: [ImportOperand; 4] = [
+    let operands: [ImportOperand; 4] = [
         empty_operand(),
         empty_operand(),
         empty_operand(),
@@ -93,23 +93,23 @@ machine empty_body(
     EncodedImportBody {
         bytes: zeros,
         byte_len: 0u64,
-        operands: ops,
+        operands: operands,
         operand_count: 0u64
     }
 }
 
 machine write_u32_le(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     offset: u64,
     word: u32
 )
-    requires out.length >= 4u64
-    requires offset <= out.length - 4u64
+    requires output_bytes.length >= 4u64
+    requires offset <= output_bytes.length - 4u64
 {
-    out[offset] = (word & 0xffu32) as u8;
-    out[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
-    out[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
-    out[offset + 3u64] = ((word >> 24u32) & 0xffu32) as u8;
+    output_bytes[offset] = (word & 0xffu32) as u8;
+    output_bytes[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
+    output_bytes[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
+    output_bytes[offset + 3u64] = ((word >> 24u32) & 0xffu32) as u8;
 }
 
 // 1:1 port of `imports.rs::encode_import_program` template & resolver synthesis.
@@ -129,13 +129,13 @@ public machine encode_import_template(
             mutable right_slice: [u8; 32];
             right_slice[0u64] = 0xffu8;
             right_slice[1u64] = 0x25u8;
-            mutable ops: [ImportOperand; 4] = [
+            mutable operands: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
                 empty_operand(),
                 empty_operand()
             ];
-            ops[0u64] = ImportOperand {
+            operands[0u64] = ImportOperand {
                 offset: 2u64,
                 kind: OP_KIND_X86_REL32,
                 scale: 0u8,
@@ -147,7 +147,7 @@ public machine encode_import_template(
                 body: EncodedImportBody {
                     bytes: right_slice,
                     byte_len: 6u64,
-                    operands: ops,
+                    operands: operands,
                     operand_count: 1u64
                 },
                 has_resolver: false,
@@ -159,19 +159,19 @@ public machine encode_import_template(
             write_u32_le(@mutable second_slice[..], 0u64, 0x90000010u32);
             write_u32_le(@mutable second_slice[..], 4u64, 0xf9400210u32);
             write_u32_le(@mutable second_slice[..], 8u64, 0xd61f0200u32);
-            mutable ops: [ImportOperand; 4] = [
+            mutable operands: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
                 empty_operand(),
                 empty_operand()
             ];
-            ops[0u64] = ImportOperand {
+            operands[0u64] = ImportOperand {
                 offset: 0u64,
                 kind: OP_KIND_AARCH64_PAGE21,
                 scale: 0u8,
                 target: OP_TARGET_BINDING_SLOT
             };
-            ops[1u64] = ImportOperand {
+            operands[1u64] = ImportOperand {
                 offset: 4u64,
                 kind: OP_KIND_AARCH64_PAGE_OFF12,
                 scale: 3u8,
@@ -183,7 +183,7 @@ public machine encode_import_template(
                 body: EncodedImportBody {
                     bytes: second_slice,
                     byte_len: 12u64,
-                    operands: ops,
+                    operands: operands,
                     operand_count: 2u64
                 },
                 has_resolver: false,
@@ -196,25 +196,25 @@ public machine encode_import_template(
             right[1u64] = 0x25u8;
             right[6u64] = 0x68u8;
             right[11u64] = 0xe9u8;
-            mutable ops: [ImportOperand; 4] = [
+            mutable operands: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
                 empty_operand(),
                 empty_operand()
             ];
-            ops[0u64] = ImportOperand {
+            operands[0u64] = ImportOperand {
                 offset: 2u64,
                 kind: OP_KIND_X86_REL32,
                 scale: 0u8,
                 target: OP_TARGET_BINDING_SLOT
             };
-            ops[1u64] = ImportOperand {
+            operands[1u64] = ImportOperand {
                 offset: 7u64,
                 kind: OP_KIND_X86_SIGNED_ORDINAL32,
                 scale: 0u8,
                 target: OP_TARGET_BINDING_ORDINAL
             };
-            ops[2u64] = ImportOperand {
+            operands[2u64] = ImportOperand {
                 offset: 12u64,
                 kind: OP_KIND_X86_REL32,
                 scale: 0u8,
@@ -252,7 +252,7 @@ public machine encode_import_template(
                 body: EncodedImportBody {
                     bytes: right,
                     byte_len: 16u64,
-                    operands: ops,
+                    operands: operands,
                     operand_count: 3u64
                 },
                 has_resolver: true,
@@ -270,25 +270,25 @@ public machine encode_import_template(
             write_u32_le(@mutable second[..], 4u64, 0xf9400211u32);
             write_u32_le(@mutable second[..], 8u64, 0x91000210u32);
             write_u32_le(@mutable second[..], 12u64, 0xd61f0220u32);
-            mutable ops: [ImportOperand; 4] = [
+            mutable operands: [ImportOperand; 4] = [
                 empty_operand(),
                 empty_operand(),
                 empty_operand(),
                 empty_operand()
             ];
-            ops[0u64] = ImportOperand {
+            operands[0u64] = ImportOperand {
                 offset: 0u64,
                 kind: OP_KIND_AARCH64_PAGE21,
                 scale: 0u8,
                 target: OP_TARGET_BINDING_SLOT
             };
-            ops[1u64] = ImportOperand {
+            operands[1u64] = ImportOperand {
                 offset: 4u64,
                 kind: OP_KIND_AARCH64_PAGE_OFF12,
                 scale: 3u8,
                 target: OP_TARGET_BINDING_SLOT
             };
-            ops[2u64] = ImportOperand {
+            operands[2u64] = ImportOperand {
                 offset: 8u64,
                 kind: OP_KIND_AARCH64_PAGE_OFF12,
                 scale: 0u8,
@@ -333,7 +333,7 @@ public machine encode_import_template(
                 body: EncodedImportBody {
                     bytes: second,
                     byte_len: 16u64,
-                    operands: ops,
+                    operands: operands,
                     operand_count: 3u64
                 },
                 has_resolver: true,
@@ -358,45 +358,45 @@ public machine encode_import_template(
 
 // 1:1 port of `windows_internet.rs::encode` with stack-allocated label & fixup tables.
 machine aux_push_byte(
-    out: @mutable AuxExportCode,
+    output: @mutable AuxExportCode,
     value: u8
 ) {
-    match out.status != STATUS_OK {
+    match output.status != STATUS_OK {
         true -> {},
         false ->
-            match out.len >= 256u64 {
+            match output.len >= 256u64 {
                 true -> {
-                    out.status = STATUS_OVERFLOW;
+                    output.status = STATUS_OVERFLOW;
                 },
                 false -> {
-                    let position: u64 = out.len;
-                    out.bytes[position] = value;
-                    out.len = position + 1u64;
+                    let position: u64 = output.len;
+                    output.bytes[position] = value;
+                    output.len = position + 1u64;
                 }
             }
     };
 }
 
 machine aux_clear_bools_loop(
-    out: @mutable [bool8],
+    output: @mutable [bool8],
     index: u64,
     count: u64
 )
     requires index <= count
-    requires count <= out.length
+    requires count <= output.length
     terminates by count - index
 {
     match index < count {
         false -> {},
         true -> {
-            out[index] = false;
-            aux_clear_bools_loop(out, index + 1u64, count)
+            output[index] = false;
+            aux_clear_bools_loop(output, index + 1u64, count)
         }
     };
 }
 
 machine aux_copy_bytes_loop(
-    out: @mutable AuxExportCode,
+    output: @mutable AuxExportCode,
     raw: @[u8],
     index: u64,
     count: u64
@@ -408,30 +408,30 @@ machine aux_copy_bytes_loop(
     match index < count {
         false -> {},
         true -> {
-            aux_push_byte(out, raw[index]);
-            aux_copy_bytes_loop(out, raw, index + 1u64, count)
+            aux_push_byte(output, raw[index]);
+            aux_copy_bytes_loop(output, raw, index + 1u64, count)
         }
     };
 }
 
 machine aux_emit_steps_loop(
-    out: @mutable AuxExportCode,
+    output: @mutable AuxExportCode,
     steps: @[AuxStep],
     index: u64,
     count: u64,
     label_set: @mutable [bool8],
-    label_pos: @mutable [u64],
+    label_position: @mutable [u64],
     fixup_field: @mutable [u64],
     fixup_target: @mutable [u64],
     fixup_count: @mutable u64
 )
     requires index <= count
     requires count <= steps.length
-    requires label_set.length == label_pos.length
+    requires label_set.length == label_position.length
     requires fixup_field.length == fixup_target.length
     terminates by count - index
 {
-    match index < count && out.status == STATUS_OK {
+    match index < count && output.status == STATUS_OK {
         false -> {},
         true -> {
             let state: AuxStep = steps[index];
@@ -439,116 +439,116 @@ machine aux_emit_steps_loop(
                 0u8 ->
                     match state.raw_len > 8u64 {
                         true -> {
-                            out.status = STATUS_OVERFLOW;
+                            output.status = STATUS_OVERFLOW;
                         },
-                        false -> aux_copy_bytes_loop(out, @state.raw_bytes[..], 0u64, state.raw_len)
+                        false -> aux_copy_bytes_loop(output, @state.raw_bytes[..], 0u64, state.raw_len)
                     },
                 1u8 ->
                     match state.label_or_target >= label_set.length {
                         true -> {
-                            out.status = STATUS_LABEL_OUT_OF_RANGE;
+                            output.status = STATUS_LABEL_OUT_OF_RANGE;
                         },
                         false ->
                             match label_set[state.label_or_target] {
                                 true -> {
-                                    out.status = STATUS_DUPLICATE_LABEL;
+                                    output.status = STATUS_DUPLICATE_LABEL;
                                 },
                                 false -> {
                                     label_set[state.label_or_target] = true;
-                                    label_pos[state.label_or_target] = out.len;
+                                    label_position[state.label_or_target] = output.len;
                                 }
                             }
                     },
                 2u8 -> {
                     match state.condition {
                         0u8 -> {
-                            aux_push_byte(out, 0xebu8);
+                            aux_push_byte(output, 0xebu8);
                             let fc: u64 = $fixup_count;
                             match fc >= fixup_field.length {
                                 true -> {
-                                    out.status = STATUS_OVERFLOW;
+                                    output.status = STATUS_OVERFLOW;
                                 },
                                 false -> {
-                                    fixup_field[fc] = out.len;
+                                    fixup_field[fc] = output.len;
                                     fixup_target[fc] = state.label_or_target;
                                     $fixup_count = fc + 1u64;
-                                    aux_push_byte(out, 0u8);
+                                    aux_push_byte(output, 0u8);
                                 }
                             }
                         },
                         1u8 -> {
-                            aux_push_byte(out, 0x73u8);
+                            aux_push_byte(output, 0x73u8);
                             let fc: u64 = $fixup_count;
                             match fc >= fixup_field.length {
                                 true -> {
-                                    out.status = STATUS_OVERFLOW;
+                                    output.status = STATUS_OVERFLOW;
                                 },
                                 false -> {
-                                    fixup_field[fc] = out.len;
+                                    fixup_field[fc] = output.len;
                                     fixup_target[fc] = state.label_or_target;
                                     $fixup_count = fc + 1u64;
-                                    aux_push_byte(out, 0u8);
+                                    aux_push_byte(output, 0u8);
                                 }
                             }
                         },
                         2u8 -> {
-                            aux_push_byte(out, 0x75u8);
+                            aux_push_byte(output, 0x75u8);
                             let fc: u64 = $fixup_count;
                             match fc >= fixup_field.length {
                                 true -> {
-                                    out.status = STATUS_OVERFLOW;
+                                    output.status = STATUS_OVERFLOW;
                                 },
                                 false -> {
-                                    fixup_field[fc] = out.len;
+                                    fixup_field[fc] = output.len;
                                     fixup_target[fc] = state.label_or_target;
                                     $fixup_count = fc + 1u64;
-                                    aux_push_byte(out, 0u8);
+                                    aux_push_byte(output, 0u8);
                                 }
                             }
                         },
                         _ -> {
-                            out.status = STATUS_INVALID_RECIPE;
+                            output.status = STATUS_INVALID_RECIPE;
                         }
                     }
                 },
                 _ -> {
-                    out.status = STATUS_INVALID_RECIPE;
+                    output.status = STATUS_INVALID_RECIPE;
                 }
             };
-            aux_emit_steps_loop(out, steps, index + 1u64, count, label_set, label_pos, fixup_field, fixup_target, fixup_count)
+            aux_emit_steps_loop(output, steps, index + 1u64, count, label_set, label_position, fixup_field, fixup_target, fixup_count)
         }
     };
 }
 
 machine aux_patch_fixups_loop(
-    out: @mutable AuxExportCode,
+    output: @mutable AuxExportCode,
     label_set: @[bool8],
-    label_pos: @[u64],
+    label_position: @[u64],
     fixup_field: @[u64],
     fixup_target: @[u64],
     index: u64,
     count: u64
 )
-    requires label_set.length == label_pos.length
+    requires label_set.length == label_position.length
     requires fixup_field.length == fixup_target.length
     requires index <= count
     requires count <= fixup_field.length
     terminates by count - index
 {
-    match index < count && out.status == STATUS_OK {
+    match index < count && output.status == STATUS_OK {
         false -> {},
         true -> {
             let field: u64 = fixup_field[index];
-            let lbl: u64 = fixup_target[index];
-            match lbl >= label_set.length || !label_set[lbl] {
+            let label: u64 = fixup_target[index];
+            match label >= label_set.length || !label_set[label] {
                 true -> {
-                    out.status = STATUS_MISSING_LABEL;
+                    output.status = STATUS_MISSING_LABEL;
                 },
                 false -> {
-                    let target: u64 = label_pos[lbl];
-                    match out.len > 256u64 || field >= out.len || target > out.len {
+                    let target: u64 = label_position[label];
+                    match output.len > 256u64 || field >= output.len || target > output.len {
                         true -> {
-                            out.status = STATUS_BRANCH_OUT_OF_RANGE;
+                            output.status = STATUS_BRANCH_OUT_OF_RANGE;
                         },
                         false -> {
                             let next_pc: u64 = field + 1u64;
@@ -557,10 +557,10 @@ machine aux_patch_fixups_loop(
                                     let fwd: u64 = target -next_pc;
                                     match fwd > 127u64 {
                                         true -> {
-                                            out.status = STATUS_BRANCH_OUT_OF_RANGE;
+                                            output.status = STATUS_BRANCH_OUT_OF_RANGE;
                                         },
                                         false -> {
-                                            out.bytes[field] = fwd as u8;
+                                            output.bytes[field] = fwd as u8;
                                         }
                                     }
                                 },
@@ -568,11 +568,11 @@ machine aux_patch_fixups_loop(
                                     let bwd: u64 = next_pc - target;
                                     match bwd > 128u64 {
                                         true -> {
-                                            out.status = STATUS_BRANCH_OUT_OF_RANGE;
+                                            output.status = STATUS_BRANCH_OUT_OF_RANGE;
                                         },
                                         false -> {
-                                            let enc: u64 = 256u64 - bwd;
-                                            out.bytes[field] = (enc & 0xffu64) as u8;
+                                            let encoding: u64 = 256u64 - bwd;
+                                            output.bytes[field] = (encoding & 0xffu64) as u8;
                                         }
                                     }
                                 }
@@ -581,7 +581,7 @@ machine aux_patch_fixups_loop(
                     }
                 }
             };
-            aux_patch_fixups_loop(out, label_set, label_pos, fixup_field, fixup_target, index + 1u64, count)
+            aux_patch_fixups_loop(output, label_set, label_position, fixup_field, fixup_target, index + 1u64, count)
         }
     };
 }
@@ -599,16 +599,16 @@ public machine encode_windows_internet_steps_with_scratch(
     requires fixup_field.length == fixup_target.length
 {
     let zero_bytes: [u8; 256];
-    mutable out: AuxExportCode = AuxExportCode { status: STATUS_OK, bytes: zero_bytes, len: 0u64 };
-    let label_cap: u64 = label_set.length;
-    aux_clear_bools_loop(label_set, 0u64, label_cap);
+    mutable output: AuxExportCode = AuxExportCode { status: STATUS_OK, bytes: zero_bytes, len: 0u64 };
+    let label_capacity: u64 = label_set.length;
+    aux_clear_bools_loop(label_set, 0u64, label_capacity);
     mutable fixup_count: u64 = 0u64;
-    aux_emit_steps_loop(@mutable out, steps, 0u64, count, label_set, label_pos, fixup_field, fixup_target, @mutable fixup_count);
-    match out.status == STATUS_OK && fixup_count <= fixup_field.length {
-        true -> aux_patch_fixups_loop(@mutable out, label_set, label_pos, fixup_field, fixup_target, 0u64, fixup_count),
+    aux_emit_steps_loop(@mutable output, steps, 0u64, count, label_set, label_pos, fixup_field, fixup_target, @mutable fixup_count);
+    match output.status == STATUS_OK && fixup_count <= fixup_field.length {
+        true -> aux_patch_fixups_loop(@mutable output, label_set, label_pos, fixup_field, fixup_target, 0u64, fixup_count),
         false -> {}
     };
-    out
+    output
 }
 
 // 1:1 port of `hosted_entry.rs` failure-branch patcher for x86_64 rel32 and AArch64 imm26.

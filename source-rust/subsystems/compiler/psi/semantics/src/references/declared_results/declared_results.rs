@@ -599,11 +599,11 @@ impl DeclaredReferenceResult<'_> {
                     &leaf.path,
                     output_access,
                 )?;
-                let arg = region_argument(&region)?;
+                let argument = region_argument(&region)?;
                 super::reference_origins::result_regions::validate_input_region(
                     &*self.type_index,
-                    self.contract.structural_parameters[arg].structural_type,
-                    self.contract.structural_parameters[arg].access,
+                    self.contract.structural_parameters[argument].structural_type,
+                    self.contract.structural_parameters[argument].access,
                     &region.source_path,
                     region.access,
                 )?;

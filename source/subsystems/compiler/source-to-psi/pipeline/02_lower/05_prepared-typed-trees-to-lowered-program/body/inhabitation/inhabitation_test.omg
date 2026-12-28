@@ -1,4 +1,4 @@
-use inhabitation.omg as inh;
+use inhabitation.omg;
 
 public trait InhabitationTests {
     machine run()
@@ -34,32 +34,32 @@ machine check_reverse_link_chain(
 {
     // Three owners depend on type 4. Its field in turn requires the empty
     // type 5. Type 6 has only a self-edge, which supplies no evidence.
-    mutable contracts: [|inh|::TypeContractRow; 6];
+    mutable contracts: [|inhabitation|::TypeContractRow; 6];
     contracts[0].type_id = 1u64;
-    contracts[0].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[0].shape_kind = |inhabitation|::SHAPE_RECORD;
     contracts[0].field_end = 1u32;
     contracts[1].type_id = 2u64;
-    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[1].case_count = 1u32;
     contracts[1].field_start = 1u32;
     contracts[1].field_end = 2u32;
     contracts[2].type_id = 3u64;
-    contracts[2].shape_kind = |inh|::SHAPE_FIXED_ARRAY;
+    contracts[2].shape_kind = |inhabitation|::SHAPE_FIXED_ARRAY;
     contracts[2].array_length = 1u64;
     contracts[2].element_type_id = 4u64;
     contracts[3].type_id = 4u64;
-    contracts[3].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[3].shape_kind = |inhabitation|::SHAPE_RECORD;
     contracts[3].field_start = 2u32;
     contracts[3].field_end = 3u32;
     contracts[4].type_id = 5u64;
     contracts[4].requires_false = true;
-    contracts[4].shape_kind = |inh|::SHAPE_SUM;
+    contracts[4].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[4].case_count = extra_cases;
     contracts[5].type_id = 6u64;
-    contracts[5].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[5].shape_kind = |inhabitation|::SHAPE_RECORD;
     contracts[5].field_start = 3u32;
     contracts[5].field_end = 4u32;
-    mutable fields: [|inh|::OwnedFieldEdge; 4];
+    mutable fields: [|inhabitation|::OwnedFieldEdge; 4];
     fields[0].child_type_id = 4u64;
     fields[1].child_type_id = 4u64;
     fields[1].is_case = true;
@@ -78,8 +78,8 @@ machine check_reverse_link_chain(
     mutable link_next: [u32; 5];
     mutable queue: [u32; 6];
     type_first_link[0] = 17u32;
-    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let graph: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @contracts[..6u64],
         @fields[..4u64],
         @excluded[..],
@@ -96,18 +96,34 @@ machine check_reverse_link_chain(
     );
     match capacity < 5u64 || extra_cases > 0u32 {
         true -> {
-            require_true(graph.error_code == |inh|::EXTEND_CAPACITY && graph.type_count == 0u64);
+            require_true(graph.error_code == |inhabitation|::EXTEND_CAPACITY && graph.type_count == 0u64);
             require_true(extra_cases < 4294967295u32 || graph.error_id == 5u64);
             require_true(type_first_link[0] == 17u32 && sparse_ids[0] == 0u64 && !type_empty[4]);
         },
         false -> {
-            require_true(graph.error_code == |inh|::EXTEND_OK);
+            require_true(graph.error_code == |inhabitation|::EXTEND_OK);
             require_true(type_first_link[0] == 0u32 && link_next[0] == 0u32);
             require_true(type_empty[0] && type_empty[1] && type_empty[2] && pending_case_owner[0] == 0u32);
             require_true(type_empty[3] && type_empty[4] && !type_empty[5]);
-            require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 0u64) == |inh|::STATUS_UNKNOWN);
-            require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 2u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
-            require_true(|inh|::query_case_status(
+            require_true(|inhabitation|::query_case_status(
+                graph,
+                @sparse_ids[0u64..0u64],
+                @type_empty[..],
+                @type_first_case[..],
+                @pending_case_owner[..],
+                1u64,
+                0u64
+            ) == |inhabitation|::STATUS_UNKNOWN);
+            require_true(|inhabitation|::query_case_status(
+                graph,
+                @sparse_ids[0u64..0u64],
+                @type_empty[..],
+                @type_first_case[..],
+                @pending_case_owner[..],
+                2u64,
+                0u64
+            ) == |inhabitation|::STATUS_PROVED_EMPTY);
+            require_true(|inhabitation|::query_case_status(
                 graph,
                 @sparse_ids[0u64..0u64],
                 @type_empty[..],
@@ -115,8 +131,16 @@ machine check_reverse_link_chain(
                 @pending_case_owner[..],
                 2u64,
                 18446744073709551615u64
-            ) == |inh|::STATUS_UNKNOWN);
-            require_true(|inh|::query_case_status(graph, @sparse_ids[0u64..0u64], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 5u64, 0u64) == |inh|::STATUS_UNKNOWN);
+            ) == |inhabitation|::STATUS_UNKNOWN);
+            require_true(|inhabitation|::query_case_status(
+                graph,
+                @sparse_ids[0u64..0u64],
+                @type_empty[..],
+                @type_first_case[..],
+                @pending_case_owner[..],
+                5u64,
+                0u64
+            ) == |inhabitation|::STATUS_UNKNOWN);
         }
     };
 }
@@ -125,15 +149,15 @@ public machine test_excluded_cases_skip_links_and_validate_children()
     satisfies InhabitationTests::run
     crashes? Trap
 {
-    mutable contracts: [|inh|::TypeContractRow; 3];
+    mutable contracts: [|inhabitation|::TypeContractRow; 3];
     contracts[0].type_id = 1u64;
-    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[0].case_count = 3u32;
     contracts[0].field_end = 3u32;
     contracts[1].type_id = 2u64;
     contracts[1].requires_false = true;
     contracts[2].type_id = 3u64;
-    mutable fields: [|inh|::OwnedFieldEdge; 3];
+    mutable fields: [|inhabitation|::OwnedFieldEdge; 3];
     fields[0].is_case = true;
     fields[0].child_type_id = 3u64;
     fields[1].is_case = true;
@@ -154,8 +178,8 @@ public machine test_excluded_cases_skip_links_and_validate_children()
     mutable link_next: [u32; 3];
     mutable queue: [u32; 3];
     link_next[0] = 99u32;
-    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let graph: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @contracts[..3u64],
         @fields[..3u64],
         @excluded[..],
@@ -170,12 +194,12 @@ public machine test_excluded_cases_skip_links_and_validate_children()
         @mutable link_next[..],
         @mutable queue[..]
     );
-    require_true(graph.error_code == |inh|::EXTEND_OK && graph.link_count == 0u64);
+    require_true(graph.error_code == |inhabitation|::EXTEND_OK && graph.link_count == 0u64);
     require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_first_link[2] == 0u32 && link_next[0] == 99u32);
     require_true(pending_case_owner[0] == 0u32 && pending_case_owner[1] == 0u32 && pending_case_owner[2] == 1u32);
     fields[0].child_type_id = 4u64;
-    let invalid: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let invalid: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @contracts[..3u64],
         @fields[..3u64],
         @excluded[..],
@@ -190,23 +214,23 @@ public machine test_excluded_cases_skip_links_and_validate_children()
         @mutable link_next[..],
         @mutable queue[..]
     );
-    require_true(invalid.error_code == |inh|::EXTEND_MISSING_TYPE && invalid.error_id == 4u64);
+    require_true(invalid.error_code == |inhabitation|::EXTEND_MISSING_TYPE && invalid.error_id == 4u64);
 }
 
 public machine test_exclusion_seeds_span_cases_and_preserve_the_next_owner()
     satisfies InhabitationTests::run
     crashes? Trap
 {
-    mutable contracts: [|inh|::TypeContractRow; 3];
+    mutable contracts: [|inhabitation|::TypeContractRow; 3];
     contracts[0].type_id = 1u64;
-    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[0].case_count = 65u32;
     contracts[1].type_id = 2u64;
-    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[1].case_count = 1u32;
     contracts[2].type_id = 3u64;
-    contracts[2].shape_kind = |inh|::SHAPE_SUM;
-    mutable fields: [|inh|::OwnedFieldEdge; 1];
+    contracts[2].shape_kind = |inhabitation|::SHAPE_SUM;
+    mutable fields: [|inhabitation|::OwnedFieldEdge; 1];
     mutable sparse_ids: [u64; 1];
     mutable type_empty: [bool8; 3];
     mutable type_cases_left: [u32; 3];
@@ -221,8 +245,8 @@ public machine test_exclusion_seeds_span_cases_and_preserve_the_next_owner()
     mutable link_next: [u32; 3];
     mutable queue: [u32; 3];
     queue[0] = 99u32;
-    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let graph: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @contracts[..3u64],
         @fields[..0u64],
         @excluded[..],
@@ -237,7 +261,7 @@ public machine test_exclusion_seeds_span_cases_and_preserve_the_next_owner()
         @mutable link_next[..],
         @mutable queue[..]
     );
-    require_true(graph.error_code == |inh|::EXTEND_OK && graph.case_count == 66u64 && queue[0] == 99u32);
+    require_true(graph.error_code == |inhabitation|::EXTEND_OK && graph.case_count == 66u64 && queue[0] == 99u32);
     require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_empty[1] && !type_empty[2]);
     require_true(pending_case_owner[0] == 0u32 && pending_case_owner[63] == 1u32 && pending_case_owner[64] == 0u32 && pending_case_owner[65] == 0u32);
 }
@@ -248,24 +272,24 @@ public machine test_repeated_fields_exclude_a_case_once()
 {
     // Both sums wait for type 3. Type 1 has two fields in its first case
     // and must retain its second case even after both fields report empty.
-    mutable contracts: [|inh|::TypeContractRow; 4];
+    mutable contracts: [|inhabitation|::TypeContractRow; 4];
     contracts[0].type_id = 1u64;
-    contracts[0].shape_kind = |inh|::SHAPE_SUM;
+    contracts[0].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[0].case_count = 2u32;
     contracts[0].field_end = 2u32;
     contracts[1].type_id = 2u64;
-    contracts[1].shape_kind = |inh|::SHAPE_SUM;
+    contracts[1].shape_kind = |inhabitation|::SHAPE_SUM;
     contracts[1].case_count = 1u32;
     contracts[1].field_start = 2u32;
     contracts[1].field_end = 3u32;
     contracts[2].type_id = 3u64;
-    contracts[2].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[2].shape_kind = |inhabitation|::SHAPE_RECORD;
     contracts[2].field_start = 3u32;
     contracts[2].field_end = 4u32;
     contracts[3].type_id = 4u64;
-    contracts[3].shape_kind = |inh|::SHAPE_RECORD;
+    contracts[3].shape_kind = |inhabitation|::SHAPE_RECORD;
     contracts[3].requires_false = true;
-    mutable fields: [|inh|::OwnedFieldEdge; 4];
+    mutable fields: [|inhabitation|::OwnedFieldEdge; 4];
     fields[0].is_case = true;
     fields[0].child_type_id = 3u64;
     fields[1] = fields[0];
@@ -284,8 +308,8 @@ public machine test_repeated_fields_exclude_a_case_once()
     mutable link_next: [u32; 4];
     mutable queue: [u32; 4];
     queue[1] = 99u32;
-    let graph: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let graph: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @contracts[..4u64],
         @fields[..4u64],
         @excluded[..],
@@ -300,13 +324,13 @@ public machine test_repeated_fields_exclude_a_case_once()
         @mutable link_next[..],
         @mutable queue[..]
     );
-    require_true(graph.error_code == |inh|::EXTEND_OK && graph.case_count == 3u64);
+    require_true(graph.error_code == |inhabitation|::EXTEND_OK && graph.case_count == 3u64);
     // Only type 3 has waiting fields, starting at link 3.
     require_true(queue[0] == 3u32 && queue[1] == 99u32);
     require_true(!type_empty[0] && type_cases_left[0] == 1u32 && type_empty[1]);
     require_true(pending_case_owner[0] == 0u32 && pending_case_owner[1] == 1u32 && pending_case_owner[2] == 0u32);
-    require_true(|inh|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
-    require_true(|inh|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 1u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inhabitation|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 0u64) == |inhabitation|::STATUS_PROVED_EMPTY);
+    require_true(|inhabitation|::query_case_status(graph, @sparse_ids[..], @type_empty[..], @type_first_case[..], @pending_case_owner[..], 1u64, 1u64) == |inhabitation|::STATUS_UNKNOWN);
 }
 
 public machine test_reverse_links_propagate_to_every_owner()
@@ -325,12 +349,12 @@ public machine test_sparse_id_search_preserves_row_positions()
 {
     let last: u64 = 18446744073709551615u64;
     let sparse_ids: [u64; 3] = [10u64, 11u64, last];
-    require_true(|inh|::find_type_index(@sparse_ids[..], 3u64, 0u64, 10u64) == 0u64);
-    require_true(|inh|::find_type_index(@sparse_ids[..], 3u64, 0u64, 1u64) == 3u64);
-    require_true(|inh|::find_type_index(@sparse_ids[..], 5u64, 2u64, 11u64) == 3u64);
-    require_true(|inh|::find_type_index(@sparse_ids[..], 5u64, 2u64, 12u64) == 5u64);
-    require_true(|inh|::find_type_index(@sparse_ids[..], 5u64, 2u64, last) == 4u64);
-    require_true(|inh|::find_type_index(@sparse_ids[0u64..2u64], 5u64, 2u64, last) == 5u64);
+    require_true(|inhabitation|::find_type_index(@sparse_ids[..], 3u64, 0u64, 10u64) == 0u64);
+    require_true(|inhabitation|::find_type_index(@sparse_ids[..], 3u64, 0u64, 1u64) == 3u64);
+    require_true(|inhabitation|::find_type_index(@sparse_ids[..], 5u64, 2u64, 11u64) == 3u64);
+    require_true(|inhabitation|::find_type_index(@sparse_ids[..], 5u64, 2u64, 12u64) == 5u64);
+    require_true(|inhabitation|::find_type_index(@sparse_ids[..], 5u64, 2u64, last) == 4u64);
+    require_true(|inhabitation|::find_type_index(@sparse_ids[0u64..2u64], 5u64, 2u64, last) == 5u64);
 }
 
 machine seed_all(
@@ -350,8 +374,8 @@ machine seed_all(
 }
 
 machine fill_records(
-    rows: @mutable [|inh|::TypeContractRow],
-    fields: @mutable [|inh|::OwnedFieldEdge],
+    rows: @mutable [|inhabitation|::TypeContractRow],
+    fields: @mutable [|inhabitation|::OwnedFieldEdge],
     index: u64
 )
     requires rows.length == 82u64 && fields.length == 379u64 && index <= 78u64
@@ -370,7 +394,7 @@ machine fill_records(
 }
 
 machine fill_cases(
-    fields: @mutable [|inh|::OwnedFieldEdge],
+    fields: @mutable [|inhabitation|::OwnedFieldEdge],
     index: u64
 )
     requires fields.length == 300u64 && index <= 300u64
@@ -378,7 +402,7 @@ machine fill_cases(
 {
     match index < 300u64 {
         true -> {
-            fields[index] = |inh|::OwnedFieldEdge {
+            fields[index] = |inhabitation|::OwnedFieldEdge {
                 is_case: true,
                 case_index: index as u32,
                 child_type_id: 80u64
@@ -396,11 +420,11 @@ public machine test_exclusions_propagate_across_a_large_graph()
     // A chain of records depends on sum 79. Its first 299 alternatives
     // depend on record 80, which is empty through type 81. The last
     // alternative owns type 82, which remains live.
-    mutable rows: [|inh|::TypeContractRow; 82];
-    mutable fields: [|inh|::OwnedFieldEdge; 379];
+    mutable rows: [|inhabitation|::TypeContractRow; 82];
+    mutable fields: [|inhabitation|::OwnedFieldEdge; 379];
     fill_records(@mutable rows[..], @mutable fields[..], 0u64);
     rows[78].type_id = 79u64;
-    rows[78].shape_kind = |inh|::SHAPE_SUM;
+    rows[78].shape_kind = |inhabitation|::SHAPE_SUM;
     rows[78].case_count = 300u32;
     rows[78].field_start = 78u32;
     rows[78].field_end = 378u32;
@@ -424,8 +448,8 @@ public machine test_exclusions_propagate_across_a_large_graph()
     mutable links: [u32; 379];
     mutable next: [u32; 379];
     mutable queue: [u32; 82];
-    let live: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let live: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @rows[..],
         @fields[..],
         @excluded[..],
@@ -440,13 +464,13 @@ public machine test_exclusions_propagate_across_a_large_graph()
         @mutable next[..],
         @mutable queue[..]
     );
-    require_true(live.error_code == |inh|::EXTEND_OK && live.case_count == 300u64 && live.link_count > 256u64);
+    require_true(live.error_code == |inhabitation|::EXTEND_OK && live.case_count == 300u64 && live.link_count > 256u64);
     require_true(!empty[0] && !empty[78] && empty[79] && !empty[81] && left[78] == 1u32);
     require_true(owners[0] == 0u32 && owners[298] == 0u32 && owners[299] == 79u32);
 
     excluded[299] = true;
-    let short: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    let short: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @rows[..],
         @fields[..],
         @excluded[..299u64],
@@ -461,9 +485,9 @@ public machine test_exclusions_propagate_across_a_large_graph()
         @mutable next[..],
         @mutable queue[..]
     );
-    require_true(short.error_code == |inh|::EXTEND_CAPACITY && owners[299] == 79u32 && left[78] == 1u32);
-    let closed: |inh|::InhabitationMeta = |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    require_true(short.error_code == |inhabitation|::EXTEND_CAPACITY && owners[299] == 79u32 && left[78] == 1u32);
+    let closed: |inhabitation|::InhabitationMeta = |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @rows[..],
         @fields[..],
         @excluded[..],
@@ -478,15 +502,15 @@ public machine test_exclusions_propagate_across_a_large_graph()
         @mutable next[..],
         @mutable queue[..]
     );
-    require_true(closed.error_code == |inh|::EXTEND_OK && empty[0] && empty[64] && empty[78] && !empty[81]);
+    require_true(closed.error_code == |inhabitation|::EXTEND_OK && empty[0] && empty[64] && empty[78] && !empty[81]);
     require_true(left[78] == 0u32 && owners[299] == 0u32);
-    require_true(|inh|::query_case_status(closed, @sparse[..], @empty[..], @first[..], @owners[..], 79u64, 299u64) == |inh|::STATUS_PROVED_EMPTY);
-    require_true(|inh|::query_case_status(closed, @sparse[..], @empty[..], @first[..], @owners[..], 79u64, 300u64) == |inh|::STATUS_UNKNOWN);
+    require_true(|inhabitation|::query_case_status(closed, @sparse[..], @empty[..], @first[..], @owners[..], 79u64, 299u64) == |inhabitation|::STATUS_PROVED_EMPTY);
+    require_true(|inhabitation|::query_case_status(closed, @sparse[..], @empty[..], @first[..], @owners[..], 79u64, 300u64) == |inhabitation|::STATUS_UNKNOWN);
 }
 
 data Family [copy] {
-    rows: [|inh|::TypeContractRow; 2];
-    fields: [|inh|::OwnedFieldEdge; 2];
+    rows: [|inhabitation|::TypeContractRow; 2];
+    fields: [|inhabitation|::OwnedFieldEdge; 2];
     excluded: [bool8; 2];
     ids: [u64; 2];
     empty: [bool8; 2];
@@ -497,7 +521,7 @@ data Family [copy] {
 
 machine evaluate(
     pair: @mutable Family
-) -> |inh|::InhabitationMeta
+) -> |inhabitation|::InhabitationMeta
     ensures result.type_count <= 2u64 && result.case_count <= 2u64
 {
     mutable heads: [u32; 2];
@@ -505,8 +529,8 @@ machine evaluate(
     mutable links: [u32; 2];
     mutable next: [u32; 2];
     mutable queue: [u32; 2];
-    |inh|::extend_inhabitation(
-        |inh|::empty_inhabitation_meta(),
+    |inhabitation|::extend_inhabitation(
+        |inhabitation|::empty_inhabitation_meta(),
         @pair.rows[..],
         @pair.fields[..],
         @pair.excluded[..],
@@ -535,13 +559,13 @@ public machine test_seeded_cycle_and_ownership_barriers()
     pair.rows[1].field_end = 2u32;
     pair.fields[0].child_type_id = 20u64;
     pair.fields[1].child_type_id = 10u64;
-    require_true(evaluate(@mutable pair).error_code == |inh|::EXTEND_OK);
+    require_true(evaluate(@mutable pair).error_code == |inhabitation|::EXTEND_OK);
     require_true(!pair.empty[0] && !pair.empty[1]);
     pair.rows[1].requires_false = true;
-    require_true(evaluate(@mutable pair).error_code == |inh|::EXTEND_OK);
+    require_true(evaluate(@mutable pair).error_code == |inhabitation|::EXTEND_OK);
     require_true(pair.empty[0] && pair.empty[1]);
-    pair.rows[0].shape_kind = |inh|::SHAPE_OPAQUE_OR_REF;
-    require_true(evaluate(@mutable pair).error_code == |inh|::EXTEND_OK);
+    pair.rows[0].shape_kind = |inhabitation|::SHAPE_OPAQUE_OR_REF;
+    require_true(evaluate(@mutable pair).error_code == |inhabitation|::EXTEND_OK);
     require_true(!pair.empty[0] && pair.empty[1]);
 }
 
@@ -551,27 +575,27 @@ public machine test_invalid_rows_leave_previous_facts_intact()
 {
     mutable pair: Family;
     pair.rows[0].type_id = 10u64;
-    pair.rows[0].shape_kind = |inh|::SHAPE_SUM;
+    pair.rows[0].shape_kind = |inhabitation|::SHAPE_SUM;
     pair.rows[0].field_end = 1u32;
     pair.rows[0].case_count = 2u32;
     pair.rows[0].requires_false = true;
     pair.rows[1].type_id = 20u64;
     pair.fields[0].child_type_id = 20u64;
     pair.fields[0].is_case = true;
-    let graph: |inh|::InhabitationMeta = evaluate(@mutable pair);
-    require_true(graph.error_code == |inh|::EXTEND_OK && graph.type_count == 2u64 && graph.case_count == 2u64);
-    require_true(|inh|::query_case_status(graph, @pair.ids[..], @pair.empty[..], @pair.first[..], @pair.owners[..], 10u64, 1u64) == |inh|::STATUS_PROVED_EMPTY);
+    let graph: |inhabitation|::InhabitationMeta = evaluate(@mutable pair);
+    require_true(graph.error_code == |inhabitation|::EXTEND_OK && graph.type_count == 2u64 && graph.case_count == 2u64);
+    require_true(|inhabitation|::query_case_status(graph, @pair.ids[..], @pair.empty[..], @pair.first[..], @pair.owners[..], 10u64, 1u64) == |inhabitation|::STATUS_PROVED_EMPTY);
     pair.rows[0].requires_false = false;
     pair.fields[0].case_index = 2u32;
-    let invalid: |inh|::InhabitationMeta = evaluate(@mutable pair);
-    require_true(invalid.error_code == |inh|::EXTEND_INVALID_CASE && invalid.error_id == 10u64);
+    let invalid: |inhabitation|::InhabitationMeta = evaluate(@mutable pair);
+    require_true(invalid.error_code == |inhabitation|::EXTEND_INVALID_CASE && invalid.error_id == 10u64);
     pair.rows[0].case_count = 3u32;
-    require_true(evaluate(@mutable pair).error_code == |inh|::EXTEND_CAPACITY);
+    require_true(evaluate(@mutable pair).error_code == |inhabitation|::EXTEND_CAPACITY);
     pair.rows[0].case_count = 2u32;
     pair.rows[1].type_id = 10u64;
-    let unordered: |inh|::InhabitationMeta = evaluate(@mutable pair);
-    require_true(unordered.error_code == |inh|::EXTEND_UNORDERED_ID && unordered.error_id == 10u64);
+    let unordered: |inhabitation|::InhabitationMeta = evaluate(@mutable pair);
+    require_true(unordered.error_code == |inhabitation|::EXTEND_UNORDERED_ID && unordered.error_id == 10u64);
     pair.rows[0].type_id = 0u64;
-    require_true(evaluate(@mutable pair).error_code == |inh|::EXTEND_UNORDERED_ID);
+    require_true(evaluate(@mutable pair).error_code == |inhabitation|::EXTEND_UNORDERED_ID);
     require_true(pair.ids[0] == 10u64 && pair.ids[1] == 20u64 && pair.empty[0] && !pair.empty[1]);
 }

@@ -122,23 +122,24 @@ machine op_origin_resolved(
 }
 
 machine op_is_pure_scalar_kind(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == |abstract_ir|::ADMIT_OP_CONST_INT || op_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL || op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB
-        || op_kind == |abstract_ir|::ADMIT_OP_MUL || op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM || op_kind == |abstract_ir|::ADMIT_OP_BIT_AND
-        || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR || op_kind == |abstract_ir|::ADMIT_OP_SHIFT
-        || op_kind == |abstract_ir|::ADMIT_OP_NOT || op_kind == |abstract_ir|::ADMIT_OP_COMPARE || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
-        || op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT || op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX
-        || op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC || op_kind == |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST || op_kind == |abstract_ir|::ADMIT_OP_INTEGER_WIDEN
-        || op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
-        || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS
+    operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT || operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL || operation_kind == |abstract_ir|::ADMIT_OP_ADD
+        || operation_kind == |abstract_ir|::ADMIT_OP_SUB || operation_kind == |abstract_ir|::ADMIT_OP_MUL || operation_kind == |abstract_ir|::ADMIT_OP_DIV
+        || operation_kind == |abstract_ir|::ADMIT_OP_REM || operation_kind == |abstract_ir|::ADMIT_OP_BIT_AND || operation_kind == |abstract_ir|::ADMIT_OP_BIT_OR
+        || operation_kind == |abstract_ir|::ADMIT_OP_BIT_XOR || operation_kind == |abstract_ir|::ADMIT_OP_SHIFT || operation_kind == |abstract_ir|::ADMIT_OP_NOT
+        || operation_kind == |abstract_ir|::ADMIT_OP_COMPARE || operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || operation_kind == |abstract_ir|::ADMIT_OP_ZEXT
+        || operation_kind == |abstract_ir|::ADMIT_OP_SEXT || operation_kind == |abstract_ir|::ADMIT_OP_MIN || operation_kind == |abstract_ir|::ADMIT_OP_MAX
+        || operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC || operation_kind == |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST || operation_kind == |abstract_ir|::ADMIT_OP_INTEGER_WIDEN
+        || operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
+        || operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES || operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS
 }
 
 machine op_is_simd_or_bitop(
-    op_kind: u8
+    operation_kind: u8
 ) -> bool8 {
-    op_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || op_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
-        || op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
+    operation_kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || operation_kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES
+        || operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
 }
 
 machine ops_have_simd_or_bitop(
@@ -218,12 +219,12 @@ machine return_escapes_frame_address(
     let outcome: bool8 = match !has_frame_addr || cursor == start {
         true -> false,
         false -> {
-            let prev: u64 = cursor - 1u64;
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[prev];
-            let defines_target: bool8 = op.result_value_id == target_value || (op.result_field_count == 2u32 && op.result_value_id +| 1u64 == target_value);
+            let previous: u64 = cursor - 1u64;
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[previous];
+            let defines_target: bool8 = operation.result_value_id == target_value || (operation.result_field_count == 2u32 && operation.result_value_id +| 1u64 == target_value);
             match defines_target {
-                false -> return_escapes_frame_address(operations, start, prev, target_value, has_frame_addr),
-                true -> escape_for_defining_op(operations, start, prev, op, has_frame_addr)
+                false -> return_escapes_frame_address(operations, start, previous, target_value, has_frame_addr),
+                true -> escape_for_defining_op(operations, start, previous, operation, has_frame_addr)
             }
         }
     };
@@ -232,18 +233,18 @@ machine return_escapes_frame_address(
     machine escape_for_defining_op(
         operations: @[|abstract_ir|::AbstractOperationEntry],
         start: u64,
-        prev: u64,
-        op: @|abstract_ir|::AbstractOperationEntry,
-        has_frame_addr: bool8
+        previous: u64,
+        operation: @|abstract_ir|::AbstractOperationEntry,
+        has_frame_address: bool8
     ) -> bool8
-        requires start <= prev && prev < operations.length
-        terminates by prev - start
+        requires start <= previous && previous < operations.length
+        terminates by previous - start
     {
-        let kind: u8 = op.operation_kind;
+        let kind: u8 = operation.operation_kind;
         let provably_non_escaping: bool8 = kind == |abstract_ir|::ADMIT_OP_CONST_INT || kind == |abstract_ir|::ADMIT_OP_CONST_BOOL || kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS
             || kind == |abstract_ir|::ADMIT_OP_COMPARE || kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD;
         transition kind == |abstract_ir|::ADMIT_OP_COPY_VALUE {
-            true -> return_escapes_frame_address(operations, start, prev, op.left_value_id, has_frame_addr),
+            true -> return_escapes_frame_address(operations, start, previous, operation.left_value_id, has_frame_address),
             false -> !provably_non_escaping
         }
     }
@@ -291,11 +292,11 @@ machine map_op_to_compat_desc(
     outcome
 
     machine map_non_frame_op_desc(
-        op: @|abstract_ir|::AbstractOperationEntry,
-        frame_addr_escapes: bool8,
+        operation: @|abstract_ir|::AbstractOperationEntry,
+        frame_address_escapes: bool8,
         nested_allowed: bool8
     ) -> |compat|::AbstractOpDesc {
-        let kind: u8 = op.operation_kind;
+        let kind: u8 = operation.operation_kind;
         let outcome: |compat|::AbstractOpDesc = match kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
             true -> |compat|::AbstractOpDesc { kind: |compat|::OP_SCALAR_FIELD_OR_CASE_READ, .. },
             false ->
@@ -310,12 +311,12 @@ machine map_op_to_compat_desc(
                                         |compat|::AbstractOpDesc {
                                             kind: |compat|::OP_CALL_STRUCTURAL,
                                             call_target_is_machine: true,
-                                            call_result_is_structural: op.result_field_count == 2u32,
+                                            call_result_is_structural: operation.result_field_count == 2u32,
                                             call_result_type_id: 1u64,
                                             call_has_external_origins: !nested_allowed,
-                                            call_result_is_non_escaping_view: op.result_field_count == 2u32 && !frame_addr_escapes,
-                                            callee_local_borrow_escapes: frame_addr_escapes,
-                                            borrow_at_escapes: frame_addr_escapes,
+                                            call_result_is_non_escaping_view: operation.result_field_count == 2u32 && !frame_address_escapes,
+                                            callee_local_borrow_escapes: frame_address_escapes,
+                                            borrow_at_escapes: frame_address_escapes,
                                             ..
                                         },
                                     false ->
@@ -337,44 +338,45 @@ machine scan_callee_ops(
     end: u64,
     callee_machine_id: u64,
     origins: @[|prov|::InlinedOperationOrigin],
-    frame_addr_escapes: bool8,
+    frame_address_escapes: bool8,
     nested_allowed: bool8,
-    max_vreg: u64,
+    max_virtual_register: u64,
     view_types: @[|compat|::StructuralTypeDesc],
     empty_fields: @[|compat|::StructuralFieldDesc],
-    max_tracked_vregs: u64
+    max_tracked_virtual_registers: u64
 ) -> u64
     requires cursor <= end && end <= operations.length
     terminates by end - cursor
 {
     let outcome: u64 = match cursor < end {
-        false -> max_vreg,
+        false -> max_virtual_register,
         true -> {
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
-            let desc: |compat|::AbstractOpDesc = map_op_to_compat_desc(op, callee_machine_id, origins, frame_addr_escapes, nested_allowed);
-            let op_ok: bool8 = |compat|::operation_is_sound_to_inline(desc, view_types, empty_fields);
-            let reg_ok: bool8 = op.register_class <= 3u8;
-            let vregs_ok: bool8 = op.result_value_id < max_tracked_vregs && op.left_value_id < max_tracked_vregs && op.right_value_id < max_tracked_vregs
-                && (op.result_field_count != 2u32 || (max_tracked_vregs > 1u64 && op.result_value_id < max_tracked_vregs - 1u64));
-            let frame_ok: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || (op.local_storage_bytes > 0u32 && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
-            let field_count_ok: bool8 = op.result_field_count <= 1u32 || (op.result_field_count == 2u32 && op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
-            match op_ok && reg_ok && vregs_ok && frame_ok && field_count_ok {
-                false -> max_tracked_vregs,
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            let desc: |compat|::AbstractOpDesc = map_op_to_compat_desc(operation, callee_machine_id, origins, frame_address_escapes, nested_allowed);
+            let operation_ok: bool8 = |compat|::operation_is_sound_to_inline(desc, view_types, empty_fields);
+            let register_ok: bool8 = operation.register_class <= 3u8;
+            let virtual_registers_ok: bool8 = operation.result_value_id < max_tracked_virtual_registers && operation.left_value_id < max_tracked_virtual_registers
+                && operation.right_value_id < max_tracked_virtual_registers && (operation.result_field_count != 2u32 || (max_tracked_virtual_registers > 1u64
+                && operation.result_value_id < max_tracked_virtual_registers - 1u64));
+            let frame_ok: bool8 = operation.operation_kind != |abstract_ir|::ADMIT_OP_FRAME_ADDRESS || (operation.local_storage_bytes > 0u32 && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64);
+            let field_count_ok: bool8 = operation.result_field_count <= 1u32 || (operation.result_field_count == 2u32 && operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE);
+            match operation_ok && register_ok && virtual_registers_ok && frame_ok && field_count_ok {
+                false -> max_tracked_virtual_registers,
                 true -> {
-                    let res_hi: u64 = match op.result_field_count == 2u32 {
-                        true -> op.result_value_id +| 1u64,
-                        false -> op.result_value_id
+                    let res_hi: u64 = match operation.result_field_count == 2u32 {
+                        true -> operation.result_value_id +| 1u64,
+                        false -> operation.result_value_id
                     };
-                    let next_max_1: u64 = match res_hi > max_vreg {
+                    let next_max_1: u64 = match res_hi > max_virtual_register {
                         true -> res_hi,
-                        false -> max_vreg
+                        false -> max_virtual_register
                     };
-                    let next_max_2: u64 = match op.left_value_id > next_max_1 {
-                        true -> op.left_value_id,
+                    let next_max_2: u64 = match operation.left_value_id > next_max_1 {
+                        true -> operation.left_value_id,
                         false -> next_max_1
                     };
-                    let next_max_3: u64 = match op.right_value_id > next_max_2 {
-                        true -> op.right_value_id,
+                    let next_max_3: u64 = match operation.right_value_id > next_max_2 {
+                        true -> operation.right_value_id,
                         false -> next_max_2
                     };
                     scan_callee_ops(
@@ -383,12 +385,12 @@ machine scan_callee_ops(
                         end,
                         callee_machine_id,
                         origins,
-                        frame_addr_escapes,
+                        frame_address_escapes,
                         nested_allowed,
                         next_max_3,
                         view_types,
                         empty_fields,
-                        max_tracked_vregs
+                        max_tracked_virtual_registers
                     )
                 }
             }
@@ -402,20 +404,20 @@ machine find_return_reg_class(
     start: u64,
     end: u64,
     return_value_id: u64,
-    fallback_reg_class: u8
+    fallback_register_class: u8
 ) -> u8
     requires start <= end && end <= operations.length
     terminates by end - start
 {
     let outcome: u8 = match start < end {
-        false -> fallback_reg_class,
+        false -> fallback_register_class,
         true -> {
-            let prev: u64 = end - 1u64;
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[prev];
-            let defines: bool8 = op.result_value_id == return_value_id || (op.result_field_count == 2u32 && op.result_value_id +| 1u64 == return_value_id);
+            let previous: u64 = end - 1u64;
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[previous];
+            let defines: bool8 = operation.result_value_id == return_value_id || (operation.result_field_count == 2u32 && operation.result_value_id +| 1u64 == return_value_id);
             match defines {
-                true -> op.register_class,
-                false -> find_return_reg_class(operations, start, prev, return_value_id, fallback_reg_class)
+                true -> operation.register_class,
+                false -> find_return_reg_class(operations, start, previous, return_value_id, fallback_register_class)
             }
         }
     };
@@ -423,21 +425,21 @@ machine find_return_reg_class(
 }
 
 machine check_args_in_bounds(
-    arg_values: @[u32],
-    arg_start: u64,
-    arg_count: u64,
+    argument_values: @[u32],
+    argument_start: u64,
+    argument_count: u64,
     index: u64,
-    max_tracked_vregs: u64
+    max_tracked_virtual_registers: u64
 ) -> bool8
-    requires arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && index <= arg_count
-    terminates by arg_count - index
+    requires argument_start <= argument_values.length && argument_count <= argument_values.length - argument_start && index <= argument_count
+    terminates by argument_count - index
 {
-    let outcome: bool8 = match index < arg_count {
+    let outcome: bool8 = match index < argument_count {
         false -> true,
         true ->
-            match (arg_values[arg_start + index] as u64) < max_tracked_vregs {
+            match (argument_values[argument_start + index] as u64) < max_tracked_virtual_registers {
                 false -> false,
-                true -> check_args_in_bounds(arg_values, arg_start, arg_count, index + 1u64, max_tracked_vregs)
+                true -> check_args_in_bounds(argument_values, argument_start, argument_count, index + 1u64, max_tracked_virtual_registers)
             }
     };
     outcome
@@ -471,9 +473,9 @@ public machine plan_single_frame_inline(
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> DirectInlinePlan {
     let field_count_ok: bool8 = operation.result_field_count <= 1u32 || operation.result_field_count == 2u32;
-    let dest_bounds_ok: bool8 = operation.result_field_count != 2u32 || (max_tracked_vregs > 1u64 && operation.result_value_id < max_tracked_vregs - 1u64);
+    let destination_bounds_ok: bool8 = operation.result_field_count != 2u32 || (max_tracked_vregs > 1u64 && operation.result_value_id < max_tracked_vregs - 1u64);
     let outcome: DirectInlinePlan = match mode == |inlining|::INLINE_MODE_OFF || operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE
-            || !field_count_ok || !dest_bounds_ok || operation.call_target_id == 0u64 || function_count > functions.length || max_tracked_vregs <= 4u64 {
+            || !field_count_ok || !destination_bounds_ok || operation.call_target_id == 0u64 || function_count > functions.length || max_tracked_vregs <= 4u64 {
         true -> skipped_plan(),
         false -> {
             let callee_index: u64 = find_callee_index(functions, function_count, operation.call_target_id, 0u64);
@@ -502,44 +504,45 @@ public machine plan_single_frame_inline(
 
 machine plan_frame_with_callee(
     mode: u8,
-    caller_ops: u64,
-    highest_vreg: u64,
-    max_tracked_vregs: u64,
+    caller_operations: u64,
+    highest_virtual_register: u64,
+    max_tracked_virtual_registers: u64,
     nested_allowed: bool8,
     callee: @|abstract_ir|::AbstractFunctionEntry,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> DirectInlinePlan
-    requires max_tracked_vregs > 4u64
+    requires max_tracked_virtual_registers > 4u64
 {
-    let arg_start: u64 = operation.arguments.start as u64;
-    let arg_count: u64 = operation.arguments.count as u64;
+    let argument_start: u64 = operation.arguments.start as u64;
+    let argument_count: u64 = operation.arguments.count as u64;
     let block_index: u64 = callee.row.blocks_start as u64;
-    let outcome: DirectInlinePlan = match callee.row.blocks_len == 1u32 && block_index < blocks.length && block_index < terminators.length && (callee.signature.scalar_params.count as u64) == arg_count
-            && arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && check_args_in_bounds(
-            arg_values,
-            arg_start,
-            arg_count,
+    let outcome: DirectInlinePlan = match callee.row.blocks_len == 1u32 && block_index < blocks.length && block_index < terminators.length && (callee.signature.scalar_params.count as u64) == argument_count
+            && argument_start <= argument_values.length && argument_count <= argument_values.length - argument_start && check_args_in_bounds(
+            argument_values,
+            argument_start,
+            argument_count,
             0u64,
-            max_tracked_vregs
+            max_tracked_virtual_registers
         ) {
         false -> skipped_plan(),
         true -> {
             let block: @|abstract_ir|::AbstractBlockEntry = @blocks[block_index];
-            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[block_index];
-            let ops_start: u64 = block.operations_start as u64;
-            let ops_len: u64 = block.operations_len as u64;
-            let term_kind: u8 = term.terminator_kind;
+            let terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[block_index];
+            let operations_start: u64 = block.operations_start as u64;
+            let operations_length: u64 = block.operations_len as u64;
+            let term_kind: u8 = terminator.terminator_kind;
             let is_view_ret: bool8 = operation.result_field_count == 2u32;
-            let ret_fields_start: u64 = term.returned_fields.start as u64;
-            let ret_fields_count: u64 = term.returned_fields.count as u64;
+            let ret_fields_start: u64 = terminator.returned_fields.start as u64;
+            let ret_fields_count: u64 = terminator.returned_fields.count as u64;
             let term_ok: bool8 = match is_view_ret {
                 true ->
-                    term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && ret_fields_count == 2u64 && ret_fields_start <= arg_values.length && 2u64 <= arg_values.length - ret_fields_start,
+                    term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && ret_fields_count == 2u64 && ret_fields_start <= argument_values.length
+                        && 2u64 <= argument_values.length - ret_fields_start,
                 false -> (term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && ret_fields_count == 0u64) || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT
             };
             let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
@@ -550,23 +553,23 @@ machine plan_frame_with_callee(
                 has_normal_return: term_ok,
                 is_excluded_machine: false
             };
-            match term_ok && |compat|::header_is_sound_to_inline(@header) && ops_start <= operations.length && ops_len <= operations.length - ops_start {
+            match term_ok && |compat|::header_is_sound_to_inline(@header) && operations_start <= operations.length && operations_length <= operations.length - operations_start {
                 false -> skipped_plan(),
                 true ->
                     plan_frame_with_ops(
                         mode,
-                        caller_ops,
-                        highest_vreg,
-                        max_tracked_vregs,
+                        caller_operations,
+                        highest_virtual_register,
+                        max_tracked_virtual_registers,
                         nested_allowed,
                         callee,
-                        term,
+                        terminator,
                         is_view_ret,
                         operations,
-                        ops_start,
-                        ops_len,
-                        arg_count,
-                        arg_values,
+                        operations_start,
+                        operations_length,
+                        argument_count,
+                        argument_values,
                         origins,
                         operation
                     )
@@ -578,54 +581,49 @@ machine plan_frame_with_callee(
 
 machine plan_frame_with_ops(
     mode: u8,
-    caller_ops: u64,
-    highest_vreg: u64,
-    max_tracked_vregs: u64,
+    caller_operations: u64,
+    highest_virtual_register: u64,
+    max_tracked_virtual_registers: u64,
     nested_allowed: bool8,
     callee: @|abstract_ir|::AbstractFunctionEntry,
-    term: @|abstract_ir|::AbstractTerminatorEntry,
+    terminator: @|abstract_ir|::AbstractTerminatorEntry,
     is_view_ret: bool8,
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    ops_start: u64,
-    ops_len: u64,
-    arg_count: u64,
-    arg_values: @[u32],
+    operations_start: u64,
+    operations_length: u64,
+    argument_count: u64,
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> DirectInlinePlan
-    requires ops_start <= operations.length && ops_len <= operations.length - ops_start && max_tracked_vregs > 4u64
+    requires operations_start <= operations.length && operations_length <= operations.length - operations_start && max_tracked_virtual_registers > 4u64
 {
-    let ops_end: u64 = ops_start + ops_len;
-    let local_bytes: u64 = ops_sum_frame_bytes(operations, ops_start, ops_end, 0u64);
-    let has_ret: bool8 = term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE;
-    let ret_id: u64 = term.value_id as u64;
-    let rf_start: u64 = term.returned_fields.start as u64;
+    let operations_end: u64 = operations_start + operations_length;
+    let local_bytes: u64 = ops_sum_frame_bytes(operations, operations_start, operations_end, 0u64);
+    let has_ret: bool8 = terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE;
+    let ret_id: u64 = terminator.value_id as u64;
+    let rf_start: u64 = terminator.returned_fields.start as u64;
     let rf_second: u64 = rf_start +| 1u64;
     let ret_f0: u64 = match is_view_ret {
         false -> 0u64,
         true ->
-            match rf_start < arg_values.length {
-                true -> arg_values[rf_start] as u64,
+            match rf_start < argument_values.length {
+                true -> argument_values[rf_start] as u64,
                 false -> 0u64
             }
     };
     let ret_f1: u64 = match is_view_ret {
         false -> 0u64,
         true ->
-            match rf_second < arg_values.length {
-                true -> arg_values[rf_second] as u64,
+            match rf_second < argument_values.length {
+                true -> argument_values[rf_second] as u64,
                 false -> 0u64
             }
     };
-    let has_frame_addr: bool8 = ops_have_frame_address(operations, ops_start, ops_end);
-    let scalar_escapes: bool8 = !is_view_ret && has_ret && return_escapes_frame_address(operations, ops_start, ops_end, ret_id, has_frame_addr);
-    let view_escapes: bool8 = is_view_ret && (return_escapes_frame_address(operations, ops_start, ops_end, ret_f0, has_frame_addr) || return_escapes_frame_address(
-        operations,
-        ops_start,
-        ops_end,
-        ret_f1,
-        has_frame_addr
-    ));
+    let has_frame_address: bool8 = ops_have_frame_address(operations, operations_start, operations_end);
+    let scalar_escapes: bool8 = !is_view_ret && has_ret && return_escapes_frame_address(operations, operations_start, operations_end, ret_id, has_frame_address);
+    let view_escapes: bool8 = is_view_ret && (return_escapes_frame_address(operations, operations_start, operations_end, ret_f0, has_frame_address)
+        || return_escapes_frame_address(operations, operations_start, operations_end, ret_f1, has_frame_address));
     let any_escapes: bool8 = scalar_escapes || view_escapes;
     let view_ok: bool8 = !is_view_ret || view_return_sound_to_inline(callee.row.machine_id, view_escapes, false);
     let view_types: [|compat|::StructuralTypeDesc; 1] = [|compat|::StructuralTypeDesc { type_id: 1u64, shape: |compat|::SHAPE_ELEMENT_VIEW, multiplicity: |compat|::MULT_AFFINE, element_access: |compat|::ACCESS_MUTABLE_BORROW,.. }];
@@ -638,11 +636,11 @@ machine plan_frame_with_ops(
                 false -> 0u64
             }
     };
-    let seed_max: u64 = max_u64(arg_count, ret_max);
-    let max_vreg: u64 = scan_callee_ops(
+    let seed_max: u64 = max_u64(argument_count, ret_max);
+    let max_virtual_register: u64 = scan_callee_ops(
         operations,
-        ops_start,
-        ops_end,
+        operations_start,
+        operations_end,
         callee.row.machine_id,
         origins,
         any_escapes,
@@ -650,53 +648,58 @@ machine plan_frame_with_ops(
         seed_max,
         @view_types[..],
         @empty_fields[..],
-        max_tracked_vregs
+        max_tracked_virtual_registers
     );
     let facts: |inlining|::CalleeInlineFacts = |inlining|::CalleeInlineFacts {
-        op_count: ops_len,
+        op_count: operations_length,
         block_count: 1u64,
         local_frame_bytes: local_bytes,
         local_bytes: local_bytes,
-        is_simd_or_bitop: ops_have_simd_or_bitop(operations, ops_start, ops_end),
+        is_simd_or_bitop: ops_have_simd_or_bitop(operations, operations_start, operations_end),
         has_cfg_loop: false,
-        sound: view_ok && max_vreg < max_tracked_vregs
+        sound: view_ok && max_virtual_register < max_tracked_virtual_registers
     };
-    let outcome: DirectInlinePlan = match facts.sound && |inlining|::callee_within_budget(facts, 1u64, mode, caller_ops, 0u64) {
+    let outcome: DirectInlinePlan = match facts.sound && |inlining|::callee_within_budget(facts, 1u64, mode, caller_operations, 0u64) {
         false -> skipped_plan(),
         true -> {
-            let limit: u64 = max_tracked_vregs - 4u64;
-            let span: u64 = max_vreg + 1u64;
+            let limit: u64 = max_tracked_virtual_registers - 4u64;
+            let span: u64 = max_virtual_register + 1u64;
             let ret_bounds_ok: bool8 = match is_view_ret {
-                true -> ret_f0 < max_tracked_vregs && ret_f1 < max_tracked_vregs,
-                false -> !has_ret || ret_id < max_tracked_vregs
+                true -> ret_f0 < max_tracked_virtual_registers && ret_f1 < max_tracked_virtual_registers,
+                false -> !has_ret || ret_id < max_tracked_virtual_registers
             };
-            let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !ops_overwrite_any_arg(operations, ops_start, ops_end, arg_count);
+            let can_sub_arguments: bool8 = argument_count <= MAX_SUBSTITUTED_ARGS && !ops_overwrite_any_arg(
+                operations,
+                operations_start,
+                operations_end,
+                argument_count
+            );
             let can_dir_ret: bool8 = match is_view_ret {
-                true -> ret_f0 > arg_count && ret_f1 > arg_count && ret_f0 != ret_f1,
-                false -> has_ret && ret_id > arg_count
+                true -> ret_f0 > argument_count && ret_f1 > argument_count && ret_f0 != ret_f1,
+                false -> has_ret && ret_id > argument_count
             };
-            match max_vreg < max_tracked_vregs && ret_bounds_ok && highest_vreg < limit && span <= limit - highest_vreg {
+            match max_virtual_register < max_tracked_virtual_registers && ret_bounds_ok && highest_virtual_register < limit && span <= limit - highest_virtual_register {
                 false -> skipped_plan(),
                 true ->
                     DirectInlinePlan {
                         eligible: true,
                         callee_machine_id: callee.row.machine_id,
-                        ops_start: ops_start,
-                        ops_len: ops_len,
-                        arg_count: arg_count,
-                        can_substitute_args: can_sub_args,
+                        ops_start: operations_start,
+                        ops_len: operations_length,
+                        arg_count: argument_count,
+                        can_substitute_args: can_sub_arguments,
                         can_direct_return: can_dir_ret,
                         vreg_span: span,
-                        next_highest_vreg: highest_vreg +| span,
+                        next_highest_vreg: highest_virtual_register +| span,
                         has_return_value: has_ret && !is_view_ret,
                         is_element_view_return: is_view_ret,
                         return_value_id: ret_id,
                         return_field_0_id: ret_f0,
                         return_field_1_id: ret_f1,
                         return_scalar_type: callee.signature.result_scalar_type,
-                        return_register_class: find_return_reg_class(operations, ops_start, ops_end, ret_id, operation.register_class),
-                        return_field_0_reg_class: find_return_reg_class(operations, ops_start, ops_end, ret_f0, operation.register_class),
-                        return_field_1_reg_class: find_return_reg_class(operations, ops_start, ops_end, ret_f1, operation.register_class)
+                        return_register_class: find_return_reg_class(operations, operations_start, operations_end, ret_id, operation.register_class),
+                        return_field_0_reg_class: find_return_reg_class(operations, operations_start, operations_end, ret_f0, operation.register_class),
+                        return_field_1_reg_class: find_return_reg_class(operations, operations_start, operations_end, ret_f1, operation.register_class)
                     }
             }
         }
@@ -785,23 +788,23 @@ machine validate_call_tree(
     machine validate_active_step(
         mode: u8,
         caller_machine_id: u64,
-        caller_ops: u64,
-        max_tracked_vregs: u64,
+        caller_operations: u64,
+        max_tracked_virtual_registers: u64,
         functions: @[|abstract_ir|::AbstractFunctionEntry],
         function_count: u64,
         blocks: @[|abstract_ir|::AbstractBlockEntry],
         terminators: @[|abstract_ir|::AbstractTerminatorEntry],
         operations: @[|abstract_ir|::AbstractOperationEntry],
-        arg_values: @[u32],
+        argument_values: @[u32],
         origins: @[|prov|::InlinedOperationOrigin],
         active_count: u64,
         f0: ValidationFrame,
         f1: ValidationFrame,
         f2: ValidationFrame,
         f3: ValidationFrame,
-        total_ops: u64,
+        total_operations: u64,
         total_local_bytes: u64,
-        next_vreg: u64,
+        next_virtual_register: u64,
         steps: u64
     ) -> bool8
         requires steps > 0u64
@@ -824,23 +827,23 @@ machine validate_call_tree(
                 validate_call_tree(
                     mode,
                     caller_machine_id,
-                    caller_ops,
-                    max_tracked_vregs,
+                    caller_operations,
+                    max_tracked_virtual_registers,
                     functions,
                     function_count,
                     blocks,
                     terminators,
                     operations,
-                    arg_values,
+                    argument_values,
                     origins,
                     active_count -| 1u64,
                     f0,
                     f1,
                     f2,
                     f3,
-                    total_ops,
+                    total_operations,
                     total_local_bytes,
-                    next_vreg,
+                    next_virtual_register,
                     steps - 1u64
                 ),
             false ->
@@ -850,14 +853,14 @@ machine validate_call_tree(
                         validate_current_op(
                             mode,
                             caller_machine_id,
-                            caller_ops,
-                            max_tracked_vregs,
+                            caller_operations,
+                            max_tracked_virtual_registers,
                             functions,
                             function_count,
                             blocks,
                             terminators,
                             operations,
-                            arg_values,
+                            argument_values,
                             origins,
                             active_count,
                             f0,
@@ -865,9 +868,9 @@ machine validate_call_tree(
                             f2,
                             f3,
                             top,
-                            total_ops,
+                            total_operations,
                             total_local_bytes,
-                            next_vreg,
+                            next_virtual_register,
                             steps
                         )
                 }
@@ -878,14 +881,14 @@ machine validate_call_tree(
     machine validate_current_op(
         mode: u8,
         caller_machine_id: u64,
-        caller_ops: u64,
-        max_tracked_vregs: u64,
+        caller_operations: u64,
+        max_tracked_virtual_registers: u64,
         functions: @[|abstract_ir|::AbstractFunctionEntry],
         function_count: u64,
         blocks: @[|abstract_ir|::AbstractBlockEntry],
         terminators: @[|abstract_ir|::AbstractTerminatorEntry],
         operations: @[|abstract_ir|::AbstractOperationEntry],
-        arg_values: @[u32],
+        argument_values: @[u32],
         origins: @[|prov|::InlinedOperationOrigin],
         active_count: u64,
         f0: ValidationFrame,
@@ -893,9 +896,9 @@ machine validate_call_tree(
         f2: ValidationFrame,
         f3: ValidationFrame,
         top: ValidationFrame,
-        total_ops: u64,
+        total_operations: u64,
         total_local_bytes: u64,
-        next_vreg: u64,
+        next_virtual_register: u64,
         steps: u64
     ) -> bool8
         requires steps > 0u64 && top.ops_cursor < operations.length
@@ -922,50 +925,50 @@ machine validate_call_tree(
             true -> next_top,
             false -> f3
         };
-        let op: @|abstract_ir|::AbstractOperationEntry = @operations[top.ops_cursor];
-        let outcome: bool8 = match op.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+        let operation: @|abstract_ir|::AbstractOperationEntry = @operations[top.ops_cursor];
+        let outcome: bool8 = match operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
             true ->
                 validate_call_tree(
                     mode,
                     caller_machine_id,
-                    caller_ops,
-                    max_tracked_vregs,
+                    caller_operations,
+                    max_tracked_virtual_registers,
                     functions,
                     function_count,
                     blocks,
                     terminators,
                     operations,
-                    arg_values,
+                    argument_values,
                     origins,
                     active_count,
                     nf0,
                     nf1,
                     nf2,
                     nf3,
-                    total_ops,
+                    total_operations,
                     total_local_bytes,
-                    next_vreg,
+                    next_virtual_register,
                     steps - 1u64
                 ),
             false -> {
-                match active_count >= MAX_INLINE_NEST_DEPTH || cycle_with_frames(op.call_target_id, caller_machine_id, active_count, nf0, nf1, nf2, nf3) {
+                match active_count >= MAX_INLINE_NEST_DEPTH || cycle_with_frames(operation.call_target_id, caller_machine_id, active_count, nf0, nf1, nf2, nf3) {
                     true -> false,
                     false -> {
                         let nested_allowed: bool8 = active_count +| 1u64 < MAX_INLINE_NEST_DEPTH;
                         let child_plan: DirectInlinePlan = plan_single_frame_inline(
                             mode,
-                            caller_ops +| total_ops,
-                            next_vreg,
-                            max_tracked_vregs,
+                            caller_operations +| total_operations,
+                            next_virtual_register,
+                            max_tracked_virtual_registers,
                             nested_allowed,
                             functions,
                             function_count,
                             blocks,
                             terminators,
                             operations,
-                            arg_values,
+                            argument_values,
                             origins,
-                            op
+                            operation
                         );
                         match !child_plan.eligible {
                             true -> false,
@@ -990,21 +993,21 @@ machine validate_call_tree(
                                 validate_call_tree(
                                     mode,
                                     caller_machine_id,
-                                    caller_ops,
-                                    max_tracked_vregs,
+                                    caller_operations,
+                                    max_tracked_virtual_registers,
                                     functions,
                                     function_count,
                                     blocks,
                                     terminators,
                                     operations,
-                                    arg_values,
+                                    argument_values,
                                     origins,
                                     active_count +| 1u64,
                                     nf0,
                                     pf1,
                                     pf2,
                                     pf3,
-                                    total_ops +| child_plan.ops_len,
+                                    total_operations +| child_plan.ops_len,
                                     total_local_bytes,
                                     child_plan.next_highest_vreg,
                                     steps - 1u64
@@ -1169,27 +1172,28 @@ public machine skipped_guard_plan(
 }
 
 machine op_reads_vreg(
-    op: @|abstract_ir|::AbstractOperationEntry,
-    target_vreg: u64,
-    arg_values: @[u32]
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    target_virtual_register: u64,
+    argument_values: @[u32]
 ) -> bool8 {
-    let kind: u8 = op.operation_kind;
+    let kind: u8 = operation.operation_kind;
     let outcome: bool8 = match {
         kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> true,
         kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE -> {
-            let a_start: u64 = op.arguments.start as u64;
-            let a_count: u64 = op.arguments.count as u64;
-            match a_start <= arg_values.length && a_count <= arg_values.length - a_start {
+            let a_start: u64 = operation.arguments.start as u64;
+            let a_count: u64 = operation.arguments.count as u64;
+            match a_start <= argument_values.length && a_count <= argument_values.length - a_start {
                 false -> true,
-                true -> call_args_contain_vreg(arg_values, a_start, a_count, 0u64, target_vreg)
+                true -> call_args_contain_vreg(argument_values, a_start, a_count, 0u64, target_virtual_register)
             }
         },
         kind == |abstract_ir|::ADMIT_OP_BYTE_SEQUENCE_EQUAL -> {
-            let a_start: u64 = op.arguments.start as u64;
-            let a_count: u64 = op.arguments.count as u64;
-            match op.left_value_id == target_vreg || op.right_value_id == target_vreg || a_start > arg_values.length || a_count > arg_values.length - a_start {
+            let a_start: u64 = operation.arguments.start as u64;
+            let a_count: u64 = operation.arguments.count as u64;
+            match operation.left_value_id == target_virtual_register || operation.right_value_id == target_virtual_register || a_start > argument_values.length
+                    || a_count > argument_values.length - a_start {
                 true -> true,
-                false -> call_args_contain_vreg(arg_values, a_start, a_count, 0u64, target_vreg)
+                false -> call_args_contain_vreg(argument_values, a_start, a_count, 0u64, target_virtual_register)
             }
         },
         _ -> {
@@ -1197,29 +1201,29 @@ machine op_reads_vreg(
             let ignores_right: bool8 = ignores_left || kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || kind == |abstract_ir|::ADMIT_OP_ZEXT || kind == |abstract_ir|::ADMIT_OP_SEXT
                 || kind == |abstract_ir|::ADMIT_OP_NOT || kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || kind == |abstract_ir|::ADMIT_OP_LEADING_ZEROS
                 || kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS || kind == |abstract_ir|::ADMIT_OP_SWAP_BYTES || kind == |abstract_ir|::ADMIT_OP_COUNT_ONES
-                || |abstract_ir|::integer_conversion(kind) || (op.has_immediate && kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
-            (!ignores_left && op.left_value_id == target_vreg) || (!ignores_right && op.right_value_id == target_vreg)
+                || |abstract_ir|::integer_conversion(kind) || (operation.has_immediate && kind != |abstract_ir|::ADMIT_OP_STORE_FIELD);
+            (!ignores_left && operation.left_value_id == target_virtual_register) || (!ignores_right && operation.right_value_id == target_virtual_register)
         }
     };
     outcome
 }
 
 machine call_args_contain_vreg(
-    arg_values: @[u32],
-    arg_start: u64,
-    arg_count: u64,
+    argument_values: @[u32],
+    argument_start: u64,
+    argument_count: u64,
     index: u64,
-    target_vreg: u64
+    target_virtual_register: u64
 ) -> bool8
-    requires arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && index <= arg_count
-    terminates by arg_count - index
+    requires argument_start <= argument_values.length && argument_count <= argument_values.length - argument_start && index <= argument_count
+    terminates by argument_count - index
 {
-    let outcome: bool8 = match index < arg_count {
+    let outcome: bool8 = match index < argument_count {
         false -> false,
         true ->
-            match (arg_values[arg_start + index] as u64) == target_vreg {
+            match (argument_values[argument_start + index] as u64) == target_virtual_register {
                 true -> true,
-                false -> call_args_contain_vreg(arg_values, arg_start, arg_count, index + 1u64, target_vreg)
+                false -> call_args_contain_vreg(argument_values, argument_start, argument_count, index + 1u64, target_virtual_register)
             }
     };
     outcome
@@ -1229,7 +1233,7 @@ machine ops_overwrite_any_arg(
     operations: @[|abstract_ir|::AbstractOperationEntry],
     cursor: u64,
     end: u64,
-    arg_count: u64
+    argument_count: u64
 ) -> bool8
     requires cursor <= end && end <= operations.length
     terminates by end - cursor
@@ -1237,13 +1241,13 @@ machine ops_overwrite_any_arg(
     let outcome: bool8 = match cursor < end {
         false -> false,
         true -> {
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
-            let writes: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD;
-            let hits_0: bool8 = writes && is_parameter(op.result_value_id, arg_count);
-            let hits_1: bool8 = writes && op.result_field_count == 2u32 && is_parameter(op.result_value_id +| 1u64, arg_count);
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            let writes: bool8 = operation.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD;
+            let hits_0: bool8 = writes && is_parameter(operation.result_value_id, argument_count);
+            let hits_1: bool8 = writes && operation.result_field_count == 2u32 && is_parameter(operation.result_value_id +| 1u64, argument_count);
             match hits_0 || hits_1 {
                 true -> true,
-                false -> ops_overwrite_any_arg(operations, cursor + 1u64, end, arg_count)
+                false -> ops_overwrite_any_arg(operations, cursor + 1u64, end, argument_count)
             }
         }
     };
@@ -1254,27 +1258,27 @@ machine guard_blocks_overwrite_any_arg(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
     blocks_start: u64,
-    blocks_len: u64,
-    arg_count: u64,
+    blocks_length: u64,
+    argument_count: u64,
     index: u64
 ) -> bool8
     requires blocks_start <=
-    blocks.length && blocks_len <=
-    blocks.length - blocks_start && index <= blocks_len
-    terminates by blocks_len - index
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start && index <= blocks_length
+    terminates by blocks_length - index
 {
-    let outcome: bool8 = match index < blocks_len {
+    let outcome: bool8 = match index < blocks_length {
         false -> false,
         true -> {
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + index];
-            let ops_s: u64 = blk.operations_start as u64;
-            let ops_l: u64 = blk.operations_len as u64;
-            match ops_s <= operations.length && ops_l <= operations.length - ops_s {
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + index];
+            let operations_s: u64 = block.operations_start as u64;
+            let operations_l: u64 = block.operations_len as u64;
+            match operations_s <= operations.length && operations_l <= operations.length - operations_s {
                 false -> true,
                 true ->
-                    match ops_overwrite_any_arg(operations, ops_s, ops_s + ops_l, arg_count) {
+                    match ops_overwrite_any_arg(operations, operations_s, operations_s + operations_l, argument_count) {
                         true -> true,
-                        false -> guard_blocks_overwrite_any_arg(blocks, operations, blocks_start, blocks_len, arg_count, index + 1u64)
+                        false -> guard_blocks_overwrite_any_arg(blocks, operations, blocks_start, blocks_length, argument_count, index + 1u64)
                     }
             }
         }
@@ -1286,8 +1290,8 @@ machine ops_read_or_write_vreg(
     operations: @[|abstract_ir|::AbstractOperationEntry],
     cursor: u64,
     end: u64,
-    target_vreg: u64,
-    arg_values: @[u32]
+    target_virtual_register: u64,
+    argument_values: @[u32]
 ) -> bool8
     requires cursor <= end && end <= operations.length
     terminates by end - cursor
@@ -1295,12 +1299,12 @@ machine ops_read_or_write_vreg(
     let outcome: bool8 = match cursor < end {
         false -> false,
         true -> {
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
-            let writes_target: bool8 = op.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD && (op.result_value_id == target_vreg || (op.result_field_count == 2u32
-                && op.result_value_id +| 1u64 == target_vreg));
-            match writes_target || op_reads_vreg(op, target_vreg, arg_values) {
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            let writes_target: bool8 = operation.operation_kind != |abstract_ir|::ADMIT_OP_STORE_FIELD && (operation.result_value_id == target_virtual_register
+                || (operation.result_field_count == 2u32 && operation.result_value_id +| 1u64 == target_virtual_register));
+            match writes_target || op_reads_vreg(operation, target_virtual_register, argument_values) {
                 true -> true,
-                false -> ops_read_or_write_vreg(operations, cursor + 1u64, end, target_vreg, arg_values)
+                false -> ops_read_or_write_vreg(operations, cursor + 1u64, end, target_virtual_register, argument_values)
             }
         }
     };
@@ -1319,21 +1323,21 @@ data GuardReturnSummary [copy] {
 machine collect_guard_returns(
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     blocks_start: u64,
-    blocks_len: u64,
+    blocks_length: u64,
     index: u64,
     summary: GuardReturnSummary
 ) -> GuardReturnSummary
-    requires blocks_start <= terminators.length && blocks_len <= terminators.length - blocks_start && index <= blocks_len
-    terminates by blocks_len - index
+    requires blocks_start <= terminators.length && blocks_length <= terminators.length - blocks_start && index <= blocks_length
+    terminates by blocks_length - index
 {
-    let outcome: GuardReturnSummary = match !summary.ok || index >= blocks_len {
+    let outcome: GuardReturnSummary = match !summary.ok || index >= blocks_length {
         true -> summary,
         false -> {
-            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blocks_start + index];
-            match term.terminator_kind != |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-                true -> collect_guard_returns(terminators, blocks_start, blocks_len, index + 1u64, summary),
+            let terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blocks_start + index];
+            match terminator.terminator_kind != |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                true -> collect_guard_returns(terminators, blocks_start, blocks_length, index + 1u64, summary),
                 false -> {
-                    let ret_id: u64 = term.value_id as u64;
+                    let ret_id: u64 = terminator.value_id as u64;
                     let next_sum: GuardReturnSummary = match summary.count == 0u8 {
                         true -> GuardReturnSummary {
                                 ok: true,
@@ -1365,7 +1369,7 @@ machine collect_guard_returns(
                                     }
                             }
                     };
-                    collect_guard_returns(terminators, blocks_start, blocks_len, index + 1u64, next_sum)
+                    collect_guard_returns(terminators, blocks_start, blocks_length, index + 1u64, next_sum)
                 }
             }
         }
@@ -1376,25 +1380,25 @@ machine collect_guard_returns(
 machine guard_block_touches_vreg(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     blocks_start: u64,
-    blk_offset: u64,
-    blocks_len: u64,
-    target_vreg: u64
+    block_offset: u64,
+    blocks_length: u64,
+    target_virtual_register: u64
 ) -> bool8
     requires blocks_start <=
-    blocks.length && blocks_len <=
+    blocks.length && blocks_length <=
     blocks.length - blocks_start
 {
-    let outcome: bool8 = match blk_offset >= blocks_len {
+    let outcome: bool8 = match block_offset >= blocks_length {
         true -> true,
         false -> {
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + blk_offset];
-            let ops_s: u64 = blk.operations_start as u64;
-            let ops_l: u64 = blk.operations_len as u64;
-            match ops_s <= operations.length && ops_l <= operations.length - ops_s {
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + block_offset];
+            let operations_s: u64 = block.operations_start as u64;
+            let operations_l: u64 = block.operations_len as u64;
+            match operations_s <= operations.length && operations_l <= operations.length - operations_s {
                 false -> true,
-                true -> ops_read_or_write_vreg(operations, ops_s, ops_s + ops_l, target_vreg, arg_values)
+                true -> ops_read_or_write_vreg(operations, operations_s, operations_s + operations_l, target_virtual_register, argument_values)
             }
         }
     };
@@ -1405,26 +1409,26 @@ machine compute_guard_return_summary(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     blocks_start: u64,
-    blocks_len: u64,
-    arg_count: u64,
+    blocks_length: u64,
+    argument_count: u64,
     is_unit_ret: bool8
 ) -> GuardReturnSummary
     requires blocks_start <=
-    blocks.length && blocks_start <= terminators.length && blocks_len <=
-    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start
+    blocks.length && blocks_start <= terminators.length && blocks_length <=
+    blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start
 {
     let outcome: GuardReturnSummary = match is_unit_ret {
         true -> GuardReturnSummary { ok: false, count: 0u8, .. },
         false -> {
-            let raw: GuardReturnSummary = collect_guard_returns(terminators, blocks_start, blocks_len, 0u64, GuardReturnSummary { ok: true, count: 0u8,.. });
+            let raw: GuardReturnSummary = collect_guard_returns(terminators, blocks_start, blocks_length, 0u64, GuardReturnSummary { ok: true, count: 0u8,.. });
             match !raw.ok || raw.count == 0u8 {
                 true -> GuardReturnSummary { ok: false, .. },
                 false ->
                     match raw.count == 1u8 {
                         true -> GuardReturnSummary {
-                                ok: raw.ret_0 > arg_count,
+                                ok: raw.ret_0 > argument_count,
                                 count: 1u8,
                                 ret_0: raw.ret_0,
                                 ret_1: 0u64,
@@ -1432,15 +1436,15 @@ machine compute_guard_return_summary(
                                 blk_1: 0u64
                             },
                         false -> {
-                            let safe_pair: bool8 = raw.ret_0 > arg_count && raw.ret_1 > arg_count && raw.ret_0 != raw.ret_1 && !guard_block_touches_vreg(
+                            let safe_pair: bool8 = raw.ret_0 > argument_count && raw.ret_1 > argument_count && raw.ret_0 != raw.ret_1 && !guard_block_touches_vreg(
                                 blocks,
                                 operations,
-                                arg_values,
+                                argument_values,
                                 blocks_start,
                                 raw.blk_0,
-                                blocks_len,
+                                blocks_length,
                                 raw.ret_1
-                            ) && !guard_block_touches_vreg(blocks, operations, arg_values, blocks_start, raw.blk_1, blocks_len, raw.ret_0);
+                            ) && !guard_block_touches_vreg(blocks, operations, argument_values, blocks_start, raw.blk_1, blocks_length, raw.ret_0);
                             GuardReturnSummary {
                                 ok: safe_pair,
                                 count: 2u8,
@@ -1471,9 +1475,9 @@ public machine is_empty_guard_trampoline(
     let outcome: bool8 = match offset == 0u64 || offset >= blocks_len {
         true -> false,
         false -> {
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + offset];
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + offset];
             let term_kind: u8 = terminators[blocks_start + offset].terminator_kind;
-            blk.operations_len == 0u32 && (term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || term_kind == |abstract_ir|::ADMIT_TERM_JUMP)
+            block.operations_len == 0u32 && (term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT || term_kind == |abstract_ir|::ADMIT_TERM_JUMP)
         }
     };
     outcome
@@ -1482,21 +1486,21 @@ public machine is_empty_guard_trampoline(
 machine find_guard_target_offset_raw(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     blocks_start: u64,
-    blocks_len: u64,
+    blocks_length: u64,
     target_block_id: u64,
     probe: u64
 ) -> u64
     requires blocks_start <=
-    blocks.length && blocks_len <=
-    blocks.length - blocks_start && probe <= blocks_len
-    terminates by blocks_len - probe
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start && probe <= blocks_length
+    terminates by blocks_length - probe
 {
-    let outcome: u64 = match probe < blocks_len {
-        false -> blocks_len,
+    let outcome: u64 = match probe < blocks_length {
+        false -> blocks_length,
         true ->
             match (blocks[blocks_start + probe].row.block_id as u64) == target_block_id {
                 true -> probe,
-                false -> find_guard_target_offset_raw(blocks, blocks_start, blocks_len, target_block_id, probe + 1u64)
+                false -> find_guard_target_offset_raw(blocks, blocks_start, blocks_length, target_block_id, probe + 1u64)
             }
     };
     outcome
@@ -1519,21 +1523,21 @@ public machine resolve_guard_target_offset(
     blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start
     terminates by steps
 {
-    let off: u64 = find_guard_target_offset_raw(blocks, blocks_start, blocks_len, target_block_id, 0u64);
-    let outcome: u64 = match steps == 0u64 || off >= blocks_len {
-        true -> off,
+    let offset: u64 = find_guard_target_offset_raw(blocks, blocks_start, blocks_len, target_block_id, 0u64);
+    let outcome: u64 = match steps == 0u64 || offset >= blocks_len {
+        true -> offset,
         false -> {
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + off];
-            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blocks_start + off];
-            match blk.operations_len != 0u32 {
-                true -> off,
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + offset];
+            let terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blocks_start + offset];
+            match block.operations_len != 0u32 {
+                true -> offset,
                 false ->
-                    match term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
+                    match terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
                         true -> blocks_len,
                         false ->
-                            match term.terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP {
-                                true -> resolve_guard_target_offset(blocks, terminators, blocks_start, blocks_len, term.true_target_block, steps - 1u64),
-                                false -> off
+                            match terminator.terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP {
+                                true -> resolve_guard_target_offset(blocks, terminators, blocks_start, blocks_len, terminator.true_target_block, steps - 1u64),
+                                false -> offset
                             }
                     }
             }
@@ -1545,22 +1549,22 @@ public machine resolve_guard_target_offset(
 machine find_forward_block_offset(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     blocks_start: u64,
-    blocks_len: u64,
-    cur_offset: u64,
+    blocks_length: u64,
+    current_offset: u64,
     target_block_id: u64,
     probe: u64
 ) -> u64
     requires blocks_start <=
-    blocks.length && blocks_len <=
-    blocks.length - blocks_start && probe <= blocks_len
-    terminates by blocks_len - probe
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start && probe <= blocks_length
+    terminates by blocks_length - probe
 {
-    let outcome: u64 = match probe < blocks_len {
-        false -> blocks_len,
+    let outcome: u64 = match probe < blocks_length {
+        false -> blocks_length,
         true ->
-            match (blocks[blocks_start + probe].row.block_id as u64) == target_block_id && probe > cur_offset {
+            match (blocks[blocks_start + probe].row.block_id as u64) == target_block_id && probe > current_offset {
                 true -> probe,
-                false -> find_forward_block_offset(blocks, blocks_start, blocks_len, cur_offset, target_block_id, probe + 1u64)
+                false -> find_forward_block_offset(blocks, blocks_start, blocks_length, current_offset, target_block_id, probe + 1u64)
             }
     };
     outcome
@@ -1570,26 +1574,26 @@ machine guard_blocks_have_frame_addr(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
     blocks_start: u64,
-    blocks_len: u64,
+    blocks_length: u64,
     index: u64
 ) -> bool8
     requires blocks_start <=
-    blocks.length && blocks_len <=
-    blocks.length - blocks_start && index <= blocks_len
-    terminates by blocks_len - index
+    blocks.length && blocks_length <=
+    blocks.length - blocks_start && index <= blocks_length
+    terminates by blocks_length - index
 {
-    let outcome: bool8 = match index < blocks_len {
+    let outcome: bool8 = match index < blocks_length {
         false -> false,
         true -> {
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + index];
-            let ops_s: u64 = blk.operations_start as u64;
-            let ops_l: u64 = blk.operations_len as u64;
-            match ops_s <= operations.length && ops_l <= operations.length - ops_s {
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[blocks_start + index];
+            let operations_s: u64 = block.operations_start as u64;
+            let operations_l: u64 = block.operations_len as u64;
+            match operations_s <= operations.length && operations_l <= operations.length - operations_s {
                 false -> true,
                 true ->
-                    match ops_have_frame_address(operations, ops_s, ops_s + ops_l) {
+                    match ops_have_frame_address(operations, operations_s, operations_s + operations_l) {
                         true -> true,
-                        false -> guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_len, index + 1u64)
+                        false -> guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_length, index + 1u64)
                     }
             }
         }
@@ -1608,125 +1612,125 @@ machine scan_guard_blocks(
     mode: u8,
     caller_machine_id: u64,
     callee_machine_id: u64,
-    caller_ops: u64,
+    caller_operations: u64,
     allow_nested_guard: bool8,
     start_depth: u64,
-    max_tracked_vregs: u64,
-    has_any_frame_addr: bool8,
+    max_tracked_virtual_registers: u64,
+    has_any_frame_address: bool8,
     is_unit_ret: bool8,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     blocks_start: u64,
-    blocks_len: u64,
+    blocks_length: u64,
     index: u64,
-    total_ops: u64,
+    total_operations: u64,
     total_local_bytes: u64,
-    max_vreg: u64,
+    max_virtual_register: u64,
     view_types: @[|compat|::StructuralTypeDesc],
     empty_fields: @[|compat|::StructuralFieldDesc]
 ) -> GuardScanResult
     requires blocks_start <=
-    blocks.length && blocks_start <= terminators.length && blocks_len <=
-    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && index <= blocks_len
-    terminates by blocks_len - index
+    blocks.length && blocks_start <= terminators.length && blocks_length <=
+    blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start && index <= blocks_length
+    terminates by blocks_length - index
 {
-    let outcome: GuardScanResult = match index < blocks_len {
+    let outcome: GuardScanResult = match index < blocks_length {
         false -> GuardScanResult {
                 ok: true,
-                total_ops: total_ops,
+                total_ops: total_operations,
                 total_local_bytes: total_local_bytes,
-                max_vreg: max_vreg
+                max_vreg: max_virtual_register
             },
         true -> {
-            let blk_idx: u64 = blocks_start + index;
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blk_idx];
-            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blk_idx];
-            let ops_s: u64 = blk.operations_start as u64;
-            let ops_l: u64 = blk.operations_len as u64;
-            let edges_empty: bool8 = term.scalar_edges.taken.count == 0u32 && term.scalar_edges.other.count == 0u32 && term.returned_fields.count == 0u32;
-            let term_kind: u8 = term.terminator_kind;
+            let block_index: u64 = blocks_start + index;
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[block_index];
+            let terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[block_index];
+            let operations_s: u64 = block.operations_start as u64;
+            let operations_l: u64 = block.operations_len as u64;
+            let edges_empty: bool8 = terminator.scalar_edges.taken.count == 0u32 && terminator.scalar_edges.other.count == 0u32 && terminator.returned_fields.count == 0u32;
+            let term_kind: u8 = terminator.terminator_kind;
             let term_ok: bool8 = edges_empty && guard_term_valid(
                 blocks,
                 blocks_start,
-                blocks_len,
+                blocks_length,
                 index,
-                term,
+                terminator,
                 is_unit_ret,
-                has_any_frame_addr,
-                max_tracked_vregs
+                has_any_frame_address,
+                max_tracked_virtual_registers
             );
-            match term_ok && ops_s <= operations.length && ops_l <= operations.length - ops_s {
+            match term_ok && operations_s <= operations.length && operations_l <= operations.length - operations_s {
                 false -> GuardScanResult { ok: false, .. },
                 true -> {
-                    let ops_e: u64 = ops_s + ops_l;
+                    let operations_e: u64 = operations_s + operations_l;
                     let nested_ok: bool8 = start_depth < MAX_INLINE_NEST_DEPTH;
                     let scan_max: u64 = scan_callee_ops(
                         operations,
-                        ops_s,
-                        ops_e,
+                        operations_s,
+                        operations_e,
                         callee_machine_id,
                         origins,
                         false,
                         nested_ok,
-                        max_vreg,
+                        max_virtual_register,
                         view_types,
                         empty_fields,
-                        max_tracked_vregs
+                        max_tracked_virtual_registers
                     );
-                    let calls_ok: bool8 = scan_max < max_tracked_vregs && scan_guard_block_calls(
+                    let calls_ok: bool8 = scan_max < max_tracked_virtual_registers && scan_guard_block_calls(
                         mode,
                         caller_machine_id,
                         callee_machine_id,
-                        caller_ops +| total_ops,
+                        caller_operations +| total_operations,
                         allow_nested_guard,
                         start_depth,
-                        max_tracked_vregs,
+                        max_tracked_virtual_registers,
                         functions,
                         function_count,
                         blocks,
                         terminators,
                         operations,
-                        arg_values,
+                        argument_values,
                         origins,
-                        ops_s,
-                        ops_e
+                        operations_s,
+                        operations_e
                     );
                     match calls_ok {
                         false -> GuardScanResult { ok: false, .. },
                         true -> {
-                            let cond_max: u64 = match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-                                true -> max_u64(scan_max, term.value_id as u64),
+                            let condition_max: u64 = match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                                true -> max_u64(scan_max, terminator.value_id as u64),
                                 false -> scan_max
                             };
-                            let add_local: u64 = ops_sum_frame_bytes(operations, ops_s, ops_e, 0u64);
+                            let add_local: u64 = ops_sum_frame_bytes(operations, operations_s, operations_e, 0u64);
                             scan_guard_blocks(
                                 mode,
                                 caller_machine_id,
                                 callee_machine_id,
-                                caller_ops,
+                                caller_operations,
                                 allow_nested_guard,
                                 start_depth,
-                                max_tracked_vregs,
-                                has_any_frame_addr,
+                                max_tracked_virtual_registers,
+                                has_any_frame_address,
                                 is_unit_ret,
                                 functions,
                                 function_count,
                                 blocks,
                                 terminators,
                                 operations,
-                                arg_values,
+                                argument_values,
                                 origins,
                                 blocks_start,
-                                blocks_len,
+                                blocks_length,
                                 index + 1u64,
-                                total_ops +| ops_l,
+                                total_operations +| operations_l,
                                 total_local_bytes +| add_local,
-                                cond_max,
+                                condition_max,
                                 view_types,
                                 empty_fields
                             )
@@ -1742,37 +1746,44 @@ machine scan_guard_blocks(
 machine guard_term_valid(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     blocks_start: u64,
-    blocks_len: u64,
+    blocks_length: u64,
     index: u64,
-    term: @|abstract_ir|::AbstractTerminatorEntry,
+    terminator: @|abstract_ir|::AbstractTerminatorEntry,
     is_unit_ret: bool8,
-    has_any_frame_addr: bool8,
-    max_tracked_vregs: u64
+    has_any_frame_address: bool8,
+    max_tracked_virtual_registers: u64
 ) -> bool8
     requires blocks_start <=
-    blocks.length && blocks_len <=
+    blocks.length && blocks_length <=
     blocks.length - blocks_start
 {
-    let kind: u8 = term.terminator_kind;
+    let kind: u8 = terminator.terminator_kind;
     let outcome: bool8 = match kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-        true -> !is_unit_ret && !has_any_frame_addr && (term.value_id as u64) < max_tracked_vregs,
+        true -> !is_unit_ret && !has_any_frame_address && (terminator.value_id as u64) < max_tracked_virtual_registers,
         false ->
             match kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
                 true -> is_unit_ret,
                 false ->
                     match kind == |abstract_ir|::ADMIT_TERM_JUMP {
-                        true -> find_forward_block_offset(blocks, blocks_start, blocks_len, index, term.true_target_block, 0u64) < blocks_len,
+                        true -> find_forward_block_offset(blocks, blocks_start, blocks_length, index, terminator.true_target_block, 0u64) < blocks_length,
                         false ->
                             match kind == |abstract_ir|::ADMIT_TERM_BRANCH {
                                 true ->
-                                    (term.value_id as u64) < max_tracked_vregs && find_forward_block_offset(
+                                    (terminator.value_id as u64) < max_tracked_virtual_registers && find_forward_block_offset(
                                         blocks,
                                         blocks_start,
-                                        blocks_len,
+                                        blocks_length,
                                         index,
-                                        term.true_target_block,
+                                        terminator.true_target_block,
                                         0u64
-                                    ) < blocks_len && find_forward_block_offset(blocks, blocks_start, blocks_len, index, term.false_target_block, 0u64) < blocks_len,
+                                    ) < blocks_length && find_forward_block_offset(
+                                        blocks,
+                                        blocks_start,
+                                        blocks_length,
+                                        index,
+                                        terminator.false_target_block,
+                                        0u64
+                                    ) < blocks_length,
                                 false -> false
                             }
                     }
@@ -1785,15 +1796,15 @@ machine scan_leaf_guard_calls(
     mode: u8,
     caller_machine_id: u64,
     callee_machine_id: u64,
-    caller_ops: u64,
+    caller_operations: u64,
     start_depth: u64,
-    max_tracked_vregs: u64,
+    max_tracked_virtual_registers: u64,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     cursor: u64,
     end: u64
@@ -1804,45 +1815,45 @@ machine scan_leaf_guard_calls(
     let outcome: bool8 = match cursor < end {
         false -> true,
         true -> {
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
-            match op.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            match operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                 true ->
                     scan_leaf_guard_calls(
                         mode,
                         caller_machine_id,
                         callee_machine_id,
-                        caller_ops,
+                        caller_operations,
                         start_depth,
-                        max_tracked_vregs,
+                        max_tracked_virtual_registers,
                         functions,
                         function_count,
                         blocks,
                         terminators,
                         operations,
-                        arg_values,
+                        argument_values,
                         origins,
                         cursor + 1u64,
                         end
                     ),
                 false -> {
-                    match op.call_target_id == caller_machine_id || op.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
+                    match operation.call_target_id == caller_machine_id || operation.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
                         true -> false,
                         false -> {
                             let direct: DirectInlinePlan = plan_direct_call_inline_at_depth(
                                 mode,
                                 callee_machine_id,
-                                caller_ops,
+                                caller_operations,
                                 0u64,
-                                max_tracked_vregs,
+                                max_tracked_virtual_registers,
                                 start_depth +| 1u64,
                                 functions,
                                 function_count,
                                 blocks,
                                 terminators,
                                 operations,
-                                arg_values,
+                                argument_values,
                                 origins,
-                                op
+                                operation
                             );
                             match direct.eligible {
                                 false -> false,
@@ -1851,15 +1862,15 @@ machine scan_leaf_guard_calls(
                                         mode,
                                         caller_machine_id,
                                         callee_machine_id,
-                                        caller_ops,
+                                        caller_operations,
                                         start_depth,
-                                        max_tracked_vregs,
+                                        max_tracked_virtual_registers,
                                         functions,
                                         function_count,
                                         blocks,
                                         terminators,
                                         operations,
-                                        arg_values,
+                                        argument_values,
                                         origins,
                                         cursor + 1u64,
                                         end
@@ -1878,122 +1889,122 @@ machine scan_guard_blocks_leaf(
     mode: u8,
     caller_machine_id: u64,
     callee_machine_id: u64,
-    caller_ops: u64,
+    caller_operations: u64,
     start_depth: u64,
-    max_tracked_vregs: u64,
-    has_any_frame_addr: bool8,
+    max_tracked_virtual_registers: u64,
+    has_any_frame_address: bool8,
     is_unit_ret: bool8,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     blocks_start: u64,
-    blocks_len: u64,
+    blocks_length: u64,
     index: u64,
-    total_ops: u64,
+    total_operations: u64,
     total_local_bytes: u64,
-    max_vreg: u64,
+    max_virtual_register: u64,
     view_types: @[|compat|::StructuralTypeDesc],
     empty_fields: @[|compat|::StructuralFieldDesc]
 ) -> GuardScanResult
     requires blocks_start <=
-    blocks.length && blocks_start <= terminators.length && blocks_len <=
-    blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && index <= blocks_len
-    terminates by blocks_len - index
+    blocks.length && blocks_start <= terminators.length && blocks_length <=
+    blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start && index <= blocks_length
+    terminates by blocks_length - index
 {
-    let outcome: GuardScanResult = match index < blocks_len {
+    let outcome: GuardScanResult = match index < blocks_length {
         false -> GuardScanResult {
                 ok: true,
-                total_ops: total_ops,
+                total_ops: total_operations,
                 total_local_bytes: total_local_bytes,
-                max_vreg: max_vreg
+                max_vreg: max_virtual_register
             },
         true -> {
-            let blk_idx: u64 = blocks_start + index;
-            let blk: @|abstract_ir|::AbstractBlockEntry = @blocks[blk_idx];
-            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[blk_idx];
-            let ops_s: u64 = blk.operations_start as u64;
-            let ops_l: u64 = blk.operations_len as u64;
-            let edges_empty: bool8 = term.scalar_edges.taken.count == 0u32 && term.scalar_edges.other.count == 0u32 && term.returned_fields.count == 0u32;
-            let term_kind: u8 = term.terminator_kind;
+            let block_index: u64 = blocks_start + index;
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[block_index];
+            let terminator: @|abstract_ir|::AbstractTerminatorEntry = @terminators[block_index];
+            let operations_s: u64 = block.operations_start as u64;
+            let operations_l: u64 = block.operations_len as u64;
+            let edges_empty: bool8 = terminator.scalar_edges.taken.count == 0u32 && terminator.scalar_edges.other.count == 0u32 && terminator.returned_fields.count == 0u32;
+            let term_kind: u8 = terminator.terminator_kind;
             let term_ok: bool8 = edges_empty && guard_term_valid(
                 blocks,
                 blocks_start,
-                blocks_len,
+                blocks_length,
                 index,
-                term,
+                terminator,
                 is_unit_ret,
-                has_any_frame_addr,
-                max_tracked_vregs
+                has_any_frame_address,
+                max_tracked_virtual_registers
             );
-            match term_ok && ops_s <= operations.length && ops_l <= operations.length - ops_s {
+            match term_ok && operations_s <= operations.length && operations_l <= operations.length - operations_s {
                 false -> GuardScanResult { ok: false, .. },
                 true -> {
-                    let ops_e: u64 = ops_s + ops_l;
+                    let operations_e: u64 = operations_s + operations_l;
                     let nested_ok: bool8 = start_depth < MAX_INLINE_NEST_DEPTH;
                     let scan_max: u64 = scan_callee_ops(
                         operations,
-                        ops_s,
-                        ops_e,
+                        operations_s,
+                        operations_e,
                         callee_machine_id,
                         origins,
                         false,
                         nested_ok,
-                        max_vreg,
+                        max_virtual_register,
                         view_types,
                         empty_fields,
-                        max_tracked_vregs
+                        max_tracked_virtual_registers
                     );
-                    let calls_ok: bool8 = scan_max < max_tracked_vregs && scan_leaf_guard_calls(
+                    let calls_ok: bool8 = scan_max < max_tracked_virtual_registers && scan_leaf_guard_calls(
                         mode,
                         caller_machine_id,
                         callee_machine_id,
-                        caller_ops +| total_ops,
+                        caller_operations +| total_operations,
                         start_depth,
-                        max_tracked_vregs,
+                        max_tracked_virtual_registers,
                         functions,
                         function_count,
                         blocks,
                         terminators,
                         operations,
-                        arg_values,
+                        argument_values,
                         origins,
-                        ops_s,
-                        ops_e
+                        operations_s,
+                        operations_e
                     );
                     match calls_ok {
                         false -> GuardScanResult { ok: false, .. },
                         true -> {
-                            let cond_max: u64 = match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-                                true -> max_u64(scan_max, term.value_id as u64),
+                            let condition_max: u64 = match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                                true -> max_u64(scan_max, terminator.value_id as u64),
                                 false -> scan_max
                             };
-                            let add_local: u64 = ops_sum_frame_bytes(operations, ops_s, ops_e, 0u64);
+                            let add_local: u64 = ops_sum_frame_bytes(operations, operations_s, operations_e, 0u64);
                             scan_guard_blocks_leaf(
                                 mode,
                                 caller_machine_id,
                                 callee_machine_id,
-                                caller_ops,
+                                caller_operations,
                                 start_depth,
-                                max_tracked_vregs,
-                                has_any_frame_addr,
+                                max_tracked_virtual_registers,
+                                has_any_frame_address,
                                 is_unit_ret,
                                 functions,
                                 function_count,
                                 blocks,
                                 terminators,
                                 operations,
-                                arg_values,
+                                argument_values,
                                 origins,
                                 blocks_start,
-                                blocks_len,
+                                blocks_length,
                                 index + 1u64,
-                                total_ops +| ops_l,
+                                total_operations +| operations_l,
                                 total_local_bytes +| add_local,
-                                cond_max,
+                                condition_max,
                                 view_types,
                                 empty_fields
                             )
@@ -2033,15 +2044,15 @@ public machine plan_leaf_guard_branch_inline(
                 true -> {
                     let callee: @|abstract_ir|::AbstractFunctionEntry = @functions[callee_index];
                     let blocks_start: u64 = callee.row.blocks_start as u64;
-                    let blocks_len: u64 = callee.row.blocks_len as u64;
-                    let arg_start: u64 = operation.arguments.start as u64;
-                    let arg_count: u64 = operation.arguments.count as u64;
-                    let shape_ok: bool8 = blocks_len >= 2u64 && blocks_len <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
-                        && blocks_len <= blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == arg_count
-                        && arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && check_args_in_bounds(
+                    let blocks_length: u64 = callee.row.blocks_len as u64;
+                    let argument_start: u64 = operation.arguments.start as u64;
+                    let argument_count: u64 = operation.arguments.count as u64;
+                    let shape_ok: bool8 = blocks_length >= 2u64 && blocks_length <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
+                        && blocks_length <= blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == argument_count
+                        && argument_start <= arg_values.length && argument_count <= arg_values.length - argument_start && check_args_in_bounds(
                         arg_values,
-                        arg_start,
-                        arg_count,
+                        argument_start,
+                        argument_count,
                         0u64,
                         max_tracked_vregs
                     );
@@ -2049,7 +2060,7 @@ public machine plan_leaf_guard_branch_inline(
                         entry_has_params: false,
                         has_assembly_call_plan: callee.assembly_target_req != 0u8,
                         has_entry_claims: false,
-                        block_count: blocks_len,
+                        block_count: blocks_length,
                         has_normal_return: true,
                         is_excluded_machine: false
                     };
@@ -2057,7 +2068,7 @@ public machine plan_leaf_guard_branch_inline(
                         false -> skipped_guard_plan(),
                         true -> {
                             let is_unit_ret: bool8 = callee.signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT || callee.signature.result_kind == 0u8;
-                            let has_frame_addr: bool8 = guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_len, 0u64);
+                            let has_frame_address: bool8 = guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_length, 0u64);
                             let view_types: [|compat|::StructuralTypeDesc; 1] = [|compat|::StructuralTypeDesc { type_id: 1u64, shape: |compat|::SHAPE_ELEMENT_VIEW, multiplicity: |compat|::MULT_AFFINE, element_access: |compat|::ACCESS_MUTABLE_BORROW,.. }];
                             let empty_fields: [|compat|::StructuralFieldDesc; 0] = [];
                             let scan: GuardScanResult = scan_guard_blocks_leaf(
@@ -2067,7 +2078,7 @@ public machine plan_leaf_guard_branch_inline(
                                 caller_ops,
                                 start_depth,
                                 max_tracked_vregs,
-                                has_frame_addr,
+                                has_frame_address,
                                 is_unit_ret,
                                 functions,
                                 function_count,
@@ -2077,17 +2088,17 @@ public machine plan_leaf_guard_branch_inline(
                                 arg_values,
                                 origins,
                                 blocks_start,
-                                blocks_len,
+                                blocks_length,
                                 0u64,
                                 0u64,
                                 0u64,
-                                arg_count,
+                                argument_count,
                                 @view_types[..],
                                 @empty_fields[..]
                             );
                             let facts: |inlining|::CalleeInlineFacts = |inlining|::CalleeInlineFacts {
                                 op_count: scan.total_ops,
-                                block_count: blocks_len,
+                                block_count: blocks_length,
                                 local_frame_bytes: scan.total_local_bytes,
                                 local_bytes: scan.total_local_bytes,
                                 is_simd_or_bitop: false,
@@ -2099,12 +2110,12 @@ public machine plan_leaf_guard_branch_inline(
                                 true -> scan.max_vreg + 1u64,
                                 false -> 0u64
                             };
-                            let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
+                            let can_sub_arguments: bool8 = argument_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
                                 blocks,
                                 operations,
                                 blocks_start,
-                                blocks_len,
-                                arg_count,
+                                blocks_length,
+                                argument_count,
                                 0u64
                             );
                             let ret_sum: GuardReturnSummary = compute_guard_return_summary(
@@ -2113,8 +2124,8 @@ public machine plan_leaf_guard_branch_inline(
                                 operations,
                                 arg_values,
                                 blocks_start,
-                                blocks_len,
-                                arg_count,
+                                blocks_length,
+                                argument_count,
                                 is_unit_ret
                             );
                             match scan.ok && scan.max_vreg < max_tracked_vregs && highest_vreg < limit && span <= limit - highest_vreg && |inlining|::callee_within_budget(
@@ -2130,9 +2141,9 @@ public machine plan_leaf_guard_branch_inline(
                                         eligible: true,
                                         callee_machine_id: callee.row.machine_id,
                                         blocks_start: blocks_start,
-                                        blocks_len: blocks_len,
-                                        arg_count: arg_count,
-                                        can_substitute_args: can_sub_args,
+                                        blocks_len: blocks_length,
+                                        arg_count: argument_count,
+                                        can_substitute_args: can_sub_arguments,
                                         can_direct_return: ret_sum.ok,
                                         guard_ret_count: ret_sum.count,
                                         guard_ret_0: ret_sum.ret_0,
@@ -2158,16 +2169,16 @@ machine scan_guard_block_calls(
     mode: u8,
     caller_machine_id: u64,
     callee_machine_id: u64,
-    caller_ops: u64,
+    caller_operations: u64,
     allow_nested_guard: bool8,
     start_depth: u64,
-    max_tracked_vregs: u64,
+    max_tracked_virtual_registers: u64,
     functions: @[|abstract_ir|::AbstractFunctionEntry],
     function_count: u64,
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     cursor: u64,
     end: u64
@@ -2178,62 +2189,62 @@ machine scan_guard_block_calls(
     let outcome: bool8 = match cursor < end {
         false -> true,
         true -> {
-            let op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
-            match op.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+            let operation: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
+            match operation.operation_kind != |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                 true ->
                     scan_guard_block_calls(
                         mode,
                         caller_machine_id,
                         callee_machine_id,
-                        caller_ops,
+                        caller_operations,
                         allow_nested_guard,
                         start_depth,
-                        max_tracked_vregs,
+                        max_tracked_virtual_registers,
                         functions,
                         function_count,
                         blocks,
                         terminators,
                         operations,
-                        arg_values,
+                        argument_values,
                         origins,
                         cursor + 1u64,
                         end
                     ),
                 false -> {
-                    match op.call_target_id == caller_machine_id || op.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
+                    match operation.call_target_id == caller_machine_id || operation.call_target_id == callee_machine_id || start_depth >= MAX_INLINE_NEST_DEPTH {
                         true -> false,
                         false -> {
                             let direct: DirectInlinePlan = plan_direct_call_inline_at_depth(
                                 mode,
                                 callee_machine_id,
-                                caller_ops,
+                                caller_operations,
                                 0u64,
-                                max_tracked_vregs,
+                                max_tracked_virtual_registers,
                                 start_depth +| 1u64,
                                 functions,
                                 function_count,
                                 blocks,
                                 terminators,
                                 operations,
-                                arg_values,
+                                argument_values,
                                 origins,
-                                op
+                                operation
                             );
                             let nested_ok: bool8 = direct.eligible || (allow_nested_guard && plan_leaf_guard_branch_inline(
                                 mode,
                                 callee_machine_id,
-                                caller_ops,
+                                caller_operations,
                                 0u64,
-                                max_tracked_vregs,
+                                max_tracked_virtual_registers,
                                 start_depth +| 1u64,
                                 functions,
                                 function_count,
                                 blocks,
                                 terminators,
                                 operations,
-                                arg_values,
+                                argument_values,
                                 origins,
-                                op
+                                operation
                             ).eligible);
                             match nested_ok {
                                 false -> false,
@@ -2242,16 +2253,16 @@ machine scan_guard_block_calls(
                                         mode,
                                         caller_machine_id,
                                         callee_machine_id,
-                                        caller_ops,
+                                        caller_operations,
                                         allow_nested_guard,
                                         start_depth,
-                                        max_tracked_vregs,
+                                        max_tracked_virtual_registers,
                                         functions,
                                         function_count,
                                         blocks,
                                         terminators,
                                         operations,
-                                        arg_values,
+                                        argument_values,
                                         origins,
                                         cursor + 1u64,
                                         end
@@ -2360,9 +2371,9 @@ public machine plan_guard_branch_inline_at_depth(
 machine plan_guard_with_callee(
     mode: u8,
     caller_machine_id: u64,
-    caller_ops: u64,
-    highest_vreg: u64,
-    max_tracked_vregs: u64,
+    caller_operations: u64,
+    highest_virtual_register: u64,
+    max_tracked_virtual_registers: u64,
     start_depth: u64,
     allow_nested_guard: bool8,
     callee: @|abstract_ir|::AbstractFunctionEntry,
@@ -2371,30 +2382,30 @@ machine plan_guard_with_callee(
     blocks: @[|abstract_ir|::AbstractBlockEntry],
     terminators: @[|abstract_ir|::AbstractTerminatorEntry],
     operations: @[|abstract_ir|::AbstractOperationEntry],
-    arg_values: @[u32],
+    argument_values: @[u32],
     origins: @[|prov|::InlinedOperationOrigin],
     operation: @|abstract_ir|::AbstractOperationEntry
 ) -> GuardBranchInlinePlan
-    requires max_tracked_vregs > 4u64
+    requires max_tracked_virtual_registers > 4u64
 {
     let blocks_start: u64 = callee.row.blocks_start as u64;
-    let blocks_len: u64 = callee.row.blocks_len as u64;
-    let arg_start: u64 = operation.arguments.start as u64;
-    let arg_count: u64 = operation.arguments.count as u64;
-    let shape_ok: bool8 = blocks_len >= 2u64 && blocks_len <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
-        && blocks_len <= blocks.length - blocks_start && blocks_len <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == arg_count
-        && arg_start <= arg_values.length && arg_count <= arg_values.length - arg_start && check_args_in_bounds(
-        arg_values,
-        arg_start,
-        arg_count,
+    let blocks_length: u64 = callee.row.blocks_len as u64;
+    let argument_start: u64 = operation.arguments.start as u64;
+    let argument_count: u64 = operation.arguments.count as u64;
+    let shape_ok: bool8 = blocks_length >= 2u64 && blocks_length <= MAX_GUARD_BRANCH_BLOCKS && blocks_start <= blocks.length && blocks_start <= terminators.length
+        && blocks_length <= blocks.length - blocks_start && blocks_length <= terminators.length - blocks_start && (callee.signature.scalar_params.count as u64) == argument_count
+        && argument_start <= argument_values.length && argument_count <= argument_values.length - argument_start && check_args_in_bounds(
+        argument_values,
+        argument_start,
+        argument_count,
         0u64,
-        max_tracked_vregs
+        max_tracked_virtual_registers
     );
     let header: |compat|::CalleeSoundnessHeader = |compat|::CalleeSoundnessHeader {
         entry_has_params: false,
         has_assembly_call_plan: callee.assembly_target_req != 0u8,
         has_entry_claims: false,
-        block_count: blocks_len,
+        block_count: blocks_length,
         has_normal_return: true,
         is_excluded_machine: false
     };
@@ -2402,89 +2413,84 @@ machine plan_guard_with_callee(
         false -> skipped_guard_plan(),
         true -> {
             let is_unit_ret: bool8 = callee.signature.result_scalar_type == |abstract_ir|::SCALAR_TYPE_UNIT || callee.signature.result_kind == 0u8;
-            let has_frame_addr: bool8 = guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_len, 0u64);
+            let has_frame_address: bool8 = guard_blocks_have_frame_addr(blocks, operations, blocks_start, blocks_length, 0u64);
             let view_types: [|compat|::StructuralTypeDesc; 1] = [|compat|::StructuralTypeDesc { type_id: 1u64, shape: |compat|::SHAPE_ELEMENT_VIEW, multiplicity: |compat|::MULT_AFFINE, element_access: |compat|::ACCESS_MUTABLE_BORROW,.. }];
             let empty_fields: [|compat|::StructuralFieldDesc; 0] = [];
             let scan: GuardScanResult = scan_guard_blocks(
                 mode,
                 caller_machine_id,
                 callee.row.machine_id,
-                caller_ops,
+                caller_operations,
                 allow_nested_guard,
                 start_depth,
-                max_tracked_vregs,
-                has_frame_addr,
+                max_tracked_virtual_registers,
+                has_frame_address,
                 is_unit_ret,
                 functions,
                 function_count,
                 blocks,
                 terminators,
                 operations,
-                arg_values,
+                argument_values,
                 origins,
                 blocks_start,
-                blocks_len,
+                blocks_length,
                 0u64,
                 0u64,
                 0u64,
-                arg_count,
+                argument_count,
                 @view_types[..],
                 @empty_fields[..]
             );
             let facts: |inlining|::CalleeInlineFacts = |inlining|::CalleeInlineFacts {
                 op_count: scan.total_ops,
-                block_count: blocks_len,
+                block_count: blocks_length,
                 local_frame_bytes: scan.total_local_bytes,
                 local_bytes: scan.total_local_bytes,
                 is_simd_or_bitop: false,
                 has_cfg_loop: false,
                 sound: scan.ok
             };
-            let limit: u64 = max_tracked_vregs - 4u64;
-            let span: u64 = match scan.max_vreg < max_tracked_vregs {
+            let limit: u64 = max_tracked_virtual_registers - 4u64;
+            let span: u64 = match scan.max_vreg < max_tracked_virtual_registers {
                 true -> scan.max_vreg + 1u64,
                 false -> 0u64
             };
-            let can_sub_args: bool8 = arg_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
+            let can_sub_arguments: bool8 = argument_count <= MAX_SUBSTITUTED_ARGS && !guard_blocks_overwrite_any_arg(
                 blocks,
                 operations,
                 blocks_start,
-                blocks_len,
-                arg_count,
+                blocks_length,
+                argument_count,
                 0u64
             );
             let ret_sum: GuardReturnSummary = compute_guard_return_summary(
                 blocks,
                 terminators,
                 operations,
-                arg_values,
+                argument_values,
                 blocks_start,
-                blocks_len,
-                arg_count,
+                blocks_length,
+                argument_count,
                 is_unit_ret
             );
-            match scan.ok && scan.max_vreg < max_tracked_vregs && highest_vreg < limit && span <= limit - highest_vreg && |inlining|::callee_within_budget(
-                    facts,
-                    1u64,
-                    mode,
-                    caller_ops,
-                    0u64
-                ) {
+            match scan.ok && scan.max_vreg < max_tracked_virtual_registers && highest_virtual_register < limit && span <= limit - highest_virtual_register
+                    && |inlining|::callee_within_budget(facts, 1u64, mode, caller_operations, 0u64) {
                 false -> skipped_guard_plan(),
                 true ->
                     GuardBranchInlinePlan {
                         eligible: true,
                         callee_machine_id: callee.row.machine_id,
                         blocks_start: blocks_start,
-                        blocks_len: blocks_len,
-                        arg_count: arg_count,
-                        can_substitute_args: can_sub_args,
+                        blocks_len: blocks_length,
+                        arg_count: argument_count,
+                        can_substitute_args: can_sub_arguments,
                         can_direct_return: ret_sum.ok,
                         guard_ret_count: ret_sum.count,
                         guard_ret_0: ret_sum.ret_0,
                         guard_ret_1: ret_sum.ret_1,
                         vreg_span: span,
-                        next_highest_vreg: highest_vreg +| span,
+                        next_highest_vreg: highest_virtual_register +| span,
                         is_unit_return: is_unit_ret,
                         total_ops: scan.total_ops,
                         return_scalar_type: callee.signature.result_scalar_type,

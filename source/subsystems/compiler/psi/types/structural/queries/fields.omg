@@ -214,10 +214,10 @@ public data StructuralTypeDecl [copy] {
 }
 
 public machine shape_is_borrowed_descriptor(
-    decl: StructuralTypeDecl
+    declaration: StructuralTypeDecl
 ) -> bool8 {
-    decl.shape_kind == SHAPE_REFERENCE || decl.shape_kind == SHAPE_ELEMENT_VIEW || decl.shape_kind == SHAPE_BORROWING_OPAQUE || (decl.shape_kind == SHAPE_BYTE_SEQUENCE
-        && carrier_is_borrowed(decl.carrier))
+    declaration.shape_kind == SHAPE_REFERENCE || declaration.shape_kind == SHAPE_ELEMENT_VIEW || declaration.shape_kind == SHAPE_BORROWING_OPAQUE
+        || (declaration.shape_kind == SHAPE_BYTE_SEQUENCE && carrier_is_borrowed(declaration.carrier))
 }
 
 public machine field_type_atomic(
@@ -246,17 +246,18 @@ public machine field_type_atomic_bounded_int(
 
 public machine field_declares_leaf(
     ft: StructuralFieldType,
-    decl: StructuralTypeDecl
+    declaration: StructuralTypeDecl
 ) -> bool8 {
     let outcome: bool8 = match {
-        ft.kind == FIELD_STRUCTURAL -> ft.structural_id == decl.id,
+        ft.kind == FIELD_STRUCTURAL -> ft.structural_id == declaration.id,
         ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR ->
-            decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && decl.has_scalar_restriction,
-        ft.kind == FIELD_BYTE_SEQUENCE -> decl.shape_kind == SHAPE_BYTE_SEQUENCE && carrier_eq(decl.carrier, ft.carrier) && !decl.has_scalar_restriction,
+            declaration.shape_kind == SHAPE_PRIMITIVE_SCALAR && declaration.scalar_tag == ft.scalar_tag && declaration.has_scalar_restriction,
+        ft.kind == FIELD_BYTE_SEQUENCE ->
+            declaration.shape_kind == SHAPE_BYTE_SEQUENCE && carrier_eq(declaration.carrier, ft.carrier) && !declaration.has_scalar_restriction,
         ft.kind == FIELD_ATOMIC || ft.kind == FIELD_ATOMIC_BOUNDED_INT ->
-            decl.shape_kind == SHAPE_ATOMIC_CELL && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
+            declaration.shape_kind == SHAPE_ATOMIC_CELL && declaration.scalar_tag == ft.scalar_tag && !declaration.has_scalar_restriction,
         ft.kind == FIELD_SCALAR || ft.kind == FIELD_IEEE_FLOAT ->
-            decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
+            declaration.shape_kind == SHAPE_PRIMITIVE_SCALAR && declaration.scalar_tag == ft.scalar_tag && !declaration.has_scalar_restriction,
         _ -> false
     };
     outcome

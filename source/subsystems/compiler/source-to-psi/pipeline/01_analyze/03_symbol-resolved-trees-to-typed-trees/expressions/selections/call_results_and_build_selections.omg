@@ -1,4 +1,4 @@
-use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/build_ops.omg as build_operations;
 // Stage 03 call-result resolution and Build selection protocol dispatch over flat
 // zero-allocation tables.
 // Mirrors:
@@ -92,15 +92,15 @@ public machine lookup_declared_call_return(
                 used_parent_fast_path: false
             },
         _ -> {
-            let sym: SymRow = symbols[tidx];
-            match sym.kind != SYM_KIND_STATE {
+            let symbol_id: SymRow = symbols[tidx];
+            match symbol_id.kind != SYM_KIND_STATE {
                 true -> CallReturnLookup {
                         found: false,
                         return_type: 0u32,
                         used_parent_fast_path: false
                     },
                 _ -> {
-                    let pidx: u64 = sym.parent as u64;
+                    let pidx: u64 = symbol_id.parent as u64;
                     match pidx < owner_spans.length && owner_spans[pidx].len > 0u32 {
                         true -> {
                             let span: OwnerSpan = owner_spans[pidx];
@@ -272,42 +272,43 @@ public machine plan_build_selection_protocol(
     request: BuildSelectionRequest,
     arg_count: u64
 ) -> BuildSelectionPlan {
-    let op_entry: u8 = match request {
+    let operation_entry: u8 = match request {
         BuildSelectionRequest::Entry { description } ->
             match {
-                description && arg_count == 2 -> |ops|::SEL_PROTO_BIND_DESCRIPTION,
-                !description && arg_count == 1 -> |ops|::SEL_PROTO_BIND,
+                description && arg_count == 2 -> |build_operations|::SEL_PROTO_BIND_DESCRIPTION,
+                !description && arg_count == 1 -> |build_operations|::SEL_PROTO_BIND,
                 _ -> PROTO_INVALID
             },
         BuildSelectionRequest::Exclusion ->
             match arg_count == 2 {
-                true -> |ops|::SEL_PROTO_EXCLUDE,
+                true -> |build_operations|::SEL_PROTO_EXCLUDE,
                 false -> PROTO_INVALID
             },
         BuildSelectionRequest::Product { operation } -> {
-            let recording: |ops|::ProductRecordingOperation = |ops|::build_op_product_recording_operation(operation);
+            let recording: |build_operations|::ProductRecordingOperation = |build_operations|::build_op_product_recording_operation(operation);
             match {
-                operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION && arg_count == 1 -> |ops|::SEL_PROTO_DESCRIBE_SERVICE,
-                operation == |ops|::BUILD_OP_ENABLE_UNSAFE && arg_count == 1 -> |ops|::SEL_PROTO_ENABLE_UNSAFE,
-                operation == |ops|::BUILD_OP_PROVIDER_READINESS && arg_count == 1 -> |ops|::SEL_PROTO_AWAIT_PROVIDER,
-                operation == |ops|::BUILD_OP_PROVIDER_SELECTION && arg_count == 1 -> |ops|::SEL_PROTO_SELECT,
-                operation == |ops|::BUILD_OP_PROVIDER_SELECTION && arg_count == 2 -> |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION,
+                operation == |build_operations|::BUILD_OP_SERVICE_DESCRIPTION && arg_count == 1 -> |build_operations|::SEL_PROTO_DESCRIBE_SERVICE,
+                operation == |build_operations|::BUILD_OP_ENABLE_UNSAFE && arg_count == 1 -> |build_operations|::SEL_PROTO_ENABLE_UNSAFE,
+                operation == |build_operations|::BUILD_OP_PROVIDER_READINESS && arg_count == 1 -> |build_operations|::SEL_PROTO_AWAIT_PROVIDER,
+                operation == |build_operations|::BUILD_OP_PROVIDER_SELECTION && arg_count == 1 -> |build_operations|::SEL_PROTO_SELECT,
+                operation == |build_operations|::BUILD_OP_PROVIDER_SELECTION && arg_count == 2 -> |build_operations|::SEL_PROTO_SELECT_PROVIDER_OPTION,
                 recording.found && arg_count == recording.ordinary_operand_count -> recording.protocol_op,
                 _ -> PROTO_INVALID
             }
         }
     };
-    let tests: bool8 = op_entry == |ops|::SEL_PROTO_REGISTER_TEST_GROUP;
-    let describes: bool8 = op_entry == |ops|::SEL_PROTO_DESCRIBE_PARAMETER || op_entry == |ops|::SEL_PROTO_DESCRIBE_FIELD || op_entry == |ops|::SEL_PROTO_DESCRIBE_CASE;
-    let receiver: bool8 = op_entry != PROTO_INVALID && !tests && !describes;
+    let tests: bool8 = operation_entry == |build_operations|::SEL_PROTO_REGISTER_TEST_GROUP;
+    let describes: bool8 = operation_entry == |build_operations|::SEL_PROTO_DESCRIBE_PARAMETER || operation_entry == |build_operations|::SEL_PROTO_DESCRIBE_FIELD
+        || operation_entry == |build_operations|::SEL_PROTO_DESCRIBE_CASE;
+    let receiver: bool8 = operation_entry != PROTO_INVALID && !tests && !describes;
     let second: u8 = match {
-        op_entry == |ops|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
-        |ops|::selection_protocol_uses_target(op_entry) -> HELPER_TARGET,
+        operation_entry == |build_operations|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
+        |build_operations|::selection_protocol_uses_target(operation_entry) -> HELPER_TARGET,
         _ -> HELPER_NONE
     };
     BuildSelectionPlan {
-        protocol_op: op_entry,
-        needs_preparation: op_entry != PROTO_INVALID && !describes,
+        protocol_op: operation_entry,
+        needs_preparation: operation_entry != PROTO_INVALID && !describes,
         uses_tests_facet: tests,
         helper_count: match {
             second != HELPER_NONE -> 2,

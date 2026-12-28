@@ -1,6 +1,6 @@
 // Small programs often use one identifier for the symbol and its specialization.
 // Keep unusual identities and disjoint parameter ranges explicit in the test case.
-use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_program_ir.omg as lowered_program;
 
 public data Frame [copy] {
     start: u32;
@@ -18,7 +18,8 @@ public machine parameters(
     start: u32,
     count: u32
 ) -> Frame
-    reaches none {
+    reaches none
+{
     Frame { start: start, parameter_count: count, local_count: count }
 }
 
@@ -27,7 +28,8 @@ public machine frame(
     parameter_count: u32,
     local_count: u32
 ) -> Frame
-    reaches none {
+    reaches none
+{
     Frame {
         start: start,
         parameter_count: parameter_count,
@@ -40,7 +42,8 @@ public machine block_range(
     entry: u32,
     count: u32
 ) -> Blocks
-    reaches none {
+    reaches none
+{
     Blocks { start: start, entry: entry, count: count }
 }
 
@@ -49,9 +52,10 @@ public machine row(
     return_type: u32,
     locals: Frame,
     body: Blocks
-) -> |ir|::LoweredMachine
-    reaches none {
-    |ir|::LoweredMachine {
+) -> |lowered_program|::LoweredMachine
+    reaches none
+{
+    |lowered_program|::LoweredMachine {
         sym_id: symbol_and_spec,
         spec_id: symbol_and_spec,
         param_start: locals.start,

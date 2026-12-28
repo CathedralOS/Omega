@@ -3,18 +3,18 @@
 // - `const_value_framing.omg`: canonical decimal and constant value framing
 // - `type_framing_and_partitions.omg`: hex byte atom and lifetime partition framing
 
-use const_value_framing.omg as cvf;
-use type_framing_and_partitions.omg as tfp;
+use const_value_framing.omg;
+use type_framing_and_partitions.omg;
 
 public machine const_and_framing_is_canonical_decimal(
     spelling: @[u8]
 ) -> bool8 {
-    |cvf|::is_canonical_decimal(spelling)
+    |const_value_framing|::is_canonical_decimal(spelling)
 }
 
 public machine const_and_framing_validate_hex_byte_atom(
     bytes: @[u8],
     position: u64
-) -> |tfp|::HexAtomResult {
-    |tfp|::validate_hex_byte_atom(bytes, position)
+) -> |type_framing_and_partitions|::HexAtomResult {
+    |type_framing_and_partitions|::validate_hex_byte_atom(bytes, position)
 }

@@ -103,8 +103,8 @@ public machine zero_traffic_totals(
 }
 
 machine traffic_entry_better(
-    cand_stores: u64,
-    cand_reloads: u64,
+    candidate_stores: u64,
+    candidate_reloads: u64,
     current: TrafficEntry
 ) -> bool8
     reaches none
@@ -112,11 +112,11 @@ machine traffic_entry_better(
     let outcome: bool8 = match !current.valid {
         true -> true,
         false -> {
-            let cand_total: u64 = sat_add_u64(cand_stores, cand_reloads);
-            let cur_total: u64 = sat_add_u64(current.stores, current.reloads);
-            match cand_total != cur_total {
-                true -> cand_total < cur_total,
-                false -> cand_stores < current.stores
+            let candidate_total: u64 = sat_add_u64(candidate_stores, candidate_reloads);
+            let current_total: u64 = sat_add_u64(current.stores, current.reloads);
+            match candidate_total != current_total {
+                true -> candidate_total < current_total,
+                false -> candidate_stores < current.stores
             }
         }
     };
@@ -125,14 +125,18 @@ machine traffic_entry_better(
 
 machine offer_traffic_entry(
     slot_entry: @mutable TrafficEntry,
-    cand_stores: u64,
-    cand_reloads: u64
+    candidate_stores: u64,
+    candidate_reloads: u64
 )
     reaches none
 {
-    match traffic_entry_better(cand_stores, cand_reloads, $slot_entry) {
+    match traffic_entry_better(candidate_stores, candidate_reloads, $slot_entry) {
         true -> {
-            $slot_entry = TrafficEntry { valid: true, stores: cand_stores, reloads: cand_reloads };
+            $slot_entry = TrafficEntry {
+                valid: true,
+                stores: candidate_stores,
+                reloads: candidate_reloads
+            };
         },
         false -> {}
     };
@@ -161,20 +165,20 @@ machine copy_request_slots_loop(
 machine sift_down_u32(
     buffer: @mutable [u32],
     root_index: u64,
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length && root_index < heap_len
+    requires heap_length <= buffer.length && root_index < heap_length
     reaches none
-    terminates by heap_len - root_index
+    terminates by heap_length - root_index
 {
-    let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
+    let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_len - tail_count;
+            let left_child: u64 = heap_length - tail_count;
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
-                    let right_child: u64 = heap_len - (tail_count - 1u64);
+                    let right_child: u64 = heap_length - (tail_count - 1u64);
                     match buffer[right_child] > buffer[left_child] {
                         true -> right_child,
                         false -> left_child
@@ -182,12 +186,12 @@ machine sift_down_u32(
                 },
                 false -> left_child
             };
-            match heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index] {
+            match heap_length - largest_child < heap_length - root_index && buffer[largest_child] > buffer[root_index] {
                 true -> {
                     let temporary: u32 = buffer[root_index];
                     buffer[root_index] = buffer[largest_child];
                     buffer[largest_child] = temporary;
-                    sift_down_u32(buffer, largest_child, heap_len)
+                    sift_down_u32(buffer, largest_child, heap_length)
                 },
                 false -> {}
             }
@@ -198,18 +202,18 @@ machine sift_down_u32(
 
 machine heapify_u32_loop(
     buffer: @mutable [u32],
-    heap_len: u64,
+    heap_length: u64,
     remaining: u64
 )
-    requires heap_len <= buffer.length && remaining <= heap_len
+    requires heap_length <= buffer.length && remaining <= heap_length
     reaches none
     terminates by remaining
 {
     match remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u32(buffer, root, heap_len);
-            heapify_u32_loop(buffer, heap_len, root)
+            sift_down_u32(buffer, root, heap_length);
+            heapify_u32_loop(buffer, heap_length, root)
         },
         false -> {}
     };
@@ -217,15 +221,15 @@ machine heapify_u32_loop(
 
 machine extract_heap_u32_loop(
     buffer: @mutable [u32],
-    heap_len: u64
+    heap_length: u64
 )
-    requires heap_len <= buffer.length
+    requires heap_length <= buffer.length
     reaches none
-    terminates by heap_len
+    terminates by heap_length
 {
-    match heap_len > 1u64 {
+    match heap_length > 1u64 {
         true -> {
-            let last: u64 = heap_len - 1u64;
+            let last: u64 = heap_length - 1u64;
             let top: u32 = buffer[0u64];
             buffer[0u64] = buffer[last];
             buffer[last] = top;
@@ -257,9 +261,9 @@ machine dedup_sorted_u32_loop(
     buffer: @mutable [u32],
     count: u64,
     read_index: u64,
-    write_len: u64
+    write_length: u64
 ) -> u64
-    requires count <= buffer.length && read_index <= count && write_len <= read_index
+    requires count <= buffer.length && read_index <= count && write_length <= read_index
     ensures result <= count
     reaches none
     terminates by count - read_index
@@ -267,16 +271,16 @@ machine dedup_sorted_u32_loop(
     let outcome: u64 = match read_index < count {
         true -> {
             let value: u32 = buffer[read_index];
-            let keep: bool8 = write_len == 0u64 || buffer[write_len - 1u64] != value;
+            let keep: bool8 = write_length == 0u64 || buffer[write_length - 1u64] != value;
             match keep {
                 true -> {
-                    buffer[write_len] = value;
-                    dedup_sorted_u32_loop(buffer, count, read_index + 1u64, write_len + 1u64)
+                    buffer[write_length] = value;
+                    dedup_sorted_u32_loop(buffer, count, read_index + 1u64, write_length + 1u64)
                 },
-                false -> dedup_sorted_u32_loop(buffer, count, read_index + 1u64, write_len)
+                false -> dedup_sorted_u32_loop(buffer, count, read_index + 1u64, write_length)
             }
         },
-        false -> write_len
+        false -> write_length
     };
     outcome
 }
@@ -285,7 +289,7 @@ machine binary_search_u32_loop(
     buffer: @[u32],
     low_index: u64,
     remaining_span: u64,
-    target_val: u32
+    target_value: u32
 ) -> u64
     requires low_index <= buffer.length && remaining_span <= buffer.length - low_index
     ensures result <= buffer.length
@@ -300,13 +304,13 @@ machine binary_search_u32_loop(
                 false -> buffer.length,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    let mid_val: u32 = buffer[mid_index];
-                    match mid_val == target_val {
+                    let mid_value: u32 = buffer[mid_index];
+                    match mid_value == target_value {
                         true -> mid_index,
                         false ->
-                            match mid_val < target_val {
-                                true -> binary_search_u32_loop(buffer, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_val),
-                                false -> binary_search_u32_loop(buffer, low_index, half_span, target_val)
+                            match mid_value < target_value {
+                                true -> binary_search_u32_loop(buffer, mid_index + 1u64, (remaining_span - half_span) - 1u64, target_value),
+                                false -> binary_search_u32_loop(buffer, low_index, half_span, target_value)
                             }
                     }
                 }
@@ -430,15 +434,15 @@ machine run_dp_requests_loop(
 {
     let outcome: bool8 = match req_index < request_count {
         true -> {
-            let req: SpillRequest = requests[req_index];
-            let slot_idx: u64 = binary_search_u32_loop(@slots[0u64..unique_slots], 0u64, unique_slots, req.slot);
-            match slot_idx < unique_slots {
+            let request: SpillRequest = requests[req_index];
+            let slot_index: u64 = binary_search_u32_loop(@slots[0u64..unique_slots], 0u64, unique_slots, request.slot);
+            match slot_index < unique_slots {
                 true -> {
-                    let clean_state: u64 = 1u64 + slot_idx + slot_idx;
+                    let clean_state: u64 = 1u64 + slot_index + slot_index;
                     match clean_state < state_count && clean_state + 1u64 < state_count {
                         true -> {
                             clear_traffic_entries_loop(next, state_count, 0u64);
-                            step_dp_states_loop(current, next, state_count, clean_state, req.writes, 0u64);
+                            step_dp_states_loop(current, next, state_count, clean_state, request.writes, 0u64);
                             copy_traffic_entries_loop(next, current, state_count, 0u64);
                             run_dp_requests_loop(requests, request_count, unique_slots, state_count, slots, current, next, req_index + 1u64)
                         },
@@ -566,32 +570,32 @@ machine finish_traffic_window_slice(
     current: @mutable [TrafficEntry],
     next: @mutable [TrafficEntry],
     window_requests: @[SpillRequest],
-    window_len: @mutable u64,
+    window_length: @mutable u64,
     window_overflowed: @mutable bool8
 )
     reaches none
 {
-    match speculative || ($window_len == 0u64 && !$window_overflowed) {
+    match speculative || ($window_length == 0u64 && !$window_overflowed) {
         true -> {
-            $window_len = 0u64;
+            $window_length = 0u64;
             $window_overflowed = false;
         },
         false -> {
-            let req_len: u64 = $window_len;
+            let req_length: u64 = $window_length;
             let overflowed: bool8 = $window_overflowed;
-            $window_len = 0u64;
+            $window_length = 0u64;
             $window_overflowed = false;
             totals.windows = sat_add_u64(totals.windows, 1u64);
-            match overflowed || req_len > window_requests.length {
+            match overflowed || req_length > window_requests.length {
                 true -> {
                     totals.unsupported = sat_add_u64(totals.unsupported, 1u64);
                 },
                 false -> {
-                    let opt: TrafficOptimumResult = minimum_spill_traffic_slice(@window_requests[0u64..req_len], req_len, slots, current, next);
+                    let opt: TrafficOptimumResult = minimum_spill_traffic_slice(@window_requests[0u64..req_length], req_length, slots, current, next);
                     match opt.supported {
                         true -> {
-                            let stores: u64 = count_window_stores_loop(@window_requests[0u64..req_len], req_len, 0u64, 0u64);
-                            let reloads: u64 = req_len - stores;
+                            let stores: u64 = count_window_stores_loop(@window_requests[0u64..req_length], req_length, 0u64, 0u64);
+                            let reloads: u64 = req_length - stores;
                             totals.model_stores = sat_add_u64(totals.model_stores, stores);
                             totals.model_reloads = sat_add_u64(totals.model_reloads, reloads);
                             totals.opt_stores = sat_add_u64(totals.opt_stores, opt.stores);
@@ -609,16 +613,17 @@ machine finish_traffic_window_slice(
 
 // Mirrors `traffic.rs::indirect_transfer` 1:1.
 machine match_indirect_transfer(
-    addr_inst: TrafficInstruction,
-    next_inst: TrafficInstruction
+    address_instruction: TrafficInstruction,
+    next_instruction: TrafficInstruction
 ) -> IndirectTransferMatch
     reaches none
 {
     let no_match: IndirectTransferMatch = IndirectTransferMatch { matched: false, writes: false, bytes: 0u64 };
-    let outcome: IndirectTransferMatch = match !addr_inst.has_def || !next_inst.has_use || addr_inst.def_vreg != next_inst.use_vreg || next_inst.byte_offset != 0u64 {
+    let outcome: IndirectTransferMatch = match !address_instruction.has_def || !next_instruction.has_use || address_instruction.def_vreg != next_instruction.use_vreg
+            || next_instruction.byte_offset != 0u64 {
         true -> no_match,
         false ->
-            match next_inst.kind {
+            match next_instruction.kind {
                 3u8 -> IndirectTransferMatch { matched: true, writes: false, bytes: 8u64 },
                 4u8 -> IndirectTransferMatch { matched: true, writes: false, bytes: 16u64 },
                 5u8 -> IndirectTransferMatch { matched: true, writes: false, bytes: 32u64 },
@@ -651,37 +656,37 @@ machine count_spill_transfer(
 }
 
 machine measure_block_slice_loop(
-    insts: @[TrafficInstruction],
-    inst_count: u64,
+    instructions: @[TrafficInstruction],
+    instruction_count: u64,
     speculative: bool8,
     totals: @mutable TrafficTotals,
     slots: @mutable [u32],
     current: @mutable [TrafficEntry],
     next: @mutable [TrafficEntry],
     window_requests: @mutable [SpillRequest],
-    window_len: @mutable u64,
+    window_length: @mutable u64,
     window_overflowed: @mutable bool8,
-    inst_index: u64
+    instruction_index: u64
 )
-    requires inst_count <= insts.length && inst_index <= inst_count
+    requires instruction_count <= instructions.length && instruction_index <= instruction_count
     reaches none
-    terminates by inst_count - inst_index
+    terminates by instruction_count - instruction_index
 {
-    match inst_index < inst_count {
+    match instruction_index < instruction_count {
         true -> {
-            let inst: TrafficInstruction = insts[inst_index];
-            match inst.kind == TRAFFIC_INST_DIRECT_FRAME {
+            let instruction: TrafficInstruction = instructions[instruction_index];
+            match instruction.kind == TRAFFIC_INST_DIRECT_FRAME {
                 true -> {
-                    totals.frame_bytes = sat_add_u64(totals.frame_bytes, inst.bytes);
-                    match inst.is_spill_slot {
+                    totals.frame_bytes = sat_add_u64(totals.frame_bytes, instruction.bytes);
+                    match instruction.is_spill_slot {
                         true -> {
-                            count_spill_transfer(totals, inst.writes, inst.bytes);
-                            match inst.byte_offset == 0u64 && inst.is_direct_i64_window {
+                            count_spill_transfer(totals, instruction.writes, instruction.bytes);
+                            match instruction.byte_offset == 0u64 && instruction.is_direct_i64_window {
                                 true -> {
-                                    match !$window_overflowed && $window_len < window_requests.length {
+                                    match !$window_overflowed && $window_length < window_requests.length {
                                         true -> {
-                                            window_requests[$window_len] = SpillRequest { slot: inst.slot, writes: inst.writes };
-                                            $window_len = $window_len + 1u64;
+                                            window_requests[$window_length] = SpillRequest { slot: instruction.slot, writes: instruction.writes };
+                                            $window_length = $window_length + 1u64;
                                         },
                                         false -> {
                                             $window_overflowed = true;
@@ -689,7 +694,16 @@ machine measure_block_slice_loop(
                                     };
                                 },
                                 false -> {
-                                    finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_len, window_overflowed);
+                                    finish_traffic_window_slice(
+                                        speculative,
+                                        totals,
+                                        slots,
+                                        current,
+                                        next,
+                                        @window_requests[..],
+                                        window_length,
+                                        window_overflowed
+                                    );
                                 }
                             };
                         },
@@ -697,13 +711,13 @@ machine measure_block_slice_loop(
                     };
                 },
                 false ->
-                    match inst.kind == TRAFFIC_INST_SPILL_FRAME_ADDR {
+                    match instruction.kind == TRAFFIC_INST_SPILL_FRAME_ADDR {
                         true -> {
-                            finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_len, window_overflowed);
-                            let next_idx: u64 = inst_index + 1u64;
-                            match inst.byte_offset == 0u64 && next_idx < inst_count {
+                            finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_length, window_overflowed);
+                            let next_index: u64 = instruction_index + 1u64;
+                            match instruction.byte_offset == 0u64 && next_index < instruction_count {
                                 true -> {
-                                    let ind: IndirectTransferMatch = match_indirect_transfer(inst, insts[next_idx]);
+                                    let ind: IndirectTransferMatch = match_indirect_transfer(instruction, instructions[next_index]);
                                     match ind.matched {
                                         true -> {
                                             count_spill_transfer(totals, ind.writes, ind.bytes);
@@ -720,26 +734,35 @@ machine measure_block_slice_loop(
                             };
                         },
                         false ->
-                            match inst.kind == TRAFFIC_INST_CALL {
+                            match instruction.kind == TRAFFIC_INST_CALL {
                                 true -> {
-                                    finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], window_len, window_overflowed);
+                                    finish_traffic_window_slice(
+                                        speculative,
+                                        totals,
+                                        slots,
+                                        current,
+                                        next,
+                                        @window_requests[..],
+                                        window_length,
+                                        window_overflowed
+                                    );
                                 },
                                 false -> {}
                             }
                     }
             };
             measure_block_slice_loop(
-                insts,
-                inst_count,
+                instructions,
+                instruction_count,
                 speculative,
                 totals,
                 slots,
                 current,
                 next,
                 window_requests,
-                window_len,
+                window_length,
                 window_overflowed,
-                inst_index + 1u64
+                instruction_index + 1u64
             )
         },
         false -> {}
@@ -760,7 +783,7 @@ public machine measure_block_traffic_slice(
     requires inst_count <= insts.length
     reaches none
 {
-    mutable window_len: u64 = 0u64;
+    mutable window_length: u64 = 0u64;
     mutable window_overflowed: bool8 = false;
     measure_block_slice_loop(
         insts,
@@ -771,11 +794,11 @@ public machine measure_block_traffic_slice(
         current,
         next,
         window_requests,
-        @mutable window_len,
+        @mutable window_length,
         @mutable window_overflowed,
         0u64
     );
-    finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], @mutable window_len, @mutable window_overflowed);
+    finish_traffic_window_slice(speculative, totals, slots, current, next, @window_requests[..], @mutable window_length, @mutable window_overflowed);
 }
 
 // Mirrors `traffic.rs::candidate_bytes` 1:1.

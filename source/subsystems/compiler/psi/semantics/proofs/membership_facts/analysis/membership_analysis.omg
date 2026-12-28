@@ -129,13 +129,13 @@ public machine identify_join_blocks_into(
 /// and sorts them by `root_place` for binary-search lookup in `observed_defaults`.
 public machine filter_case_declared_roots(
     facts: @[DeclaredFact],
-    out: @mutable [DeclaredFact]
+    output: @mutable [DeclaredFact]
 ) -> u64 {
-    let count: u64 = filter_case_loop(facts, out, 0u64, 0u64);
-    let outcome: u64 = match count <= 1u64 || count > out.length {
+    let count: u64 = filter_case_loop(facts, output, 0u64, 0u64);
+    let outcome: u64 = match count <= 1u64 || count > output.length {
         true -> count,
         false -> {
-            _ = sort_declared(out, count, 1u64);
+            _ = sort_declared(output, count, 1u64);
             count
         }
     };
@@ -147,9 +147,9 @@ public machine filter_case_declared_roots(
 /// `DEP_REFERENT` dependencies and dependencies on external facts.
 public machine capture_return_dependencies(
     deps: @[ReturnDep],
-    out: @mutable [ReturnDep]
+    output: @mutable [ReturnDep]
 ) -> u64 {
-    capture_dep_loop(deps, out, 0u64, 0u64)
+    capture_dep_loop(deps, output, 0u64, 0u64)
 }
 
 /// 1:1 port of the forward membership dataflow fixpoint loop in `analyze_observations`:
@@ -161,18 +161,18 @@ machine validate_node_edges_loop(
     edges: @[FlowEdge],
     node_count: u64,
     succ_start: u64,
-    succ_len: u64,
+    succ_length: u64,
     edge_offset: u64
 ) -> bool8
-    requires succ_start <= edges.length && succ_len <= edges.length - succ_start && edge_offset <= succ_len
-    terminates by succ_len - edge_offset
+    requires succ_start <= edges.length && succ_length <= edges.length - succ_start && edge_offset <= succ_length
+    terminates by succ_length - edge_offset
 {
-    let outcome: bool8 = match edge_offset == succ_len {
+    let outcome: bool8 = match edge_offset == succ_length {
         true -> true,
         false ->
             match edges[succ_start + edge_offset].target < node_count {
                 false -> false,
-                true -> validate_node_edges_loop(edges, node_count, succ_start, succ_len, edge_offset + 1u64)
+                true -> validate_node_edges_loop(edges, node_count, succ_start, succ_length, edge_offset + 1u64)
             }
     };
     outcome
@@ -335,9 +335,9 @@ machine lattice_rank_loop(
                 false -> 0u64,
                 true -> 1u64 + (64u64 - popcount64(before[index]))
             };
-            let next_acc: u64 = accumulator + delta;
-            let clamped: u64 = match next_acc <= max_rank {
-                true -> next_acc,
+            let next_accumulator: u64 = accumulator + delta;
+            let clamped: u64 = match next_accumulator <= max_rank {
+                true -> next_accumulator,
                 false -> max_rank
             };
             lattice_rank_loop(num_nodes, max_rank, visited, before, index + 1u64, clamped)
@@ -375,21 +375,21 @@ machine dataflow_potential(
     in_worklist: @[bool8],
     before: @[u64],
     has_carry: bool8,
-    chain_len: u64
+    chain_length: u64
 ) -> u64
     requires num_nodes <= MAX_UNBOUNDED_NODES && visited.length >= num_nodes && in_worklist.length >= num_nodes && before.length >= num_nodes
 {
     let max_rank: u64 = num_nodes * 65u64;
     let rank: u64 = lattice_rank_loop(num_nodes, max_rank, visited, before, 0u64, 0u64);
-    let rem_lattice: u64 = max_rank - rank;
+    let remaining_lattice: u64 = max_rank - rank;
     let pending: u64 = count_pending_loop(num_nodes, in_worklist, 0u64, 0u64);
-    let chain_budget: u64 = match has_carry && chain_len < num_nodes {
-        true -> num_nodes - chain_len,
+    let chain_budget: u64 = match has_carry && chain_length < num_nodes {
+        true -> num_nodes - chain_length,
         false -> 0u64
     };
     let stride_p: u64 = num_nodes + 1u64;
     let stride_l: u64 = stride_p * stride_p;
-    stride_l * rem_lattice + stride_p * pending + chain_budget
+    stride_l * remaining_lattice + stride_p * pending + chain_budget
 }
 
 machine fixpoint_loop(
@@ -412,7 +412,7 @@ machine fixpoint_loop(
     uncovered_site: u64,
     iters: u64,
     straight_steps: u64,
-    chain_len: u64,
+    chain_length: u64,
     pot: u64
 ) -> DataflowResult
     requires nodes.length <= MAX_UNBOUNDED_NODES
@@ -426,31 +426,31 @@ machine fixpoint_loop(
         && ret_ok.length >= nodes.length
     terminates by pot
 {
-    let next_pos: u64 = match has_carry {
+    let next_position: u64 = match has_carry {
         true -> carry_node,
         false -> pop_first_pending(in_worklist, nodes.length, 0u64)
     };
-    let outcome: DataflowResult = match next_pos >= nodes.length {
+    let outcome: DataflowResult = match next_position >= nodes.length {
         true ->
             finalize_result(nodes.length, @call_failed[..], @call_fail[..], @ret_visited[..], @ret_ok[..], has_uncovered, uncovered_site, iters, straight_steps),
         false -> {
             let incoming: u64 = match has_carry {
                 true -> carry_facts,
                 false -> {
-                    in_worklist[next_pos] = false;
-                    before[next_pos]
+                    in_worklist[next_position] = false;
+                    before[next_position]
                 }
             };
             // Record observed incoming state at this node
-            before[next_pos] = incoming;
-            let node: FlowNode = nodes[next_pos];
+            before[next_position] = incoming;
+            let node: FlowNode = nodes[next_position];
 
             // Check required input memberships at this position
             match node.required_mask != 0u64 {
                 true -> {
                     let missing: bool8 = (incoming & node.required_mask) != node.required_mask;
-                    call_failed[next_pos] = missing;
-                    call_fail[next_pos] = match missing {
+                    call_failed[next_position] = missing;
+                    call_fail[next_position] = match missing {
                         true -> node.required_site,
                         false -> 0u64
                     };
@@ -480,8 +480,8 @@ machine fixpoint_loop(
             // Check return promises after write invalidation + transfers
             match node.is_return && return_promise_mask != 0u64 {
                 true -> {
-                    ret_visited[next_pos] = true;
-                    ret_ok[next_pos] = (after & return_promise_mask) == return_promise_mask;
+                    ret_visited[next_position] = true;
+                    ret_ok[next_position] = (after & return_promise_mask) == return_promise_mask;
                 },
                 false -> {}
             };
@@ -501,8 +501,8 @@ machine fixpoint_loop(
                 true ->
                     match has_carry {
                         true ->
-                            match chain_len < nodes.length {
-                                true -> chain_len + 1u64,
+                            match chain_length < nodes.length {
+                                true -> chain_length + 1u64,
                                 false -> nodes.length
                             },
                         false -> 1u64
@@ -551,7 +551,7 @@ machine propagate_edges(
     nodes: @[FlowNode],
     edges: @[FlowEdge],
     succ_start: u64,
-    succ_len: u64,
+    succ_length: u64,
     produced_mask: u64,
     after: u64,
     is_join: @[bool8],
@@ -560,12 +560,12 @@ machine propagate_edges(
     before: @mutable [u64],
     offset: u64
 ) -> StepCarry
-    requires offset <= succ_len
+    requires offset <= succ_length
         && before.length >= nodes.length
         && is_join.length >= nodes.length
         && visited.length >= nodes.length
         && in_worklist.length >= nodes.length
-    terminates by succ_len - offset
+    terminates by succ_length - offset
 {
     let no_carry: StepCarry = StepCarry {
         has_carry: false,
@@ -573,7 +573,7 @@ machine propagate_edges(
         next_facts: 0u64,
         straight_inc: 0u64
     };
-    let outcome: StepCarry = match offset >= succ_len {
+    let outcome: StepCarry = match offset >= succ_length {
         true -> no_carry,
         false ->
             match succ_start <= edges.length && offset < edges.length - succ_start {
@@ -581,12 +581,13 @@ machine propagate_edges(
                 true -> {
                     let edge: FlowEdge = edges[succ_start + offset];
                     match edge.target >= nodes.length {
-                        true -> propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, offset + 1u64),
+                        true ->
+                            propagate_edges(nodes, edges, succ_start, succ_length, produced_mask, after, is_join, visited, in_worklist, before, offset + 1u64),
                         false -> {
                             let next_facts: u64 = (after ^ (after & edge.kill_mask)) | edge.gen_mask | produced_mask;
                             let target_node: FlowNode = nodes[edge.target];
                             // Straight-line fast path: single successor that is not a block entry / join
-                            match succ_len == 1u64 && !target_node.is_block_entry && !is_join[edge.target] {
+                            match succ_length == 1u64 && !target_node.is_block_entry && !is_join[edge.target] {
                                 true -> StepCarry {
                                         has_carry: true,
                                         next_node: edge.target,
@@ -601,10 +602,10 @@ machine propagate_edges(
                                             true
                                         },
                                         true -> {
-                                            let prev: u64 = before[edge.target];
-                                            let met: u64 = prev & next_facts;
+                                            let previous: u64 = before[edge.target];
+                                            let met: u64 = previous & next_facts;
                                             before[edge.target] = met;
-                                            met != prev
+                                            met != previous
                                         }
                                     };
                                     match changed {
@@ -617,7 +618,7 @@ machine propagate_edges(
                                         nodes,
                                         edges,
                                         succ_start,
-                                        succ_len,
+                                        succ_length,
                                         produced_mask,
                                         after,
                                         is_join,
@@ -760,10 +761,10 @@ machine count_targets_bounded(
             let target: u64 = targets[index];
             match target < limit {
                 true -> {
-                    let prev: u64 = counts[target];
-                    match prev < 1000000u64 {
+                    let previous: u64 = counts[target];
+                    match previous < 1000000u64 {
                         true -> {
-                            counts[target] = prev + 1u64;
+                            counts[target] = previous + 1u64;
                         },
                         false -> {}
                     };
@@ -791,10 +792,10 @@ machine count_edge_arrivals_bounded(
             let tag: u64 = edges[index].target;
             match tag < limit {
                 true -> {
-                    let prev: u64 = counts[tag];
-                    match prev < 1000000u64 {
+                    let previous: u64 = counts[tag];
+                    match previous < 1000000u64 {
                         true -> {
-                            counts[tag] = prev + 1u64;
+                            counts[tag] = previous + 1u64;
                         },
                         false -> {}
                     };
@@ -837,23 +838,23 @@ machine mark_joins_bounded(
 
 machine filter_case_loop(
     facts: @[DeclaredFact],
-    out: @mutable [DeclaredFact],
+    output: @mutable [DeclaredFact],
     index: u64,
     count: u64
 ) -> u64
-    requires index <= facts.length && count <= out.length
+    requires index <= facts.length && count <= output.length
     terminates by facts.length - index
 {
     let outcome: u64 = match index >= facts.length {
         true -> count,
         false -> {
             let field_value: DeclaredFact = facts[index];
-            match field_value.has_case_projection && count < out.length {
+            match field_value.has_case_projection && count < output.length {
                 true -> {
-                    out[count] = field_value;
-                    filter_case_loop(facts, out, index + 1u64, count + 1u64)
+                    output[count] = field_value;
+                    filter_case_loop(facts, output, index + 1u64, count + 1u64)
                 },
-                false -> filter_case_loop(facts, out, index + 1u64, count)
+                false -> filter_case_loop(facts, output, index + 1u64, count)
             }
         }
     };
@@ -898,11 +899,11 @@ machine sift_down_declared(
     let tail_count: u64 = heap_count - root_index;
     match tail_count > root_index + 1u64 {
         true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left: u64 = heap_count - rem_after_left;
-            let best: u64 = match rem_after_left > 1u64 {
+            let remaining_after_left: u64 = tail_count - (root_index + 1u64);
+            let left: u64 = heap_count - remaining_after_left;
+            let best: u64 = match remaining_after_left > 1u64 {
                 true -> {
-                    let right: u64 = heap_count - (rem_after_left - 1u64);
+                    let right: u64 = heap_count - (remaining_after_left - 1u64);
                     match declared_fact_lt(array[left], array[right]) {
                         true -> right,
                         false -> left
@@ -982,11 +983,11 @@ machine sort_declared(
 
 machine capture_dep_loop(
     deps: @[ReturnDep],
-    out: @mutable [ReturnDep],
+    output: @mutable [ReturnDep],
     index: u64,
     count: u64
 ) -> u64
-    requires index <= deps.length && count <= out.length
+    requires index <= deps.length && count <= output.length
     terminates by deps.length - index
 {
     let outcome: u64 = match index >= deps.length {
@@ -994,12 +995,12 @@ machine capture_dep_loop(
         false -> {
             let depth: ReturnDep = deps[index];
             let drop: bool8 = depth.fact_in_source && depth.dep_kind == DEP_VALUE_IMAGE && depth.dep_in_source;
-            match !drop && count < out.length {
+            match !drop && count < output.length {
                 true -> {
-                    out[count] = depth;
-                    capture_dep_loop(deps, out, index + 1u64, count + 1u64)
+                    output[count] = depth;
+                    capture_dep_loop(deps, output, index + 1u64, count + 1u64)
                 },
-                false -> capture_dep_loop(deps, out, index + 1u64, count)
+                false -> capture_dep_loop(deps, output, index + 1u64, count)
             }
         }
     };
@@ -1140,16 +1141,20 @@ public machine pending_slice_pop_first(
     let outcome: PendingSlicePopResult = match byte_length == 0u64 || byte_length > heap.length {
         true -> PendingSlicePopResult { found: false, position: empty, new_len: byte_length },
         false -> {
-            let min_pos: PositionKey = heap[0u64];
-            let next_len: u64 = byte_length - 1u64;
-            match next_len > 0u64 {
+            let minimum_position: PositionKey = heap[0u64];
+            let next_length: u64 = byte_length - 1u64;
+            match next_length > 0u64 {
                 true -> {
-                    heap[0u64] = heap[next_len];
-                    sift_down_slice(heap, 0u64, next_len);
+                    heap[0u64] = heap[next_length];
+                    sift_down_slice(heap, 0u64, next_length);
                 },
                 false -> {}
             };
-            PendingSlicePopResult { found: true, position: min_pos, new_len: next_len }
+            PendingSlicePopResult {
+                found: true,
+                position: minimum_position,
+                new_len: next_length
+            }
         }
     };
     outcome
@@ -1198,9 +1203,9 @@ public machine min_unsatisfied_call_site(
     entries: @[UnsatisfiedCallEntry],
     count: u64
 ) -> UnsatisfiedCallLookup {
-    let empty_pos: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
+    let empty_position: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
     transition count <= entries.length {
-        true -> scan(entries, count, 0u64, false, empty_pos, 0u64),
+        true -> scan(entries, count, 0u64, false, empty_position, 0u64),
         false -> UnsatisfiedCallLookup { found: false, site: 0u64 }
     }
 

@@ -2,14 +2,14 @@
 // Zero means unavailable. Exclusive file creation still decides ownership.
 use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as profile;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 
 public machine current(
 ) -> u64
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
 {
     let host: u8 = |hosted|::HostTarget::profile();
@@ -21,7 +21,7 @@ public machine current(
 
 machine read_proc_self(
 ) -> u64
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
 {
     mutable digits: [u8; 16];
@@ -31,13 +31,13 @@ machine read_proc_self(
         link: @[u8],
         digits: @mutable [u8]
     ) -> u64
-        reaches |auth|::FilesystemMetadataQuery
+        reaches |filesystem_authority|::FilesystemMetadataQuery
         blocks?
         requires |bytes|::no_nul(link)
     {
         let capacity: u64 = digits.length;
-        let outcome: u64 = match blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
-            |fs|::IoResult::Ok { count } ->
+        let outcome: u64 = match blocks? |filesystem|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
+            |filesystem|::IoResult::Ok { count } ->
                 match count < digits.length {
                     true -> decimal(@digits[..count], 0, 0),
                     false -> 0u64

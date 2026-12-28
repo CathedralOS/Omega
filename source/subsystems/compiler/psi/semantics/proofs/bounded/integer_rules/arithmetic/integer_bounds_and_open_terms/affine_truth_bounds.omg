@@ -108,8 +108,8 @@ machine eval_truth_bounds_step(
     steps: @[AffineStep],
     bound: u64,
     index: u64,
-    cur_min: i64,
-    cur_max: i64,
+    current_minimum: i64,
+    current_maximum: i64,
     saw_total_image: bool8
 ) -> TruthBoundsResult
     requires index <= bound
@@ -124,16 +124,16 @@ machine eval_truth_bounds_step(
                         maximum: 0i64
                     },
                 false ->
-                    match cur_min < carrier_min || cur_max > carrier_max || cur_min > cur_max {
+                    match current_minimum < carrier_min || current_maximum > carrier_max || current_minimum > current_maximum {
                         true -> TruthBoundsResult {
                                 status: TruthBoundsStatus::MappedBoundOutsideCarrier,
-                                minimum: cur_min,
-                                maximum: cur_max
+                                minimum: current_minimum,
+                                maximum: current_maximum
                             },
                         false -> TruthBoundsResult {
                                 status: TruthBoundsStatus::Valid,
-                                minimum: cur_min,
-                                maximum: cur_max
+                                minimum: current_minimum,
+                                maximum: current_maximum
                             }
                     }
             },
@@ -141,8 +141,8 @@ machine eval_truth_bounds_step(
             let step: AffineStep = steps[index];
             match step.kind {
                 AffineStepKind::Add -> {
-                    let lo: CheckedI64 = checked_add_i64(cur_min, step.operand);
-                    let hi: CheckedI64 = checked_add_i64(cur_max, step.operand);
+                    let lo: CheckedI64 = checked_add_i64(current_minimum, step.operand);
+                    let hi: CheckedI64 = checked_add_i64(current_maximum, step.operand);
                     match !lo.ok || !hi.ok {
                         true -> TruthBoundsResult {
                                 status: TruthBoundsStatus::MappedBoundOverflow,
@@ -153,8 +153,8 @@ machine eval_truth_bounds_step(
                     }
                 },
                 AffineStepKind::SaturatingAdd -> {
-                    let lo: CheckedI64 = checked_add_i64(cur_min, step.operand);
-                    let hi: CheckedI64 = checked_add_i64(cur_max, step.operand);
+                    let lo: CheckedI64 = checked_add_i64(current_minimum, step.operand);
+                    let hi: CheckedI64 = checked_add_i64(current_maximum, step.operand);
                     match !lo.ok || !hi.ok {
                         true -> TruthBoundsResult {
                                 status: TruthBoundsStatus::MappedBoundOverflow,
@@ -169,8 +169,8 @@ machine eval_truth_bounds_step(
                     }
                 },
                 AffineStepKind::Subtract -> {
-                    let lo: CheckedI64 = checked_sub_i64(cur_min, step.operand);
-                    let hi: CheckedI64 = checked_sub_i64(cur_max, step.operand);
+                    let lo: CheckedI64 = checked_sub_i64(current_minimum, step.operand);
+                    let hi: CheckedI64 = checked_sub_i64(current_maximum, step.operand);
                     match !lo.ok || !hi.ok {
                         true -> TruthBoundsResult {
                                 status: TruthBoundsStatus::MappedBoundOverflow,
@@ -181,8 +181,8 @@ machine eval_truth_bounds_step(
                     }
                 },
                 AffineStepKind::Multiply -> {
-                    let left: CheckedI64 = checked_mul_i64(cur_min, step.operand);
-                    let right: CheckedI64 = checked_mul_i64(cur_max, step.operand);
+                    let left: CheckedI64 = checked_mul_i64(current_minimum, step.operand);
+                    let right: CheckedI64 = checked_mul_i64(current_maximum, step.operand);
                     match !left.ok || !right.ok {
                         true -> TruthBoundsResult {
                                 status: TruthBoundsStatus::MappedBoundOverflow,

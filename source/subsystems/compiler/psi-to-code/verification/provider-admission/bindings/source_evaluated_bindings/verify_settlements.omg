@@ -1,39 +1,39 @@
 // Compare a published roster with independently prepared source settlements.
 // Ordinals in the scratch index refer to this preparation only. Consume each
 // exactly once so a reordered roster is valid but a repeated supply is not.
-use source_evaluated_bindings.omg as seb;
+use source_evaluated_bindings.omg;
 use {provider_stack_contribution}/admit_same_stack_contribution.omg as stack;
 
 machine matches_number(
-    supplied: |seb|::Binding,
+    supplied: |source_evaluated_bindings|::Binding,
     expected: u32
 ) -> bool8 {
     transition supplied {
-        |seb|::Binding::SystemCall { number } -> number == expected,
+        |source_evaluated_bindings|::Binding::SystemCall { number } -> number == expected,
         _ -> false
     }
 }
 
 machine matches_import(
-    supplied: |seb|::Binding,
+    supplied: |source_evaluated_bindings|::Binding,
     digest: @[u8; 32],
     bytes: u64
 ) -> bool8 {
     let outcome: bool8 = match supplied {
-        |seb|::Binding::Import { locator_digest, stack_bytes } -> stack_bytes == bytes && |stack|::digest_eq(@locator_digest, digest),
+        |source_evaluated_bindings|::Binding::Import { locator_digest, stack_bytes } -> stack_bytes == bytes && |stack|::digest_eq(@locator_digest, digest),
         _ -> false
     };
     outcome
 }
 
 machine same_binding(
-    expected: |seb|::Binding,
-    supplied: |seb|::Binding
+    expected: |source_evaluated_bindings|::Binding,
+    supplied: |source_evaluated_bindings|::Binding
 ) -> bool8 {
     transition expected {
-        |seb|::Binding::SystemCall { number } -> matches_number(supplied, number),
-        |seb|::Binding::Import { locator_digest, stack_bytes } -> matches_import(supplied, @locator_digest, stack_bytes),
-        |seb|::Binding::Other -> false
+        |source_evaluated_bindings|::Binding::SystemCall { number } -> matches_number(supplied, number),
+        |source_evaluated_bindings|::Binding::Import { locator_digest, stack_bytes } -> matches_import(supplied, @locator_digest, stack_bytes),
+        |source_evaluated_bindings|::Binding::Other -> false
     }
 }
 
@@ -48,33 +48,33 @@ machine same_stack(
 }
 
 machine matches_stack(
-    supplied: |seb|::Realization,
+    supplied: |source_evaluated_bindings|::Realization,
     expected: @|stack|::AdmittedSameStackContribution
 ) -> bool8 {
     transition supplied {
-        |seb|::Realization::Foreign { contribution } -> same_stack(@contribution, expected),
+        |source_evaluated_bindings|::Realization::Foreign { contribution } -> same_stack(@contribution, expected),
         _ -> false
     }
 }
 
 machine same_realization(
-    expected: |seb|::Realization,
-    supplied: |seb|::Realization
+    expected: |source_evaluated_bindings|::Realization,
+    supplied: |source_evaluated_bindings|::Realization
 ) -> bool8 {
     let outcome: bool8 = match expected {
-        |seb|::Realization::SystemCall ->
+        |source_evaluated_bindings|::Realization::SystemCall ->
             match supplied {
-                |seb|::Realization::SystemCall -> true,
+                |source_evaluated_bindings|::Realization::SystemCall -> true,
                 _ -> false
             },
-        |seb|::Realization::Foreign { contribution } -> matches_stack(supplied, @contribution)
+        |source_evaluated_bindings|::Realization::Foreign { contribution } -> matches_stack(supplied, @contribution)
     };
     outcome
 }
 
 machine matches(
-    left: @|seb|::Settlement,
-    right: @|seb|::Settlement
+    left: @|source_evaluated_bindings|::Settlement,
+    right: @|source_evaluated_bindings|::Settlement
 ) -> bool8 {
     left.selected.requirement == right.selected.requirement && |stack|::digest_eq(@left.selected.commitment, @right.selected.commitment) && same_binding(
         left.selected.binding,
@@ -84,9 +84,9 @@ machine matches(
 }
 
 machine consume(
-    supplied: @[|seb|::Settlement],
-    prepared: @[|seb|::Settlement],
-    slots: @mutable [|seb|::Demand],
+    supplied: @[|source_evaluated_bindings|::Settlement],
+    prepared: @[|source_evaluated_bindings|::Settlement],
+    slots: @mutable [|source_evaluated_bindings|::Demand],
     index: u64
 ) -> bool8
     requires index <= supplied.length
@@ -95,15 +95,15 @@ machine consume(
     let outcome: bool8 = match index < supplied.length {
         false -> true,
         true -> {
-            let supplied_row: |seb|::Settlement = supplied[index];
+            let supplied_row: |source_evaluated_bindings|::Settlement = supplied[index];
             let key: u64 = supplied_row.selected.requirement as u64;
             match key < slots.length {
                 false -> false,
                 true -> {
-                    let slot: |seb|::Demand = slots[key];
+                    let slot: |source_evaluated_bindings|::Demand = slots[key];
                     match slot {
-                        |seb|::Demand::Published { ordinal } -> {
-                            slots[key] = |seb|::Demand::Ignored;
+                        |source_evaluated_bindings|::Demand::Published { ordinal } -> {
+                            slots[key] = |source_evaluated_bindings|::Demand::Ignored;
                             match {
                                 ordinal >= prepared.length -> false,
                                 !matches(@prepared[ordinal], @supplied_row) -> false,
@@ -121,16 +121,23 @@ machine consume(
 
 public machine verify(
     text: @[u8],
-    names: @[|seb|::Name],
-    selected: @[|seb|::PlanRow],
+    names: @[|source_evaluated_bindings|::Name],
+    selected: @[|source_evaluated_bindings|::PlanRow],
     demanded: @[u32],
-    supplied: @[|seb|::Settlement],
-    slots: @mutable [|seb|::Demand],
-    prepared: @mutable [|seb|::Settlement]
+    supplied: @[|source_evaluated_bindings|::Settlement],
+    slots: @mutable [|source_evaluated_bindings|::Demand],
+    prepared: @mutable [|source_evaluated_bindings|::Settlement]
 ) -> bool8 {
-    let result: |seb|::Result = |seb|::prepare_source_evaluated_bindings(text, names, selected, demanded, slots, prepared);
+    let result: |source_evaluated_bindings|::Result = |source_evaluated_bindings|::prepare_source_evaluated_bindings(
+        text,
+        names,
+        selected,
+        demanded,
+        slots,
+        prepared
+    );
     let outcome: bool8 = match result {
-        |seb|::Result::Prepared { count } ->
+        |source_evaluated_bindings|::Result::Prepared { count } ->
             match {
                 count != supplied.length -> false,
                 count == 0 -> true,

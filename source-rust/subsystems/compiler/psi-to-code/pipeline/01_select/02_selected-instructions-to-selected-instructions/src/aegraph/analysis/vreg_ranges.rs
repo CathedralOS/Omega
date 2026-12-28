@@ -528,17 +528,17 @@ pub(in crate::aegraph) fn propagate_function_vreg_ranges(
 /// immediately preceding a pure region (constant operands or self-comparison
 /// of a single-def virtual register).
 pub(in crate::aegraph) fn known_flag_outcome_from_compare(
-    inst: &SelectedInstruction,
+    instruction: &SelectedInstruction,
     known_consts: &[Option<u64>],
     def_count: &[u32],
     required_flag_units: &[register_model::RegisterUnitId],
 ) -> Option<KnownFlagOutcome> {
     if required_flag_units.is_empty()
-        || !inst.implicit_uses.is_empty()
-        || !required_flag_units
-            .iter()
-            .all(|unit| inst.implicit_defs.contains(unit) && !inst.clobbers.contains(unit))
-        || !inst
+        || !instruction.implicit_uses.is_empty()
+        || !required_flag_units.iter().all(|unit| {
+            instruction.implicit_defs.contains(unit) && !instruction.clobbers.contains(unit)
+        })
+        || !instruction
             .operands
             .iter()
             .all(|operand| operand.access == RegisterOperandAccess::Use)
@@ -547,10 +547,10 @@ pub(in crate::aegraph) fn known_flag_outcome_from_compare(
     }
     #[allow(clippy::wildcard_enum_match_arm)]
     // Only scalar compare instructions define the architectural flags read by SelectI64.
-    match inst.kind {
-        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
-            let left = inst.operands[0].virtual_register;
-            let right = inst.operands[1].virtual_register;
+    match instruction.kind {
+        SelectedInstructionKind::CompareI64 if instruction.operands.len() == 2 => {
+            let left = instruction.operands[0].virtual_register;
+            let right = instruction.operands[1].virtual_register;
             let left_index = left.0 as usize;
             let right_index = right.0 as usize;
             if let (Some(left_const), Some(right_const)) = (
@@ -568,16 +568,18 @@ pub(in crate::aegraph) fn known_flag_outcome_from_compare(
             }
             None
         }
-        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
-            let register_index = inst.operands[0].virtual_register.0 as usize;
+        SelectedInstructionKind::CompareI64Zero if instruction.operands.len() == 1 => {
+            let register_index = instruction.operands[0].virtual_register.0 as usize;
             let constant = known_consts.get(register_index).copied().flatten()?;
             Some(KnownFlagOutcome {
                 lhs: constant,
                 rhs: 0,
             })
         }
-        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
-            let register_index = inst.operands[0].virtual_register.0 as usize;
+        SelectedInstructionKind::CompareI64Immediate { immediate }
+            if instruction.operands.len() == 1 =>
+        {
+            let register_index = instruction.operands[0].virtual_register.0 as usize;
             let constant = known_consts.get(register_index).copied().flatten()?;
             let immediate_value = integer_value_to_u64(immediate)?;
             Some(KnownFlagOutcome {

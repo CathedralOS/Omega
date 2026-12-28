@@ -229,8 +229,8 @@ machine resolve_frame_edge(
                         ok: false
                     },
                 false -> {
-                    let field_pos: u64 = frame.field_start + ordinal;
-                    match field_pos < fields.length {
+                    let field_position: u64 = frame.field_start + ordinal;
+                    match field_position < fields.length {
                         false ->
                             ResolvedEdge {
                                 child_node: 0u64,
@@ -240,7 +240,7 @@ machine resolve_frame_edge(
                             },
                         true ->
                             ResolvedEdge {
-                                child_node: fields[field_pos].shape as u64,
+                                child_node: fields[field_position].shape as u64,
                                 postorder_err: OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER,
                                 edge_elem: OpaquePathElement { kind: PATH_ELEM_RECORD_FIELD, field_ordinal: ordinal as u16 },
                                 ok: true
@@ -292,14 +292,14 @@ machine shape_dfs_done(
 machine shape_dfs_next(
     next_sp: u64,
     found_any: bool8,
-    saved_path_len: u64,
+    saved_path_length: u64,
     next_rem_nodes: u64,
     next_rem_work: u64
 ) -> ShapeDfsStep
     ensures !result.done
     ensures result.summary.path_len == 0u64
     ensures result.next_sp == next_sp
-    ensures result.saved_path_len == saved_path_len
+    ensures result.saved_path_len == saved_path_length
     ensures result.next_rem_nodes == next_rem_nodes
     ensures result.next_rem_work == next_rem_work
 {
@@ -308,7 +308,7 @@ machine shape_dfs_next(
         summary: path_summary_error(OPAQUE_MOVE_OK),
         next_sp: next_sp,
         found_any: found_any,
-        saved_path_len: saved_path_len,
+        saved_path_len: saved_path_length,
         next_rem_nodes: next_rem_nodes,
         next_rem_work: next_rem_work
     }
@@ -321,7 +321,7 @@ machine step_shape_dfs_pop(
     top: u64,
     frame: ShapeDfsFrame,
     found_any: bool8,
-    saved_path_len: u64,
+    saved_path_length: u64,
     rem_nodes: u64,
     rem_work: u64
 ) -> ShapeDfsStep
@@ -329,7 +329,7 @@ machine step_shape_dfs_pop(
     requires top < stack.length
     requires rem_nodes <= 65536u64 && rem_work > 0u64 && rem_work <= 1000000000u64
     ensures result.next_sp == top
-    ensures result.saved_path_len == saved_path_len
+    ensures result.saved_path_len == saved_path_length
     ensures result.next_rem_nodes == rem_nodes
     ensures result.next_rem_work == rem_work - 1u64
     ensures result.summary.path_len == 0u64
@@ -349,7 +349,7 @@ machine step_shape_dfs_pop(
         },
         false -> {}
     };
-    shape_dfs_next(top, found_any, saved_path_len, rem_nodes, rem_work - 1u64)
+    shape_dfs_next(top, found_any, saved_path_length, rem_nodes, rem_work - 1u64)
 }
 
 machine step_shape_dfs_push_child(
@@ -357,43 +357,43 @@ machine step_shape_dfs_push_child(
     fields: @[BoundaryFieldEdge],
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
-    out_path_len: u64,
+    output_path_length: u64,
     node_state: @mutable [u8],
     sp: u64,
     top: u64,
     child_u64: u64,
-    edge_elem: OpaquePathElement,
+    edge_element: OpaquePathElement,
     found_any: bool8,
-    saved_path_len: u64,
+    saved_path_length: u64,
     rem_nodes: u64,
     rem_work: u64
 ) -> ShapeDfsStep
     requires shapes.length <= 65536u64 && shapes.length <= node_state.length
     requires child_u64 < shapes.length
     requires sp > 0u64 && top == sp - 1u64
-    requires sp <= stack.length && sp <= current_path.length && sp <= out_path_len
-    requires saved_path_len <= out_path_len
+    requires sp <= stack.length && sp <= current_path.length && sp <= output_path_length
+    requires saved_path_length <= output_path_length
     requires rem_nodes <= 65536u64 && rem_work > 0u64 && rem_work <= 1000000000u64
-    ensures result.summary.path_len <= out_path_len
-    ensures result.next_sp <= stack.length && result.next_sp <= current_path.length && result.next_sp <= out_path_len
-    ensures result.saved_path_len <= out_path_len
+    ensures result.summary.path_len <= output_path_length
+    ensures result.next_sp <= stack.length && result.next_sp <= current_path.length && result.next_sp <= output_path_length
+    ensures result.saved_path_len <= output_path_length
     ensures result.next_rem_nodes <= 65536u64 && result.next_rem_work <= 1000000000u64
     ensures 65537u64 * result.next_rem_nodes + result.next_rem_work < 65537u64 * rem_nodes + rem_work
 {
     let child_shape: BoundaryShapeNode = shapes[child_u64];
     let is_leaf: bool8 = child_shape.class_tag == SHAPE_CLASS_INTEGER || child_shape.class_tag == SHAPE_CLASS_FLOAT || child_shape.class_tag == SHAPE_CLASS_REFERENCE;
-    let can_push: bool8 = sp < stack.length && sp < current_path.length && sp < out_path_len && rem_nodes > 0u64;
+    let can_push: bool8 = sp < stack.length && sp < current_path.length && sp < output_path_length && rem_nodes > 0u64;
     let outcome: ShapeDfsStep = match {
         is_leaf -> {
             node_state[child_u64] = NODE_MISS;
-            shape_dfs_next(sp, found_any, saved_path_len, rem_nodes, rem_work - 1u64)
+            shape_dfs_next(sp, found_any, saved_path_length, rem_nodes, rem_work - 1u64)
         },
         child_shape.class_tag == SHAPE_CLASS_FIXED_ARRAY ->
             match !can_push || rem_work + 1u64 > 1000000000u64 {
                 true -> shape_dfs_done(path_summary_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED)),
                 false -> {
                     node_state[child_u64] = NODE_MISS;
-                    current_path[top] = edge_elem;
+                    current_path[top] = edge_element;
                     stack[sp] = ShapeDfsFrame {
                         node: child_u64,
                         field_start: child_shape.element_shape as u64,
@@ -402,7 +402,7 @@ machine step_shape_dfs_push_child(
                         is_fixed_array: true,
                         subtree_hit: false
                     };
-                    shape_dfs_next(sp + 1u64, found_any, saved_path_len, rem_nodes - 1u64, rem_work + 1u64)
+                    shape_dfs_next(sp + 1u64, found_any, saved_path_length, rem_nodes - 1u64, rem_work + 1u64)
                 }
             },
         child_shape.class_tag == SHAPE_CLASS_RECORD -> {
@@ -412,14 +412,14 @@ machine step_shape_dfs_push_child(
                 rec_start + rec_count > fields.length -> shape_dfs_done(path_summary_error(OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE)),
                 rec_count == 0u64 -> {
                     node_state[child_u64] = NODE_MISS;
-                    shape_dfs_next(sp, found_any, saved_path_len, rem_nodes, rem_work - 1u64)
+                    shape_dfs_next(sp, found_any, saved_path_length, rem_nodes, rem_work - 1u64)
                 },
                 !can_push || rem_work + rec_count > 1000000000u64 -> shape_dfs_done(path_summary_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED)),
                 65537u64 * (rem_nodes - 1u64) + (rem_work + rec_count) >= 65537u64 * rem_nodes + rem_work ->
                     shape_dfs_done(path_summary_error(OPAQUE_MOVE_ERR_PATH_CAPACITY_EXCEEDED)),
                 _ -> {
                     node_state[child_u64] = NODE_MISS;
-                    current_path[top] = edge_elem;
+                    current_path[top] = edge_element;
                     stack[sp] = ShapeDfsFrame {
                         node: child_u64,
                         field_start: rec_start,
@@ -428,7 +428,7 @@ machine step_shape_dfs_push_child(
                         is_fixed_array: false,
                         subtree_hit: false
                     };
-                    shape_dfs_next(sp + 1u64, found_any, saved_path_len, rem_nodes - 1u64, rem_work + rec_count)
+                    shape_dfs_next(sp + 1u64, found_any, saved_path_length, rem_nodes - 1u64, rem_work + rec_count)
                 }
             }
         },
@@ -443,24 +443,24 @@ machine step_shape_dfs_edge(
     target: u64,
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
-    out_path: @mutable [OpaquePathElement],
+    output_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
     sp: u64,
     top: u64,
     frame: ShapeDfsFrame,
     found_any: bool8,
-    saved_path_len: u64,
+    saved_path_length: u64,
     rem_nodes: u64,
     rem_work: u64
 ) -> ShapeDfsStep
     requires shapes.length <= 65536u64 && shapes.length <= node_state.length
     requires sp > 0u64 && top == sp - 1u64 && frame.next_ordinal < frame.field_count
-    requires sp <= stack.length && sp <= current_path.length && sp <= out_path.length
-    requires saved_path_len <= out_path.length
+    requires sp <= stack.length && sp <= current_path.length && sp <= output_path.length
+    requires saved_path_length <= output_path.length
     requires rem_nodes <= 65536u64 && rem_work > 0u64 && rem_work <= 1000000000u64
-    ensures result.summary.path_len <= out_path.length
-    ensures result.next_sp <= stack.length && result.next_sp <= current_path.length && result.next_sp <= out_path.length
-    ensures result.saved_path_len <= out_path.length
+    ensures result.summary.path_len <= output_path.length
+    ensures result.next_sp <= stack.length && result.next_sp <= current_path.length && result.next_sp <= output_path.length
+    ensures result.saved_path_len <= output_path.length
     ensures result.next_rem_nodes <= 65536u64 && result.next_rem_work <= 1000000000u64
     ensures 65537u64 * result.next_rem_nodes + result.next_rem_work < 65537u64 * rem_nodes + rem_work
 {
@@ -479,25 +479,25 @@ machine step_shape_dfs_edge(
                 child_u64 == target -> {
                     current_path[top] = resolved.edge_elem;
                     stack[top].subtree_hit = true;
-                    copy_path_elements_loop(@current_path[..], out_path, sp, 0u64);
+                    copy_path_elements_loop(@current_path[..], output_path, sp, 0u64);
                     shape_dfs_next(sp, true, sp, rem_nodes, rem_work - 1u64)
                 },
                 state == NODE_HIT -> shape_dfs_done(path_summary_error(OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS)),
-                state == NODE_MISS -> shape_dfs_next(sp, found_any, saved_path_len, rem_nodes, rem_work - 1u64),
+                state == NODE_MISS -> shape_dfs_next(sp, found_any, saved_path_length, rem_nodes, rem_work - 1u64),
                 _ ->
                     step_shape_dfs_push_child(
                         shapes,
                         fields,
                         stack,
                         current_path,
-                        out_path.length,
+                        output_path.length,
                         node_state,
                         sp,
                         top,
                         child_u64,
                         resolved.edge_elem,
                         found_any,
-                        saved_path_len,
+                        saved_path_length,
                         rem_nodes,
                         rem_work
                     )
@@ -513,24 +513,24 @@ machine boundary_shape_path_dfs_into(
     target: u64,
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
-    out_path: @mutable [OpaquePathElement],
+    output_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
     sp: u64,
     found_any: bool8,
-    saved_path_len: u64,
+    saved_path_length: u64,
     rem_nodes: u64,
     rem_work: u64
 ) -> BoundaryShapePathSummary
     requires shapes.length <= 65536u64 && shapes.length <= node_state.length
-    requires sp <= stack.length && sp <= current_path.length && sp <= out_path.length
-    requires saved_path_len <= out_path.length
+    requires sp <= stack.length && sp <= current_path.length && sp <= output_path.length
+    requires saved_path_length <= output_path.length
     requires rem_nodes <= 65536u64 && rem_work <= 1000000000u64
-    ensures result.path_len <= out_path.length
+    ensures result.path_len <= output_path.length
     terminates by 65537u64 * rem_nodes + rem_work
 {
     let outcome: BoundaryShapePathSummary = match {
         sp == 0u64 -> BoundaryShapePathSummary {
-                path_len: saved_path_len,
+                path_len: saved_path_length,
                 status: OPAQUE_MOVE_OK,
                 found: found_any
             },
@@ -539,7 +539,7 @@ machine boundary_shape_path_dfs_into(
             let top: u64 = sp - 1u64;
             let frame: ShapeDfsFrame = stack[top];
             let step: ShapeDfsStep = match frame.next_ordinal >= frame.field_count {
-                true -> step_shape_dfs_pop(shapes.length, stack, node_state, top, frame, found_any, saved_path_len, rem_nodes, rem_work),
+                true -> step_shape_dfs_pop(shapes.length, stack, node_state, top, frame, found_any, saved_path_length, rem_nodes, rem_work),
                 false ->
                     step_shape_dfs_edge(
                         shapes,
@@ -547,13 +547,13 @@ machine boundary_shape_path_dfs_into(
                         target,
                         stack,
                         current_path,
-                        out_path,
+                        output_path,
                         node_state,
                         sp,
                         top,
                         frame,
                         found_any,
-                        saved_path_len,
+                        saved_path_length,
                         rem_nodes,
                         rem_work
                     )
@@ -567,7 +567,7 @@ machine boundary_shape_path_dfs_into(
                         target,
                         stack,
                         current_path,
-                        out_path,
+                        output_path,
                         node_state,
                         step.next_sp,
                         step.found_any,
@@ -691,19 +691,19 @@ public machine boundary_shape_path_into(
 // =========================================================================
 
 machine has_prior_identity_loop(
-    params: @[NativeParamGeometryRow],
+    parameters: @[NativeParamGeometryRow],
     limit: u64,
     scan: u64,
     target_identity: u64
 ) -> bool8
-    requires limit <= params.length && scan <= limit
+    requires limit <= parameters.length && scan <= limit
     terminates by limit - scan
 {
     let outcome: bool8 = match scan < limit {
         true -> {
-            match params[scan].identity == target_identity {
+            match parameters[scan].identity == target_identity {
                 true -> true,
-                false -> has_prior_identity_loop(params, limit, scan + 1u64, target_identity)
+                false -> has_prior_identity_loop(parameters, limit, scan + 1u64, target_identity)
             }
         },
         false -> false
@@ -712,7 +712,7 @@ machine has_prior_identity_loop(
 }
 
 machine build_projection_into_loop(
-    params: @[NativeParamGeometryRow],
+    parameters: @[NativeParamGeometryRow],
     semantic_parameter_count: u64,
     has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
@@ -722,10 +722,10 @@ machine build_projection_into_loop(
     has_dispatch_native: bool8,
     dispatch_native_ordinal: u64
 ) -> NativeCallProjectionOutcome
-    requires semantic_parameter_count <= seen_formals.length && ordinal <= params.length && seen_count <= ordinal
-    terminates by params.length - ordinal
+    requires semantic_parameter_count <= seen_formals.length && ordinal <= parameters.length && seen_count <= ordinal
+    terminates by parameters.length - ordinal
 {
-    let outcome: NativeCallProjectionOutcome = match ordinal < params.length {
+    let outcome: NativeCallProjectionOutcome = match ordinal < parameters.length {
         false -> {
             match seen_count != semantic_parameter_count {
                 true ->
@@ -743,8 +743,8 @@ machine build_projection_into_loop(
             }
         },
         true -> {
-            let row: NativeParamGeometryRow = params[ordinal];
-            let bad_order_or_dup: bool8 = (row.native_ordinal as u64) != ordinal || has_prior_identity_loop(params, ordinal, 0u64, row.identity);
+            let row: NativeParamGeometryRow = parameters[ordinal];
+            let bad_order_or_dup: bool8 = (row.native_ordinal as u64) != ordinal || has_prior_identity_loop(parameters, ordinal, 0u64, row.identity);
             match bad_order_or_dup {
                 true ->
                     NativeCallProjectionOutcome {
@@ -756,7 +756,7 @@ machine build_projection_into_loop(
                     match row.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL {
                         false ->
                             build_projection_into_loop(
-                                params,
+                                parameters,
                                 semantic_parameter_count,
                                 has_dispatch_only_formal,
                                 dispatch_only_formal,
@@ -795,7 +795,7 @@ machine build_projection_into_loop(
                                                 false -> dispatch_native_ordinal
                                             };
                                             build_projection_into_loop(
-                                                params,
+                                                parameters,
                                                 semantic_parameter_count,
                                                 has_dispatch_only_formal,
                                                 dispatch_only_formal,
@@ -914,11 +914,11 @@ machine scan_parameters_for_opaque_into_loop(
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
     scratch_path: @mutable [OpaquePathElement],
-    out_path: @mutable [OpaquePathElement],
+    output_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8]
 ) -> ParameterOccurrenceSummary
-    requires index <= parameters.length && accumulator.carrying_count <= 2u64 && accumulator.carrying_path_len <= out_path.length
-    ensures result.carrying_path_len <= out_path.length
+    requires index <= parameters.length && accumulator.carrying_count <= 2u64 && accumulator.carrying_path_len <= output_path.length
+    ensures result.carrying_path_len <= output_path.length
     terminates by parameters.length - index
 {
     let outcome: ParameterOccurrenceSummary = match index < parameters.length {
@@ -926,7 +926,7 @@ machine scan_parameters_for_opaque_into_loop(
         true -> {
             let root: u16 = parameters[index];
             let found: BoundaryShapePathSummary = match accumulator.carrying_count == 0u64 {
-                true -> boundary_shape_path_into(shapes, fields, root, target_shape_root, stack, current_path, out_path, node_state),
+                true -> boundary_shape_path_into(shapes, fields, root, target_shape_root, stack, current_path, output_path, node_state),
                 false -> boundary_shape_path_into(shapes, fields, root, target_shape_root, stack, current_path, scratch_path, node_state)
             };
             match {
@@ -949,11 +949,11 @@ machine scan_parameters_for_opaque_into_loop(
                         stack,
                         current_path,
                         scratch_path,
-                        out_path,
+                        output_path,
                         node_state
                     ),
                 accumulator.carrying_count == 0u64 -> {
-                    match index > 4294967295u64 || found.path_len > out_path.length {
+                    match index > 4294967295u64 || found.path_len > output_path.length {
                         true ->
                             ParameterOccurrenceSummary {
                                 carrying_count: 0u64,
@@ -980,7 +980,7 @@ machine scan_parameters_for_opaque_into_loop(
                                 stack,
                                 current_path,
                                 scratch_path,
-                                out_path,
+                                output_path,
                                 node_state
                             )
                         }
@@ -1004,7 +1004,7 @@ machine scan_parameters_for_opaque_into_loop(
                         stack,
                         current_path,
                         scratch_path,
-                        out_path,
+                        output_path,
                         node_state
                     )
                 }
@@ -1075,22 +1075,22 @@ machine movement_summary_error(
 // caller-owned DFS, path, and semantic-formal scratch slices (lifting all fixed
 // shape-count, path-depth, and 64-formal bitmask limits).
 machine resolve_parameter_opaque_movement(
-    param_scan: ParameterOccurrenceSummary,
+    parameter_scan: ParameterOccurrenceSummary,
     parameter_count: u64,
     native_parameters: @[NativeParamGeometryRow],
     placements: ValidatedCallPlacements,
     has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
-    out_path_len: u64,
+    output_path_length: u64,
     seen_formals_scratch: @mutable [bool8]
 ) -> OpaqueMovementSummary
-    requires param_scan.carrying_path_len <= out_path_len
-    ensures result.path_len <= out_path_len
+    requires parameter_scan.carrying_path_len <= output_path_length
+    ensures result.path_len <= output_path_length
 {
     let match_scan: NativeParamMatchScan = find_matching_native_param_loop(
         native_parameters,
-        param_scan.carrying_formal_ordinal,
-        param_scan.carrying_root,
+        parameter_scan.carrying_formal_ordinal,
+        parameter_scan.carrying_root,
         0u64,
         NativeParamMatchScan { matching_count: 0u64, matched_native_ordinal: 0u32 }
     );
@@ -1115,9 +1115,9 @@ machine resolve_parameter_opaque_movement(
                         _ ->
                             OpaqueMovementSummary {
                                 wire_ordinal: wire.wire_ordinal,
-                                path_len: param_scan.carrying_path_len,
+                                path_len: parameter_scan.carrying_path_len,
                                 status: OPAQUE_MOVE_OK,
-                                formal_ordinal: param_scan.carrying_formal_ordinal,
+                                formal_ordinal: parameter_scan.carrying_formal_ordinal,
                                 native_ordinal: match_scan.matched_native_ordinal,
                                 role: MOVEMENT_ROLE_PARAMETER
                             }
@@ -1156,7 +1156,7 @@ public machine resolve_opaque_representation_movement_into(
         carrying_formal_ordinal: 0u32,
         carrying_root: 0u16
     };
-    let param_scan: ParameterOccurrenceSummary = scan_parameters_for_opaque_into_loop(
+    let parameter_scan: ParameterOccurrenceSummary = scan_parameters_for_opaque_into_loop(
         shapes,
         fields,
         parameters,
@@ -1169,25 +1169,25 @@ public machine resolve_opaque_representation_movement_into(
         out_path,
         node_state
     );
-    let outcome: OpaqueMovementSummary = match param_scan.status != OPAQUE_MOVE_OK {
-        true -> movement_summary_error(param_scan.status),
+    let outcome: OpaqueMovementSummary = match parameter_scan.status != OPAQUE_MOVE_OK {
+        true -> movement_summary_error(parameter_scan.status),
         false -> {
             let result_scan: BoundaryShapePathSummary = match has_result_root {
                 false -> path_summary_not_found(),
                 true ->
-                    match param_scan.carrying_count == 0u64 {
+                    match parameter_scan.carrying_count == 0u64 {
                         true -> boundary_shape_path_into(shapes, fields, result_root, shape_root, stack, current_path, out_path, node_state),
                         false -> boundary_shape_path_into(shapes, fields, result_root, shape_root, stack, current_path, scratch_path, node_state)
                     }
             };
-            let exactly_one_param: bool8 = param_scan.carrying_count == 1u64 && !result_scan.found;
-            let exactly_one_result: bool8 = param_scan.carrying_count == 0u64 && result_scan.found;
+            let exactly_one_parameter: bool8 = parameter_scan.carrying_count == 1u64 && !result_scan.found;
+            let exactly_one_result: bool8 = parameter_scan.carrying_count == 0u64 && result_scan.found;
             match {
                 result_scan.status != OPAQUE_MOVE_OK -> movement_summary_error(result_scan.status),
-                !(exactly_one_param || exactly_one_result) -> movement_summary_error(OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE),
-                exactly_one_param ->
+                !(exactly_one_parameter || exactly_one_result) -> movement_summary_error(OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE),
+                exactly_one_parameter ->
                     resolve_parameter_opaque_movement(
-                        param_scan,
+                        parameter_scan,
                         parameters.length,
                         native_parameters,
                         placements,
@@ -1229,7 +1229,7 @@ machine validate_opaque_movements_into_loop(
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
     scratch_path: @mutable [OpaquePathElement],
-    out_path: @mutable [OpaquePathElement],
+    output_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
     seen_formals_scratch: @mutable [bool8]
 ) -> u32
@@ -1253,7 +1253,7 @@ machine validate_opaque_movements_into_loop(
                 stack,
                 current_path,
                 scratch_path,
-                out_path,
+                output_path,
                 node_state,
                 seen_formals_scratch
             );
@@ -1275,7 +1275,7 @@ machine validate_opaque_movements_into_loop(
                         stack,
                         current_path,
                         scratch_path,
-                        out_path,
+                        output_path,
                         node_state,
                         seen_formals_scratch
                     )

@@ -33,7 +33,8 @@ machine quotient(
         numerator: u64 in |numeric_policy|::Wrapping,
         denominator: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping
-        requires denominator > 0 {
+        requires denominator > 0
+    {
         numerator / denominator
     }
 }
@@ -42,13 +43,13 @@ public machine table_weight(
     table: @|tables|::Table,
     total: u64 in |numeric_policy|::Wrapping
 ) -> u64 in |numeric_policy|::Wrapping {
-    let f0: u64 in |numeric_policy|::Wrapping = factorial(table.cells[0]);
-    let f1: u64 in |numeric_policy|::Wrapping = factorial(table.cells[1]);
-    let f2: u64 in |numeric_policy|::Wrapping = factorial(table.cells[2]);
-    let f3: u64 in |numeric_policy|::Wrapping = factorial(table.cells[3]);
-    let f4: u64 in |numeric_policy|::Wrapping = factorial(table.cells[4]);
-    let f5: u64 in |numeric_policy|::Wrapping = factorial(table.cells[5]);
-    let denominator: u64 in |numeric_policy|::Wrapping = f0 * f1 * f2 * f3 * f4 * f5;
+    let first_cell_factorial: u64 in |numeric_policy|::Wrapping = factorial(table.cells[0]);
+    let second_cell_factorial: u64 in |numeric_policy|::Wrapping = factorial(table.cells[1]);
+    let third_cell_factorial: u64 in |numeric_policy|::Wrapping = factorial(table.cells[2]);
+    let fourth_cell_factorial: u64 in |numeric_policy|::Wrapping = factorial(table.cells[3]);
+    let fifth_cell_factorial: u64 in |numeric_policy|::Wrapping = factorial(table.cells[4]);
+    let sixth_cell_factorial: u64 in |numeric_policy|::Wrapping = factorial(table.cells[5]);
+    let denominator: u64 in |numeric_policy|::Wrapping = first_cell_factorial * second_cell_factorial * third_cell_factorial * fourth_cell_factorial * fifth_cell_factorial * sixth_cell_factorial;
     let numerator: u64 in |numeric_policy|::Wrapping = factorial(total);
     quotient(numerator, denominator)
 }
@@ -79,11 +80,11 @@ public machine association_score(
 ) -> u64 in |numeric_policy|::Wrapping {
     let total: u64 in |numeric_policy|::Wrapping = model.rows[0] + model.rows[1];
     let common: u64 in |numeric_policy|::Wrapping = model.rows[0] * model.rows[1] * model.columns[0] * model.columns[1] * model.columns[2];
-    let c0: u64 in |numeric_policy|::Wrapping = contribution(table.cells[0], model.rows[0], model.columns[0], total, common);
-    let c1: u64 in |numeric_policy|::Wrapping = contribution(table.cells[1], model.rows[0], model.columns[1], total, common);
-    let c2: u64 in |numeric_policy|::Wrapping = contribution(table.cells[2], model.rows[0], model.columns[2], total, common);
-    let c3: u64 in |numeric_policy|::Wrapping = contribution(table.cells[3], model.rows[1], model.columns[0], total, common);
-    let c4: u64 in |numeric_policy|::Wrapping = contribution(table.cells[4], model.rows[1], model.columns[1], total, common);
-    let c5: u64 in |numeric_policy|::Wrapping = contribution(table.cells[5], model.rows[1], model.columns[2], total, common);
-    c0 + c1 + c2 + c3 + c4 + c5
+    let first_cell_contribution: u64 in |numeric_policy|::Wrapping = contribution(table.cells[0], model.rows[0], model.columns[0], total, common);
+    let second_cell_contribution: u64 in |numeric_policy|::Wrapping = contribution(table.cells[1], model.rows[0], model.columns[1], total, common);
+    let third_cell_contribution: u64 in |numeric_policy|::Wrapping = contribution(table.cells[2], model.rows[0], model.columns[2], total, common);
+    let fourth_cell_contribution: u64 in |numeric_policy|::Wrapping = contribution(table.cells[3], model.rows[1], model.columns[0], total, common);
+    let fifth_cell_contribution: u64 in |numeric_policy|::Wrapping = contribution(table.cells[4], model.rows[1], model.columns[1], total, common);
+    let sixth_cell_contribution: u64 in |numeric_policy|::Wrapping = contribution(table.cells[5], model.rows[1], model.columns[2], total, common);
+    first_cell_contribution + second_cell_contribution + third_cell_contribution + fourth_cell_contribution + fifth_cell_contribution + sixth_cell_contribution
 }

@@ -8,7 +8,7 @@
 //   code (`-WSAGetLastError()`).
 // - Transfer calls return byte counts (`>= 0`) or negated Winsock error codes.
 
-use network/network.omg as net;
+use network/network.omg;
 use {omega}/language/core/authority/network_authority.omg as authority;
 
 public const WSA_EINTR: i32 = 10004;
@@ -153,23 +153,23 @@ public boundary trait WindowsNetworkHost {
 
 public machine windows_wsa_error_to_kind(
     code: i32
-) -> |net|::NetworkErrorKind {
+) -> |network|::NetworkErrorKind {
     transition code {
-        10004 -> |net|::NetworkErrorKind::Interrupted,
-        10013 -> |net|::NetworkErrorKind::PermissionDenied,
-        10022 -> |net|::NetworkErrorKind::InvalidInput,
-        10035 -> |net|::NetworkErrorKind::WouldBlock,
-        10040 -> |net|::NetworkErrorKind::BufferTooSmall,
-        10045 -> |net|::NetworkErrorKind::Unsupported,
-        10048 -> |net|::NetworkErrorKind::AddrInUse,
-        10049 -> |net|::NetworkErrorKind::AddrNotAvailable,
-        10051 -> |net|::NetworkErrorKind::Unreachable,
-        10054 -> |net|::NetworkErrorKind::Reset,
-        10057 -> |net|::NetworkErrorKind::Closed,
-        10060 -> |net|::NetworkErrorKind::TimedOut,
-        10061 -> |net|::NetworkErrorKind::Refused,
-        10065 -> |net|::NetworkErrorKind::Unreachable,
-        11001 -> |net|::NetworkErrorKind::NameResolutionFailed,
-        _ -> |net|::NetworkErrorKind::Other
+        10004 -> |network|::NetworkErrorKind::Interrupted,
+        10013 -> |network|::NetworkErrorKind::PermissionDenied,
+        10022 -> |network|::NetworkErrorKind::InvalidInput,
+        10035 -> |network|::NetworkErrorKind::WouldBlock,
+        10040 -> |network|::NetworkErrorKind::BufferTooSmall,
+        10045 -> |network|::NetworkErrorKind::Unsupported,
+        10048 -> |network|::NetworkErrorKind::AddrInUse,
+        10049 -> |network|::NetworkErrorKind::AddrNotAvailable,
+        10051 -> |network|::NetworkErrorKind::Unreachable,
+        10054 -> |network|::NetworkErrorKind::Reset,
+        10057 -> |network|::NetworkErrorKind::Closed,
+        10060 -> |network|::NetworkErrorKind::TimedOut,
+        10061 -> |network|::NetworkErrorKind::Refused,
+        10065 -> |network|::NetworkErrorKind::Unreachable,
+        11001 -> |network|::NetworkErrorKind::NameResolutionFailed,
+        _ -> |network|::NetworkErrorKind::Other
     }
 }

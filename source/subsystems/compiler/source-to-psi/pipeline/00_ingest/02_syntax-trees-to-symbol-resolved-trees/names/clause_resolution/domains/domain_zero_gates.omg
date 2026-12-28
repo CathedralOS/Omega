@@ -102,16 +102,16 @@ machine checked_add_i64(
     left: i64,
     right: i64
 ) -> ZeroFoldValue {
-    let min_i64: i64 = -9223372036854775807i64 - 1i64;
-    let max_i64: i64 = 9223372036854775807i64;
+    let minimum_i64: i64 = -9223372036854775807i64 - 1i64;
+    let maximum_i64: i64 = 9223372036854775807i64;
     let outcome: ZeroFoldValue = match right > 0i64 {
         true ->
-            match left <= max_i64 - right {
+            match left <= maximum_i64 - right {
                 true -> ZeroFoldValue { is_known: true, value: left + right },
                 false -> ZeroFoldValue { is_known: false, value: 0i64 }
             },
         false ->
-            match left >= min_i64 - right {
+            match left >= minimum_i64 - right {
                 true -> ZeroFoldValue { is_known: true, value: left + right },
                 false -> ZeroFoldValue { is_known: false, value: 0i64 }
             }
@@ -123,16 +123,16 @@ machine checked_subtract_i64(
     left: i64,
     right: i64
 ) -> ZeroFoldValue {
-    let min_i64: i64 = -9223372036854775807i64 - 1i64;
-    let max_i64: i64 = 9223372036854775807i64;
+    let minimum_i64: i64 = -9223372036854775807i64 - 1i64;
+    let maximum_i64: i64 = 9223372036854775807i64;
     let outcome: ZeroFoldValue = match right >= 0i64 {
         true ->
-            match left >= min_i64 + right {
+            match left >= minimum_i64 + right {
                 true -> ZeroFoldValue { is_known: true, value: left - right },
                 false -> ZeroFoldValue { is_known: false, value: 0i64 }
             },
         false ->
-            match left <= max_i64 + right {
+            match left <= maximum_i64 + right {
                 true -> ZeroFoldValue { is_known: true, value: left - right },
                 false -> ZeroFoldValue { is_known: false, value: 0i64 }
             }
@@ -494,8 +494,8 @@ machine any_variant_fact_is_constant_false(
             match fact_offset >= fact_expression_indices.length {
                 true -> true,
                 false -> {
-                    let expr_index: u32 = fact_expression_indices[fact_offset];
-                    match (expr_index as u64) >= nodes.length || fact_expression_is_constant_false(nodes, expr_index) {
+                    let expression_index: u32 = fact_expression_indices[fact_offset];
+                    match (expression_index as u64) >= nodes.length || fact_expression_is_constant_false(nodes, expression_index) {
                         true -> true,
                         false -> any_variant_fact_is_constant_false(nodes, fact_expression_indices, fact_offset + 1u64, remaining_count - 1u64)
                     }

@@ -1,8 +1,8 @@
 // Tests for `boundary.omg` and `prepared_owner.omg`.
 
-use boundary.omg as bnd;
-use prepared_owner.omg as po;
-use boundary_invocations.omg as ep;
+use boundary.omg;
+use prepared_owner.omg;
+use boundary_invocations.omg;
 
 public trait PsiSemanticsBoundaryInvocationsTests {
     machine run()
@@ -12,7 +12,8 @@ public trait PsiSemanticsBoundaryInvocationsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -23,12 +24,13 @@ machine assert_true(
 
 public machine owned_receipt_write_effect_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap {
-    assert_true(effect(true, true, true, true) == |bnd|::EFFECT_CHECKED_PROVIDER);
-    assert_true(effect(false, true, true, true) == |bnd|::EFFECT_OPAQUE);
-    assert_true(effect(true, false, true, true) == |bnd|::EFFECT_OPAQUE);
-    assert_true(effect(true, true, false, true) == |bnd|::EFFECT_OPAQUE);
-    assert_true(effect(true, true, true, false) == |bnd|::EFFECT_OPAQUE);
+    crashes? Trap
+{
+    assert_true(effect(true, true, true, true) == |boundary|::EFFECT_CHECKED_PROVIDER);
+    assert_true(effect(false, true, true, true) == |boundary|::EFFECT_OPAQUE);
+    assert_true(effect(true, false, true, true) == |boundary|::EFFECT_OPAQUE);
+    assert_true(effect(true, true, false, true) == |boundary|::EFFECT_OPAQUE);
+    assert_true(effect(true, true, true, false) == |boundary|::EFFECT_OPAQUE);
 
     machine effect(
         owned: bool8,
@@ -36,7 +38,7 @@ public machine owned_receipt_write_effect_test()
         selected: bool8,
         closed: bool8
     ) -> u8 {
-        |bnd|::classify_boundary_write_effect(
+        |boundary|::classify_boundary_write_effect(
             true,
             true,
             false,
@@ -49,7 +51,7 @@ public machine owned_receipt_write_effect_test()
             false,
             false,
             false,
-            |bnd|::ACCESSOR_NONE,
+            |boundary|::ACCESSOR_NONE,
             false,
             false,
             false,
@@ -62,9 +64,10 @@ public machine owned_receipt_write_effect_test()
 
 public machine boundary_write_effect_classification_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pure run custody with empty ceiling & owned args -> EFFECT_NONE even with completion receipts.
-    assert_true(|bnd|::classify_boundary_write_effect(
+    assert_true(|boundary|::classify_boundary_write_effect(
         true,
         true,
         true,
@@ -77,17 +80,17 @@ public machine boundary_write_effect_classification_test()
         false,
         false,
         false,
-        |bnd|::ACCESSOR_NONE,
+        |boundary|::ACCESSOR_NONE,
         false,
         false,
         false,
         true,
         false,
         false
-    ) == |bnd|::EFFECT_NONE);
+    ) == |boundary|::EFFECT_NONE);
 
     // Native write reach forces EFFECT_OPAQUE.
-    assert_true(|bnd|::classify_boundary_write_effect(
+    assert_true(|boundary|::classify_boundary_write_effect(
         true,
         true,
         false,
@@ -100,17 +103,17 @@ public machine boundary_write_effect_classification_test()
         true,
         false,
         false,
-        |bnd|::ACCESSOR_NONE,
+        |boundary|::ACCESSOR_NONE,
         false,
         false,
         true,
         true,
         true,
         false
-    ) == |bnd|::EFFECT_OPAQUE);
+    ) == |boundary|::EFFECT_OPAQUE);
 
     // AccessView write accessor with plain value -> EFFECT_ACCESS_VIEW_WRITE.
-    assert_true(|bnd|::classify_boundary_write_effect(
+    assert_true(|boundary|::classify_boundary_write_effect(
         true,
         true,
         false,
@@ -123,17 +126,17 @@ public machine boundary_write_effect_classification_test()
         false,
         false,
         false,
-        |bnd|::ACCESSOR_WRITE_MUT,
+        |boundary|::ACCESSOR_WRITE_MUT,
         false,
         true,
         false,
         true,
         false,
         false
-    ) == |bnd|::EFFECT_ACCESS_VIEW_WRITE);
+    ) == |boundary|::EFFECT_ACCESS_VIEW_WRITE);
 
     // Checked provider fallback when not plain read-only.
-    assert_true(|bnd|::classify_boundary_write_effect(
+    assert_true(|boundary|::classify_boundary_write_effect(
         true,
         true,
         false,
@@ -146,17 +149,17 @@ public machine boundary_write_effect_classification_test()
         false,
         false,
         false,
-        |bnd|::ACCESSOR_NONE,
+        |boundary|::ACCESSOR_NONE,
         false,
         false,
         false,
         true,
         true,
         false
-    ) == |bnd|::EFFECT_CHECKED_PROVIDER);
+    ) == |boundary|::EFFECT_CHECKED_PROVIDER);
 
     // Disallowing checked provider (write-frame row) falls back to EFFECT_OPAQUE.
-    assert_true(|bnd|::classify_boundary_write_effect(
+    assert_true(|boundary|::classify_boundary_write_effect(
         true,
         true,
         false,
@@ -169,32 +172,33 @@ public machine boundary_write_effect_classification_test()
         false,
         false,
         false,
-        |bnd|::ACCESSOR_NONE,
+        |boundary|::ACCESSOR_NONE,
         false,
         false,
         false,
         false,
         true,
         false
-    ) == |bnd|::EFFECT_OPAQUE);
+    ) == |boundary|::EFFECT_OPAQUE);
 }
 
 public machine boundary_completion_and_provider_consensus_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap {
-    let args_ok: [|bnd|::CompletionArgRow; 2] = [
-        |bnd|::CompletionArgRow {
-            actual_access: |bnd|::ACCESS_SHARED_BORROW,
-            param_access: |bnd|::ACCESS_SHARED_BORROW,
+    crashes? Trap
+{
+    let arguments_ok: [|boundary|::CompletionArgRow; 2] = [
+        |boundary|::CompletionArgRow {
+            actual_access: |boundary|::ACCESS_SHARED_BORROW,
+            param_access: |boundary|::ACCESS_SHARED_BORROW,
             is_owned_shared_byte_desc: false,
             is_owned_plain_referent: false,
             path_empty_borrowed_bytes: false,
             path_empty_plain_elem_view: false,
             is_plain_owned: false
         },
-        |bnd|::CompletionArgRow {
-            actual_access: |bnd|::ACCESS_MUTABLE_BORROW,
-            param_access: |bnd|::ACCESS_MUTABLE_BORROW,
+        |boundary|::CompletionArgRow {
+            actual_access: |boundary|::ACCESS_MUTABLE_BORROW,
+            param_access: |boundary|::ACCESS_MUTABLE_BORROW,
             is_owned_shared_byte_desc: false,
             is_owned_plain_referent: false,
             path_empty_borrowed_bytes: true,
@@ -202,57 +206,59 @@ public machine boundary_completion_and_provider_consensus_test()
             is_plain_owned: false
         }
     ];
-    assert_true(|bnd|::boundary_completion_preserves_storage(false, true, false, true, true, false, true, @args_ok[..]));
+    assert_true(|boundary|::boundary_completion_preserves_storage(false, true, false, true, true, false, true, @arguments_ok[..]));
     // Completion receipt rejects immediately.
-    assert_true(!|bnd|::boundary_completion_preserves_storage(true, true, false, true, true, false, true, @args_ok[..]));
+    assert_true(!|boundary|::boundary_completion_preserves_storage(true, true, false, true, true, false, true, @arguments_ok[..]));
     // RetainedBorrow guarantee rejects immediately.
-    assert_true(!|bnd|::boundary_completion_preserves_storage(false, true, true, true, true, false, true, @args_ok[..]));
+    assert_true(!|boundary|::boundary_completion_preserves_storage(false, true, true, true, true, false, true, @arguments_ok[..]));
 
-    let same_choices: [|bnd|::ProviderChoiceRow; 2] = [
-        |bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 70u32 },
-        |bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 70u32 }
+    let same_choices: [|boundary|::ProviderChoiceRow; 2] = [
+        |boundary|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 70u32 },
+        |boundary|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 70u32 }
     ];
-    let c1: |bnd|::UniqueChoiceResult = |bnd|::select_unique_provider_choice(@same_choices[..]);
-    assert_true(c1.ok && c1.provider_id == 7u32 && c1.provider_decl == 70u32);
+    let unique_choice_result: |boundary|::UniqueChoiceResult = |boundary|::select_unique_provider_choice(@same_choices[..]);
+    assert_true(unique_choice_result.ok && unique_choice_result.provider_id == 7u32 && unique_choice_result.provider_decl == 70u32);
 
-    let split_choices: [|bnd|::ProviderChoiceRow; 2] = [
+    let split_choices: [|boundary|::ProviderChoiceRow; 2] = [
         same_choices[0u64],
-        |bnd|::ProviderChoiceRow { provider_id: 8u32, provider_decl: 80u32 }
+        |boundary|::ProviderChoiceRow { provider_id: 8u32, provider_decl: 80u32 }
     ];
-    assert_true(!|bnd|::select_unique_provider_choice(@split_choices[..]).ok);
+    assert_true(!|boundary|::select_unique_provider_choice(@split_choices[..]).ok);
 }
 
 public machine prepared_owner_transfer_and_park_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap {
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_PREPARE, 0u64, false) == |po|::SLOT_FORWARD);
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_PREPARE, 2u64, false) == |po|::SLOT_INVALID);
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_STEP, 0u64, true) == |po|::SLOT_FORWARD);
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_STEP, 0u64, false) == |po|::SLOT_SKIP);
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_STEP, 1u64, true) == |po|::SLOT_SKIP);
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_RESUME, 2u64, false) == |po|::SLOT_FORWARD);
-    assert_true(|po|::transfer_argument_forwarding(|po|::XFER_RESUME_LEASE, 1u64, false) == |po|::SLOT_SKIP);
+    crashes? Trap
+{
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_PREPARE, 0u64, false) == |prepared_owner|::SLOT_FORWARD);
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_PREPARE, 2u64, false) == |prepared_owner|::SLOT_INVALID);
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_STEP, 0u64, true) == |prepared_owner|::SLOT_FORWARD);
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_STEP, 0u64, false) == |prepared_owner|::SLOT_SKIP);
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_STEP, 1u64, true) == |prepared_owner|::SLOT_SKIP);
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_RESUME, 2u64, false) == |prepared_owner|::SLOT_FORWARD);
+    assert_true(|prepared_owner|::transfer_argument_forwarding(|prepared_owner|::XFER_RESUME_LEASE, 1u64, false) == |prepared_owner|::SLOT_SKIP);
 
-    assert_true(|po|::transfer_activation_access(|po|::XFER_PREPARE) == |po|::ACT_PREPARE);
-    assert_true(|po|::transfer_activation_access(|po|::XFER_STEP) == |po|::ACT_STEP);
-    assert_true(|po|::transfer_activation_access(|po|::XFER_OPEN_LEASE) == |po|::ACT_RESUME);
+    assert_true(|prepared_owner|::transfer_activation_access(|prepared_owner|::XFER_PREPARE) == |prepared_owner|::ACT_PREPARE);
+    assert_true(|prepared_owner|::transfer_activation_access(|prepared_owner|::XFER_STEP) == |prepared_owner|::ACT_STEP);
+    assert_true(|prepared_owner|::transfer_activation_access(|prepared_owner|::XFER_OPEN_LEASE) == |prepared_owner|::ACT_RESUME);
 
-    assert_true(|po|::should_bind_worker_result(|po|::XFER_PREPARE, true));
-    assert_true(!|po|::should_bind_worker_result(|po|::XFER_STEP, true));
-    assert_true(!|po|::retains_parameter_lifetime_debt(|po|::XFER_RESUME, 1u32));
-    assert_true(|po|::retains_parameter_lifetime_debt(|po|::XFER_RESUME, 0u32));
-    assert_true(|po|::retains_parameter_lifetime_debt(|po|::XFER_PREPARE, 1u32));
+    assert_true(|prepared_owner|::should_bind_worker_result(|prepared_owner|::XFER_PREPARE, true));
+    assert_true(!|prepared_owner|::should_bind_worker_result(|prepared_owner|::XFER_STEP, true));
+    assert_true(!|prepared_owner|::retains_parameter_lifetime_debt(|prepared_owner|::XFER_RESUME, 1u32));
+    assert_true(|prepared_owner|::retains_parameter_lifetime_debt(|prepared_owner|::XFER_RESUME, 0u32));
+    assert_true(|prepared_owner|::retains_parameter_lifetime_debt(|prepared_owner|::XFER_PREPARE, 1u32));
 
-    assert_true(|po|::checked_park_args_valid(true, false, 1u64, 1u64, true, 1u64, 0u32, true));
-    assert_true(!|po|::checked_park_args_valid(true, false, 1u64, 1u64, true, 1u64, 1u32, true));
-    assert_true(|po|::checked_park_args_valid(false, true, 2u64, 2u64, true, 0u64, 0u32, false));
+    assert_true(|prepared_owner|::checked_park_args_valid(true, false, 1u64, 1u64, true, 1u64, 0u32, true));
+    assert_true(!|prepared_owner|::checked_park_args_valid(true, false, 1u64, 1u64, true, 1u64, 1u32, true));
+    assert_true(|prepared_owner|::checked_park_args_valid(false, true, 2u64, 2u64, true, 0u64, 0u32, false));
 }
 
 public machine boundary_invocations_fail_closed_tags_and_flags_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unknown accessor_kind (>= 3) must fail closed to EFFECT_OPAQUE even when plain_read_only_ok is true.
-    assert_true(|bnd|::classify_boundary_write_effect(
+    assert_true(|boundary|::classify_boundary_write_effect(
         true,
         true,
         false,
@@ -272,33 +278,34 @@ public machine boundary_invocations_fail_closed_tags_and_flags_test()
         true,
         true,
         false
-    ) == |bnd|::EFFECT_OPAQUE);
+    ) == |boundary|::EFFECT_OPAQUE);
 
     // Unknown access tag (>= 3) fails boundary_completion_preserves_storage even when actual == param.
-    let bad_args: [|bnd|::CompletionArgRow; 1] = [|bnd|::CompletionArgRow { actual_access: 3u8, param_access: 3u8, is_owned_shared_byte_desc: true, is_owned_plain_referent: true, path_empty_borrowed_bytes: true, path_empty_plain_elem_view: true, is_plain_owned: true }];
-    assert_true(!|bnd|::boundary_completion_preserves_storage(false, true, false, true, true, true, true, @bad_args[..]));
+    let bad_arguments: [|boundary|::CompletionArgRow; 1] = [|boundary|::CompletionArgRow { actual_access: 3u8, param_access: 3u8, is_owned_shared_byte_desc: true, is_owned_plain_referent: true, path_empty_borrowed_bytes: true, path_empty_plain_elem_view: true, is_plain_owned: true }];
+    assert_true(!|boundary|::boundary_completion_preserves_storage(false, true, false, true, true, true, true, @bad_arguments[..]));
 
     // Unknown transfer_kind returns ACT_INVALID instead of ACT_RESUME.
-    assert_true(|po|::transfer_activation_access(5u8) == |po|::ACT_INVALID);
-    assert_true(|po|::transfer_activation_access(|po|::XFER_RESUME_LEASE) == |po|::ACT_RESUME);
+    assert_true(|prepared_owner|::transfer_activation_access(5u8) == |prepared_owner|::ACT_INVALID);
+    assert_true(|prepared_owner|::transfer_activation_access(|prepared_owner|::XFER_RESUME_LEASE) == |prepared_owner|::ACT_RESUME);
 
     // Contradictory is_plain_park && is_lease_park fails closed.
-    assert_true(!|po|::checked_park_args_valid(true, true, 1u64, 1u64, true, 0u64, 0u32, false));
+    assert_true(!|prepared_owner|::checked_park_args_valid(true, true, 1u64, 1u64, true, 0u64, 0u32, false));
 }
 
 public machine test_wired_boundary_invocations_entrypoints()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
-    crashes? Trap {
-    let one: [|bnd|::ProviderChoiceRow; 1] = [|bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 }];
-    let two: [|bnd|::ProviderChoiceRow; 2] = [
-        |bnd|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 },
-        |bnd|::ProviderChoiceRow { provider_id: 8u32, provider_decl: 10u32 }
+    crashes? Trap
+{
+    let one: [|boundary|::ProviderChoiceRow; 1] = [|boundary|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 }];
+    let two: [|boundary|::ProviderChoiceRow; 2] = [
+        |boundary|::ProviderChoiceRow { provider_id: 7u32, provider_decl: 9u32 },
+        |boundary|::ProviderChoiceRow { provider_id: 8u32, provider_decl: 10u32 }
     ];
-    let ok_choice: |bnd|::UniqueChoiceResult = |ep|::boundary_invocations_select_unique_provider_choice(@one[..]);
-    let ambig_choice: |bnd|::UniqueChoiceResult = |ep|::boundary_invocations_select_unique_provider_choice(@two[..]);
+    let ok_choice: |boundary|::UniqueChoiceResult = |boundary_invocations|::boundary_invocations_select_unique_provider_choice(@one[..]);
+    let ambig_choice: |boundary|::UniqueChoiceResult = |boundary_invocations|::boundary_invocations_select_unique_provider_choice(@two[..]);
     assert_true(ok_choice.ok);
     assert_true(!ambig_choice.ok);
 
-    assert_true(|ep|::boundary_invocations_transfer_activation_access(|po|::XFER_RESUME_LEASE) == |po|::ACT_RESUME);
-    assert_true(|ep|::boundary_invocations_transfer_activation_access(99u8) == |po|::ACT_INVALID);
+    assert_true(|boundary_invocations|::boundary_invocations_transfer_activation_access(|prepared_owner|::XFER_RESUME_LEASE) == |prepared_owner|::ACT_RESUME);
+    assert_true(|boundary_invocations|::boundary_invocations_transfer_activation_access(99u8) == |prepared_owner|::ACT_INVALID);
 }

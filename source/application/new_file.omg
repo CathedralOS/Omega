@@ -5,14 +5,14 @@ use filesystem_error.omg;
 use process_id.omg;
 use project_build/inputs/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as targets;
-use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {platform_custody}/capabilities/host_capability.omg as custody;
 use {platform_custody}/files/record_file.omg as record;
 use {product_publication}/output_directory.omg as output;
-use {system}/console/stderr.omg as err;
-use {system}/filesystem/filesystem.omg as fs;
+use {system}/console/stderr.omg;
+use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {wire}/codec_bytes.omg as codec;
 use {cli_options}/subcommands.omg as tokens;
@@ -20,7 +20,7 @@ use {cli_options}/subcommands.omg as tokens;
 data Outcome [copy] {
     case Saved;
     case StageOccupied;
-    case Failed(kind: |fs|::ErrorKind);
+    case Failed(kind: |filesystem|::ErrorKind);
     case Unconfirmed;
 }
 
@@ -30,7 +30,7 @@ public machine save(
     failure: @[u8],
     missing_name: @[u8]
 ) -> bool8
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |process|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -41,7 +41,7 @@ public machine save(
     let prefix: |codec|::WriteResult = |codec|::write_bytes(@mutable sibling[..], 0, @path[..start]);
     let outcome: bool8 = match {
         name.length == 0 || |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..") || !prefix.ok || start > sibling.length || !|bytes|::no_nul(path) -> {
-            |err|::ErrorConsole::write_line(missing_name);
+            |stderr|::ErrorConsole::write_line(missing_name);
             false
         },
         _ -> {
@@ -61,7 +61,7 @@ machine try_stage(
     owner: u64,
     attempt: u64
 ) -> Outcome
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires start <= sibling.length, start <= path.length
@@ -70,7 +70,7 @@ machine try_stage(
     let formatted: |record|::FormatNameResult = |record|::format_record_stage_name(owner, attempt, @mutable sibling[start..]);
     let outcome: Outcome = match {
         attempt >= |record|::MAXIMUM_STAGE_ATTEMPTS || formatted.status != |record|::REC_FILE_OK || formatted.len > sibling.length - start ->
-            Outcome::Failed { kind: |fs|::ErrorKind::Other },
+            Outcome::Failed { kind: |filesystem|::ErrorKind::Other },
         // Avoid the requested name even on case-insensitive filesystems.
         formatted.len == path.length - start -> blocks? try_stage(path, contents, sibling, start, owner, attempt + 1),
         _ -> {
@@ -89,13 +89,13 @@ machine create_stage(
     contents: @[u8],
     directory: @[u8]
 ) -> Outcome
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires |bytes|::no_nul(path)
 {
     let outcome: Outcome = match |bytes|::no_nul(stage) {
-        false -> Outcome::Failed { kind: |fs|::ErrorKind::InvalidInput },
+        false -> Outcome::Failed { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? create_valid(stage, path, contents, directory)
     };
     outcome
@@ -106,19 +106,19 @@ machine create_stage(
         payload: @[u8],
         parent: @[u8]
     ) -> Outcome
-        reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         blocks?
         terminates?
         requires |bytes|::no_nul(sibling)
         requires |bytes|::no_nul(destination)
     {
-        let outcome: Outcome = match blocks? |fs|::Filesystem::create_new(sibling as + |paths|::Path) {
-            |fs|::OpenResult::Error { kind } ->
+        let outcome: Outcome = match blocks? |filesystem|::Filesystem::create_new(sibling as + |paths|::Path) {
+            |filesystem|::OpenResult::Error { kind } ->
                 match kind {
-                    |fs|::ErrorKind::AlreadyExists -> Outcome::StageOccupied,
+                    |filesystem|::ErrorKind::AlreadyExists -> Outcome::StageOccupied,
                     _ -> Outcome::Failed { kind: kind }
                 },
-            |fs|::OpenResult::Ok { file } -> blocks? publish(file, sibling, destination, payload, parent)
+            |filesystem|::OpenResult::Ok { file } -> blocks? publish(file, sibling, destination, payload, parent)
         };
         outcome
     }
@@ -128,7 +128,7 @@ machine matches_file(
     path: @[u8],
     expected: |output|::ObjectIdentity
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery
+    reaches |filesystem_authority|::FilesystemMetadataQuery
     blocks?
 {
     let actual: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(path), false);
@@ -137,12 +137,12 @@ machine matches_file(
 
 // Check the staged handle in bounded chunks, including short reads and EOF.
 machine verify_contents(
-    file: |fs|::File,
+    file: |filesystem|::File,
     expected: @[u8],
     buffer: @mutable [u8],
     offset: u64
 ) -> bool8
-    reaches |auth|::FilesystemContentRead
+    reaches |filesystem_authority|::FilesystemContentRead
     blocks?
     terminates?
     requires offset <= expected.length
@@ -156,13 +156,13 @@ machine verify_contents(
     let outcome: bool8 = match offset <= 9223372036854775807u64 {
         false -> false,
         true -> {
-            match blocks? |fs|::Filesystem::read_at(file, buffer, requested, offset as i64) {
-                |fs|::IoResult::Error { kind } ->
+            match blocks? |filesystem|::Filesystem::read_at(file, buffer, requested, offset as i64) {
+                |filesystem|::IoResult::Error { kind } ->
                     match kind {
-                        |fs|::ErrorKind::Interrupted -> blocks? verify_contents(file, expected, buffer, offset),
+                        |filesystem|::ErrorKind::Interrupted -> blocks? verify_contents(file, expected, buffer, offset),
                         _ -> false
                     },
-                |fs|::IoResult::Ok { count } -> {
+                |filesystem|::IoResult::Ok { count } -> {
                     match {
                         count == 0 -> remaining == 0,
                         count > remaining || count > buffer.length -> false,
@@ -183,19 +183,19 @@ machine verify_contents(
 }
 
 machine publish(
-    file: |fs|::File,
+    file: |filesystem|::File,
     stage: @[u8],
     path: @[u8],
     contents: @[u8],
     directory: @[u8]
 ) -> Outcome
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
     requires |bytes|::no_nul(stage)
     requires |bytes|::no_nul(path)
 {
-    let held: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |fs|::Filesystem::metadata(file), false);
+    let held: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |filesystem|::Filesystem::metadata(file), false);
     let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, contents);
     let prepared: |custody|::HostUnitOutcome = match written.status == |custody|::HOST_OK {
         true -> blocks? |custody|::sync_file(file),
@@ -205,11 +205,11 @@ machine publish(
     let installed: Outcome = match {
         prepared.status != |custody|::HOST_OK -> Outcome::Failed { kind: prepared.os_error },
         !(blocks? verify_contents(file, contents, @mutable replay[..], 0)) || !(blocks? matches_file(stage, held)) ->
-            Outcome::Failed { kind: |fs|::ErrorKind::Other },
+            Outcome::Failed { kind: |filesystem|::ErrorKind::Other },
         _ ->
-            match blocks? |fs|::Filesystem::hard_link(stage as + |paths|::Path, path as + |paths|::Path) {
-                |fs|::UnitResult::Error { kind } -> Outcome::Failed { kind: kind },
-                |fs|::UnitResult::Ok ->
+            match blocks? |filesystem|::Filesystem::hard_link(stage as + |paths|::Path, path as + |paths|::Path) {
+                |filesystem|::UnitResult::Error { kind } -> Outcome::Failed { kind: kind },
+                |filesystem|::UnitResult::Ok ->
                     match blocks? matches_file(path, held) {
                         true -> Outcome::Saved,
                         false -> Outcome::Unconfirmed
@@ -220,8 +220,8 @@ machine publish(
     let removed: bool8 = match blocks? matches_file(stage, held) {
         false -> false,
         true -> {
-            let result: |fs|::UnitResult = blocks? |fs|::Filesystem::remove(stage as + |paths|::Path);
-            result in |fs|::UnitResult::Ok
+            let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove(stage as + |paths|::Path);
+            result in |filesystem|::UnitResult::Ok
         }
     };
     let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
@@ -246,7 +246,7 @@ machine publish(
 machine sync_parent(
     directory: @[u8]
 ) -> bool8
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -259,14 +259,14 @@ machine sync_parent(
     machine flush(
         path: @[u8]
     ) -> bool8
-        reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        reaches |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         blocks?
         terminates?
         requires |bytes|::no_nul(path)
     {
-        let outcome: bool8 = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
-            |fs|::OpenResult::Error { .. } -> false,
-            |fs|::OpenResult::Ok { file } -> {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::open(path as + |paths|::Path) {
+            |filesystem|::OpenResult::Error { .. } -> false,
+            |filesystem|::OpenResult::Ok { file } -> {
                 let flushed: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(file);
                 let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
                 flushed.status == |custody|::HOST_OK && closed.status == |custody|::HOST_OK
@@ -289,17 +289,17 @@ machine report(
     let outcome: bool8 = match result {
         Outcome::Saved -> true,
         _ -> {
-            |err|::ErrorConsole::write(failure);
+            |stderr|::ErrorConsole::write(failure);
             let missing_directory: bool8 = match result {
-                Outcome::Failed { kind } -> kind in |fs|::ErrorKind::NotFound,
+                Outcome::Failed { kind } -> kind in |filesystem|::ErrorKind::NotFound,
                 _ -> false
             };
             match start > 1 && missing_directory {
-                true -> |err|::ErrorConsole::write(@path[..start - 1]),
+                true -> |stderr|::ErrorConsole::write(@path[..start - 1]),
                 false -> {
                     match start == 0 {
                         true ->
-                            |err|::ErrorConsole::write(
+                            |stderr|::ErrorConsole::write(
                                 match windows {
                                     true -> ".\\",
                                     false -> "./"
@@ -307,19 +307,19 @@ machine report(
                             ),
                         false -> {}
                     };
-                    |err|::ErrorConsole::write(path);
+                    |stderr|::ErrorConsole::write(path);
                 }
             };
             match result {
                 Outcome::Failed { kind } ->
                     match kind {
-                        |fs|::ErrorKind::AlreadyExists -> |err|::ErrorConsole::write_line(" already exists"),
+                        |filesystem|::ErrorKind::AlreadyExists -> |stderr|::ErrorConsole::write_line(" already exists"),
                         _ -> {
-                            |err|::ErrorConsole::write(": ");
-                            |err|::ErrorConsole::write_line(|filesystem_error|::message(kind, "write failed"));
+                            |stderr|::ErrorConsole::write(": ");
+                            |stderr|::ErrorConsole::write_line(|filesystem_error|::message(kind, "write failed"));
                         }
                     },
-                _ -> |err|::ErrorConsole::write_line(" was published but could not be confirmed")
+                _ -> |stderr|::ErrorConsole::write_line(" was published but could not be confirmed")
             };
             false
         }

@@ -539,7 +539,7 @@ pub fn call_write_regions_indexed(
     let callee = if let Some(fast) = usize::try_from(call.callee.get() - 1)
         .ok()
         .and_then(|pos| module.machines.get(pos))
-        .filter(|m| m.id == call.callee)
+        .filter(|machine| machine.id == call.callee)
     {
         fast
     } else {

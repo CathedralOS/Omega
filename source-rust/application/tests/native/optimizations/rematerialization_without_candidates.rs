@@ -41,11 +41,11 @@ machine build(builder: @mutable BuildPlan) {
 // the pass as run with no action.
 #[test]
 fn rematerialization_with_nothing_to_rewrite_builds_and_runs() {
-    for (name, main) in [("call", CALL), ("one-future-use", ONE_FUTURE_USE)] {
+    for (name, main_source) in [("call", CALL), ("one-future-use", ONE_FUTURE_USE)] {
         for target in ["linux_x86_64", "linux_arm64"] {
             let scratch = project::stage(
                 &format!("remat-{name}"),
-                &[("build.omg", BUILD), ("main.omg", main)],
+                &[("build.omg", BUILD), ("main.omg", main_source)],
             );
             let output = project::omega(
                 scratch.path(),
@@ -58,8 +58,8 @@ fn rematerialization_with_nothing_to_rewrite_builds_and_runs() {
                     "build.omg",
                 ],
             );
-            let (ok, report) = project::status(&output);
-            assert!(ok, "{name} on {target}: {report}");
+            let (command_succeeded, report) = project::status(&output);
+            assert!(command_succeeded, "{name} on {target}: {report}");
             if cfg!(all(target_os = "linux", target_arch = "x86_64")) && target == "linux_x86_64" {
                 let run = std::process::Command::new(scratch.path().join("out/remat"))
                     .output()

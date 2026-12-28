@@ -306,7 +306,7 @@ fn has_sum_at_most_carrier_max(
 // Matches `(a -| b) +| b == a` (or commuted `b +| (a -| b) == a`), which holds without
 // clamping over `[0, max]` whenever `b <= a` and both operands lie in `[0, max]`.
 fn matches_subtract_then_add(
-    expr: &ScalarTerm,
+    expression: &ScalarTerm,
     target: &ScalarTerm,
     conjuncts: &[&Proposition],
 ) -> bool {
@@ -314,7 +314,7 @@ fn matches_subtract_then_add(
         scalar_type: carrier,
         left,
         right,
-    } = expr
+    } = expression
     else {
         return false;
     };
@@ -350,7 +350,7 @@ fn matches_subtract_then_add(
 // Matches `(a +| b) -| b == a` (or commuted `(b +| a) -| b == a`), which holds without
 // clamping over `[0, max]` whenever `a + b <= max` and both operands lie in `[0, max]`.
 fn matches_add_then_subtract(
-    expr: &ScalarTerm,
+    expression: &ScalarTerm,
     target: &ScalarTerm,
     conjuncts: &[&Proposition],
 ) -> bool {
@@ -358,7 +358,7 @@ fn matches_add_then_subtract(
         scalar_type: carrier,
         left,
         right,
-    } = expr
+    } = expression
     else {
         return false;
     };

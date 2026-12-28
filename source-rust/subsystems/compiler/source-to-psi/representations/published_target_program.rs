@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn runtime_declarations_from_side_tables_extracts_boundary_services_and_requirements() {
-        let pkg = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
         let product_id = source_text::SourceId(0);
         let build_id = source_text::SourceId(1);
         let sources = crate::source_inputs::SourceMap::from_files(vec![
@@ -450,7 +450,7 @@ mod tests {
                     "boundary trait Clock { machine now() -> u64 reaches none; }",
                 ),
                 origin: source_admission::SourceOrigin::User,
-                package_identity: Some(pkg),
+                package_identity: Some(package),
                 resolution_stratum: source_admission::SourceResolutionStratum::Base,
                 dependency_scope: source_provenance::DependencyScope::Product,
             },
@@ -462,7 +462,7 @@ mod tests {
                     "boundary trait BuildOnly { machine skip() reaches none; }",
                 ),
                 origin: source_admission::SourceOrigin::User,
-                package_identity: Some(pkg),
+                package_identity: Some(package),
                 resolution_stratum: source_admission::SourceResolutionStratum::Base,
                 dependency_scope: source_provenance::DependencyScope::Build,
             },
@@ -487,7 +487,7 @@ mod tests {
                 declaration: "Clock".into(),
                 application: None,
             },
-            subject_package: Some(pkg),
+            subject_package: Some(package),
             selecting_machine: symbols::SymbolHandle::from_arena_index(0),
             source_span: Default::default(),
             selected_targets: Vec::new(),
@@ -495,30 +495,30 @@ mod tests {
         let declarations = RuntimePermissionDeclarations::from_side_tables(
             &syntax,
             &sources,
-            &[(grant, Some(pkg))],
+            &[(grant, Some(package))],
         );
-        assert_eq!(declarations.root_provider_grants(pkg).unwrap().len(), 1);
+        assert_eq!(declarations.root_provider_grants(package).unwrap().len(), 1);
         let clock = declarations
-            .service_declaration("Clock", pkg, false)
+            .service_declaration("Clock", package, false)
             .expect("Product boundary trait extracted without TypedTrees");
         assert_eq!(
             clock.identity().unwrap(),
             &RuntimeNominalIdentity {
-                owner: RuntimeNominalOwner::Package(pkg),
+                owner: RuntimeNominalOwner::Package(package),
                 path: "Clock".into(),
             }
         );
         assert_eq!(
             clock.requirement_identity("Clock::now", "Clock").unwrap(),
             &RuntimeNominalIdentity {
-                owner: RuntimeNominalOwner::Package(pkg),
+                owner: RuntimeNominalOwner::Package(package),
                 path: "Clock::now".into(),
             }
         );
         // Build-scoped boundary traits must not leak into Product runtime declarations.
         assert!(
             declarations
-                .service_declaration("BuildOnly", pkg, false)
+                .service_declaration("BuildOnly", package, false)
                 .is_err()
         );
     }

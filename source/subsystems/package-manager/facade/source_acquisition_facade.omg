@@ -160,18 +160,18 @@ public machine resolver_verify_path_identity(
 ) -> u8
     reaches none
 {
-    let outcome: u8 = match !state.root_identity_ok {
-        true -> ACQ_ERR_STORAGE_REPLACED,
-        false ->
-            match !state.git_lane_ok || !state.workspace_lane_ok || !state.external_local_lane_ok {
-                true -> ACQ_ERR_STORAGE_REPLACED,
-                false ->
-                    match enforce_sibling_parent && (!state.git_lane_parent_ok || !state.workspace_lane_parent_ok || !state.external_local_lane_parent_ok) {
-                        true -> ACQ_ERR_OUTSIDE_RETAINED_PARENT,
-                        false -> ACQ_OK
-                    }
+    let outcome: u8 = match !
+    state.root_identity_ok {
+        true -> ACQ_ERR_STORAGE_REPLACED, false -> match !
+        state.git_lane_ok || !state.workspace_lane_ok || !state.external_local_lane_ok {
+            true -> ACQ_ERR_STORAGE_REPLACED, false -> match enforce_sibling_parent && (!state.git_lane_parent_ok || !state.workspace_lane_parent_ok
+                    || !state.external_local_lane_parent_ok) {
+                true -> ACQ_ERR_OUTSIDE_RETAINED_PARENT,
+                false -> ACQ_OK
             }
-    };
+        }
+    }
+    ;
     outcome
 }
 
@@ -190,8 +190,8 @@ public machine take_framed_bytes_le(
 ) -> FramedSliceDecodeResult
     reaches none
 {
-    let total_len: u64 = input_bytes.length;
-    let outcome: FramedSliceDecodeResult = match offset <= total_len {
+    let total_length: u64 = input_bytes.length;
+    let outcome: FramedSliceDecodeResult = match offset <= total_length {
         false -> FramedSliceDecodeResult {
                 status: ACQ_ERR_TRUNCATED_FRAME,
                 payload_start: 0u64,
@@ -199,7 +199,7 @@ public machine take_framed_bytes_le(
                 next_offset: offset
             },
         true ->
-            match 8u64 <= total_len - offset {
+            match 8u64 <= total_length - offset {
                 false -> FramedSliceDecodeResult {
                         status: ACQ_ERR_TRUNCATED_FRAME,
                         payload_start: 0u64,
@@ -209,7 +209,7 @@ public machine take_framed_bytes_le(
                 true -> {
                     let body_start: u64 = offset + 8u64;
                     let payload_len: u64 = read_u64_le_window(@input_bytes[offset..body_start]);
-                    match payload_len <= total_len - body_start {
+                    match payload_len <= total_length - body_start {
                         false -> FramedSliceDecodeResult {
                                 status: ACQ_ERR_TRUNCATED_FRAME,
                                 payload_start: 0u64,
@@ -479,12 +479,12 @@ machine parse_present_batch_check_tail(
 ) -> ExactObjectAvailabilityResult
     reaches none
 {
-    let space_pos: u64 = find_byte(tail_slice, 0u64, 32u8);
-    let outcome: ExactObjectAvailabilityResult = match space_pos < tail_slice.length && space_pos + 1u64 < tail_slice.length {
+    let space_position: u64 = find_byte(tail_slice, 0u64, 32u8);
+    let outcome: ExactObjectAvailabilityResult = match space_position < tail_slice.length && space_position + 1u64 < tail_slice.length {
         false -> availability_error(ACQ_ERR_OBJECT_INVALID),
         true -> {
-            let kind_slice: @[u8] = @tail_slice[0u64..space_pos];
-            let size_slice: @[u8] = @tail_slice[space_pos + 1u64..tail_slice.length];
+            let kind_slice: @[u8] = @tail_slice[0u64..space_position];
+            let size_slice: @[u8] = @tail_slice[space_position + 1u64..tail_slice.length];
             let parsed_size: DecimalParseResult = parse_decimal_u64(size_slice);
             match {
                 !parsed_size.ok -> availability_error(ACQ_ERR_OBJECT_INVALID),
@@ -580,16 +580,16 @@ public machine append_framed_bytes_le(
                 false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
                 true -> {
                     let body_offset: u64 = write_offset + 8u64;
-                    let payload_len: u64 = payload.length;
-                    match payload_len <= total_cap - body_offset {
+                    let payload_length: u64 = payload.length;
+                    match payload_length <= total_cap - body_offset {
                         false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
                         true ->
-                            match payload_len <= 18446744073709551615u64 - body_offset {
+                            match payload_length <= 18446744073709551615u64 - body_offset {
                                 false -> DigestFrameWriteResult { status: ACQ_ERR_BUFFER_FULL, written_length: write_offset },
                                 true -> {
-                                    write_u64_le_window(@mutable output_buffer[write_offset..body_offset], payload_len);
+                                    write_u64_le_window(@mutable output_buffer[write_offset..body_offset], payload_length);
                                     copy_payload(output_buffer, body_offset, payload, 0u64);
-                                    DigestFrameWriteResult { status: ACQ_OK, written_length: body_offset + payload_len }
+                                    DigestFrameWriteResult { status: ACQ_OK, written_length: body_offset + payload_length }
                                 }
                             }
                     }

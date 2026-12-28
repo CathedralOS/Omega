@@ -8,11 +8,11 @@
 // - `joins_scope/`: join-scope inference subpackage.
 // - `control_flow_test.omg`: Psi + native verification suite.
 
-use {stage06_joins_scope}/inference.omg as j_inf;
+use {stage06_joins_scope}/inference.omg;
 use {stage06_joins_scope}/scope.omg as j_scope;
-use arrivals.omg as arr;
-use graph.omg as gr;
-use rankings.omg as rnk;
+use arrivals.omg;
+use graph.omg;
+use rankings.omg;
 use sync_termination.omg as sync_term;
 
 public machine joins_dom_dominates(
@@ -31,12 +31,12 @@ public machine joins_propagate_formal_view_root_exact(
     source_exact: bool8,
     edge_exact: bool8
 ) -> bool8 {
-    let root: |j_inf|::ViewRootState = |j_inf|::ViewRootState {
-        kind: |j_inf|::VIEW_ROOT_FORMAL,
+    let root: |inference|::ViewRootState = |inference|::ViewRootState {
+        kind: |inference|::VIEW_ROOT_FORMAL,
         formal_place: formal_place,
         exact: source_exact
     };
-    let propagated: |j_inf|::ViewRootState = |j_inf|::propagate_edge_view_root(root, edge_exact);
+    let propagated: |inference|::ViewRootState = |inference|::propagate_edge_view_root(root, edge_exact);
     propagated.exact
 }
 
@@ -44,17 +44,17 @@ public machine joins_merge_formal_view_roots_kind(
     left_formal: u64,
     right_formal: u64
 ) -> u8 {
-    let left: |j_inf|::ViewRootState = |j_inf|::ViewRootState {
-        kind: |j_inf|::VIEW_ROOT_FORMAL,
+    let left: |inference|::ViewRootState = |inference|::ViewRootState {
+        kind: |inference|::VIEW_ROOT_FORMAL,
         formal_place: left_formal,
         exact: true
     };
-    let right: |j_inf|::ViewRootState = |j_inf|::ViewRootState {
-        kind: |j_inf|::VIEW_ROOT_FORMAL,
+    let right: |inference|::ViewRootState = |inference|::ViewRootState {
+        kind: |inference|::VIEW_ROOT_FORMAL,
         formal_place: right_formal,
         exact: true
     };
-    let merged: |j_inf|::ViewRootState = |j_inf|::merge_view_root(left, right);
+    let merged: |inference|::ViewRootState = |inference|::merge_view_root(left, right);
     merged.kind
 }
 
@@ -65,20 +65,21 @@ public machine cf_admit_block_invariant(
     block_count: u64,
     predicate_values: @[u64],
     predicate_value_count: u64,
-    value_origins: @[|arr|::ValueOriginRow],
+    value_origins: @[|arrivals|::ValueOriginRow],
     incoming_edges: @[u64],
     incoming_count: u64,
-    arrivals: @[|arr|::ArrivalRow],
+    arrivals: @[|arrivals|::ArrivalRow],
     arrival_count: u64,
-    obligations: @[|arr|::ObligationRow],
+    obligations: @[|arrivals|::ObligationRow],
     edge_dest_blocks: @[u64],
     scratch_edges: @mutable [u64]
 ) -> u8
     requires predicate_value_count <= predicate_values.length
     requires incoming_count <= incoming_edges.length
     requires arrival_count <= arrivals.length
-    requires arrival_count <= scratch_edges.length {
-    |arr|::admit_block_invariant(
+    requires arrival_count <= scratch_edges.length
+{
+    |arrivals|::admit_block_invariant(
         header_block,
         entry_block,
         block_count,
@@ -99,7 +100,7 @@ public machine cf_admit_block_invariant(
 public machine cf_build_csr_topology(
     block_count: u64,
     edge_count: u64,
-    edges: @[|gr|::EdgeRow],
+    edges: @[|graph|::EdgeRow],
     succ_offsets: @mutable [u64],
     succ_targets: @mutable [u64],
     pred_offsets: @mutable [u64],
@@ -115,19 +116,32 @@ public machine cf_build_csr_topology(
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
     requires block_count <= succ_cursor.length
-    requires block_count <= pred_cursor.length {
-    |gr|::build_csr_topology(block_count, edge_count, edges, succ_offsets, succ_targets, pred_offsets, pred_sources, incoming_edges, succ_cursor, pred_cursor)
+    requires block_count <= pred_cursor.length
+{
+    |graph|::build_csr_topology(
+        block_count,
+        edge_count,
+        edges,
+        succ_offsets,
+        succ_targets,
+        pred_offsets,
+        pred_sources,
+        incoming_edges,
+        succ_cursor,
+        pred_cursor
+    )
 }
 
 // Wires direct module `rankings`.
 public machine cf_admit_pure_callee(
     owner_machine: u64,
     callee_id: u64,
-    machines: @[|rnk|::CalleeContractSummary],
+    machines: @[|rankings|::CalleeContractSummary],
     machine_count: u64
 ) -> u8
-    requires machine_count <= machines.length {
-    |rnk|::admit_pure_callee(owner_machine, callee_id, machines, machine_count)
+    requires machine_count <= machines.length
+{
+    |rankings|::admit_pure_callee(owner_machine, callee_id, machines, machine_count)
 }
 
 // Re-exports for `sync_termination` (LANG-08 synchronization-proved termination).

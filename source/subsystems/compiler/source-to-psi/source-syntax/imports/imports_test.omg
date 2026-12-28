@@ -1,5 +1,5 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
-use {omega_source_text}/source_text.omg as src;
+use {omega_source_text}/source_text.omg;
 use {syntax_trees_text}/names/import_qualifiers.omg as page;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -8,7 +8,7 @@ use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_data_and_domain_declarations}/imports.omg;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg;
 
 public trait ImportTests {
     machine run()
@@ -43,7 +43,7 @@ machine check(
 machine parse(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream,
-    members: @mutable [|ids|::Identifier],
+    members: @mutable [|identifiers|::Identifier],
     used: u32
 ) -> |imports|::ImportResult
     crashes? Trap
@@ -65,7 +65,7 @@ public machine test_rooted_file_and_following_import()
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|ids|::Identifier; 3];
+            mutable members: [|identifiers|::Identifier; 3];
             let source: @[u8] = "use {geometry}/vector-math/reader.omg as chosen; use writer.omg;";
             let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
             check(result.status in |imports|::ImportStatus::Parsed);
@@ -79,7 +79,7 @@ public machine test_rooted_file_and_following_import()
             let after_use: |input|::ParserCursor = |input|::cursor_advance(@stream, result.rest);
             let second: |imports|::ImportResult = |imports|::parse_use_item(source, @stream, after_use, @mutable members[..], 2u32, 42u32);
             check(second.status in |imports|::ImportStatus::Parsed && second.rest.pos == second.rest.end);
-            check(second.item.root.kind == |ids|::IDENT_KIND_MISSING && second.item.components.start.arena_index == 3);
+            check(second.item.root.kind == |identifiers|::IDENT_KIND_MISSING && second.item.components.start.arena_index == 3);
             check(second.item.alias.source_span.span.start == 53 && second.item.alias.source_span.span.end == 59);
             check(members[2].source_span.span.start == 53 && members[0].source_span.span.start == 15);
             |tokens|::compact_token_stream_release(move stream);
@@ -100,11 +100,11 @@ machine accepted(
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|ids|::Identifier; 3];
+            mutable members: [|identifiers|::Identifier; 3];
             let parsed: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
             check(parsed.status in |imports|::ImportStatus::Parsed && parsed.rest.pos == parsed.rest.end);
             check(parsed.item.alias.source_span.span.start == start && parsed.item.alias.source_span.span.end == end);
-            check(parsed.item.alias.kind == |ids|::IDENT_KIND_SOURCE_BACKED && parsed.item.alias.source_gen == 42);
+            check(parsed.item.alias.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && parsed.item.alias.source_gen == 42);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -137,7 +137,7 @@ machine refused(
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|ids|::Identifier; 3];
+            mutable members: [|identifiers|::Identifier; 3];
             let result: |imports|::ImportResult = parse(source, @mutable stream, @mutable members[..], 0);
             check(result.error_span.source_id == 12 && result.error_span.start == start && result.error_span.end == end);
             check(result.item.components.count == 0);
@@ -178,7 +178,7 @@ public machine test_refused_imports_leave_the_identifier_page_ready_for_the_next
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|ids|::Identifier; 3];
+            mutable members: [|identifiers|::Identifier; 3];
             let retained: |imports|::ImportResult = parse("use retained.omg;", @mutable stream, @mutable members[..], 0);
             check(retained.status in |imports|::ImportStatus::Parsed);
             let used: u32 = retained.item.components.count;
@@ -209,7 +209,7 @@ public machine test_full_identifier_page()
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-            mutable members: [|ids|::Identifier; 1];
+            mutable members: [|identifiers|::Identifier; 1];
             let result: |imports|::ImportResult = parse("use library/writer.omg;", @mutable stream, @mutable members[..], 0);
             check(result.status in |imports|::ImportStatus::PageFull && result.item.components.count == 0);
             check(result.error_span.start == 12 && result.error_span.end == 18);
@@ -234,7 +234,7 @@ machine file_check(
             let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
             check(scan.status == |lexer|::OK);
             let first: |input|::ParserCursor = |input|::cursor_new(@stream, 12u32);
-            mutable members: [|ids|::Identifier; 16];
+            mutable members: [|identifiers|::Identifier; 16];
             mutable items: [|imports|::UseItem; 4];
             let out_check: |imports|::FileImportCheck = entries(source, @stream, first, @mutable items[..], 0, @mutable members[..], 0, generation);
             |tokens|::compact_token_stream_release(move stream);
@@ -248,7 +248,7 @@ machine file_check(
         cursor: |input|::ParserCursor,
         items: @mutable [|imports|::UseItem],
         count: u64,
-        members: @mutable [|ids|::Identifier],
+        members: @mutable [|identifiers|::Identifier],
         used: u32,
         generation: u32
     ) -> |imports|::FileImportCheck
@@ -271,7 +271,7 @@ machine file_check(
             cursor: |input|::ParserCursor,
             items: @mutable [|imports|::UseItem],
             count: u64,
-            members: @mutable [|ids|::Identifier],
+            members: @mutable [|identifiers|::Identifier],
             used: u32,
             generation: u32
         ) -> |imports|::FileImportCheck
@@ -622,11 +622,11 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             mutable source: [u8; |page|::FILE_QUALIFIER_CAPACITY * 8 + 64];
-            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
+            let first: u64 = |source_text|::append_bytes(@mutable source[..], 0, "use t.omg; machine f() { ");
             let end: u64 = operands(@mutable source[..], first, |page|::FILE_QUALIFIER_CAPACITY);
-            let full: u64 = |src|::append_bytes(@mutable source[..], end, "0 }");
+            let full: u64 = |source_text|::append_bytes(@mutable source[..], end, "0 }");
             // One extra type use grows the file qualifier page cleanly past initial capacity.
-            let extra: u64 = |src|::append_bytes(@mutable source[..], full, " data D = |t|::T;");
+            let extra: u64 = |source_text|::append_bytes(@mutable source[..], full, " data D = |t|::T;");
             check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.qualifiers.used == |page|::FILE_QUALIFIER_CAPACITY + 1u64);
             check(|parser|::root_imports_get(@file.roots, 0).qualifiers.start.arena_index == 1 && (|parser|::root_imports_get(@file.roots, 0).qualifiers.count as u64) == |page|::FILE_QUALIFIER_CAPACITY + 1u64);
@@ -666,7 +666,7 @@ public machine test_file_qualifiers_fill_the_import_page_and_rewind()
             terminates by remaining
             requires remaining != 0
         {
-            let next: u64 = |src|::append_bytes(output, start, "|t|::X+ ");
+            let next: u64 = |source_text|::append_bytes(output, start, "|t|::X+ ");
             operands(output, next, remaining - 1)
         }
     }

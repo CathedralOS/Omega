@@ -1,4 +1,4 @@
-use access_referent.omg as ar;
+use access_referent.omg;
 
 public trait AccessReferentTests {
     machine run()
@@ -34,109 +34,116 @@ public machine test_access_view_referent_and_input_validation()
     // 2: FixedArray { element: 3, len: 4 }
     // 3: Reference { referent: 4 }
     // 4: Scalar
-    let decls: [|ar|::StructuralTypeRow; 4] = [
-        |ar|::StructuralTypeRow {
+    let declarations: [|access_referent|::StructuralTypeRow; 4] = [
+        |access_referent|::StructuralTypeRow {
             id: 1u64,
             identity: 10u64,
-            shape_kind: |ar|::SHAPE_RECORD,
+            shape_kind: |access_referent|::SHAPE_RECORD,
             fields_start: 0u64,
             fields_len: 2u64,
             element_or_referent: 0u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 2u64,
             identity: 20u64,
-            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            shape_kind: |access_referent|::SHAPE_FIXED_ARRAY,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 3u64,
             array_len: 4u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 3u64,
             identity: 30u64,
-            shape_kind: |ar|::SHAPE_REFERENCE,
+            shape_kind: |access_referent|::SHAPE_REFERENCE,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 4u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 4u64,
             identity: 40u64,
-            shape_kind: |ar|::SHAPE_SCALAR,
+            shape_kind: |access_referent|::SHAPE_SCALAR,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         }
     ];
-    let fields: [|ar|::StructuralFieldRow; 2] = [
-        |ar|::StructuralFieldRow { identity: 100u64, is_erased: false, target_type: 2u64 },
-        |ar|::StructuralFieldRow { identity: 101u64, is_erased: true, target_type: 4u64 }
+    let fields: [|access_referent|::StructuralFieldRow; 2] = [
+        |access_referent|::StructuralFieldRow { identity: 100u64, is_erased: false, target_type: 2u64 },
+        |access_referent|::StructuralFieldRow { identity: 101u64, is_erased: true, target_type: 4u64 }
     ];
-    let domains: [|ar|::DomainRow; 2] = [
-        |ar|::DomainRow { id: 7u64, carrier: 1u64 },
-        |ar|::DomainRow { id: 9u64, carrier: 2u64 }
+    let domains: [|access_referent|::DomainRow; 2] = [
+        |access_referent|::DomainRow { id: 7u64, carrier: 1u64 },
+        |access_referent|::DomainRow { id: 9u64, carrier: 2u64 }
     ];
-    require_true(|ar|::structural_types_are_dense(@decls[..]));
+    require_true(|access_referent|::structural_types_are_dense(@declarations[..]));
 
     // Valid path: Field(100) -> FixedIndex(3) -> Referent, canonical quals [7].
-    let valid_path: [|ar|::PathSegment; 3] = [
-        |ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 100u64 },
-        |ar|::PathSegment { kind: |ar|::SEG_FIXED_INDEX, value: 3u64 },
-        |ar|::PathSegment { kind: |ar|::SEG_REFERENT, value: 0u64 }
+    let valid_path: [|access_referent|::PathSegment; 3] = [
+        |access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 100u64 },
+        |access_referent|::PathSegment { kind: |access_referent|::SEG_FIXED_INDEX, value: 3u64 },
+        |access_referent|::PathSegment { kind: |access_referent|::SEG_REFERENT, value: 0u64 }
     ];
     let valid_quals: [u64; 1] = [7u64];
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @valid_path[..], @valid_quals[..]) == |ar|::ERR_OK);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @valid_path[..], @valid_quals[..]) == |access_referent|::ERR_OK);
 
     // Non-canonical duplicate quals -> ERR_QUALIFICATIONS_NON_CANONICAL.
     let dup_quals: [u64; 2] = [7u64, 7u64];
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @valid_path[..], @dup_quals[..]) == |ar|::ERR_QUALIFICATIONS_NON_CANONICAL);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @valid_path[..], @dup_quals[..]) == |access_referent|::ERR_QUALIFICATIONS_NON_CANONICAL);
 
     // Out-of-bounds FixedIndex(4) -> ERR_RANGE_UNRESOLVED.
-    let oob_path: [|ar|::PathSegment; 2] = [
-        |ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 100u64 },
-        |ar|::PathSegment { kind: |ar|::SEG_FIXED_INDEX, value: 4u64 }
+    let oob_path: [|access_referent|::PathSegment; 2] = [
+        |access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 100u64 },
+        |access_referent|::PathSegment { kind: |access_referent|::SEG_FIXED_INDEX, value: 4u64 }
     ];
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @oob_path[..], @valid_quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @oob_path[..], @valid_quals[..]) == |access_referent|::ERR_RANGE_UNRESOLVED);
 
     // Erased field(101) -> ERR_RANGE_UNRESOLVED.
-    let erased_path: [|ar|::PathSegment; 1] = [|ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 101u64 }];
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @erased_path[..], @valid_quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
+    let erased_path: [|access_referent|::PathSegment; 1] = [|access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 101u64 }];
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @erased_path[..], @valid_quals[..]) == |access_referent|::ERR_RANGE_UNRESOLVED);
 
     // Qualification carrier mismatch (domain 9 has carrier 2 != 1) -> ERR_QUALIFICATION_CARRIER.
     let wrong_carrier_quals: [u64; 2] = [7u64, 9u64];
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @valid_path[..], @wrong_carrier_quals[..]) == |ar|::ERR_QUALIFICATION_CARRIER);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @valid_path[..], @wrong_carrier_quals[..]) == |access_referent|::ERR_QUALIFICATION_CARRIER);
 
     // Sparse catalog with duplicate backing id -> ERR_BACKING_UNDECLARED.
-    let dup_decls: [|ar|::StructuralTypeRow; 2] = [
-        |ar|::StructuralTypeRow {
+    let duplicate_declarations: [|access_referent|::StructuralTypeRow; 2] = [
+        |access_referent|::StructuralTypeRow {
             id: 5u64,
             identity: 50u64,
-            shape_kind: |ar|::SHAPE_SCALAR,
+            shape_kind: |access_referent|::SHAPE_SCALAR,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 5u64,
             identity: 51u64,
-            shape_kind: |ar|::SHAPE_SCALAR,
+            shape_kind: |access_referent|::SHAPE_SCALAR,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         }
     ];
-    require_true(!|ar|::structural_types_are_dense(@dup_decls[..]));
-    require_true(|ar|::validate_access_view_referent(@dup_decls[..], @fields[..], @domains[..], 5u64, @erased_path[..], @valid_quals[..]) == |ar|::ERR_BACKING_UNDECLARED);
+    require_true(!|access_referent|::structural_types_are_dense(@duplicate_declarations[..]));
+    require_true(|access_referent|::validate_access_view_referent(
+        @duplicate_declarations[..],
+        @fields[..],
+        @domains[..],
+        5u64,
+        @erased_path[..],
+        @valid_quals[..]
+    ) == |access_referent|::ERR_BACKING_UNDECLARED);
 
     // Single-pass `validate_access_view_input_parameter` + exact error priority.
-    let params: [|ar|::ParameterRow; 1] = [|ar|::ParameterRow { structural_type: 1u64, access: |ar|::ACCESS_MUTABLE_BORROW }];
-    let ok_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+    let parameters: [|access_referent|::ParameterRow; 1] = [|access_referent|::ParameterRow { structural_type: 1u64, access: |access_referent|::ACCESS_MUTABLE_BORROW }];
+    let ok_input: |access_referent|::AccessViewInputRow = |access_referent|::AccessViewInputRow {
         has_machine: true,
         has_declaration: true,
         decl_machine_identity: 11u64,
@@ -145,12 +152,12 @@ public machine test_access_view_referent_and_input_validation()
         row_state_identity: 22u64,
         row_carrier_identity: 10u64,
         runtime_position: 0u64,
-        row_access: |ar|::ACCESS_MUTABLE_BORROW
+        row_access: |access_referent|::ACCESS_MUTABLE_BORROW
     };
-    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @params[..], ok_input) == |ar|::INPUT_OK);
+    require_true(|access_referent|::validate_access_view_input_parameter(@declarations[..], @parameters[..], ok_input) == |access_referent|::INPUT_OK);
 
     // Carrier identity missing takes priority over state identity mismatch!
-    let prio_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+    let prio_input: |access_referent|::AccessViewInputRow = |access_referent|::AccessViewInputRow {
         has_machine: true,
         has_declaration: true,
         decl_machine_identity: 11u64,
@@ -159,13 +166,13 @@ public machine test_access_view_referent_and_input_validation()
         row_state_identity: 99u64,
         row_carrier_identity: 999u64,
         runtime_position: 0u64,
-        row_access: |ar|::ACCESS_MUTABLE_BORROW
+        row_access: |access_referent|::ACCESS_MUTABLE_BORROW
     };
-    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @params[..], prio_input) == |ar|::INPUT_CARRIER_IDENTITY_MISSING);
+    require_true(|access_referent|::validate_access_view_input_parameter(@declarations[..], @parameters[..], prio_input) == |access_referent|::INPUT_CARRIER_IDENTITY_MISSING);
 
     // Owned access is refused even if parameter also says Owned.
-    let owned_params: [|ar|::ParameterRow; 1] = [|ar|::ParameterRow { structural_type: 1u64, access: |ar|::ACCESS_OWNED }];
-    let owned_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+    let owned_parameters: [|access_referent|::ParameterRow; 1] = [|access_referent|::ParameterRow { structural_type: 1u64, access: |access_referent|::ACCESS_OWNED }];
+    let owned_input: |access_referent|::AccessViewInputRow = |access_referent|::AccessViewInputRow {
         has_machine: true,
         has_declaration: true,
         decl_machine_identity: 11u64,
@@ -174,13 +181,13 @@ public machine test_access_view_referent_and_input_validation()
         row_state_identity: 22u64,
         row_carrier_identity: 10u64,
         runtime_position: 0u64,
-        row_access: |ar|::ACCESS_OWNED
+        row_access: |access_referent|::ACCESS_OWNED
     };
-    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @owned_params[..], owned_input) == |ar|::INPUT_ACCESS_MISMATCH);
+    require_true(|access_referent|::validate_access_view_input_parameter(@declarations[..], @owned_parameters[..], owned_input) == |access_referent|::INPUT_ACCESS_MISMATCH);
 
     // Unknown row_access >= 3 is refused even if parameter carries the same tag.
-    let unknown_access_params: [|ar|::ParameterRow; 1] = [|ar|::ParameterRow { structural_type: 1u64, access: 3u8 }];
-    let unknown_access_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+    let unknown_access_parameters: [|access_referent|::ParameterRow; 1] = [|access_referent|::ParameterRow { structural_type: 1u64, access: 3u8 }];
+    let unknown_access_input: |access_referent|::AccessViewInputRow = |access_referent|::AccessViewInputRow {
         has_machine: true,
         has_declaration: true,
         decl_machine_identity: 11u64,
@@ -191,11 +198,11 @@ public machine test_access_view_referent_and_input_validation()
         runtime_position: 0u64,
         row_access: 3u8
     };
-    require_true(|ar|::validate_access_view_input_parameter(@decls[..], @unknown_access_params[..], unknown_access_input) == |ar|::INPUT_ACCESS_MISMATCH);
+    require_true(|access_referent|::validate_access_view_input_parameter(@declarations[..], @unknown_access_parameters[..], unknown_access_input) == |access_referent|::INPUT_ACCESS_MISMATCH);
 
     // Duplicate structural type id for the parameter carrier fails closed instead of accepting first match.
-    let dup_param_params: [|ar|::ParameterRow; 1] = [|ar|::ParameterRow { structural_type: 5u64, access: |ar|::ACCESS_MUTABLE_BORROW }];
-    let dup_param_input: |ar|::AccessViewInputRow = |ar|::AccessViewInputRow {
+    let duplicate_parameter_parameters: [|access_referent|::ParameterRow; 1] = [|access_referent|::ParameterRow { structural_type: 5u64, access: |access_referent|::ACCESS_MUTABLE_BORROW }];
+    let duplicate_parameter_input: |access_referent|::AccessViewInputRow = |access_referent|::AccessViewInputRow {
         has_machine: true,
         has_declaration: true,
         decl_machine_identity: 11u64,
@@ -204,16 +211,20 @@ public machine test_access_view_referent_and_input_validation()
         row_state_identity: 22u64,
         row_carrier_identity: 50u64,
         runtime_position: 0u64,
-        row_access: |ar|::ACCESS_MUTABLE_BORROW
+        row_access: |access_referent|::ACCESS_MUTABLE_BORROW
     };
-    require_true(|ar|::validate_access_view_input_parameter(@dup_decls[..], @dup_param_params[..], dup_param_input) == |ar|::INPUT_CARRIER_IDENTITY_MISSING);
+    require_true(|access_referent|::validate_access_view_input_parameter(
+        @duplicate_declarations[..],
+        @duplicate_parameter_parameters[..],
+        duplicate_parameter_input
+    ) == |access_referent|::INPUT_CARRIER_IDENTITY_MISSING);
 
     // Duplicate domain id fails closed instead of picking the first matching domain row.
-    let dup_domains: [|ar|::DomainRow; 2] = [
-        |ar|::DomainRow { id: 7u64, carrier: 1u64 },
-        |ar|::DomainRow { id: 7u64, carrier: 2u64 }
+    let dup_domains: [|access_referent|::DomainRow; 2] = [
+        |access_referent|::DomainRow { id: 7u64, carrier: 1u64 },
+        |access_referent|::DomainRow { id: 7u64, carrier: 2u64 }
     ];
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @dup_domains[..], 1u64, @valid_path[..], @valid_quals[..]) == |ar|::ERR_QUALIFICATION_UNDECLARED);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @dup_domains[..], 1u64, @valid_path[..], @valid_quals[..]) == |access_referent|::ERR_QUALIFICATION_UNDECLARED);
 }
 
 public machine test_ram_correspondence_and_resident_resolution()
@@ -221,69 +232,69 @@ public machine test_ram_correspondence_and_resident_resolution()
     crashes? Trap
 {
     // Borrow admission matrix.
-    require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
-    require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_SHARED_BORROW));
-    require_true(|ar|::access_reference_admits(|ar|::ACCESS_SHARED_BORROW, |ar|::ACCESS_SHARED_BORROW));
-    require_true(!|ar|::access_reference_admits(|ar|::ACCESS_SHARED_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
-    require_true(!|ar|::access_reference_admits(|ar|::ACCESS_OWNED, |ar|::ACCESS_SHARED_BORROW));
+    require_true(|access_referent|::access_reference_admits(|access_referent|::ACCESS_MUTABLE_BORROW, |access_referent|::ACCESS_MUTABLE_BORROW));
+    require_true(|access_referent|::access_reference_admits(|access_referent|::ACCESS_MUTABLE_BORROW, |access_referent|::ACCESS_SHARED_BORROW));
+    require_true(|access_referent|::access_reference_admits(|access_referent|::ACCESS_SHARED_BORROW, |access_referent|::ACCESS_SHARED_BORROW));
+    require_true(!|access_referent|::access_reference_admits(|access_referent|::ACCESS_SHARED_BORROW, |access_referent|::ACCESS_MUTABLE_BORROW));
+    require_true(!|access_referent|::access_reference_admits(|access_referent|::ACCESS_OWNED, |access_referent|::ACCESS_SHARED_BORROW));
 
     // Scalar descriptor correspondence: 4-byte scalar at offset 8 (bit 64, 32 bits).
-    require_true(|ar|::validate_ram_scalar_descriptor(8u64, 4u64, 1u64, 8u64, 32u64, 64u64, 0u64, 32u64));
-    require_true(!|ar|::validate_ram_scalar_descriptor(8u64, 4u64, 2u64, 8u64, 32u64, 64u64, 0u64, 32u64));
-    require_true(!|ar|::validate_ram_scalar_descriptor(8u64, 4u64, 1u64, 8u64, 32u64, 68u64, 0u64, 32u64));
+    require_true(|access_referent|::validate_ram_scalar_descriptor(8u64, 4u64, 1u64, 8u64, 32u64, 64u64, 0u64, 32u64));
+    require_true(!|access_referent|::validate_ram_scalar_descriptor(8u64, 4u64, 2u64, 8u64, 32u64, 64u64, 0u64, 32u64));
+    require_true(!|access_referent|::validate_ram_scalar_descriptor(8u64, 4u64, 1u64, 8u64, 32u64, 68u64, 0u64, 32u64));
 
     // Resident resolution across nested FixedArrays:
     // 1: Array[2] of 2, 2: Array[4] of 3, 3: Scalar, 4: Record, 5: Array[0] of 3, 6: Array[3] of 4.
-    let decls: [|ar|::StructuralTypeRow; 6] = [
-        |ar|::StructuralTypeRow {
+    let declarations: [|access_referent|::StructuralTypeRow; 6] = [
+        |access_referent|::StructuralTypeRow {
             id: 1u64,
             identity: 1u64,
-            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            shape_kind: |access_referent|::SHAPE_FIXED_ARRAY,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 2u64,
             array_len: 2u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 2u64,
             identity: 2u64,
-            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            shape_kind: |access_referent|::SHAPE_FIXED_ARRAY,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 3u64,
             array_len: 4u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 3u64,
             identity: 3u64,
-            shape_kind: |ar|::SHAPE_SCALAR,
+            shape_kind: |access_referent|::SHAPE_SCALAR,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 4u64,
             identity: 4u64,
-            shape_kind: |ar|::SHAPE_RECORD,
+            shape_kind: |access_referent|::SHAPE_RECORD,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 5u64,
             identity: 5u64,
-            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            shape_kind: |access_referent|::SHAPE_FIXED_ARRAY,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 3u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 6u64,
             identity: 6u64,
-            shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+            shape_kind: |access_referent|::SHAPE_FIXED_ARRAY,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 4u64,
@@ -291,87 +302,117 @@ public machine test_ram_correspondence_and_resident_resolution()
         }
     ];
     mutable visited6: [bool8; 6];
-    let r_scalar: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls[..], 1u64, false, @mutable visited6[..]);
-    require_true(r_scalar.kind == |ar|::RESIDENT_SCALAR);
+    let r_scalar: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @declarations[..],
+        1u64,
+        false,
+        @mutable visited6[..]
+    );
+    require_true(r_scalar.kind == |access_referent|::RESIDENT_SCALAR);
     require_true(r_scalar.leaf_type == 3u64);
     require_true(r_scalar.depth == 2u64);
 
-    let r_stable_rec: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls[..], 6u64, true, @mutable visited6[..]);
-    require_true(r_stable_rec.kind == |ar|::RESIDENT_STRUCTURAL);
+    let r_stable_rec: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @declarations[..],
+        6u64,
+        true,
+        @mutable visited6[..]
+    );
+    require_true(r_stable_rec.kind == |access_referent|::RESIDENT_STRUCTURAL);
     require_true(r_stable_rec.leaf_type == 4u64);
     require_true(r_stable_rec.depth == 1u64);
 
     // Non-stable record resident is refused.
-    let r_unstable_rec: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls[..], 6u64, false, @mutable visited6[..]);
-    require_true(r_unstable_rec.kind == |ar|::RESIDENT_INVALID);
+    let r_unstable_rec: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @declarations[..],
+        6u64,
+        false,
+        @mutable visited6[..]
+    );
+    require_true(r_unstable_rec.kind == |access_referent|::RESIDENT_INVALID);
 
     // Zero-length FixedArray is refused.
-    let r_zero: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls[..], 5u64, true, @mutable visited6[..]);
-    require_true(r_zero.kind == |ar|::RESIDENT_INVALID);
+    let r_zero: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @declarations[..],
+        5u64,
+        true,
+        @mutable visited6[..]
+    );
+    require_true(r_zero.kind == |access_referent|::RESIDENT_INVALID);
 
     // Duplicate structural type id in sparse catalog is refused instead of taking first match.
-    let dup_res_decls: [|ar|::StructuralTypeRow; 2] = [
-        |ar|::StructuralTypeRow {
+    let duplicate_result_declarations: [|access_referent|::StructuralTypeRow; 2] = [
+        |access_referent|::StructuralTypeRow {
             id: 10u64,
             identity: 10u64,
-            shape_kind: |ar|::SHAPE_SCALAR,
+            shape_kind: |access_referent|::SHAPE_SCALAR,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 10u64,
             identity: 11u64,
-            shape_kind: |ar|::SHAPE_RECORD,
+            shape_kind: |access_referent|::SHAPE_RECORD,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         }
     ];
-    let r_dup: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@dup_res_decls[..], 10u64, false, @mutable visited6[..]);
-    require_true(r_dup.kind == |ar|::RESIDENT_INVALID);
+    let r_dup: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @duplicate_result_declarations[..],
+        10u64,
+        false,
+        @mutable visited6[..]
+    );
+    require_true(r_dup.kind == |access_referent|::RESIDENT_INVALID);
 
     // Zero type id is refused even if a corrupt row carries id 0.
-    let zero_id_decls: [|ar|::StructuralTypeRow; 1] = [|ar|::StructuralTypeRow { id: 0u64, identity: 1u64, shape_kind: |ar|::SHAPE_SCALAR, fields_start: 0u64, fields_len: 0u64, element_or_referent: 0u64, array_len: 0u64 }];
-    let r_zero_id: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@zero_id_decls[..], 0u64, false, @mutable visited6[..]);
-    require_true(r_zero_id.kind == |ar|::RESIDENT_INVALID);
+    let zero_id_declarations: [|access_referent|::StructuralTypeRow; 1] = [|access_referent|::StructuralTypeRow { id: 0u64, identity: 1u64, shape_kind: |access_referent|::SHAPE_SCALAR, fields_start: 0u64, fields_len: 0u64, element_or_referent: 0u64, array_len: 0u64 }];
+    let r_zero_id: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @zero_id_declarations[..],
+        0u64,
+        false,
+        @mutable visited6[..]
+    );
+    require_true(r_zero_id.kind == |access_referent|::RESIDENT_INVALID);
 }
 
 machine fill_deep_array_chain(
-    decls: @mutable [|ar|::StructuralTypeRow],
+    declarations: @mutable [|access_referent|::StructuralTypeRow],
     index: u64
 )
-    requires decls.length == 25u64 && index <= 25u64
+    requires declarations.length == 25u64 && index <= 25u64
     terminates by 25u64 - index
 {
     match index < 25u64 {
         true -> {
             let id: u64 = index + 1u64;
-            decls[index] = match index < 24u64 {
+            declarations[index] = match index < 24u64 {
                 true ->
-                    |ar|::StructuralTypeRow {
+                    |access_referent|::StructuralTypeRow {
                         id: id,
                         identity: id,
-                        shape_kind: |ar|::SHAPE_FIXED_ARRAY,
+                        shape_kind: |access_referent|::SHAPE_FIXED_ARRAY,
                         fields_start: 0u64,
                         fields_len: 0u64,
                         element_or_referent: id + 1u64,
                         array_len: 2u64
                     },
                 _ ->
-                    |ar|::StructuralTypeRow {
+                    |access_referent|::StructuralTypeRow {
                         id: id,
                         identity: id,
-                        shape_kind: |ar|::SHAPE_SCALAR,
+                        shape_kind: |access_referent|::SHAPE_SCALAR,
                         fields_start: 0u64,
                         fields_len: 0u64,
                         element_or_referent: 0u64,
                         array_len: 0u64
                     }
             };
-            fill_deep_array_chain(decls, index + 1u64)
+            fill_deep_array_chain(declarations, index + 1u64)
         },
         _ -> {}
     };
@@ -382,21 +423,36 @@ public machine test_unbounded_ram_resident_depth_and_cycle_rejection()
     crashes? Trap
 {
     // 24-deep nested FixedArray chain ending in scalar type 25.
-    mutable decls25: [|ar|::StructuralTypeRow; 25];
+    mutable decls25: [|access_referent|::StructuralTypeRow; 25];
     fill_deep_array_chain(@mutable decls25[..], 0u64);
     mutable visited25: [bool8; 25];
-    let r_scratch: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited25[..]);
-    require_true(r_scratch.kind == |ar|::RESIDENT_SCALAR && r_scratch.leaf_type == 25u64 && r_scratch.depth == 24u64);
+    let r_scratch: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @decls25[..],
+        1u64,
+        false,
+        @mutable visited25[..]
+    );
+    require_true(r_scratch.kind == |access_referent|::RESIDENT_SCALAR && r_scratch.leaf_type == 25u64 && r_scratch.depth == 24u64);
 
     // Negative twin: undersized visited scratch fails closed.
     mutable visited24: [bool8; 24];
-    let r_short: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited24[..]);
-    require_true(r_short.kind == |ar|::RESIDENT_INVALID);
+    let r_short: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @decls25[..],
+        1u64,
+        false,
+        @mutable visited24[..]
+    );
+    require_true(r_short.kind == |access_referent|::RESIDENT_INVALID);
 
     // Negative twin: cyclic FixedArray chain (24 -> 1) fails closed immediately with scratch.
     decls25[23u64].element_or_referent = 1u64;
-    let r_cyc: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls25[..], 1u64, false, @mutable visited25[..]);
-    require_true(r_cyc.kind == |ar|::RESIDENT_INVALID && r_cyc.depth == 24u64);
+    let r_cyc: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @decls25[..],
+        1u64,
+        false,
+        @mutable visited25[..]
+    );
+    require_true(r_cyc.kind == |access_referent|::RESIDENT_INVALID && r_cyc.depth == 24u64);
 }
 
 public machine test_target_sum_referent_path_resolution()
@@ -405,47 +461,52 @@ public machine test_target_sum_referent_path_resolution()
 {
     // 1: TargetSum with direct field 10 -> 2 (relevant), field 11 -> 2 (erased), duplicate field 12 -> 2 (x2)
     // 2: Scalar
-    let decls: [|ar|::StructuralTypeRow; 2] = [
-        |ar|::StructuralTypeRow {
+    let declarations: [|access_referent|::StructuralTypeRow; 2] = [
+        |access_referent|::StructuralTypeRow {
             id: 1u64,
             identity: 10u64,
-            shape_kind: |ar|::SHAPE_TARGET_SUM,
+            shape_kind: |access_referent|::SHAPE_TARGET_SUM,
             fields_start: 0u64,
             fields_len: 4u64,
             element_or_referent: 0u64,
             array_len: 0u64
         },
-        |ar|::StructuralTypeRow {
+        |access_referent|::StructuralTypeRow {
             id: 2u64,
             identity: 20u64,
-            shape_kind: |ar|::SHAPE_SCALAR,
+            shape_kind: |access_referent|::SHAPE_SCALAR,
             fields_start: 0u64,
             fields_len: 0u64,
             element_or_referent: 0u64,
             array_len: 0u64
         }
     ];
-    let fields: [|ar|::StructuralFieldRow; 4] = [
-        |ar|::StructuralFieldRow { identity: 10u64, is_erased: false, target_type: 2u64 },
-        |ar|::StructuralFieldRow { identity: 11u64, is_erased: true, target_type: 2u64 },
-        |ar|::StructuralFieldRow { identity: 12u64, is_erased: false, target_type: 2u64 },
-        |ar|::StructuralFieldRow { identity: 12u64, is_erased: false, target_type: 2u64 }
+    let fields: [|access_referent|::StructuralFieldRow; 4] = [
+        |access_referent|::StructuralFieldRow { identity: 10u64, is_erased: false, target_type: 2u64 },
+        |access_referent|::StructuralFieldRow { identity: 11u64, is_erased: true, target_type: 2u64 },
+        |access_referent|::StructuralFieldRow { identity: 12u64, is_erased: false, target_type: 2u64 },
+        |access_referent|::StructuralFieldRow { identity: 12u64, is_erased: false, target_type: 2u64 }
     ];
-    let domains: [|ar|::DomainRow; 1] = [|ar|::DomainRow { id: 7u64, carrier: 1u64 }];
+    let domains: [|access_referent|::DomainRow; 1] = [|access_referent|::DomainRow { id: 7u64, carrier: 1u64 }];
     let quals: [u64; 1] = [7u64];
 
-    let ok_path: [|ar|::PathSegment; 1] = [|ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 10u64 }];
-    let erased_path: [|ar|::PathSegment; 1] = [|ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 11u64 }];
-    let dup_path: [|ar|::PathSegment; 1] = [|ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 12u64 }];
-    let missing_path: [|ar|::PathSegment; 1] = [|ar|::PathSegment { kind: |ar|::SEG_FIELD, value: 99u64 }];
+    let ok_path: [|access_referent|::PathSegment; 1] = [|access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 10u64 }];
+    let erased_path: [|access_referent|::PathSegment; 1] = [|access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 11u64 }];
+    let dup_path: [|access_referent|::PathSegment; 1] = [|access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 12u64 }];
+    let missing_path: [|access_referent|::PathSegment; 1] = [|access_referent|::PathSegment { kind: |access_referent|::SEG_FIELD, value: 99u64 }];
 
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @ok_path[..], @quals[..]) == |ar|::ERR_OK);
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @erased_path[..], @quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @dup_path[..], @quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
-    require_true(|ar|::validate_access_view_referent(@decls[..], @fields[..], @domains[..], 1u64, @missing_path[..], @quals[..]) == |ar|::ERR_RANGE_UNRESOLVED);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @ok_path[..], @quals[..]) == |access_referent|::ERR_OK);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @erased_path[..], @quals[..]) == |access_referent|::ERR_RANGE_UNRESOLVED);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @dup_path[..], @quals[..]) == |access_referent|::ERR_RANGE_UNRESOLVED);
+    require_true(|access_referent|::validate_access_view_referent(@declarations[..], @fields[..], @domains[..], 1u64, @missing_path[..], @quals[..]) == |access_referent|::ERR_RANGE_UNRESOLVED);
 
     // RAM region resident remains restricted to Record/Sum (1:1 with Rust access_ram_correspondence.rs).
     mutable visited2: [bool8; 2];
-    let r_ts: |ar|::ResidentResolution = |ar|::resolve_ram_region_resident_with_scratch(@decls[..], 1u64, true, @mutable visited2[..]);
-    require_true(r_ts.kind == |ar|::RESIDENT_INVALID);
+    let r_ts: |access_referent|::ResidentResolution = |access_referent|::resolve_ram_region_resident_with_scratch(
+        @declarations[..],
+        1u64,
+        true,
+        @mutable visited2[..]
+    );
+    require_true(r_ts.kind == |access_referent|::RESIDENT_INVALID);
 }

@@ -78,28 +78,28 @@ const U64_MAX: u64 = 18446744073709551615u64;
 
 machine validate_provider_edges_step(
     bindings: @[CallableDeclBinding],
-    bindings_len: u64,
+    bindings_length: u64,
     providers: @[ProviderPairRow],
     index: u64,
-    providers_len: u64
+    providers_length: u64
 ) -> u8
-    requires bindings_len <= bindings.length
-    requires index <= providers_len
-    requires providers_len <= providers.length
-    terminates by providers_len - index
+    requires bindings_length <= bindings.length
+    requires index <= providers_length
+    requires providers_length <= providers.length
+    terminates by providers_length - index
 {
-    let outcome: u8 = match index == providers_len {
+    let outcome: u8 = match index == providers_length {
         true -> SC_OK,
         false -> {
             let position: ProviderPairRow = providers[index];
-            let req_pos: u64 = find_callable_decl_step(bindings, 0u64, bindings_len, true, position.boundary_id);
-            match req_pos < bindings.length {
+            let boundary_position: u64 = find_callable_decl_step(bindings, 0u64, bindings_length, true, position.boundary_id);
+            match boundary_position < bindings.length {
                 false -> SC_ERR_MISSING_DECL,
                 true -> {
-                    let real_pos: u64 = find_callable_decl_step(bindings, 0u64, bindings_len, false, position.machine_id);
-                    match real_pos < bindings.length {
+                    let real_position: u64 = find_callable_decl_step(bindings, 0u64, bindings_length, false, position.machine_id);
+                    match real_position < bindings.length {
                         false -> SC_ERR_MISSING_DECL,
-                        true -> validate_provider_edges_step(bindings, bindings_len, providers, index + 1u64, providers_len)
+                        true -> validate_provider_edges_step(bindings, bindings_length, providers, index + 1u64, providers_length)
                     }
                 }
             }
@@ -110,35 +110,35 @@ machine validate_provider_edges_step(
 
 machine map_provider_edges_step(
     bindings: @[CallableDeclBinding],
-    bindings_len: u64,
+    bindings_length: u64,
     providers: @[ProviderPairRow],
     index: u64,
-    providers_len: u64,
-    out: @mutable [ProofProviderEdgeRow]
+    providers_length: u64,
+    output: @mutable [ProofProviderEdgeRow]
 ) -> u8
-    requires bindings_len <= bindings.length
-    requires index <= providers_len
-    requires providers_len <= providers.length
-    requires providers_len <= out.length
-    terminates by providers_len - index
+    requires bindings_length <= bindings.length
+    requires index <= providers_length
+    requires providers_length <= providers.length
+    requires providers_length <= output.length
+    terminates by providers_length - index
 {
-    let outcome: u8 = match index == providers_len {
+    let outcome: u8 = match index == providers_length {
         true -> SC_OK,
         false -> {
             let position: ProviderPairRow = providers[index];
-            let req_pos: u64 = find_callable_decl_step(bindings, 0u64, bindings_len, true, position.boundary_id);
-            match req_pos < bindings.length {
+            let boundary_position: u64 = find_callable_decl_step(bindings, 0u64, bindings_length, true, position.boundary_id);
+            match boundary_position < bindings.length {
                 false -> SC_ERR_MISSING_DECL,
                 true -> {
-                    let real_pos: u64 = find_callable_decl_step(bindings, 0u64, bindings_len, false, position.machine_id);
-                    match real_pos < bindings.length {
+                    let real_position: u64 = find_callable_decl_step(bindings, 0u64, bindings_length, false, position.machine_id);
+                    match real_position < bindings.length {
                         false -> SC_ERR_MISSING_DECL,
                         true -> {
-                            out[index] = ProofProviderEdgeRow {
-                                requirement_decl_id: bindings[req_pos].proof_decl_id,
-                                realization_decl_id: bindings[real_pos].proof_decl_id
+                            output[index] = ProofProviderEdgeRow {
+                                requirement_decl_id: bindings[boundary_position].proof_decl_id,
+                                realization_decl_id: bindings[real_position].proof_decl_id
                             };
-                            map_provider_edges_step(bindings, bindings_len, providers, index + 1u64, providers_len, out)
+                            map_provider_edges_step(bindings, bindings_length, providers, index + 1u64, providers_length, output)
                         }
                     }
                 }
@@ -151,21 +151,21 @@ machine map_provider_edges_step(
 // Mirrors `proof_provider_edges`.
 public machine resolve_proof_provider_edges(
     bindings: @[CallableDeclBinding],
-    bindings_len: u64,
+    bindings_length: u64,
     providers: @[ProviderPairRow],
-    providers_len: u64,
-    out: @mutable [ProofProviderEdgeRow]
+    providers_length: u64,
+    output: @mutable [ProofProviderEdgeRow]
 ) -> u8
-    requires bindings_len <= bindings.length
-    requires providers_len <= providers.length
+    requires bindings_length <= bindings.length
+    requires providers_length <= providers.length
 {
-    let outcome: u8 = match providers_len <= out.length {
+    let outcome: u8 = match providers_length <= output.length {
         false -> SC_ERR_CAPACITY,
         true -> {
-            let chk: u8 = validate_provider_edges_step(bindings, bindings_len, providers, 0u64, providers_len);
+            let chk: u8 = validate_provider_edges_step(bindings, bindings_length, providers, 0u64, providers_length);
             match chk != SC_OK {
                 true -> chk,
-                false -> map_provider_edges_step(bindings, bindings_len, providers, 0u64, providers_len, out)
+                false -> map_provider_edges_step(bindings, bindings_length, providers, 0u64, providers_length, output)
             }
         }
     };
@@ -177,19 +177,19 @@ machine validate_obs_range_step(
     index: u64,
     end: u64,
     capacity: u64,
-    out_len: u64
+    output_length: u64
 ) -> CollectCountResult
     requires index <= end
     requires end <= obs.length
-    requires out_len <= capacity
+    requires output_length <= capacity
     terminates by end - index
 {
     let outcome: CollectCountResult = match index == end {
-        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: 0u64 },
+        true -> CollectCountResult { status: SC_OK, count: output_length, target_dep_count: 0u64 },
         false -> {
             let offset: ConditionObsRow = obs[index];
             match offset.kind == OBS_LITERAL {
-                true -> validate_obs_range_step(obs, index + 1u64, end, capacity, out_len),
+                true -> validate_obs_range_step(obs, index + 1u64, end, capacity, output_length),
                 false -> {
                     match offset.kind == OBS_APPLICATION || offset.kind == OBS_ENTRY_RESULT {
                         false -> CollectCountResult {
@@ -198,9 +198,9 @@ machine validate_obs_range_step(
                                 target_dep_count: 0u64
                             },
                         true -> {
-                            match out_len < capacity {
+                            match output_length < capacity {
                                 false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                true -> validate_obs_range_step(obs, index + 1u64, end, capacity, out_len + 1u64)
+                                true -> validate_obs_range_step(obs, index + 1u64, end, capacity, output_length + 1u64)
                             }
                         }
                     }
@@ -214,19 +214,23 @@ machine validate_obs_range_step(
 machine validate_ranges_step(
     ranges: @[RangeCondRow],
     index: u64,
-    ranges_len: u64,
+    ranges_length: u64,
     obs: @[ConditionObsRow],
     capacity: u64,
-    out_len: u64,
+    output_length: u64,
     target_dep: u64
 ) -> CollectCountResult
-    requires index <= ranges_len
-    requires ranges_len <= ranges.length
-    requires out_len <= capacity
-    terminates by ranges_len - index
+    requires index <= ranges_length
+    requires ranges_length <= ranges.length
+    requires output_length <= capacity
+    terminates by ranges_length - index
 {
-    let outcome: CollectCountResult = match index == ranges_len {
-        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
+    let outcome: CollectCountResult = match index == ranges_length {
+        true -> CollectCountResult {
+                status: SC_OK,
+                count: output_length,
+                target_dep_count: target_dep
+            },
         false -> {
             let range_value: RangeCondRow = ranges[index];
             match !range_value.present {
@@ -244,13 +248,13 @@ machine validate_ranges_step(
                                 range_value.obs_start,
                                 range_value.obs_start + range_value.obs_len,
                                 capacity,
-                                out_len
+                                output_length
                             );
                             match {
                                 sub.status != SC_OK -> CollectCountResult { status: sub.status, count: 0u64, target_dep_count: 0u64 },
                                 sub.count > capacity -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                !range_value.is_address_model -> validate_ranges_step(ranges, index + 1u64, ranges_len, obs, capacity, sub.count, target_dep),
-                                target_dep < U64_MAX -> validate_ranges_step(ranges, index + 1u64, ranges_len, obs, capacity, sub.count, target_dep + 1u64),
+                                !range_value.is_address_model -> validate_ranges_step(ranges, index + 1u64, ranges_length, obs, capacity, sub.count, target_dep),
+                                target_dep < U64_MAX -> validate_ranges_step(ranges, index + 1u64, ranges_length, obs, capacity, sub.count, target_dep + 1u64),
                                 _ -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 }
                             }
                         }
@@ -265,18 +269,22 @@ machine validate_ranges_step(
 machine validate_completions_step(
     comps: @[CompletionCondRow],
     index: u64,
-    comps_len: u64,
+    comps_length: u64,
     capacity: u64,
-    out_len: u64,
+    output_length: u64,
     target_dep: u64
 ) -> CollectCountResult
-    requires index <= comps_len
-    requires comps_len <= comps.length
-    requires out_len <= capacity
-    terminates by comps_len - index
+    requires index <= comps_length
+    requires comps_length <= comps.length
+    requires output_length <= capacity
+    terminates by comps_length - index
 {
-    let outcome: CollectCountResult = match index == comps_len {
-        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
+    let outcome: CollectCountResult = match index == comps_length {
+        true -> CollectCountResult {
+                status: SC_OK,
+                count: output_length,
+                target_dep_count: target_dep
+            },
         false -> {
             let third: CompletionCondRow = comps[index];
             match !third.present {
@@ -286,9 +294,9 @@ machine validate_completions_step(
                         target_dep_count: 0u64
                     },
                 false -> {
-                    match out_len < capacity && target_dep < U64_MAX {
+                    match output_length < capacity && target_dep < U64_MAX {
                         false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                        true -> validate_completions_step(comps, index + 1u64, comps_len, capacity, out_len + 1u64, target_dep + 1u64)
+                        true -> validate_completions_step(comps, index + 1u64, comps_length, capacity, output_length + 1u64, target_dep + 1u64)
                     }
                 }
             }
@@ -302,19 +310,19 @@ machine collect_obs_range_step(
     index: u64,
     end: u64,
     out_apps: @mutable [u32],
-    out_len: u64
+    output_length: u64
 ) -> CollectCountResult
     requires index <= end
     requires end <= obs.length
-    requires out_len <= out_apps.length
+    requires output_length <= out_apps.length
     terminates by end - index
 {
     let outcome: CollectCountResult = match index == end {
-        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: 0u64 },
+        true -> CollectCountResult { status: SC_OK, count: output_length, target_dep_count: 0u64 },
         false -> {
             let offset: ConditionObsRow = obs[index];
             match offset.kind == OBS_LITERAL {
-                true -> collect_obs_range_step(obs, index + 1u64, end, out_apps, out_len),
+                true -> collect_obs_range_step(obs, index + 1u64, end, out_apps, output_length),
                 false -> {
                     match offset.kind == OBS_APPLICATION || offset.kind == OBS_ENTRY_RESULT {
                         false -> CollectCountResult {
@@ -323,11 +331,11 @@ machine collect_obs_range_step(
                                 target_dep_count: 0u64
                             },
                         true -> {
-                            match out_len < out_apps.length {
+                            match output_length < out_apps.length {
                                 false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
                                 true -> {
-                                    out_apps[out_len] = offset.app_id;
-                                    collect_obs_range_step(obs, index + 1u64, end, out_apps, out_len + 1u64)
+                                    out_apps[output_length] = offset.app_id;
+                                    collect_obs_range_step(obs, index + 1u64, end, out_apps, output_length + 1u64)
                                 }
                             }
                         }
@@ -342,19 +350,23 @@ machine collect_obs_range_step(
 machine collect_ranges_step(
     ranges: @[RangeCondRow],
     index: u64,
-    ranges_len: u64,
+    ranges_length: u64,
     obs: @[ConditionObsRow],
     out_apps: @mutable [u32],
-    out_len: u64,
+    output_length: u64,
     target_dep: u64
 ) -> CollectCountResult
-    requires index <= ranges_len
-    requires ranges_len <= ranges.length
-    requires out_len <= out_apps.length
-    terminates by ranges_len - index
+    requires index <= ranges_length
+    requires ranges_length <= ranges.length
+    requires output_length <= out_apps.length
+    terminates by ranges_length - index
 {
-    let outcome: CollectCountResult = match index == ranges_len {
-        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
+    let outcome: CollectCountResult = match index == ranges_length {
+        true -> CollectCountResult {
+                status: SC_OK,
+                count: output_length,
+                target_dep_count: target_dep
+            },
         false -> {
             let range_value: RangeCondRow = ranges[index];
             match !range_value.present {
@@ -372,13 +384,13 @@ machine collect_ranges_step(
                                 range_value.obs_start,
                                 range_value.obs_start + range_value.obs_len,
                                 out_apps,
-                                out_len
+                                output_length
                             );
                             match {
                                 sub.status != SC_OK -> CollectCountResult { status: sub.status, count: 0u64, target_dep_count: 0u64 },
                                 sub.count > out_apps.length -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                !range_value.is_address_model -> collect_ranges_step(ranges, index + 1u64, ranges_len, obs, out_apps, sub.count, target_dep),
-                                target_dep < U64_MAX -> collect_ranges_step(ranges, index + 1u64, ranges_len, obs, out_apps, sub.count, target_dep + 1u64),
+                                !range_value.is_address_model -> collect_ranges_step(ranges, index + 1u64, ranges_length, obs, out_apps, sub.count, target_dep),
+                                target_dep < U64_MAX -> collect_ranges_step(ranges, index + 1u64, ranges_length, obs, out_apps, sub.count, target_dep + 1u64),
                                 _ -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 }
                             }
                         }
@@ -393,18 +405,22 @@ machine collect_ranges_step(
 machine collect_completions_step(
     comps: @[CompletionCondRow],
     index: u64,
-    comps_len: u64,
+    comps_length: u64,
     out_apps: @mutable [u32],
-    out_len: u64,
+    output_length: u64,
     target_dep: u64
 ) -> CollectCountResult
-    requires index <= comps_len
-    requires comps_len <= comps.length
-    requires out_len <= out_apps.length
-    terminates by comps_len - index
+    requires index <= comps_length
+    requires comps_length <= comps.length
+    requires output_length <= out_apps.length
+    terminates by comps_length - index
 {
-    let outcome: CollectCountResult = match index == comps_len {
-        true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
+    let outcome: CollectCountResult = match index == comps_length {
+        true -> CollectCountResult {
+                status: SC_OK,
+                count: output_length,
+                target_dep_count: target_dep
+            },
         false -> {
             let third: CompletionCondRow = comps[index];
             match !third.present {
@@ -414,11 +430,11 @@ machine collect_completions_step(
                         target_dep_count: 0u64
                     },
                 false -> {
-                    match out_len < out_apps.length && target_dep < U64_MAX {
+                    match output_length < out_apps.length && target_dep < U64_MAX {
                         false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
                         true -> {
-                            out_apps[out_len] = third.app_id;
-                            collect_completions_step(comps, index + 1u64, comps_len, out_apps, out_len + 1u64, target_dep + 1u64)
+                            out_apps[output_length] = third.app_id;
+                            collect_completions_step(comps, index + 1u64, comps_length, out_apps, output_length + 1u64, target_dep + 1u64)
                         }
                     }
                 }
@@ -431,42 +447,42 @@ machine collect_completions_step(
 // Mirrors `visit_condition_rows` + `visit_condition_applications` for range and completion rows.
 public machine collect_condition_applications(
     ranges: @[RangeCondRow],
-    ranges_len: u64,
+    ranges_length: u64,
     obs: @[ConditionObsRow],
     comps: @[CompletionCondRow],
-    comps_len: u64,
+    comps_length: u64,
     out_apps: @mutable [u32]
 ) -> CollectCountResult
-    requires ranges_len <= ranges.length
-    requires comps_len <= comps.length
+    requires ranges_length <= ranges.length
+    requires comps_length <= comps.length
 {
-    let second_value: CollectCountResult = validate_ranges_step(ranges, 0u64, ranges_len, obs, out_apps.length, 0u64, 0u64);
-    let outcome: CollectCountResult = match second_value.status != SC_OK {
+    let validate_ranges_step_result: CollectCountResult = validate_ranges_step(ranges, 0u64, ranges_length, obs, out_apps.length, 0u64, 0u64);
+    let outcome: CollectCountResult = match validate_ranges_step_result.status != SC_OK {
         true -> CollectCountResult {
-                status: second_value.status,
+                status: validate_ranges_step_result.status,
                 count: 0u64,
                 target_dep_count: 0u64
             },
         false -> {
-            match second_value.count <= out_apps.length {
+            match validate_ranges_step_result.count <= out_apps.length {
                 false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
                 true -> {
-                    let third_value: CollectCountResult = validate_completions_step(
+                    let validate_completions_step_result: CollectCountResult = validate_completions_step(
                         comps,
                         0u64,
-                        comps_len,
+                        comps_length,
                         out_apps.length,
-                        second_value.count,
-                        second_value.target_dep_count
+                        validate_ranges_step_result.count,
+                        validate_ranges_step_result.target_dep_count
                     );
-                    match third_value.status != SC_OK {
+                    match validate_completions_step_result.status != SC_OK {
                         true -> CollectCountResult {
-                                status: third_value.status,
+                                status: validate_completions_step_result.status,
                                 count: 0u64,
                                 target_dep_count: 0u64
                             },
                         false -> {
-                            let high_word: CollectCountResult = collect_ranges_step(ranges, 0u64, ranges_len, obs, out_apps, 0u64, 0u64);
+                            let high_word: CollectCountResult = collect_ranges_step(ranges, 0u64, ranges_length, obs, out_apps, 0u64, 0u64);
                             match high_word.status != SC_OK {
                                 true -> CollectCountResult {
                                         status: high_word.status,
@@ -476,7 +492,7 @@ public machine collect_condition_applications(
                                 false -> {
                                     match high_word.count <= out_apps.length {
                                         false -> CollectCountResult { status: SC_ERR_CAPACITY, count: 0u64, target_dep_count: 0u64 },
-                                        true -> collect_completions_step(comps, 0u64, comps_len, out_apps, high_word.count, high_word.target_dep_count)
+                                        true -> collect_completions_step(comps, 0u64, comps_length, out_apps, high_word.count, high_word.target_dep_count)
                                     }
                                 }
                             }

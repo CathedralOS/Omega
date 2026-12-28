@@ -1,8 +1,8 @@
 // Section 6 uses packed little-endian rows. Only declarations, types and
 // machines are ordered by their first u64. Fields retain declaration order.
-use {wire}/cursor.omg as cur;
-use {wire}/hashes/digest_encoder.omg as de;
-use {wire}/codec_bytes.omg as cb;
+use {wire}/cursor.omg;
+use {wire}/hashes/digest_encoder.omg;
+use {wire}/codec_bytes.omg;
 
 public data Table [copy] {
     start: u64;
@@ -17,14 +17,14 @@ public data Lookup [copy] {
 
 public machine read_table(
     encoded: @[u8],
-    cursor: @mutable |cur|::Cursor,
+    cursor: @mutable |cursor|::Cursor,
     width: u64
 ) -> Table {
-    let size: |cur|::ReadU64Result = |cur|::cursor_counted(encoded, cursor, width);
+    let size: |cursor|::ReadU64Result = |cursor|::cursor_counted(encoded, cursor, width);
     let outcome: Table = match {
         !size.ok || size.value > 4294967295 || width == 0 || width > 96 -> Table { width: 0, .. },
         _ -> {
-            let span: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, size.value * width);
+            let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(encoded, cursor, size.value * width);
             match span.ok {
                 true -> Table { start: span.start, count: size.value, width: width },
                 false -> Table { width: 0, .. }
@@ -63,8 +63,8 @@ public machine find(
                 match mid < lo || mid >= hi || stride > 18446744073709551615u64 - table.start || stride > encoded.length - table.start {
                     true -> Lookup { found: false, .. },
                     false -> {
-                        mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: table.start + stride };
-                        let key: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable cursor);
+                        mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: table.start + stride };
+                        let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, @mutable cursor);
                         match {
                             !key.ok -> Lookup { found: false, .. },
                             key.value == id -> Lookup { found: true, index: mid },
@@ -98,53 +98,54 @@ public machine read_decl(
     encoded: @[u8],
     start: u64
 ) -> ReadDecl {
-    mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: start };
-    let first_value: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable cursor);
-    let second_value: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, @mutable cursor);
-    let r2: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r3: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r4: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r5: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r6: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable cursor);
+    mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    let declaration_id_read: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, @mutable cursor);
+    let kind_read: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, @mutable cursor);
+    let name_index_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let flags_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let first_member_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let member_count_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let abi_hash_read: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, @mutable cursor);
     ReadDecl {
-        ok: first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok,
+        ok: declaration_id_read.ok && kind_read.ok && name_index_read.ok && flags_read.ok && first_member_read.ok && member_count_read.ok && abi_hash_read.ok,
         row: PublicDeclSummary {
-            decl_id: first_value.value,
-            kind: second_value.value,
-            name_index: r2.value,
-            flags: r3.value,
-            first_member: r4.value,
-            member_count: r5.value,
-            abi_hash: r6.value
+            decl_id: declaration_id_read.value,
+            kind: kind_read.value,
+            name_index: name_index_read.value,
+            flags: flags_read.value,
+            first_member: first_member_read.value,
+            member_count: member_count_read.value,
+            abi_hash: abi_hash_read.value
         }
     }
 }
 
 public machine write_decls(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     entries: @[PublicDeclSummary],
     index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires index <= entries.length
     terminates by entries.length - index
 {
-    let outcome: |cb|::WriteResult = match {
-        index == entries.length -> |cb|::WriteResult { ok: true, next_pos: position },
-        position > 18446744073709551615u64 - DECL_BYTES || position > out.length || out.length - position < DECL_BYTES ->
-            |cb|::WriteResult { ok: false, next_pos: position },
+    let outcome: |codec_bytes|::WriteResult = match {
+        index == entries.length -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+        position > 18446744073709551615u64 - DECL_BYTES || position > output_bytes.length || output_bytes.length - position < DECL_BYTES ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: position },
         _ -> {
             let row: PublicDeclSummary = entries[index];
-            let w0: |cb|::WriteResult = |cb|::write_u64(out, position + 0, row.decl_id);
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, position + 8, row.kind);
-            let w2: |cb|::WriteResult = |cb|::write_u32(out, position + 9, row.name_index);
-            let w3: |cb|::WriteResult = |cb|::write_u32(out, position + 13, row.flags);
-            let w4: |cb|::WriteResult = |cb|::write_u32(out, position + 17, row.first_member);
-            let w5: |cb|::WriteResult = |cb|::write_u32(out, position + 21, row.member_count);
-            let w6: |cb|::WriteResult = |cb|::write_u64(out, position + 25, row.abi_hash);
-            match w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok && w6.ok {
-                true -> write_decls(out, position + DECL_BYTES, entries, index + 1),
-                false -> |cb|::WriteResult { ok: false, next_pos: position }
+            let declaration_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position + 0, row.decl_id);
+            let kind_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, position + 8, row.kind);
+            let name_index_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 9, row.name_index);
+            let flags_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 13, row.flags);
+            let first_member_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 17, row.first_member);
+            let member_count_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 21, row.member_count);
+            let abi_hash_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position + 25, row.abi_hash);
+            match declaration_id_write_result.ok && kind_write_result.ok && name_index_write_result.ok && flags_write_result.ok && first_member_write_result.ok
+                    && member_count_write_result.ok && abi_hash_write_result.ok {
+                true -> write_decls(output_bytes, position + DECL_BYTES, entries, index + 1),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
             }
         }
     };
@@ -170,53 +171,54 @@ public machine read_type(
     encoded: @[u8],
     start: u64
 ) -> ReadType {
-    mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: start };
-    let first_value: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable cursor);
-    let second_value: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, @mutable cursor);
-    let r2: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, @mutable cursor);
-    let r3: |cur|::ReadU16Result = |cur|::cursor_u16(encoded, @mutable cursor);
-    let r4: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r5: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r6: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
+    mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    let type_id_read: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, @mutable cursor);
+    let kind_read: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, @mutable cursor);
+    let flags_read: |cursor|::ReadU8Result = |cursor|::cursor_byte(encoded, @mutable cursor);
+    let bit_width_read: |cursor|::ReadU16Result = |cursor|::cursor_u16(encoded, @mutable cursor);
+    let name_index_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let byte_size_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let align_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
     ReadType {
-        ok: first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok,
+        ok: type_id_read.ok && kind_read.ok && flags_read.ok && bit_width_read.ok && name_index_read.ok && byte_size_read.ok && align_read.ok,
         row: PublicTypeSummary {
-            type_id: first_value.value,
-            kind: second_value.value,
-            flags: r2.value,
-            bit_width: r3.value,
-            name_index: r4.value,
-            byte_size: r5.value,
-            align: r6.value
+            type_id: type_id_read.value,
+            kind: kind_read.value,
+            flags: flags_read.value,
+            bit_width: bit_width_read.value,
+            name_index: name_index_read.value,
+            byte_size: byte_size_read.value,
+            align: align_read.value
         }
     }
 }
 
 public machine write_types(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     entries: @[PublicTypeSummary],
     index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires index <= entries.length
     terminates by entries.length - index
 {
-    let outcome: |cb|::WriteResult = match {
-        index == entries.length -> |cb|::WriteResult { ok: true, next_pos: position },
-        position > 18446744073709551615u64 - TYPE_BYTES || position > out.length || out.length - position < TYPE_BYTES ->
-            |cb|::WriteResult { ok: false, next_pos: position },
+    let outcome: |codec_bytes|::WriteResult = match {
+        index == entries.length -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+        position > 18446744073709551615u64 - TYPE_BYTES || position > output_bytes.length || output_bytes.length - position < TYPE_BYTES ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: position },
         _ -> {
             let row: PublicTypeSummary = entries[index];
-            let w0: |cb|::WriteResult = |cb|::write_u64(out, position + 0, row.type_id);
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, position + 8, row.kind);
-            let w2: |cb|::WriteResult = |cb|::write_byte(out, position + 9, row.flags);
-            let w3: |cb|::WriteResult = |cb|::write_u16(out, position + 10, row.bit_width);
-            let w4: |cb|::WriteResult = |cb|::write_u32(out, position + 12, row.name_index);
-            let w5: |cb|::WriteResult = |cb|::write_u32(out, position + 16, row.byte_size);
-            let w6: |cb|::WriteResult = |cb|::write_u32(out, position + 20, row.align);
-            match w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok && w6.ok {
-                true -> write_types(out, position + TYPE_BYTES, entries, index + 1),
-                false -> |cb|::WriteResult { ok: false, next_pos: position }
+            let type_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position + 0, row.type_id);
+            let kind_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, position + 8, row.kind);
+            let flags_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, position + 9, row.flags);
+            let bit_width_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u16(output_bytes, position + 10, row.bit_width);
+            let name_index_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 12, row.name_index);
+            let byte_size_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 16, row.byte_size);
+            let align_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 20, row.align);
+            match type_id_write_result.ok && kind_write_result.ok && flags_write_result.ok && bit_width_write_result.ok && name_index_write_result.ok
+                    && byte_size_write_result.ok && align_write_result.ok {
+                true -> write_types(output_bytes, position + TYPE_BYTES, entries, index + 1),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
             }
         }
     };
@@ -241,50 +243,51 @@ public machine read_field(
     encoded: @[u8],
     start: u64
 ) -> ReadField {
-    mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: start };
-    let first_value: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable cursor);
-    let second_value: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r2: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, @mutable cursor);
-    let r3: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r4: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
-    let r5: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, @mutable cursor);
+    mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: start };
+    let field_id_read: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, @mutable cursor);
+    let name_index_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let type_id_read: |cursor|::ReadU64Result = |cursor|::cursor_u64(encoded, @mutable cursor);
+    let byte_offset_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let byte_size_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
+    let flags_read: |cursor|::ReadU32Result = |cursor|::cursor_u32(encoded, @mutable cursor);
     ReadField {
-        ok: first_value.ok && second_value.ok && r2.ok && r3.ok && r4.ok && r5.ok,
+        ok: field_id_read.ok && name_index_read.ok && type_id_read.ok && byte_offset_read.ok && byte_size_read.ok && flags_read.ok,
         row: PublicFieldSummary {
-            field_id: first_value.value,
-            name_index: second_value.value,
-            type_id: r2.value,
-            byte_offset: r3.value,
-            byte_size: r4.value,
-            flags: r5.value
+            field_id: field_id_read.value,
+            name_index: name_index_read.value,
+            type_id: type_id_read.value,
+            byte_offset: byte_offset_read.value,
+            byte_size: byte_size_read.value,
+            flags: flags_read.value
         }
     }
 }
 
 public machine write_fields(
-    out: @mutable [u8],
+    output_bytes: @mutable [u8],
     position: u64,
     entries: @[PublicFieldSummary],
     index: u64
-) -> |cb|::WriteResult
+) -> |codec_bytes|::WriteResult
     requires index <= entries.length
     terminates by entries.length - index
 {
-    let outcome: |cb|::WriteResult = match {
-        index == entries.length -> |cb|::WriteResult { ok: true, next_pos: position },
-        position > 18446744073709551615u64 - FIELD_BYTES || position > out.length || out.length - position < FIELD_BYTES ->
-            |cb|::WriteResult { ok: false, next_pos: position },
+    let outcome: |codec_bytes|::WriteResult = match {
+        index == entries.length -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
+        position > 18446744073709551615u64 - FIELD_BYTES || position > output_bytes.length || output_bytes.length - position < FIELD_BYTES ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: position },
         _ -> {
             let row: PublicFieldSummary = entries[index];
-            let w0: |cb|::WriteResult = |cb|::write_u64(out, position + 0, row.field_id);
-            let w1: |cb|::WriteResult = |cb|::write_u32(out, position + 8, row.name_index);
-            let w2: |cb|::WriteResult = |cb|::write_u64(out, position + 12, row.type_id);
-            let w3: |cb|::WriteResult = |cb|::write_u32(out, position + 20, row.byte_offset);
-            let w4: |cb|::WriteResult = |cb|::write_u32(out, position + 24, row.byte_size);
-            let w5: |cb|::WriteResult = |cb|::write_u32(out, position + 28, row.flags);
-            match w0.ok && w1.ok && w2.ok && w3.ok && w4.ok && w5.ok {
-                true -> write_fields(out, position + FIELD_BYTES, entries, index + 1),
-                false -> |cb|::WriteResult { ok: false, next_pos: position }
+            let field_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position + 0, row.field_id);
+            let name_index_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 8, row.name_index);
+            let type_id_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(output_bytes, position + 12, row.type_id);
+            let byte_offset_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 20, row.byte_offset);
+            let byte_size_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 24, row.byte_size);
+            let flags_write_result: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, position + 28, row.flags);
+            match field_id_write_result.ok && name_index_write_result.ok && type_id_write_result.ok && byte_offset_write_result.ok && byte_size_write_result.ok
+                    && flags_write_result.ok {
+                true -> write_fields(output_bytes, position + FIELD_BYTES, entries, index + 1),
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: position }
             }
         }
     };
@@ -298,28 +301,22 @@ public machine validate(
     decls: Table,
     types: Table,
     fields: Table,
-    enc: @mutable |de|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> bool8 {
-    decls.width == DECL_BYTES && types.width == TYPE_BYTES && fields.width == FIELD_BYTES && commit_table(encoded, decls, enc) && declarations(
+    decls.width == DECL_BYTES && types.width == TYPE_BYTES && fields.width == FIELD_BYTES && commit_table(encoded, decls, domain_digest_encoder)
+        && declarations(encoded, names, fields.count, decls.start, decls.count, 0) && commit_table(encoded, types, domain_digest_encoder) && type_rows(
         encoded,
         names,
-        fields.count,
-        decls.start,
-        decls.count,
+        types.start,
+        types.count,
         0
-    ) && commit_table(encoded, types, enc) && type_rows(encoded, names, types.start, types.count, 0) && commit_table(encoded, fields, enc) && field_rows(
-        encoded,
-        names,
-        types,
-        fields.start,
-        fields.count
-    )
+    ) && commit_table(encoded, fields, domain_digest_encoder) && field_rows(encoded, names, types, fields.start, fields.count)
 }
 
 machine commit_table(
     encoded: @[u8],
     table: Table,
-    enc: @mutable |de|::DomainDigestEncoder
+    domain_digest_encoder: @mutable |digest_encoder|::DomainDigestEncoder
 ) -> bool8 {
     let outcome: bool8 = match table.count > 4294967295 || table.width > 96 || table.start > encoded.length {
         true -> false,
@@ -328,8 +325,8 @@ machine commit_table(
             match byte_length <= 18446744073709551615u64 - table.start && byte_length <= encoded.length - table.start {
                 false -> false,
                 true -> {
-                    |de|::dde_len(enc, table.count);
-                    |de|::dde_raw(enc, @encoded[table.start..table.start + byte_length]);
+                    |digest_encoder|::dde_len(domain_digest_encoder, table.count);
+                    |digest_encoder|::dde_raw(domain_digest_encoder, @encoded[table.start..table.start + byte_length]);
                     true
                 }
             }

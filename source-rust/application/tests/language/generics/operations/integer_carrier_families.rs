@@ -17,16 +17,16 @@ ensures result == 11u64
 machine wide() -> u64 ensures result == 11u64 {{ same::<i257>() }}
 machine narrow() -> u64 ensures result == 11u64 {{ same::<u13, u13>() }}"
     );
-    let (out, report) = program::invoke(&accepted, &["--check"]);
-    assert!(out.status.success(), "{report}");
+    let (command_output, report) = program::invoke(&accepted, &["--check"]);
+    assert!(command_output.status.success(), "{report}");
 
     for other in ["i13", "u14"] {
         let rejected = format!(
             "{declaration}
 machine bad() -> u64 {{ same::<u13, {other}>() }}"
         );
-        let (out, report) = program::invoke(&rejected, &["--check"]);
-        assert!(!out.status.success(), "{report}");
+        let (command_output, report) = program::invoke(&rejected, &["--check"]);
+        assert!(!command_output.status.success(), "{report}");
         assert!(
             report.contains("requires equation on `T` does not hold"),
             "{report}"
@@ -56,14 +56,14 @@ machine main() crashes? Trap {
     program::assert_silent_return(source);
 
     // One concrete caller cannot prove the generic guarantee for every admitted width.
-    let bad = r"
+    let invalid_source = r"
 machine width<T, const W: u64>() -> u64
 requires T == u::<W> || T == i::<W>
 ensures result == 13u64 { W }
 machine selected() -> u64 { width::<u13>() }
 ";
-    let (out, report) = program::invoke(bad, &["--check"]);
-    assert!(!out.status.success(), "{report}");
+    let (command_output, report) = program::invoke(invalid_source, &["--check"]);
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("cannot prove ensures contract"), "{report}");
 }
 
@@ -81,8 +81,8 @@ ensures result == N { N }";
 machine left() -> u64 ensures result == 9u64 {{ size::<First<9>>() }}
 machine right() -> u64 ensures result == 6u64 {{ size::<Second<6>>() }}"
     );
-    let (out, report) = program::invoke(&accepted, &["--check"]);
-    assert!(out.status.success(), "{report}");
+    let (command_output, report) = program::invoke(&accepted, &["--check"]);
+    assert!(command_output.status.success(), "{report}");
 
     for (arguments, diagnostic) in [
         (
@@ -92,8 +92,8 @@ machine right() -> u64 ensures result == 6u64 {{ size::<Second<6>>() }}"
         ("bool8", "type predicate does not hold"),
     ] {
         let rejected = format!("{declaration}\nmachine bad() -> u64 {{ size::<{arguments}>() }}");
-        let (out, report) = program::invoke(&rejected, &["--check"]);
-        assert!(!out.status.success(), "{report}");
+        let (command_output, report) = program::invoke(&rejected, &["--check"]);
+        assert!(!command_output.status.success(), "{report}");
         assert!(report.contains(diagnostic), "{report}");
     }
 }
@@ -117,7 +117,7 @@ machine main() crashes? Trap {
     );
 
     // Narrower width `u2` fails `N > 3`.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 domain<const N: u64> u<N>::Tag requires N > 3u64;
 
@@ -127,12 +127,12 @@ machine main() {
 }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("2 > 3"), "{report}");
 
     // Two uses of the same width-indexed domain family each owe the predicate at
     // their own width: `u13` passes `N > 7` while `u7` fails `7 > 7`.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 domain<const N: u64> u<N>::Tag requires N > 7u64;
 
@@ -140,18 +140,18 @@ machine wide(x: u13 in Tag) -> u13 in Tag { x }
 machine narrow(y: u7) -> u7 in Tag { y as +Tag }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("7 > 7"), "{report}");
 
     // Wrong integer signedness (`i13` on a `u<N>` domain) is rejected cleanly.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 domain<const N: u64> u<N>::Tag requires N > 3u64;
 
 machine bad(x: i13 in Tag) -> i13 in Tag { x }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(
         report.contains("domain `Tag` does not apply to type `i13`"),
         "{report}"
@@ -178,7 +178,7 @@ machine main() crashes? Trap {
 
     // `u13 in Bound<13>` must prove `13 > 13` and fail, showing `Limit` stays
     // distinct from the carrier width `N`.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 domain<const N: u64, const Limit: u64> u<N>::Bound<Limit> requires N > Limit;
 
@@ -188,7 +188,7 @@ machine main() {
 }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("13 > 13"), "{report}");
 }
 
@@ -217,7 +217,7 @@ machine main() crashes? Trap {
     );
 
     // Without `W > 3u64`, establishing `Tag` inside `wrap<W>` must fail.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 domain<const N: u64> u<N>::Tag requires N > 3u64;
 
@@ -226,7 +226,7 @@ machine wrap<const W: u64>(x: u<W>) -> u<W> in Tag requires W > 0u64 {
 }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("W > 3"), "{report}");
 }
 
@@ -261,7 +261,7 @@ machine main() crashes? Trap {
     );
 
     // Value predicate still fails on an eligible carrier when `self == 0`.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 use {omega}/language/core/numeric/integer.omg;
 
@@ -273,7 +273,7 @@ machine main() {
 }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(
         report.contains("cannot prove the value of this cast is in the domain it adds"),
         "{report}"
@@ -319,8 +319,8 @@ machine bad<T>(x: T in NonZero) -> T { x as -NonZero }",
             "does not establish admission requirement",
         ),
     ] {
-        let (out, report) = program::invoke(source, &["--check"]);
-        assert!(!out.status.success(), "{report}");
+        let (command_output, report) = program::invoke(source, &["--check"]);
+        assert!(!command_output.status.success(), "{report}");
         assert!(report.contains(expected), "{report}");
     }
 }
@@ -347,7 +347,7 @@ machine main() crashes? Trap {
     );
 
     // An empty domain over an admitted carrier family is still valid.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 use {omega}/language/core/numeric/integer.omg;
 
@@ -356,11 +356,11 @@ domain<T> T::EmptyInt requires |integer|::is_integer::<T>() && self != self;
 machine keep(x: u32 in EmptyInt) -> u32 in EmptyInt { x }",
         &["--check"],
     );
-    assert!(out.status.success(), "{report}");
+    assert!(command_output.status.success(), "{report}");
 
     // `self >= 1` fails for `i1` ({-1, 0}), so a signed carrier-generic domain
     // writing `1` must reject at its declaration even when only used at `i32`.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 use {omega}/language/core/numeric/integer.omg;
 
@@ -369,18 +369,18 @@ domain<T> T::SignedOne requires |integer|::is_signed_integer::<T>() && self >= 1
 machine keep(x: i32 in SignedOne) -> i32 in SignedOne { x }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("not provably representable"), "{report}");
 
     // A non-carrier-family predicate does not unlock arithmetic over `T`.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 machine fake_int<T>() -> bool8 { true }
 domain<T> T::Bad requires fake_int::<T>() && self != 0;
 machine keep(x: u32 in Bad) -> u32 in Bad { x }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
 }
 
 #[test]
@@ -430,7 +430,7 @@ machine main() crashes? Trap {
 
     // Unchecked arithmetic in a carrier-family generic definition must fail
     // once at the definition (overflow and `1` not fitting `i1`).
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 use {omega}/language/core/numeric/integer.omg;
 
@@ -439,11 +439,11 @@ machine bad_add<T>(x: T) -> T requires |integer|::is_integer::<T>() {
 }",
         &["--check"],
     );
-    assert!(!out.status.success(), "{report}");
+    assert!(!command_output.status.success(), "{report}");
     assert!(report.contains("may overflow"), "{report}");
 
     // Unbounded `i` and `u` form in source and support comparisons and domains.
-    let (out, report) = program::invoke(
+    let (command_output, report) = program::invoke(
         r"
 domain u::Pos requires self != 0;
 
@@ -453,15 +453,15 @@ machine lt_i(x: i) -> bool8 { x < 0 }
 machine pos_u(x: u) -> u in Pos requires x != 0 { x as +Pos }",
         &["--check"],
     );
-    assert!(out.status.success(), "{report}");
+    assert!(command_output.status.success(), "{report}");
 }
 
 #[test]
 fn const_expressions_closed_by_machine_specialization_settle_widths_extents_and_record_fields() {
     fn assert_refusal(source: &str, fragments: &[&str]) {
-        let (out, report) = program::invoke(source, &["--check"]);
-        assert_eq!(out.status.code(), Some(1), "{source}\n{report}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let (command_output, report) = program::invoke(source, &["--check"]);
+        assert_eq!(command_output.status.code(), Some(1), "{source}\n{report}");
+        let stderr = String::from_utf8_lossy(&command_output.stderr);
         let first = stderr
             .lines()
             .find_map(|line| line.trim_start().strip_prefix("error: "));
@@ -741,8 +741,11 @@ requires |integer|::is_fixed_width_integer::<T>()
 }",
         ),
     ] {
-        let (out, report) = program::invoke(source, &["--check"]);
-        assert!(!out.status.success(), "{label} must reject:\n{report}");
+        let (command_output, report) = program::invoke(source, &["--check"]);
+        assert!(
+            !command_output.status.success(),
+            "{label} must reject:\n{report}"
+        );
         assert!(
             report.contains("carrier().fixed_width && !carrier().qualified")
                 || report.contains("integer carrier")

@@ -107,13 +107,13 @@ machine order_key_precedes(
     left_index: u32,
     right_index: u32
 ) -> bool8 {
-    let left_pos: u64 = left_index as u64;
-    let right_pos: u64 = right_index as u64;
-    let outcome: bool8 = match left_pos >= fields.length || right_pos >= fields.length {
+    let left_position: u64 = left_index as u64;
+    let right_position: u64 = right_index as u64;
+    let outcome: bool8 = match left_position >= fields.length || right_position >= fields.length {
         true -> false,
         false -> {
-            let left_align: u32 = fields[left_pos].alignment;
-            let right_align: u32 = fields[right_pos].alignment;
+            let left_align: u32 = fields[left_position].alignment;
+            let right_align: u32 = fields[right_position].alignment;
             match left_align != right_align {
                 true -> left_align > right_align,
                 _ -> left_index < right_index
@@ -273,11 +273,11 @@ machine fold_order_offsets(
     let outcome: CheckedU32 = match cursor == field_count {
         true -> CheckedU32 { ok: true, value: current_offset },
         false -> {
-            let field_pos: u64 = order[cursor] as u64;
-            match field_pos >= fields.length {
+            let field_position: u64 = order[cursor] as u64;
+            match field_position >= fields.length {
                 true -> CheckedU32 { ok: false, value: 0u32 },
                 false -> {
-                    let appended: CheckedU32 = append_placement(current_offset, fields[field_pos]);
+                    let appended: CheckedU32 = append_placement(current_offset, fields[field_position]);
                     match !appended.ok {
                         true -> CheckedU32 { ok: false, value: 0u32 },
                         false -> fold_order_offsets(fields, order, cursor + 1u64, field_count, appended.value)

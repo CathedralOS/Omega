@@ -382,14 +382,14 @@ machine idle<const Unused: Step>(value: u32) -> u32 suspends? reaches none {
 }
 machine quiet(value: u32) -> u32 reaches none { value }
 "#;
-    let ok = format!(
+    let valid_source = format!(
         r#"{base}
 machine main() suspends? reaches none {{
     let out: u32 = suspends? idle::<quiet>(4u32);
 }}
 "#
     );
-    let (output, report) = program::invoke(&ok, &["--check"]);
+    let (output, report) = program::invoke(&valid_source, &["--check"]);
     assert!(output.status.success(), "{report}");
 
     let missing_suspend = format!(
@@ -699,7 +699,7 @@ machine main() reaches none crashes? Trap {{
     let (output, report) = program::invoke(&trap_ok, &["--check"]);
     assert!(output.status.success(), "{report}");
 
-    for (label, caller_clause, call_expr) in [
+    for (label, caller_clause, call_expression) in [
         (
             "forward trapper in",
             "crashes none",
@@ -739,7 +739,7 @@ machine main() reaches none crashes? Trap {{
         let negative = format!(
             r#"{CRASH_PRELUDE}
 machine main() reaches none {caller_clause} {{
-    let out: u32 = {call_expr};
+    let out: u32 = {call_expression};
 }}
 "#
         );
@@ -987,13 +987,16 @@ machine main() reaches none crashes? Trap {{
         .machines
         .iter()
         .find_map(|machine| {
-            let app = machine.closed_reach_application.as_ref()?;
-            (app.telescope.len() == 1
-                && app.forwarded_calls.is_empty()
-                && app.calls.is_empty()
-                && !app.termination_dependency.concrete
-                && app.termination_dependency.parameters.is_empty())
-            .then_some(app.template_commitment)
+            let reach_application = machine.closed_reach_application.as_ref()?;
+            (reach_application.telescope.len() == 1
+                && reach_application.forwarded_calls.is_empty()
+                && reach_application.calls.is_empty()
+                && !reach_application.termination_dependency.concrete
+                && reach_application
+                    .termination_dependency
+                    .parameters
+                    .is_empty())
+            .then_some(reach_application.template_commitment)
         })
         .expect("idle term_forward specialization");
     assert_ne!(
@@ -1020,7 +1023,7 @@ machine main() reaches none terminates? {{
 
     // A caller requiring `terminates` rejects every silent/downgraded application
     // and also rejects a generic that omitted `terminates` even with `promising`.
-    for (label, call_expr) in [
+    for (label, call_expression) in [
         (
             "forward silent_acyclic",
             "term_forward::<silent_acyclic>(1u32)",
@@ -1042,7 +1045,7 @@ machine main() reaches none terminates? {{
         let rejected = format!(
             r#"{TERMINATION_PRELUDE}
 machine main() reaches none {{
-    let out: u32 = {call_expr};
+    let out: u32 = {call_expression};
 }}
 "#
         );
@@ -1922,7 +1925,9 @@ crashes? Trap {{
             machine
                 .closed_reach_application
                 .as_ref()
-                .is_some_and(|app| !app.forwarded_boundary_calls.is_empty())
+                .is_some_and(|reach_application| {
+                    !reach_application.forwarded_boundary_calls.is_empty()
+                })
         })
         .collect();
     assert!(
@@ -1960,8 +1965,8 @@ crashes? Trap {{
 
     // Tamper 2: dropping `blocking_dependency.parameters` on `wrap` while `forwarded_boundary_calls`
     // is present must be refused because the delegated boundary requires binder 0.
-    let mut dropped_dep = module.clone();
-    let owner = dropped_dep
+    let mut dropped_dependency = module.clone();
+    let owner = dropped_dependency
         .machines
         .iter_mut()
         .find(|machine| machine.id == forwarded_wrappers[0].id)
@@ -1996,7 +2001,7 @@ crashes? Trap {{
     )
     .unwrap();
     assert_eq!(
-        terminal_semantics::closed_reach::validate_closed_reach_applications(&dropped_dep),
+        terminal_semantics::closed_reach::validate_closed_reach_applications(&dropped_dependency),
         Err("closed callback dependency omits an operational effect of its body"),
     );
 

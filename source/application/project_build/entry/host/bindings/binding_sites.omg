@@ -3,7 +3,7 @@
 // order. Rebuild the exact order required by the interpreter, including
 // the calls in paths that this activation will never take.
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
-use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/virtual_memory.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -354,7 +354,7 @@ public machine start(
     receiver: u64,
     step: |engine|::RecordStart
 ) -> bool8
-    reaches |vm|::OsPageMemory
+    reaches |virtual_memory|::OsPageMemory
 {
     let count: u64 = roots.count;
     let outcome: bool8 = match {

@@ -251,8 +251,8 @@ public machine select_data_only_library_anchor_checked(
         machine_index: u64,
         has_explicit_anchor: bool8,
         explicit_anchor_id: u64,
-        has_unit_zero_param: bool8,
-        unit_zero_param_id: u64,
+        has_unit_zero_parameter: bool8,
+        unit_zero_parameter_id: u64,
         first_machine_id: u64
     ) -> DataOnlyAnchorSelection
         requires machine_index <= entries.length
@@ -263,8 +263,8 @@ public machine select_data_only_library_anchor_checked(
                 match has_explicit_anchor {
                     true -> DataOnlyAnchorSelection { found: true, machine_id: explicit_anchor_id },
                     false -> {
-                        match has_unit_zero_param {
-                            true -> DataOnlyAnchorSelection { found: true, machine_id: unit_zero_param_id },
+                        match has_unit_zero_parameter {
+                            true -> DataOnlyAnchorSelection { found: true, machine_id: unit_zero_parameter_id },
                             false -> DataOnlyAnchorSelection { found: true, machine_id: first_machine_id }
                         }
                     }
@@ -278,7 +278,7 @@ public machine select_data_only_library_anchor_checked(
                         DataOnlyAnchorSelection { found: true, machine_id: candidate.machine_id }
                     },
                     false -> {
-                        match candidate.anchor_kind == ANCHOR_KIND_UNIT_ZERO_PARAM && !has_unit_zero_param {
+                        match candidate.anchor_kind == ANCHOR_KIND_UNIT_ZERO_PARAM && !has_unit_zero_parameter {
                             true ->
                                 scan_anchors(
                                     entries,
@@ -295,8 +295,8 @@ public machine select_data_only_library_anchor_checked(
                                     machine_index + 1u64,
                                     has_explicit_anchor,
                                     explicit_anchor_id,
-                                    has_unit_zero_param,
-                                    unit_zero_param_id,
+                                    has_unit_zero_parameter,
+                                    unit_zero_parameter_id,
                                     first_machine_id
                                 )
                         }
@@ -593,7 +593,7 @@ public machine admit_reachable_boundary_demands(
 
     machine classify_against_prior_matched_leaves(
         incoming: ExternalBindingSlot,
-        boundaries_ref: @[ReachableBoundaryRow],
+        boundaries_reference: @[ReachableBoundaryRow],
         leaves: @[DirectBoundaryLeafCandidate],
         limit: u64,
         index: u64,
@@ -614,20 +614,20 @@ public machine admit_reachable_boundary_demands(
                 let prior_leaf: DirectBoundaryLeafCandidate = leaves[index];
                 let prior_is_matched_foreign: bool8 = prior_leaf.execution_kind == DIRECT_EXEC_FOREIGN && boundary_needs_direct(
                     prior_leaf.requirement_identity_hash,
-                    boundaries_ref,
+                    boundaries_reference,
                     0u64
                 );
                 match !prior_is_matched_foreign {
-                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, found_exact_match),
+                    true -> classify_against_prior_matched_leaves(incoming, boundaries_reference, leaves, limit, index + 1u64, found_exact_match),
                     false -> {
                         let same_slot: bool8 = prior_leaf.foreign_slot.target_id == incoming.target_id && prior_leaf.foreign_slot.requirement_identity_hash == incoming.requirement_identity_hash;
                         match !same_slot {
-                            true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, found_exact_match),
+                            true -> classify_against_prior_matched_leaves(incoming, boundaries_reference, leaves, limit, index + 1u64, found_exact_match),
                             false -> {
                                 let is_equal: bool8 = prior_leaf.foreign_slot.payload_digest_hash == incoming.payload_digest_hash;
                                 match is_equal {
                                     false -> EXTERNAL_MERGE_REFUSE_COMPETING,
-                                    true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, true)
+                                    true -> classify_against_prior_matched_leaves(incoming, boundaries_reference, leaves, limit, index + 1u64, true)
                                 }
                             }
                         }

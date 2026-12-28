@@ -1447,8 +1447,10 @@ pub(crate) struct WorkerBuffers {
 }
 
 impl std::fmt::Debug for CheckingScratch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CheckingScratch").finish_non_exhaustive()
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CheckingScratch")
+            .finish_non_exhaustive()
     }
 }
 
@@ -1839,28 +1841,35 @@ mod csr_tests {
     fn value_fact_csr_preserves_ascending_slices_and_handles_empty_and_overflow() {
         let props = [named_bool(1), named_bool(3)];
         let family = ValueFamily::of(&RangeValues(1, 10), &props);
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let v5 = ValueId::new(5).unwrap();
-        let v6 = ValueId::new(6).unwrap();
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let value_5 = ValueId::new(5).unwrap();
+        let value_6 = ValueId::new(6).unwrap();
         let out_of_ns = ValueId::new(99).unwrap();
 
         let empty = ValueFactCsr::from_member_pairs(family.len(), &[], Vec::new());
         assert!(empty.offsets.is_empty() && empty.facts.is_empty());
         assert!(empty.overflow_keys.is_empty() && empty.overflow_offsets.is_empty());
-        assert!(empty.get(&family, v1).is_empty());
+        assert!(empty.get(&family, value_1).is_empty());
 
         // Interleaved unsorted overflow pairs with duplicates across multiple values.
-        let overflow = vec![(v5, 8), (v2, 6), (v2, 2), (v5, 3), (v2, 2), (v5, 8)];
+        let overflow = vec![
+            (value_5, 8),
+            (value_2, 6),
+            (value_2, 2),
+            (value_5, 3),
+            (value_2, 2),
+            (value_5, 8),
+        ];
 
         let pairs = [(0, 0), (1, 1), (1, 4), (0, 5), (1, 7)];
         let csr = ValueFactCsr::from_member_pairs(family.len(), &pairs, overflow);
-        assert_eq!(csr.get(&family, v1), &[0, 5]);
-        assert_eq!(csr.get(&family, v3), &[1, 4, 7]);
-        assert_eq!(csr.get(&family, v2), &[2, 6]);
-        assert_eq!(csr.get(&family, v5), &[3, 8]);
-        assert!(csr.get(&family, v6).is_empty());
+        assert_eq!(csr.get(&family, value_1), &[0, 5]);
+        assert_eq!(csr.get(&family, value_3), &[1, 4, 7]);
+        assert_eq!(csr.get(&family, value_2), &[2, 6]);
+        assert_eq!(csr.get(&family, value_5), &[3, 8]);
+        assert!(csr.get(&family, value_6).is_empty());
         assert!(csr.get(&family, out_of_ns).is_empty());
     }
 
@@ -1870,12 +1879,12 @@ mod csr_tests {
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
                 .unwrap();
         let u64_ty = ScalarType::Integer(integer);
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let t1 = ScalarTerm::value(v1, u64_ty);
-        let t2 = ScalarTerm::value(v2, u64_ty);
-        let t3 = ScalarTerm::value(v3, u64_ty);
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let t1 = ScalarTerm::value(value_1, u64_ty);
+        let t2 = ScalarTerm::value(value_2, u64_ty);
+        let t3 = ScalarTerm::value(value_3, u64_ty);
         let c0 =
             ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Unsigned(0)).unwrap();
         let c5 =
@@ -1898,7 +1907,10 @@ mod csr_tests {
             ]),
         ];
         // Stack traversal pops conjunction parts from right to left (v3, v2, v1); v3 drops out.
-        assert_eq!(super::unanimous_disjunction_bound_values(&arms), &[v2, v1]);
+        assert_eq!(
+            super::unanimous_disjunction_bound_values(&arms),
+            &[value_2, value_1]
+        );
 
         // Exercise the open-addressed candidate table (> 16 distinct values) and shrinking rebuilds.
         let many_values: Vec<ValueId> = (1u64..=30u64)
@@ -1951,36 +1963,36 @@ mod csr_tests {
 
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let v4 = ValueId::new(4).unwrap();
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let value_4 = ValueId::new(4).unwrap();
         let cast_prop = Proposition::Equal(
-            ScalarTerm::value(v2, ScalarType::Integer(u64_ty)),
+            ScalarTerm::value(value_2, ScalarType::Integer(u64_ty)),
             ScalarTerm::IntegerExactCast {
                 source_type: u32_ty,
                 target_type: u64_ty,
-                operand: Box::new(ScalarTerm::value(v1, ScalarType::Integer(u32_ty))),
+                operand: Box::new(ScalarTerm::value(value_1, ScalarType::Integer(u32_ty))),
             },
         );
         let math_eq_prop = Proposition::IntegerMathEqual(
             IntegerMathTerm::MathValue {
                 source_type: u64_ty,
-                value: v2,
+                value: value_2,
             },
             IntegerMathTerm::IntegerLiteral(IntegerMathLiteral::new(false, 7).unwrap()),
         );
         let float_prop = Proposition::ScalarIeeeFloatComparison {
             kind: IeeeFloatComparisonKind::LessThan,
             format: IeeeFloatFormat::Binary64,
-            left: ScalarTerm::value(v3, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
-            right: ScalarTerm::value(v4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            left: ScalarTerm::value(value_3, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            right: ScalarTerm::value(value_4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
         };
         let context = PropositionContext::from_value_types([
-            (v1, ScalarType::Integer(u32_ty)),
-            (v2, ScalarType::Integer(u64_ty)),
-            (v3, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
-            (v4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            (value_1, ScalarType::Integer(u32_ty)),
+            (value_2, ScalarType::Integer(u64_ty)),
+            (value_3, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
+            (value_4, ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
         ])
         .unwrap();
         let assumptions = [math_eq_prop, float_prop];
@@ -1993,8 +2005,8 @@ mod csr_tests {
             None,
         );
         let bound_facts = BoundFacts::new(&known.facts, &known.definitions);
-        assert!(bound_facts.tracks_value(v1));
-        assert!(bound_facts.tracks_value(v2));
+        assert!(bound_facts.tracks_value(value_1));
+        assert!(bound_facts.tracks_value(value_2));
         assert_eq!(bound_facts.exact_cast_definitions().len(), 1);
         assert_eq!(bound_facts.math_equalities().len(), 1);
         assert_eq!(bound_facts.ieee_float_facts().len(), 1);
@@ -2006,12 +2018,12 @@ mod csr_tests {
         );
         assert!(bound_facts.non_axiom_facts().len() >= 2);
         // `v3 < v4` establishes `non_nan` for both endpoints, but not `finite` or `non_negative`.
-        assert!(bound_facts.float_facts(v3).is_non_nan());
-        assert!(bound_facts.float_facts(v4).is_non_nan());
-        assert!(!bound_facts.float_facts(v3).is_finite());
-        assert!(!bound_facts.float_facts(v4).is_non_negative());
+        assert!(bound_facts.float_facts(value_3).is_non_nan());
+        assert!(bound_facts.float_facts(value_4).is_non_nan());
+        assert!(!bound_facts.float_facts(value_3).is_finite());
+        assert!(!bound_facts.float_facts(value_4).is_non_negative());
         // Integer values carry an empty float fact mask.
-        assert!(bound_facts.float_facts(v1).is_empty());
+        assert!(bound_facts.float_facts(value_1).is_empty());
     }
 
     #[test]
@@ -2024,18 +2036,21 @@ mod csr_tests {
 
         assert_eq!(std::mem::size_of::<terminal_semantics::FloatFactMask>(), 1);
         let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let v3 = ValueId::new(3).unwrap();
-        let t1 = ScalarTerm::value(v1, f64_ty);
-        let t2 = ScalarTerm::value(v2, f64_ty);
-        let t3 = ScalarTerm::value(v3, f64_ty);
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let value_3 = ValueId::new(3).unwrap();
+        let t1 = ScalarTerm::value(value_1, f64_ty);
+        let t2 = ScalarTerm::value(value_2, f64_ty);
+        let t3 = ScalarTerm::value(value_3, f64_ty);
         let zero = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0.0_f64.to_bits()));
         let hundred = ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(100.0_f64.to_bits()));
 
-        let context =
-            PropositionContext::from_value_types([(v1, f64_ty), (v2, f64_ty), (v3, f64_ty)])
-                .unwrap();
+        let context = PropositionContext::from_value_types([
+            (value_1, f64_ty),
+            (value_2, f64_ty),
+            (value_3, f64_ty),
+        ])
+        .unwrap();
         // Positive twin: `0.0 < v1` and `v1 <= 100.0` => finite, non_nan, non_zero, non_negative.
         // One-sided twin: `0.0 <= v2` => non_nan & non_negative, NOT finite & NOT non_zero.
         // Negative twin: `v3 != 0.0` => non_zero only, NOT non_nan & NOT finite.
@@ -2068,19 +2083,19 @@ mod csr_tests {
         let known = Known::prepare(&context, assumptions.iter(), &[], &RangeValues(1, 3), None);
         let bound_facts = BoundFacts::new(&known.facts, &known.definitions);
 
-        let m1 = bound_facts.float_facts(v1);
+        let m1 = bound_facts.float_facts(value_1);
         assert!(m1.is_finite());
         assert!(m1.is_non_nan());
         assert!(m1.is_non_zero());
         assert!(m1.is_non_negative());
 
-        let m2 = bound_facts.float_facts(v2);
+        let m2 = bound_facts.float_facts(value_2);
         assert!(!m2.is_finite());
         assert!(m2.is_non_nan());
         assert!(!m2.is_non_zero());
         assert!(m2.is_non_negative());
 
-        let m3 = bound_facts.float_facts(v3);
+        let m3 = bound_facts.float_facts(value_3);
         assert!(!m3.is_finite());
         assert!(!m3.is_non_nan());
         assert!(m3.is_non_zero());
@@ -2094,15 +2109,15 @@ mod csr_tests {
         use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PropositionContext};
 
         let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
-        let v1 = ValueId::new(1).unwrap();
-        let v2 = ValueId::new(2).unwrap();
-        let t1 = ScalarTerm::value(v1, ScalarType::Integer(u64_ty));
-        let t2 = ScalarTerm::value(v2, ScalarType::Integer(u64_ty));
+        let value_1 = ValueId::new(1).unwrap();
+        let value_2 = ValueId::new(2).unwrap();
+        let t1 = ScalarTerm::value(value_1, ScalarType::Integer(u64_ty));
+        let t2 = ScalarTerm::value(value_2, ScalarType::Integer(u64_ty));
         let lit5 = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(5)).unwrap();
         let sum = ScalarTerm::exact_integer_add(u64_ty, t1.clone(), lit5.clone()).unwrap();
         let context = PropositionContext::from_value_types([
-            (v1, ScalarType::Integer(u64_ty)),
-            (v2, ScalarType::Integer(u64_ty)),
+            (value_1, ScalarType::Integer(u64_ty)),
+            (value_2, ScalarType::Integer(u64_ty)),
         ])
         .unwrap();
 

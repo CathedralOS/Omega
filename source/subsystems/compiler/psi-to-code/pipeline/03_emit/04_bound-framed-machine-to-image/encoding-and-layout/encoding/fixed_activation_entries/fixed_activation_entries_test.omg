@@ -1,6 +1,6 @@
 use {physical_recipes}/fixed_activation.omg as control;
-use {backend_target}/target_profile.omg as tp;
-use fixed_activation_entries.omg as fae;
+use {backend_target}/target_profile.omg;
+use fixed_activation_entries.omg;
 
 public trait FixedActivationEntriesTests {
     machine run()
@@ -16,11 +16,11 @@ public machine run_fixed_activation_entries_test<const Test: FixedActivationEntr
 }
 
 machine assert_true(
-    cond: bool8
+    condition: bool8
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -33,54 +33,54 @@ public machine test_x86_64_and_aarch64_fixed_activation_encoders()
     crashes? Trap
 {
     // 1. x86-64 SysV & Win64 phase guards, forward patch, and volatile Win64 copy.
-    mutable xbuf: |fae|::CodeBuf = |fae|::empty_code_buf();
-    |fae|::emit_x86_expect_phase(@mutable xbuf, false, 0x10u32, |control|::PHASE_READY);
+    mutable xbuf: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
+    |fixed_activation_entries|::emit_x86_expect_phase(@mutable xbuf, false, 0x10u32, |control|::PHASE_READY);
     assert_true(xbuf.ok && xbuf.len == 11u64);
     assert_true(xbuf.bytes[0u64] == 0x80u8 && xbuf.bytes[1u64] == 0xbfu8 && xbuf.bytes[2u64] == 0x10u8);
     assert_true(xbuf.bytes[7u64] == 0x74u8 && xbuf.bytes[8u64] == 2u8 && xbuf.bytes[9u64] == 0x0fu8 && xbuf.bytes[10u64] == 0x0bu8);
 
-    |fae|::emit_x86_set_phase(@mutable xbuf, true, 0x18u32, |control|::PHASE_RUNNING);
+    |fixed_activation_entries|::emit_x86_set_phase(@mutable xbuf, true, 0x18u32, |control|::PHASE_RUNNING);
     assert_true(xbuf.ok && xbuf.len == 18u64);
     assert_true(xbuf.bytes[11u64] == 0xc6u8 && xbuf.bytes[12u64] == 0x81u8 && xbuf.bytes[17u64] == |control|::PHASE_RUNNING);
 
     let patch_site: u64 = xbuf.len;
-    |fae|::push_u32_le(@mutable xbuf, 0u32);
-    |fae|::emit_win64_copy_bytes(@mutable xbuf);
+    |fixed_activation_entries|::push_u32_le(@mutable xbuf, 0u32);
+    |fixed_activation_entries|::emit_win64_copy_bytes(@mutable xbuf);
     let target_site: u64 = xbuf.len;
     assert_true(target_site == 44u64);
-    assert_true(|fae|::patch_x86_forward(@mutable xbuf, patch_site, target_site));
-    assert_true(|fae|::read_u32_le(xbuf, patch_site) == 22u32);
-    assert_true(!|fae|::patch_x86_forward(@mutable xbuf, patch_site, patch_site));
+    assert_true(|fixed_activation_entries|::patch_x86_forward(@mutable xbuf, patch_site, target_site));
+    assert_true(|fixed_activation_entries|::read_u32_le(xbuf, patch_site) == 22u32);
+    assert_true(!|fixed_activation_entries|::patch_x86_forward(@mutable xbuf, patch_site, patch_site));
 
     // 2. AArch64 mov_imm64, mem_u64, expect_phase, and branch19/branch26 patching.
-    mutable abuf: |fae|::CodeBuf = |fae|::empty_code_buf();
-    |fae|::emit_aarch64_mov_imm64(@mutable abuf, 11u32, 0x0001000000020003u64);
+    mutable abuf: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
+    |fixed_activation_entries|::emit_aarch64_mov_imm64(@mutable abuf, 11u32, 0x0001000000020003u64);
     assert_true(abuf.ok && abuf.len == 12u64);
-    assert_true(|fae|::read_u32_le(abuf, 0u64) == (0xd2800000u32 | (0x0003u32 << 5u32) | 11u32));
-    assert_true(|fae|::read_u32_le(abuf, 4u64) == (0xf2800000u32 | (1u32 << 21u32) | (0x0002u32 << 5u32) | 11u32));
-    assert_true(|fae|::read_u32_le(abuf, 8u64) == (0xf2800000u32 | (3u32 << 21u32) | (0x0001u32 << 5u32) | 11u32));
+    assert_true(|fixed_activation_entries|::read_u32_le(abuf, 0u64) == (0xd2800000u32 | (0x0003u32 << 5u32) | 11u32));
+    assert_true(|fixed_activation_entries|::read_u32_le(abuf, 4u64) == (0xf2800000u32 | (1u32 << 21u32) | (0x0002u32 << 5u32) | 11u32));
+    assert_true(|fixed_activation_entries|::read_u32_le(abuf, 8u64) == (0xf2800000u32 | (3u32 << 21u32) | (0x0001u32 << 5u32) | 11u32));
 
     // Zero immediate emits single movz at hw=3.
-    mutable zbuf: |fae|::CodeBuf = |fae|::empty_code_buf();
-    |fae|::emit_aarch64_mov_imm64(@mutable zbuf, 0u32, 0u64);
-    assert_true(zbuf.ok && zbuf.len == 4u64 && |fae|::read_u32_le(zbuf, 0u64) == 0xd2e00000u32);
+    mutable zbuf: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
+    |fixed_activation_entries|::emit_aarch64_mov_imm64(@mutable zbuf, 0u32, 0u64);
+    assert_true(zbuf.ok && zbuf.len == 4u64 && |fixed_activation_entries|::read_u32_le(zbuf, 0u64) == 0xd2e00000u32);
 
     // Aligned ldr/str succeed; unaligned or out-of-range offsets fail closed.
-    assert_true(|fae|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 24u32, true, false));
-    assert_true(!|fae|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 20u32, true, false));
-    assert_true(|fae|::emit_aarch64_mem_u64(@mutable abuf, 8u32, 0u32, 64u32, false, true));
-    assert_true(|fae|::emit_aarch64_expect_phase(@mutable abuf, 0u32, 16u32, |control|::PHASE_PARKED));
+    assert_true(|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 24u32, true, false));
+    assert_true(!|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable abuf, 9u32, 0u32, 20u32, true, false));
+    assert_true(|fixed_activation_entries|::emit_aarch64_mem_u64(@mutable abuf, 8u32, 0u32, 64u32, false, true));
+    assert_true(|fixed_activation_entries|::emit_aarch64_expect_phase(@mutable abuf, 0u32, 16u32, |control|::PHASE_PARKED));
 
     // Forward and backward branch19 / branch26 patching.
     let b19_site: u64 = abuf.len;
-    |fae|::push_u32_le(@mutable abuf, 0x54000000u32 | |fae|::AARCH64_COND_NE);
+    |fixed_activation_entries|::push_u32_le(@mutable abuf, 0x54000000u32 | |fixed_activation_entries|::AARCH64_COND_NE);
     let b26_site: u64 = abuf.len;
-    |fae|::push_u32_le(@mutable abuf, 0x94000000u32);
-    let dest: u64 = abuf.len;
-    assert_true(|fae|::patch_aarch64_branch19(@mutable abuf, b19_site, dest));
-    assert_true(|fae|::read_u32_le(abuf, b19_site) == (0x54000001u32 | (2u32 << 5u32)));
-    assert_true(|fae|::patch_aarch64_branch26(@mutable abuf, b26_site, b19_site));
-    assert_true(|fae|::read_u32_le(abuf, b26_site) == 0x97ffffffu32);
+    |fixed_activation_entries|::push_u32_le(@mutable abuf, 0x94000000u32);
+    let destination: u64 = abuf.len;
+    assert_true(|fixed_activation_entries|::patch_aarch64_branch19(@mutable abuf, b19_site, destination));
+    assert_true(|fixed_activation_entries|::read_u32_le(abuf, b19_site) == (0x54000001u32 | (2u32 << 5u32)));
+    assert_true(|fixed_activation_entries|::patch_aarch64_branch26(@mutable abuf, b26_site, b19_site));
+    assert_true(|fixed_activation_entries|::read_u32_le(abuf, b26_site) == 0x97ffffffu32);
 }
 
 public machine test_split_switch_prepare_and_lease_lifecycle()
@@ -88,44 +88,53 @@ public machine test_split_switch_prepare_and_lease_lifecycle()
     crashes? Trap
 {
     // 1. Split-switch frame layout across SysV x86-64, Win64, and AArch64.
-    let sysv: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_X86_64_SYSV, 20u64);
+    let sysv: |fixed_activation_entries|::SplitSwitchPlan = |fixed_activation_entries|::plan_split_switch_frame(
+        |fixed_activation_entries|::ARCH_X86_64_SYSV,
+        20u64
+    );
     assert_true(sysv.ok && sysv.frame_bytes == 32u64 && sysv.saved_sp_offset == 24u64 && sysv.word_copies == 2u64 && sysv.byte_copies == 4u64);
 
-    let win64: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_X86_64_WIN64, 20u64);
+    let win64: |fixed_activation_entries|::SplitSwitchPlan = |fixed_activation_entries|::plan_split_switch_frame(
+        |fixed_activation_entries|::ARCH_X86_64_WIN64,
+        20u64
+    );
     assert_true(win64.ok && win64.frame_bytes == 64u64 && win64.saved_sp_offset == 56u64);
 
-    let arm64: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_AARCH64, 20u64);
+    let arm64: |fixed_activation_entries|::SplitSwitchPlan = |fixed_activation_entries|::plan_split_switch_frame(
+        |fixed_activation_entries|::ARCH_AARCH64,
+        20u64
+    );
     assert_true(arm64.ok && arm64.frame_bytes == 48u64 && arm64.saved_sp_offset == 32u64 && arm64.saved_lr_offset == 40u64);
 
     // Unknown arch fails closed instead of falling back to SysV.
-    let bad_arch: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(99u64, 20u64);
+    let bad_arch: |fixed_activation_entries|::SplitSwitchPlan = |fixed_activation_entries|::plan_split_switch_frame(99u64, 20u64);
     assert_true(!bad_arch.ok && bad_arch.frame_bytes == 0u64);
 
     // read_u32_le respects buf.len even if underlying backing bytes are populated.
-    mutable short_buf: |fae|::CodeBuf = |fae|::empty_code_buf();
-    short_buf.bytes[4u64] = 0x78u8;
-    short_buf.bytes[5u64] = 0x56u8;
-    short_buf.bytes[6u64] = 0x34u8;
-    short_buf.bytes[7u64] = 0x12u8;
-    |fae|::push_u32_le(@mutable short_buf, 0xdeadbeefu32);
-    assert_true(|fae|::read_u32_le(short_buf, 0u64) == 0xdeadbeefu32);
-    assert_true(|fae|::read_u32_le(short_buf, 4u64) == 0u32);
+    mutable short_buffer: |fixed_activation_entries|::CodeBuf = |fixed_activation_entries|::empty_code_buf();
+    short_buffer.bytes[4u64] = 0x78u8;
+    short_buffer.bytes[5u64] = 0x56u8;
+    short_buffer.bytes[6u64] = 0x34u8;
+    short_buffer.bytes[7u64] = 0x12u8;
+    |fixed_activation_entries|::push_u32_le(@mutable short_buffer, 0xdeadbeefu32);
+    assert_true(|fixed_activation_entries|::read_u32_le(short_buffer, 0u64) == 0xdeadbeefu32);
+    assert_true(|fixed_activation_entries|::read_u32_le(short_buffer, 4u64) == 0u32);
 
     // 2. Prepare backing-buffer validation.
-    let null_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0u64, 65536u64, 16u64, 4096u64);
-    assert_true(!null_res.accepted);
+    let null_result: |fixed_activation_entries|::PrepareCheckResult = |fixed_activation_entries|::check_prepare_backing(0u64, 65536u64, 16u64, 4096u64);
+    assert_true(!null_result.accepted);
 
-    let short_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0x1007u64, 4100u64, 16u64, 4096u64);
-    assert_true(!short_res.accepted);
+    let short_result: |fixed_activation_entries|::PrepareCheckResult = |fixed_activation_entries|::check_prepare_backing(0x1007u64, 4100u64, 16u64, 4096u64);
+    assert_true(!short_result.accepted);
 
-    let ok_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0x1007u64, 4105u64, 16u64, 4096u64);
-    assert_true(ok_res.accepted && ok_res.aligned_owner == 0x1010u64 && ok_res.remaining_bytes == 4096u64);
+    let success_result: |fixed_activation_entries|::PrepareCheckResult = |fixed_activation_entries|::check_prepare_backing(0x1007u64, 4105u64, 16u64, 4096u64);
+    assert_true(success_result.accepted && success_result.aligned_owner == 0x1010u64 && success_result.remaining_bytes == 4096u64);
 
     // 3. Lease tag packing + Parked -> Leased -> Ready lifecycle vs non-lease Resume rejection.
-    let tag: u64 = |fae|::pack_lease_tag(2u32, 77u32);
+    let tag: u64 = |fixed_activation_entries|::pack_lease_tag(2u32, 77u32);
     assert_true(tag == ((2u64 << 32u64) | 77u64));
 
-    mutable hdr: |fae|::ActivationHeader = |fae|::ActivationHeader {
+    mutable header: |fixed_activation_entries|::ActivationHeader = |fixed_activation_entries|::ActivationHeader {
         phase: |control|::PHASE_PARKED,
         pending_publication: 0xabcdu64,
         reply_destination: 0x2000u64,
@@ -136,263 +145,338 @@ public machine test_split_switch_prepare_and_lease_lifecycle()
         execution_stack_top: 0x9000u64
     };
     // Ordinary resume MUST refuse a leased park.
-    assert_true(!|fae|::apply_resume(@mutable hdr, 0xabcdu64, 9u64, 8u64));
-    assert_true(hdr.phase == |control|::PHASE_PARKED);
+    assert_true(!|fixed_activation_entries|::apply_resume(@mutable header, 0xabcdu64, 9u64, 8u64));
+    assert_true(header.phase == |control|::PHASE_PARKED);
 
     // Wrong lease tag fails open_lease; matching tag transitions Parked -> Leased.
-    let wrong_tag: u64 = |fae|::pack_lease_tag(2u32, 78u32);
-    assert_true(!|fae|::apply_open_lease(@mutable hdr, 0xabcdu64, 9u64, wrong_tag));
-    assert_true(|fae|::apply_open_lease(@mutable hdr, 0xabcdu64, 9u64, tag));
-    assert_true(hdr.phase == 4u8 && |control|::PHASE_FINISHED == 3u8);
+    let wrong_tag: u64 = |fixed_activation_entries|::pack_lease_tag(2u32, 78u32);
+    assert_true(!|fixed_activation_entries|::apply_open_lease(@mutable header, 0xabcdu64, 9u64, wrong_tag));
+    assert_true(|fixed_activation_entries|::apply_open_lease(@mutable header, 0xabcdu64, 9u64, tag));
+    assert_true(header.phase == 4u8 && |control|::PHASE_FINISHED == 3u8);
 
     // resume_lease clears pending/lease/stack fields and restores Ready.
-    assert_true(!|fae|::apply_resume_lease(@mutable hdr, 9u64, 16u64, tag));
-    assert_true(|fae|::apply_resume_lease(@mutable hdr, 9u64, 8u64, tag));
-    assert_true(hdr.phase == |control|::PHASE_READY && hdr.pending_publication == 0u64 && hdr.reply_destination == 0u64 && hdr.lease_payload == 0u64
-        && hdr.lease_tag == 0u64 && hdr.execution_stack_top == 0u64);
+    assert_true(!|fixed_activation_entries|::apply_resume_lease(@mutable header, 9u64, 16u64, tag));
+    assert_true(|fixed_activation_entries|::apply_resume_lease(@mutable header, 9u64, 8u64, tag));
+    assert_true(header.phase == |control|::PHASE_READY && header.pending_publication == 0u64 && header.reply_destination == 0u64 && header.lease_payload == 0u64
+        && header.lease_tag == 0u64 && header.execution_stack_top == 0u64);
 }
 
 public machine test_aarch64_fixed_activation_binary_encoders()
     satisfies FixedActivationEntriesTests::run
     crashes? Trap
 {
-    let layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_arm64());
-    mutable out: [u8; 256];
+    let layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_linux_arm64());
+    mutable output_bytes: [u8; 256];
 
     // 1. encode_aarch64_lease_get: 7 words = 28 bytes.
-    let lg: |fae|::SliceEmitResult = |fae|::encode_aarch64_lease_get(layout, @mutable out[..]);
+    let lg: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_lease_get(layout, @mutable output_bytes[..]);
     assert_true(lg.ok && lg.len == 28u64);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == 0xf9400000u32); // ldr x0, [x0]
-    assert_true(|fae|::slice_read_u32_le(@out[..], 4u64) == (0x39400009u32 | (392u32 << 10u32))); // ldrb w9, [x0, #392]
-    assert_true(|fae|::slice_read_u32_le(@out[..], 8u64) == 0xf100113fu32); // cmp x9, #4 (leased)
-    assert_true(|fae|::slice_read_u32_le(@out[..], 16u64) == 0xd4200000u32); // brk #0
-    assert_true(|fae|::slice_read_u32_le(@out[..], 20u64) == (0xf9400000u32 | ((408u32 >> 3u32) << 10u32))); // ldr x0, [x0, #408]
-    assert_true(|fae|::slice_read_u32_le(@out[..], 24u64) == 0xd65f03c0u32); // ret
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 0u64) == 0xf9400000u32); // ldr x0, [x0]
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 4u64) == (0x39400009u32 | (392u32 << 10u32))); // ldrb w9, [x0, #392]
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 8u64) == 0xf100113fu32); // cmp x9, #4 (leased)
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 16u64) == 0xd4200000u32); // brk #0
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 20u64) == (0xf9400000u32 | ((408u32 >> 3u32) << 10u32))); // ldr x0, [x0, #408]
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 24u64) == 0xd65f03c0u32); // ret
 
     // 2. encode_aarch64_open_lease: 20 words = 80 bytes (failure label at 72).
-    let ol: |fae|::SliceEmitResult = |fae|::encode_aarch64_open_lease(layout, @mutable out[..]);
+    let ol: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_open_lease(layout, @mutable output_bytes[..]);
     assert_true(ol.ok && ol.len == 80u64);
     // null_owner at offset 0 -> failure at 72 => +18 words: 0xb4000000 | (18 << 5).
-    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == (0xb4000000u32 | (18u32 << 5u32)));
-    assert_true(|fae|::slice_read_u32_le(@out[..], 68u64) == 0xd65f03c0u32); // success ret
-    assert_true(|fae|::slice_read_u32_le(@out[..], 72u64) == 0xd2e00000u32); // movz x0, #0
-    assert_true(|fae|::slice_read_u32_le(@out[..], 76u64) == 0xd65f03c0u32); // failure ret
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 0u64) == (0xb4000000u32 | (18u32 << 5u32)));
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 68u64) == 0xd65f03c0u32); // success ret
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 72u64) == 0xd2e00000u32); // movz x0, #0
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 76u64) == 0xd65f03c0u32); // failure ret
 
     // 3. encode_aarch64_resume_lease: 28 words = 112 bytes (trap at 108, copy_loop at 88, back at 100 -> -3 words).
-    let rl: |fae|::SliceEmitResult = |fae|::encode_aarch64_resume_lease(layout, @mutable out[..]);
+    let rl: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_resume_lease(layout, @mutable output_bytes[..]);
     assert_true(rl.ok && rl.len == 112u64);
     // skip_copy at 84 -> done_copy at 104 => +5 words.
-    assert_true(|fae|::slice_read_u32_le(@out[..], 84u64) == (0xb4000002u32 | (5u32 << 5u32)));
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 84u64) == (0xb4000002u32 | (5u32 << 5u32)));
     // back at 100 -> copy_loop at 88 => -3 words (0x7fffd).
-    assert_true(|fae|::slice_read_u32_le(@out[..], 100u64) == (0x54000001u32 | (0x7fffdu32 << 5u32)));
-    assert_true(|fae|::slice_read_u32_le(@out[..], 104u64) == 0xd65f03c0u32); // ret
-    assert_true(|fae|::slice_read_u32_le(@out[..], 108u64) == 0xd4200000u32); // brk #0
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 100u64) == (0x54000001u32 | (0x7fffdu32 << 5u32)));
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 104u64) == 0xd65f03c0u32); // ret
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 108u64) == 0xd4200000u32); // brk #0
 
     // 4. encode_aarch64_resume: 29 words = 116 bytes.
-    let rs: |fae|::SliceEmitResult = |fae|::encode_aarch64_resume(layout, @mutable out[..]);
+    let rs: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_resume(layout, @mutable output_bytes[..]);
     assert_true(rs.ok && rs.len == 116u64);
     // failure at 108 -> null_anchor at 0 => +27 words.
-    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == (0xb4000001u32 | (27u32 << 5u32)));
-    assert_true(|fae|::slice_read_u32_le(@out[..], 104u64) == 0xd65f03c0u32); // success ret
-    assert_true(|fae|::slice_read_u32_le(@out[..], 112u64) == 0xd65f03c0u32); // failure ret
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 0u64) == (0xb4000001u32 | (27u32 << 5u32)));
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 104u64) == 0xd65f03c0u32); // success ret
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 112u64) == 0xd65f03c0u32); // failure ret
 
     // 5. encode_aarch64_prepare: with and without argument copy.
-    let first_param: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 0u32, @mutable out[..]);
-    assert_true(first_param.ok && first_param.len >= 100u64 && first_param.len <= 200u64 && (first_param.len & 3u64) == 0u64);
-    let p0_ret_ok: bool8 = match first_param.len >= 4u64 && first_param.len <= 200u64 {
-        true -> |fae|::slice_read_u32_le(@out[..], first_param.len - 4u64) == 0xd65f03c0u32,
+    let after_aarch64_prepare: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_prepare(
+        layout,
+        4096u32,
+        16u32,
+        576u32,
+        0u32,
+        @mutable output_bytes[..]
+    );
+    assert_true(after_aarch64_prepare.ok && after_aarch64_prepare.len >= 100u64 && after_aarch64_prepare.len <= 200u64 && (after_aarch64_prepare.len & 3u64) == 0u64);
+    let p0_ret_ok: bool8 = match after_aarch64_prepare.len >= 4u64 && after_aarch64_prepare.len <= 200u64 {
+        true -> |fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], after_aarch64_prepare.len - 4u64) == 0xd65f03c0u32,
         false -> false
     };
     assert_true(p0_ret_ok);
 
-    let p16: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 16u32, @mutable out[..]);
-    let p16_ok: bool8 = match first_param.len <= 200u64 {
-        true -> p16.ok && p16.len == first_param.len + 32u64,
+    let after_aarch64_prepare_2: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_prepare(
+        layout,
+        4096u32,
+        16u32,
+        576u32,
+        16u32,
+        @mutable output_bytes[..]
+    );
+    let p16_ok: bool8 = match after_aarch64_prepare.len <= 200u64 {
+        true -> after_aarch64_prepare_2.ok && after_aarch64_prepare_2.len == after_aarch64_prepare.len + 32u64,
         false -> false
     };
     assert_true(p16_ok);
 
     // 6. Negative twins: non-power-of-two alignment, unaligned u64 layout offset, tiny output buffer.
-    assert_true(!|fae|::encode_aarch64_prepare(layout, 4096u32, 12u32, 576u32, 0u32, @mutable out[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_aarch64_prepare(layout, 4096u32, 12u32, 576u32, 0u32, @mutable output_bytes[..]).ok);
     mutable tiny: [u8; 20];
-    assert_true(!|fae|::encode_aarch64_lease_get(layout, @mutable tiny[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_aarch64_lease_get(layout, @mutable tiny[..]).ok);
     mutable bad_layout: |control|::FixedControlLayout = layout;
     bad_layout.lease_payload = layout.lease_payload | 1;
-    assert_true(!|fae|::encode_aarch64_lease_get(bad_layout, @mutable out[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_aarch64_lease_get(bad_layout, @mutable output_bytes[..]).ok);
 }
 
 public machine test_aarch64_step_park_and_split_switch_encoders()
     satisfies FixedActivationEntriesTests::run
     crashes? Trap
 {
-    let layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_arm64());
-    mutable out: [u8; 512];
+    let layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_linux_arm64());
+    mutable output_bytes: [u8; 512];
 
     // 1. slice_aarch64_context: 2 (SP) + 12 (x19..=x30) + 8 (d8..=d15) + 2 (FPCR) = 24 words = 96 bytes.
-    let ctx_save: |fae|::SliceEmitResult = |fae|::slice_aarch64_context(
-        @mutable out[..],
-        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+    let ctx_save: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_aarch64_context(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
         0u32,
         layout,
         layout.caller_context,
         false
     );
     assert_true(ctx_save.ok && ctx_save.len == 96u64);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 0u64) == 0x910003e9u32); // mov x9, sp
-    assert_true(|fae|::slice_read_u32_le(@out[..], 88u64) == 0xd53b4409u32); // mrs x9, fpcr
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 0u64) == 0x910003e9u32); // mov x9, sp
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 88u64) == 0xd53b4409u32); // mrs x9, fpcr
 
-    let ctx_load: |fae|::SliceEmitResult = |fae|::slice_aarch64_context(
-        @mutable out[..],
-        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+    let ctx_load: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_aarch64_context(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
         0u32,
         layout,
         layout.caller_context,
         true
     );
     assert_true(ctx_load.ok && ctx_load.len == 96u64);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 4u64) == 0x9100013fu32); // mov sp, x9
-    assert_true(|fae|::slice_read_u32_le(@out[..], 92u64) == 0xd51b4409u32); // msr fpcr, x9
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 4u64) == 0x9100013fu32); // mov sp, x9
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 92u64) == 0xd51b4409u32); // msr fpcr, x9
 
     // 2. encode_aarch64_step_core: 3 contexts (288B) + 19 insns (76B) = 364 bytes; worker_call points to `bl 0`.
-    let step: |fae|::StepCoreEmitResult = |fae|::encode_aarch64_step_core(layout, 4096u32, @mutable out[..]);
+    let step: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_aarch64_step_core(layout, 4096u32, @mutable output_bytes[..]);
     assert_true(step.ok && step.len == 364u64 && step.worker_call == 144u64);
-    assert_true(|fae|::slice_read_u32_le(@out[..], step.worker_call) == 0x94000000u32);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 360u64) == 0xd65f03c0u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], step.worker_call) == 0x94000000u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 360u64) == 0xd65f03c0u32);
 
     // 3. encode_aarch64_park: 2 contexts (192B) + 17 insns (68B) = 260 bytes.
-    let pk: |fae|::SliceEmitResult = |fae|::encode_aarch64_park(layout, @mutable out[..]);
+    let pk: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_park(layout, @mutable output_bytes[..]);
     assert_true(pk.ok && pk.len == 260u64);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 256u64) == 0xd65f03c0u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 256u64) == 0xd65f03c0u32);
 
     // 4. encode_aarch64_park_lease with 64-bit tag (2 halfwords => 268 bytes).
-    let tag: u64 = |fae|::pack_lease_tag(2u32, 77u32);
-    let pkl: |fae|::SliceEmitResult = |fae|::encode_aarch64_park_lease(layout, tag, @mutable out[..]);
+    let tag: u64 = |fixed_activation_entries|::pack_lease_tag(2u32, 77u32);
+    let pkl: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_aarch64_park_lease(layout, tag, @mutable output_bytes[..]);
     assert_true(pkl.ok && pkl.len == 268u64);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 264u64) == 0xd65f03c0u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 264u64) == 0xd65f03c0u32);
 
     // 5. encode_aarch64_split_switch_stub for 10 bytes (1 word copy + 2 byte copies = 6 copy insns + 15 fixed insns = 21 words = 84 bytes).
-    let sw: |fae|::SplitSwitchStubResult = |fae|::encode_aarch64_split_switch_stub(layout, 10u32, @mutable out[..]);
+    let sw: |fixed_activation_entries|::SplitSwitchStubResult = |fixed_activation_entries|::encode_aarch64_split_switch_stub(
+        layout,
+        10u32,
+        @mutable output_bytes[..]
+    );
     assert_true(sw.ok && sw.len == 84u64 && sw.direct_jump == 8u64 && sw.switched_call == 60u64);
     // switched_branch at 4 -> switched_entry at 12 => +2 words: 0xb5000009 | (2 << 5) = 0xb5000049.
-    assert_true(|fae|::slice_read_u32_le(@out[..], 4u64) == 0xb5000049u32);
-    assert_true(|fae|::slice_read_u32_le(@out[..], sw.direct_jump) == 0x14000000u32);
-    assert_true(|fae|::slice_read_u32_le(@out[..], sw.switched_call) == 0x94000000u32);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 80u64) == 0xd65f03c0u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 4u64) == 0xb5000049u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], sw.direct_jump) == 0x14000000u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], sw.switched_call) == 0x94000000u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 80u64) == 0xd65f03c0u32);
 
     // Negative twin: tiny buffer rejects step_core cleanly.
     mutable tiny: [u8; 64];
-    assert_true(!|fae|::encode_aarch64_step_core(layout, 4096u32, @mutable tiny[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_aarch64_step_core(layout, 4096u32, @mutable tiny[..]).ok);
 }
 
 public machine test_x86_64_fixed_activation_binary_encoders()
     satisfies FixedActivationEntriesTests::run
     crashes? Trap
 {
-    mutable out: [u8; 512];
+    mutable output_bytes: [u8; 512];
 
     // 1. slice_x86_pointer_word: disp0, disp8, disp32, SIB 0x24 for RSP/R12, and negative twins.
-    let w0: |fae|::SliceEmitResult = |fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 0u8, 7u8, 0u32, true);
-    assert_true(w0.ok && w0.len == 3u64 && out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0x07u8);
+    let pointer_word_emission_0: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_x86_pointer_word(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
+        0u8,
+        7u8,
+        0u32,
+        true
+    );
+    assert_true(pointer_word_emission_0.ok && pointer_word_emission_0.len == 3u64 && output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x8bu8
+        && output_bytes[2u64] == 0x07u8);
 
-    let w8: |fae|::SliceEmitResult = |fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 3u8, 7u8, 8u32, false);
-    assert_true(w8.ok && w8.len == 4u64 && out[0u64] == 0x48u8 && out[1u64] == 0x89u8 && out[2u64] == 0x5fu8 && out[3u64] == 8u8);
+    let w8: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_x86_pointer_word(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
+        3u8,
+        7u8,
+        8u32,
+        false
+    );
+    assert_true(w8.ok && w8.len == 4u64 && output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x89u8 && output_bytes[2u64] == 0x5fu8 && output_bytes[3u64] == 8u8);
 
-    let w_sib: |fae|::SliceEmitResult = |fae|::slice_x86_pointer_word(
-        @mutable out[..],
-        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+    let w_sib: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_x86_pointer_word(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
         9u8,
         12u8,
         |control|::PENDING_PUBLICATION,
         false
     );
-    assert_true(w_sib.ok && w_sib.len == 8u64 && out[0u64] == 0x4du8 && out[1u64] == 0x89u8 && out[2u64] == 0x8cu8 && out[3u64] == 0x24u8);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 4u64) == |control|::PENDING_PUBLICATION);
+    assert_true(w_sib.ok && w_sib.len == 8u64 && output_bytes[0u64] == 0x4du8 && output_bytes[1u64] == 0x89u8 && output_bytes[2u64] == 0x8cu8
+        && output_bytes[3u64] == 0x24u8);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 4u64) == |control|::PENDING_PUBLICATION);
 
-    assert_true(!|fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 16u8, 7u8, 0u32, true).ok);
-    assert_true(!|fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 0u8, 16u8, 0u32, true).ok);
-    assert_true(!|fae|::slice_x86_pointer_word(@mutable out[..], |fae|::SliceEmitResult { ok: true, len: 0u64 }, 0u8, 7u8, 0x80000000u32, true).ok);
+    assert_true(!|fixed_activation_entries|::slice_x86_pointer_word(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
+        16u8,
+        7u8,
+        0u32,
+        true
+    ).ok);
+    assert_true(!|fixed_activation_entries|::slice_x86_pointer_word(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
+        0u8,
+        16u8,
+        0u32,
+        true
+    ).ok);
+    assert_true(!|fixed_activation_entries|::slice_x86_pointer_word(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
+        0u8,
+        7u8,
+        0x80000000u32,
+        true
+    ).ok);
 
     // 2. slice_x86_sysv_context: RSP(7) + 6 GPRs(6*4=24) + MXCSR(7) + x87 CW(6) = 44 bytes at offset 0.
-    let ctx_save: |fae|::SliceEmitResult = |fae|::slice_x86_sysv_context(
-        @mutable out[..],
-        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+    let ctx_save: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_x86_sysv_context(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
         |control|::CALLER_CONTEXT,
         false
     );
     assert_true(ctx_save.ok && ctx_save.len == 44u64);
-    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x89u8 && out[2u64] == 0xa7u8);
-    assert_true(out[31u64] == 0x0fu8 && out[32u64] == 0xaeu8 && out[33u64] == 0x9fu8);
-    assert_true(out[38u64] == 0xd9u8 && out[39u64] == 0xbfu8);
+    assert_true(output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x89u8 && output_bytes[2u64] == 0xa7u8);
+    assert_true(output_bytes[31u64] == 0x0fu8 && output_bytes[32u64] == 0xaeu8 && output_bytes[33u64] == 0x9fu8);
+    assert_true(output_bytes[38u64] == 0xd9u8 && output_bytes[39u64] == 0xbfu8);
 
-    let ctx_load: |fae|::SliceEmitResult = |fae|::slice_x86_sysv_context(
-        @mutable out[..],
-        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+    let ctx_load: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_x86_sysv_context(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
         |control|::WORKER_CONTEXT,
         true
     );
     assert_true(ctx_load.ok && ctx_load.len == 44u64);
-    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0xa7u8);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 3u64) == |control|::WORKER_CONTEXT);
-    assert_true(out[33u64] == 0x97u8 && out[39u64] == 0xafu8);
+    assert_true(output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x8bu8 && output_bytes[2u64] == 0xa7u8);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 3u64) == |control|::WORKER_CONTEXT);
+    assert_true(output_bytes[33u64] == 0x97u8 && output_bytes[39u64] == 0xafu8);
 
     // 3. encode_x86_sysv_step_core: worker_call points right after 0xe8, patched jne jumps to resume context, ends with 0xc3.
-    let step: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_step_core(4096u32, @mutable out[..]);
+    let step: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_sysv_step_core(4096u32, @mutable output_bytes[..]);
     assert_true(step.ok && step.len == 193u64 && step.worker_call == 87u64);
-    assert_true(out[86u64] == 0xe8u8 && |fae|::slice_read_u32_le(@out[..], step.worker_call) == 0u32);
+    assert_true(output_bytes[86u64] == 0xe8u8 && |fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], step.worker_call) == 0u32);
     // Returning from the worker stores Finished (3) in the SysV phase byte.
-    assert_true(out[96] == 0xc6u8 && |fae|::slice_read_u32_le(@out[..], 98) == 168 && out[102] == 3);
+    assert_true(output_bytes[96] == 0xc6u8 && |fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 98) == 168 && output_bytes[102] == 3);
     // resume_offset is at 72..76; resume_entry is at 148 => disp = 148 - 76 = 72.
-    assert_true(out[70u64] == 0x0fu8 && out[71u64] == 0x85u8 && |fae|::slice_read_u32_le(@out[..], 72u64) == 72u32);
-    assert_true(out[147u64] == 0xc3u8 && out[192u64] == 0xc3u8);
+    assert_true(output_bytes[70u64] == 0x0fu8 && output_bytes[71u64] == 0x85u8 && |fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 72u64) == 72u32);
+    assert_true(output_bytes[147u64] == 0xc3u8 && output_bytes[192u64] == 0xc3u8);
 
     // 4. encode_x86_sysv_park & encode_x86_sysv_park_lease.
-    let pk: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_park(@mutable out[..]);
-    assert_true(pk.ok && pk.len == 176u64 && out[0u64] == 0x49u8 && out[175u64] == 0xc3u8);
+    let pk: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_park(@mutable output_bytes[..]);
+    assert_true(pk.ok && pk.len == 176u64 && output_bytes[0u64] == 0x49u8 && output_bytes[175u64] == 0xc3u8);
 
-    let tag: u64 = |fae|::pack_lease_tag(2u32, 77u32);
-    let pkl: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_park_lease(tag, @mutable out[..]);
-    assert_true(pkl.ok && pkl.len == 186u64 && out[57u64] == 0x49u8 && out[58u64] == 0xbbu8);
-    assert_true(|fae|::slice_read_u32_le(@out[..], 59u64) == 77u32 && |fae|::slice_read_u32_le(@out[..], 63u64) == 2u32);
-    assert_true(out[185u64] == 0xc3u8);
+    let tag: u64 = |fixed_activation_entries|::pack_lease_tag(2u32, 77u32);
+    let pkl: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_park_lease(tag, @mutable output_bytes[..]);
+    assert_true(pkl.ok && pkl.len == 186u64 && output_bytes[57u64] == 0x49u8 && output_bytes[58u64] == 0xbbu8);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 59u64) == 77u32 && |fixed_activation_entries|::slice_read_u32_le(
+        @output_bytes[..],
+        63u64
+    ) == 2u32);
+    assert_true(output_bytes[185u64] == 0xc3u8);
 
     // 5. encode_x86_sysv_lease_get, open_lease, resume_lease, resume.
-    let lg: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_lease_get(@mutable out[..]);
-    assert_true(out[3] == 0x80u8 && out[9] == 4u8);
-    assert_true(lg.ok && lg.len == 22u64 && out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0x3fu8 && out[21u64] == 0xc3u8);
+    let lg: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_lease_get(@mutable output_bytes[..]);
+    assert_true(output_bytes[3] == 0x80u8 && output_bytes[9] == 4u8);
+    assert_true(lg.ok && lg.len == 22u64 && output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x8bu8 && output_bytes[2u64] == 0x3fu8 && output_bytes[21u64] == 0xc3u8);
 
-    let ol: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_open_lease(@mutable out[..]);
-    assert_true(ol.ok && ol.len == 86u64 && out[82u64] == 0xc3u8 && out[83u64] == 0x31u8 && out[84u64] == 0xc0u8 && out[85u64] == 0xc3u8);
+    let ol: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_open_lease(@mutable output_bytes[..]);
+    assert_true(ol.ok && ol.len == 86u64 && output_bytes[82u64] == 0xc3u8 && output_bytes[83u64] == 0x31u8 && output_bytes[84u64] == 0xc0u8 && output_bytes[85u64] == 0xc3u8);
     // null_owner disp at 5..9 targets failure at 83 => 83 - 9 = 74.
-    assert_true(|fae|::slice_read_u32_le(@out[..], 5u64) == 74u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 5u64) == 74u32);
 
-    let rl: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_resume_lease(@mutable out[..]);
-    assert_true(rl.ok && rl.len == 112u64 && out[109u64] == 0xc3u8 && out[110u64] == 0x0fu8 && out[111u64] == 0x0bu8);
+    let rl: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_resume_lease(@mutable output_bytes[..]);
+    assert_true(rl.ok && rl.len == 112u64 && output_bytes[109u64] == 0xc3u8 && output_bytes[110u64] == 0x0fu8 && output_bytes[111u64] == 0x0bu8);
     // wrong_type disp at 20..24 targets trap at 110 => 110 - 24 = 86.
-    assert_true(|fae|::slice_read_u32_le(@out[..], 20u64) == 86u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 20u64) == 86u32);
 
-    let rs: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_resume(@mutable out[..]);
-    assert_true(rs.ok && rs.len == 122u64 && out[118u64] == 0xc3u8 && out[119u64] == 0x31u8 && out[120u64] == 0xc0u8 && out[121u64] == 0xc3u8);
+    let rs: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_resume(@mutable output_bytes[..]);
+    assert_true(rs.ok && rs.len == 122u64 && output_bytes[118u64] == 0xc3u8 && output_bytes[119u64] == 0x31u8 && output_bytes[120u64] == 0xc0u8
+        && output_bytes[121u64] == 0xc3u8);
     // null_anchor disp at 5..9 targets failure at 119 => 119 - 9 = 110.
-    assert_true(|fae|::slice_read_u32_le(@out[..], 5u64) == 110u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 5u64) == 110u32);
 
     // 6. encode_x86_64_split_switch_stub for SysV and Win64 (10 bytes => 1 word copy + 2 byte copies).
-    let sysv_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_x64());
-    let sw_sysv: |fae|::SplitSwitchStubResult = |fae|::encode_x86_64_split_switch_stub(sysv_layout, false, 10u32, @mutable out[..]);
+    let sysv_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_linux_x64());
+    let sw_sysv: |fixed_activation_entries|::SplitSwitchStubResult = |fixed_activation_entries|::encode_x86_64_split_switch_stub(
+        sysv_layout,
+        false,
+        10u32,
+        @mutable output_bytes[..]
+    );
     assert_true(sw_sysv.ok && sw_sysv.direct_jump == 14u64 && sw_sysv.switched_call == 81u64 && sw_sysv.len == 94u64);
-    assert_true(out[13u64] == 0xe9u8 && out[80u64] == 0xe8u8 && out[93u64] == 0xc3u8);
+    assert_true(output_bytes[13u64] == 0xe9u8 && output_bytes[80u64] == 0xe8u8 && output_bytes[93u64] == 0xc3u8);
     // First word copy loads [rsp + 8 + 0] and stores [r11 + 0].
-    assert_true(|fae|::slice_read_u32_le(@out[..], 36u64) == 8u32 && |fae|::slice_read_u32_le(@out[..], 43u64) == 0u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 36u64) == 8u32 && |fixed_activation_entries|::slice_read_u32_le(
+        @output_bytes[..],
+        43u64
+    ) == 0u32);
 
-    let win_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_windows_x64());
-    let sw_win: |fae|::SplitSwitchStubResult = |fae|::encode_x86_64_split_switch_stub(win_layout, true, 10u32, @mutable out[..]);
+    let win_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_windows_x64());
+    let sw_win: |fixed_activation_entries|::SplitSwitchStubResult = |fixed_activation_entries|::encode_x86_64_split_switch_stub(
+        win_layout,
+        true,
+        10u32,
+        @mutable output_bytes[..]
+    );
     assert_true(sw_win.ok && sw_win.direct_jump == 14u64 && sw_win.switched_call == 81u64 && sw_win.len == 94u64);
     // Win64 adds 32-byte shadow space to copy offsets: loads [rsp + 40] and stores [r11 + 32].
-    assert_true(|fae|::slice_read_u32_le(@out[..], 36u64) == 40u32 && |fae|::slice_read_u32_le(@out[..], 43u64) == 32u32);
+    assert_true(|fixed_activation_entries|::slice_read_u32_le(@output_bytes[..], 36u64) == 40u32 && |fixed_activation_entries|::slice_read_u32_le(
+        @output_bytes[..],
+        43u64
+    ) == 32u32);
 
     // Negative twin: tiny buffer rejects split_switch and step_core cleanly.
     mutable tiny: [u8; 32];
-    assert_true(!|fae|::encode_x86_64_split_switch_stub(sysv_layout, false, 10u32, @mutable tiny[..]).ok);
-    assert_true(!|fae|::encode_x86_sysv_step_core(4096u32, @mutable tiny[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_x86_64_split_switch_stub(sysv_layout, false, 10u32, @mutable tiny[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_x86_sysv_step_core(4096u32, @mutable tiny[..]).ok);
 }
 
 public machine test_x86_64_win64_prepare_and_split_step_encoders()
@@ -400,102 +484,170 @@ public machine test_x86_64_win64_prepare_and_split_step_encoders()
     crashes? Trap
 {
     // 1. Use the planned offsets for each target ABI.
-    let sysv_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_x64());
+    let sysv_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_linux_x64());
     assert_true(sysv_layout.worker_context == 64u32 && sysv_layout.phase == 168u32 && sysv_layout.execution_stack_top == 200u32);
-    let win_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_windows_x64());
+    let win_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_windows_x64());
     assert_true(win_layout.worker_context == 240u32 && win_layout.fp_control_offset == 72u32 && win_layout.vector_offset == 80u32);
     assert_true(win_layout.backing_length == 480u32 && win_layout.phase == 520u32 && win_layout.execution_stack_top == 552u32);
-    let arm_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_arm64());
+    let arm_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|target_profile|::target_linux_arm64());
     assert_true(arm_layout.worker_context == 176u32 && arm_layout.vector_offset == 104u32 && arm_layout.fp_control_offset == 168u32);
 
-    mutable out: [u8; 1024];
+    mutable output_bytes: [u8; 1024];
 
     // 2. encode_x86_sysv_prepare: with and without argument copy, plus non-power-of-two alignment rejection.
-    let sp0: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_prepare(4096u32, 16u32, 208u32, 0u32, @mutable out[..]);
-    assert_true(sp0.ok && sp0.len >= 100u64 && sp0.len <= 200u64);
-    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x85u8 && out[2u64] == 0xffu8);
-    let sp0_tail_ok: bool8 = match sp0.len >= 4u64 && sp0.len <= 200u64 {
-        true -> out[sp0.len - 4u64] == 0xc3u8 && out[sp0.len - 3u64] == 0x31u8 && out[sp0.len - 2u64] == 0xc0u8 && out[sp0.len - 1u64] == 0xc3u8,
+    let after_x86_sysv_prepare: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_prepare(
+        4096u32,
+        16u32,
+        208u32,
+        0u32,
+        @mutable output_bytes[..]
+    );
+    assert_true(after_x86_sysv_prepare.ok && after_x86_sysv_prepare.len >= 100u64 && after_x86_sysv_prepare.len <= 200u64);
+    assert_true(output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x85u8 && output_bytes[2u64] == 0xffu8);
+    let sp0_tail_ok: bool8 = match after_x86_sysv_prepare.len >= 4u64 && after_x86_sysv_prepare.len <= 200u64 {
+        true ->
+            output_bytes[after_x86_sysv_prepare.len - 4u64] == 0xc3u8 && output_bytes[after_x86_sysv_prepare.len - 3u64] == 0x31u8 && output_bytes[after_x86_sysv_prepare.len - 2u64] == 0xc0u8
+                && output_bytes[after_x86_sysv_prepare.len - 1u64] == 0xc3u8,
         false -> false
     };
     assert_true(sp0_tail_ok);
 
-    let sp16: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_prepare(4096u32, 16u32, 208u32, 16u32, @mutable out[..]);
-    let sp16_ok: bool8 = match sp0.len <= 200u64 {
-        true -> sp16.ok && sp16.len == sp0.len + 17u64,
+    let after_x86_sysv_prepare_2: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_sysv_prepare(
+        4096u32,
+        16u32,
+        208u32,
+        16u32,
+        @mutable output_bytes[..]
+    );
+    let sp16_ok: bool8 = match after_x86_sysv_prepare.len <= 200u64 {
+        true -> after_x86_sysv_prepare_2.ok && after_x86_sysv_prepare_2.len == after_x86_sysv_prepare.len + 17u64,
         false -> false
     };
     assert_true(sp16_ok);
-    assert_true(!|fae|::encode_x86_sysv_prepare(4096u32, 12u32, 208u32, 0u32, @mutable out[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_x86_sysv_prepare(4096u32, 12u32, 208u32, 0u32, @mutable output_bytes[..]).ok);
 
     // 3. slice_x86_win64_context: RSP(7) + 8 GPRs(8*4=32) + MXCSR(7) + x87(6) + XMM6..7(2*7=14) + XMM8..15(8*8=64) = 130 bytes at offset 0.
-    let wctx: |fae|::SliceEmitResult = |fae|::slice_x86_win64_context(
-        @mutable out[..],
-        |fae|::SliceEmitResult { ok: true, len: 0u64 },
+    let wctx: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::slice_x86_win64_context(
+        @mutable output_bytes[..],
+        |fixed_activation_entries|::SliceEmitResult { ok: true, len: 0u64 },
         win_layout,
         win_layout.caller_context,
         false
     );
     assert_true(wctx.ok && wctx.len == 130u64);
-    assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x89u8 && out[2u64] == 0xa1u8);
+    assert_true(output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x89u8 && output_bytes[2u64] == 0xa1u8);
     // First XMM6 movups at byte 52: 0f 11 b1 <disp32=80>
-    assert_true(out[52u64] == 0x0fu8 && out[53u64] == 0x11u8 && out[54u64] == 0xb1u8 && |fae|::slice_read_u32_le(@out[..], 55u64) == 80u32);
+    assert_true(output_bytes[52u64] == 0x0fu8 && output_bytes[53u64] == 0x11u8 && output_bytes[54u64] == 0xb1u8 && |fixed_activation_entries|::slice_read_u32_le(
+        @output_bytes[..],
+        55u64
+    ) == 80u32);
     // First REX.R XMM8 movups at byte 66: 44 0f 11 81 <disp32=112>
-    assert_true(out[66u64] == 0x44u8 && out[67u64] == 0x0fu8 && out[68u64] == 0x11u8 && out[69u64] == 0x81u8);
+    assert_true(output_bytes[66u64] == 0x44u8 && output_bytes[67u64] == 0x0fu8 && output_bytes[68u64] == 0x11u8 && output_bytes[69u64] == 0x81u8);
 
     // 4. Win64 step_core, prepare, park, park_lease, lease_get, open_lease, resume_lease, resume.
-    let wstep: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_step_core(win_layout, 4096u32, @mutable out[..]);
+    let wstep: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_win64_step_core(
+        win_layout,
+        4096u32,
+        @mutable output_bytes[..]
+    );
     assert_true(wstep.ok && wstep.len >= 400u64 && wstep.len <= 600u64 && wstep.worker_call > 0u64 && wstep.worker_call < wstep.len);
     let wstep_call_ok: bool8 = match wstep.worker_call >= 5u64 && wstep.worker_call <= 600u64 {
-        true -> out[wstep.worker_call - 1u64] == 0xe8u8 && out[wstep.worker_call - 5u64] == 0x48u8 && out[wstep.worker_call - 2u64] == 32u8,
+        true ->
+            output_bytes[wstep.worker_call - 1u64] == 0xe8u8 && output_bytes[wstep.worker_call - 5u64] == 0x48u8 && output_bytes[wstep.worker_call - 2u64] == 32u8,
         false -> false
     };
     assert_true(wstep_call_ok);
 
-    let wp0: |fae|::SliceEmitResult = |fae|::encode_x86_win64_prepare(win_layout, 4096u32, 16u32, 560u32, 0u32, @mutable out[..]);
-    let wp16: |fae|::SliceEmitResult = |fae|::encode_x86_win64_prepare(win_layout, 4096u32, 16u32, 560u32, 16u32, @mutable out[..]);
-    let wp_ok: bool8 = match wp0.len <= 300u64 {
-        true -> wp0.ok && wp16.ok && wp16.len == wp0.len + 35u64,
+    let after_x86_win64_prepare: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_prepare(
+        win_layout,
+        4096u32,
+        16u32,
+        560u32,
+        0u32,
+        @mutable output_bytes[..]
+    );
+    let after_x86_win64_prepare_2: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_prepare(
+        win_layout,
+        4096u32,
+        16u32,
+        560u32,
+        16u32,
+        @mutable output_bytes[..]
+    );
+    let wp_ok: bool8 = match after_x86_win64_prepare.len <= 300u64 {
+        true -> after_x86_win64_prepare.ok && after_x86_win64_prepare_2.ok && after_x86_win64_prepare_2.len == after_x86_win64_prepare.len + 35u64,
         false -> false
     };
     assert_true(wp_ok);
 
-    let wpk: |fae|::SliceEmitResult = |fae|::encode_x86_win64_park(win_layout, @mutable out[..]);
+    let wpk: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_park(win_layout, @mutable output_bytes[..]);
     assert_true(wpk.ok && wpk.len >= 340u64 && wpk.len <= 440u64);
-    let tag: u64 = |fae|::pack_lease_tag(3u32, 99u32);
-    let wpkl: |fae|::SliceEmitResult = |fae|::encode_x86_win64_park_lease(win_layout, tag, @mutable out[..]);
+    let tag: u64 = |fixed_activation_entries|::pack_lease_tag(3u32, 99u32);
+    let wpkl: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_park_lease(win_layout, tag, @mutable output_bytes[..]);
     let wpkl_ok: bool8 = match wpk.len <= 440u64 {
         true -> wpkl.ok && wpkl.len == wpk.len + 10u64,
         false -> false
     };
     assert_true(wpkl_ok);
 
-    let wlg: |fae|::SliceEmitResult = |fae|::encode_x86_win64_lease_get(win_layout, @mutable out[..]);
-    assert_true(out[3] == 0x80u8 && out[9] == 4u8);
-    assert_true(wlg.ok && wlg.len == 22u64 && out[0u64] == 0x48u8 && out[1u64] == 0x8bu8 && out[2u64] == 0x09u8 && out[21u64] == 0xc3u8);
-    let wol: |fae|::SliceEmitResult = |fae|::encode_x86_win64_open_lease(win_layout, @mutable out[..]);
-    assert_true(wol.ok && wol.len == 86u64 && out[85u64] == 0xc3u8);
-    let wrl: |fae|::SliceEmitResult = |fae|::encode_x86_win64_resume_lease(win_layout, @mutable out[..]);
-    assert_true(wrl.ok && wrl.len == 132u64 && out[130u64] == 0x0fu8 && out[131u64] == 0x0bu8);
-    let wrs: |fae|::SliceEmitResult = |fae|::encode_x86_win64_resume(win_layout, @mutable out[..]);
-    assert_true(wrs.ok && wrs.len == 136u64 && out[133u64] == 0x31u8 && out[134u64] == 0xc0u8 && out[135u64] == 0xc3u8);
+    let wlg: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_lease_get(win_layout, @mutable output_bytes[..]);
+    assert_true(output_bytes[3] == 0x80u8 && output_bytes[9] == 4u8);
+    assert_true(wlg.ok && wlg.len == 22u64 && output_bytes[0u64] == 0x48u8 && output_bytes[1u64] == 0x8bu8 && output_bytes[2u64] == 0x09u8 && output_bytes[21u64] == 0xc3u8);
+    let wol: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_open_lease(win_layout, @mutable output_bytes[..]);
+    assert_true(wol.ok && wol.len == 86u64 && output_bytes[85u64] == 0xc3u8);
+    let wrl: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_resume_lease(win_layout, @mutable output_bytes[..]);
+    assert_true(wrl.ok && wrl.len == 132u64 && output_bytes[130u64] == 0x0fu8 && output_bytes[131u64] == 0x0bu8);
+    let wrs: |fixed_activation_entries|::SliceEmitResult = |fixed_activation_entries|::encode_x86_win64_resume(win_layout, @mutable output_bytes[..]);
+    assert_true(wrs.ok && wrs.len == 136u64 && output_bytes[133u64] == 0x31u8 && output_bytes[134u64] == 0xc0u8 && output_bytes[135u64] == 0xc3u8);
 
     // 5. SysV & Win64 split_step_core (both root_may_suspend=false and true, with and without exec stack).
-    let ss_nosusp: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 16u32, false, @mutable out[..]);
+    let ss_nosusp: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_sysv_split_step_core(
+        4096u32,
+        8192u32,
+        16u32,
+        false,
+        @mutable output_bytes[..]
+    );
     assert_true(ss_nosusp.ok && ss_nosusp.worker_call > 0u64 && ss_nosusp.len > ss_nosusp.worker_call && ss_nosusp.len <= 400u64);
-    let ss_susp: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 16u32, true, @mutable out[..]);
+    let ss_susp: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_sysv_split_step_core(
+        4096u32,
+        8192u32,
+        16u32,
+        true,
+        @mutable output_bytes[..]
+    );
     assert_true(ss_susp.ok && ss_susp.len > ss_nosusp.len && ss_susp.len <= 400u64);
-    let ss_zero: |fae|::StepCoreEmitResult = |fae|::encode_x86_sysv_split_step_core(4096u32, 0u32, 16u32, true, @mutable out[..]);
+    let ss_zero: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_sysv_split_step_core(
+        4096u32,
+        0u32,
+        16u32,
+        true,
+        @mutable output_bytes[..]
+    );
     assert_true(ss_zero.ok && ss_zero.len < ss_susp.len);
 
-    let ws_nosusp: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 16u32, false, @mutable out[..]);
+    let ws_nosusp: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_win64_split_step_core(
+        win_layout,
+        4096u32,
+        8192u32,
+        16u32,
+        false,
+        @mutable output_bytes[..]
+    );
     assert_true(ws_nosusp.ok && ws_nosusp.worker_call > 0u64 && ws_nosusp.len <= 700u64);
-    let ws_susp: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 16u32, true, @mutable out[..]);
+    let ws_susp: |fixed_activation_entries|::StepCoreEmitResult = |fixed_activation_entries|::encode_x86_win64_split_step_core(
+        win_layout,
+        4096u32,
+        8192u32,
+        16u32,
+        true,
+        @mutable output_bytes[..]
+    );
     assert_true(ws_susp.ok && ws_susp.len > ws_nosusp.len && ws_susp.len <= 700u64);
 
     // Negative twins: non-power-of-two execution alignment and undersized buffer reject cleanly.
-    assert_true(!|fae|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 24u32, true, @mutable out[..]).ok);
-    assert_true(!|fae|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 24u32, true, @mutable out[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_x86_sysv_split_step_core(4096u32, 8192u32, 24u32, true, @mutable output_bytes[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_x86_win64_split_step_core(win_layout, 4096u32, 8192u32, 24u32, true, @mutable output_bytes[..]).ok);
     mutable tiny: [u8; 64];
-    assert_true(!|fae|::encode_x86_win64_step_core(win_layout, 4096u32, @mutable tiny[..]).ok);
+    assert_true(!|fixed_activation_entries|::encode_x86_win64_step_core(win_layout, 4096u32, @mutable tiny[..]).ok);
 }
